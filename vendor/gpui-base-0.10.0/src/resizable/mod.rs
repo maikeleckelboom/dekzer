@@ -1,9 +1,7 @@
 // Disqro change: distinguish measured slot extents from preferred resize proportions.
 use std::ops::Range;
 
-use gpui::{
-    Along, App, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Window, px,
-};
+use gpui::{Along, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Window, px};
 
 mod panel;
 mod resize_handle;
@@ -38,7 +36,9 @@ pub struct ResizableState {
     axis: Axis,
     panels: Vec<ResizablePanelState>,
     sizes: Vec<Pixels>,
-    resizing_panel_ix: Option<usize>,
+    drag: Option<DividerDrag>,
+    /// Dock preferences are flex weights; layout applies them at the current group size.
+    proportional: bool,
     bounds: Bounds<Pixels>,
 }
 
@@ -48,7 +48,8 @@ impl Default for ResizableState {
             axis: Axis::Horizontal,
             panels: vec![],
             sizes: vec![],
-            resizing_panel_ix: None,
+            drag: None,
+            proportional: false,
             bounds: Bounds::default(),
         }
     }
@@ -60,24 +61,21 @@ impl ResizableState {
         &self.sizes
     }
 
-    /// Saving while a sibling is hidden or a preferred basis is below its
-    /// operating floor must not replace the user's proportions with the
-    /// temporarily fitted ones. Use a complete set from the same layout.
-    pub(crate) fn sizes_to_restore(&self, has_hidden_slot: bool) -> Vec<Pixels> {
-        let clamped = self
-            .panels
-            .iter()
-            .any(|p| p.size.is_some_and(|basis| basis < p.size_range.start));
-        if (clamped || has_hidden_slot)
-            && let Some(bases) = self
-                .panels
-                .iter()
-                .map(|p| p.size.filter(|size| *size > Pixels::ZERO))
-                .collect::<Option<Vec<_>>>()
-        {
-            return bases;
+    pub(crate) fn dock_split() -> Self {
+        Self {
+            proportional: true,
+            ..Self::default()
         }
-        self.sizes.clone()
+    }
+
+    /// Preferred slot sizes as one complete set. These weights survive
+    /// constraint, visibility and viewport changes without renormalizing on save.
+    pub(crate) fn preferred_sizes(&self) -> Vec<Pixels> {
+        self.panels
+            .iter()
+            .zip(&self.sizes)
+            .map(|(panel, measured)| panel.size.unwrap_or(*measured))
+            .collect()
     }
 
     /// Programmatically resize the panel at `ix` to `size`, redistributing
@@ -93,21 +91,22 @@ impl ResizableState {
         &mut self,
         ix: usize,
         size: Pixels,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if ix >= self.sizes.len() {
+        let Some(panel) = self.panels.get(ix).filter(|p| !p.hidden) else {
             return;
-        }
-        if ix + 1 < self.sizes.len() {
-            self.resize_panel_at_handle(ix, size, window, cx);
-        } else if ix > 0 {
-            // Last panel: drive its size by resizing the previous sibling so
-            // the freed space lands here.
-            let delta = self.sizes[ix] - size;
-            let prev = self.sizes[ix - 1];
-            self.resize_panel_at_handle(ix - 1, prev + delta, window, cx);
-        }
+        };
+        let delta = size - panel.bounds.size.along(self.axis);
+        let (left, travel) = if self.panels[ix + 1..].iter().any(|p| !p.hidden) {
+            (ix, delta)
+        } else if let Some(left) = self.panels[..ix].iter().rposition(|p| !p.hidden) {
+            (left, -delta)
+        } else {
+            return;
+        };
+        self.begin_resize(left, px(0.));
+        self.move_divider(travel, cx);
         self.done_resizing(cx);
     }
 
@@ -121,6 +120,7 @@ impl ResizableState {
         ix: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        self.drag = None;
         let panel_state = ResizablePanelState {
             size,
             ..Default::default()
@@ -158,6 +158,7 @@ impl ResizableState {
     /// undo exactly that decision. Slots the caller left unconstrained keep
     /// whatever they had.
     pub(crate) fn adopt_sizes(&mut self, sizes: &[Option<Pixels>], cx: &mut Context<Self>) {
+        self.drag = None;
         let mut changed = false;
         for (ix, size) in sizes.iter().enumerate() {
             // The preference is mirrored exactly, `None` included. That is the
@@ -215,6 +216,7 @@ impl ResizableState {
         }
 
         if changed {
+            self.drag = None;
             // We need to make sure the total size is in line with the container size.
             self.adjust_to_container_size(cx);
         }
@@ -252,9 +254,8 @@ impl ResizableState {
         let size = bounds.size.along(self.axis);
         // Initialize an unsized slot from its first layout. Keep the flex
         // basis separate from the measured extent: a sibling at its floor
-        // can make the latter smaller on resize or restore. Drags and the
-        // dock's snapshot both read the measured sizes.
-        if self.panels[panel_ix].size.is_none() && self.sizes[panel_ix] == PANEL_MIN_SIZE {
+        // can make the latter smaller on resize or restore.
+        if self.panels[panel_ix].size.is_none() && size > Pixels::ZERO {
             self.panels[panel_ix].size = Some(size);
         }
         self.sizes[panel_ix] = size;
@@ -267,16 +268,13 @@ impl ResizableState {
     pub fn remove_panel(&mut self, panel_ix: usize, cx: &mut Context<Self>) {
         self.panels.remove(panel_ix);
         self.sizes.remove(panel_ix);
-        if let Some(resizing_panel_ix) = self.resizing_panel_ix {
-            if resizing_panel_ix > panel_ix {
-                self.resizing_panel_ix = Some(resizing_panel_ix - 1);
-            }
-        }
+        self.drag = None;
         self.adjust_to_container_size(cx);
     }
 
     /// Reset the panel at `panel_ix` while preserving its current size.
     pub fn reset_panel(&mut self, panel_ix: usize, cx: &mut Context<Self>) {
+        self.drag = None;
         let old_size = self.sizes[panel_ix];
 
         self.panels[panel_ix] = ResizablePanelState::default();
@@ -286,6 +284,7 @@ impl ResizableState {
 
     /// Remove all panel state.
     pub fn clear(&mut self) {
+        self.drag = None;
         self.panels.clear();
         self.sizes.clear();
     }
@@ -297,114 +296,43 @@ impl ResizableState {
     }
 
     pub(crate) fn done_resizing(&mut self, cx: &mut Context<Self>) {
-        self.resizing_panel_ix = None;
+        self.drag = None;
         cx.emit(ResizablePanelEvent::Resized);
     }
 
-    fn panel_size_range(&self, ix: usize) -> Range<Pixels> {
-        let Some(panel) = self.panels.get(ix) else {
-            return PANEL_MIN_SIZE..Pixels::MAX;
-        };
-
-        panel.size_range.clone()
+    fn begin_resize(&mut self, left: usize, pointer: Pixels) {
+        self.drag = DividerDrag::new(left, pointer, self);
     }
 
-    fn sync_real_panel_sizes(&mut self, _: &App) {
-        for (i, panel) in self.panels.iter().enumerate() {
-            self.sizes[i] = panel.bounds.size.along(self.axis);
+    fn move_divider(&mut self, pointer: Pixels, cx: &mut Context<Self>) {
+        let Some(drag) = &self.drag else { return };
+        if drag.container != self.container_size() {
+            // A window or enclosing split resized during the press. Re-anchor
+            // to the newly laid-out edge, retaining the original contact offset.
+            let seam =
+                (self.panels[drag.right].bounds.origin - self.bounds.origin).along(self.axis);
+            self.begin_resize(drag.left, seam + drag.grip);
         }
-    }
-
-    /// Resize the panel at `ix` by treating `ix` as the drag-handle position
-    /// (the handle that sits between panel `ix` and panel `ix + 1`). Returns
-    /// early on the last panel since there is no handle below it.
-    ///
-    /// This is the worker behind drag interactions and the public
-    /// [`Self::resize_panel`] API.
-    fn resize_panel_at_handle(
-        &mut self,
-        ix: usize,
-        size: Pixels,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let old_sizes = self.sizes.clone();
-
-        let mut ix = ix;
-        // Only resize the left panels.
-        if ix >= old_sizes.len() - 1 {
-            return;
-        }
-        let container_size = self.container_size();
-        self.sync_real_panel_sizes(cx);
-
-        let move_changed = size - old_sizes[ix];
-        if move_changed == px(0.) {
-            return;
-        }
-
-        let size_range = self.panel_size_range(ix);
-        let new_size = size.clamp(size_range.start, size_range.end);
-        let is_expand = move_changed > px(0.);
-
-        let main_ix = ix;
-        let mut new_sizes = old_sizes.clone();
-
-        if is_expand {
-            let mut changed = new_size - old_sizes[ix];
-            new_sizes[ix] = new_size;
-
-            while changed > px(0.) && ix < old_sizes.len() - 1 {
-                ix += 1;
-                // A fixed panel only gives up space to a drag on its own handle.
-                if self.panels[ix].fixed && ix != main_ix + 1 {
-                    continue;
-                }
-                let size_range = self.panel_size_range(ix);
-                let available_size = (new_sizes[ix] - size_range.start).max(px(0.));
-                let to_reduce = changed.min(available_size);
-                new_sizes[ix] -= to_reduce;
-                changed -= to_reduce;
+        let Some(drag) = &self.drag else { return };
+        let (sizes, bases) = drag.fit(pointer - drag.pointer, self.proportional);
+        let mut changed = false;
+        for (ix, basis) in bases.into_iter().enumerate() {
+            if self.panels[ix].size != basis {
+                self.panels[ix].size = basis;
+                changed = true;
             }
-        } else {
-            let mut changed = new_size - size;
-            new_sizes[ix] = new_size;
-
-            while changed > px(0.) && ix > 0 {
-                ix -= 1;
-                if self.panels[ix].fixed {
-                    continue;
-                }
-                let size_range = self.panel_size_range(ix);
-                let available_size = (new_sizes[ix] - size_range.start).max(px(0.));
-                let to_reduce = changed.min(available_size);
-                changed -= to_reduce;
-                new_sizes[ix] -= to_reduce;
-            }
-
-            new_sizes[main_ix + 1] += old_sizes[main_ix] - size - changed;
         }
-
-        // If total size exceeds container size, adjust the main panel
-        let total_size: Pixels = new_sizes.iter().map(|s| s.as_f32()).sum::<f32>().into();
-        if total_size > container_size {
-            let overflow = total_size - container_size;
-            new_sizes[main_ix] = (new_sizes[main_ix] - overflow).max(size_range.start);
+        if changed {
+            self.sizes = sizes;
+            cx.notify();
         }
-
-        for (i, _) in old_sizes.iter().enumerate() {
-            let size = new_sizes[i];
-            self.panels[i].size = Some(size);
-        }
-        self.sizes = new_sizes;
-        cx.notify();
     }
 
     /// Adjust panel sizes according to the container size.
     ///
     /// When the container size changes, the panels should take up the same percentage as they did before.
     fn adjust_to_container_size(&mut self, cx: &mut Context<Self>) {
-        if self.container_size().is_zero() {
+        if self.proportional || self.container_size().is_zero() {
             return;
         }
 
@@ -468,6 +396,138 @@ pub(crate) struct ResizablePanelState {
     bounds: Bounds<Pixels>,
     /// See [`ResizablePanel::fixed`].
     pub(crate) fixed: bool,
+    hidden: bool,
+}
+
+/// One pointer press owns one immutable layout. Reversing direction solves
+/// from the same geometry even if several input events arrive between paints.
+#[derive(Debug, Clone)]
+struct DividerDrag {
+    left: usize,
+    right: usize,
+    pointer: Pixels,
+    grip: Pixels,
+    container: Pixels,
+    slots: Vec<DragSlot>,
+}
+
+#[derive(Debug, Clone)]
+struct DragSlot {
+    extent: Pixels,
+    basis: Option<Pixels>,
+    range: Range<Pixels>,
+    hidden: bool,
+    fixed: bool,
+}
+
+impl DividerDrag {
+    fn new(left: usize, pointer: Pixels, group: &ResizableState) -> Option<Self> {
+        let panels = &group.panels;
+        let axis = group.axis;
+        let right = (left + 1..panels.len()).find(|&i| !panels[i].hidden)?;
+        let seam = (panels[right].bounds.origin - group.bounds.origin).along(axis);
+        let slots = panels
+            .iter()
+            .map(|p| DragSlot {
+                extent: if p.hidden {
+                    px(0.)
+                } else {
+                    p.bounds.size.along(axis)
+                },
+                basis: p.size,
+                range: p.size_range.clone(),
+                fixed: p.fixed,
+                hidden: p.hidden,
+            })
+            .collect();
+        Some(Self {
+            left,
+            right,
+            pointer,
+            grip: pointer - seam,
+            container: group.container_size(),
+            slots,
+        })
+    }
+
+    fn fit(&self, travel: Pixels, proportional: bool) -> (Vec<Pixels>, Vec<Option<Pixels>>) {
+        let mut sizes: Vec<_> = self.slots.iter().map(|s| s.extent).collect();
+        let mut bases: Vec<_> = self.slots.iter().map(|s| s.basis).collect();
+        let expanding = travel >= px(0.);
+        let (receiver, donor) = if expanding {
+            (self.left, self.right)
+        } else {
+            (self.right, self.left)
+        };
+        let capacity = (self.slots[receiver].range.end - sizes[receiver]).max(px(0.));
+        let mut remaining = travel.abs().min(capacity);
+        let count = if expanding {
+            sizes.len() - donor
+        } else {
+            donor + 1
+        };
+        for distance in 0..count {
+            if remaining <= px(0.) {
+                break;
+            }
+            let ix = if expanding {
+                donor + distance
+            } else {
+                donor - distance
+            };
+            let slot = &self.slots[ix];
+            if slot.hidden || (slot.fixed && ix != donor) {
+                continue;
+            }
+            let amount = remaining.min((slot.extent - slot.range.start).max(px(0.)));
+            sizes[ix] -= amount;
+            sizes[receiver] += amount;
+            remaining -= amount;
+        }
+        if sizes[receiver] == self.slots[receiver].extent {
+            return (sizes, bases);
+        }
+
+        // Flex fits free slots in proportion to their weights. A minimum
+        // gives a slot extra pixels, so its weight per pixel is lower. Use
+        // the free-slot scale to translate only the edited extents back to
+        // weights, preserving every untouched slot's latent preference.
+        let unit = self
+            .slots
+            .iter()
+            .filter(|slot| !slot.hidden && slot.extent > px(0.))
+            .map(|slot| slot.basis.unwrap_or(slot.extent) / slot.extent)
+            .fold(0.0_f32, f32::max);
+        let mut old_total = px(0.);
+        let mut new_total = px(0.);
+        for (ix, slot) in self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| !slot.hidden)
+        {
+            let old = slot.basis.unwrap_or(slot.extent);
+            let weight = if !proportional {
+                sizes[ix]
+            } else if sizes[ix] == slot.extent {
+                old
+            } else {
+                sizes[ix] * unit
+            };
+            old_total += old;
+            new_total += weight;
+            bases[ix] = Some(weight);
+        }
+        // Keep the visible slots' combined share relative to hidden siblings.
+        if proportional && new_total > px(0.) {
+            for (basis, slot) in bases.iter_mut().zip(&self.slots) {
+                if !slot.hidden {
+                    *basis = basis.map(|weight| weight * (old_total / new_total));
+                }
+            }
+        }
+        (sizes, bases)
+    }
 }
 
 #[cfg(test)]
@@ -486,6 +546,36 @@ mod tests {
     use super::{
         ResizableState, ResizeHandleContext, ResizeHandleState, h_resizable, resizable_panel,
     };
+
+    #[test]
+    fn repeated_travel_uses_the_press_layout_and_keeps_latent_weights() {
+        let mut group = ResizableState::dock_split();
+        // The hidden slot lies at the handle. The next visible neighbor is
+        // already held at its minimum; the far sibling supplies the space.
+        for (extent, basis, min, hidden) in [
+            (200., 200., 168., false),
+            (250., 250., 100., true),
+            (364., 100., 364., false),
+            (436., 436., 176., false),
+        ] {
+            group.panels.push(super::ResizablePanelState {
+                size: Some(px(basis)),
+                size_range: px(min)..Pixels::MAX,
+                bounds: gpui::Bounds::new(point(px(0.), px(0.)), size(px(extent), px(200.))),
+                hidden,
+                fixed: false,
+            });
+        }
+        let drag = super::DividerDrag::new(0, px(198.), &group).unwrap();
+        let (expected, bases) = drag.fit(px(100.), true);
+        assert_eq!(expected, [px(300.), px(0.), px(364.), px(336.)]);
+        assert_eq!(bases, [300., 250., 100., 336.].map(|w| Some(px(w))));
+        let (limited, _) = drag.fit(px(-500.), true);
+        assert_eq!(limited, [px(168.), px(0.), px(396.), px(436.)]);
+        assert_eq!(drag.fit(px(100.), true), (expected, bases));
+        let (_, restored) = drag.fit(px(0.), true);
+        assert_eq!(restored, [200., 250., 100., 436.].map(|w| Some(px(w))));
+    }
 
     struct MixedSizingHarness {
         width: Pixels,
@@ -897,7 +987,7 @@ mod tests {
         );
 
         state.read_with(cx, |state, _| {
-            assert_eq!(state.sizes(), &vec![px(220.), px(180.)]);
+            assert_eq!(state.sizes(), &vec![px(222.), px(178.)]);
         });
         assert_eq!(resizes.get(), 1);
     }
@@ -931,8 +1021,8 @@ mod tests {
                     cx,
                 );
             }
-            assert_eq!(state.read(cx).resizing_panel_ix, Some(0));
-            assert_eq!(state.read(cx).sizes(), &vec![px(220.), px(180.)]);
+            assert_eq!(state.read(cx).drag.as_ref().map(|d| d.left), Some(0));
+            assert_eq!(state.read(cx).sizes(), &vec![px(222.), px(178.)]);
             assert_eq!(resizes.get(), 0);
 
             // Repeated release and subsequent movement must not reuse the
@@ -957,8 +1047,8 @@ mod tests {
                 .to_platform_input(),
                 cx,
             );
-            assert_eq!(state.read(cx).resizing_panel_ix, None);
-            assert_eq!(state.read(cx).sizes(), &vec![px(220.), px(180.)]);
+            assert_eq!(state.read(cx).drag.as_ref().map(|d| d.left), None);
+            assert_eq!(state.read(cx).sizes(), &vec![px(222.), px(178.)]);
             assert_eq!(resizes.get(), 1);
         });
     }
@@ -978,11 +1068,11 @@ mod tests {
             Modifiers::default(),
         );
         cx.update(|window, cx| {
-            assert_eq!(state.read(cx).resizing_panel_ix, Some(0));
+            assert_eq!(state.read(cx).drag.as_ref().map(|d| d.left), Some(0));
             window.draw(cx).clear(cx);
             state.update(cx, |state, cx| state.resize_panel(0, px(210.), window, cx));
             cx.stop_active_drag(window);
-            assert_eq!(state.read(cx).resizing_panel_ix, None);
+            assert_eq!(state.read(cx).drag.as_ref().map(|d| d.left), None);
 
             // Cancel after painting the active index, then deliver queued
             // events without replacing that frame's listeners.
@@ -1006,7 +1096,7 @@ mod tests {
                 cx,
             );
             assert_eq!(state.read(cx).sizes(), &vec![px(210.), px(190.)]);
-            assert_eq!(state.read(cx).resizing_panel_ix, None);
+            assert_eq!(state.read(cx).drag.as_ref().map(|d| d.left), None);
             assert_eq!(resizes.get(), 0);
         });
     }

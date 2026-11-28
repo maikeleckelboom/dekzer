@@ -1,9 +1,9 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    Along, AnyElement, App, AppContext, Axis, Bounds, Context, Element, ElementId, Empty, Entity,
-    EventEmitter, InteractiveElement as _, IntoElement, IsZero as _, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Render, RenderOnce, Style, StyleRefinement, Styled, Window, div,
+    Along, AnyElement, App, Axis, Bounds, Element, ElementId, Empty, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, IsZero as _, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, RenderOnce, Style, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder,
 };
 
@@ -13,14 +13,6 @@ use super::{ResizableState, ResizeHandleRenderer, resizable_panel, resize_handle
 
 pub enum ResizablePanelEvent {
     Resized,
-}
-
-#[derive(Clone)]
-pub(crate) struct DragPanel;
-impl Render for DragPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        Empty
-    }
 }
 
 /// A group of resizable panels.
@@ -146,8 +138,28 @@ impl RenderOnce for ResizablePanelGroup {
         let panels_count = self.children.len();
         state.update(cx, |state, cx| {
             state.sync_panels_count(self.axis, panels_count, cx);
+            for (slot, panel) in state.panels.iter_mut().zip(&self.children) {
+                let hidden = !panel.visible;
+                if slot.hidden != hidden || (panel.visible && slot.size_range != panel.size_range) {
+                    state.drag = None;
+                }
+                slot.hidden = hidden;
+            }
         });
-
+        let model = state.read(cx);
+        let visible_weight = model
+            .proportional
+            .then(|| {
+                model
+                    .panels
+                    .iter()
+                    .filter(|slot| !slot.hidden)
+                    .map(|slot| slot.size.filter(|size| *size > Pixels::ZERO))
+                    .sum::<Option<Pixels>>()
+            })
+            .flatten()
+            .filter(|total| *total > Pixels::ZERO);
+        let mut previous_visible = None;
         container
             .id(self.id)
             .size_full()
@@ -164,6 +176,10 @@ impl RenderOnce for ResizablePanelGroup {
                     .map(|(ix, mut panel)| {
                         panel.panel_ix = ix;
                         panel.axis = self.axis;
+                        panel.visible_weight = visible_weight;
+                        if panel.visible {
+                            panel.handle_after = previous_visible.replace(ix);
+                        }
                         panel.state = Some(state.clone());
                         panel.handle_appearance = self.handle_appearance.clone();
                         panel
@@ -183,7 +199,7 @@ impl RenderOnce for ResizablePanelGroup {
 
                         state.bounds = bounds;
 
-                        if size_changed {
+                        if size_changed && !state.proportional {
                             state.adjust_to_container_size(cx);
                             // The adjustment lands after this frame's layout has
                             // already been computed, and a notify raised during a
@@ -243,6 +259,8 @@ impl RenderOnce for ResizablePanelGroup {
 pub struct ResizablePanel {
     axis: Axis,
     panel_ix: usize,
+    handle_after: Option<usize>,
+    visible_weight: Option<Pixels>,
     state: Option<Entity<ResizableState>>,
     /// Initial size is the size that the panel has when it is created.
     initial_size: Option<Pixels>,
@@ -260,6 +278,8 @@ impl ResizablePanel {
     pub(super) fn new() -> Self {
         Self {
             panel_ix: 0,
+            handle_after: None,
+            visible_weight: None,
             initial_size: None,
             state: None,
             size_range: (PANEL_MIN_SIZE..Pixels::MAX),
@@ -326,8 +346,8 @@ impl RenderOnce for ResizablePanel {
         let state = self
             .state
             .expect("BUG: The `state` in ResizablePanel should be present.");
-        let panel_state = state
-            .read(cx)
+        let model = state.read(cx);
+        let panel_state = model
             .panels
             .get(self.panel_ix)
             .expect("BUG: The `index` of ResizablePanel should be one of in `state`.");
@@ -369,6 +389,18 @@ impl RenderOnce for ResizablePanel {
                 .flex_basis(initial_size)
             })
             .map(|this| match panel_state.size {
+                Some(weight) if let Some(total) = self.visible_weight => this
+                    .flex_basis(gpui::relative(weight / total))
+                    .flex_shrink_1()
+                    .flex_grow_0(),
+                // Before all visible dock slots have weights, honor explicit
+                // pixel sizes and give only unsized slots the remaining space.
+                Some(size) if model.proportional => {
+                    this.flex_basis(size).flex_grow_0().flex_shrink_1()
+                }
+                None if model.proportional => {
+                    this.flex_basis(Pixels::ZERO).flex_grow_1().flex_shrink_1()
+                }
                 Some(size) => this.flex_basis(size.min(size_range.end).max(size_range.start)),
                 None => this,
             })
@@ -393,20 +425,19 @@ impl RenderOnce for ResizablePanel {
                 }
             })
             .children(self.children)
-            .when(self.panel_ix > 0, |this| {
-                let ix = self.panel_ix - 1;
+            .when_some(self.handle_after, |this, ix| {
                 this.child(
-                    resize_handle(("resizable-handle", ix), self.axis)
+                    resize_handle::<(), Empty>(("resizable-handle", ix), self.axis)
                         .when_some(self.handle_appearance.clone(), |handle, appearance| {
                             handle.with_appearance(appearance)
                         })
-                        .on_drag(DragPanel, move |drag_panel, _, _, cx| {
-                            cx.stop_propagation();
-                            // Set current resizing panel ix
+                        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                             state.update(cx, |state, _| {
-                                state.resizing_panel_ix = Some(ix);
+                                let pointer =
+                                    (event.position - state.bounds.origin).along(state.axis);
+                                state.begin_resize(ix, pointer);
                             });
-                            cx.new(|_| drag_panel.clone())
+                            cx.stop_propagation();
                         }),
                 )
             })
@@ -475,48 +506,37 @@ impl Element for ResizePanelGroupElement {
         window.on_mouse_event({
             let state = self.state.clone();
             let axis = self.axis;
+            let on_resize = self.on_resize.clone();
             move |e: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() {
+                if !phase.capture() || state.read(cx).drag.is_none() {
                     return;
                 }
-                let Some(ix) = state.read(cx).resizing_panel_ix else {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    state.update(cx, |state, cx| state.done_resizing(cx));
+                    on_resize(&state, window, cx);
                     return;
-                };
-
+                }
                 state.update(cx, |state, cx| {
-                    let panel = state.panels.get(ix).expect("BUG: invalid panel index");
-
-                    match axis {
-                        Axis::Horizontal => state.resize_panel_at_handle(
-                            ix,
-                            e.position.x - panel.bounds.left(),
-                            window,
-                            cx,
-                        ),
-                        Axis::Vertical => state.resize_panel_at_handle(
-                            ix,
-                            e.position.y - panel.bounds.top(),
-                            window,
-                            cx,
-                        ),
-                    }
-                    cx.notify();
-                })
+                    state.move_divider((e.position - state.bounds.origin).along(axis), cx);
+                });
             }
         });
 
-        // When any mouse up, stop dragging
         window.on_mouse_event({
             let state = self.state.clone();
             let on_resize = self.on_resize.clone();
-            move |_: &MouseUpEvent, phase, window, cx| {
-                if state.read(cx).resizing_panel_ix.is_none() {
+            move |e: &MouseUpEvent, phase, window, cx| {
+                if !phase.capture()
+                    || e.button != MouseButton::Left
+                    || state.read(cx).drag.is_none()
+                {
                     return;
                 }
-                if phase.bubble() {
-                    state.update(cx, |state, cx| state.done_resizing(cx));
-                    on_resize(&state, window, cx);
-                }
+                state.update(cx, |state, cx| {
+                    state.move_divider((e.position - state.bounds.origin).along(state.axis), cx);
+                    state.done_resizing(cx);
+                });
+                on_resize(&state, window, cx);
             }
         })
     }

@@ -498,7 +498,7 @@ impl DockArea {
         // A split target divides an existing slot, so the tree needs real
         // pixels to divide.
         if matches!(target, InsertTarget::Split { .. }) {
-            self.adopt_measured_sizes(destination, cx);
+            self.adopt_preferred_sizes(destination, cx);
         }
 
         // Read what the source group last told the panel *before* the edit,
@@ -612,7 +612,7 @@ impl DockArea {
         let Some(region) = self.placement_of_node(node) else {
             return;
         };
-        self.adopt_measured_sizes(region, cx);
+        self.adopt_preferred_sizes(region, cx);
         let Some(tree) = self.tree_mut(region) else {
             return;
         };
@@ -879,22 +879,8 @@ impl DockArea {
     /// an unconstrained slot as `None` and the writer emits `0.0` for it,
     /// which *this* reader maps back to `None` — but an older build has no
     /// notion of the sentinel and would construct a real zero-pixel panel from
-    /// it. Preference order is the split's measured size, then the tree's own
-    /// size, then [`PANEL_MIN_SIZE`] for a slot nothing has ever measured.
-    ///
-    /// The measurement wins because the tree does not track every change to
-    /// it. `ResizableState` only emits `Resized` from a finished drag, so that
-    /// is all the subscription in [`Self::split_entity`] writes back;
-    /// `adjust_to_container_size` rescales every slot silently on each window
-    /// resize, insert and remove. Preferring the tree would persist load-time
-    /// or last-drag pixels after a window resize, and worse, mix them: a slot
-    /// left `None` by a later insert would be filled from the current
-    /// measurement while its untouched siblings kept file-era numbers, so the
-    /// written ratio would match neither the file nor the screen. Reading the
-    /// measurement for every slot of a split writes one internally consistent
-    /// set, which is what the old `StackPanel::dump` did. When a slot is
-    /// hidden or clamped, save the split's preferred bases if known, so
-    /// reopening in a larger viewport restores the user's proportions.
+    /// it. Save each split's preferred shares in the same coordinate space.
+    /// For a slot that has never been laid out, use the tree or PANEL_MIN_SIZE.
     pub fn dump(&self, cx: &App) -> DockAreaState {
         let source = LivePanels::new(&self.panels, cx);
 
@@ -940,10 +926,7 @@ impl DockArea {
         let resolved = self
             .splits
             .get(&node_id)
-            .map(|cached| {
-                let hidden = children.iter().any(|child| !self.is_node_visible(child, cx));
-                cached.entity.read(cx).sizes_to_restore(hidden)
-            })
+            .map(|cached| cached.entity.read(cx).preferred_sizes())
             .unwrap_or_default();
 
         for (ix, size) in sizes.iter_mut().enumerate() {
@@ -1038,16 +1021,8 @@ impl DockArea {
                             // renormalizes everything it touches, which would
                             // otherwise undo the share an edit just decided.
                             //
-                            // What the tree decides is the *share*, not the
-                            // pixel count. The file holds absolute pixels
-                            // measured in whatever window last saved it, so
-                            // restoring into a different one leaves their
-                            // total off the container — and
-                            // `adjust_to_container_size` rescales the state to
-                            // the container on the very next pass. Adopting
-                            // the raw numbers would re-assert the stale total,
-                            // so hand over the share instead and both sides
-                            // already agree.
+                            // Resolve complete preferences in current group pixels;
+                            // an unsized slot still needs its first flex measurement.
                             state.adopt_sizes(&scale_sizes_to(state.container_size(), &sizes), cx);
                         });
                     }
@@ -1153,23 +1128,16 @@ impl DockArea {
             return cached.entity.clone();
         }
 
-        let entity = cx.new(|_| ResizableState::default());
-        // A drag on a resize handle changes only the measured sizes. Writing
-        // them straight back keeps the tree describing the layout the user
-        // arranged, which is what a later insert or removal scales from and
-        // what a region with no live split entity is dumped from.
-        //
-        // It does not make the tree authoritative on slot sizes generally, and
-        // `dump` does not treat it as such: only a finished drag arrives here,
-        // while `adjust_to_container_size` rewrites the measurements silently
-        // on every window resize. See [`Self::dump`].
+        let entity = cx.new(|_| ResizableState::dock_split());
+        // A completed gesture updates the tree once. Use the same preferred
+        // shares for later edits and for saving under a temporary constraint.
         let subscription =
             cx.subscribe(&entity, move |this, state, _: &ResizablePanelEvent, cx| {
                 let sizes: Vec<Option<Pixels>> = state
                     .read(cx)
-                    .sizes()
-                    .iter()
-                    .map(|size| Some(*size))
+                    .preferred_sizes()
+                    .into_iter()
+                    .map(Some)
                     .collect();
                 let Some(region) = this.placement_of_node(node) else {
                     return;
@@ -1248,13 +1216,13 @@ impl DockArea {
 
 /// Region lookup.
 impl DockArea {
-    /// Feed every split's measured size back into the tree before an edit
+    /// Feed each split's preferred shares, in current pixels, into the tree before an edit
     /// that has to divide space.
     ///
     /// Done here rather than continuously: the tree is the record of what the
     /// user arranged, and rewriting it on every layout pass would let a
     /// transient window size become the stored layout.
-    fn adopt_measured_sizes(&mut self, placement: DockPlacement, cx: &App) {
+    fn adopt_preferred_sizes(&mut self, placement: DockPlacement, cx: &App) {
         let measured: HashMap<NodeId, Vec<Pixels>> = self
             .splits
             .iter()
@@ -1264,7 +1232,17 @@ impl DockArea {
             // freeze a placeholder ratio into the tree, and every later edit
             // would divide space according to it.
             .filter(|(_, cached)| cached.entity.read(cx).container_size() > Pixels::ZERO)
-            .map(|(node, cached)| (*node, cached.entity.read(cx).sizes().clone()))
+            .map(|(node, cached)| {
+                let state = cached.entity.read(cx);
+                let mut sizes = state.preferred_sizes();
+                let total: Pixels = sizes.iter().copied().sum();
+                if total > px(0.) {
+                    for size in &mut sizes {
+                        *size = state.container_size() * (*size / total);
+                    }
+                }
+                (*node, sizes)
+            })
             .collect();
 
         if let Some(tree) = self.tree_mut(placement) {
@@ -1398,7 +1376,6 @@ impl DockArea {
                     .iter()
                     .map(|child| self.node_min_size(child, cx))
                     .collect();
-                let grows = minimums.iter().rposition(Option::is_some);
                 let panels: Vec<_> = children
                     .iter()
                     .zip(sizes.iter())
@@ -1408,13 +1385,7 @@ impl DockArea {
                             .visible(minimums[ix].is_some())
                             .size_range(minimums[ix].unwrap_or_default().along(axis)..Pixels::MAX)
                             .child(self.render_node(child, window, cx))
-                            // Only the last shown slot grows. Sized siblings can
-                            // still yield space to another slot at its minimum.
-                            .when_some(*size, |panel, size| {
-                                panel.size(size).when(Some(ix) != grows, |panel| {
-                                    panel.flex_grow_0().flex_shrink_1()
-                                })
-                            })
+                            .when_some(*size, |panel, size| panel.size(size))
                     })
                     .collect();
 
@@ -2524,14 +2495,9 @@ mod tests {
         );
     }
 
-    /// The tree only hears about slot sizes a drag finished on: the `Resized`
-    /// subscription fires from `done_resizing`, while every window resize
-    /// rescales `ResizableState::sizes()` silently. So `dump` reads the
-    /// measurement for a split it has on screen, and this pins that it does —
-    /// preferring the tree here would persist the described `300.0` after a
-    /// layout pass has already rescaled that slot to fit the window.
+    /// A viewport change must not rewrite the persisted weights.
     #[gpui::test]
-    fn a_dumped_split_writes_the_sizes_it_is_actually_drawn_at(cx: &mut TestAppContext) {
+    fn a_dumped_split_keeps_its_preferred_sizes(cx: &mut TestAppContext) {
         let (area, cx) = setup(cx);
         cx.update(|window, cx| {
             let alpha = TestPanel::new("Alpha", cx);
@@ -2567,11 +2533,7 @@ mod tests {
         let PanelInfo::Stack { sizes, .. } = &state.center.info else {
             panic!("the center writes a stack");
         };
-        assert_eq!(
-            sizes, &measured,
-            "the written sizes are the ones on screen, not the ones the tree \
-             was built from"
-        );
+        assert_eq!(sizes, &vec![px(300.), px(300.)]);
     }
 
     #[gpui::test]
