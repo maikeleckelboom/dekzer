@@ -509,7 +509,7 @@ impl LibraryPanel {
         rows
     }
     /// A section heading: its chevron collapses the section, the heading
-    /// opens the section's overview, and its trailing action adds to it.
+    /// opens its overview, and the adjacent plus adds a folder or playlist.
     fn section_header<A: Action + Clone>(
         &self,
         (section, title, location): (Section, &'static str, Location),
@@ -523,6 +523,13 @@ impl LibraryPanel {
         let browse = self.router.clone();
         let menu_action = action.clone();
         let (toggle, keys) = (cx.weak_entity(), cx.weak_entity());
+        let add = crate::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
+            .aria_description(add_label)
+            .tooltip(move |w, cx| Tooltip::new(add_label).build(w, cx))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                w.dispatch_action(Box::new(action.clone()), cx);
+            });
         section_row(
             title.into(),
             title.into(),
@@ -532,6 +539,7 @@ impl LibraryPanel {
             move |_, cx| {
                 let _ = toggle.update(cx, |s, cx| s.set_closed(section, open, cx));
             },
+            add,
         )
         .mt(px(SECTION_GAP))
         .on_click(move |e, w, cx| {
@@ -556,25 +564,6 @@ impl LibraryPanel {
             let _ = keys.update(cx, |s, cx| s.set_closed(section, closed, cx));
             cx.stop_propagation();
         })
-        .child(
-            // The trailing action is independent of the heading's overview.
-            div()
-                .ml_auto()
-                .flex_shrink_0()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    super::header::icon_button("add")
-                        .xsmall()
-                        .tab_stop(true)
-                        .icon(Icon::new(IconName::Plus).text_color(m.text_faint))
-                        .accessibility_label(add_label)
-                        .tooltip(add_label)
-                        .on_click(move |_, w, cx| {
-                            cx.stop_propagation();
-                            w.dispatch_action(Box::new(action.clone()), cx)
-                        }),
-                ),
-        )
         .context_menu(move |menu, _, _| {
             menu.item(
                 PopupMenuItem::new(add_label)

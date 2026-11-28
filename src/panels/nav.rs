@@ -1,7 +1,7 @@
 //! Rows shared by the navigation panels, and what they drag.
 use crate::{
     disclosure::Disclosure,
-    theme::{Materials, materials, size},
+    theme::{Materials, materials},
 };
 use gpui_kit::{
     component::{Icon, h_flex},
@@ -49,6 +49,7 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
 pub const ICON: f32 = crate::theme::size::ICON;
 /// Space between the leading icon column and the label.
 const ICON_GAP: f32 = 4.;
+const ROW_GAP: f32 = 6.;
 
 /// The surface every navigation row shares: height, insets, hover,
 /// selection and keyboard focus. Rows add their own leading column and label.
@@ -69,7 +70,7 @@ pub fn nav_surface(
         .h(px(ROW))
         .mx(px(8.))
         .px(px(10.))
-        .gap(px(6.))
+        .gap(px(ROW_GAP))
         .rounded(px(crate::theme::size::RADIUS))
         .flex_shrink_0()
         .items_center()
@@ -101,11 +102,7 @@ pub fn nav_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
-/// A section heading in a navigation list: its label, then its disclosure
-/// chevron, which only expands or collapses the section, then the rest of
-/// the row, which opens the section's overview. The label starts where the
-/// icons of the rows below it do, so the heading leads them without being
-/// indented itself. Callers add trailing actions after it.
+/// The two Library section headings share a title column and a pair of inline controls.
 pub fn section_row(
     id: ElementId,
     title: SharedString,
@@ -113,25 +110,27 @@ pub fn section_row(
     selected: bool,
     m: &Materials,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    add_button: impl IntoElement,
 ) -> Stateful<Div> {
     nav_surface(id, format!("Browse {title}").into(), selected, m)
-        // Let the trailing button use the row inset for its hit area.
-        .pr(px((ROW - size::ICON_BUTTON) / 2.))
         .aria_expanded(open)
         .font_weight(FontWeight::MEDIUM)
         .child(
             div()
+                .w(px(72.))
                 .flex_shrink(1.)
                 .min_w_0()
                 .truncate()
                 .child(title.clone()),
         )
         .child(
-            // The heading's letterforms sit just below the line box center.
-            div()
+            // Center both glyphs on the heading's letterforms.
+            h_flex()
+                .gap(px(ROW_GAP))
                 .flex_shrink_0()
                 .relative()
                 .top(px(1.))
-                .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle)),
+                .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle))
+                .child(add_button),
         )
 }

@@ -29,6 +29,7 @@ mod profile;
 mod queue;
 mod recording;
 mod release;
+mod row_icon_button;
 mod signal;
 mod spectral_history;
 mod spectrum;
