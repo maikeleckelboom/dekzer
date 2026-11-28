@@ -12,7 +12,7 @@ import subprocess
 import time
 import sys
 
-from PIL import Image
+from PIL import Image, ImageFilter, ImageStat
 
 user32 = C.windll.user32
 kernel = C.windll.kernel32
@@ -125,7 +125,8 @@ def find_window(pid):
     return next(iter(matches), None)
 
 
-def screenshot(hwnd, destination):
+def print_window(hwnd):
+    """Take one full-content PrintWindow sample and crop it to the window frame."""
     rect = W.RECT()
     user32.GetWindowRect(hwnd, C.byref(rect))
     width, height = rect.right - rect.left, rect.bottom - rect.top
@@ -147,12 +148,38 @@ def screenshot(hwnd, destination):
         if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(visible), C.sizeof(visible)) == 0:
             image = image.crop((visible.left - rect.left, visible.top - rect.top,
                                 visible.right - rect.left, visible.bottom - rect.top))
-        image.save(destination, lossless=True)
+        return image
     finally:
         gdi.SelectObject(mem, previous)
         gdi.DeleteObject(bitmap)
         gdi.DeleteDC(mem)
         user32.ReleaseDC(hwnd, dc)
+
+
+def detail(image):
+    """Edge energy of a reduced grayscale copy: how much the image shows."""
+    return ImageStat.Stat(image.convert("L").reduce(4).filter(ImageFilter.FIND_EDGES)).mean[0]
+
+
+def screenshot(hwnd, destination, attempts=1):
+    """Save a raw sample, or choose the highest edge score for a static reference.
+
+    Adjacent PrintWindow samples sometimes lose text and icons. An edge
+    score can help select a reference image. It cannot establish which
+    layers were displayed or whether every frame was complete.
+    """
+    if attempts == 1:
+        print_window(hwnd).save(destination, lossless=True)
+        return
+    best, best_detail = None, -1.0
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(0.08)
+        image = print_window(hwnd)
+        shown = detail(image)
+        if shown > best_detail:
+            best, best_detail = image, shown
+    best.save(destination, lossless=True)
 
 
 def profile(scenario, source):

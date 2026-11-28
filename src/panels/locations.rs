@@ -7,9 +7,12 @@
 //! the active Music Browser whether or not the panel is shown.
 use super::{
     Destination, PaneContent, PanelType, Router, Services,
-    nav::{DraggedFolder, INDENT, ROW},
+    nav::{DraggedFolder, INDENT},
 };
 use crate::disclosure::{Disclosure, VirtualFocus};
+
+/// A folder in the Locations tree.
+const ROW: f32 = crate::theme::size::ROW;
 use crate::{
     assets::FileIcon,
     catalog::Catalog,
@@ -35,6 +38,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
     key: "disqro.locations",
+    minimum_content: size(160., 104.),
     title: "Locations",
     icon: IconName::FolderOpen,
     instances: super::Instances::Single,
@@ -569,14 +573,7 @@ impl LocationsPanel {
                     .track_focus(&row_focus)
                     .tab_stop(true)
                     .focus_visible(|d| d.bg(m.control).text_color(m.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_ellipsis_middle()
-                            .child(label.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                     .on_click(open)
                     .when(available && !temporary, |d| {
                         let tip = path.display().to_string();
@@ -622,7 +619,7 @@ impl LocationsPanel {
             ListItem::new(row_id)
                 .h(px(ROW))
                 .p_0()
-                .rounded(px(5.))
+                .rounded(px(crate::theme::size::RADIUS))
                 .child(content)
         })
         .context_menu(move |_, entry, menu, _, cx| {

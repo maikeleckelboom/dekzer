@@ -742,9 +742,8 @@ impl Disc {
                     .min_w_0()
                     .flex_shrink(1.)
                     .truncate()
-                    .text_ellipsis_middle()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.))
+                    .text_size(px(crate::theme::size::TEXT))
                     .text_color(m.text)
                     .child(self.title.clone()),
             )
@@ -992,7 +991,7 @@ impl TableDelegate for Discs {
             .justify_center()
             .items_center()
             .px(px(12.))
-            .text_size(px(13.))
+            .text_size(px(crate::theme::size::TEXT))
             .text_color(materials(cx).text_muted)
             .child(self.empty.clone())
     }
@@ -1022,8 +1021,10 @@ impl TableDelegate for Discs {
             .size_full()
             .min_w_0()
             .gap(px(10.))
-            .text_size(px(13.))
-            .when(field.right_aligned(), |d| d.justify_end())
+            .text_size(px(crate::theme::size::TEXT))
+            .when(field.right_aligned(), |d| {
+                d.justify_end().font_features(crate::theme::tabular())
+            })
             .text_color(if field == Field::Title {
                 m.text
             } else {
@@ -1073,10 +1074,11 @@ impl TableDelegate for Discs {
             }
         };
         if field != Field::Title {
+            // Names end in an ellipsis; a folder path keeps both ends.
             return cell.child(
                 div()
                     .truncate()
-                    .text_ellipsis_middle()
+                    .when(field == Field::Path, |d| d.text_ellipsis_middle())
                     .child(row.label(field)),
             );
         }
@@ -1094,7 +1096,6 @@ impl TableDelegate for Discs {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_ellipsis_middle()
                             .text_color(m.text_faint)
                             .child(subtitle.to_owned()),
                     )
@@ -1128,7 +1129,6 @@ impl TableDelegate for Discs {
                 .id(("disc-title", crate::table::stable_element_key(row.key())))
                 .min_w_0()
                 .truncate()
-                .text_ellipsis_middle()
                 .child(label.clone())
                 .tooltip(move |w, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
@@ -1141,7 +1141,7 @@ impl TableDelegate for Discs {
             d.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.5))
+                    .text_size(px(crate::theme::size::LABEL))
                     .text_color(m.text_faint)
                     .child(format!("{n} CDs")),
             )

@@ -11,9 +11,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable,
-        button::{Button, ButtonVariants},
-        h_flex,
+        Icon, Sizable, h_flex,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -26,6 +24,7 @@ use plot::Plot;
 
 pub static TYPE: PanelType = PanelType {
     key: "disqro.spectrum",
+    minimum_content: size(224., 128.),
     title: "Spectrum",
     icon: IconName::AudioLines,
     instances: Instances::Multiple,
@@ -219,38 +218,24 @@ impl Render for Spectrum {
             .track_focus(&self.focus)
             .bg(m.canvas)
             .child(
-                h_flex()
-                    .h(px(32.))
-                    .px(px(9.))
-                    .gap(px(8.))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_sm()
-                            .text_color(m.text)
-                            .child(s.mode.label()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(m.text_muted)
-                            .child(unit),
-                    )
+                super::header::panel_header()
+                    .child(super::header::summary(s.mode.label(), &m))
+                    .child(super::header::detail(unit, &m))
                     .when(s.hold != Hold::Off, |row| {
                         row.child(
                             h_flex()
                                 .gap(px(4.))
                                 .child(div().w(px(10.)).h(px(1.)).bg(m.text_muted))
-                                .child(div().text_xs().text_color(m.text_muted).child("Hold")),
+                                .child(
+                                    div()
+                                        .text_size(px(crate::theme::size::TEXT_SMALL))
+                                        .text_color(m.text_muted)
+                                        .child("Hold"),
+                                ),
                         )
                     })
                     .child(
-                        Button::new("spectrum-settings")
-                            .ghost()
+                        super::header::icon_button("spectrum-settings")
                             .xsmall()
                             .icon(Icon::new(IconName::SlidersHorizontal))
                             .accessibility_label("Spectrum settings")

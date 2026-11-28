@@ -35,6 +35,7 @@ use gpui_kit::{
         button::*,
         dock::*,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+        scroll::{Scrollbar, ScrollbarMode},
         *,
     },
     prelude::*,
@@ -105,7 +106,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             "space",
             PlayPause,
-            Some("Disqro && !Input && !NavigationRow && !TransportControl"),
+            Some("Disqro && !Input && !NavigationRow && !TransportControl && !PanelIconButton"),
         ),
         KeyBinding::new("enter", PlaySelected, Some("DataTable")),
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
@@ -170,9 +171,9 @@ pub fn bind_keys(cx: &mut App) {
 /// Layouts written with another version are replaced by the default layout;
 /// the rest of the profile is kept.
 const LAYOUT_VERSION: usize = 3;
-const PLAYER_HEIGHT: f32 = 112.;
-const PLAYER_MIN: f32 = 96.;
-const PLAYER_MAX: f32 = 200.;
+const PLAYER_HEIGHT: f32 = 140.;
+const PLAYER_MIN: f32 = 128.;
+const PLAYER_MAX: f32 = 240.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
 
@@ -184,7 +185,7 @@ struct Tracked {
 
 /// Where a new pane goes.
 enum Place {
-    Group(NodeId),
+    Group(NodeId, Option<usize>),
     Beside(NodeId, gpui_kit::base::Placement, Option<Pixels>),
 }
 
@@ -206,6 +207,7 @@ impl Render for PlayerResize {
 pub struct Workspace {
     services: Services,
     dock: Entity<DockArea>,
+    dock_scroll: ScrollHandle,
     skin: Rc<SkinState>,
     panes: HashMap<PanelId, Tracked>,
     undo: Option<recovery::Checkpoint>,
@@ -354,7 +356,7 @@ impl Workspace {
                             if s.skin.can_open_beside(node) {
                                 Place::Beside(node, gpui_kit::base::Placement::Right, None)
                             } else {
-                                Place::Group(node)
+                                Place::Group(node, None)
                             }
                         });
                     s.open_browser(Some(destination.clone()), None, place, w, cx);
@@ -438,6 +440,7 @@ impl Workspace {
         let mut app = Self {
             services,
             dock,
+            dock_scroll: ScrollHandle::default(),
             skin,
             panes: HashMap::new(),
             undo: None,
@@ -486,7 +489,6 @@ impl Workspace {
         } else {
             app.reset(None, window, cx);
         }
-        app.set_customizing(false, window, cx);
         app.sync_active_browser(cx);
         if let Some(saved) = saved.queue.take()
             && !saved.queue.entries.is_empty()
@@ -684,6 +686,13 @@ impl Workspace {
                 self.close_pane(&pane, window, cx);
             }
             PaneEvent::Duplicate => self.duplicate(&pane, window, cx),
+            PaneEvent::Activated => {
+                let panes: Vec<_> = self.panes.values().map(|t| t.pane.clone()).collect();
+                for other in panes {
+                    let active = other == pane;
+                    other.update(cx, |p, cx| p.set_active(active, cx));
+                }
+            }
         }
     }
     /// Seed future browsers from the most recently used browser.
@@ -731,7 +740,7 @@ impl Workspace {
                 .and_then(|p| self.node_of(&p, cx))
                 .or_else(|| group_of(Home::Main))
             {
-                Some(node) => Place::Group(node),
+                Some(node) => Place::Group(node, None),
                 None => match (group_of(Home::Trailing), group_of(Home::Leading)) {
                     (Some(trailing), _) => Place::Beside(trailing, Left, None),
                     (None, Some(leading)) => Place::Beside(leading, Right, None),
@@ -739,11 +748,11 @@ impl Workspace {
                 },
             },
             Home::Leading => match group_of(Home::Leading) {
-                Some(node) => Place::Group(node),
+                Some(node) => Place::Group(node, None),
                 None => Place::Beside(root, Left, Some(px(LEADING_WIDTH))),
             },
             Home::Trailing => match group_of(Home::Trailing) {
-                Some(node) => Place::Group(node),
+                Some(node) => Place::Group(node, None),
                 None => Place::Beside(root, Right, Some(px(TRAILING_WIDTH))),
             },
         })
@@ -769,11 +778,11 @@ impl Workspace {
             d.add_panel(pane.clone(), DockPlacement::Center, None, window, cx);
             if first_group.is_some() {
                 match place {
-                    Some(Place::Group(node)) => d.move_panel(
+                    Some(Place::Group(node, ix)) => d.move_panel(
                         id,
                         InsertTarget::Tabs {
                             node,
-                            ix: None,
+                            ix,
                             activate: true,
                         },
                         window,
@@ -844,13 +853,9 @@ impl Workspace {
             .map(|c| c.record.clone())
             .unwrap_or_default();
         let pane = self.new_pane(ty, record, window, cx);
-        let beside = closed
-            .into_iter()
-            .flat_map(|c| c.beside)
-            .find_map(|id| self.pane_with(id, cx).and_then(|p| self.node_of(&p, cx)));
         let place = node
-            .map(Place::Group)
-            .or(beside.map(Place::Group))
+            .map(|node| Place::Group(node, None))
+            .or_else(|| self.closed_place(closed.as_ref()?, cx))
             .or_else(|| self.home_of(ty, cx));
         self.place(&pane, place, window, cx);
         if let Some(browser) = browser_of(&pane, cx) {
@@ -859,6 +864,22 @@ impl Workspace {
                 .update(cx, |r, cx| r.set_active(Some(&browser), cx));
         }
         pane
+    }
+    fn closed_place(&self, closed: &ClosedPanel, cx: &App) -> Option<Place> {
+        if let Some(next) = closed.before.and_then(|id| self.pane_with(id, cx)) {
+            let id = Self::panel_id(&next);
+            let tree = self.center(cx);
+            if let Some(node) = tree.find_panel_node(id)
+                && let Some(PaneRef::Tabs { panels, .. }) = tree.find_node(node).map(|n| n.kind())
+                && let Some(ix) = panels.iter().position(|peer| *peer == id)
+            {
+                return Some(Place::Group(node, Some(ix)));
+            }
+        }
+        closed.beside.iter().find_map(|id| {
+            let peer = self.pane_with(*id, cx)?;
+            self.node_of(&peer, cx).map(|node| Place::Group(node, None))
+        })
     }
     /// Opens a Music Browser, in `node` or the active content group, showing
     /// `destination` or the view `state` describes.
@@ -896,7 +917,13 @@ impl Workspace {
         match browser_of(pane, cx) {
             Some(browser) => {
                 let state = BrowserPane::new_tab_state(browser.read(cx), cx);
-                self.open_browser(None, Some(state), node.map(Place::Group), window, cx);
+                self.open_browser(
+                    None,
+                    Some(state),
+                    node.map(|node| Place::Group(node, None)),
+                    window,
+                    cx,
+                );
             }
             None => {
                 self.remember_layout(None, cx);
@@ -904,7 +931,7 @@ impl Workspace {
                 let (ty, mut record) = (p.ty, p.record(cx));
                 record.id = None;
                 let copy = self.new_pane(ty, record, window, cx);
-                self.place(&copy, node.map(Place::Group), window, cx);
+                self.place(&copy, node.map(|node| Place::Group(node, None)), window, cx);
             }
         }
     }
@@ -935,18 +962,23 @@ impl Workspace {
     }
     fn remove_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         let p = pane.read(cx);
-        let beside = self
+        let group = self
             .node_of(pane, cx)
             .map(|node| self.group_members(node, cx))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|other| other != pane)
-            .map(|other| other.read(cx).id)
-            .collect();
+            .unwrap_or_default();
+        let before = group
+            .windows(2)
+            .find(|pair| pair[0] == *pane)
+            .map(|pair| pair[1].read(cx).id);
         let closed = ClosedPanel {
             key: p.ty.key.to_string(),
             record: p.record(cx),
-            beside,
+            before,
+            beside: group
+                .iter()
+                .filter(|other| *other != pane)
+                .map(|other| other.read(cx).id)
+                .collect(),
         };
         // Keep the most recently closed instance of each type in the picker.
         self.closed.retain(|c| c.key != closed.key);
@@ -1406,17 +1438,10 @@ impl Workspace {
                 .update(cx, |p, cx| p.command(Command::Toggle, cx));
         }
     }
-    fn set_customizing(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.drag_checkpoint = None;
-        self.dock
-            .update(cx, |dock, cx| dock.set_locked(!enabled, window, cx));
-        cx.notify();
-    }
     fn workspace_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let prefs = self.prefs;
         let tray = self.tray_available();
-        let locked = self.dock.read(cx).is_locked();
         let can_undo = self.undo.is_some();
         let can_reopen = !self.closed.is_empty();
         Button::new("workspace")
@@ -1469,7 +1494,6 @@ impl Workspace {
                         }),
                 );
                 let (s1, s3, s4, s5) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
-                let customize = shell.clone();
                 let undo = shell.clone();
                 let reopen = shell.clone();
                 menu.item(
@@ -1480,13 +1504,6 @@ impl Workspace {
                         }),
                 )
                 .separator()
-                .item(
-                    PopupMenuItem::new(if locked { "Customize Layout" } else { "Done" }).on_click(
-                        move |_, w, cx| {
-                            let _ = customize.update(cx, |s, cx| s.set_customizing(locked, w, cx));
-                        },
-                    ),
-                )
                 .item(
                     PopupMenuItem::new("Undo Layout Change")
                         .disabled(!can_undo)
@@ -1544,18 +1561,6 @@ impl Workspace {
             .child(self.sidebar_button(Home::Leading, cx));
         let trailing = client()
             .flex_shrink_0()
-            .when(!self.dock.read(cx).is_locked(), |d| {
-                d.child(
-                    div().occlude().child(
-                        Button::new("finish-layout")
-                            .small()
-                            .label("Done")
-                            .icon(IconName::Check)
-                            .tooltip("Finish customizing layout")
-                            .on_click(cx.listener(|s, _, w, cx| s.set_customizing(false, w, cx))),
-                    ),
-                )
-            })
             .child(div().occlude().child(self.workspace_menu(cx)));
         // Equal flexible sides keep the search field centered in the window.
         h_flex()
@@ -1569,14 +1574,6 @@ impl Workspace {
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .child(
-                        h_flex()
-                            .w(px(38.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .child(img("brand/compact.png").size(px(18.))),
-                    )
                     .child(leading),
             )
             .child(
@@ -1672,9 +1669,6 @@ fn tab_menu(
     _: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let editing = workspace
-        .upgrade()
-        .is_some_and(|w| !w.read(cx).dock.read(cx).is_locked());
     let alone = workspace.upgrade().is_none_or(|w| {
         let w = w.read(cx);
         w.node_of(pane, cx)
@@ -1711,31 +1705,27 @@ fn tab_menu(
                 }),
             )
         })
-        .when(editing, |menu| {
-            menu.item(
-                PopupMenuItem::new("Split Right")
-                    .icon(IconName::SquareSplitHorizontal)
-                    .disabled(alone)
-                    .on_click(move |_, w, cx| {
-                        let _ = a.update(cx, |s, cx| {
-                            s.split(&p1, gpui_kit::base::Placement::Right, w, cx)
-                        });
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Split Down")
-                    .icon(IconName::SquareSplitVertical)
-                    .disabled(alone)
-                    .on_click(move |_, w, cx| {
-                        let _ = b.update(cx, |s, cx| {
-                            s.split(&p2, gpui_kit::base::Placement::Bottom, w, cx)
-                        });
-                    }),
-            )
-        })
-        .when(instance || arrangement.is_some() || editing, |menu| {
-            menu.separator()
-        })
+        .item(
+            PopupMenuItem::new("Split Right")
+                .icon(IconName::SquareSplitHorizontal)
+                .disabled(alone)
+                .on_click(move |_, w, cx| {
+                    let _ = a.update(cx, |s, cx| {
+                        s.split(&p1, gpui_kit::base::Placement::Right, w, cx)
+                    });
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Split Down")
+                .icon(IconName::SquareSplitVertical)
+                .disabled(alone)
+                .on_click(move |_, w, cx| {
+                    let _ = b.update(cx, |s, cx| {
+                        s.split(&p2, gpui_kit::base::Placement::Bottom, w, cx)
+                    });
+                }),
+        )
+        .separator()
         .item(Pane::close_item(pane, cx))
 }
 
@@ -1750,6 +1740,7 @@ impl Render for Workspace {
         let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
         let title = self.title_bar(window, cx);
         let player_height = self.player_height;
+        let minimum = self.dock.read(cx).center_min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
         let dock = if window.is_a11y_active() {
@@ -1931,13 +1922,40 @@ impl Render for Workspace {
                     cx.notify();
                 }
             }))
-            .child(TitleBar::new().h(px(40.)).pl(px(10.)).child(title))
+            .child(
+                TitleBar::new()
+                    .h(px(crate::theme::size::TITLE_BAR))
+                    .pl(px(6.))
+                    .child(title),
+            )
             .child(div().flex_1().min_h_0().relative().map(|area| {
                 if full_results {
                     area.bg(m.canvas).child(self.search.clone())
                 } else {
-                    area.child(dock)
-                        .when(empty, |d| d.child(self.empty_state(cx)))
+                    area.child(
+                        div()
+                            .id("workspace-viewport")
+                            .role(Role::Group)
+                            .aria_label("Workspace panels")
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.dock_scroll)
+                            .child(
+                                div()
+                                    .size_full()
+                                    .min_w(minimum.width)
+                                    .min_h(minimum.height)
+                                    .child(dock),
+                            ),
+                    )
+                    .child(
+                        div().absolute().inset_0().child(
+                            Scrollbar::new(&self.dock_scroll)
+                                .mode(ScrollbarMode::Always)
+                                .viewport_from_layout(),
+                        ),
+                    )
+                    .when(empty, |d| d.child(self.empty_state(cx)))
                 }
             }))
             .child(

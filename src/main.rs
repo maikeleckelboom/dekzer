@@ -29,6 +29,7 @@ mod profile;
 mod queue;
 mod recording;
 mod release;
+mod row_icon_button;
 mod signal;
 mod spectral_history;
 mod spectrum;
@@ -77,6 +78,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             diagnostics::observe_waveform_surfaces(cx);
+            diagnostics::watch_foreground(cx);
             theme::install(theme::Appearance::Dark, cx);
             workspace::bind_keys(cx);
             disclosure::bind_keys(cx);

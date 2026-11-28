@@ -24,7 +24,7 @@ const TREE_GAP: f32 = 4.;
 /// Space between the icon and the label.
 const LABEL_GAP: f32 = 6.;
 /// A message stands where the icon of an item at its depth would.
-const MESSAGE_INSET: f32 = crate::disclosure::SIZE + TREE_GAP;
+const MESSAGE_INSET: f32 = crate::row_icon_button::SIZE + TREE_GAP;
 
 pub(crate) struct TreeTable {
     pub(super) tree: Tree,
