@@ -488,7 +488,7 @@ impl Player {
             let selected = self.disc_view() == full;
             let tip = match &overview {
                 Some(o) if full && !enabled => o.unavailable_tip(reason, self.program.is_none()),
-                Some(_) => format!("{label} waveform Â· Alt+W"),
+                Some(_) => format!("{label} waveform · Alt+W"),
                 None => "The waveform of this recording".into(),
             };
             row = row.child(
@@ -498,12 +498,12 @@ impl Player {
                     .h_full()
                     .px(px(10.))
                     .rounded(px(0.))
-                    .rounded_t(px(5.))
+                    .rounded_t(px(crate::theme::size::RADIUS))
                     .label(label)
                     .text_size(px(crate::theme::size::TEXT_SMALL))
                     .text_color(if selected { m.text } else { m.text_faint })
                     .selected(selected)
-                    .when(selected, |b| b.bg(m.canvas))
+                    .when(selected, |b| b.bg(m.wave.lane))
                     .disabled(!enabled)
                     .tooltip(tip)
                     .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(full, cx))),
@@ -627,10 +627,10 @@ impl Player {
                 if full {
                     let mut label = s.track.title.clone();
                     if let Some(n) = s.track.display_number() {
-                        label = format!("{n:02} Â· {label}");
+                        label = format!("{n:02} · {label}");
                     }
                     if !s.source.available {
-                        label.push_str(" Â· Recording unavailable");
+                        label.push_str(" · Recording unavailable");
                     }
                     part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
                     if i > 0 {

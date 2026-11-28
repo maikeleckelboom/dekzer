@@ -20,9 +20,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable, WindowExt,
-        button::{Button, ButtonVariants},
-        h_flex,
+        Icon, Sizable, WindowExt, h_flex,
         input::{Input, InputEvent, InputState},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         tooltip::Tooltip,
@@ -36,6 +34,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
     key: "disqro.library",
+    minimum_content: size(168., 104.),
     title: "Library",
     icon: IconName::Library,
     instances: super::Instances::Single,
@@ -77,9 +76,9 @@ struct LibraryChanged;
 impl EventEmitter<LibraryChanged> for LibraryPanel {}
 
 /// Space above a section heading, separating it from the previous section.
-const SECTION_GAP: f32 = 8.;
+const SECTION_GAP: f32 = crate::theme::size::SECTION;
 /// Space between exploring the library and personal listening destinations.
-const GROUP_GAP: f32 = 8.;
+const GROUP_GAP: f32 = 12.;
 
 pub struct LibraryPanel {
     catalog: Entity<Catalog>,
@@ -416,11 +415,7 @@ impl LibraryPanel {
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
-            (
-                "Add Music Folder…",
-                IconName::Plus,
-                crate::workspace::AddMusicFolder,
-            ),
+            ("Add Music Folder…", crate::workspace::AddMusicFolder),
             cx,
         ));
         let collections: &[_] = if self.collections_closed {
@@ -457,7 +452,7 @@ impl LibraryPanel {
                 d.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.))
+                        .text_size(px(crate::theme::size::LABEL))
                         .text_color(m.text_faint)
                         .child(if status.starts_with("Reading") {
                             "Reading"
@@ -514,12 +509,12 @@ impl LibraryPanel {
         rows
     }
     /// A section heading: its chevron collapses the section, the heading
-    /// opens the section's overview, and its trailing action adds to it.
+    /// opens its overview, and the plus at the right adds a folder or playlist.
     fn section_header<A: Action + Clone>(
         &self,
         (section, title, location): (Section, &'static str, Location),
         current: Option<&Location>,
-        (add_label, add_icon, action): (&'static str, IconName, A),
+        (add_label, action): (&'static str, A),
         cx: &Context<Self>,
     ) -> AnyElement {
         let selected = current == Some(&location);
@@ -528,6 +523,13 @@ impl LibraryPanel {
         let browse = self.router.clone();
         let menu_action = action.clone();
         let (toggle, keys) = (cx.weak_entity(), cx.weak_entity());
+        let add = crate::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
+            .aria_description(add_label)
+            .tooltip(move |w, cx| Tooltip::new(add_label).build(w, cx))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                w.dispatch_action(Box::new(action.clone()), cx);
+            });
         section_row(
             title.into(),
             title.into(),
@@ -537,6 +539,7 @@ impl LibraryPanel {
             move |_, cx| {
                 let _ = toggle.update(cx, |s, cx| s.set_closed(section, open, cx));
             },
+            add,
         )
         .mt(px(SECTION_GAP))
         .on_click(move |e, w, cx| {
@@ -561,29 +564,10 @@ impl LibraryPanel {
             let _ = keys.update(cx, |s, cx| s.set_closed(section, closed, cx));
             cx.stop_propagation();
         })
-        .child(
-            // The trailing action is independent of the heading's overview.
-            div()
-                .flex_shrink_0()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Button::new("add")
-                        .ghost()
-                        .xsmall()
-                        .tab_stop(true)
-                        .icon(Icon::new(add_icon).size(px(14.)).text_color(m.text_faint))
-                        .accessibility_label(add_label)
-                        .tooltip(add_label)
-                        .on_click(move |_, w, cx| {
-                            cx.stop_propagation();
-                            w.dispatch_action(Box::new(action.clone()), cx)
-                        }),
-                ),
-        )
         .context_menu(move |menu, _, _| {
             menu.item(
                 PopupMenuItem::new(add_label)
-                    .icon(add_icon)
+                    .icon(IconName::Plus)
                     .action(Box::new(menu_action.clone())),
             )
         })
@@ -600,11 +584,7 @@ impl LibraryPanel {
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
-            (
-                "New Playlist",
-                IconName::Plus,
-                crate::workspace::NewPlaylist,
-            ),
+            ("New Playlist", crate::workspace::NewPlaylist),
             cx,
         )];
         if self.playlists_closed {
@@ -618,10 +598,10 @@ impl LibraryPanel {
                 rows.push(
                     h_flex()
                         .h(px(ROW))
-                        .mx(px(6.))
-                        .pl(px(8.))
-                        .pr(px(8.))
-                        .gap(px(4.))
+                        .mx(px(8.))
+                        .pl(px(10.))
+                        .pr(px(10.))
+                        .gap(px(6.))
                         .flex_shrink_0()
                         .items_center()
                         .key_context("LocationBar")
@@ -634,7 +614,7 @@ impl LibraryPanel {
                         .child(
                             Icon::new(IconName::Music2)
                                 .size(px(ICON))
-                                .mr(px(2.))
+                                .mr(px(4.))
                                 .text_color(m.accent),
                         )
                         .child(
@@ -800,9 +780,9 @@ impl Render for LibraryPanel {
                     .id("library")
                     .flex_1()
                     .min_h_0()
-                    .pt(px(4.))
-                    .pb(px(6.))
-                    .gap(px(1.))
+                    .pt(px(8.))
+                    .pb(px(8.))
+                    .gap(px(2.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(self.render_rows(cx)),

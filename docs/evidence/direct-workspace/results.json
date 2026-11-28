@@ -1,0 +1,789 @@
+{
+  "input": "Win32 client mouse messages on an isolated desktop. Tracking coordinates are physical screen pixels. Image coordinates are relative to the captured window. Motion timing runs from posting an input to GPUI prepaint.",
+  "fixture": "26 tracks, Analysis workspace, physically silent output",
+  "qualification_exe_sha256": "9c35888c3aef0518b72218d867f272a47194c567386cd848f5e77f8afcd6f293",
+  "before_144_dpi": [
+    {
+      "case": "slow, off-center grip",
+      "dpi": 144,
+      "initial": 1253,
+      "grip": -2,
+      "samples": [
+        {
+          "pointer": 1252,
+          "divider": 1253,
+          "travel": 1,
+          "error": -2
+        },
+        {
+          "pointer": 1259,
+          "divider": 1253,
+          "travel": 6,
+          "error": -9
+        },
+        {
+          "pointer": 1283,
+          "divider": 1283,
+          "travel": 22,
+          "error": -3
+        },
+        {
+          "pointer": 1223,
+          "divider": 1223,
+          "travel": -18,
+          "error": -3
+        },
+        {
+          "pointer": 1288,
+          "divider": 1288,
+          "travel": 25,
+          "error": -3
+        },
+        {
+          "pointer": 1250,
+          "divider": 1250,
+          "travel": 0,
+          "error": -3
+        }
+      ]
+    },
+    {
+      "case": "multi-slot reversal",
+      "dpi": 144,
+      "initial": 1250,
+      "grip": 0,
+      "samples": [
+        {
+          "pointer": 1198,
+          "divider": 1250,
+          "travel": -35,
+          "error": 52
+        },
+        {
+          "pointer": 860,
+          "divider": 860,
+          "travel": -260,
+          "error": 0
+        },
+        {
+          "pointer": 815,
+          "divider": 849,
+          "travel": -290,
+          "error": 34
+        },
+        {
+          "pointer": 860,
+          "divider": 860,
+          "travel": -260,
+          "error": 0
+        },
+        {
+          "pointer": 1198,
+          "divider": 1198,
+          "travel": -35,
+          "error": 0
+        },
+        {
+          "pointer": 1250,
+          "divider": 1250,
+          "travel": 0,
+          "error": 0
+        }
+      ]
+    },
+    {
+      "case": "nested burst",
+      "dpi": 144,
+      "initial": 472,
+      "grip": 0,
+      "samples": [
+        {
+          "pointer": 520,
+          "divider": 520,
+          "travel": 32,
+          "error": 0
+        },
+        {
+          "pointer": 472,
+          "divider": 472,
+          "travel": 0,
+          "error": 0
+        }
+      ]
+    },
+    {
+      "case": "hidden leading sibling",
+      "dpi": 144,
+      "initial": 998,
+      "grip": 0,
+      "samples": [
+        {
+          "pointer": 1016,
+          "divider": 998,
+          "travel": 12,
+          "error": -18
+        },
+        {
+          "pointer": 1080,
+          "divider": 828,
+          "travel": 55,
+          "error": -252
+        },
+        {
+          "pointer": 953,
+          "divider": 701,
+          "travel": -30,
+          "error": -252
+        },
+        {
+          "pointer": 1080,
+          "divider": 828,
+          "travel": 55,
+          "error": -252
+        },
+        {
+          "pointer": 998,
+          "divider": 746,
+          "travel": 0,
+          "error": -252
+        }
+      ]
+    }
+  ],
+  "before_virtualized_96_dpi": {
+    "window_dpi": 96,
+    "system_dpi": 144,
+    "samples": [
+      {
+        "gesture": "slow, off-center grip",
+        "initial": 1254,
+        "grip_logical_px": -2,
+        "pointer_expected_actual_px": [
+          [1253, 1256, 1254],
+          [1260, 1263, 1254],
+          [1284, 1287, 1284],
+          [1224, 1227, 1224],
+          [1289, 1292, 1289],
+          [1251, 1254, 1251]
+        ]
+      },
+      {
+        "gesture": "multi-slot reversal",
+        "initial": 1251,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1199, 1199, 1251],
+          [861, 861, 861],
+          [816, 851, 851],
+          [786, 851, 851],
+          [861, 861, 861],
+          [1199, 1199, 1199],
+          [1251, 1251, 1251]
+        ]
+      },
+      {
+        "gesture": "nested burst",
+        "initial": 473,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [521, 521, 521],
+          [473, 473, 473]
+        ]
+      },
+      {
+        "gesture": "hidden leading sibling",
+        "initial": 999,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1017, 1017, 999],
+          [1081, 1081, 830],
+          [954, 954, 702],
+          [1081, 1081, 830],
+          [999, 999, 747]
+        ]
+      },
+      {
+        "gesture": "resize window while held",
+        "initial": 999,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1017, 1017, 999],
+          [1051, 1051, 1052],
+          [999, 999, 999]
+        ]
+      },
+      {
+        "gesture": "nested split in scrolled dock",
+        "initial": 473,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [479, 479, 473],
+          [518, 518, 518],
+          [452, 452, 452],
+          [515, 515, 515],
+          [473, 473, 473]
+        ]
+      },
+      {
+        "gesture": "edit with hidden sidebar",
+        "initial": 800,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [806, 806, 800],
+          [842, 842, 599],
+          [874, 874, 603]
+        ]
+      }
+    ],
+    "round_trip_max_px": 255,
+    "hidden_restart_error_px": 0,
+    "shown_restart_error_px": 0,
+    "stable_saved_weights": false,
+    "private_mib_at_finish": 194.7,
+    "playing_after": true,
+    "playback": {
+      "device_errors": 0,
+      "decode_errors": 0,
+      "unchanged_ticks": 1,
+      "callbacks": 3152
+    }
+  },
+  "after_144_dpi": {
+    "window_dpi": 144,
+    "system_dpi": 144,
+    "samples": [
+      {
+        "gesture": "slow, off-center grip",
+        "initial": 1254,
+        "grip_logical_px": -2,
+        "pointer_expected_actual_px": [
+          [1253, 1256, 1256],
+          [1260, 1263, 1263],
+          [1284, 1287, 1287],
+          [1224, 1227, 1227],
+          [1289, 1292, 1292],
+          [1251, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "multi-slot reversal",
+        "initial": 1254,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1202, 1202, 1202],
+          [864, 864, 864],
+          [819, 849, 849],
+          [789, 849, 849],
+          [864, 864, 864],
+          [1202, 1202, 1202],
+          [1254, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "nested burst",
+        "initial": 472,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [520, 520, 520],
+          [472, 472, 472]
+        ]
+      },
+      {
+        "gesture": "nested horizontal",
+        "initial": 1744,
+        "grip_logical_px": 2,
+        "pointer_expected_actual_px": [
+          [1765, 1762, 1762],
+          [1699, 1696, 1696],
+          [1807, 1804, 1804],
+          [1747, 1744, 1744]
+        ]
+      },
+      {
+        "gesture": "nested vertical minimum",
+        "initial": 472,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [337, 337, 337],
+          [262, 325, 325],
+          [224, 325, 325],
+          [337, 337, 337],
+          [472, 472, 472]
+        ]
+      },
+      {
+        "gesture": "hidden leading sibling",
+        "initial": 1057,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1075, 1075, 1075],
+          [1139, 1139, 1139],
+          [1012, 1012, 1012],
+          [1139, 1139, 1139],
+          [1057, 1057, 1057]
+        ]
+      },
+      {
+        "gesture": "resize window while held",
+        "initial": 1254,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1272, 1272, 1272],
+          [1306, 1306, 1306],
+          [1254, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "nested split in scrolled dock",
+        "initial": 472,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [478, 478, 478],
+          [517, 517, 517],
+          [451, 451, 451],
+          [514, 514, 514],
+          [472, 472, 472]
+        ]
+      },
+      {
+        "gesture": "edit with hidden sidebar",
+        "initial": 1167,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1173, 1173, 1173],
+          [1209, 1209, 1209],
+          [1241, 1241, 1241]
+        ]
+      }
+    ],
+    "default_sidebar_widths": {
+      "left": 232.0,
+      "right": 300.0
+    },
+    "round_trip_max_px": 0,
+    "hidden_restart_error_px": 0,
+    "shown_restart_error_px": 0,
+    "stable_saved_weights": true,
+    "private_mib_at_finish": 259.2,
+    "playing_after": true,
+    "playback": {
+      "device_errors": 0,
+      "decode_errors": 0,
+      "unchanged_ticks": 1,
+      "callbacks": 3632
+    },
+    "paint": [
+      {
+        "pointer": 1258,
+        "expected": 1209,
+        "actual": 1209,
+        "capture_ms": 54.1
+      },
+      {
+        "pointer": 1290,
+        "expected": 1241,
+        "actual": 1241,
+        "capture_ms": 55.1
+      },
+      {
+        "pointer": 1215,
+        "expected": 1166,
+        "actual": 1166,
+        "capture_ms": 53.4
+      },
+      {
+        "pointer": 1317,
+        "expected": 1268,
+        "actual": 1268,
+        "capture_ms": 93.3
+      },
+      {
+        "pointer": 1227,
+        "expected": 1178,
+        "actual": 1178,
+        "capture_ms": 51.3
+      },
+      {
+        "pointer": 1254,
+        "expected": 1205,
+        "actual": 1205,
+        "capture_ms": 84.6
+      }
+    ],
+    "motion": {
+      "inputs": 55,
+      "median_input_interval_ms": 12.3,
+      "distinct_frames": 55,
+      "positions": [
+        1203,
+        1209,
+        1215,
+        1221,
+        1227,
+        1233,
+        1239,
+        1245,
+        1251,
+        1257,
+        1263,
+        1269,
+        1275,
+        1281,
+        1287,
+        1293,
+        1299,
+        1293,
+        1287,
+        1281,
+        1275,
+        1269,
+        1263,
+        1257,
+        1251,
+        1245,
+        1239,
+        1233,
+        1227,
+        1221,
+        1215,
+        1209,
+        1203,
+        1197,
+        1191,
+        1185,
+        1179,
+        1173,
+        1167,
+        1161,
+        1155,
+        1149,
+        1143,
+        1137,
+        1143,
+        1149,
+        1155,
+        1161,
+        1167,
+        1173,
+        1179,
+        1185,
+        1191,
+        1197,
+        1203
+      ],
+      "input_to_prepaint_median_ms": 5.1,
+      "input_to_prepaint_max_ms": 12.1
+    }
+  },
+  "after_virtualized_96_dpi": {
+    "window_dpi": 96,
+    "system_dpi": 144,
+    "samples": [
+      {
+        "gesture": "slow, off-center grip",
+        "initial": 1254,
+        "grip_logical_px": -2,
+        "pointer_expected_actual_px": [
+          [1253, 1256, 1256],
+          [1260, 1263, 1263],
+          [1284, 1287, 1287],
+          [1224, 1227, 1227],
+          [1289, 1292, 1292],
+          [1251, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "multi-slot reversal",
+        "initial": 1254,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1202, 1202, 1202],
+          [864, 864, 864],
+          [819, 851, 851],
+          [789, 851, 851],
+          [864, 864, 864],
+          [1202, 1202, 1202],
+          [1254, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "nested burst",
+        "initial": 473,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [521, 521, 521],
+          [473, 473, 473]
+        ]
+      },
+      {
+        "gesture": "nested horizontal",
+        "initial": 1743,
+        "grip_logical_px": 2,
+        "pointer_expected_actual_px": [
+          [1764, 1761, 1761],
+          [1698, 1695, 1695],
+          [1806, 1803, 1803],
+          [1746, 1743, 1743]
+        ]
+      },
+      {
+        "gesture": "nested vertical minimum",
+        "initial": 473,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [338, 338, 338],
+          [263, 326, 326],
+          [225, 326, 326],
+          [338, 338, 338],
+          [473, 473, 473]
+        ]
+      },
+      {
+        "gesture": "hidden leading sibling",
+        "initial": 1058,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1076, 1076, 1076],
+          [1140, 1140, 1140],
+          [1013, 1013, 1013],
+          [1140, 1140, 1140],
+          [1058, 1058, 1058]
+        ]
+      },
+      {
+        "gesture": "resize window while held",
+        "initial": 1254,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1272, 1272, 1272],
+          [1306, 1306, 1307],
+          [1254, 1254, 1254]
+        ]
+      },
+      {
+        "gesture": "nested split in scrolled dock",
+        "initial": 473,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [479, 479, 479],
+          [518, 518, 518],
+          [452, 452, 452],
+          [515, 515, 515],
+          [473, 473, 473]
+        ]
+      },
+      {
+        "gesture": "edit with hidden sidebar",
+        "initial": 1167,
+        "grip_logical_px": 0,
+        "pointer_expected_actual_px": [
+          [1173, 1173, 1173],
+          [1209, 1209, 1209],
+          [1241, 1241, 1241]
+        ]
+      }
+    ],
+    "default_sidebar_widths": {
+      "left": 232.0,
+      "right": 300.0
+    },
+    "round_trip_max_px": 0,
+    "hidden_restart_error_px": 0,
+    "shown_restart_error_px": 0,
+    "stable_saved_weights": true,
+    "private_mib_at_finish": 204.5,
+    "playing_after": true,
+    "playback": {
+      "device_errors": 0,
+      "decode_errors": 0,
+      "unchanged_ticks": 1,
+      "callbacks": 3326
+    }
+  },
+  "docking": {
+    "two visible browser instances": true,
+    "mixed group keeps its companion": true,
+    "restored tab order and geometry": true,
+    "playing after toggles": true,
+    "reordered within the group": true,
+    "cross-group tab docking": true,
+    "undo restores both groups": true,
+    "Queue split below browser and above its former companion": true,
+    "dock edits kept all instances": true,
+    "playing after dock edits": true,
+    "waveform preference survived rearrangement": true,
+    "restart restored tab geometry": true,
+    "restart restored split axes, tab order, selection and IDs": true,
+    "restart restored waveform preference": true
+  },
+  "constraints": {
+    "dpi": 144,
+    "initial_tabs": [
+      "Favorites",
+      "Library",
+      "Listening History",
+      "Queue",
+      "Reference Library"
+    ],
+    "restored_100_px_browser_width": 364.0,
+    "held_horizontal_drag": [
+      {
+        "x": 51.0,
+        "y": 109,
+        "width": 633.3333333333334,
+        "height": 416.0
+      },
+      {
+        "x": 51.0,
+        "y": 109,
+        "width": 530.0,
+        "height": 416.0
+      },
+      {
+        "x": 51.0,
+        "y": 109,
+        "width": 364.0,
+        "height": 416.0
+      },
+      {
+        "x": 51.0,
+        "y": 109,
+        "width": 364.0,
+        "height": 416.0
+      },
+      {
+        "x": 51.0,
+        "y": 109,
+        "width": 364.0,
+        "height": 416.0
+      }
+    ],
+    "held_vertical_drag": [
+      416.0,
+      344.0,
+      201.33333333333334,
+      178.0,
+      178.0
+    ],
+    "constrained_toolbar": [
+      {
+        "name": "Back \u00b7 Alt+Left",
+        "x": 60,
+        "y": 171,
+        "width": 45,
+        "height": 45,
+        "kind": "Button"
+      },
+      {
+        "name": "Forward \u00b7 Alt+Right",
+        "x": 108,
+        "y": 171,
+        "width": 45,
+        "height": 45,
+        "kind": "Button"
+      },
+      {
+        "name": "Location",
+        "x": 166,
+        "y": 171,
+        "width": 196,
+        "height": 46,
+        "kind": "Group"
+      },
+      {
+        "name": "Filter this view",
+        "x": 375,
+        "y": 171,
+        "width": 45,
+        "height": 45,
+        "kind": "Button"
+      },
+      {
+        "name": "View \u00b7 Tracks",
+        "x": 423,
+        "y": 171,
+        "width": 117,
+        "height": 45,
+        "kind": "Button"
+      },
+      {
+        "name": "Panel menu",
+        "x": 543,
+        "y": 171,
+        "width": 45,
+        "height": 45,
+        "kind": "Button"
+      }
+    ],
+    "constrained_navigation": [
+      "ancestor selection",
+      "Back",
+      "Forward",
+      "filter",
+      "view",
+      "panel menu"
+    ],
+    "small_window": {
+      "x": 51.0,
+      "y": 109,
+      "width": 364.0,
+      "height": 178.0
+    },
+    "scrollbars": {
+      "library_right": 980,
+      "viewport": {
+        "name": "Workspace panels",
+        "x": 51,
+        "y": 109,
+        "width": 1080,
+        "height": 411,
+        "kind": "Group"
+      },
+      "vertical_travel": 180.0,
+      "player_position_unchanged": true
+    },
+    "before_small_window_save": {
+      "x": 51.0,
+      "y": 109,
+      "width": 364.0,
+      "height": 178.0
+    },
+    "persisted_sizes": {
+      "horizontal": [
+        316.66977,
+        550.98224,
+        372.34796
+      ],
+      "vertical": [
+        171.28304,
+        508.717
+      ]
+    },
+    "restart": {
+      "x": 51.0,
+      "y": 109,
+      "width": 364.0,
+      "height": 178.0
+    },
+    "roomy_after_restart": {
+      "x": 51.0,
+      "y": 109,
+      "width": 364.0,
+      "height": 178.0
+    },
+    "restored_topology_and_browser_state": true
+  },
+  "keyboard": {
+    "system_dpi": 144,
+    "keyboard": {
+      "Enter on Filter opens the filter row": true,
+      "Escape closes the filter row": true,
+      "Space on View opens the view menu": true,
+      "Enter on the panel menu opens it": true
+    },
+    "tab-arrow": {
+      "before": "Queue",
+      "after": "Listening Statistics"
+    }
+  }
+}

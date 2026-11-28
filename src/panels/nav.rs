@@ -10,7 +10,8 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 
-pub const ROW: f32 = 26.;
+/// Library destinations, playlists and section headings.
+pub const ROW: f32 = crate::theme::size::NAV_ROW;
 /// Each level of the Locations filesystem tree.
 pub const INDENT: f32 = 14.;
 
@@ -34,20 +35,21 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
     let m = materials(cx);
     div()
         .px(px(10.))
-        .py(px(4.))
-        .rounded(px(5.))
+        .py(px(5.))
+        .rounded(px(crate::theme::size::RADIUS))
         .bg(m.overlay)
         .border_1()
         .border_color(m.control_line)
-        .text_size(px(13.))
+        .text_size(px(crate::theme::size::TEXT))
         .text_color(m.text)
         .child(label)
 }
 
 /// The leading icon column every navigation row shares.
-pub const ICON: f32 = 16.;
+pub const ICON: f32 = crate::theme::size::ICON;
 /// Space between the leading icon column and the label.
-const ICON_GAP: f32 = 2.;
+const ICON_GAP: f32 = 4.;
+const ROW_GAP: f32 = 6.;
 
 /// The surface every navigation row shares: height, insets, hover,
 /// selection and keyboard focus. Rows add their own leading column and label.
@@ -66,10 +68,10 @@ pub fn nav_surface(
         .focusable()
         .tab_stop(true)
         .h(px(ROW))
-        .mx(px(6.))
-        .px(px(8.))
-        .gap(px(4.))
-        .rounded(px(5.))
+        .mx(px(8.))
+        .px(px(10.))
+        .gap(px(ROW_GAP))
+        .rounded(px(crate::theme::size::RADIUS))
         .flex_shrink_0()
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
@@ -100,11 +102,7 @@ pub fn nav_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
-/// A section heading in a navigation list: its label, then its disclosure
-/// chevron, which only expands or collapses the section, then the rest of
-/// the row, which opens the section's overview. The label starts where the
-/// icons of the rows below it do, so the heading leads them without being
-/// indented itself. Callers add trailing actions after it.
+/// Both Library headings keep the chevron by the title and the add button at the right inset.
 pub fn section_row(
     id: ElementId,
     title: SharedString,
@@ -112,26 +110,29 @@ pub fn section_row(
     selected: bool,
     m: &Materials,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    add_button: impl IntoElement,
 ) -> Stateful<Div> {
     nav_surface(id, format!("Browse {title}").into(), selected, m)
         .aria_expanded(open)
         .font_weight(FontWeight::MEDIUM)
         .child(
             div()
+                .w(px(72.))
                 .flex_shrink(1.)
                 .min_w_0()
                 .truncate()
                 .child(title.clone()),
         )
         .child(
-            div()
+            // Center both glyphs on the heading's letterforms.
+            h_flex()
+                .gap(px(ROW_GAP))
+                .flex_grow_1()
                 .flex_shrink_0()
-                .ml(px(HEADING_DISCLOSURE_GAP))
-                .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle)),
+                .justify_between()
+                .relative()
+                .top(px(1.))
+                .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle))
+                .child(add_button),
         )
-        .child(div().flex_1())
 }
-
-/// The chevron's interactive area pads its glyph, so it overlaps the label
-/// slightly to keep the glyph visibly attached to it.
-const HEADING_DISCLOSURE_GAP: f32 = -5.;

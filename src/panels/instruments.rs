@@ -11,8 +11,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         Icon, Sizable,
-        button::{Button, ButtonVariants},
-        h_flex,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -25,6 +23,7 @@ use plot::Plot;
 
 pub static SPECTROGRAM: PanelType = PanelType {
     key: "disqro.spectrogram",
+    minimum_content: size(208., 128.),
     title: "Spectrogram",
     icon: IconName::Layers,
     instances: Instances::Multiple,
@@ -35,6 +34,7 @@ pub static SPECTROGRAM: PanelType = PanelType {
 };
 pub static STEREO_FIELD: PanelType = PanelType {
     key: "disqro.stereo-field",
+    minimum_content: size(176., 128.),
     title: "Stereo Field",
     icon: IconName::Radar,
     instances: Instances::Multiple,
@@ -329,8 +329,7 @@ impl Render for Instrument {
         };
         let label = format!("{} settings", config.title());
         let this = cx.weak_entity();
-        let button = Button::new("instrument-settings")
-            .ghost()
+        let button = super::header::icon_button("instrument-settings")
             .xsmall()
             .icon(Icon::new(IconName::SlidersHorizontal))
             .accessibility_label(label.clone())
@@ -347,25 +346,18 @@ impl Render for Instrument {
             .track_focus(&self.focus)
             .bg(m.canvas)
             .child(
-                h_flex()
-                    .h(px(32.))
-                    .flex_shrink_0()
-                    .px(px(9.))
-                    .gap(px(8.))
-                    .child(div().text_sm().text_color(m.text).child(name))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(m.text_muted)
-                            .child(if self.frozen { "Frozen" } else { detail }),
-                    )
+                super::header::panel_header()
+                    // The tab already names the default view.
+                    .when(name != config.title(), |row| {
+                        row.child(super::header::summary(name, &m))
+                    })
+                    .child(super::header::detail(
+                        if self.frozen { "Frozen" } else { detail },
+                        &m,
+                    ))
                     .when(matches!(config, Config::Spectral(_)), |row| {
                         row.child(
-                            Button::new("history-freeze")
-                                .ghost()
+                            super::header::icon_button("history-freeze")
                                 .xsmall()
                                 .icon(Icon::new(if self.frozen {
                                     IconName::Play
