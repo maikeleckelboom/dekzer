@@ -509,7 +509,7 @@ impl LibraryPanel {
         rows
     }
     /// A section heading: its chevron collapses the section, the heading
-    /// opens its overview, and the adjacent plus adds a folder or playlist.
+    /// opens its overview, and the plus at the right adds a folder or playlist.
     fn section_header<A: Action + Clone>(
         &self,
         (section, title, location): (Section, &'static str, Location),

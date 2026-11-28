@@ -64,16 +64,18 @@ def journey(exe, test_exe, output):
         dpi = C.windll.user32.GetDpiForWindow(hwnd)
         # The heading, disclosure and add button have independent hit areas.
         hwnd, chevron = wait_for(process, "Collapse Collections")
-        toggle, folder, playlist_toggle, playlist = control_rects(
-            hwnd, ["Collapse Collections", "Add Music Folder…", "Collapse Playlists", "New Playlist"]
+        collections, toggle, folder, playlists, playlist_toggle, playlist = control_rects(
+            hwnd, ["Browse Collections", "Collapse Collections", "Add Music Folder…",
+                   "Browse Playlists", "Collapse Playlists", "New Playlist"]
         )
-        for disclosure, add in [(toggle, folder), (playlist_toggle, playlist)]:
+        for row, disclosure, add in [(collections, toggle, folder), (playlists, playlist_toggle, playlist)]:
             assert disclosure[1] == add[1], (disclosure, add)
             # Allow for rounding when reading integer screen coordinates.
             for rect in (disclosure, add):
                 assert all(abs(edge - 20 * dpi / 96) <= 1 for edge in rect[2:]), rect
-            gap = add[0] - disclosure[0] - disclosure[2]
-            assert abs(gap - 6 * dpi / 96) <= 1, gap
+            right_inset = row[0] + row[2] - add[0] - add[2]
+            assert abs(right_inset - 11 * dpi / 96) <= 1, (row, add)
+            assert add[0] - disclosure[0] - disclosure[2] >= 6 * dpi / 96 - 1
         assert (toggle[0], folder[0]) == (playlist_toggle[0], playlist[0])
         empty = W.POINT((toggle[0] + toggle[2] + folder[0]) // 2, heading.y)
         assert toggle[0] + toggle[2] <= empty.x < folder[0]

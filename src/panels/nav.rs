@@ -102,7 +102,7 @@ pub fn nav_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
-/// The two Library section headings share a title column and a pair of inline controls.
+/// Both Library headings keep the chevron by the title and the add button at the right inset.
 pub fn section_row(
     id: ElementId,
     title: SharedString,
@@ -127,7 +127,9 @@ pub fn section_row(
             // Center both glyphs on the heading's letterforms.
             h_flex()
                 .gap(px(ROW_GAP))
+                .flex_grow_1()
                 .flex_shrink_0()
+                .justify_between()
                 .relative()
                 .top(px(1.))
                 .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle))
