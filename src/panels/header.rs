@@ -5,7 +5,14 @@
 //! The dock tab names the panel, so a header never repeats that name. It
 //! summarizes the panel's settings and holds the panel's own controls.
 use crate::theme::{Materials, size};
-use gpui_kit::{component::h_flex, prelude::*, *};
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants},
+        h_flex,
+    },
+    prelude::*,
+    *,
+};
 
 /// An empty header row. Callers add a [`summary`], [`detail`] and trailing
 /// controls.
@@ -17,6 +24,14 @@ pub fn panel_header() -> Div {
         .pr(px(size::INSET - 6.))
         .gap(px(size::GAP))
         .items_center()
+}
+
+/// A square pointer and focus target for an icon-only header action.
+pub(super) fn icon_button(id: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .size(px(size::ICON_BUTTON))
+        .key_context("PanelIconButton")
 }
 
 /// What the panel shows, such as its view or measurement.

@@ -684,10 +684,7 @@ impl Browser {
                     .gap(px(CONTROL_GAP))
                     .items_center()
                     .child(
-                        Button::new("open-filter")
-                            .ghost()
-                            .w(px(ICON_BUTTON))
-                            .h(px(ICON_BUTTON))
+                        super::header::icon_button("open-filter")
                             .icon(
                                 Icon::new(IconName::ListFilter)
                                     .size(px(size::ICON))
@@ -715,10 +712,7 @@ impl Browser {
                         row.child(view_picker(&browser, views, picker, &focus.view, m))
                     })
                     .child(
-                        Button::new("browser-menu")
-                            .ghost()
-                            .w(px(ICON_BUTTON))
-                            .h(px(ICON_BUTTON))
+                        super::header::icon_button("browser-menu")
                             .icon(
                                 Icon::new(IconName::Ellipsis)
                                     .size(px(size::ICON))
@@ -773,10 +767,7 @@ impl Browser {
                 || format!("{action} · {shortcut}"),
                 |target| format!("{action} · {target} · {shortcut}"),
             );
-            Button::new(id)
-                .ghost()
-                .w(px(ICON_BUTTON))
-                .h(px(ICON_BUTTON))
+            super::header::icon_button(id)
                 .icon(
                     Icon::new(icon)
                         .size(px(size::ICON))
@@ -872,10 +863,7 @@ impl Browser {
                     ),
                 )
                 .child(
-                    Button::new("close-filter")
-                        .ghost()
-                        .w(px(ICON_BUTTON))
-                        .h(px(ICON_BUTTON))
+                    super::header::icon_button("close-filter")
                         .icon(
                             Icon::new(IconName::X)
                                 .size(px(size::ICON_SMALL))

@@ -11,7 +11,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         Icon, Sizable,
-        button::{Button, ButtonVariants},
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -330,8 +329,7 @@ impl Render for Instrument {
         };
         let label = format!("{} settings", config.title());
         let this = cx.weak_entity();
-        let button = Button::new("instrument-settings")
-            .ghost()
+        let button = super::header::icon_button("instrument-settings")
             .xsmall()
             .icon(Icon::new(IconName::SlidersHorizontal))
             .accessibility_label(label.clone())
@@ -359,8 +357,7 @@ impl Render for Instrument {
                     ))
                     .when(matches!(config, Config::Spectral(_)), |row| {
                         row.child(
-                            Button::new("history-freeze")
-                                .ghost()
+                            super::header::icon_button("history-freeze")
                                 .xsmall()
                                 .icon(Icon::new(if self.frozen {
                                     IconName::Play

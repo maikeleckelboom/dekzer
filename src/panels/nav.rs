@@ -1,7 +1,7 @@
 //! Rows shared by the navigation panels, and what they drag.
 use crate::{
     disclosure::Disclosure,
-    theme::{Materials, materials},
+    theme::{Materials, materials, size},
 };
 use gpui_kit::{
     component::{Icon, h_flex},
@@ -115,6 +115,8 @@ pub fn section_row(
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     nav_surface(id, format!("Browse {title}").into(), selected, m)
+        // Let the trailing button use the row inset for its hit area.
+        .pr(px((ROW - size::ICON_BUTTON) / 2.))
         .aria_expanded(open)
         .font_weight(FontWeight::MEDIUM)
         .child(
@@ -132,5 +134,4 @@ pub fn section_row(
                 .top(px(1.))
                 .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle)),
         )
-        .child(div().flex_1())
 }

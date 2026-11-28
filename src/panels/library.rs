@@ -20,9 +20,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable, WindowExt,
-        button::{Button, ButtonVariants},
-        h_flex,
+        Icon, Sizable, WindowExt, h_flex,
         input::{Input, InputEvent, InputState},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         tooltip::Tooltip,
@@ -417,11 +415,7 @@ impl LibraryPanel {
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
-            (
-                "Add Music Folder…",
-                IconName::Plus,
-                crate::workspace::AddMusicFolder,
-            ),
+            ("Add Music Folder…", crate::workspace::AddMusicFolder),
             cx,
         ));
         let collections: &[_] = if self.collections_closed {
@@ -520,7 +514,7 @@ impl LibraryPanel {
         &self,
         (section, title, location): (Section, &'static str, Location),
         current: Option<&Location>,
-        (add_label, add_icon, action): (&'static str, IconName, A),
+        (add_label, action): (&'static str, A),
         cx: &Context<Self>,
     ) -> AnyElement {
         let selected = current == Some(&location);
@@ -565,14 +559,14 @@ impl LibraryPanel {
         .child(
             // The trailing action is independent of the heading's overview.
             div()
+                .ml_auto()
                 .flex_shrink_0()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    Button::new("add")
-                        .ghost()
+                    super::header::icon_button("add")
                         .xsmall()
                         .tab_stop(true)
-                        .icon(Icon::new(add_icon).size(px(14.)).text_color(m.text_faint))
+                        .icon(Icon::new(IconName::Plus).text_color(m.text_faint))
                         .accessibility_label(add_label)
                         .tooltip(add_label)
                         .on_click(move |_, w, cx| {
@@ -584,7 +578,7 @@ impl LibraryPanel {
         .context_menu(move |menu, _, _| {
             menu.item(
                 PopupMenuItem::new(add_label)
-                    .icon(add_icon)
+                    .icon(IconName::Plus)
                     .action(Box::new(menu_action.clone())),
             )
         })
@@ -601,11 +595,7 @@ impl LibraryPanel {
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
-            (
-                "New Playlist",
-                IconName::Plus,
-                crate::workspace::NewPlaylist,
-            ),
+            ("New Playlist", crate::workspace::NewPlaylist),
             cx,
         )];
         if self.playlists_closed {

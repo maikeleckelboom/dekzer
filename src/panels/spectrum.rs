@@ -11,9 +11,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable,
-        button::{Button, ButtonVariants},
-        h_flex,
+        Icon, Sizable, h_flex,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -237,8 +235,7 @@ impl Render for Spectrum {
                         )
                     })
                     .child(
-                        Button::new("spectrum-settings")
-                            .ghost()
+                        super::header::icon_button("spectrum-settings")
                             .xsmall()
                             .icon(Icon::new(IconName::SlidersHorizontal))
                             .accessibility_label("Spectrum settings")

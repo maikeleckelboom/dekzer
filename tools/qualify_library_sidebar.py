@@ -13,6 +13,7 @@ import sys
 import time
 import traceback
 
+from capture_interface import control_rects, press
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, profile, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
@@ -61,10 +62,13 @@ def journey(exe, test_exe, output):
         time.sleep(0.3)
         screenshot(hwnd, output / "sidebar.png")
         dpi = C.windll.user32.GetDpiForWindow(hwnd)
-        # The heading's remaining horizontal area, well right of its label.
+        # The heading, disclosure and add button have independent hit areas.
         hwnd, chevron = wait_for(process, "Collapse Collections")
-        _, add = wait_for(process, "Add Music Folder…")
-        empty = W.POINT((heading.x + add.x) // 2 + round(20 * dpi / 96), heading.y)
+        toggle, folder, playlist = control_rects(hwnd, ["Collapse Collections", "Add Music Folder…", "New Playlist"])
+        target = 30 * dpi / 96
+        assert all(abs(edge - target) < 1 for rect in (folder, playlist) for edge in rect[2:]), (folder, playlist)
+        empty = W.POINT((toggle[0] + toggle[2] + folder[0]) // 2, heading.y)
+        assert toggle[0] + toggle[2] <= empty.x < folder[0]
         hover(hwnd, empty)
         time.sleep(0.25)
         screenshot(hwnd, output / "heading-hover.png")
@@ -77,11 +81,24 @@ def journey(exe, test_exe, output):
         click_control(hwnd, chapter)
         click_control(hwnd, chapter)
         wait_for(process, "Pause")
+        # A focused panel icon owns Space while the transport shortcut is live.
+        control_rects(hwnd, ["Filter this view"], focus=True)
+        press(hwnd, 0x20)
+        wait_for(process, "Clear and close filter")
+        assert present(process, "Pause"), "Activating Filter paused playback"
+        press(hwnd, 0x1B)
         click_control(hwnd, empty)
         wait_for(process, "Collapse Collections")
         time.sleep(0.4)
         screenshot(hwnd, output / "overview-selected.png")
         assert present(process, "Pause"), "Opening an overview interrupted playback"
+
+        # The outer padding of the playlist button creates a playlist while
+        # the Collections overview stays open. Escape finishes the name edit.
+        x, y, width, height = playlist
+        click_control(hwnd, W.POINT(x + width - 3, y + height // 2))
+        wait_for(process, "Playlist name")
+        press(hwnd, 0x1B)
 
         # The chevron collapses without navigating or stopping playback.
         click_control(hwnd, wait_for(process, "Collapse Collections")[1])

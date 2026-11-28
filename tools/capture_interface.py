@@ -68,6 +68,7 @@ foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
 def accessibility(hwnd, labels):
     """Read the patterns Windows exposes for the controls of this window."""
     script = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
@@ -196,7 +197,7 @@ def capture_states(process, output, prefix, results):
     screenshot(hwnd, output / f"{prefix}overview.png")
     rects = {}
     for name in ["Collapse Collections", "Collapse Playlists", "Browse Collections", "Browse Playlists",
-                 "Add Music Folder…", "New Playlist…", "Reference Library", "Evening Session",
+                 "Add Music Folder…", "New Playlist", "Reference Library", "Evening Session",
                  "All Music", "Artists", "Releases", "Favorites", "Recently Played",
                  "Collapse Reference Library", "Collapse Live Set"]:
         rect = try_rect(hwnd, name)
