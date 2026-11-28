@@ -48,7 +48,6 @@ const TAB_END: f32 = 6.;
 pub struct SkinState {
     pub workspace: WeakEntity<Workspace>,
     dwell: RefCell<Dwell<PanelId>>,
-    routine_drag: RefCell<Option<(PanelId, WeakEntity<TabPreview>)>>,
     /// The width of each group's content, as last painted.
     widths: RefCell<HashMap<NodeId, Pixels>>,
 }
@@ -98,7 +97,6 @@ impl SkinState {
     pub fn new(workspace: WeakEntity<Workspace>) -> Rc<Self> {
         Rc::new(Self {
             workspace,
-            routine_drag: Default::default(),
             dwell: RefCell::new(Dwell::default()),
             widths: RefCell::default(),
         })
@@ -348,13 +346,7 @@ impl TabGroupRenderer for Tabs {
                         .children(visible.into_iter().map(|(_, tab)| tab)),
                 )
                 .children(switcher)
-                .child(tabs::drop_targets(
-                    &group,
-                    &state,
-                    bounds,
-                    widths.switcher,
-                    cx,
-                ))
+                .child(tabs::drop_targets(&group, bounds, widths.switcher, cx))
         })
         .h(px(STRIP_HEIGHT))
         .flex_shrink_0()
@@ -365,74 +357,36 @@ impl TabGroupRenderer for Tabs {
         panel: AnyView,
         group: &TabGroupContext,
         window: &mut Window,
-        cx: &mut App,
+        _: &mut App,
     ) -> AnyElement {
         // Each group's width decides whether a browser can open beside it,
         // whether or not the group shows tabs.
         let (node, headers) = (group.node(), self.state.clone());
-        let body = div()
+        div()
             .id("tab-content")
             .flex_1()
             .relative()
-            .on_prepaint(move |bounds, _, _| {
+            .on_prepaint(move |bounds, _window, _| {
+                #[cfg(all(windows, feature = "qualification"))]
+                if let Some(start) = crate::diagnostics::begin_stage() {
+                    let x = (f32::from(bounds.left()) * _window.scale_factor()).round() as i32;
+                    crate::diagnostics::stage(
+                        Some(start),
+                        "dock_group_left",
+                        x as u32 as u64,
+                        node.as_u64(),
+                    );
+                }
                 headers.widths.borrow_mut().insert(node, bounds.size.width);
             })
-            .flex_1()
-            .relative()
             .child(if window.is_a11y_active() {
                 div().absolute().size_full().child(panel).into_any_element()
             } else {
                 panel
                     .cached(StyleRefinement::default().absolute().size_full())
                     .into_any_element()
-            });
-        if let Some(panel) = group
-            .active_panel()
-            .filter(|p| group.is_locked() && is_utility(p, cx))
-        {
-            let target = panel.panel_id(cx);
-            let state = self.state.clone();
-            let overlay = canvas(
-                |_, _, _| (),
-                move |bounds, _, w, cx| {
-                    let Some((source, _)) = state
-                        .routine_drag
-                        .borrow()
-                        .as_ref()
-                        .and_then(|(id, preview)| Some((*id, preview.upgrade()?)))
-                    else {
-                        return;
-                    };
-                    if !cx.has_active_drag() || !bounds.contains(&w.mouse_position()) {
-                        return;
-                    }
-                    let Some(edge) = split_edge(bounds, w.mouse_position()) else {
-                        return;
-                    };
-                    if !state.workspace.upgrade().is_some_and(|ws| {
-                        ws.read(cx).routine_move(source, target, edge, cx).is_some()
-                    }) {
-                        return;
-                    }
-                    let half = bounds.size.height * 0.5;
-                    let origin = if matches!(edge, TabDrop::Below) {
-                        bounds.origin + point(px(0.), half)
-                    } else {
-                        bounds.origin
-                    };
-                    w.paint_quad(preview_quad(
-                        Bounds::new(origin, size(bounds.size.width, half)),
-                        materials(cx),
-                    ));
-                },
-            )
-            .absolute()
-            .inset_0()
-            .size_full();
-            routine_split_target(body.child(overlay), target, &self.state).into_any_element()
-        } else {
-            body.into_any_element()
-        }
+            })
+            .into_any_element()
     }
     fn render_drop_indicator(
         &self,
@@ -457,27 +411,6 @@ impl TabGroupRenderer for Tabs {
                 .into_any_element(),
         )
     }
-}
-
-/// The region a dragged panel will occupy, in the same form as the dock's
-/// own drop indicator.
-fn preview_quad(region: Bounds<Pixels>, m: &crate::theme::Materials) -> PaintQuad {
-    let inset = px(crate::theme::size::PREVIEW_INSET);
-    let bounds = Bounds::new(
-        region.origin + point(inset, inset),
-        size(
-            (region.size.width - inset * 2.).max(px(0.)),
-            (region.size.height - inset * 2.).max(px(0.)),
-        ),
-    );
-    quad(
-        bounds,
-        px(6.),
-        m.preview_fill(),
-        px(1.),
-        m.preview_edge(),
-        BorderStyle::Solid,
-    )
 }
 
 /// The pane behind a dock handle; `None` for a placeholder.
@@ -598,8 +531,7 @@ fn tab(
         (state.clone(), group.clone()),
         (state.clone(), group.clone()),
     );
-    let drag = group
-        .is_draggable()
+    let drag = (!editing && group.is_draggable())
         .then(|| group.drag_panel(ix, cx))
         .flatten();
     let surface = if utility { m.chrome } else { m.canvas };
@@ -739,163 +671,11 @@ fn tab(
                 }
             })
         });
-    let tab = if group.is_locked() && !editing {
-        let title = label.clone();
-        let source_state = state.clone();
-        tab.on_drag(RoutineTab(id), move |_, _, _, cx| {
-            let label = title.clone();
-            let preview = cx.new(|_| TabPreview { label });
-            source_state
-                .routine_drag
-                .replace(Some((id, preview.downgrade())));
-            preview
-        })
-    } else {
-        tab
-    };
     tab.context_menu(move |menu, w, cx| match &menu_pane {
         Some(pane) => super::tab_menu(&workspace, pane, menu, w, cx),
         None => menu,
     })
     .into_any_element()
-}
-
-/// A locked-mode tab carries only its identity. Music data and unrestricted
-/// dock drags have their own payloads and never reach this handler.
-#[derive(Clone, Copy)]
-struct RoutineTab(PanelId);
-
-#[derive(Clone, Copy)]
-enum TabDrop {
-    Before,
-    After,
-    Above,
-    Below,
-}
-
-fn split_edge(bounds: Bounds<Pixels>, point: Point<Pixels>) -> Option<TabDrop> {
-    if point.y < bounds.top() + bounds.size.height * 0.30 {
-        Some(TabDrop::Above)
-    } else if point.y > bounds.bottom() - bounds.size.height * 0.30 {
-        Some(TabDrop::Below)
-    } else {
-        None
-    }
-}
-
-fn routine_split_target(view: Stateful<Div>, target: PanelId, state: &SkinState) -> Stateful<Div> {
-    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-    let measured = bounds.clone();
-    let ws = state.workspace.clone();
-    view.on_prepaint(move |b, _, _| measured.set(b))
-        .on_drop(move |drag: &RoutineTab, w, cx| {
-            if let Some(edge) = split_edge(bounds.get(), w.mouse_position()) {
-                let _ = ws.update(cx, |ws, cx| {
-                    ws.drop_routine_tab(drag.0, target, edge, w, cx)
-                });
-            }
-        })
-}
-
-impl Workspace {
-    fn drop_routine_tab(
-        &mut self,
-        from: PanelId,
-        to: PanelId,
-        edge: TabDrop,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(dest) = self.routine_move(from, to, edge, cx) {
-            self.remember_layout(None, cx);
-            self.dock.update(cx, |dock, cx| {
-                dock.move_panel(from, dest, window, cx);
-                dock.select_panel(from, window, cx);
-            });
-        }
-    }
-
-    fn routine_move(
-        &self,
-        from: PanelId,
-        to: PanelId,
-        edge: TabDrop,
-        cx: &App,
-    ) -> Option<super::InsertTarget> {
-        use super::{InsertTarget, PaneRef};
-        use gpui_kit::base::Placement;
-        if !self.dock.read(cx).is_locked() {
-            return None;
-        }
-        let tree = self.center(cx);
-        let source = tree.find_panel_node(from)?;
-        let node = tree.find_panel_node(to)?;
-        let PaneRef::Tabs { panels, .. } = tree.find_node(node)?.kind() else {
-            return None;
-        };
-        // The selected tab can be dragged onto its own group's content edge.
-        // The other member stays in the original slot.
-        let to = if from == to {
-            if panels.len() != 2 || !matches!(edge, TabDrop::Above | TabDrop::Below) {
-                return None;
-            }
-            *panels.iter().find(|p| **p != from)?
-        } else {
-            to
-        };
-        let home = self.panes.get(&from)?.pane.read(cx).ty.home;
-        if self.panes.get(&to)?.pane.read(cx).ty.home != home {
-            return None;
-        }
-        if home == Home::Main {
-            if source != node
-                || !panels.iter().all(|p| {
-                    self.panes
-                        .get(p)
-                        .is_some_and(|p| super::browser_of(&p.pane, cx).is_some())
-                })
-            {
-                return None;
-            }
-        } else if super::sidebar::arrangement(&tree, from, to).is_none() {
-            return None;
-        }
-        match edge {
-            TabDrop::Before | TabDrop::After => {
-                let ix = panels
-                    .iter()
-                    .filter(|p| **p != from)
-                    .position(|p| *p == to)?
-                    + usize::from(matches!(edge, TabDrop::After));
-                if panels.get(ix) == Some(&from) {
-                    return None;
-                }
-                Some(InsertTarget::Tabs {
-                    node,
-                    ix: Some(ix),
-                    activate: true,
-                })
-            }
-            TabDrop::Above | TabDrop::Below if home != Home::Main => {
-                if source != node {
-                    let order: Vec<_> = tree.panels().filter(|p| *p == from || *p == to).collect();
-                    if (order.first() == Some(&from)) == matches!(edge, TabDrop::Above) {
-                        return None;
-                    }
-                }
-                Some(InsertTarget::Split {
-                    node,
-                    placement: if matches!(edge, TabDrop::Above) {
-                        Placement::Top
-                    } else {
-                        Placement::Bottom
-                    },
-                    size: None,
-                })
-            }
-            _ => None,
-        }
-    }
 }
 
 /// What follows the pointer while a tab is dragged.

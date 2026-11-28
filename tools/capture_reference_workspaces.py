@@ -5,7 +5,7 @@ CD image, then opens the Listening, Library and Analysis reference
 workspaces at an ordinary and a small window size and captures them while
 the fixture plays silently. At the display's own scale it also measures the
 Music Browser toolbar through a continuous window resize and a continuous
-divider drag, takes the workspace through Customize Layout and Done, records
+divider drag, records
 the keyboard focus order, and checks that playback continues throughout.
 Every input goes only to the windows this run creates; the listener's own
 profile is untouched.
@@ -377,35 +377,6 @@ def split_journey(exe, output, profile, center, results):
     (output / "split-journey.json").write_text(json.dumps(states, indent=2), encoding="utf-8")
 
 
-def customize_journey(exe, output, profile, center, results):
-    """Customize Layout, then Done: tabs, layout and playback carry through."""
-    process = launch(exe, profile, center, "native")
-    try:
-        hwnd, _ = wait_for(process, "Opening Notes", timeout=20)
-        resize(hwnd, 1440, 900)
-        time.sleep(0.8)
-        results["customize-played"] = play(process, ["Chapter 05", "Chapter 02", "Opening Notes"])
-        time.sleep(1.0)
-        results["tabs-before"] = tabs_shown(hwnd)
-        capture(hwnd, output / "customize-before.png")
-        hwnd, point = wait_for(process, "Workspace")
-        click_control(hwnd, point)
-        time.sleep(0.5)
-        hwnd, point = wait_for(process, "Customize Layout")
-        click_control(hwnd, point)
-        time.sleep(0.8)
-        results["tabs-customizing"] = tabs_shown(hwnd)
-        capture(hwnd, output / "customize-editing.png")
-        hwnd, point = wait_for(process, "Done")
-        click_control(hwnd, point)
-        time.sleep(0.8)
-        results["tabs-after-done"] = tabs_shown(hwnd)
-        results["playing-after-done"] = playing(hwnd)
-        capture(hwnd, output / "customize-done.png")
-    finally:
-        close(process)
-
-
 def focus(hwnd, name):
     """Give keyboard focus to the first control called `name`."""
     lines = powershell(hwnd, r"""
@@ -504,7 +475,7 @@ def tab_keyboard_journey(exe, output, profile, center, results):
         close(process)
 
 
-JOURNEYS = ["listening", "library", "analysis", "toolbar", "split", "customize", "keyboard", "tabs"]
+JOURNEYS = ["listening", "library", "analysis", "toolbar", "split", "keyboard", "tabs"]
 
 
 def journey(exe, test_exe, output, scale, chosen):
@@ -521,8 +492,6 @@ def journey(exe, test_exe, output, scale, chosen):
             toolbar_journey(exe, output, profile, spaces["listening"], scale)
         if "split" in chosen:
             split_journey(exe, output, profile, spaces["library"], results)
-        if "customize" in chosen:
-            customize_journey(exe, output, profile, spaces["analysis"], results)
         if "keyboard" in chosen:
             keyboard_journey(exe, output, profile, spaces["listening"], results)
         if "tabs" in chosen:

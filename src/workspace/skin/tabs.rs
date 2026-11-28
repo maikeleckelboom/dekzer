@@ -151,7 +151,6 @@ fn insertion_slot(
 
 pub(super) fn drop_targets(
     group: &TabGroupContext,
-    state: &SkinState,
     bounds: Rc<RefCell<TabBounds>>,
     switcher: Pixels,
     cx: &App,
@@ -210,30 +209,7 @@ pub(super) fn drop_targets(
                 group.drop_panel(drag.clone(), Some(ix), true, w, cx);
             })
     } else {
-        let target = move |ix: usize| match ids.get(ix) {
-            Some(id) => (*id, TabDrop::Before),
-            None => (ids[count - 1], TabDrop::After),
-        };
-        let preview = slot.clone();
-        let preview_target = target.clone();
-        let ws = state.workspace.clone();
-        let owner = ws.clone();
         targets
-            .drag_over::<RoutineTab>(move |style, drag, w, cx| {
-                let slot = preview(w);
-                let (id, edge) = preview_target(slot.ix);
-                if ws
-                    .upgrade()
-                    .is_some_and(|ws| ws.read(cx).routine_move(drag.0, id, edge, cx).is_some())
-                {
-                    marker.set(Some(slot.x));
-                }
-                style
-            })
-            .on_drop(move |drag: &RoutineTab, w, cx| {
-                let (id, edge) = target(slot(w).ix);
-                let _ = owner.update(cx, |ws, cx| ws.drop_routine_tab(drag.0, id, edge, w, cx));
-            })
     }
 }
 

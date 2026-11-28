@@ -489,7 +489,6 @@ impl Workspace {
         } else {
             app.reset(None, window, cx);
         }
-        app.set_customizing(false, window, cx);
         app.sync_active_browser(cx);
         if let Some(saved) = saved.queue.take()
             && !saved.queue.entries.is_empty()
@@ -1439,17 +1438,10 @@ impl Workspace {
                 .update(cx, |p, cx| p.command(Command::Toggle, cx));
         }
     }
-    fn set_customizing(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.drag_checkpoint = None;
-        self.dock
-            .update(cx, |dock, cx| dock.set_locked(!enabled, window, cx));
-        cx.notify();
-    }
     fn workspace_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let prefs = self.prefs;
         let tray = self.tray_available();
-        let locked = self.dock.read(cx).is_locked();
         let can_undo = self.undo.is_some();
         let can_reopen = !self.closed.is_empty();
         Button::new("workspace")
@@ -1502,7 +1494,6 @@ impl Workspace {
                         }),
                 );
                 let (s1, s3, s4, s5) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
-                let customize = shell.clone();
                 let undo = shell.clone();
                 let reopen = shell.clone();
                 menu.item(
@@ -1513,13 +1504,6 @@ impl Workspace {
                         }),
                 )
                 .separator()
-                .item(
-                    PopupMenuItem::new(if locked { "Customize Layout" } else { "Done" }).on_click(
-                        move |_, w, cx| {
-                            let _ = customize.update(cx, |s, cx| s.set_customizing(locked, w, cx));
-                        },
-                    ),
-                )
                 .item(
                     PopupMenuItem::new("Undo Layout Change")
                         .disabled(!can_undo)
@@ -1577,18 +1561,6 @@ impl Workspace {
             .child(self.sidebar_button(Home::Leading, cx));
         let trailing = client()
             .flex_shrink_0()
-            .when(!self.dock.read(cx).is_locked(), |d| {
-                d.child(
-                    div().occlude().child(
-                        Button::new("finish-layout")
-                            .small()
-                            .label("Done")
-                            .icon(IconName::Check)
-                            .tooltip("Finish customizing layout")
-                            .on_click(cx.listener(|s, _, w, cx| s.set_customizing(false, w, cx))),
-                    ),
-                )
-            })
             .child(div().occlude().child(self.workspace_menu(cx)));
         // Equal flexible sides keep the search field centered in the window.
         h_flex()
@@ -1697,9 +1669,6 @@ fn tab_menu(
     _: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let editing = workspace
-        .upgrade()
-        .is_some_and(|w| !w.read(cx).dock.read(cx).is_locked());
     let alone = workspace.upgrade().is_none_or(|w| {
         let w = w.read(cx);
         w.node_of(pane, cx)
@@ -1736,31 +1705,27 @@ fn tab_menu(
                 }),
             )
         })
-        .when(editing, |menu| {
-            menu.item(
-                PopupMenuItem::new("Split Right")
-                    .icon(IconName::SquareSplitHorizontal)
-                    .disabled(alone)
-                    .on_click(move |_, w, cx| {
-                        let _ = a.update(cx, |s, cx| {
-                            s.split(&p1, gpui_kit::base::Placement::Right, w, cx)
-                        });
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Split Down")
-                    .icon(IconName::SquareSplitVertical)
-                    .disabled(alone)
-                    .on_click(move |_, w, cx| {
-                        let _ = b.update(cx, |s, cx| {
-                            s.split(&p2, gpui_kit::base::Placement::Bottom, w, cx)
-                        });
-                    }),
-            )
-        })
-        .when(instance || arrangement.is_some() || editing, |menu| {
-            menu.separator()
-        })
+        .item(
+            PopupMenuItem::new("Split Right")
+                .icon(IconName::SquareSplitHorizontal)
+                .disabled(alone)
+                .on_click(move |_, w, cx| {
+                    let _ = a.update(cx, |s, cx| {
+                        s.split(&p1, gpui_kit::base::Placement::Right, w, cx)
+                    });
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Split Down")
+                .icon(IconName::SquareSplitVertical)
+                .disabled(alone)
+                .on_click(move |_, w, cx| {
+                    let _ = b.update(cx, |s, cx| {
+                        s.split(&p2, gpui_kit::base::Placement::Bottom, w, cx)
+                    });
+                }),
+        )
+        .separator()
         .item(Pane::close_item(pane, cx))
 }
 

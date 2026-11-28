@@ -32,7 +32,7 @@ Analyzer and Waveform panels build their header row from [`panels::header`](../s
 
 ## Workspace chrome
 
-Every dock group shows its tab strip, whether it holds one panel or several. Tabs are everyday workspace chrome, not a sign that the layout is being customized: Customize Layout and Done change only whether panels can be rearranged freely. A tab names its panel, so a panel's own header never repeats that name. It summarizes the panel's settings and holds its controls instead.
+Every dock group shows its tab strip, whether it holds one panel or several. Drag a tab to rearrange the workspace at any time. Insertion markers and edge previews appear during a panel drag. Split commands live in the tab’s context menu. A tab names its panel, so a panel's own header never repeats that name. It summarizes the panel's settings and holds its controls instead.
 
 Tabs distinguish four states. The selected tab takes its panel's surface and opens into it. The selected tab of the panel the listener is working in also carries an accent rule along its top edge. Hover lightens an unselected tab, and keyboard focus outlines the tab inside a border it always reserves.
 
@@ -49,7 +49,7 @@ Each panel type declares its operating width and content height. The dock adds t
 | Spectrogram / Spectrum / Stereo Field | 208 × 164 / 224 × 164 / 176 × 164 | Settings and measurement header above the plot |
 | Waveform | 256 × 144 | Zoom, Follow playback and the waveform lane |
 
-A group reserves the largest width and height of its visible members, including inactive tabs. A horizontal split adds child widths and takes the tallest child. A vertical split adds heights and takes the widest child. Handles overlay their shared edges. All-hidden groups occupy zero space.
+A group reserves the largest width and height of its visible members, including inactive tabs. A horizontal split adds child widths and takes the tallest child. A vertical split adds heights and takes the widest child. Handles overlay their shared edges. All-hidden groups occupy zero space. A divider keeps the point where the pointer grabbed it. When its nearest neighbor reaches its minimum, further travel can take space from the next visible sibling. Returning to the press position within the same drag restores the starting proportions.
 
 When the window cannot fit the resulting minimum, scroll the dock horizontally or vertically. Scrollbars appear on the overflowing axes. The title bar and full-width player stay in place. Widening or raising the window makes the panels visible together again. Selecting a tab never changes the group's minimum. Saving in a constrained window retains the preferred proportions, so restoring the larger window also restores its divider positions.
 
@@ -91,7 +91,7 @@ Use list-oriented Queue and History views, readable statistics, and common heade
 
 ## Qualification
 
-`tools/capture_reference_workspaces.py` opens the Listening, Library and Analysis reference workspaces on a private desktop with a seeded fixture library, generated artwork and a synthetic musical CD image. It captures them at 1440 × 900 and 1100 × 720 while the fixture plays silently. At the display's own scale it also records the Music Browser toolbar through a continuous window resize and a continuous divider drag, takes the Analysis workspace through Customize Layout and Done, records the keyboard focus order, and checks that playback continues.
+`tools/capture_reference_workspaces.py` opens the Listening, Library and Analysis reference workspaces on a private desktop with a seeded fixture library, generated artwork and a synthetic musical CD image. It captures them at 1440 × 900 and 1100 × 720 while the fixture plays silently. At the display's own scale it also records the Music Browser toolbar through a continuous window resize and a continuous divider drag, records the keyboard focus order, and checks that playback continues.
 
 ```powershell
 python tools/capture_reference_workspaces.py <disqro.exe> <test.exe> <output>

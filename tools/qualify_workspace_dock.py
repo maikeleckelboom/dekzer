@@ -9,7 +9,6 @@ from ctypes import wintypes as W
 import capture_reference_workspaces as reference
 from private_desktop import run
 from qualify_music_browser import browser_states, click, close, launch, wait_for
-from qualify_spectrum import screenshot
 
 
 def visible_tabs(hwnd):
@@ -57,7 +56,14 @@ def journey(exe, test_exe, output):
     root, expanded = reference.seed(test_exe, profile)
     checks = {}
     result = {"checks": checks}
-    process = reference.launch(exe, profile, reference.workspaces(root, expanded)["analysis"], "native")
+    layout = reference.workspaces(root, expanded)["analysis"]
+    def wave_settings(node):
+        if node["panel_name"] == "disqro.waveform":
+            return node["info"]["panel"]["state"]
+        return next((settings for child in node["children"]
+                     if (settings := wave_settings(child)) is not None), None)
+    wave_settings(layout)["showSamplePoints"] = True
+    process = reference.launch(exe, profile, layout, "native")
     try:
         hwnd, _ = wait_for(process, "Opening Notes")
         result["dpi"] = reference.resize(hwnd, 1440, 900)
@@ -85,9 +91,6 @@ def journey(exe, test_exe, output):
         checks["restored tab order and geometry"] = geometry_matches(before, restored)
         checks["playing after toggles"] = reference.playing(hwnd)
 
-        click(process, "Workspace")
-        click(process, "Customize Layout")
-        wait_for(process, "Done")
         tabs = visible_tabs(hwnd)
         queue = tab(tabs, "Queue")
         statistics = tab(tabs, "Listening Statistics")
@@ -97,6 +100,19 @@ def journey(exe, test_exe, output):
         tabs = visible_tabs(hwnd)
         checks["reordered within the group"] = tab(tabs, right[0])[1] < tab(tabs, left[0])[1]
 
+        # Join an unrelated group through its strip; Undo must restore both
+        # the original group and its instance without changing playback.
+        wave = tab(tabs, "Waveform")
+        drag(hwnd, tab(tabs, "Queue"), W.POINT(wave[1] + wave[3] + 8, center(wave).y))
+        joined = visible_tabs(hwnd)
+        checks["cross-group tab docking"] = (
+            tab(joined, "Queue")[2] == tab(joined, "Waveform")[2] and
+            tab(joined, "Queue")[1] > tab(joined, "Waveform")[1])
+        click(process, "Workspace")
+        click(process, "Undo Layout Change")
+        checks["undo restores both groups"] = geometry_matches(tabs, visible_tabs(hwnd))
+        tabs = visible_tabs(hwnd)
+
         # The browser occupies the column from its first tab to Waveform and
         # ends above Queue's strip. Kit gives the side edges priority at corners.
         browser = tab(tabs, "Reference Library")
@@ -104,18 +120,21 @@ def journey(exe, test_exe, output):
         queue = tab(tabs, "Queue")
         midpoint = (browser[1] + wave[1]) // 2
         drag(hwnd, queue, W.POINT(midpoint, queue[2] - round(12 * result["dpi"] / 96)))
-        click(process, "Done")
         after = visible_tabs(hwnd)
         queue = tab(after, "Queue")
         checks["Queue split below browser and above its former companion"] = (
             abs(queue[1] - browser[1]) <= 2 and
             browser[2] < queue[2] < tab(after, "Listening Statistics")[2])
-        checks["Done kept all instances"] = [t[0] for t in after] == [t[0] for t in before]
+        checks["dock edits kept all instances"] = [t[0] for t in after] == [t[0] for t in before]
         checks["playing after dock edits"] = reference.playing(hwnd)
-        screenshot(hwnd, output / "split-done.png")
+        reference.capture(hwnd, output / "split.png")
     finally:
         close(process)
 
+    def saved_wave_settings():
+        saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
+        return wave_settings(saved["layout"]["center"])
+    checks["waveform preference survived rearrangement"] = saved_wave_settings() == {"showSamplePoints": True}
     result["layout"] = layout_shape(profile)
     browser_ids = sorted(browser_states(profile / "workspace-v1.json"))
     result["browser_ids"] = browser_ids
@@ -128,6 +147,7 @@ def journey(exe, test_exe, output):
     finally:
         close(process)
     checks["restart restored split axes, tab order, selection and IDs"] = layout_shape(profile) == result["layout"]
+    checks["restart restored waveform preference"] = saved_wave_settings() == {"showSamplePoints": True}
     (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     failed = [name for name, passed in checks.items() if not passed]
     if failed:
