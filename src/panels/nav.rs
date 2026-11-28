@@ -125,14 +125,12 @@ pub fn section_row(
                 .child(title.clone()),
         )
         .child(
+            // The heading's letterforms sit just below the line box center.
             div()
                 .flex_shrink_0()
-                .ml(px(HEADING_DISCLOSURE_GAP))
+                .relative()
+                .top(px(1.))
                 .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle)),
         )
         .child(div().flex_1())
 }
-
-/// The chevron's interactive area pads its glyph, so it overlaps the label
-/// slightly to keep the glyph visibly attached to it.
-const HEADING_DISCLOSURE_GAP: f32 = -5.;
