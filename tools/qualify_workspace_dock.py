@@ -62,7 +62,8 @@ def journey(exe, test_exe, output):
             return node["info"]["panel"]["state"]
         return next((settings for child in node["children"]
                      if (settings := wave_settings(child)) is not None), None)
-    wave_settings(layout)["showSamplePoints"] = True
+    expected_wave_settings = {"reverseTimeAxis": True}
+    wave_settings(layout).update(expected_wave_settings)
     process = reference.launch(exe, profile, layout, "native")
     try:
         hwnd, _ = wait_for(process, "Opening Notes")
@@ -134,7 +135,7 @@ def journey(exe, test_exe, output):
     def saved_wave_settings():
         saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
         return wave_settings(saved["layout"]["center"])
-    checks["waveform preference survived rearrangement"] = saved_wave_settings() == {"showSamplePoints": True}
+    checks["waveform preference survived rearrangement"] = saved_wave_settings() == expected_wave_settings
     result["layout"] = layout_shape(profile)
     browser_ids = sorted(browser_states(profile / "workspace-v1.json"))
     result["browser_ids"] = browser_ids
@@ -147,7 +148,7 @@ def journey(exe, test_exe, output):
     finally:
         close(process)
     checks["restart restored split axes, tab order, selection and IDs"] = layout_shape(profile) == result["layout"]
-    checks["restart restored waveform preference"] = saved_wave_settings() == {"showSamplePoints": True}
+    checks["restart restored waveform preference"] = saved_wave_settings() == expected_wave_settings
     (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     failed = [name for name, passed in checks.items() if not passed]
     if failed:
