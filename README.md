@@ -32,7 +32,7 @@ The Windows workspace holds Music Browsers, Library, Locations, Queue and Queue 
 
 In the bottom player, switch between **Track** and **Full CD** with the waveform control or **Alt+W**. Both views follow the same running playback position. [Waveform perspectives and Windows verification](docs/musical-timeline.md)
 
-The L/R meter beneath the volume slider shows stereo RMS, sample peak and one-second peak hold during playback. Choose **Show Stereo Levels** in the Workspace menu to hide or restore it. [Signal path and meter reference](docs/playback-signal.md)
+The master output meter in the title bar shows stereo RMS, sample peak and one-second peak hold during playback. Right-click the player for **Detailed Output Levels** with a dBFS scale. [Signal path and meter reference](docs/playback-signal.md)
 
 Choose **Workspace → New Spectrum** to analyze the live stereo mix. The sliders button selects a calibrated trace or band RMS, stereo or individual channels, frequency range, resolution and response. Open another instance to compare settings side by side. [Spectrum and stereo measurements](docs/realtime-spectrum.md)
 

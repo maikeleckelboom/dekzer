@@ -1,29 +1,31 @@
-# Interface foundations handoff
+# Interface refinement handoff
 
-Work continues on `feat/design-foundations` in `C:\dev\disqro\.local\design-foundations`. Integration remains on hold for owner review. The direct-manipulation mission follows the panel minimum and browser navigation work.
+Work continues on `feat/interface-refinement` in `C:\dev\disqro\.local\interface-refinement`, branched from `main` at `01d609d`. Integration waits for owner review. The objective is one coherent visual language across the shell, tabs, sidebar, browser toolbar, menus, player and track table, while keeping the flexible workspace intact. [Design specification](design-foundations.md)
 
-## Workspace interaction
+## Decisions
 
-Drag a tab to reorder it, join another group, or split at a panel edge. Split Right and Split Down are available in the tab menu. The only separate Customize Layout controls were those commands and Done, so the mode and its restricted drag implementation have been removed. Kit owns the dock payload and drop targets throughout. The insertion marker and edge preview appear during a drag. [Design specification](design-foundations.md#workspace-chrome)
+These supersede earlier guidance in the specification and the previous handoff.
 
-## Divider correction
+- **Shell.** The title bar has three zones: the Library sidebar button, centered Library search, and the master output meter, queue sidebar button and application menu before the window controls. The queue button moved from the player to mirror the Library sidebar button.
+- **Master output meter.** Two rows of 16 segments in the title bar, reading the existing tap after Disqro's volume and mute and before the output clamp. The detailed levels in the player became optional (**Detailed Output Levels**, off by default). The profile key changed from `show_levels` to `detailed_levels`, so every profile starts without the duplicate.
+- **Tabs.** No accent rule. A selected tab or sheet is one silhouette with its panel, with flared corners and a hairline rim. Groups of sidebar panels present equal-width navigation sheets. Any group holding a content panel presents workspace tabs. Scope choices are text only (`panels::header::scope_choice`), shared by the player and Listening History and Statistics.
+- **Sidebar.** Collections and playlists have no icons. Headings are quieter labels with their add button revealed on hover or focus.
+- **Browser toolbar.** Back and Forward buttons are gone; mouse buttons, shortcuts and the panel menu's Go submenu reach history. The browser minimum fell from 364 to 294 logical pixels with the location's 132 px reserve unchanged.
+- **Menus.** Kit's rem is 16 px so menus use the 14 px body size. Menu items are text-led without icons. Split, Stack Vertically and Group as Tabs left the tab menu; `Ctrl+\` and `Ctrl+Shift+\` split the focused panel. The panel menu no longer repeats tab commands. Open left navigation row menus, since clicking or Enter opens.
+- **Player.** Recording, Favorite and actions on the left, one transport group centered, volume on the right, full-width timeline below. Native comparison chose the timeline below the controls. Track and Full CD sit at the end of the lane and appear only for CD recordings. **Compact Waveform** (right-click the player) centers a timeline of at most 760 px under the transport. The layout is saved as `wave_layout`.
+- **Tables.** Favorite prints no heading and drops from a 66 px to a 36 px minimum. New Tree layouts start with Title, Tracks and Time. Saved layouts keep their columns.
 
-The original resizer combined sizes from the last update with slot origins from the last paint. A hidden slot retained its old bounds and the overflow correction subtracted its width from the moving panel. At 144 DPI, moving the pointer 82 device pixels right moved the divider 170 left. GPUI consumed the first movement that crossed its drag-and-drop threshold. The resize handler then placed the seam at the pointer, losing the original grip offset. After a sequence of drags and reversals, one sibling finished 255 device pixels from its starting position in the virtualized 96-DPI run.
+## Evidence
 
-The divider now captures the visible slot extents, their limits and the pointer’s contact offset at press. Each move transfers space from that snapshot, nearest eligible sibling first. A change to the enclosing split’s extent reanchors the press. Scrolling uses the current group origin. The dock fits preferred shares directly in flex layout, and a newly created layout gives unallocated space to its unsized slots. The saved file retains the weights of hidden and minimum-constrained siblings. [Patch provenance](../vendor/README.md)
+Native captures at 150 % on a private desktop with the seeded fixture and silent output: [before](evidence/interface-refinement/before-listening.webp) and [after](evidence/interface-refinement/after-listening.webp) Listening, [Library](evidence/interface-refinement/after-library.webp), [Analysis](evidence/interface-refinement/after-analysis.webp), [compact waveform](evidence/interface-refinement/after-compact-waveform.webp), [application menu](evidence/interface-refinement/menu-application.webp), [Go submenu](evidence/interface-refinement/menu-panel-go.webp), [tab menu](evidence/interface-refinement/menu-tab.webp) and [sheets and tabs](evidence/interface-refinement/slice-sheets-and-tabs.webp). `tools/capture_design_slices.py` repeats the slices, menus, hover states and both player layouts.
 
-## Qualification
+Checks on the development qualification build: `cargo test --locked --features qualification` passed 256 with 18 ignored. Formatting, all-target all-feature warnings-denied Clippy and source naming passed. `typos` was not available locally. The panel constraints journey passed at 144 DPI with the new 294 px browser minimum, including mouse Back and Forward, the ancestor menu, view, filter, panel menu, a small window, restart and restored topology.
 
-The private Windows journeys use a 26-track fixture, native mouse messages and physically silent output. They cover both axes at nested splits, slow motion, bursts, repeated reversals, off-center grips, minimums, a window resize during a press, a scrolled dock, sidebar toggles, and closing and reopening a constrained workspace. The dock journey checks cross-group tabbing and Undo, dragging a new Queue split, playback and a nondefault Waveform setting. The constraint journey also restores two independent Music Browser settings. [Measurements](evidence/direct-workspace/results.json) · [Queue split during playback](evidence/direct-workspace/direct-split.png)
+## Open items
 
-All 40 sampled seam positions matched the expected position on the physical 144-DPI display. The maximum error in 40 samples at virtualized 96 DPI was one device pixel. Both runs returned every measured sibling to its starting position and restored the exact saved weights after restarting. The default sidebars measured 232 and 300 logical pixels. In a separate 144-DPI stream with the cached dock active, all 55 posted positions reached GPUI prepaint in sequence. The median input interval was 12.3 ms. Input to matching prepaint took 5.1 ms median and 12.1 ms maximum. Six raw image samples independently matched the expected seam during a held drag.
+- The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
+- A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
+- Tree still shows column headings, and Releases is still a table. Both belong to the browsing refinements in the specification.
+- Physical 96 and 120 DPI displays remain unverified.
 
-The optimized player used 259.2 MiB private memory at the end of the 144-DPI journey and 204.5 MiB at virtualized 96 DPI. Playback remained active with zero recorded device and decoder errors across 3,632 and 3,326 callbacks respectively. The transport poll observed one repeated position in each run. Display scanout latency, physical 96/120-DPI monitors and sample-level audio continuity remain unmeasured.
-
-The locked app suite passed 260 tests with 18 ignored. All 57 dock-area tests and 23 resizer tests passed in the standalone vendored package. That package uses its own lockfile. An initial dock test exposed a 200-pixel sidebar shrinking to 181 beside an unsized slot. After the initial allocation correction, the exact test and both affected selections passed. Formatting, all-target all-feature warnings-denied Clippy, source naming and American English passed. The production and qualification release executables were built separately with the app lockfile.
-
-To repeat the divider measurements, run the [native pointer probe](../tools/qualify_divider_tracking.py) with the qualification executable, fixture executable and a fresh output directory. Use the default scale for the attached display and `--scale 100` for the 96-DPI compatibility run.
-
-Raw profiles, images, frame stages, pointer input and build logs are under `C:\dev\disqro\.local\direct-workspace`. The earlier [panel constraints](evidence/panel-constraints/results.json), [toolbar resize](evidence/panel-constraints/browser-resize.json) and [design review](design-foundations-review.md) remain available.
-
-**Next action.** Review the delivered feature branch before authorizing integration.
+**Next action.** Review the branch and the native executable before authorizing integration.

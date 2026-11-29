@@ -1,6 +1,6 @@
 # Playback signal and stereo levels
 
-The L and R bars beneath the volume slider measure the samples Disqro sends through Kira’s main mixer. The fill shows RMS, the bright marker shows sample peak, and the dim marker holds the highest sample peak from the last second. The red end cap means a channel reached or exceeded digital full scale during that second. Hover for channel readings in dBFS. **Workspace → Show Stereo Levels** toggles the display and saves the preference.
+The master output meter in the title bar and the optional detailed levels beneath the volume slider measure the samples Disqro sends through Kira’s main mixer, after Disqro’s volume and mute. The title bar meter lights two rows of segments: RMS, a dimmer run to sample peak and a one-second peak hold. The detailed levels show RMS as a fill, sample peak as a bright marker and the one-second hold as a dim marker. In both, the danger color means a channel reached or exceeded digital full scale during that second. Hover either for readings in dBFS. Right-click the player and choose **Detailed Output Levels** to show or hide the detailed levels; the choice is saved. [Meter design](design-foundations.md#shell)
 
 ## Observation point
 
@@ -25,7 +25,7 @@ Each channel accumulates squares in f64. RMS is the square root of their mean an
 
 One writer publishes the six f32 levels in three atomic stereo pairs, with a measurement epoch and an even/odd version. Sequentially consistent atomic operations establish a single ordering. A reader takes one bounded snapshot and can skip a refresh that overlaps a write. All readers share the latest publication and can run at different rates. Reference counting, subscription changes and GPUI work run outside sample processing.
 
-The meter uses the existing visible transport updates (up to 25 Hz) and repaints on half-decibel display changes. Pausing or stopping clears the display. Muting follows the gain tween to silence. Closing the meter or minimizing the window releases its subscription. The waveform retains its own playhead and analysis invalidation schedule. The accessible window path renders its descendants directly.
+Both meters use the existing visible transport updates (up to 25 Hz). The detailed levels repaint on half-decibel display changes and the title bar meter when a segment changes. Pausing or stopping clears the display. Muting follows the gain tween to silence. Hiding the detailed levels, pausing or minimizing the window releases the corresponding subscription. The waveform retains its own playhead and analysis invalidation schedule. The accessible window path renders its descendants directly.
 
 ## Extending the tap
 
