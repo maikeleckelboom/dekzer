@@ -24,7 +24,7 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 | Icon button in a toolbar or header | `ICON_BUTTON` | 30 |
 | Icons | `ICON`, `ICON_SMALL` | 16, 14 |
 | Content inset, group gap, section gap | `INSET`, `GAP`, `SECTION` | 12, 8, 16 |
-| Controls, rows and selection; tabs | `RADIUS`, `TAB_RADIUS` | 6 |
+| Controls, rows and selection | `RADIUS` | 6 |
 
 Durations, counts, levels and times use tabular figures (`theme::tabular`), so they line up in columns.
 
@@ -46,11 +46,11 @@ Three kinds of control share one visual language and differ by purpose:
 
 | Control | Purpose | Treatment |
 | --- | --- | --- |
-| Navigation sheets | Library and Locations switch what a sidebar shows | The sheets share the strip's width equally. The selected sheet rises from the recess on the sidebar's own surface with a medium label. Inactive sheets stay recessed with quiet labels. |
+| Navigation sheets | Library and Locations switch what a sidebar shows | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
 | Workspace tabs | Name, reorder and arrange panel instances | Natural widths with the panel's icon and a close button on hover. The selected tab takes its panel's canvas. |
 | Scope choices | Choose what one surface presents, such as Track and Full CD or a history period | Text only. The chosen scope is full-strength medium text; the others rest quietly. No fill, so a row of them reads as one control (`panels::header::scope_choice`). |
 
-A selected tab or sheet is one shape with its panel: rounded where it rises from the recess and flared where it meets the panel, with a hairline rim that stops at the join. No accent rule marks it. The selected tab of the panel the listener is working in has a full-strength label; another group's selected tab rests a step back. Hover lightens an unselected tab inside the same silhouette, and keyboard focus outlines the tab inside a border it always reserves.
+Tabs and sheets are flat, square blocks the full height of the strip, with medium-weight labels. A selected one takes its panel's surface and continues straight into it, with no rim, rounding or accent rule. Unselected ones rest on the recess. The selected tab of the panel the listener is working in has a full-strength label; another group's selected tab rests a step back. The pointer lifts an unselected tab halfway toward the surface it would take, across its whole block, so hover never outshines the selection. A workspace tab's close button shows on the selected tab and on another under the pointer, always in the same place. Keyboard focus outlines the tab inside a border it always reserves.
 
 ## Sidebar
 

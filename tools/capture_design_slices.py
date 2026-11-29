@@ -186,6 +186,25 @@ def journey(exe, test_exe, output):
                  (0, 46, 520, 520), scale)
     finally:
         close(process)
+    # An inactive workspace tab at rest and under the pointer.
+    process = launch(exe, profile, spaces["analysis"], "native")
+    try:
+        hwnd, _ = wait_for(process, "Opening Notes", timeout=20)
+        resize(hwnd, 1440, 900)
+        time.sleep(1.5)
+        tab = control(hwnd, "Spectrum", "TabItem")
+        if tab:
+            left, top = window_origin(hwnd)
+            box = ((tab["x"] - left) / scale - 220, (tab["y"] - top) / scale - 8,
+                   (tab["x"] - left) / scale + 260, (tab["y"] - top) / scale + 52)
+            capture(hwnd, output / "state-tab-rest.png")
+            crop(output / "state-tab-rest.png", output / "slice-tab-rest.png", box, scale)
+            hover(hwnd, W.POINT(tab["x"] + tab["width"] // 2, tab["y"] + tab["height"] // 2))
+            time.sleep(0.4)
+            capture(hwnd, output / "state-tab-hover.png")
+            crop(output / "state-tab-hover.png", output / "slice-tab-hover.png", box, scale)
+    finally:
+        close(process)
     (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
