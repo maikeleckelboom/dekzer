@@ -39,7 +39,6 @@ const PREVIEW_HEIGHT: f32 = 28.;
 pub const STRIP_HEIGHT: f32 = crate::theme::size::HEADER;
 /// The text inset on either side of a tab label.
 pub const TAB_X: f32 = 14.;
-const TAB_ICON: f32 = crate::theme::size::ICON_SMALL;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;
@@ -462,7 +461,7 @@ fn is_utility(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>, cx: &Ap
     pane_of(panel).is_some_and(|p| p.read(cx).ty.home != Home::Main)
 }
 
-/// One tab: icon, label and a close button that shows on the selected or
+/// One tab: its label and a close button that shows on the selected or
 /// hovered tab. As a navigation sheet (`sheet`) it shows its label alone. It selects on click, closes on middle-click, drags to another
 /// group or edge, takes tabs dropped on it, and opens when a track or folder
 /// rests over it while being dragged.
@@ -488,22 +487,12 @@ fn tab(
     // full strength, while another group's selected tab rests a step back.
     let active_pane = pane.as_ref().is_some_and(|p| p.read(cx).is_active());
     let selected = group.active_panel().map(|p| p.panel_id(cx)) == Some(id);
-    let (label, icon, renaming, accepts_folder) = match &pane {
+    let (label, renaming, accepts_folder) = match &pane {
         Some(pane) => {
             let p = pane.read(cx);
-            (
-                p.label(cx),
-                p.icon(cx),
-                p.renaming.clone(),
-                p.content.accepts_folder(),
-            )
+            (p.label(cx), p.renaming.clone(), p.content.accepts_folder())
         }
-        None => (
-            tab_label(&panel, cx),
-            Icon::new(IconName::TriangleAlert),
-            None,
-            false,
-        ),
+        None => (tab_label(&panel, cx), None, false),
     };
     let hover_group = SharedString::from(format!("tab-{}", id.as_u64()));
     let workspace = state.workspace.clone();
@@ -585,9 +574,11 @@ fn tab(
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
         .font_weight(FontWeight::MEDIUM)
+        // The browser that Library and Locations open into keeps a
+        // full-strength label while the listener works elsewhere.
         .text_color(match (selected, sheet) {
             (true, true) => m.text,
-            (true, false) if active_pane => m.text,
+            (true, false) if active_pane || active_browser => m.text,
             _ => m.text_muted,
         })
         .when(selected, |d| d.bg(surface))
@@ -596,19 +587,6 @@ fn tab(
                 d.bg(m.tab_well.blend(surface.opacity(0.5)))
                     .text_color(m.text)
             })
-        })
-        .when(!sheet, |d| {
-            d.child(
-                icon.size(px(TAB_ICON))
-                    .flex_shrink_0()
-                    .text_color(if active_browser {
-                        m.accent
-                    } else if selected {
-                        m.text_muted
-                    } else {
-                        m.text_faint
-                    }),
-            )
         })
         .child(label_element)
         // Keep hover geometry stable. In overflow the tab menu and middle

@@ -6,7 +6,6 @@
 //! catalog, the player and the Locations tree are shared.
 use super::{Pane, PaneContent, PanelType, Router, Services};
 use crate::{
-    assets::FileIcon,
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
     collection::{ViewMode, ViewPrefs},
@@ -38,7 +37,6 @@ pub static TYPE: PanelType = PanelType {
         size::BAR + size::HEADER + size::HEADING + size::ROW,
     ),
     title: "Music Browser",
-    icon: IconName::Library,
     instances: super::Instances::Multiple,
     home: super::Home::Main,
     build: |services, record, window, cx| {
@@ -479,20 +477,6 @@ impl PaneContent for BrowserPane {
     }
     fn title(&self, cx: &App) -> SharedString {
         self.browser.read(cx).title(cx).into()
-    }
-    fn icon(&self, _: &'static PanelType, cx: &App) -> Icon {
-        match &self.browser.read(cx).location {
-            Location::Folder(_) => FileIcon::Folder.icon(),
-            Location::Library(None) | Location::Collections => Icon::new(IconName::Library),
-            Location::Library(Some(_)) | Location::Album { .. } | Location::Release { .. } => {
-                Icon::new(IconName::Disc3)
-            }
-            Location::Liked => Icon::default().path(crate::assets::HEART_FILL),
-            Location::RecentlyPlayed => Icon::new(IconName::Clock),
-            Location::Playlist(_) | Location::Playlists => Icon::new(IconName::ListMusic),
-            Location::Artists | Location::Artist { .. } => Icon::new(IconName::MicVocal),
-            Location::Releases => Icon::new(IconName::Disc3),
-        }
     }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(BrowserPane::state(self.browser.read(cx), cx)).unwrap_or_default()

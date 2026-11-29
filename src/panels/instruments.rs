@@ -25,7 +25,6 @@ pub static SPECTROGRAM: PanelType = PanelType {
     key: "disqro.spectrogram",
     minimum_content: size(208., 128.),
     title: "Spectrogram",
-    icon: IconName::Layers,
     instances: Instances::Multiple,
     home: Home::Main,
     build: |s, r, w, cx| {
@@ -36,7 +35,6 @@ pub static STEREO_FIELD: PanelType = PanelType {
     key: "disqro.stereo-field",
     minimum_content: size(176., 128.),
     title: "Stereo Field",
-    icon: IconName::Radar,
     instances: Instances::Multiple,
     home: Home::Main,
     build: |s, r, w, cx| Rc::new(cx.new(|cx| Instrument::new(s, Config::Field(r.state()), w, cx))),

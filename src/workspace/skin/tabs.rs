@@ -4,7 +4,7 @@ pub(super) fn tab_width(text: Pixels, sheet: bool, snap: impl Fn(f32) -> Pixels)
     let end = if sheet {
         snap(TAB_X)
     } else {
-        snap(TAB_ICON) + snap(TAB_CLOSE) + snap(TAB_GAP) * 2. + snap(TAB_END)
+        snap(TAB_CLOSE) + snap(TAB_GAP) + snap(TAB_END)
     };
     (text + snap(1.) * 2. + snap(TAB_X) + end).clamp(snap(40.), snap(220.))
 }
@@ -232,8 +232,8 @@ mod tests {
     #[test]
     fn music_tab_fits_its_name_and_close_slot_at_the_last_inline_pixel() {
         let music = tab_width(px(35.), false, px);
-        // Text plus focus edges, insets, folder icon, two gaps and close target.
-        assert_eq!(music, px(107.));
+        // Text plus focus edges, insets, one gap and the close target.
+        assert_eq!(music, px(85.));
         let library = tab_width(px(35.), true, px);
         assert_eq!(library, px(65.));
         let labels = TabLabels::new(&[(0, music), (2, library)], px(SPACING));

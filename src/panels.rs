@@ -38,9 +38,7 @@ use crate::{
     table::Layouts,
 };
 use gpui_kit::{
-    assets::IconName,
     component::{
-        Icon,
         dock::{BasePanel, PanelEvent, PanelInfo, PanelState, TabGroup},
         input::{InputEvent, InputState},
         menu::PopupMenu,
@@ -92,7 +90,6 @@ pub struct PanelType {
     /// The name saved layouts know the type by. Never change it once shipped.
     pub key: &'static str,
     pub title: &'static str,
-    pub icon: IconName,
     pub instances: Instances,
     pub home: Home,
     /// Operating width and height in logical pixels, below the group's tab strip.
@@ -170,9 +167,6 @@ pub trait PaneContent: 'static {
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     /// The tab label: what the instance shows now.
     fn title(&self, cx: &App) -> SharedString;
-    fn icon(&self, ty: &'static PanelType, cx: &App) -> Icon {
-        Icon::new(ty.icon)
-    }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::Value::Null
     }
@@ -279,9 +273,6 @@ impl Pane {
             Some(name) => name.clone().into(),
             None => self.content.title(cx),
         }
-    }
-    pub fn icon(&self, cx: &App) -> Icon {
-        self.content.icon(self.ty, cx)
     }
     pub fn is_active(&self) -> bool {
         self.active

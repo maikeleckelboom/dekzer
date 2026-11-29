@@ -40,7 +40,6 @@ pub static TYPE: PanelType = PanelType {
     key: "disqro.locations",
     minimum_content: size(160., 104.),
     title: "Locations",
-    icon: IconName::FolderOpen,
     instances: super::Instances::Single,
     home: super::Home::Leading,
     build: |services, _, window, cx| {

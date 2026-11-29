@@ -42,7 +42,6 @@ pub static HISTORY: PanelType = PanelType {
     key: "disqro.listening-history",
     minimum_content: size(272., 240.),
     title: "Listening History",
-    icon: IconName::Clock,
     instances: super::Instances::Single,
     home: super::Home::Main,
     build: |services, record, window, cx| {
@@ -54,7 +53,6 @@ pub static STATISTICS: PanelType = PanelType {
     key: "disqro.listening-statistics",
     minimum_content: size(224., 164.),
     title: "Listening Statistics",
-    icon: IconName::AudioLines,
     instances: super::Instances::Single,
     home: super::Home::Main,
     build: |services, record, _, cx| Rc::new(cx.new(|cx| Stats::new(services, record.state(), cx))),
