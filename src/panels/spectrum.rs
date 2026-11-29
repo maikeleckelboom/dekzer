@@ -26,7 +26,6 @@ pub static TYPE: PanelType = PanelType {
     key: "disqro.spectrum",
     minimum_content: size(224., 128.),
     title: "Spectrum",
-    icon: IconName::AudioLines,
     instances: Instances::Multiple,
     home: Home::Main,
     build: |s, r, w, cx| Rc::new(cx.new(|cx| Spectrum::new(s, r.state(), w, cx))),

@@ -6,7 +6,7 @@
 //! dropped on a playlist are added to it as new entries.
 use super::{
     Destination, PaneContent, PanelType, Router, Services,
-    nav::{DraggedFolder, ICON, ROW, nav_row, section_row},
+    nav::{DraggedFolder, EDGE, GROUP_GAP, ICON, ROW, SECTION_GAP, nav_row, section_row},
 };
 use crate::{
     audio::Command,
@@ -36,7 +36,6 @@ pub static TYPE: PanelType = PanelType {
     key: "disqro.library",
     minimum_content: size(168., 104.),
     title: "Library",
-    icon: IconName::Library,
     instances: super::Instances::Single,
     home: super::Home::Leading,
     build: |services, record, window, cx| {
@@ -74,11 +73,6 @@ enum Section {
 /// Something saved with the panel changed.
 struct LibraryChanged;
 impl EventEmitter<LibraryChanged> for LibraryPanel {}
-
-/// Space above a section heading, separating it from the previous section.
-const SECTION_GAP: f32 = crate::theme::size::SECTION;
-/// Space between exploring the library and personal listening destinations.
-const GROUP_GAP: f32 = 12.;
 
 pub struct LibraryPanel {
     catalog: Entity<Catalog>,
@@ -261,28 +255,13 @@ impl LibraryPanel {
     fn library_menu(menu: PopupMenu) -> PopupMenu {
         menu.item(
             PopupMenuItem::new("Add Music Folder…")
-                .icon(IconName::FolderPlus)
                 .action(Box::new(crate::workspace::AddMusicFolder)),
         )
-        .item(
-            PopupMenuItem::new("New Playlist")
-                .icon(IconName::Plus)
-                .action(Box::new(crate::workspace::NewPlaylist)),
-        )
+        .item(PopupMenuItem::new("New Playlist").action(Box::new(crate::workspace::NewPlaylist)))
     }
-    /// Open and Open in New Tab for a view.
-    fn open_items(
-        menu: PopupMenu,
-        router: Entity<Router>,
-        location: Location,
-        icon: IconName,
-    ) -> PopupMenu {
-        let (r, l) = (router.clone(), location.clone());
-        let menu = menu.item(
-            PopupMenuItem::new("Open")
-                .icon(icon)
-                .on_click(move |_, w, cx| Self::open(&r, l.clone(), false, w, cx)),
-        );
+    /// Open in New Tab and Open Beside for a view. Clicking the row or
+    /// pressing Enter opens it here.
+    fn open_items(menu: PopupMenu, router: Entity<Router>, location: Location) -> PopupMenu {
         Destination::View(location).open_items(menu, router)
     }
     /// A row that opens `location`: in the active browser, or in a new one
@@ -305,7 +284,7 @@ impl LibraryPanel {
     fn destination_row(
         &self,
         (id, label): (&'static str, &'static str),
-        icon: (Icon, IconName),
+        icon: Icon,
         location: Location,
         selected: bool,
         gap: f32,
@@ -313,15 +292,12 @@ impl LibraryPanel {
     ) -> AnyElement {
         let router = self.router.clone();
         let target = location.clone();
-        let (icon, menu_icon) = icon;
         Self::opens(
             nav_row(id.into(), icon, label.into(), selected, m).mt(px(gap)),
             &self.router,
             location,
         )
-        .context_menu(move |menu, _, _| {
-            Self::open_items(menu, router.clone(), target.clone(), menu_icon)
-        })
+        .context_menu(move |menu, _, _| Self::open_items(menu, router.clone(), target.clone()))
         .into_any_element()
     }
 
@@ -355,8 +331,7 @@ impl LibraryPanel {
                     all.clone(),
                 )
                 .context_menu(move |menu, _, _| {
-                    let menu =
-                        Self::open_items(menu, router.clone(), all.clone(), IconName::Library);
+                    let menu = Self::open_items(menu, router.clone(), all.clone());
                     Self::library_menu(menu.separator())
                 })
                 .into_any_element(),
@@ -364,7 +339,7 @@ impl LibraryPanel {
         }
         rows.push(self.destination_row(
             ("artists", "Artists"),
-            (Icon::new(IconName::MicVocal), IconName::MicVocal),
+            Icon::new(IconName::MicVocal),
             Location::Artists,
             matches!(location, Some(Location::Artists | Location::Artist { .. })),
             0.,
@@ -372,7 +347,7 @@ impl LibraryPanel {
         ));
         rows.push(self.destination_row(
             ("releases", "Releases"),
-            (Icon::new(IconName::Disc3), IconName::Disc3),
+            Icon::new(IconName::Disc3),
             Location::Releases,
             location == Some(Location::Releases),
             0.,
@@ -380,10 +355,7 @@ impl LibraryPanel {
         ));
         rows.push(self.destination_row(
             ("liked", "Favorites"),
-            (
-                Icon::default().path(crate::assets::HEART_FILL),
-                IconName::Heart,
-            ),
+            Icon::new(IconName::Heart),
             Location::Liked,
             location == Some(Location::Liked),
             GROUP_GAP,
@@ -403,12 +375,7 @@ impl LibraryPanel {
                 Location::RecentlyPlayed,
             )
             .context_menu(move |menu, _, _| {
-                Self::open_items(
-                    menu,
-                    router.clone(),
-                    Location::RecentlyPlayed,
-                    IconName::Clock,
-                )
+                Self::open_items(menu, router.clone(), Location::RecentlyPlayed)
             })
             .into_any_element(),
         );
@@ -440,9 +407,15 @@ impl LibraryPanel {
                 _ => false,
             };
             let view = Location::Library(Some(id));
+            // A collection is a folder on disk: the icon says whether it can
+            // be reached.
             let row = nav_row(
                 ("collection", id as usize).into(),
-                Icon::new(IconName::Disc3),
+                Icon::new(if c.online {
+                    IconName::Folder
+                } else {
+                    IconName::FolderX
+                }),
                 c.root.name.clone().into(),
                 selected,
                 &m,
@@ -469,38 +442,29 @@ impl LibraryPanel {
                     let (b, c) = (this.clone(), this.clone());
                     let folder = path.clone();
                     let r = router.clone();
-                    let menu =
-                        Self::open_items(menu, router.clone(), view.clone(), IconName::Library)
-                            .item(
-                                PopupMenuItem::new("Browse Folder")
-                                    .icon(IconName::FolderOpen)
-                                    .on_click(move |_, w, cx| {
-                                        let destination = Destination::Folder {
-                                            path: folder.clone(),
-                                            root: None,
-                                        };
-                                        Router::open(&r, destination, false, w, cx)
-                                    }),
-                            )
-                            .item(
-                                PopupMenuItem::new("Rescan")
-                                    .icon(IconName::RefreshCw)
-                                    .disabled(scanning)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = b.update(cx, |s, cx| {
-                                            s.catalog.update(cx, |c, cx| c.rescan(id, cx))
-                                        });
-                                    }),
-                            )
-                            .item(
-                                PopupMenuItem::new("Remove from Library…")
-                                    .icon(IconName::X)
-                                    .on_click(move |_, w, cx| {
-                                        let _ =
-                                            c.update(cx, |s, cx| s.confirm_remove_root(id, w, cx));
-                                    }),
-                            )
-                            .separator();
+                    let menu = Self::open_items(menu, router.clone(), view.clone())
+                        .item(
+                            PopupMenuItem::new("Browse Folder").on_click(move |_, w, cx| {
+                                let destination = Destination::Folder {
+                                    path: folder.clone(),
+                                    root: None,
+                                };
+                                Router::open(&r, destination, false, w, cx)
+                            }),
+                        )
+                        .item(PopupMenuItem::new("Rescan").disabled(scanning).on_click(
+                            move |_, _, cx| {
+                                let _ = b.update(cx, |s, cx| {
+                                    s.catalog.update(cx, |c, cx| c.rescan(id, cx))
+                                });
+                            },
+                        ))
+                        .item(PopupMenuItem::new("Remove from Library…").on_click(
+                            move |_, w, cx| {
+                                let _ = c.update(cx, |s, cx| s.confirm_remove_root(id, w, cx));
+                            },
+                        ))
+                        .separator();
                     Self::library_menu(menu)
                 });
             rows.push(row.into_any_element());
@@ -565,11 +529,7 @@ impl LibraryPanel {
             cx.stop_propagation();
         })
         .context_menu(move |menu, _, _| {
-            menu.item(
-                PopupMenuItem::new(add_label)
-                    .icon(IconName::Plus)
-                    .action(Box::new(menu_action.clone())),
-            )
+            menu.item(PopupMenuItem::new(add_label).action(Box::new(menu_action.clone())))
         })
         .into_any_element()
     }
@@ -598,9 +558,8 @@ impl LibraryPanel {
                 rows.push(
                     h_flex()
                         .h(px(ROW))
-                        .mx(px(8.))
-                        .pl(px(10.))
-                        .pr(px(10.))
+                        .pl(px(EDGE))
+                        .pr(px(EDGE - 4.))
                         .gap(px(6.))
                         .flex_shrink_0()
                         .items_center()
@@ -612,10 +571,11 @@ impl LibraryPanel {
                             }
                         }))
                         .child(
-                            Icon::new(IconName::Music2)
+                            Icon::new(IconName::ListMusic)
                                 .size(px(ICON))
+                                .flex_shrink_0()
                                 .mr(px(4.))
-                                .text_color(m.accent),
+                                .text_color(m.text_faint),
                         )
                         .child(
                             div()
@@ -629,7 +589,7 @@ impl LibraryPanel {
             }
             let row = nav_row(
                 ("playlist", id as usize).into(),
-                Icon::new(IconName::Music2),
+                Icon::new(IconName::ListMusic),
                 p.name.clone().into(),
                 selected,
                 &m,
@@ -649,13 +609,8 @@ impl LibraryPanel {
                     cx,
                 )
                 .context_menu(move |menu, _, _| {
-                    let menu = Self::open_items(
-                        menu,
-                        router.clone(),
-                        Location::Playlist(id),
-                        IconName::ListMusic,
-                    )
-                    .separator();
+                    let menu =
+                        Self::open_items(menu, router.clone(), Location::Playlist(id)).separator();
                     playlist_menu(menu, id, catalog.clone(), player.clone(), this.clone())
                 })
                 .into_any_element(),
@@ -713,46 +668,24 @@ fn playlist_menu(
     let play = Arc::new(play);
     let (p1, p2, p3) = (play.clone(), play.clone(), play);
     let (a, b, c) = (this.clone(), this.clone(), this);
-    menu.item(
-        PopupMenuItem::new("Play")
-            .icon(IconName::Play)
-            .on_click(move |_, _, cx| p1(None, cx)),
-    )
-    .item(
-        PopupMenuItem::new("Play Next")
-            .icon(IconName::ListStart)
-            .on_click(move |_, _, cx| p2(Some(true), cx)),
-    )
-    .item(
-        PopupMenuItem::new("Add to Queue")
-            .icon(IconName::ListEnd)
-            .on_click(move |_, _, cx| p3(Some(false), cx)),
-    )
-    .separator()
-    .item(
-        PopupMenuItem::new("Rename")
-            .icon(IconName::Pencil)
-            .on_click(move |_, w, cx| {
-                let _ = a.update(cx, |s, cx| s.rename_playlist(id, w, cx));
-            }),
-    )
-    .item(
-        PopupMenuItem::new("Duplicate")
-            .icon(IconName::Copy)
-            .on_click(move |_, _, cx| {
-                let _ = b.update(cx, |s, cx| {
-                    s.catalog.update(cx, |c, cx| c.duplicate_playlist(id, cx))
-                });
-            }),
-    )
-    .separator()
-    .item(
-        PopupMenuItem::new("Delete Playlist…")
-            .icon(IconName::Trash)
-            .on_click(move |_, w, cx| {
+    menu.item(PopupMenuItem::new("Play").on_click(move |_, _, cx| p1(None, cx)))
+        .item(PopupMenuItem::new("Play Next").on_click(move |_, _, cx| p2(Some(true), cx)))
+        .item(PopupMenuItem::new("Add to Queue").on_click(move |_, _, cx| p3(Some(false), cx)))
+        .separator()
+        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
+            let _ = a.update(cx, |s, cx| s.rename_playlist(id, w, cx));
+        }))
+        .item(PopupMenuItem::new("Duplicate").on_click(move |_, _, cx| {
+            let _ = b.update(cx, |s, cx| {
+                s.catalog.update(cx, |c, cx| c.duplicate_playlist(id, cx))
+            });
+        }))
+        .separator()
+        .item(
+            PopupMenuItem::new("Delete Playlist…").on_click(move |_, w, cx| {
                 let _ = c.update(cx, |s, cx| s.confirm_delete_playlist(id, w, cx));
             }),
-    )
+        )
 }
 
 /// Adds a folder to the library where it is.
@@ -780,9 +713,8 @@ impl Render for LibraryPanel {
                     .id("library")
                     .flex_1()
                     .min_h_0()
-                    .pt(px(8.))
-                    .pb(px(8.))
-                    .gap(px(2.))
+                    .pt(px(6.))
+                    .pb(px(12.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(self.render_rows(cx)),

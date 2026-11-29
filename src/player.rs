@@ -34,15 +34,20 @@ use crate::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
 pub(crate) use wave::WaveTrack;
 
-/// The perspective tabs above the timeline lane.
-const PERSPECTIVE_HEIGHT: f32 = 24.;
 /// The row holding the recording, transport and listening controls. The
 /// artwork fills its height.
-const CONTROL_ROW: f32 = 56.;
+const CONTROL_ROW: f32 = 60.;
 /// The play button, the one control with a finish of its own.
-const PLAY: f32 = 46.;
-/// Previous, Next, Shuffle and Repeat.
+const PLAY: f32 = 44.;
+/// Previous and Next, either side of the play button.
 const TRANSPORT_KEY: f32 = 36.;
+/// Shuffle and Repeat, the quieter outer pair of the transport.
+const MODE_KEY: f32 = 32.;
+/// The player's inset from the window edges, shared by the artwork and the
+/// listening controls so both line up with the waveform's ends.
+const EDGE: f32 = 16.;
+/// The elapsed and total time either side of the transport.
+const CLOCK: f32 = 44.;
 
 pub enum PlayerEvent {
     Locate(
@@ -51,10 +56,11 @@ pub enum PlayerEvent {
         crate::browser::Destination,
     ),
     ContinueCd(crate::queue::Entry),
+    /// Add the playing recording to Favorites, or remove it.
+    ToggleFavorite(Arc<crate::library::Track>),
     TrackChanged,
     Notice(String),
     PlaySelection,
-    ToggleQueue,
     QueueChanged,
     WaveChanged,
     WaveEvidence,
@@ -72,33 +78,19 @@ pub(crate) fn reveal_items(
 ) -> PopupMenu {
     use crate::browser::Destination;
     let destinations = occurrence
-        .map(|occurrence| {
-            (
-                Destination::Playlist(occurrence),
-                "Show in Playlist",
-                IconName::ListMusic,
-            )
-        })
+        .map(|occurrence| (Destination::Playlist(occurrence), "Show in Playlist"))
         .into_iter()
         .chain([
-            (Destination::Library, "Show in Library", IconName::Library),
-            (
-                Destination::Locations,
-                "Show in Locations",
-                IconName::FolderOpen,
-            ),
+            (Destination::Library, "Show in Library"),
+            (Destination::Locations, "Show in Locations"),
         ]);
-    for (destination, label, icon) in destinations {
+    for (destination, label) in destinations {
         let (player, track) = (player.clone(), track.clone());
-        menu = menu.item(
-            PopupMenuItem::new(label)
-                .icon(icon)
-                .on_click(move |_, _, cx| {
-                    player.update(cx, |_, cx| {
-                        cx.emit(PlayerEvent::Locate(track.clone(), context, destination))
-                    });
-                }),
-        );
+        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            player.update(cx, |_, cx| {
+                cx.emit(PlayerEvent::Locate(track.clone(), context, destination))
+            });
+        }));
     }
     menu
 }
@@ -132,9 +124,9 @@ pub struct Player {
     pub can_start: bool,
     pub play_request: crate::store::Ticket,
     transport: Transport,
-    meter: Entity<LevelMeter>,
+    /// The title bar's master output meter.
+    output_meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
-    pub show_levels: bool,
     pub status: Status,
     queue: Arc<Queue>,
     pub volume: f32,
@@ -158,7 +150,7 @@ pub struct Player {
     waveform_scrub: Option<Arc<crate::audio::scrub::Gesture>>,
     visible: bool,
     drawn_position: f64,
-    /// Whether the compact waveform moves its playhead by itself.
+    /// Whether the player waveform moves its playhead by itself.
     cursor_retained: Rc<Cell<bool>>,
     /// The reachable frames of the shown chapter, by what they depend on.
     #[allow(clippy::type_complexity)]
@@ -168,21 +160,20 @@ pub struct Player {
             std::ops::Range<usize>,
         )>,
     >,
-    /// Whether the trailing sidebar, home of Queue and History, is shown.
-    /// The workspace keeps it current for the player's Queue button.
-    pub queue_shown: bool,
+    /// Whether the playing recording is a Favorite. The workspace keeps it
+    /// current from the catalog.
+    pub favorite: bool,
 }
 impl Player {
     pub fn new(
         volume: f32,
         full_cd: bool,
-        show_levels: bool,
         listening: Option<crate::listening::Writer>,
         motion: crate::panels::waveform::Motion,
         cx: &mut Context<Self>,
     ) -> Self {
         let transport = Transport::new(volume, listening);
-        let meter = cx.new(|_| LevelMeter::new(transport.signal.clone(), Axis::Horizontal));
+        let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
         let cursor_retained = Rc::new(Cell::new(false));
         let retained = cursor_retained.clone();
@@ -213,9 +204,8 @@ impl Player {
             spectra: crate::spectrum_worker::Hub::new(transport.signal.pcm()),
             play_request: transport.sender().play_request,
             transport,
-            meter,
+            output_meter,
             wave_strip,
-            show_levels,
             status: Status::default(),
             queue: Arc::default(),
             volume,
@@ -241,7 +231,7 @@ impl Player {
             drawn_position: 0.,
             cursor_retained,
             navigable: Default::default(),
-            queue_shown: true,
+            favorite: false,
         }
     }
     pub fn command(&mut self, c: Command, cx: &mut Context<Self>) {
@@ -287,15 +277,21 @@ impl Player {
             cx.notify();
         }
     }
-    pub fn set_show_levels(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.show_levels = shown;
-        self.sync_meter(cx);
-        cx.notify();
+    pub fn set_favorite(&mut self, favorite: bool, cx: &mut Context<Self>) {
+        if self.favorite != favorite {
+            self.favorite = favorite;
+            cx.notify();
+        }
+    }
+    pub fn output_meter(&self) -> Entity<LevelMeter> {
+        self.output_meter.clone()
     }
 
+    /// The meter samples on the transport's visible updates; a hidden
+    /// window or paused playback releases its subscription.
     fn sync_meter(&self, cx: &mut Context<Self>) {
-        let active = self.visible && self.show_levels && self.status.playing;
-        self.meter.update(cx, |m, cx| m.sample(active, cx));
+        let active = self.visible && self.status.playing;
+        self.output_meter.update(cx, |m, cx| m.sample(active, cx));
     }
     pub fn now_playing(&self) -> Option<NowPlaying> {
         let t = self.status.track.as_deref()?;
@@ -404,7 +400,7 @@ impl Player {
             || self.status.playing != status.playing
             || (!status.playing && self.status.position != status.position);
         self.status = status;
-        if self.show_levels && self.visible {
+        if self.visible {
             self.sync_meter(cx);
         }
         if track_changed {
@@ -443,7 +439,7 @@ impl Player {
             cx.emit(PlayerEvent::WaveChanged);
         }
         // Redraw for position alone only when the clock turns over. The
-        // compact waveform moves its own playhead at the display's rate; only
+        // player waveform moves its own playhead at the display's rate; only
         // where it cannot does position redraw whenever the playhead moves on
         // screen.
         let (shown_position, shown_duration) = self.wave_time();
@@ -488,7 +484,7 @@ impl Player {
     fn key(
         &self,
         id: &'static str,
-        icon: IconName,
+        glyph: &'static str,
         label: &'static str,
         enabled: bool,
         cmd: fn() -> Command,
@@ -500,7 +496,7 @@ impl Player {
             .w(px(TRANSPORT_KEY))
             .h(px(TRANSPORT_KEY))
             .rounded_full()
-            .icon(Icon::new(icon).size(px(20.)).text_color(m.text))
+            .icon(Icon::default().path(glyph).size(px(18.)).text_color(m.text))
             .accessibility_label(label)
             .tooltip(label)
             .disabled(!enabled)
@@ -519,10 +515,10 @@ impl Player {
         let cmd = Rc::new(Cell::new(Some(cmd)));
         Button::new(id)
             .ghost()
-            .w(px(TRANSPORT_KEY))
-            .h(px(TRANSPORT_KEY))
+            .w(px(MODE_KEY))
+            .h(px(MODE_KEY))
             .rounded_full()
-            .icon(Icon::new(icon).size(px(17.)).text_color(if on {
+            .icon(Icon::new(icon).size(px(15.)).text_color(if on {
                 m.accent
             } else {
                 m.text_faint
@@ -576,24 +572,27 @@ impl Render for Player {
         let playing_destination = Destination::Current(occurrence);
         let art = art
             .id("playing-artwork")
+            .group("playing-artwork")
             .relative()
             .when_some(s.track.clone(), |art, track| {
                 let label = "Go to Playing Track";
                 let keyboard_track = track.clone();
+                // The artwork is the way back to the recording; the badge
+                // says so when the pointer arrives.
                 art.role(Role::Button)
                     .child(
                         div()
                             .absolute()
-                            .right_0()
-                            .bottom_0()
-                            .size(px(16.))
-                            .bg(m.canvas.opacity(0.9))
+                            .inset_0()
+                            .bg(black().opacity(0.45))
                             .flex()
                             .items_center()
                             .justify_center()
+                            .invisible()
+                            .group_hover("playing-artwork", |d| d.visible())
                             .child(
                                 Icon::new(IconName::LocateFixed)
-                                    .size(px(12.))
+                                    .size(px(18.))
                                     .text_color(m.text),
                             ),
                     )
@@ -631,7 +630,7 @@ impl Render for Player {
                 .icon(
                     Icon::new(IconName::Ellipsis)
                         .size(px(16.))
-                        .text_color(m.text_muted),
+                        .text_color(m.text_faint),
                 )
                 .accessibility_label("Now Playing actions")
                 .tooltip("Now Playing actions")
@@ -718,12 +717,14 @@ impl Render for Player {
                     } else {
                         crate::assets::PLAY_FILL
                     })
-                    .size(px(18.)),
+                    .size(px(17.)),
             );
 
+        // One control group: the inner keys sit close to the play button and
+        // the quieter modes stand a little apart at either end.
         let transport = h_flex()
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap(px(2.))
             .items_center()
             .child(self.mode(
                 "shuffle",
@@ -737,23 +738,25 @@ impl Render for Player {
                 Command::Shuffle(!s.shuffle),
                 cx,
             ))
+            .child(div().w(px(8.)))
             .child(self.key(
                 "previous",
-                IconName::SkipBack,
+                crate::assets::SKIP_BACK_FILL,
                 "Previous",
                 s.previous,
                 || Command::Step(-1),
                 cx,
             ))
-            .child(div().px(px(10.)).child(play))
+            .child(div().px(px(8.)).child(play))
             .child(self.key(
                 "next",
-                IconName::SkipForward,
+                crate::assets::SKIP_FORWARD_FILL,
                 "Next",
                 s.next,
                 || Command::Step(1),
                 cx,
             ))
+            .child(div().w(px(8.)))
             .child(self.mode(
                 "repeat",
                 if s.repeat == Repeat::One {
@@ -774,7 +777,7 @@ impl Render for Player {
         let muted = self.volume <= 0.;
         let volume = h_flex()
             .flex_shrink_0()
-            .gap_1()
+            .gap(px(6.))
             .items_center()
             .child(
                 Button::new("mute")
@@ -788,7 +791,7 @@ impl Render for Player {
                         } else {
                             IconName::Volume2
                         })
-                        .size(px(15.))
+                        .size(px(16.))
                         .text_color(m.text_muted),
                     )
                     .accessibility_label(if muted { "Unmute" } else { "Mute" })
@@ -800,8 +803,9 @@ impl Render for Player {
                 let v = self.volume;
                 div()
                     .id("volume")
+                    .group("volume")
                     .relative()
-                    .w(px(104.))
+                    .w(px(112.))
                     .h(px(20.))
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
@@ -817,8 +821,8 @@ impl Render for Player {
                             .absolute()
                             .left_0()
                             .right_0()
-                            .top(px(8.5))
-                            .h(px(3.))
+                            .top(px(9.))
+                            .h(px(2.))
                             .rounded_full()
                             .bg(m.control_hover)
                             .child(
@@ -826,10 +830,12 @@ impl Render for Player {
                                     .h_full()
                                     .w(relative(v))
                                     .rounded_full()
-                                    .bg(m.text_muted),
+                                    .bg(m.text_muted)
+                                    .group_hover("volume", |d| d.bg(m.text)),
                             ),
                     )
                     .child(
+                        // A small neutral handle, as on the play button's metal.
                         div()
                             .absolute()
                             .top(px(5.))
@@ -837,7 +843,9 @@ impl Render for Player {
                             .ml(px(-5.))
                             .size(px(10.))
                             .rounded_full()
-                            .bg(m.text),
+                            .bg(m.silver.face())
+                            .border_1()
+                            .border_color(m.silver.bezel),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -864,11 +872,6 @@ impl Render for Player {
                     }))
             });
 
-        let volume = v_flex()
-            .flex_shrink_0()
-            .child(volume)
-            .when(self.show_levels, |d| d.child(self.meter.clone()));
-
         let strip = self.wave_strip.clone();
         let seek = div()
             .flex()
@@ -882,33 +885,17 @@ impl Render for Player {
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element()
             });
+        // With nothing playing the clock keeps its place but shows nothing.
         let time = |t: f64| {
             div()
                 .flex_shrink_0()
-                .w(px(52.))
+                .w(px(CLOCK))
+                .when(!active, |d| d.invisible())
                 .text_size(px(crate::theme::size::TEXT_SMALL))
                 .font_features(crate::theme::tabular())
                 .text_color(m.text_faint)
                 .child(clock(t))
         };
-        let queue_shown = self.queue_shown;
-        let queue_label = if queue_shown {
-            "Hide Queue · Ctrl+Alt+Right"
-        } else {
-            "Show Queue · Ctrl+Alt+Right"
-        };
-        let queue = Button::new("toggle-queue")
-            .ghost()
-            .xsmall()
-            .icon(
-                Icon::new(IconName::ListMusic)
-                    .size(px(16.))
-                    .text_color(if queue_shown { m.accent } else { m.text_muted }),
-            )
-            .accessibility_label(queue_label)
-            .tooltip(queue_label)
-            .toggled(queue_shown)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::ToggleQueue)));
 
         let height = self.panel_height.clone();
         let player = cx.entity_id();
@@ -925,10 +912,37 @@ impl Render for Player {
         )
         .absolute()
         .size_full();
-        // Three zones of equal flexibility keep the transport centered in the
-        // window: the recording on the left, playback in the middle, and the
-        // listening controls on the right. The timeline runs the full width
-        // below them and takes whatever height the player is given.
+
+        let favorite = s.track.clone().map(|track| {
+            let liked = self.favorite;
+            let label = if liked {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            };
+            Button::new("now-playing-favorite")
+                .ghost()
+                .xsmall()
+                .icon(if liked {
+                    Icon::default()
+                        .path(crate::assets::HEART_FILL)
+                        .size(px(16.))
+                        .text_color(m.accent)
+                } else {
+                    Icon::new(IconName::Heart)
+                        .size(px(16.))
+                        .text_color(m.text_faint)
+                })
+                .accessibility_label(label)
+                .toggled(liked)
+                .tooltip(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(PlayerEvent::ToggleFavorite(track.clone()))
+                }))
+        });
+
+        // The recording: artwork, title with its Favorite and actions, and
+        // where it comes from.
         let identity = h_flex()
             .flex_1()
             .flex_basis(px(0.))
@@ -939,23 +953,26 @@ impl Render for Player {
             .child(
                 v_flex()
                     .min_w_0()
-                    .gap(px(3.))
+                    .gap(px(2.))
                     .child(
                         h_flex()
                             .min_w_0()
-                            .gap(px(6.))
+                            .gap(px(2.))
                             .items_center()
                             .child(
                                 div()
                                     .id("now-playing-title")
                                     .role(Role::Label)
                                     .aria_value(title.clone())
+                                    .min_w_0()
+                                    .mr(px(4.))
                                     .truncate()
                                     .text_size(px(crate::theme::size::TITLE))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(m.text)
                                     .child(title),
                             )
+                            .children(favorite)
                             .children(reveal_menu),
                     )
                     .child(
@@ -970,6 +987,9 @@ impl Render for Player {
                             .child(subtitle),
                     ),
             );
+        // Scope belongs with how the recording is heard, so it sits beside
+        // the volume rather than inside the waveform.
+        let scope = self.scope_selector(self.overview(), &m, cx);
         let listening = h_flex()
             .flex_1()
             .flex_basis(px(0.))
@@ -977,52 +997,53 @@ impl Render for Player {
             .gap(px(12.))
             .items_center()
             .justify_end()
-            .child(queue)
+            .children(scope)
             .child(volume);
-        let lane = h_flex()
+        // The clock frames the transport: where the recording is on the
+        // left, how long it runs on the right.
+        let deck = h_flex()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .items_center()
+            .child(time(shown_position).text_right().text_color(m.text_muted))
+            .child(transport)
+            .child(time(duration));
+        let controls = h_flex()
+            .w_full()
+            .h(px(CONTROL_ROW))
+            .flex_shrink_0()
+            .px(px(EDGE))
+            .gap(px(16.))
+            .items_center()
+            .child(identity)
+            .child(deck)
+            .child(listening);
+        // The waveform runs the full client width and takes the height the
+        // player is given, anchoring the window's lower edge.
+        let lane = div()
+            .id("timeline-lane")
             .w_full()
             .flex_1()
             .min_h(px(22.))
-            .px(px(10.))
-            .gap(px(8.))
-            .items_center()
+            .flex()
             .bg(m.wave.lane)
-            .rounded(px(crate::theme::size::RADIUS))
-            .rounded_tl(px(0.))
-            .child(time(shown_position).text_color(m.text_muted))
-            .child(seek)
-            .child(time(duration).text_right());
-        let content = v_flex()
-            .w_full()
-            .h(self.panel_height.get().unwrap_or(px(100.)))
-            .bg(m.raised)
-            .px(px(16.))
-            .pt(px(10.))
-            .pb(px(10.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(CONTROL_ROW))
-                    .flex_shrink_0()
-                    .gap(px(16.))
-                    .items_center()
-                    .child(identity)
-                    .child(transport)
-                    .child(listening),
-            )
-            .child(div().mt(px(6.)).flex_shrink_0().child(self.perspectives(
-                self.overview(),
-                &m,
-                cx,
-            )))
-            .child(lane);
+            .child(seek);
+        let panel_height = self.panel_height.get().unwrap_or(px(100.));
         div()
             .id("player")
             .relative()
             .size_full()
-            .bg(m.raised)
+            .bg(m.wave.lane)
             .child(measure)
-            .child(content)
+            .child(
+                v_flex()
+                    .w_full()
+                    .h(panel_height)
+                    .pt(px(10.))
+                    .gap(px(10.))
+                    .child(controls)
+                    .child(lane),
+            )
     }
 }
 

@@ -184,7 +184,9 @@ impl Field {
     }
     fn heading(self) -> &'static str {
         match self {
-            Self::Cover => "",
+            // Artwork and hearts explain themselves, so their narrow columns
+            // print no heading.
+            Self::Cover | Self::Favorite => "",
             f => f.label(),
         }
     }
@@ -215,8 +217,7 @@ impl Field {
     }
     fn min_width(self) -> f32 {
         match self {
-            Self::Cover => self.width(),
-            Self::Favorite => 66.,
+            Self::Cover | Self::Favorite => self.width(),
             Self::Number => 36.,
             Self::Title => 146.,
             Self::Year | Self::Disc | Self::Count => 48.,
@@ -740,13 +741,9 @@ pub fn disc_menu(
         .item(PopupMenuItem::new("Open CD").on_click(move |_, w, cx| {
             let _ = b.update(cx, |b, cx| b.open_disc(&d, w, cx));
         }))
-        .item(
-            PopupMenuItem::new("Play CD")
-                .icon(IconName::Play)
-                .on_click(move |_, _, cx| {
-                    let _ = t.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-                }),
-        );
+        .item(PopupMenuItem::new("Play CD").on_click(move |_, _, cx| {
+            let _ = t.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+        }));
     match &disc.release {
         Some(m) => release_items(
             menu.separator(),
@@ -784,11 +781,9 @@ pub fn release_items(
         )
     })
     .item(
-        PopupMenuItem::new("Play Release")
-            .icon(IconName::Play)
-            .on_click(move |_, _, cx| {
-                let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-            }),
+        PopupMenuItem::new("Play Release").on_click(move |_, _, cx| {
+            let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+        }),
     )
 }
 
@@ -2127,11 +2122,9 @@ impl TableDelegate for MusicTable {
             PopupMenu::build(window, cx, move |mut menu, _, _| {
                 let (c, t) = (catalog.clone(), targets.clone());
                 menu = menu.item(
-                    PopupMenuItem::new("New Playlist")
-                        .icon(IconName::Plus)
-                        .on_click(move |_, _, cx| {
-                            c.update(cx, |c, cx| c.new_playlist(t.clone(), cx))
-                        }),
+                    PopupMenuItem::new("New Playlist").on_click(move |_, _, cx| {
+                        c.update(cx, |c, cx| c.new_playlist(t.clone(), cx))
+                    }),
                 );
                 if !playlists.is_empty() {
                     menu = menu.separator();
@@ -2152,20 +2145,16 @@ impl TableDelegate for MusicTable {
         let clicked = self.rows.key(ix);
         let view = self.view;
         let (track_table, track_key) = (this.clone(), clicked.clone());
-        menu.item(
-            PopupMenuItem::new("Play")
-                .icon(IconName::Play)
-                .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |t, cx| {
-                        let d = t.delegate();
-                        if d.view == view
-                            && let Some(i) = clicked.as_ref().and_then(|k| d.rows.position(k))
-                        {
-                            d.play(i, cx);
-                        }
-                    });
-                }),
-        )
+        menu.item(PopupMenuItem::new("Play").on_click(move |_, _, cx| {
+            let _ = this.update(cx, |t, cx| {
+                let d = t.delegate();
+                if d.view == view
+                    && let Some(i) = clicked.as_ref().and_then(|k| d.rows.position(k))
+                {
+                    d.play(i, cx);
+                }
+            });
+        }))
         .item(
             PopupMenuItem::new("Play Only This Track").on_click(move |_, _, cx| {
                 let _ = track_table.update(cx, |t, cx| {
@@ -2180,7 +2169,6 @@ impl TableDelegate for MusicTable {
         )
         .item(
             PopupMenuItem::new(plural("Play Next", format!("Play {count} Tracks Next")))
-                .icon(IconName::ListStart)
                 .on_click(move |_, _, cx| s1(t1.clone(), Command::PlayNext, cx)),
         )
         .item(
@@ -2188,7 +2176,6 @@ impl TableDelegate for MusicTable {
                 "Add to Queue",
                 format!("Add {count} Tracks to Queue"),
             ))
-            .icon(IconName::ListEnd)
             .on_click(move |_, _, cx| s2(t2.clone(), Command::Enqueue, cx)),
         )
         .separator()
@@ -2202,11 +2189,6 @@ impl TableDelegate for MusicTable {
             } else {
                 "Add to Favorites"
             })
-            .icon(if liked {
-                IconName::HeartOff
-            } else {
-                IconName::Heart
-            })
             .action(Box::new(ToggleLike))
             .on_click(move |_, _, cx| {
                 catalog.update(cx, |c, cx| {
@@ -2218,8 +2200,8 @@ impl TableDelegate for MusicTable {
                 })
             })
         })
-        .item(PopupMenuItem::submenu("Rate", rate_menu).icon(IconName::Star))
-        .item(PopupMenuItem::submenu("Add to Playlist", playlist_menu).icon(IconName::ListPlus))
+        .item(PopupMenuItem::submenu("Rate", rate_menu))
+        .item(PopupMenuItem::submenu("Add to Playlist", playlist_menu))
         .when_some(in_playlist, |menu, (playlist, entries)| {
             let catalog = catalog.clone();
             menu.item(
@@ -2227,7 +2209,6 @@ impl TableDelegate for MusicTable {
                     "Remove from Playlist",
                     format!("Remove {count} from Playlist"),
                 ))
-                .icon(IconName::X)
                 .action(Box::new(crate::workspace::RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
                     catalog.update(cx, |c, cx| c.remove_entries(playlist, entries.clone(), cx))
@@ -2236,19 +2217,17 @@ impl TableDelegate for MusicTable {
         })
         .separator()
         .item(
-            PopupMenuItem::new("Reveal in Folder")
-                .icon(IconName::FolderOpen)
-                .on_click(move |_, window, cx| {
-                    let _ = browser.update(cx, |b, cx| {
-                        b.locate(
-                            track.clone(),
-                            crate::library::DiscContext::Inferred,
-                            crate::browser::Destination::Locations,
-                            window,
-                            cx,
-                        );
-                    });
-                }),
+            PopupMenuItem::new("Reveal in Folder").on_click(move |_, window, cx| {
+                let _ = browser.update(cx, |b, cx| {
+                    b.locate(
+                        track.clone(),
+                        crate::library::DiscContext::Inferred,
+                        crate::browser::Destination::Locations,
+                        window,
+                        cx,
+                    );
+                });
+            }),
         )
     }
 }

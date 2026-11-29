@@ -10,7 +10,6 @@ use crate::{
     waveform_detail::{Coverage, View},
 };
 use gpui_kit::{
-    assets::IconName,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
@@ -40,7 +39,6 @@ pub static TYPE: PanelType = PanelType {
     key: "disqro.waveform",
     minimum_content: size(256., 108.),
     title: "Waveform",
-    icon: IconName::AudioLines,
     instances: Instances::Multiple,
     home: Home::Main,
     build: |services, record, window, cx| {

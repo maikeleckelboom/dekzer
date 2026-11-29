@@ -8,9 +8,9 @@ Disqro opens a folder or a CUE album directly. Browsing never changes what is pl
 
 The default layout places Library and Locations on the left, Music Browser in the middle, and Queue and History on the right. Spectrum, Spectrogram (including Waterfall) and Stereo Field can share any group. The player stays below the dock.
 
-- **Navigation.** Each browser has Back, Forward, Up, its address, a local filter and view controls. The current CD or release also has previous and next actions. Clicking a browser makes it the destination for Library and Locations. Ctrl+T opens another browser at that view. **Open Beside** uses an adjacent split when there is room.
+- **Navigation.** Each browser has its own history, reached with the mouse's Back and Forward buttons, Alt+Left and Alt+Right or its menu's Go submenu, plus Up, its address, a local filter and view controls. The current CD or release also has previous and next actions. Clicking a browser makes it the destination for Library and Locations. Ctrl+T opens another browser at that view. **Open Beside** uses an adjacent split when there is room.
 - **Library search.** Ctrl+K searches the indexed catalog across tracks, artists, albums, releases, collections and playlists. Selecting a track reveals its catalog identity. Its play button plays the track. Ctrl+F filters the current browser.
-- **Tabs and splits.** Every group shows its tabs. Drag a tab to another strip to group panels, or to a panel edge to split them. The tab menu offers **Split Right** and **Split Down**, plus **Stack Vertically** or **Group as Tabs** for eligible sidebar pairs.
+- **Tabs and splits.** Every group shows its tabs. Drag a tab to another strip to group panels, or to a panel edge to split them. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward. The tab menu holds the instance's own commands.
 - **Opening and closing.** Workspace lists the registered panel types. **Reopen Closed Panel** uses the saved instance and surviving companions. Closing all panels leaves **Open a Panel** above the player.
 - **Queue.** Use the button beside volume or Ctrl+Alt+Right to toggle the playback sidebar. In a group shared with other panel types it acts on Queue alone.
 - **Restoration.** The profile saves the dock arrangement, sidebar visibility, player height, browser history, table preferences and visualization settings. **Undo Layout Change** restores the preceding arrangement during the session.
@@ -54,7 +54,7 @@ Enter accepts a drive path such as `C:\Music\Albums`, a UNC path such as `\\serv
 **Library** aligns All Music, registered collections, Liked Tracks and individual playlists in one list. **Locations** shows the filesystem hierarchy under each Place. New profiles and **Reset Places to Defaults** start with C: under its Windows display name, then Downloads, Music and additional available drives. Saved Places retain their order and labels. Library and Locations each keep their own scroll position and selection.
 
 - Click a Place or folder name to open it. Click the arrow to open or close a branch without leaving the current folder.
-- The Place menu offers **Open**, **Open in New Tab**, **Open Beside**, **Add to Library**, **Rename Shortcut** and **Remove from Places**.
+- The Place menu offers **Open in New Tab**, **Open Beside**, **Add to Library**, **Rename Shortcut** and **Remove from Places**. Click a Place or press Enter to open it.
 - Right-click the Locations tab or the space below the Places: **Add Folder to Places…**, **Restore Missing Default Places**, **Reset Places to Defaults…**.
 - A folder's context menu offers the same three opening options, plus **Add to Places** and **Add to Library**.
 - Drag a Place onto another to move it there, or below the last row to move it to the end.

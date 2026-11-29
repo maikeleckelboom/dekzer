@@ -149,9 +149,9 @@ def default_sidebars(exe, profile, scale):
         physical = max(native.user32.GetDpiForWindow(hwnd), native.SYSTEM_DPI) / 96
         rows = native.named_controls(hwnd)
         viewport = control(rows, "Workspace panels", "Group")
-        back = control(rows, "Back", "Button")
+        location = control(rows, "Location", "Group")
         queue = control(rows, "Queue", "TabItem")
-        left = (back["x"] - viewport["x"]) / physical - 6
+        left = (location["x"] - viewport["x"]) / physical - 6
         right = (viewport["x"] + viewport["width"] - queue["x"]) / physical
         return {"left": round(left, 2), "right": round(right, 2)}
     finally:
@@ -239,7 +239,7 @@ def journey(exe, fixture, output, scale):
         before = seams()
         trace("slow, off-center grip", "Waveform", "x", [1, 6, 22, -18, 25, 0], grip=-2)
         # Library and the mixed Browser column form the left side of this handle.
-        floor = row("Library")["x"] + round((168 + 364) * physical)
+        floor = row("Library")["x"] + round((168 + 294) * physical)
         trace("multi-slot reversal", "Waveform", "x", [-35, [-120, -220, -260, -260], -290, -310, -260, -35, 0], floor=floor)
         trace("nested burst", "Spectrogram", "y", [[8, 40, -25, 32], [-22, 18, 0]])
         trace("nested horizontal", "Stereo Field", "x", [12, -32, 40, 0], grip=2)

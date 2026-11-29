@@ -14,7 +14,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Disableable, Selectable, Sizable, WindowExt,
+        Disableable, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -42,7 +42,6 @@ pub static HISTORY: PanelType = PanelType {
     key: "disqro.listening-history",
     minimum_content: size(272., 240.),
     title: "Listening History",
-    icon: IconName::Clock,
     instances: super::Instances::Single,
     home: super::Home::Main,
     build: |services, record, window, cx| {
@@ -54,7 +53,6 @@ pub static STATISTICS: PanelType = PanelType {
     key: "disqro.listening-statistics",
     minimum_content: size(224., 164.),
     title: "Listening Statistics",
-    icon: IconName::AudioLines,
     instances: super::Instances::Single,
     home: super::Home::Main,
     build: |services, record, _, cx| Rc::new(cx.new(|cx| Stats::new(services, record.state(), cx))),
@@ -359,26 +357,21 @@ impl Render for History {
                 ),
             )
             .children(Period::OPTIONS.into_iter().map(|period| {
-                Button::new(period.label())
-                    .ghost()
-                    .small()
-                    .label(period.label())
-                    .selected(
-                        current == period
-                            && (self.prefs.period.is_some()
-                                || self.prefs.from.is_empty() && self.prefs.through.is_empty()),
-                    )
+                super::header::scope_choice(
+                    period.label(),
+                    period.label(),
+                    current == period
+                        && (self.prefs.period.is_some()
+                            || self.prefs.from.is_empty() && self.prefs.through.is_empty()),
+                    &m,
+                )
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.prefs.period = Some(period);
                         s.first(cx);
                     }))
             }))
             .child(
-                Button::new("history-dates")
-                    .ghost()
-                    .small()
-                    .label("Dates…")
-                    .selected(self.dates_open)
+                super::header::scope_choice("history-dates", "Dates…", self.dates_open, &m)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.dates_open = !s.dates_open;
                         cx.notify();
@@ -664,11 +657,9 @@ impl TableDelegate for HistoryTable {
         let id = row.id;
         let player = self.player.clone();
         menu.item(
-            PopupMenuItem::new("Remove Listen")
-                .icon(IconName::Trash)
-                .on_click(move |_, _, cx| {
-                    erase(&player, Some(id), cx);
-                }),
+            PopupMenuItem::new("Remove Listen").on_click(move |_, _, cx| {
+                erase(&player, Some(id), cx);
+            }),
         )
     }
 }
@@ -843,14 +834,15 @@ impl Render for Stats {
             .gap(px(5.))
             .flex_wrap()
             .children(Period::OPTIONS.map(|period| {
-                Button::new(period.label())
-                    .ghost()
-                    .small()
-                    .label(period.label())
-                    .selected(self.prefs.period == period)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.select(StatsPrefs { period, ..s.prefs }, cx);
-                    }))
+                super::header::scope_choice(
+                    period.label(),
+                    period.label(),
+                    self.prefs.period == period,
+                    &m,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.select(StatsPrefs { period, ..s.prefs }, cx);
+                }))
             }));
         let rank_selector = h_flex()
             .flex_wrap()
@@ -858,11 +850,7 @@ impl Render for Stats {
             .child(div().text_color(m.text_muted).child("Rank by"))
             .children(
                 [(false, "Plays"), (true, "Listening Time")].map(|(by_time, name)| {
-                    Button::new(name)
-                        .ghost()
-                        .small()
-                        .label(name)
-                        .selected(self.prefs.by_time == by_time)
+                    super::header::scope_choice(name, name, self.prefs.by_time == by_time, &m)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.select(StatsPrefs { by_time, ..s.prefs }, cx);
                         }))

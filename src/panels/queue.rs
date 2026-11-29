@@ -53,7 +53,6 @@ pub static QUEUE: PanelType = PanelType {
     key: "disqro.queue",
     minimum_content: size(176., 96.),
     title: "Queue",
-    icon: IconName::ListMusic,
     instances: super::Instances::Single,
     home: super::Home::Trailing,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::Queue, services, cx))),
@@ -63,7 +62,6 @@ pub static HISTORY: PanelType = PanelType {
     key: "disqro.history",
     minimum_content: size(176., 96.),
     title: "Queue History",
-    icon: IconName::Clock,
     instances: super::Instances::Single,
     home: super::Home::Trailing,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::History, services, cx))),
@@ -256,22 +254,13 @@ impl Entries {
         let next = act(Command::ScheduleNext(id));
         let remove = act(Command::Remove(vec![id]));
         let menu = menu
-            .item(
-                PopupMenuItem::new("Play")
-                    .icon(IconName::Play)
-                    .on_click(play),
-            )
-            .item(
-                PopupMenuItem::new("Play Next")
-                    .icon(IconName::ListStart)
-                    .on_click(next),
-            )
+            .item(PopupMenuItem::new("Play").on_click(play))
+            .item(PopupMenuItem::new("Play Next").on_click(next))
             .item(
                 PopupMenuItem::new(match mode {
                     Mode::Queue => "Remove from Queue",
                     Mode::History => "Remove from History",
                 })
-                .icon(IconName::X)
                 .on_click(remove),
             )
             .separator();

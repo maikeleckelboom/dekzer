@@ -1,4 +1,4 @@
-//! The playhead of the compact waveform. It moves at the display's refresh
+//! The playhead of the player waveform. It moves at the display's refresh
 //! rate over an overview that stays as it was drawn: each frame redraws only
 //! a small GPU target holding the cursor, and the window presents its last
 //! scene again, so the overview, artwork, labels and controls are neither
@@ -71,7 +71,7 @@ pub(super) fn columns(x: f64, width: f64, limit: i32) -> impl Iterator<Item = (i
     })
 }
 
-/// The compact playhead's own state: where it last was, and its GPU target.
+/// The player playhead's own state: where it last was, and its GPU target.
 #[derive(Default)]
 pub(super) struct Cursor {
     pub mapping: Option<Mapping>,

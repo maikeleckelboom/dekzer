@@ -117,7 +117,7 @@ impl Materials {
     pub fn dark() -> Self {
         Self {
             chrome: hex(0x141416),
-            tab_well: hex(0x101012),
+            tab_well: hex(0x0e0e10),
             canvas: hex(0x1b1b1e),
             raised: hex(0x202024),
             overlay: hex(0x242428),
@@ -209,7 +209,7 @@ pub mod size {
     /// Table, tree and list rows.
     pub const ROW: f32 = 32.;
     /// Destinations in the Library sidebar.
-    pub const NAV_ROW: f32 = 34.;
+    pub const NAV_ROW: f32 = 32.;
     /// A standard control, such as a text field or labeled button.
     pub const CONTROL: f32 = 32.;
     /// An icon button inside a toolbar or header.
@@ -225,12 +225,12 @@ pub mod size {
     /// Space between groups of related controls.
     pub const GAP: f32 = 8.;
     /// Space between sections of a list, such as Library's.
-    pub const SECTION: f32 = 16.;
+    pub const SECTION: f32 = 18.;
 
     // Shape.
-    /// Controls, rows and selection.
+    /// Controls, rows and selection. Tabs are square: they continue into
+    /// their panel.
     pub const RADIUS: f32 = 6.;
-    pub const TAB_RADIUS: f32 = 6.;
     /// Minimum usable space for appending a dragged tab to a group.
     pub const TAB_DROP: f32 = 8.;
     /// The inset of a drop preview from the region it describes.
@@ -253,9 +253,22 @@ pub fn materials(cx: &App) -> &Materials {
 
 /// Single-line text advance in the current interface font, in logical pixels.
 pub(crate) fn label_width(label: SharedString, size: Pixels, window: &Window) -> Pixels {
+    label_width_weighted(label, size, FontWeight::NORMAL, window)
+}
+
+/// [`label_width`] for text set in `weight`.
+pub(crate) fn label_width_weighted(
+    label: SharedString,
+    size: Pixels,
+    weight: FontWeight,
+    window: &Window,
+) -> Pixels {
     let run = TextRun {
         len: label.len(),
-        font: window.text_style().font(),
+        font: Font {
+            weight,
+            ..window.text_style().font()
+        },
         color: window.text_style().color,
         background_color: None,
         underline: None,
@@ -288,9 +301,13 @@ pub fn install(appearance: Appearance, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |t| {
         t.font_family = interface_font().into();
-        t.font_size = px(14.);
+        // Kit sizes its menus, fields and small controls from the rem. At 16
+        // px its menu text is 14 px, Disqro's body size, with rows to match.
+        // Disqro's own surfaces give their text sizes explicitly, and the
+        // window's default text stays `size::TEXT`.
+        t.font_size = px(16.);
         t.radius = px(size::RADIUS);
-        t.radius_lg = px(8.);
+        t.radius_lg = px(10.);
         t.shadow = true;
         t.list.active_highlight = true;
 

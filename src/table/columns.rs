@@ -173,8 +173,9 @@ pub(crate) trait TableColumns: TableDelegate {
         };
         let leading = grip(true, cx);
         let trailing = grip(false, cx);
-        // Artwork explains itself. Its heading keeps the name for assistive
-        // technology and the column menu, without printing it.
+        // Artwork and Favorite explain themselves. Their headings keep the
+        // name for assistive technology and the column menu, without
+        // printing it.
         sort_heading(
             col_ix,
             self.column_heading(field),

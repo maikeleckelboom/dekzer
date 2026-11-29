@@ -58,7 +58,6 @@ pub struct ClosedPanel {
 pub struct Profile {
     pub volume: f32,
     pub full_cd: bool,
-    pub show_levels: bool,
     /// The dock layout, with every panel instance's own state. A layout with
     /// another version is replaced by the default layout.
     pub layout: Option<DockAreaState>,
@@ -79,7 +78,6 @@ impl Default for Profile {
         Self {
             volume: 0.65,
             full_cd: false,
-            show_levels: true,
             layout: None,
             workspace: WorkspaceState::default(),
             table_layouts: None,
@@ -231,6 +229,22 @@ mod tests {
         assert_eq!(back.workspace.closed, vec![closed]);
         assert_eq!(back.workspace.player_height, Some(120.));
         assert_eq!(back.expanded, p.expanded);
+    }
+    #[test]
+    fn retired_player_presentation_keys_are_ignored() {
+        // Earlier builds saved a detailed level readout and a compact
+        // waveform layout. Both are gone; the rest of the workspace loads.
+        let p: Profile = serde_json::from_value(serde_json::json!({
+            "volume": 0.4, "detailed_levels": true, "wave_layout": "compact",
+            "show_levels": true, "full_cd": true
+        }))
+        .unwrap();
+        assert_eq!(p.volume, 0.4);
+        assert!(p.full_cd);
+        let saved = serde_json::to_value(&p).unwrap();
+        for key in ["detailed_levels", "wave_layout", "show_levels"] {
+            assert!(saved.get(key).is_none(), "{key}");
+        }
     }
     #[test]
     fn late_snapshot_cannot_overwrite_shutdown() {

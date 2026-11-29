@@ -6,7 +6,6 @@
 //! catalog, the player and the Locations tree are shared.
 use super::{Pane, PaneContent, PanelType, Router, Services};
 use crate::{
-    assets::FileIcon,
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
     collection::{ViewMode, ViewPrefs},
@@ -18,7 +17,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Disableable, ElementExt, Icon, Sizable,
+        ElementExt, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         input::Input,
@@ -38,7 +37,6 @@ pub static TYPE: PanelType = PanelType {
         size::BAR + size::HEADER + size::HEADING + size::ROW,
     ),
     title: "Music Browser",
-    icon: IconName::Library,
     instances: super::Instances::Multiple,
     home: super::Home::Main,
     build: |services, record, window, cx| {
@@ -189,12 +187,89 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
     layouts
 }
 
-/// The panel menu: play or queue what the browser shows, and act on its view.
+/// Where the browser can go from here: its history, the enclosing location
+/// and the neighboring CDs or releases. Mouse buttons and shortcuts reach
+/// the same places; this keeps them discoverable and accessible.
+fn go_menu(browser: &Entity<Browser>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
+    use crate::workspace::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
+    let b = browser.read(cx);
+    let target = |action: &str, target: Option<String>| match target {
+        Some(target) => format!("{action} · {target}"),
+        None => action.to_owned(),
+    };
+    for (forward, name) in [(false, "Back"), (true, "Forward")] {
+        let destination = b.history_label(forward, cx);
+        let enabled = destination.is_some();
+        let browser = browser.clone();
+        let action: Box<dyn Action> = if forward {
+            Box::new(GoForward)
+        } else {
+            Box::new(GoBack)
+        };
+        menu = menu.item(
+            PopupMenuItem::new(target(name, destination))
+                .action(action)
+                .disabled(!enabled)
+                .on_click(move |_, w, cx| {
+                    browser.update(cx, |b, cx| {
+                        if forward {
+                            b.forward(w, cx)
+                        } else {
+                            b.back(w, cx)
+                        }
+                    })
+                }),
+        );
+    }
+    if b.up_in_toolbar() {
+        let up = browser.clone();
+        menu = menu.item(
+            PopupMenuItem::new(target("Up", b.up_label(cx)))
+                .action(Box::new(GoUp))
+                .disabled(!b.can_go_up())
+                .on_click(move |_, w, cx| up.update(cx, |b, cx| b.up(w, cx))),
+        );
+    }
+    let axis = b.sequence_kind();
+    let extra_axis = axis
+        .filter(|kind| *kind == SequenceKind::Disc)
+        .map(|_| SequenceKind::Release);
+    let mut separated = false;
+    for kind in axis.into_iter().chain(extra_axis) {
+        for next in [false, true] {
+            let Some(target) = b.sequence_label(kind, next) else {
+                continue;
+            };
+            if !separated {
+                menu = menu.separator();
+                separated = true;
+            }
+            let browser = browser.clone();
+            let item = PopupMenuItem::new(format!("{} · {target}", kind.action(next))).on_click(
+                move |_, w, cx| {
+                    browser.update(cx, |b, cx| b.step_sequence(Some(kind), next, w, cx));
+                },
+            );
+            // The shortcut steps along the first axis this place offers.
+            let item = match (Some(kind) == axis, next) {
+                (true, false) => item.action(Box::new(PreviousDestination)),
+                (true, true) => item.action(Box::new(NextDestination)),
+                _ => item,
+            };
+            menu = menu.item(item);
+        }
+    }
+    menu
+}
+
+/// The panel menu: play or queue what the browser shows, go somewhere from
+/// it, and act on the place itself. Tab commands live on the tab.
 fn browser_menu(
     browser: &Entity<Browser>,
     player: &Entity<Player>,
     mut menu: PopupMenu,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     use crate::collection::{DiscId, Page};
     let b = browser.read(cx);
@@ -207,75 +282,46 @@ fn browser_menu(
         .collections
         .iter()
         .any(|c| b.path.starts_with(&c.root.path));
-    if let Some(target) = b.up_in_toolbar().then(|| b.up_label(cx)) {
-        let up = browser.clone();
-        let label = target.map_or_else(|| "Up".to_owned(), |target| format!("Up · {target}"));
-        menu = menu
-            .item(
-                PopupMenuItem::new(label)
-                    .icon(IconName::ArrowUp)
-                    .disabled(!b.can_go_up())
-                    .on_click(move |_, w, cx| up.update(cx, |b, cx| b.up(w, cx))),
-            )
-            .separator();
-    }
+    let go = browser.clone();
+    let go_submenu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+        let go = go.clone();
+        menu.separator()
+            .submenu("Go", window, cx, move |menu, _, cx| go_menu(&go, menu, cx))
+    };
     if b.listing_tree() {
         let targets = b.tree_visible_tracks(cx);
         let empty = targets.is_empty();
-        for (label, icon, shuffle) in [
-            ("Play Visible Tracks", IconName::Play, false),
-            ("Shuffle Visible Tracks", IconName::Shuffle, true),
+        for (label, shuffle) in [
+            ("Play Visible Tracks", false),
+            ("Shuffle Visible Tracks", true),
         ] {
             let (targets, catalog, player) = (targets.clone(), catalog.clone(), player.clone());
-            menu = menu.item(
-                PopupMenuItem::new(label)
-                    .icon(icon)
-                    .disabled(empty)
-                    .on_click(move |_, _, cx| {
-                        queue_targets(
-                            &catalog,
-                            &player,
-                            targets.clone(),
-                            move |selection| Command::PlayList(selection, shuffle),
-                            cx,
-                        );
-                    }),
-            );
+            menu = menu.item(PopupMenuItem::new(label).disabled(empty).on_click(
+                move |_, _, cx| {
+                    queue_targets(
+                        &catalog,
+                        &player,
+                        targets.clone(),
+                        move |selection| Command::PlayList(selection, shuffle),
+                        cx,
+                    );
+                },
+            ));
         }
         let (catalog, player) = (catalog.clone(), player.clone());
         menu = menu.item(
             PopupMenuItem::new("Add Visible Tracks to Queue")
-                .icon(IconName::ListPlus)
                 .disabled(empty)
                 .on_click(move |_, _, cx| {
                     queue_targets(&catalog, &player, targets.clone(), Command::Enqueue, cx)
                 }),
         );
         let refresh = browser.clone();
-        return menu.separator().item(
+        return go_submenu(menu, window, cx).separator().item(
             PopupMenuItem::new("Refresh")
-                .icon(IconName::RefreshCw)
+                .action(Box::new(crate::workspace::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
         );
-    }
-    let axis = b.sequence_kind();
-    let extra_axis = axis
-        .filter(|kind| *kind == SequenceKind::Disc)
-        .map(|_| SequenceKind::Release);
-    for kind in axis.into_iter().chain(extra_axis) {
-        for next in [false, true] {
-            let Some(target) = b.sequence_label(kind, next) else {
-                continue;
-            };
-            let browser = browser.clone();
-            menu = menu.item(
-                PopupMenuItem::new(format!("{} · {target}", kind.action(next))).on_click(
-                    move |_, w, cx| {
-                        browser.update(cx, |b, cx| b.step_sequence(Some(kind), next, w, cx));
-                    },
-                ),
-            );
-        }
     }
     let shuffle_table = b.table.clone();
     let add_table = b.table.clone();
@@ -326,7 +372,6 @@ fn browser_menu(
     let menu = menu
         .item(
             PopupMenuItem::new(play_label)
-                .icon(IconName::Play)
                 .disabled(empty && page.is_none())
                 .on_click(move |_, _, cx| match &page {
                     Some(page) => cd_table.update(cx, |t, cx| t.delegate().play_page(page, cx)),
@@ -345,7 +390,6 @@ fn browser_menu(
         })
         .item(
             PopupMenuItem::new("Shuffle All")
-                .icon(IconName::Shuffle)
                 .disabled(empty)
                 .on_click(move |_, _, cx| {
                     shuffle_table.update(cx, |t, cx| t.delegate().play_all(true, cx))
@@ -353,7 +397,6 @@ fn browser_menu(
         )
         .item(
             PopupMenuItem::new("Add All to Queue")
-                .icon(IconName::ListEnd)
                 .disabled(empty)
                 .on_click(move |_, _, cx| {
                     queue_targets(
@@ -364,22 +407,20 @@ fn browser_menu(
                         cx,
                     )
                 }),
-        )
-        .separator();
+        );
+    let menu = go_submenu(menu, window, cx).separator();
     match location {
         Location::Folder(_) => menu
             .when(!in_library, |menu| {
                 menu.item(
-                    PopupMenuItem::new("Add Folder to Library")
-                        .icon(IconName::Library)
-                        .on_click(move |_, _, cx| {
-                            catalog.update(cx, |c, cx| c.add_root(folder.clone(), cx))
-                        }),
+                    PopupMenuItem::new("Add Folder to Library").on_click(move |_, _, cx| {
+                        catalog.update(cx, |c, cx| c.add_root(folder.clone(), cx))
+                    }),
                 )
             })
             .item(
                 PopupMenuItem::new("Refresh")
-                    .icon(IconName::RefreshCw)
+                    .action(Box::new(crate::workspace::Refresh))
                     .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             ),
         Location::Library(root) | Location::Album { root, .. } | Location::Release { root, .. } => {
@@ -389,7 +430,7 @@ fn browser_menu(
                 } else {
                     "Rescan Collections"
                 })
-                .icon(IconName::RefreshCw)
+                .action(Box::new(crate::workspace::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
@@ -436,20 +477,6 @@ impl PaneContent for BrowserPane {
     }
     fn title(&self, cx: &App) -> SharedString {
         self.browser.read(cx).title(cx).into()
-    }
-    fn icon(&self, _: &'static PanelType, cx: &App) -> Icon {
-        match &self.browser.read(cx).location {
-            Location::Folder(_) => FileIcon::Folder.icon(),
-            Location::Library(None) | Location::Collections => Icon::new(IconName::Library),
-            Location::Library(Some(_)) | Location::Album { .. } | Location::Release { .. } => {
-                Icon::new(IconName::Disc3)
-            }
-            Location::Liked => Icon::default().path(crate::assets::HEART_FILL),
-            Location::RecentlyPlayed => Icon::new(IconName::Clock),
-            Location::Playlist(_) | Location::Playlists => Icon::new(IconName::ListMusic),
-            Location::Artists | Location::Artist { .. } => Icon::new(IconName::MicVocal),
-            Location::Releases => Icon::new(IconName::Disc3),
-        }
     }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(BrowserPane::state(self.browser.read(cx), cx)).unwrap_or_default()
@@ -515,14 +542,12 @@ impl BrowserViews {
 
     fn menu(self, mut menu: PopupMenu, browser: &Entity<Browser>) -> PopupMenu {
         if let Some(mode) = self.mode {
-            for (_, (value, name, icon)) in self.offered() {
+            for (_, (value, name, _)) in self.offered() {
                 let browser = browser.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(name)
-                        .icon(Icon::new(icon))
-                        .checked(mode == value)
-                        .on_click(move |_, w, cx| browser.update(cx, |b, cx| b.view(value, w, cx))),
-                );
+                menu =
+                    menu.item(PopupMenuItem::new(name).checked(mode == value).on_click(
+                        move |_, w, cx| browser.update(cx, |b, cx| b.view(value, w, cx)),
+                    ));
             }
             if self.subfolders.is_some() {
                 menu = menu.separator();
@@ -530,21 +555,18 @@ impl BrowserViews {
         }
         if let Some(include) = self.subfolders {
             menu = menu.label("Folder scope");
-            for (value, name, icon) in SCOPE_CHOICES {
+            for (value, name, _) in SCOPE_CHOICES {
                 let browser = browser.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(name)
-                        .icon(Icon::new(icon))
-                        .checked(include == value)
-                        .on_click(move |_, w, cx| {
-                            browser.update(cx, |b, cx| {
-                                // Reapplying a scope would clear descendant overrides.
-                                if b.subfolders != value {
-                                    b.set_subfolders(value, w, cx);
-                                }
-                            })
-                        }),
-                );
+                menu = menu.item(PopupMenuItem::new(name).checked(include == value).on_click(
+                    move |_, w, cx| {
+                        browser.update(cx, |b, cx| {
+                            // Reapplying a scope would clear descendant overrides.
+                            if b.subfolders != value {
+                                b.set_subfolders(value, w, cx);
+                            }
+                        })
+                    },
+                ));
             }
         }
         menu
@@ -554,8 +576,11 @@ impl BrowserViews {
 /// The Music Browser toolbar has one composition at every width:
 ///
 /// ```text
-/// Back  Forward  Breadcrumb ……………………  Filter  View ▾  More
+/// Breadcrumb ……………………………  Filter  View ▾  More
 /// ```
+///
+/// History has no permanent buttons: the mouse's Back and Forward buttons,
+/// Alt+Left and Alt+Right, and the panel menu's Go submenu reach it.
 ///
 /// Width changes sizes, never the controls. The breadcrumb takes every
 /// pixel the controls leave: it folds its earliest ancestors into a menu,
@@ -580,13 +605,13 @@ const PICKER_MIN: f32 = PICKER_CHROME + 20.;
 const MIN_WIDTH: f32 = ToolbarLayout::fixed(true) + PICKER_MIN + ADDRESS_MIN;
 
 impl ToolbarLayout {
-    /// Everything but the breadcrumb and the view picker: insets, gaps,
-    /// Back and Forward, Filter and the panel menu.
+    /// Everything but the breadcrumb and the view picker: insets, the gap
+    /// after the breadcrumb, Filter and the panel menu.
     const fn fixed(picker: bool) -> f32 {
         2. * BAR_INSET
-            + 2. * ADDRESS_GAP
-            + 4. * ICON_BUTTON
-            + (if picker { 3. } else { 2. }) * CONTROL_GAP
+            + ADDRESS_GAP
+            + 2. * ICON_BUTTON
+            + (if picker { 2. } else { 1. }) * CONTROL_GAP
     }
 
     /// `picker` is the view picker's full width, when the destination
@@ -614,8 +639,6 @@ impl ToolbarLayout {
 struct ViewFocus {
     view: FocusHandle,
     filter: FocusHandle,
-    back: FocusHandle,
-    forward: FocusHandle,
 }
 
 impl Browser {
@@ -639,8 +662,6 @@ impl Browser {
             .use_keyed_state(("view-focus", browser.entity_id()), cx, |_, cx| ViewFocus {
                 view: cx.focus_handle(),
                 filter: cx.focus_handle(),
-                back: cx.focus_handle(),
-                forward: cx.focus_handle(),
             })
             .read(cx)
             .clone();
@@ -665,7 +686,6 @@ impl Browser {
             .overflow_hidden()
             .bg(m.canvas)
             .when(!filter_shown, |bar| bar.border_b_1().border_color(m.line))
-            .child(self.history(&focus, cx))
             .child(
                 h_flex()
                     .w(layout.address)
@@ -722,15 +742,7 @@ impl Browser {
                             .tab_stop(true)
                             .tooltip("Panel menu")
                             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
-                                let menu = browser_menu(&browser, &player, menu, cx);
-                                let pane =
-                                    browser.read(cx).pane.as_ref().and_then(WeakEntity::upgrade);
-                                match (pane, cx.try_global::<super::PaneMenus>().cloned()) {
-                                    (Some(pane), Some(menus)) => {
-                                        (menus.0)(&pane, menu.separator(), w, cx)
-                                    }
-                                    _ => menu,
-                                }
+                                browser_menu(&browser, &player, menu, w, cx)
                             }),
                     ),
             )
@@ -753,60 +765,6 @@ impl Browser {
     /// a filter hides rows.
     fn filter_shown(&self, cx: &App) -> bool {
         self.filter_open || !self.search.read(cx).value().is_empty()
-    }
-
-    fn history(&self, focus: &ViewFocus, cx: &mut Context<Self>) -> AnyElement {
-        let m = *materials(cx);
-        let button = |id: &'static str,
-                      icon: IconName,
-                      action: &'static str,
-                      shortcut: &'static str,
-                      target: Option<String>| {
-            let enabled = target.is_some();
-            let label = target.map_or_else(
-                || format!("{action} · {shortcut}"),
-                |target| format!("{action} · {target} · {shortcut}"),
-            );
-            super::header::icon_button(id)
-                .icon(
-                    Icon::new(icon)
-                        .size(px(size::ICON))
-                        .text_color(m.text_muted),
-                )
-                .accessibility_label(label.clone())
-                .tooltip(label)
-                .tab_stop(true)
-                .disabled(!enabled)
-        };
-        h_flex()
-            .id("browser-history")
-            .role(Role::Group)
-            .aria_label("History")
-            .flex_shrink_0()
-            .gap(px(CONTROL_GAP))
-            .child(
-                button(
-                    "back",
-                    IconName::ArrowLeft,
-                    "Back",
-                    "Alt+Left",
-                    self.history_label(false, cx),
-                )
-                .track_focus(&focus.back)
-                .on_click(cx.listener(|b, _, w, cx| b.back(w, cx))),
-            )
-            .child(
-                button(
-                    "forward",
-                    IconName::ArrowRight,
-                    "Forward",
-                    "Alt+Right",
-                    self.history_label(true, cx),
-                )
-                .track_focus(&focus.forward)
-                .on_click(cx.listener(|b, _, w, cx| b.forward(w, cx))),
-            )
-            .into_any_element()
     }
 
     fn header_views(&self) -> BrowserViews {

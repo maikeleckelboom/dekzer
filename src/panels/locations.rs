@@ -40,7 +40,6 @@ pub static TYPE: PanelType = PanelType {
     key: "disqro.locations",
     minimum_content: size(160., 104.),
     title: "Locations",
-    icon: IconName::FolderOpen,
     instances: super::Instances::Single,
     home: super::Home::Leading,
     build: |services, _, window, cx| {
@@ -295,11 +294,9 @@ impl LocationsPanel {
     fn panel_menu(this: WeakEntity<Self>, menu: PopupMenu, missing: usize) -> PopupMenu {
         let (a, b, c) = (this.clone(), this.clone(), this);
         menu.item(
-            PopupMenuItem::new("Add Folder to Places…")
-                .icon(IconName::FolderPlus)
-                .on_click(move |_, w, cx| {
-                    let _ = a.update(cx, |s, cx| s.choose_folder(w, cx));
-                }),
+            PopupMenuItem::new("Add Folder to Places…").on_click(move |_, w, cx| {
+                let _ = a.update(cx, |s, cx| s.choose_folder(w, cx));
+            }),
         )
         .separator()
         .item(
@@ -328,77 +325,55 @@ impl LocationsPanel {
     fn place_menu(
         this: WeakEntity<Self>,
         router: Entity<Router>,
-        folders: Entity<Folders>,
         catalog: Entity<Catalog>,
         path: PathBuf,
         menu: PopupMenu,
     ) -> PopupMenu {
         let (b, c) = (this.clone(), this);
-        let (open, tab, library, rename) = (path.clone(), path.clone(), path.clone(), path.clone());
-        let (r1, f1) = (router.clone(), folders.clone());
-        let menu = menu.item(
-            PopupMenuItem::new("Open")
-                .icon(IconName::FolderOpen)
-                .on_click(move |_, w, cx| {
-                    Self::open(&r1, &f1, open.clone(), open.clone(), false, w, cx)
-                }),
-        );
+        let (tab, library, rename) = (path.clone(), path.clone(), path.clone());
+        // Clicking the row or pressing Enter opens it here.
         Destination::Folder {
             path: tab.clone(),
             root: Some(tab),
         }
         .open_items(menu, router)
+        .separator()
         .item(
-            PopupMenuItem::new("Add to Library")
-                .icon(IconName::Library)
-                .on_click(move |_, _, cx| {
-                    catalog.update(cx, |c, cx| c.add_root(library.clone(), cx))
-                }),
+            PopupMenuItem::new("Add to Library").on_click(move |_, _, cx| {
+                catalog.update(cx, |c, cx| c.add_root(library.clone(), cx))
+            }),
         )
         .separator()
         .item(
-            PopupMenuItem::new("Rename Shortcut")
-                .icon(IconName::Pencil)
-                .on_click(move |_, w, cx| {
-                    let _ = b.update(cx, |s, cx| s.start_rename(rename.clone(), w, cx));
-                }),
+            PopupMenuItem::new("Rename Shortcut").on_click(move |_, w, cx| {
+                let _ = b.update(cx, |s, cx| s.start_rename(rename.clone(), w, cx));
+            }),
         )
         .item(
-            PopupMenuItem::new("Remove from Places")
-                .icon(IconName::X)
-                .on_click(move |_, _, cx| {
-                    let _ = c.update(cx, |s, cx| {
-                        s.renaming = None;
-                        s.model.update(cx, |m, cx| {
-                            if let Some(ix) = m.places.position(&path) {
-                                m.places.remove(ix);
-                                m.changed(cx);
-                            }
-                        });
+            PopupMenuItem::new("Remove from Places").on_click(move |_, _, cx| {
+                let _ = c.update(cx, |s, cx| {
+                    s.renaming = None;
+                    s.model.update(cx, |m, cx| {
+                        if let Some(ix) = m.places.position(&path) {
+                            m.places.remove(ix);
+                            m.changed(cx);
+                        }
                     });
-                }),
+                });
+            }),
         )
     }
     #[allow(clippy::too_many_arguments)]
     fn folder_menu(
         model: Entity<Locations>,
         router: Entity<Router>,
-        folders: Entity<Folders>,
         catalog: Entity<Catalog>,
         root: PathBuf,
         path: PathBuf,
         pinned: bool,
         menu: PopupMenu,
     ) -> PopupMenu {
-        let (open, tab, add, library) = (path.clone(), path.clone(), path.clone(), path);
-        let (r1, f1, root1) = (router.clone(), folders.clone(), root.clone());
-        let menu = menu.item(
-            PopupMenuItem::new("Open")
-                .icon(IconName::FolderOpen)
-                .on_click(move |_, w, cx| {
-                    Self::open(&r1, &f1, root1.clone(), open.clone(), false, w, cx)
-                }),
-        );
+        let (tab, add, library) = (path.clone(), path.clone(), path);
         Destination::Folder {
             path: tab,
             root: Some(root),
@@ -411,16 +386,13 @@ impl LocationsPanel {
             } else {
                 "Add to Places"
             })
-            .icon(IconName::Pin)
             .disabled(pinned)
             .on_click(move |_, _, cx| model.update(cx, |m, cx| m.add(add.clone(), cx))),
         )
         .item(
-            PopupMenuItem::new("Add to Library")
-                .icon(IconName::Library)
-                .on_click(move |_, _, cx| {
-                    catalog.update(cx, |c, cx| c.add_root(library.clone(), cx))
-                }),
+            PopupMenuItem::new("Add to Library").on_click(move |_, _, cx| {
+                catalog.update(cx, |c, cx| c.add_root(library.clone(), cx))
+            }),
         )
     }
 
@@ -489,9 +461,12 @@ impl LocationsPanel {
             } else {
                 Disclosure::slot().into_any_element()
             };
+            // The row covers Kit's whole item, so its selection is the only one
+            // that shows.
             let content = h_flex()
                 .id("location-row")
-                .size_full()
+                .w_full()
+                .h(px(ROW))
                 .gap(px(4.))
                 .min_w_0()
                 .items_center()
@@ -505,6 +480,9 @@ impl LocationsPanel {
                 })
                 .pl(px(10. + depth as f32 * INDENT))
                 .pr(px(14.))
+                // As in Library, the selected folder takes the surface of the
+                // browser it opens in, across the full width of the sidebar.
+                .when(selected, |d| d.bg(m.canvas))
                 .when(!available, |d| d.opacity(0.45))
                 .child(expander)
                 .child(
@@ -619,7 +597,7 @@ impl LocationsPanel {
             ListItem::new(row_id)
                 .h(px(ROW))
                 .p_0()
-                .rounded(px(crate::theme::size::RADIUS))
+                .rounded_none()
                 .child(content)
         })
         .context_menu(move |_, entry, menu, _, cx| {
@@ -630,7 +608,6 @@ impl LocationsPanel {
                 return Self::place_menu(
                     menu_panel.clone(),
                     menu_router.clone(),
-                    menu_folders.clone(),
                     catalog.clone(),
                     path,
                     menu,
@@ -640,7 +617,6 @@ impl LocationsPanel {
             Self::folder_menu(
                 menu_model.clone(),
                 menu_router.clone(),
-                menu_folders.clone(),
                 catalog.clone(),
                 root,
                 path,

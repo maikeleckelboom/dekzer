@@ -24,17 +24,50 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 | Icon button in a toolbar or header | `ICON_BUTTON` | 30 |
 | Icons | `ICON`, `ICON_SMALL` | 16, 14 |
 | Content inset, group gap, section gap | `INSET`, `GAP`, `SECTION` | 12, 8, 16 |
-| Controls, rows and selection; tabs | `RADIUS`, `TAB_RADIUS` | 6 |
+| Controls, rows and selection | `RADIUS` | 6 |
 
 Durations, counts, levels and times use tabular figures (`theme::tabular`), so they line up in columns.
 
+GPUI Kit sizes its menus, fields and small controls from the window's rem, which `theme::install` sets to 16 px. Kit's menu text is then 14 px, the same `TEXT` as rows and tabs, and its rows are 26 px. Disqro's own surfaces give their text sizes explicitly, and the window's default text stays `TEXT`.
+
 Analyzer and Waveform panels build their header row from [`panels::header`](../src/panels/header.rs), which fixes its height, inset, summary and detail styles.
+
+## Shell
+
+The title bar is one surface with three zones and no branding. The Library sidebar's button sits at the leading edge. Library search is centered on the window. The trailing edge holds the master output meter, the queue sidebar's button and the application menu, before the window controls. The two sidebar buttons mirror each other and show their state by the strength of their icon.
+
+The master output meter is two short rows of 16 rounded segments, left above right. It reads the tap on Kira's main track after Disqro's volume and mute and before the output clamp and anything Windows applies, so it is labeled **Master output**. At rest it is a faint row of segments. While playing, the accent lights segments up to the RMS level, a dimmer run continues to the sample peak, and the one-second hold keeps a single segment lit above both. The top two segments use the warning color, and an over lights the last segment in the danger color. Segments gather toward full scale: −48, −42, −36, −31, −27, −23, −20, −17, −14, −12, −10, −8, −6, −4, −2 and −0.5 dBFS. Hover for sample-peak readings. The meter samples on the player's existing transport updates and repaints only when a segment changes. The dock and the player's waveform keep their cached frames while it moves. [Signal path](playback-signal.md)
 
 ## Workspace chrome
 
-Every dock group shows its tab strip, whether it holds one panel or several. Drag a tab to rearrange the workspace at any time. Insertion markers and edge previews appear during a panel drag. Split commands live in the tab’s context menu. A tab names its panel, so a panel's own header never repeats that name. It summarizes the panel's settings and holds its controls instead.
+Every dock group shows its tab strip, whether it holds one panel or several. Drag a tab to reorder it, to another group, or toward a panel edge to split. Insertion markers and edge previews appear during a panel drag. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward from the keyboard. A tab names its panel, so a panel's own header never repeats that name. It summarizes the panel's settings and holds its controls instead.
 
-Tabs distinguish four states. The selected tab takes its panel's surface and opens into it. The selected tab of the panel the listener is working in also carries an accent rule along its top edge. Hover lightens an unselected tab, and keyboard focus outlines the tab inside a border it always reserves.
+Three kinds of control share one visual language and differ by purpose:
+
+| Control | Purpose | Treatment |
+| --- | --- | --- |
+| Navigation sheets | Library and Locations switch what a sidebar shows | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
+| Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas. The browser that Library and Locations open into keeps a full-strength label while another panel has focus. |
+| Scope choices | Choose what one surface presents, such as Track and Full CD or a history period | Text only. The chosen scope is full-strength medium text; the others rest quietly. No fill, so a row of them reads as one control (`panels::header::scope_choice`). |
+
+Tabs and sheets are flat, square blocks the full height of the strip, with medium-weight labels. A selected one takes its panel's surface and continues straight into it, with no rim, rounding or accent rule. Unselected ones rest on the recess. The selected tab of the panel the listener is working in has a full-strength label; another group's selected tab rests a step back. The pointer lifts an unselected tab halfway toward the surface it would take, across its whole block, so hover never outshines the selection. A workspace tab's close button shows only while the pointer is over the tab, selected or not, always in the same place; its space stays reserved so the label never moves. The tab menu, middle-click and Ctrl+W still close a tab. Keyboard focus outlines the tab inside a border it always reserves.
+
+## Sidebar
+
+The sidebar is one column with one text edge. Sheet labels, section headings and every row's icon start 14 px from the sidebar's edge, the same inset as the sheet labels, so nothing is indented and no column stands empty. Every row carries an icon that says what it is: Library destinations keep their distinct outline icons, a collection shows a folder (crossed out while it cannot be reached) and a playlist shows a music list. Rows are 32 px, the table row height, and follow one another without gaps. A small gap separates exploring the library from Favorites and Recently Played. Section headings are 28 px, in the 12 px label size and semibold, and stand 18 px clear of the section above, so they read as labels for the rows below them rather than as rows. A heading's disclosure sits beside its title. Its add button stays in place and appears with the pointer or keyboard focus, so the heading never shifts.
+
+Rows run the full width of the sidebar and are square, like tabs. The selected row takes the surface of the browser it opens in, as a selected tab takes its panel's, and its icon takes the accent. The pointer lifts a row halfway toward that surface. Locations uses the same selection for folders.
+
+## Menus
+
+Menus carry what is specific to where they open. Apply this order: remove redundant actions, prefer direct manipulation, centralize what is global, group related secondary choices in a meaningful submenu, and keep important contextual actions at the top level.
+
+- **Application menu** (title bar): opening folders and files, adding music, new playlist, New Music Browser Tab, a **Panels** submenu with every other panel type, Reopen Closed Panel, Undo Layout Change, Restore Default Layout, tray behavior and Quit.
+- **Tab menu**: the instance's own actions only, such as Duplicate Tab, Rename Tab…, Copy Address and Close Tab. Arranging is direct, so split and stacking commands are not menu entries.
+- **Music Browser panel menu**: play and queue what the browser shows, a **Go** submenu (Back, Forward, Up, and stepping between CDs or releases, each with its shortcut), then actions on the place itself such as Refresh or Rescan. Tab commands stay on the tab.
+- **Row menus**: the row's actions. Clicking a row or pressing Enter opens it, so navigation menus begin with Open in New Tab and Open Beside.
+
+Menu items are text-led. Icons are left out; checkmarks show state. Shortcuts appear beside the items they belong to.
 
 ### Panel sizing
 
@@ -42,7 +75,7 @@ Each panel type declares its operating width and content height. The dock adds t
 
 | Panel | Minimum width × height including tabs, logical px | Space reserved for |
 | --- | --- | --- |
-| Music Browser | 364 × 178 | History, interactive location, Filter, View and menu, with room for an open filter row, heading and recording |
+| Music Browser | 294 × 178 | Interactive location, Filter, View and menu, with room for an open filter row, heading and recording |
 | Library / Locations | 168 × 140 / 160 × 140 | Destination or folder label, icon, disclosure and multiple rows |
 | Queue / Queue History | 176 × 132 | Title and duration in a compact list |
 | Listening History / Listening Statistics | 272 × 276 / 224 × 200 | Wrapped period controls, search or rankings and result content |
@@ -58,10 +91,10 @@ When the window cannot fit the resulting minimum, scroll the dock horizontally o
 The toolbar has one composition at every width:
 
 ```text
-Back  Forward  Breadcrumb ………………  Filter  View ▾  More
+Breadcrumb ……………………………  Filter  View ▾  More
 ```
 
-Give available width to the breadcrumb. Fold its earliest ancestors into Earlier locations, then truncate the current location at its end. The picker reserves the same width across view choices. As space tightens it can shorten its label to protect the current location. Preserve the control order and access to navigation, filtering and views. Folder scope belongs in the view picker wherever a folder offers one. Up and CD and release stepping are in the panel menu and keep their shortcuts. Reserve 132 logical pixels for the location and at least 78 for the picker. Together with the four icon buttons, insets and gaps, the browser needs 364 logical pixels across. A tab that shares its group keeps that space when selected.
+History has no permanent buttons. The mouse's Back and Forward buttons, Alt+Left, Alt+Right and Backspace, and the panel menu's **Go** submenu reach it, with each destination named. Give available width to the breadcrumb. Fold its earliest ancestors into Earlier locations, then truncate the current location at its end. The picker reserves the same width across view choices. As space tightens it can shorten its label to protect the current location. Preserve the control order and access to navigation, filtering and views. Folder scope belongs in the view picker wherever a folder offers one. Up and CD and release stepping are in the Go submenu and keep their shortcuts. Reserve 132 logical pixels for the location and at least 78 for the picker. Together with the two icon buttons, insets and gaps, the browser needs 294 logical pixels across. Removing the history buttons gave back 70 pixels; the location's own reserve is unchanged. A tab that shares its group keeps that space when selected.
 
 Filter opens a row below the toolbar, so the field never takes space from the breadcrumb or moves a control. The row stays while a filter hides rows, and Escape or its close button clears and closes it.
 
@@ -73,7 +106,7 @@ Names and titles end in an ellipsis. Middle truncation is kept for folder paths 
 
 Use `text` for primary labels, `text_muted` for secondary metadata and `text_faint` for column headings, axes and quiet labels. Target at least 4.5:1 for small text. On the dark canvas, faint text measures 6.46:1 at rest, 5.75:1 on the hover tint and 4.71:1 on the selection tint.
 
-The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` recesses behind tabs, `canvas` holds content and `raised` holds the player. The player's timeline lane, `wave.lane`, is the same black the waveform renderer clears to, so the waveform has no visible plate. Artwork and the musical visualizations supply the color. The play button is the one control with a finish of its own, `Materials::silver`: satin metal with machined rim highlights, which lights a thin ring in the accent color while playing.
+The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` recesses behind tabs, `canvas` holds content and `raised` holds the player. The player's timeline lane, `wave.lane`, is the same black the waveform renderer clears to, so the waveform has no visible plate. Artwork and the musical visualizations supply the color. The play button is the one control with a finish of its own, `Materials::silver`: satin metal with machined rim highlights, which lights a thin ring in the accent color while playing. The volume handle borrows the same metal at a small size.
 
 ## Browsing direction
 
@@ -85,7 +118,7 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 
 Listening, Library preparation and Analysis are reference arrangements of the same flexible workspace. Keep groups, splits, multiple independent panel instances, drag targets, keyboard focus and layout restoration available in each. Keep navigation and queue controls reachable while the player spans the full client width.
 
-Give artwork, track identity, Favorite and primary transport clear positions. Keep secondary transport, volume and optional meters accessible. The horizontal player waveform can use the entire window width with either sidebar open. Docked waveforms have independent presentation settings and share the musical clock and analysis data. Future vertical orientation belongs in coordinate mapping and presentation. Preserve source-accurate seeking, pointer-anchored zoom, Track and Full CD scope, continuous playback and queue occurrence identity.
+The player is one dark surface, the black the waveform renderer clears to, so the controls and the waveform read as a single instrument rather than a bar above a strip. Its controls row has three zones. The recording zone holds the artwork, which leads back to the playing track, the title with its Favorite and actions, and the artist and release. The transport is one group centered on the window, framed by the elapsed time on its left and the length on its right: Previous and Next sit close to the silver play button with solid glyphs, and the quieter Shuffle and Repeat stand a little apart at either end. The listening zone at the trailing edge holds Track and Full CD, shown only for a recording that belongs to a CD, and the volume. The artwork and the volume share a 16 px inset. The waveform runs edge to edge beneath the controls and takes whatever height the player is given. Native comparison favored this order over a timeline above the controls, and the single surface over a raised bar above a black lane. The title bar's master output meter is the only level display; the player has no presentation settings and no context menu. The horizontal player waveform can use the entire window width with either sidebar open. Docked waveforms have independent presentation settings and share the musical clock and analysis data. Future vertical orientation belongs in coordinate mapping and presentation. Preserve source-accurate seeking, pointer-anchored zoom, Track and Full CD scope, continuous playback and queue occurrence identity.
 
 Use list-oriented Queue and History views, readable statistics, and common header, axis and control roles for analyzers. Keep playback, DSP, asynchronous loading, cache ownership and personal-library persistence under their existing domain owners. [Workspace architecture](listening-workspace.md) · [Musical timeline](musical-timeline.md)
 
