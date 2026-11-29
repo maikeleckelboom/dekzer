@@ -104,7 +104,7 @@ pub(super) struct SymphoniaReader {
     preroll: u64,
     flac: Option<crate::flac::StreamInfo>,
     packet_length: bool,
-    untrimmed_mpeg: bool,
+    coded_mpeg_frames: Option<u64>,
     seek_ceiling: Option<u64>,
     prepared: Option<std::sync::Arc<crate::preparation::Prepared>>,
     decoded_end: u64,
@@ -196,10 +196,20 @@ impl SymphoniaReader {
                 );
             }
         }
-        let untrimmed_mpeg = matches!(format, FORMAT_ID_MP1 | FORMAT_ID_MP2 | FORMAT_ID_MP3)
-            && track.delay.is_none()
-            && track.padding.is_none();
-        let packet_length = format == FORMAT_ID_ADTS || untrimmed_mpeg;
+        // Past the demuxer's estimated end even a packet's trim_end can exceed
+        // the size of one coded frame. Count the MPEG layer's sample geometry.
+        let coded_mpeg_frames = if track.delay.is_none() && track.padding.is_none() {
+            match format {
+                FORMAT_ID_MP1 => Some(384),
+                FORMAT_ID_MP2 => Some(1152),
+                FORMAT_ID_MP3 if rate < 32000 => Some(576), // MPEG-2 or MPEG-2.5
+                FORMAT_ID_MP3 => Some(1152),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let packet_length = format == FORMAT_ID_ADTS || coded_mpeg_frames.is_some();
         let prepared = cache
             .filter(|_| packet_length || (format == FORMAT_ID_MKV && params.codec == CODEC_ID_OPUS))
             .and_then(|cache| cache.get(&source.file, revision, id));
@@ -320,8 +330,8 @@ impl SymphoniaReader {
             flac,
             packet_length,
             prepared,
-            untrimmed_mpeg,
-            seek_ceiling: untrimmed_mpeg.then_some(track.num_frames).flatten(),
+            coded_mpeg_frames,
+            seek_ceiling: coded_mpeg_frames.and(track.num_frames),
             decoded_end: 0,
             shared_seek_end,
             gain,
@@ -364,13 +374,9 @@ impl ReadAudio for SymphoniaReader {
             let mut n = 0u64;
             while let Some(packet) = self.reader.next_packet().map_err(provider_error)? {
                 crate::check_active(alive)?;
-                let duration = if self.untrimmed_mpeg {
-                    packet.block_dur()
-                } else {
-                    packet.dur
-                };
+                let duration = self.coded_mpeg_frames.unwrap_or(packet.dur.get());
                 n = n
-                    .checked_add(duration.get())
+                    .checked_add(duration)
                     .ok_or_else(|| invalid("Frame count overflow"))?;
             }
             self.length = FrameLength::Measured(n);
@@ -493,8 +499,8 @@ impl SymphoniaReader {
                     continue;
                 }
             }
-            if self.untrimmed_mpeg {
-                packet.dur = packet.block_dur();
+            if let Some(frames) = self.coded_mpeg_frames {
+                packet.dur = frames.into();
                 packet.trim_end = Default::default();
             }
             let block = self.decoder.decode(&packet).map_err(provider_error)?;

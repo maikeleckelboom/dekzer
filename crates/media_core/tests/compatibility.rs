@@ -29,19 +29,34 @@ fn coded_lengths_edits_and_repeated_seeks() -> io::Result<()> {
         ("edit.m4a", 38400, false, 0.025),
         ("coded.aac", 39936, true, 0.025),
         ("headerless.mp3", 40320, true, 0.00001),
+        ("lowrate.mp3", 20736, true, 0.00001),
         ("granules.opus", 38400, false, 0.001),
         ("blocks.webm", 38400, false, 0.001),
         ("lossless.wv", 38400, false, 0.0),
     ] {
         let path = fixture(name);
         let mut reader = MediaSource::open(&path)?.select(None)?;
-        assert_eq!(reader.sample_rate(), 48000);
+        assert_eq!(
+            reader.sample_rate(),
+            if name == "lowrate.mp3" { 24000 } else { 48000 }
+        );
         assert_eq!(
             matches!(reader.length(), FrameLength::Estimated(_)),
             estimated,
             "{name}"
         );
+        let mut counted = MediaSource::open(&path)?.select(None)?;
+        assert_eq!(
+            counted.require_length()?,
+            frames as u64,
+            "{name} cold packet count"
+        );
         let reference = window(&mut reader, usize::MAX)?;
+        assert_eq!(
+            window(&mut counted, usize::MAX)?,
+            reference,
+            "{name} after count"
+        );
         assert_eq!(reference.len(), frames, "{name}");
         assert!(reference.iter().any(|x| x.abs() > 0.1));
         assert_eq!(reader.require_length()?, frames as u64);

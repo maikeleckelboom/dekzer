@@ -193,6 +193,7 @@ def smoke_fixtures(root):
         for name, codec, options in [
             ("edit.m4a", "aac", []), ("coded.aac", "aac", []),
             ("headerless.mp3", "libmp3lame", ["-q:a", "4", "-write_xing", "0"]),
+            ("lowrate.mp3", "libmp3lame", ["-ar", "24000", "-q:a", "4", "-write_xing", "0"]),
             ("lossless.wv", "wavpack", []), ("granules.opus", "libopus", []),
             ("blocks.webm", "libopus", []),
         ]:
