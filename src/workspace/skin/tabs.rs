@@ -4,9 +4,9 @@ pub(super) fn tab_width(text: Pixels, sheet: bool, snap: impl Fn(f32) -> Pixels)
     let end = if sheet {
         snap(TAB_X)
     } else {
-        snap(TAB_ICON) + snap(TAB_CLOSE) + snap(TAB_GAP) * 2. + snap(TAB_END + TAB_FLARE / 2.)
+        snap(TAB_ICON) + snap(TAB_CLOSE) + snap(TAB_GAP) * 2. + snap(TAB_END)
     };
-    (text + snap(1.) * 2. + snap(TAB_X + TAB_FLARE / 2.) + end).clamp(snap(40.), snap(220.))
+    (text + snap(1.) * 2. + snap(TAB_X) + end).clamp(snap(40.), snap(220.))
 }
 
 /// Natural width includes both focus edges and the reserved close button.
@@ -19,16 +19,10 @@ pub(super) fn label_width(
     cx: &App,
 ) -> Pixels {
     let panel = &group.panels()[ix];
-    // A selected sheet sets its label in medium weight; reserve for it.
-    let weight = if sheet {
-        FontWeight::MEDIUM
-    } else {
-        FontWeight::NORMAL
-    };
     let text = crate::theme::label_width_weighted(
         tab_label(panel, cx),
         px(crate::theme::size::TEXT),
-        weight,
+        FontWeight::MEDIUM,
         window,
     );
     let natural = tab_width(text, sheet, |width| window.pixel_snap(px(width)));
@@ -238,11 +232,10 @@ mod tests {
     #[test]
     fn music_tab_fits_its_name_and_close_slot_at_the_last_inline_pixel() {
         let music = tab_width(px(35.), false, px);
-        // Text plus focus edges, insets beside the flared corners, folder
-        // icon, two gaps and close target.
-        assert_eq!(music, px(111.));
+        // Text plus focus edges, insets, folder icon, two gaps and close target.
+        assert_eq!(music, px(107.));
         let library = tab_width(px(35.), true, px);
-        assert_eq!(library, px(64.));
+        assert_eq!(library, px(65.));
         let labels = TabLabels::new(&[(0, music), (2, library)], px(SPACING));
         let needed = music + library + px(SPACING + crate::theme::size::TAB_DROP);
         assert!(!labels.fit(needed, px).overflow);

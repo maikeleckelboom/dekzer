@@ -38,16 +38,11 @@ const DWELL: Duration = Duration::from_millis(550);
 const PREVIEW_HEIGHT: f32 = 28.;
 pub const STRIP_HEIGHT: f32 = crate::theme::size::HEADER;
 /// The text inset on either side of a tab label.
-pub const TAB_X: f32 = 12.;
+pub const TAB_X: f32 = 14.;
 const TAB_ICON: f32 = crate::theme::size::ICON_SMALL;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;
-/// The recess left above a selected tab, so it reads as a sheet rising
-/// from the panel rather than a block in the strip.
-const TAB_LIFT: f32 = 4.;
-/// The concave corners where a selected tab meets its panel.
-const TAB_FLARE: f32 = 6.;
 
 /// Shared panel commands and hover activation for all dock groups.
 pub struct SkinState {
@@ -574,50 +569,34 @@ fn tab(
         .aria_selected(selected)
         .when(!editing, |d| tabs::keyboard_tab(d, group, ix, selected, cx))
         .relative()
+        // A flat block the full height of the strip. Selected, it takes its
+        // panel's surface and continues straight into it; otherwise it rests
+        // on the recess, and the pointer lifts it halfway toward the surface.
         .h(px(STRIP_HEIGHT))
         .w(width)
         .min_w_0()
-        .pt(px(TAB_LIFT))
-        .pl(px(TAB_X + TAB_FLARE / 2.))
-        .pr(px(if sheet {
-            TAB_X
-        } else {
-            TAB_END + TAB_FLARE / 2.
-        }))
+        .pl(px(TAB_X))
+        .pr(px(if sheet { TAB_X } else { TAB_END }))
         .gap(px(TAB_GAP))
         .flex_shrink_0()
-        .rounded_t(px(crate::theme::size::TAB_RADIUS))
         // Reserved for the keyboard focus outline.
         .border_1()
         .border_color(transparent_black())
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
-        // No clip here: GPUI clips inside the border, which would cut the
-        // sheet off a pixel above the panel. The strip clips the tabs.
+        .font_weight(FontWeight::MEDIUM)
         .text_color(match (selected, sheet) {
             (true, true) => m.text,
             (true, false) if active_pane => m.text,
-            (false, true) => m.text_faint,
             _ => m.text_muted,
         })
-        .when(selected && sheet, |d| d.font_weight(FontWeight::MEDIUM))
-        .child(if selected {
-            sheet_surface(surface, m.line).into_any_element()
-        } else {
-            // Hover lightens the place the sheet would rise from.
-            div()
-                .absolute()
-                .top(px(TAB_LIFT - 1.))
-                .bottom(px(TAB_LIFT - 1.))
-                .left(px(TAB_FLARE - 1.))
-                .right(px(TAB_FLARE - 1.))
-                .rounded(px(crate::theme::size::TAB_RADIUS))
-                .invisible()
-                .group_hover(hover_group.clone(), |d| d.visible())
-                .bg(m.hover)
-                .into_any_element()
+        .when(selected, |d| d.bg(surface))
+        .when(!selected, |d| {
+            d.hover(|d| {
+                d.bg(m.tab_well.blend(surface.opacity(0.5)))
+                    .text_color(m.text)
+            })
         })
-        .when(!selected, |d| d.hover(|d| d.text_color(m.text)))
         .when(!sheet, |d| {
             d.child(
                 icon.size(px(TAB_ICON))
@@ -644,9 +623,12 @@ fn tab(
                     .items_center()
                     .justify_center()
                     .rounded(px(crate::theme::size::RADIUS - 2.))
-                    .hover(|d| d.bg(m.chrome.blend(m.control_hover)))
-                    .invisible()
-                    .group_hover(hover_group, |s| s.visible())
+                    .hover(|d| d.bg(m.control_hover))
+                    // Shown on the selected tab, and on another while the
+                    // pointer is over it, always in the same place.
+                    .when(!selected, |d| {
+                        d.invisible().group_hover(hover_group, |s| s.visible())
+                    })
                     .child(
                         Icon::new(IconName::X)
                             .size(px(12.))
@@ -715,61 +697,6 @@ fn tab(
         None => menu,
     })
     .into_any_element()
-}
-
-/// The selected tab's surface: rounded where it rises from the strip and
-/// flared where it meets the panel below, so tab and panel are one sheet.
-/// A hairline edge follows its rim, so a dark sheet still separates from the
-/// recess around it; the edge stops where the sheet joins the panel.
-fn sheet_surface(color: Hsla, edge: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            if let Some(path) = sheet_path(bounds, false) {
-                window.paint_path(path, color);
-            }
-            let inset = Bounds::new(
-                bounds.origin + point(px(0.), px(0.5)),
-                bounds.size - size(px(0.), px(0.5)),
-            );
-            if let Some(path) = sheet_path(inset, true) {
-                window.paint_path(path, edge);
-            }
-        },
-    )
-    // Absolute children are placed inside the tab's reserved focus border;
-    // reach back over it so the sheet meets the panel with no seam.
-    .absolute()
-    .top(px(-1.))
-    .bottom(px(-1.))
-    .left(px(-1.))
-    .right(px(-1.))
-}
-
-fn sheet_path(b: Bounds<Pixels>, stroke: bool) -> Option<Path<Pixels>> {
-    let (radius, flare) = (px(crate::theme::size::TAB_RADIUS + 1.), px(TAB_FLARE));
-    let (left, right) = (b.left() + flare, b.right() - flare);
-    let (top, bottom) = (b.top() + px(TAB_LIFT), b.bottom());
-    if right - left < radius * 2. {
-        return None;
-    }
-    let mut path = if stroke {
-        PathBuilder::stroke(px(1.))
-    } else {
-        PathBuilder::fill()
-    };
-    path.move_to(point(b.left(), bottom));
-    path.curve_to(point(left, bottom - flare), point(left, bottom));
-    path.line_to(point(left, top + radius));
-    path.curve_to(point(left + radius, top), point(left, top));
-    path.line_to(point(right - radius, top));
-    path.curve_to(point(right, top + radius), point(right, top));
-    path.line_to(point(right, bottom - flare));
-    path.curve_to(point(b.right(), bottom), point(right, bottom));
-    if !stroke {
-        path.close();
-    }
-    path.build().ok()
 }
 
 /// What follows the pointer while a tab is dragged.

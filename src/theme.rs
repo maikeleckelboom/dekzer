@@ -228,9 +228,9 @@ pub mod size {
     pub const SECTION: f32 = 16.;
 
     // Shape.
-    /// Controls, rows and selection.
+    /// Controls, rows and selection. Tabs are square: they continue into
+    /// their panel.
     pub const RADIUS: f32 = 6.;
-    pub const TAB_RADIUS: f32 = 6.;
     /// Minimum usable space for appending a dragged tab to a group.
     pub const TAB_DROP: f32 = 8.;
     /// The inset of a drop preview from the region it describes.
