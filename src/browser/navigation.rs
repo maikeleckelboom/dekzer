@@ -861,7 +861,9 @@ impl Browser {
                 Location::Folder(_) | Location::Library(_)
             )
         {
-            self.tree.update(cx, |t, _| t.delegate_mut().sort = sort);
+            // The tree lists items in their own order. A sort saved while it
+            // had column headings is not restored.
+            self.tree.update(cx, |t, _| t.delegate_mut().sort = None);
         } else if shelf {
             self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
         } else {

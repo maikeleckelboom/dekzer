@@ -2,10 +2,7 @@ use super::*;
 use crate::{disclosure::Disclosure, panels::nav::INDENT};
 use crate::{
     panels::Router,
-    table::{
-        ColumnInteraction, ContextKind, Layout, TREE_FIELDS, TableColumns, next_sort,
-        stable_element_key,
-    },
+    table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
     theme::materials,
 };
 use gpui_kit::{
@@ -60,7 +57,6 @@ impl TreeTable {
         browser: WeakEntity<Browser>,
         catalog: Entity<Catalog>,
         player: Entity<crate::player::Player>,
-        layout: Layout,
     ) -> Self {
         Self {
             tree: Tree::default(),
@@ -75,7 +71,7 @@ impl TreeTable {
             restore: None,
             workers: Arc::new(async_lock::Semaphore::new(2)),
             sort: None,
-            layout,
+            layout: Layout::for_fields(&[Field::Title]),
             columns: ColumnInteraction::default(),
             disclosure_focus: Default::default(),
             browser,
@@ -405,7 +401,7 @@ impl TableColumns for TreeTable {
         &mut self.columns
     }
     fn default_layout(&self) -> Layout {
-        Layout::new(ContextKind::Tree)
+        Layout::for_fields(&[Field::Title])
     }
     fn browser(&self) -> Option<WeakEntity<Browser>> {
         Some(self.browser.clone())
@@ -414,23 +410,14 @@ impl TableColumns for TreeTable {
         self.sort
     }
     fn available_fields(&self) -> &'static [Field] {
-        TREE_FIELDS
+        &[Field::Title]
     }
     fn sortable_field(&self, _: Field) -> bool {
-        true
+        false
     }
-    fn sort_rows(table: &mut TableState<Self>, field: Field, cx: &mut Context<TableState<Self>>) {
-        let d = table.delegate_mut();
-        d.sort = next_sort(d.sort, field);
-        Self::project(table, cx);
-    }
-    fn clear_sort_if_hidden(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
-        let d = table.delegate_mut();
-        if d.sort.is_some_and(|(field, _)| !d.layout.has(field)) {
-            d.sort = None;
-            Self::project(table, cx);
-        }
-    }
+    // The tree lists items in their own order and offers no headings to sort.
+    fn sort_rows(_: &mut TableState<Self>, _: Field, _: &mut Context<TableState<Self>>) {}
+    fn clear_sort_if_hidden(_: &mut TableState<Self>, _: &mut Context<TableState<Self>>) {}
 }
 
 impl TableDelegate for TreeTable {
@@ -454,11 +441,11 @@ impl TableDelegate for TreeTable {
     }
     fn render_th(
         &mut self,
-        ix: usize,
+        _: usize,
         _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        self.table_heading(ix, cx)
+        div()
     }
     fn render_last_empty_col(
         &mut self,
@@ -582,8 +569,26 @@ impl TableDelegate for TreeTable {
                             .text_color(m.text_faint)
                             .flex_shrink_0(),
                     )
-                    .child(div().truncate().min_w_0().child(label))
+                    .child(
+                        div()
+                            .truncate()
+                            .min_w_0()
+                            .when(playing, |d| d.text_color(m.accent))
+                            .child(label),
+                    )
                     .when(playing, |d| d.child(crate::table::playing_icon(cx)))
+                    // What an item holds, or how long it plays, closes its row.
+                    .child(div().flex_1())
+                    .children(node.extent().map(|extent| {
+                        div()
+                            .flex_shrink_0()
+                            .pl(px(crate::theme::size::GAP))
+                            .pr(px(crate::theme::size::GAP))
+                            .text_size(px(crate::theme::size::TEXT_SMALL))
+                            .text_color(m.text_faint)
+                            .font_features(crate::theme::tabular())
+                            .child(extent)
+                    }))
             }
         }
     }

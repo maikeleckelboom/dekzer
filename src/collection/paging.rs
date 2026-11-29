@@ -55,7 +55,7 @@ impl ShelfIndex {
                     .as_ref()
                     .map_or(album.id, |release| release.first);
                 if group != Some(key) {
-                    append(Discs::shelve(std::mem::take(&mut discs)))?;
+                    append(Discs::releases(std::mem::take(&mut discs)))?;
                     group = Some(key);
                 }
                 count += album.count;
@@ -63,7 +63,7 @@ impl ShelfIndex {
                 discs.push(Arc::new(Disc::from_album(album)));
                 Ok(())
             })?;
-            append(Discs::shelve(discs))?;
+            append(Discs::releases(discs))?;
         }
         let descending = sort.is_some_and(|(_, d)| d == ColumnSort::Descending);
         Ok(Self {
@@ -146,15 +146,17 @@ impl Discs {
             .map(|i| i + self.page.as_ref().map_or(0, |p| p.offset))
             .or_else(|| self.page.as_ref()?.known.get(key).copied())
     }
+    /// The row of a disc: its own, or its release's when it belongs to one.
     pub(crate) fn recording_disc(&self, id: &DiscId) -> Option<usize> {
-        let index = self.position(&RowKey::Disc(id.clone()))?;
-        if let Some(Shelf::Disc(disc)) = self.row(index)
-            && let Some(member) = &disc.release
-            && let Some(parent) = self.position(&RowKey::Release(member.key.clone()))
-        {
-            return Some(parent);
-        }
-        Some(index)
+        self.position(&RowKey::Disc(id.clone())).or_else(|| {
+            let release = self.rows.iter().find_map(|row| match row {
+                Shelf::Release(release) if release.discs.iter().any(|d| d.id.same(id)) => {
+                    Some(release.key.clone())
+                }
+                _ => None,
+            })?;
+            self.position(&RowKey::Release(release))
+        })
     }
     pub(super) fn request_shelf_page(
         &mut self,

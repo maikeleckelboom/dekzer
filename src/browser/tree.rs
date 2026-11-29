@@ -190,6 +190,36 @@ impl Node {
         }
     }
 
+    /// A release or disc's tracks and time, or a track's length.
+    fn extent(&self) -> Option<String> {
+        let text = match &self.item {
+            Item::Collection { .. } | Item::Folder { .. } => return None,
+            Item::Track { .. } => self.value(Field::Length),
+            Item::Release { release, .. } => [
+                format!("{} CDs", release.discs.len()),
+                format!("{} tracks", release.label(Field::Count)),
+                release.label(Field::Length),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("  \u{b7}  "),
+            Item::Disc { disc, .. } => [
+                Some(format!(
+                    "{} {}",
+                    disc.count,
+                    if disc.count == 1 { "track" } else { "tracks" }
+                )),
+                Some(disc.label(Field::Length)).filter(|time| !time.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  \u{b7}  "),
+        };
+        (!text.is_empty()).then_some(text)
+    }
+
     fn matches(
         &self,
         terms: &[crate::store::Term],

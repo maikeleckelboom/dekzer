@@ -41,6 +41,9 @@ pub enum ViewMode {
 #[serde(default)]
 pub struct ViewPrefs {
     pub mode: ViewMode,
+    /// Whether Tracks groups a collection's recordings by release. Tracks
+    /// is a flat table unless the listener groups it.
+    pub grouped: bool,
     pub local_collections: Vec<RootId>,
     pub subfolders: Vec<SubfolderRule>,
 }
@@ -449,6 +452,13 @@ impl Discs {
         }
         rows
     }
+    /// The Releases list: each release once, and each disc that belongs to
+    /// no release. A release's discs are divided on its own page.
+    pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
+        let mut rows = Self::shelve(discs);
+        rows.retain(|row| !matches!(row, Shelf::Disc(disc) if disc.release.is_some()));
+        rows
+    }
     pub fn group<'a>(
         rows: impl IntoIterator<Item = &'a Arc<Track>>,
         covers: &HashMap<PathBuf, crate::artwork::CoverFile>,
@@ -489,7 +499,7 @@ impl Discs {
                     title,
                     album_artist: None,
                     folder: folder.strip_prefix(root).unwrap_or(folder).into(),
-                    cover: covers.get(folder).cloned(),
+                    cover: library::folder_cover(folder, |d| covers.get(d)).cloned(),
                     cue_image: None,
                     year: t.year,
                     number: t.disc_number,
@@ -623,15 +633,15 @@ impl Disc {
         let m = self.release.as_ref()?;
         Some((format!("CD {}", m.number), m.subtitle.as_str()))
     }
-    /// Artwork owned by the group: a shared CUE image or the group's sidecar.
+    /// Artwork owned by the group, decoded at `size`: a shared CUE image or
+    /// the group's sidecar.
     pub(crate) fn section_cover(
         &self,
-        settled_cover: f32,
+        size: f32,
         listing: u64,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(CoverFile, Arc<RenderImage>)> {
-        let size = section_cover_edge(settled_cover);
         if let Some(source) = &self.cue_image {
             return TrackCover {
                 source: source.clone(),
@@ -650,113 +660,181 @@ impl Disc {
             .map(|image| (file.clone(), image))
     }
 
-    /// The album or disc heading spans the visible table. Its artwork sits in
-    /// the Cover column, above the tracks it describes, and its title lines
-    /// up with theirs. Without a Cover column both lead the row.
-    ///
-    /// `lead` is the left edge and width of the Cover column and the left
-    /// edge of Title; `cover_edge` is the size tracks draw covers at.
-    pub fn section(
+    /// The name a release gives this disc, or its own title.
+    pub fn release_title(&self) -> &str {
+        self.release.as_ref().map_or(&self.title, |m| &m.title)
+    }
+    pub fn album_artist(&self) -> Option<&str> {
+        self.album_artist.as_deref()
+    }
+    pub fn year(&self) -> Option<u32> {
+        self.year
+    }
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+    /// The disc's name within its release, such as `CD 2`. A disc without
+    /// a number is named by its title.
+    pub fn disc_label(&self) -> String {
+        match self.release.as_ref().map(|m| m.number).or(self.number) {
+            Some(number) => format!("CD {number}"),
+            None => self.title.clone(),
+        }
+    }
+    /// What discs and tracks add up to: `2 CDs · 7 tracks · 31:34`.
+    pub fn extent(discs: usize, count: usize, duration: f64, complete: bool) -> String {
+        let mut parts = Vec::new();
+        if discs > 1 {
+            parts.push(format!("{discs} CDs"));
+        }
+        parts.push(format!(
+            "{count} {}",
+            if count == 1 { "track" } else { "tracks" }
+        ));
+        if complete && duration > 0. {
+            parts.push(library::clock(duration));
+        }
+        parts.join("  ·  ")
+    }
+
+    /// A group's heading in a track table, `row` being the table's row
+    /// height. A release heading spans two rows and leads with its artwork,
+    /// title and credit; a disc divider spans one and names a disc of a
+    /// release. Neither depends on which track columns are shown.
+    pub(crate) fn heading(
         &self,
-        cover_edge: f32,
-        lead: Option<(f32, f32, f32)>,
-        settled_cover: f32,
-        listing: u64,
-        window: &mut Window,
-        cx: &mut App,
+        section: &crate::table::Section,
+        row: f32,
+        art: Option<Arc<RenderImage>>,
+        playing: bool,
+        cx: &App,
     ) -> Div {
+        use crate::theme::size;
         let m = *materials(cx);
-        let cover = self
-            .section_cover(settled_cover, listing, window, cx)
-            .map(|(_, image)| image);
-        let mut detail = Vec::new();
-        if let Some(number) = self.release.as_ref().map(|m| m.number).or(self.number) {
-            let normalized = self.title.replace(' ', "").to_lowercase();
-            if !normalized.contains(&format!("cd{number}"))
-                && !normalized.contains(&format!("disc{number}"))
-            {
-                detail.push(format!("Disc {number}"));
+        let edge = heading_art(row);
+        let mut block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
+        if section.release {
+            let mut credit = Vec::new();
+            if let Some(artist) = self.album_artist() {
+                credit.push(artist.to_owned());
             }
-        }
-        if let Some(member) = &self.release
-            && !member.subtitle.is_empty()
-            && !self
-                .title
-                .to_lowercase()
-                .contains(&member.subtitle.to_lowercase())
-        {
-            detail.push(member.subtitle.clone());
-        }
-        if let Some(year) = self.year {
-            detail.push(year.to_string());
-        }
-        if self.count > 0 {
-            detail.push(format!(
-                "{} {}",
-                self.count,
-                if self.count == 1 { "track" } else { "tracks" }
-            ));
-        }
-        if self.complete && self.duration > 0. {
-            detail.push(crate::library::clock(self.duration));
-        }
-        detail.push(self.format.clone());
-        let (edge, tile_x, title_x) = match lead {
-            Some((cover_x, cover_w, title_x)) => {
-                let edge = cover_edge.min(cover_w - 2. * crate::table::COVER_X);
-                (
-                    edge,
-                    cover_x + ((cover_w - edge) / 2.).floor(),
-                    title_x + 10.,
-                )
+            if let Some(year) = self.year {
+                credit.push(year.to_string());
             }
-            None => {
-                let edge = section_cover_edge(cover_edge);
-                (edge, 10., 10. + edge + 10.)
-            }
-        };
-        h_flex()
-            .w_full()
-            .h_full()
-            .flex_shrink_0()
-            .min_w_0()
-            .relative()
-            .items_center()
-            .pl(px(title_x))
-            .pr(px(10.))
-            .gap(px(10.))
-            .border_t_1()
-            .border_color(m.line)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(tile_x))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
+            let totals = section.totals;
+            block = block.child(
+                h_flex()
+                    .h(px(row * crate::table::RELEASE_ROWS as f32))
+                    .w_full()
+                    .min_w_0()
                     .items_center()
-                    .child(crate::table::cover_tile(edge, cover, cx)),
-            )
-            .child(
-                div()
+                    .px(px(size::INSET))
+                    .gap(px(size::INSET))
+                    .child(crate::table::cover_tile(edge, art, cx))
+                    .child(
+                        gpui_kit::component::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(size::TEXT))
+                                            .text_color(if playing { m.accent } else { m.text })
+                                            .child(self.release_title().to_owned()),
+                                    )
+                                    .when(playing, |d| d.child(crate::table::playing_icon(cx))),
+                            )
+                            .when(!credit.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(size::TEXT_SMALL))
+                                        .text_color(m.text_muted)
+                                        .child(credit.join("  ·  ")),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(size::TEXT_SMALL))
+                            .text_color(m.text_faint)
+                            .font_features(crate::theme::tabular())
+                            .child(Self::extent(
+                                totals.discs,
+                                totals.count,
+                                totals.duration,
+                                totals.complete,
+                            )),
+                    ),
+            );
+        }
+        if section.divider {
+            // In grouped tracks a disc lines up with its release's title; on
+            // a release page it starts at the content edge.
+            let lead = if section.grouped {
+                size::INSET * 2. + edge
+            } else {
+                size::INSET
+            };
+            let subtitle = self
+                .release
+                .as_ref()
+                .map(|m| m.subtitle.clone())
+                .filter(|s| !s.is_empty());
+            block = block.child(
+                h_flex()
+                    .h(px(row))
+                    .w_full()
                     .min_w_0()
-                    .flex_shrink(1.)
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(crate::theme::size::TEXT))
-                    .text_color(m.text)
-                    .child(self.title.clone()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .max_w(relative(0.45))
-                    .truncate()
-                    .text_size(px(crate::theme::size::TEXT_SMALL))
-                    .text_color(m.text_faint)
-                    .child(detail.join("  ·  ")),
-            )
+                    .items_center()
+                    .pl(px(lead))
+                    .pr(px(size::INSET))
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(size::TEXT_SMALL))
+                            .text_color(m.text_muted)
+                            .child(self.disc_label()),
+                    )
+                    .when_some(subtitle, |d, subtitle| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(size::TEXT_SMALL))
+                                .text_color(m.text_faint)
+                                .child(subtitle),
+                        )
+                    })
+                    .when(playing && !section.release, |d| {
+                        d.child(crate::table::playing_icon(cx))
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(size::TEXT_SMALL))
+                            .text_color(m.text_faint)
+                            .font_features(crate::theme::tabular())
+                            .child(Self::extent(1, self.count, self.duration, self.complete)),
+                    ),
+            );
+        }
+        block
     }
     pub fn duration(&self) -> f64 {
         self.duration
@@ -814,7 +892,8 @@ impl Shelf {
 }
 /// The directory label of the Artists list.
 pub const ARTIST: &str = "Artist";
-const SHELF_COVER: f32 = 32.;
+/// The artwork of a release in the Releases list, beside two lines of text.
+const SHELF_COVER: f32 = 44.;
 
 pub(crate) fn shelf_order(parent: &Shelf, field: Field) -> (u64, String) {
     match field {
@@ -924,7 +1003,7 @@ impl TableColumns for Discs {
     }
     fn column_label(&self, field: Field) -> &'static str {
         match field {
-            Field::Title => self.directory_label.unwrap_or("Album / Disc"),
+            Field::Title => self.directory_label.unwrap_or("Release"),
             Field::Artist => "Album Artist",
             Field::Path => "Folder",
             _ => field.label(),
@@ -1033,9 +1112,13 @@ impl TableDelegate for Discs {
         let Some(row) = self.row(r) else {
             return cell;
         };
-        let (cover, member, discs) = match row {
-            Shelf::Disc(d) => (d.cover.as_ref(), d.member_label(), None),
-            Shelf::Release(rel) => (rel.cover.as_ref(), None, Some(rel.discs.len())),
+        let (cover, artist, discs) = match row {
+            Shelf::Disc(d) => (d.cover.as_ref(), d.album_artist.clone(), 1),
+            Shelf::Release(rel) => (
+                rel.cover.as_ref(),
+                rel.album_artist.clone(),
+                rel.discs.len(),
+            ),
             Shelf::Link(link, title) => {
                 return cell
                     .child(
@@ -1082,70 +1165,59 @@ impl TableDelegate for Discs {
                     .child(row.label(field)),
             );
         }
-        // A disc of a release sits beneath the release's cover, without one
-        // of its own.
-        if let Some((number, subtitle)) = member {
-            return cell
-                .pl(px(42.))
-                .when(self.row_playing(row, cx), |d| {
-                    d.child(crate::table::playing_icon(cx))
-                })
-                .child(div().flex_shrink_0().text_color(m.text_muted).child(number))
-                .when(!subtitle.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(m.text_faint)
-                            .child(subtitle.to_owned()),
-                    )
-                });
-        }
+        // A release reads as one: its artwork, its title and, unless a
+        // column already shows it, its credit beneath.
         let cover = cover.and_then(|file| {
             crate::artwork::CoverThumbnail::get(file, SHELF_COVER, window, cx).flatten()
         });
-        cell.child(
-            div()
-                .size(px(SHELF_COVER))
-                .flex_shrink_0()
-                .rounded(px(2.))
-                .overflow_hidden()
-                .bg(m.control)
-                .flex()
-                .items_center()
-                .justify_center()
-                .map(|d| match cover {
-                    Some(path) => d.child(img(path).size_full().object_fit(ObjectFit::Cover)),
-                    None => d.child(
-                        Icon::new(IconName::Disc3)
-                            .size(px(16.))
-                            .text_color(m.text_faint),
-                    ),
-                }),
-        )
-        .child({
-            let label = row.label(Field::Title);
-            div()
-                .id(("disc-title", crate::table::stable_element_key(row.key())))
-                .min_w_0()
-                .truncate()
-                .child(label.clone())
-                .tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
-                })
-        })
-        .when(self.row_playing(row, cx), |d| {
-            d.child(crate::table::playing_icon(cx))
-        })
-        .when_some(discs, |d, n| {
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(crate::theme::size::LABEL))
-                    .text_color(m.text_faint)
-                    .child(format!("{n} CDs")),
+        let playing = self.row_playing(row, cx);
+        let mut second = Vec::new();
+        if !self.layout().has(Field::Artist)
+            && let Some(artist) = artist
+        {
+            second.push(artist);
+        }
+        if discs > 1 {
+            second.push(format!("{discs} CDs"));
+        }
+        let label = row.label(Field::Title);
+        cell.gap(px(crate::theme::size::INSET))
+            .child(crate::table::cover_tile(SHELF_COVER, cover, cx))
+            .child(
+                gpui_kit::component::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .id(("disc-title", crate::table::stable_element_key(row.key())))
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if playing { m.accent } else { m.text })
+                                    .child(label.clone())
+                                    .tooltip(move |w, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(label.clone())
+                                            .build(w, cx)
+                                    }),
+                            )
+                            .when(playing, |d| d.child(crate::table::playing_icon(cx))),
+                    )
+                    .when(!second.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(crate::theme::size::TEXT_SMALL))
+                                .text_color(m.text_muted)
+                                .child(second.join("  \u{b7}  ")),
+                        )
+                    }),
             )
-        })
     }
     fn context_menu(
         &mut self,
@@ -1192,8 +1264,9 @@ impl TableDelegate for Discs {
     }
 }
 
-fn section_cover_edge(edge: f32) -> f32 {
-    (edge - 4.).clamp(20., 36.)
+/// The artwork edge of a release heading in a table of `row` high rows.
+pub(crate) fn heading_art(row: f32) -> f32 {
+    (row * crate::table::RELEASE_ROWS as f32 - 16.).clamp(40., 72.)
 }
 
 /// Whether a folder track matches every search term. The same terms filter
@@ -1254,6 +1327,21 @@ mod release_tests {
         Arc::new(t)
     }
 
+    #[test]
+    fn a_disc_folder_without_artwork_shows_its_release_folder_cover() {
+        use crate::library::folder_cover;
+        use std::{collections::HashMap, path::PathBuf};
+        let covers: HashMap<PathBuf, &str> = [
+            (PathBuf::from(r"M:\Long Form"), "release"),
+            (PathBuf::from(r"M:\Live\CD 2"), "own"),
+        ]
+        .into();
+        let find = |dir: &str| folder_cover(Path::new(dir), |d| covers.get(d)).copied();
+        assert_eq!(find(r"M:\Long Form\CD1"), Some("release"));
+        assert_eq!(find(r"M:\Live\CD 2"), Some("own"));
+        // Only a disc folder borrows; an album beside other music does not.
+        assert_eq!(find(r"M:\Long Form\Bonus"), None);
+    }
     #[test]
     fn overview_keeps_release_order_and_owns_both_discs() {
         // Discovery or a year typo can put the second disc first.

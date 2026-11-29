@@ -8,7 +8,6 @@ pub enum ContextKind {
     Favorites,
     Playlist,
     Shelf,
-    Tree,
     Artists,
 }
 
@@ -22,19 +21,9 @@ pub(crate) const SHELF_FIELDS: &[Field] = &[
     Field::Format,
     Field::Path,
 ];
-
-pub(crate) const TREE_FIELDS: &[Field] = &[
-    Field::Title,
-    Field::Number,
-    Field::Artist,
-    Field::Album,
-    Field::Length,
-    Field::Format,
-    Field::Year,
-    Field::Disc,
-    Field::Count,
-    Field::Path,
-];
+/// The Releases list names each release's credit beneath its title, so
+/// Artist starts hidden. A saved layout that shows it keeps the column.
+const SHELF_DEFAULT: &[Field] = &[Field::Title, Field::Year, Field::Count, Field::Length];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Pin {
@@ -78,16 +67,11 @@ impl Layout {
         let fields: &[Field] = match context {
             ContextKind::Disc => &[Number, Title, Artist, Length, Favorite],
             ContextKind::Favorites => &[Cover, Title, Artist, Album, Length],
-            ContextKind::Shelf => SHELF_FIELDS,
-            // The hierarchy is the point: names, then how much each holds.
-            ContextKind::Tree => &[Title, Count, Length],
+            ContextKind::Shelf => SHELF_DEFAULT,
             ContextKind::Artists => ARTIST_FIELDS,
             _ => &[Cover, Title, Artist, Album, Length, Favorite],
         };
         let mut layout = Self::for_fields(fields);
-        if context == ContextKind::Tree {
-            layout.columns[0].width = 300.;
-        }
         if context == ContextKind::Shelf {
             for column in &mut layout.columns {
                 column.width = match column.field {
@@ -128,32 +112,6 @@ impl Layout {
 
     pub(crate) fn has(&self, field: Field) -> bool {
         self.columns.iter().any(|c| c.field == field)
-    }
-
-    /// Title has room within its minimum width for hierarchy even when pinned
-    /// or when Cover and Number are hidden.
-    /// Where a group header places its artwork and title: the left edges of
-    /// the Cover and Title columns, when Cover precedes Title.
-    pub(super) fn header_lead(&self, widths: &[f32]) -> Option<(f32, f32, f32)> {
-        let title = self.columns.iter().position(|c| c.field == Field::Title)?;
-        let cover = self.columns[..title]
-            .iter()
-            .position(|c| c.field == Field::Cover)?;
-        let left = |ix: usize| widths[..ix].iter().sum::<f32>();
-        Some((left(cover), widths[cover], left(title)))
-    }
-
-    pub(super) fn content_inset(&self, col: usize, grouped: bool) -> f32 {
-        // A Cover column before Title already sets grouped tracks in from
-        // their header, whose artwork sits in that column.
-        if grouped
-            && self.columns[col].field == Field::Title
-            && !self.columns[..col].iter().any(|c| c.field == Field::Cover)
-        {
-            28.
-        } else {
-            0.
-        }
     }
 
     #[cfg(test)]
@@ -363,17 +321,12 @@ pub struct Layouts {
     playlist: Layout,
     #[serde(default = "shelf_layout")]
     pub(crate) shelf: Layout,
-    #[serde(default = "tree_layout")]
-    pub(crate) tree: Layout,
     #[serde(default = "artists_layout")]
     pub(crate) artists: Layout,
 }
 
 fn shelf_layout() -> Layout {
     Layout::new(ContextKind::Shelf)
-}
-fn tree_layout() -> Layout {
-    Layout::new(ContextKind::Tree)
 }
 fn artists_layout() -> Layout {
     Layout::new(ContextKind::Artists)
@@ -388,7 +341,6 @@ impl Default for Layouts {
             favorites: None,
             playlist: Layout::new(ContextKind::Playlist),
             shelf: shelf_layout(),
-            tree: tree_layout(),
             artists: artists_layout(),
         }
     }
@@ -404,7 +356,6 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &self.playlist,
             ContextKind::Shelf => &self.shelf,
-            ContextKind::Tree => &self.tree,
             ContextKind::Artists => &self.artists,
         }
     }
@@ -418,7 +369,6 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &mut self.playlist,
             ContextKind::Shelf => &mut self.shelf,
-            ContextKind::Tree => &mut self.tree,
             ContextKind::Artists => &mut self.artists,
         }
     }
@@ -448,7 +398,6 @@ impl Layouts {
             ContextKind::Favorites,
             ContextKind::Playlist,
             ContextKind::Shelf,
-            ContextKind::Tree,
             ContextKind::Artists,
         ] {
             if context == ContextKind::Favorites && self.favorites.is_none() {
@@ -459,7 +408,6 @@ impl Layouts {
             let mut valid = |c: &mut LayoutColumn| {
                 let allowed = match context {
                     ContextKind::Shelf => SHELF_FIELDS,
-                    ContextKind::Tree => TREE_FIELDS,
                     ContextKind::Artists => ARTIST_FIELDS,
                     _ => &Field::ALL,
                 };
@@ -553,21 +501,48 @@ mod tests {
             serde_json::from_value::<Layouts>(serde_json::to_value(&layouts).unwrap())
                 .unwrap()
                 .validate();
-        assert_eq!(fields(&restored.shelf), SHELF_FIELDS);
+        // Releases name their credit under the title until Artist is shown.
+        assert_eq!(fields(&restored.shelf), [Title, Year, Count, Length]);
         assert!(!restored.mixed.has(Artist));
+        restored.shelf.toggle(Artist);
+        restored.shelf.toggle(Path);
         restored.shelf.set_pin(Path, Pin::Right);
-        restored.shelf.toggle(Format);
         restored.artists.toggle(Count);
-        assert!(restored.shelf.move_column(1, 0));
+        let artist = fields(&restored.shelf)
+            .iter()
+            .position(|f| *f == Artist)
+            .unwrap();
+        assert!(restored.shelf.move_column(artist, 0));
         assert_eq!(fields(&restored.shelf)[0], Artist);
         let edited = serde_json::to_vec(&restored).unwrap();
         let again: Layouts = serde_json::from_slice(&edited).unwrap();
-        assert!(!again.shelf.has(Format));
+        assert!(again.shelf.has(Artist) && !again.shelf.has(Format));
         assert!(again.shelf.has(Count) && !again.artists.has(Count));
         assert_eq!(again.shelf.columns.last().unwrap().pin, Pin::Right);
         assert_eq!(fields(&again.mixed), fields(&layouts.mixed));
     }
 
+    #[test]
+    fn layouts_saved_before_the_minimal_tree_keep_every_edit() {
+        use Field::*;
+        let mut saved = serde_json::to_value(Layouts::default()).unwrap();
+        // An older profile: tree columns, and Releases with Album Artist.
+        saved["tree"] = serde_json::json!({"columns": [
+            {"field": "Title", "width": 300}, {"field": "Count", "width": 68}
+        ]});
+        saved["shelf"] =
+            serde_json::to_value(Layout::for_fields(&[Title, Artist, Year, Format])).unwrap();
+        saved["disc"]["adaptive"] = false.into();
+        let layouts = serde_json::from_value::<Layouts>(saved).unwrap().validate();
+        assert_eq!(fields(&layouts.shelf), [Title, Artist, Year, Format]);
+        assert!(!layouts.disc.adaptive);
+        assert_eq!(
+            fields(&Layout::new(ContextKind::Shelf)),
+            [Title, Year, Count, Length]
+        );
+        let written = serde_json::to_value(&layouts).unwrap();
+        assert!(written.get("tree").is_none());
+    }
     #[test]
     fn reset_restores_each_context_default() {
         assert_eq!(
@@ -807,42 +782,6 @@ mod tests {
                 Field::Favorite
             ]
         );
-    }
-    #[test]
-    fn grouped_title_inset_stays_inside_its_own_column() {
-        let mut layout = Layout::new(ContextKind::Disc);
-        let check = |layout: &Layout, viewport: f32| {
-            let widths = layout.widths(viewport);
-            for (i, col) in layout.columns.iter().enumerate() {
-                assert_eq!(layout.content_inset(i, false), 0.);
-                let inset = layout.content_inset(i, true);
-                if col.field == Field::Title {
-                    assert_eq!(inset, 28.);
-                    assert!(widths[i] - 2. * col.field.padding() - inset >= 94.);
-                } else {
-                    assert_eq!(inset, 0.);
-                }
-            }
-            widths
-        };
-        check(&layout, 310.);
-        layout.show_cover(true);
-        assert!(layout.move_column(2, 1));
-        layout.set_pin(Field::Title, Pin::Left);
-        layout.set_pin(Field::Cover, Pin::Right);
-        let title = 0;
-        let cover = layout.columns.len() - 1;
-        layout.columns[title].width = Field::Title.min_width();
-        layout.columns[cover].width = Field::Cover.max_width();
-        let narrow = check(&layout, 240.);
-        assert_eq!(narrow[title], Field::Title.min_width());
-        assert_eq!(narrow[cover], Field::Cover.max_width());
-        assert!(layout.scrolling(&narrow, 240.).contains(&title));
-        let wide = check(&layout, 1040.);
-        let scrolling = layout.scrolling(&wide, 1040.);
-        assert!(!scrolling.contains(&title) && !scrolling.contains(&cover));
-        layout.show_cover(false);
-        check(&layout, 240.);
     }
     #[test]
     fn each_context_keeps_its_own_cover_size() {

@@ -389,7 +389,7 @@ pub fn index_root(
             let cover = g
                 .anchor
                 .parent()
-                .and_then(|dir| found.covers.get(dir))
+                .and_then(|dir| library::folder_cover(dir, |d| found.covers.get(d)))
                 .map(PathBuf::as_path);
             let tracks = g
                 .tracks
@@ -855,7 +855,7 @@ fn enrich(
                 let cover = f
                     .path
                     .parent()
-                    .and_then(|d| covers.get(d))
+                    .and_then(|d| library::folder_cover(d, |d| covers.get(d)))
                     .map(PathBuf::as_path);
                 let album = album_for(&tx, &t, &group, f.id, Some(root), cover)?;
                 let credit = super::artists::record_credits(&tx, &t)?;
