@@ -1,0 +1,15 @@
+[
+  {
+    "file": "reference.flac",
+    "dpi": 144,
+    "windowMs": 406,
+    "firstRenderTraceMs": 1000,
+    "packets": 31,
+    "errors": 0,
+    "peakWorkingBytes": 114864128,
+    "processCpuMs": 2250,
+    "observationMs": 3625,
+    "positionMs": 3172,
+    "detectedFormat": null
+  }
+]

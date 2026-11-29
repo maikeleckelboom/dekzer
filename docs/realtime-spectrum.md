@@ -5,7 +5,7 @@ Open **Workspace → New Spectrum** in the title bar. Use the sliders button ins
 ## Signal path and ownership
 
 ```text
-Symphonia Recording → Kira streaming voices → stereo main mix → main gain → clamp → WASAPI
+Media Core reader → Kira streaming voices → stereo main mix → main gain → clamp → WASAPI
                                                    │
                                               shared &[Frame]
                                                    ├─ Mission 13 RMS and peaks
