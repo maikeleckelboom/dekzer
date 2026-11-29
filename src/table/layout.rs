@@ -3,7 +3,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextKind {
+    /// Tracks grouped by release in a collection or folder.
     Disc,
+    /// A release or CD page of one artist: the page header names the
+    /// artist, album and year, so the tracks need none of them.
+    Album,
+    /// A release or CD page whose tracks credit different artists.
+    Compilation,
     Mixed,
     Favorites,
     Playlist,
@@ -61,11 +67,13 @@ fn adaptive() -> bool {
 }
 
 impl Layout {
-    /// CD headers carry their own cover, so disc tables leave Cover out.
+    /// Release headings carry the artwork, so disc tables leave Cover out.
     pub(crate) fn new(context: ContextKind) -> Self {
         use Field::*;
         let fields: &[Field] = match context {
             ContextKind::Disc => &[Number, Title, Artist, Length, Favorite],
+            ContextKind::Album => &[Number, Title, Length, Favorite],
+            ContextKind::Compilation => &[Number, Title, Artist, Length, Favorite],
             ContextKind::Favorites => &[Cover, Title, Artist, Album, Length],
             ContextKind::Shelf => SHELF_DEFAULT,
             ContextKind::Artists => ARTIST_FIELDS,
@@ -226,15 +234,22 @@ impl Layout {
             // artist names benefit from room on a wide display too.
             // Distribute whole pixels in field order. Moving a column to
             // another pin group cannot change which field gets the remainder.
-            let eligible: Vec<_> = [(Field::Title, 2.), (Field::Artist, 1.), (Field::Album, 1.)]
-                .into_iter()
-                .filter_map(|(field, weight)| {
-                    self.columns
-                        .iter()
-                        .position(|c| c.field == field && c.width == field.width())
-                        .map(|i| (i, weight))
-                })
-                .collect();
+            // Without an Album column, artists share the room equally with
+            // titles, as a compilation's performers need.
+            let artist = if self.has(Field::Album) { 1. } else { 2. };
+            let eligible: Vec<_> = [
+                (Field::Title, 2.),
+                (Field::Artist, artist),
+                (Field::Album, 1.),
+            ]
+            .into_iter()
+            .filter_map(|(field, weight)| {
+                self.columns
+                    .iter()
+                    .position(|c| c.field == field && c.width == field.width())
+                    .map(|i| (i, weight))
+            })
+            .collect();
             if !eligible.is_empty() {
                 distribute(&mut widths, &eligible, budget - total);
                 return widths;
@@ -315,6 +330,12 @@ pub struct Layouts {
     #[serde(default)]
     version: u32,
     disc: Layout,
+    /// Release pages have their own layouts; a page never inherits the
+    /// columns chosen for grouped tracks.
+    #[serde(default = "album_layout")]
+    album: Layout,
+    #[serde(default = "compilation_layout")]
+    compilation: Layout,
     mixed: Layout,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     favorites: Option<Layout>,
@@ -325,6 +346,12 @@ pub struct Layouts {
     pub(crate) artists: Layout,
 }
 
+fn album_layout() -> Layout {
+    Layout::new(ContextKind::Album)
+}
+fn compilation_layout() -> Layout {
+    Layout::new(ContextKind::Compilation)
+}
 fn shelf_layout() -> Layout {
     Layout::new(ContextKind::Shelf)
 }
@@ -337,6 +364,8 @@ impl Default for Layouts {
         Self {
             version: 3,
             disc: Layout::new(ContextKind::Disc),
+            album: album_layout(),
+            compilation: compilation_layout(),
             mixed: Layout::new(ContextKind::Mixed),
             favorites: None,
             playlist: Layout::new(ContextKind::Playlist),
@@ -349,6 +378,8 @@ impl Layouts {
     pub(super) fn get(&self, context: ContextKind) -> &Layout {
         match context {
             ContextKind::Disc => &self.disc,
+            ContextKind::Album => &self.album,
+            ContextKind::Compilation => &self.compilation,
             ContextKind::Mixed => &self.mixed,
             ContextKind::Favorites => self
                 .favorites
@@ -362,6 +393,8 @@ impl Layouts {
     pub(super) fn get_mut(&mut self, context: ContextKind) -> &mut Layout {
         match context {
             ContextKind::Disc => &mut self.disc,
+            ContextKind::Album => &mut self.album,
+            ContextKind::Compilation => &mut self.compilation,
             ContextKind::Mixed => &mut self.mixed,
             ContextKind::Favorites => self
                 .favorites
@@ -394,6 +427,8 @@ impl Layouts {
     pub fn validate(mut self) -> Self {
         for context in [
             ContextKind::Disc,
+            ContextKind::Album,
+            ContextKind::Compilation,
             ContextKind::Mixed,
             ContextKind::Favorites,
             ContextKind::Playlist,
@@ -542,6 +577,21 @@ mod tests {
         );
         let written = serde_json::to_value(&layouts).unwrap();
         assert!(written.get("tree").is_none());
+        // Release pages start with their own columns; grouped tracks keep
+        // the explicit layout saved for them.
+        let mut saved = serde_json::to_value(Layouts::default()).unwrap();
+        let grouped = Layout::for_fields(&[Cover, Number, Title, Artist, Album, Year, Plays]);
+        saved["disc"] = serde_json::to_value(&grouped).unwrap();
+        let map = saved.as_object_mut().unwrap();
+        map.remove("album");
+        map.remove("compilation");
+        let layouts = serde_json::from_value::<Layouts>(saved).unwrap().validate();
+        assert_eq!(fields(&layouts.disc), fields(&grouped));
+        assert_eq!(fields(&layouts.album), [Number, Title, Length, Favorite]);
+        assert_eq!(
+            fields(&layouts.compilation),
+            [Number, Title, Artist, Length, Favorite]
+        );
     }
     #[test]
     fn reset_restores_each_context_default() {

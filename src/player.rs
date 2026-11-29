@@ -678,31 +678,12 @@ impl Render for Player {
 
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let lit = s.playing && s.scrub.is_none();
-        let play = div()
-            .id("play-pause")
-            .role(Role::Button)
+        let play = silver_button("play-pause", PLAY, lit, &m)
             .aria_label(if play_will_pause { "Pause" } else { "Play" })
-            .size(px(PLAY))
-            .flex_shrink_0()
-            .relative()
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(m.silver.face())
-            .border_1()
-            .border_color(m.silver.bezel)
-            .text_color(m.silver.ink)
-            // While playing, a ring lights around the button, as on a deck.
-            .shadow(silver_ring(&m, lit))
-            .child(silver_grain(&m))
             .when(active || self.can_start, |d| {
                 d.focusable()
                     .tab_stop(true)
                     .key_context("TransportControl")
-                    .focus_visible(|d| d.border_2().border_color(m.focus_line()))
-                    .hover(|d| d.bg(m.silver.face_hover()))
-                    .active(|d| d.bg(m.silver.face_pressed()))
                     .on_click(cx.listener(|p, _, _, cx| p.command(Command::Toggle, cx)))
             })
             .when(!active && !self.can_start, |d| {
@@ -1071,6 +1052,37 @@ fn silver_ring(m: &crate::theme::Materials, lit: bool) -> Vec<BoxShadow> {
         shadows.push(shadow(m.accent.opacity(0.14), 0., 6., 1.5, false));
     }
     shadows
+}
+
+/// The silver play button's face: the one control with a metal finish,
+/// shared by the player and the release pages that start playback. While
+/// `lit`, a ring lights around it, as on a deck. Callers add the action.
+pub(crate) fn silver_button(
+    id: impl Into<ElementId>,
+    edge: f32,
+    lit: bool,
+    m: &crate::theme::Materials,
+) -> Stateful<Div> {
+    let m = *m;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .size(px(edge))
+        .flex_shrink_0()
+        .relative()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(m.silver.face())
+        .border_1()
+        .border_color(m.silver.bezel)
+        .text_color(m.silver.ink)
+        .shadow(silver_ring(&m, lit))
+        .child(silver_grain(&m))
+        .focus_visible(move |d| d.border_2().border_color(m.focus_line()))
+        .hover(move |d| d.bg(m.silver.face_hover()))
+        .active(move |d| d.bg(m.silver.face_pressed()))
 }
 
 /// Concentric machining on the button face: a few faint rings.

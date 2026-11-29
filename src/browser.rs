@@ -374,24 +374,11 @@ impl Browser {
             window,
             |b: &mut Self, t, event, w, cx| match event {
                 TableEvent::SelectRow(i) => {
-                    // A heading spans several rows and is selected as one, by
-                    // its first. Arrow keys step over the rest of it.
-                    let table = t.read(cx);
-                    if let Some((first, span, _)) = table.delegate().heading_rows(*i)
-                        && *i != first
-                    {
-                        let from_heading = b
-                            .selected
-                            .as_ref()
-                            .and_then(|key| table.delegate().position(key))
-                            == Some(first);
-                        let last = table.delegate().len().saturating_sub(1);
-                        let target = if from_heading && w.last_input_was_keyboard() {
-                            (first + span).min(last)
-                        } else {
-                            first
-                        };
-                        t.update(cx, |t, cx| t.set_selected_row(target, cx));
+                    let keyboard = w.last_input_was_keyboard();
+                    let previous = b.selected.clone();
+                    if t.update(cx, |t, cx| {
+                        MusicTable::select_heading_as_one(t, *i, previous.as_ref(), keyboard, cx)
+                    }) {
                         return;
                     }
                     b.selected = t.read(cx).delegate().selected_key(*i);
@@ -1005,12 +992,21 @@ impl Browser {
                     }
                 });
             }
-            let context = if grouped || self.page.is_some() || single_disc {
-                ContextKind::Disc
+            if self.page.is_some() {
+                let credit = discs.first().and_then(|d| d.album_artist());
+                let artists = discs
+                    .iter()
+                    .flat_map(|d| &d.tracks)
+                    .map(|t| t.artist.as_str());
+                MusicTable::set_page_tracks(t, credit, artists, cx);
             } else {
-                ContextKind::Mixed
-            };
-            MusicTable::set_context(t, context, cx);
+                let context = if grouped || single_disc {
+                    ContextKind::Disc
+                } else {
+                    ContextKind::Mixed
+                };
+                MusicTable::set_context(t, context, cx);
+            }
             t.delegate_mut().artwork_revision = self.generation;
             t.delegate_mut().folder_covers = self.covers.clone();
             t.delegate_mut().programs = self.programs.clone();
@@ -1265,7 +1261,8 @@ impl Browser {
             let context = match scope {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
-                Scope::Album(_) | Scope::Release(_) => ContextKind::Disc,
+                // The listing confirms whether the page is a compilation.
+                Scope::Album(_) | Scope::Release(_) => t.delegate().page_context(),
                 Scope::Library(Some(_)) | Scope::CollectionFolder(_) if grouped => {
                     ContextKind::Disc
                 }

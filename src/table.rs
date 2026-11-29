@@ -200,7 +200,7 @@ impl Field {
     fn width(self) -> f32 {
         match self {
             Self::Cover => COVER_WIDTH,
-            Self::Number => 40.,
+            Self::Number => 36.,
             Self::Count => 68.,
             Self::Favorite => FAVORITE_WIDTH,
             Self::Title => 200.,
@@ -218,7 +218,7 @@ impl Field {
     fn min_width(self) -> f32 {
         match self {
             Self::Cover | Self::Favorite => self.width(),
-            Self::Number => 36.,
+            Self::Number => 32.,
             Self::Title => 146.,
             Self::Year | Self::Disc | Self::Count => 48.,
             Self::Rating => 96.,
@@ -235,7 +235,8 @@ impl Field {
     /// The horizontal padding inside each cell and heading of the column.
     fn padding(self) -> f32 {
         match self {
-            Self::Cover => COVER_X,
+            // Track numbers sit close to the titles they count.
+            Self::Cover | Self::Number => COVER_X,
             _ => CELL_X,
         }
     }
@@ -374,6 +375,9 @@ pub enum Grouping {
 /// The rows a release heading spans. Rows are uniform, so a heading taller
 /// than a track takes several of them and draws across them.
 pub(crate) const RELEASE_ROWS: usize = 2;
+/// The rows a disc heading spans on a release page, where it opens its
+/// part of the listing with space above it.
+pub(crate) const PAGE_DIVIDER_ROWS: usize = 2;
 
 /// What a release heading sums up: its discs shown, their tracks and time.
 #[derive(Clone, Copy, Debug, Default)]
@@ -408,6 +412,10 @@ impl Section {
     pub(crate) fn span(&self) -> usize {
         self.span
     }
+    /// The rows of the disc divider, after any release rows.
+    pub(crate) fn divider_rows(&self) -> usize {
+        self.span - usize::from(self.release) * RELEASE_ROWS
+    }
 }
 impl Sections {
     pub fn new(groups: impl IntoIterator<Item = (Arc<Disc>, usize)>, grouping: Grouping) -> Self {
@@ -423,7 +431,13 @@ impl Sections {
             let continues = key.is_some() && i > 0 && release_of(i - 1) == key;
             let release = grouping == Grouping::Releases && !continues;
             let divider = grouping == Grouping::Discs || key.is_some();
-            let span = usize::from(release) * RELEASE_ROWS + usize::from(divider);
+            // A page's first disc sits right under the column headings and
+            // needs no space above it.
+            let divider_rows = match grouping {
+                Grouping::Discs if i > 0 => PAGE_DIVIDER_ROWS,
+                _ => 1,
+            };
+            let span = usize::from(release) * RELEASE_ROWS + usize::from(divider) * divider_rows;
             let mut totals = Totals {
                 complete: true,
                 ..Totals::default()
@@ -672,6 +686,9 @@ pub struct MusicTable {
     rows: Rows,
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
+    /// Whether the page shown credits several artists, so its tracks are
+    /// listed with the compilation layout.
+    compilation: bool,
     /// The first row of the heading under the pointer, which lights up as
     /// one block across its rows.
     hovered_heading: Option<usize>,
@@ -949,6 +966,7 @@ impl MusicTable {
             },
             page_discs: Arc::default(),
             hovered_heading: None,
+            compilation: false,
             programs: Arc::default(),
             folder_page: None,
             scanning_folder: None,
@@ -1157,7 +1175,18 @@ impl MusicTable {
                 })
                 .collect();
             let discs: Arc<[Arc<Disc>]> = groups.iter().map(|(d, _)| d.clone()).collect();
-            Ok((listing, Sections::new(groups, grouping), discs))
+            // A page's artists decide its layout; a page is one release.
+            let artists = if page {
+                let rows = s.rows(q.scope, &listing.keys)?;
+                Some(
+                    rows.into_iter()
+                        .map(|r| r.track.artist.clone())
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
+            Ok((listing, Sections::new(groups, grouping), discs, artists))
         });
         let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
@@ -1166,7 +1195,7 @@ impl MusicTable {
                 if t.delegate().view != view || !t.delegate().keys_ticket.is_current(generation) {
                     return None;
                 }
-                let (listing, sections, discs) = match result {
+                let (listing, sections, discs, artists) = match result {
                     Ok(listing) => listing,
                     Err(e) if store::is_canceled(&e) => return None,
                     Err(e) => {
@@ -1184,6 +1213,11 @@ impl MusicTable {
                     t.delegate_mut().page_discs = Arc::default();
                 } else if !discs.is_empty() {
                     t.delegate_mut().page_discs = discs;
+                }
+                if let Some(artists) = artists {
+                    let discs = t.delegate().page_discs.clone();
+                    let credit = discs.first().and_then(|d| d.album_artist());
+                    Self::set_page_tracks(t, credit, artists.iter().map(String::as_str), cx);
                 }
                 t.delegate_mut().selection.ordered.take();
                 if let Contents::Library(p) = &mut t.delegate_mut().rows.data {
@@ -1313,8 +1347,51 @@ impl MusicTable {
             Contents::Library(_) => self.query(cx),
         }
     }
+    /// The layout of a release or CD page: one artist's, or a compilation's.
+    pub fn page_context(&self) -> ContextKind {
+        if self.compilation {
+            ContextKind::Compilation
+        } else {
+            ContextKind::Album
+        }
+    }
+    /// Chooses a page's layout by whether its tracks credit several artists.
+    pub fn set_page_tracks<'a>(
+        table: &mut TableState<Self>,
+        credit: Option<&str>,
+        artists: impl IntoIterator<Item = &'a str>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        table.delegate_mut().compilation = crate::collection::credits_vary(credit, artists);
+        let context = table.delegate().page_context();
+        Self::set_context(table, context, cx);
+    }
     pub fn header(&self, ix: usize) -> Option<&Arc<Disc>> {
         self.rows.sections.header(ix)
+    }
+    /// A heading spans several rows and is selected as one, by its first.
+    /// When `row` is a later row of a heading, selects the heading, or the
+    /// track after it when the keyboard moved down from the heading, and
+    /// returns true. `previous` is the key selected before.
+    pub fn select_heading_as_one(
+        table: &mut TableState<Self>,
+        row: usize,
+        previous: Option<&RowKey>,
+        keyboard: bool,
+        cx: &mut Context<TableState<Self>>,
+    ) -> bool {
+        let d = table.delegate();
+        let Some((first, span, _)) = d.heading_rows(row).filter(|(first, ..)| *first != row) else {
+            return false;
+        };
+        let from_heading = previous.and_then(|key| d.position(key)) == Some(first);
+        let target = if from_heading && keyboard {
+            (first + span).min(d.len().saturating_sub(1))
+        } else {
+            first
+        };
+        table.set_selected_row(target, cx);
+        true
     }
     /// For a row of a heading: its first row, the rows it spans, and
     /// whether `ix` falls within its release identity rather than a disc.
@@ -2037,8 +2114,14 @@ impl TableDelegate for MusicTable {
             } else {
                 m.canvas
             };
+            let layout = self.layout();
+            let widths = layout.widths(self.columns.viewport);
+            let title_x = layout
+                .fields()
+                .position(|field| field == Field::Title)
+                .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X);
             let block = disc
-                .heading(section, height, art.flatten(), playing, cx)
+                .heading(section, height, title_x, art.flatten(), playing, cx)
                 .h(px(height * span as f32))
                 .when(section.release && first > 0, |d| {
                     d.border_t_1().border_color(m.line)
@@ -2425,15 +2508,17 @@ mod tests {
         assert_eq!(discs.len(), 2);
         assert_eq!(discs[0].tracks[0], files[2]);
         let sections = Sections::new(discs.iter().map(|d| (d.clone(), d.count)), Grouping::Discs);
+        // On a page, the first disc's heading is one row; later discs open
+        // with a heading two rows tall.
         assert_eq!(
-            (0..5).map(|i| sections.data_index(i)).collect::<Vec<_>>(),
-            [None, Some(0), Some(1), None, Some(2)]
+            (0..6).map(|i| sections.data_index(i)).collect::<Vec<_>>(),
+            [None, Some(0), Some(1), None, None, Some(2)]
         );
         assert_eq!(
             (0..3)
                 .map(|i| sections.display_index(i))
                 .collect::<Vec<_>>(),
-            [1, 2, 4]
+            [1, 2, 5]
         );
         let rows = Rows {
             sections,
@@ -2447,9 +2532,9 @@ mod tests {
         };
         assert_eq!(rows.adjacent_track(None, 1), Some(1));
         assert_eq!(rows.adjacent_track(Some(1), -1), Some(1));
-        assert_eq!(rows.adjacent_track(Some(2), 1), Some(4));
-        assert_eq!(rows.adjacent_track(Some(4), -1), Some(2));
-        for (row, disc) in [(1, &discs[0]), (2, &discs[0]), (4, &discs[1])] {
+        assert_eq!(rows.adjacent_track(Some(2), 1), Some(5));
+        assert_eq!(rows.adjacent_track(Some(5), -1), Some(2));
+        for (row, disc) in [(1, &discs[0]), (2, &discs[0]), (5, &discs[1])] {
             assert_eq!(rows.sections.parent(row).unwrap().id, disc.id);
         }
         for (row, disc) in [(0, &discs[0]), (3, &discs[1])] {

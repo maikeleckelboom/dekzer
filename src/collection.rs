@@ -704,10 +704,13 @@ impl Disc {
     /// height. A release heading spans two rows and leads with its artwork,
     /// title and credit; a disc divider spans one and names a disc of a
     /// release. Neither depends on which track columns are shown.
+    /// `title_x` is where the tracks' titles start, which a release page's
+    /// disc label lines up with.
     pub(crate) fn heading(
         &self,
         section: &crate::table::Section,
         row: f32,
+        title_x: f32,
         art: Option<Arc<RenderImage>>,
         playing: bool,
         cx: &App,
@@ -781,27 +784,53 @@ impl Disc {
             );
         }
         if section.divider {
-            // In grouped tracks a disc lines up with its release's title; on
-            // a release page it starts at the content edge.
-            let lead = if section.grouped {
-                size::INSET * 2. + edge
-            } else {
-                size::INSET
-            };
             let subtitle = self
                 .release
                 .as_ref()
                 .map(|m| m.subtitle.clone())
                 .filter(|s| !s.is_empty());
-            block = block.child(
+            let extent = div()
+                .flex_shrink_0()
+                .text_size(px(size::TEXT_SMALL))
+                .text_color(m.text_faint)
+                .font_features(crate::theme::tabular())
+                .child(Self::extent(1, self.count, self.duration, self.complete));
+            let subtitle = subtitle.map(|subtitle| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(size::TEXT_SMALL))
+                    .text_color(m.text_muted)
+                    .child(subtitle)
+            });
+            let playing_mark =
+                (playing && !section.release).then(|| crate::table::playing_icon(cx));
+            block = block.child(if section.grouped {
+                // Beneath its release's heading, a disc is a quiet divider:
+                // its glyph over the track numbers, its name over the titles.
                 h_flex()
-                    .h(px(row))
+                    .relative()
+                    .h(px(row * section.divider_rows() as f32))
                     .w_full()
                     .min_w_0()
                     .items_center()
-                    .pl(px(lead))
+                    .pl(px(title_x.max(size::INSET + size::ICON + size::GAP)))
                     .pr(px(size::INSET))
                     .gap(px(8.))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(size::INSET))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                gpui_kit::component::Icon::new(IconName::Disc3)
+                                    .size(px(size::ICON_SMALL))
+                                    .text_color(if playing { m.accent } else { m.text_faint }),
+                            ),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -810,29 +839,64 @@ impl Disc {
                             .text_color(m.text_muted)
                             .child(self.disc_label()),
                     )
-                    .when_some(subtitle, |d, subtitle| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(size::TEXT_SMALL))
-                                .text_color(m.text_faint)
-                                .child(subtitle),
-                        )
-                    })
-                    .when(playing && !section.release, |d| {
-                        d.child(crate::table::playing_icon(cx))
-                    })
+                    .children(subtitle)
+                    .children(playing_mark)
                     .child(div().flex_1())
+                    .child(extent)
+            } else {
+                // On a release page each disc opens its own part of the
+                // listing: space above it, its glyph over the track numbers,
+                // its name over the titles, and a rule beneath.
+                let lead = title_x.max(size::INSET + size::ICON + size::GAP);
+                h_flex()
+                    .h(px(row * section.divider_rows() as f32))
+                    .w_full()
+                    .min_w_0()
+                    .items_end()
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(size::TEXT_SMALL))
-                            .text_color(m.text_faint)
-                            .font_features(crate::theme::tabular())
-                            .child(Self::extent(1, self.count, self.duration, self.complete)),
-                    ),
-            );
+                        h_flex()
+                            .relative()
+                            .w_full()
+                            .min_w_0()
+                            .h(px(row))
+                            .items_center()
+                            .pl(px(lead))
+                            .pr(px(size::INSET))
+                            .gap(px(10.))
+                            .border_b_1()
+                            .border_color(m.line)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(size::INSET))
+                                    .top_0()
+                                    .bottom_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        gpui_kit::component::Icon::new(IconName::Disc3)
+                                            .size(px(size::ICON))
+                                            .text_color(if playing {
+                                                m.accent
+                                            } else {
+                                                m.text_faint
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(size::TEXT))
+                                    .text_color(if playing { m.accent } else { m.text })
+                                    .child(self.disc_label()),
+                            )
+                            .children(subtitle)
+                            .children(playing_mark)
+                            .child(div().flex_1())
+                            .child(extent),
+                    )
+            });
         }
         block
     }
@@ -1269,6 +1333,24 @@ pub(crate) fn heading_art(row: f32) -> f32 {
     (row * crate::table::RELEASE_ROWS as f32 - 16.).clamp(40., 72.)
 }
 
+/// Whether tracks credit more than one artist: a compilation, which needs
+/// its Artist column. `credit` is the release's album artist, if any.
+pub fn credits_vary<'a>(credit: Option<&str>, artists: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut first = credit.map(|c| c.trim().to_lowercase());
+    for artist in artists {
+        let artist = artist.trim().to_lowercase();
+        if artist.is_empty() {
+            continue;
+        }
+        match &first {
+            Some(credit) if *credit != artist => return true,
+            Some(_) => {}
+            None => first = Some(artist),
+        }
+    }
+    false
+}
+
 /// Whether a folder track matches every search term. The same terms filter
 /// library views in SQL; `mark` is only consulted for `rating:` and `liked:`.
 pub fn matches(t: &Track, terms: &[Term], mark: impl Fn() -> Mark) -> bool {
@@ -1327,6 +1409,21 @@ mod release_tests {
         Arc::new(t)
     }
 
+    #[test]
+    fn a_page_is_a_compilation_only_when_its_tracks_credit_other_artists() {
+        use super::credits_vary;
+        assert!(!credits_vary(
+            Some("Aurora Fields"),
+            ["Aurora Fields", " aurora fields", ""]
+        ));
+        assert!(!credits_vary(None, ["Solo", "Solo"]));
+        assert!(credits_vary(Some("Various"), ["DJ Paul", "Predator"]));
+        assert!(credits_vary(None, ["Kestrel Park", "Mona Vale"]));
+        assert!(credits_vary(
+            Some("Aurora Fields"),
+            ["Aurora Fields", "Aurora Fields feat. Orla"]
+        ));
+    }
     #[test]
     fn a_disc_folder_without_artwork_shows_its_release_folder_cover() {
         use crate::library::folder_cover;
