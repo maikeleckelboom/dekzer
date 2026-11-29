@@ -7,35 +7,39 @@ The Music Browser presents music by what it is, not as one generic table. Tracks
 | View | Composition | Why this component |
 | --- | --- | --- |
 | **Tracks** | A flat DataTable. **Group by Release** in the view menu groups a collection, or a folder shown with its subfolders. | Sorting, column layouts, pinning, multi-selection, ratings and favorites need columns. |
-| **Grouped Tracks** | The same table. Each release is introduced by a heading two rows tall: 48 px artwork, title, album artist and year, and its CDs, tracks and time. A release of several discs adds a one-row divider per disc, `CD 1` and its extent, aligned with the release title. | Tracks keep every table capability; headings no longer borrow the Cover or Title columns. |
-| **Release and CD pages** | A page header above the table: 104 px artwork, the release title at 20 px, its credit, year, extent, format and **Play** or **Play Release**. Several discs are divided by `CD n` rows; a single disc has no divider. A CD of a release names it as `CD 2` above the release title. In a pane shorter than 420 px the header becomes one 56 px line. | A recognizable release identity, with comfortable track rows beneath. |
+| **Grouped Tracks** | The same table. Each release is introduced by a heading two rows tall: 48 px artwork, title, album artist and year, and its CDs, tracks and time. A release of several discs adds a one-row divider per disc: a small disc glyph over the track numbers and `CD 1` over the titles. | Tracks keep every table capability; the release heading does not depend on the Cover or Title columns. |
+| **Release and CD pages** | A page header above the table: 136 px artwork with a soft shadow, a kicker naming the kind (`Album`, `Compilation`, `Release`, or `CD 2` of a release), the title at 26 px, the artist at 15 px, and the player's silver play control with **Play** or **Play Release** and the year, extent and format beside it. Each further disc opens with two rows: space above, its glyph over the numbers, `CD 2` at body size over the titles, its extent at the right and a rule beneath. The first disc's heading is one row, directly under the column headings; a single disc has none. In a pane shorter than 460 px the header becomes one 56 px line. | A recognizable release identity, with comfortable track rows beneath. |
 | **Releases** | One 52 px row per release: 44 px artwork, the title, and the album artist and number of CDs beneath. Year, Tracks and Time stay sortable columns; Album Artist, Format and Folder can be shown. CD rows are no longer listed; a release's page divides its discs. | Sorting and paging over large libraries remain column and DataTable strengths. |
 | **Tree** | The same virtualized DataTable with no heading row and one full-width name column. A release or disc closes its row with its CDs, tracks and time; a track with its length. | Lazy batches, released runs, messages, exact reveal and scroll restoration depend on the existing row engine. |
 
 ### Component evaluation
 
-- **DataTable** is right wherever rows benefit from columns or the browser's selection model: Tracks, grouped tracks, pages and Releases. It virtualizes with uniform rows, so a heading taller than a track spans several rows. Each row draws the whole heading and shows its own slice, so the rows read as one block. The heading is selected, hovered and announced as one unit, and arrow keys step over it.
-- **Kit Tree** keeps every item and its children in memory and flattens them on change. It cannot express the browser tree's lazy 4,096-item batches, released runs, inline messages or filter lenses, so it would regress large libraries. The browser tree keeps its own projection and drops only its column headings.
+- **DataTable** is right wherever rows benefit from columns or the browser's selection model: Tracks, grouped tracks, pages and Releases. It virtualizes with uniform rows, so a heading taller than a track spans several rows. Each row draws the whole heading and shows its own slice, so the rows read as one block.
+- **Multi-row headings** stay contained in the track table: `Sections` maps headings and tracks to rows, `render_tr` draws the slices, and `MusicTable::select_heading_as_one` keeps selection on a heading's first row, with arrow keys stepping over the rest. Unit tests cover the index mapping and keyboard steps; a heading is announced once per row with its full name. A variable-height list such as GPUI's `list` or Kit's VirtualList would draw headings natively, but would also have to replace the table's column layout, resizing, pinning, sorting, multi-selection, drag sources and context menus. That is a far larger and riskier change than this mapping, so it was not made.
+- **Tree** is, candidly, a headerless one-column DataTable rather than a list component. It behaves as a list: names at full width, no headings, single selection, disclosure and contextual extents. Its lazy 4,096-item batches, released runs, inline messages, filter lenses, exact reveal and scroll restoration are built on that row engine. **Kit Tree** keeps every item and its children in memory and flattens them on change, so it would regress large libraries. Its remaining table machinery is a fixed one-column layout. Its sort support in the reader, history and reveal no longer has an entry point.
 - **Kit List and ListItem** provide single selection without ranges, column sorting, drag sources or the browser's context menus. They fit simple pickers, not the music views.
 - **VirtualList** measures variable heights and would suit a cover grid. A grid needs two-dimensional keyboard navigation, multi-selection and paging. It was considered and not built: release rows with artwork keep sorting and paging and serve the same identity.
 
 ## Context instead of repetition
 
-- In grouped tracks and on pages, a track's Artist cell is empty when it matches the album artist the heading already names. Compilations keep every performer.
+- Release and CD pages have their own column layouts. An **Album** page, where every track credits the release's artist, lists Number, Title, Time and Favorite. A **Compilation** page, where tracks credit other artists, adds Artist, which shares spare width equally with Title when no Album column is shown. Album, Year, Format, Rating and listening statistics stay available in the column menu but start hidden: the page header names the album and year.
+- In grouped tracks, a track's Artist cell is empty when it matches the album artist the heading already names.
+- Track numbers use an 8 px inset in a 36 px column, so they sit close to the titles they count. A CUE lead-in keeps its own row without a number.
 - Titles are no longer indented beneath a heading. Numbers come only from tags or sheets; an unnumbered recording leaves its number cell empty, and loose files appear in Tracks without a number column.
 - A disc folder such as `CD1` without artwork of its own uses its release folder's cover. Track rows already did; headings, pages and Releases now index and group by the same rule.
 - Locations keeps the physical hierarchy: folders, then CUE programs and recordings, as on disk. The Library tree keeps its verified releases and discs.
 
 ## Saved configurations
 
-- Saved column layouts are kept as they are. Releases starts with Title, Year, Tracks and Time; a saved Releases layout that shows Album Artist keeps the column, and the credit then leaves the row's second line.
+- Saved column layouts are kept as they are. Previously one layout served both grouped tracks and release pages. A saved layout edited for grouped tracks, with Cover, Album, Year, Rating or listening statistics added, keeps applying to grouped tracks. Release pages now start from their own Album and Compilation layouts, and the listener's edits there are saved separately.
+- Releases starts with Title, Year, Tracks and Time. A saved Releases layout that shows Album Artist keeps the column, and the credit then leaves the row's second line.
 - Layouts stop saving a `tree` entry; an older one is ignored on load. A sort saved with a Tree visit is no longer restored.
 - `grouped` is a new browser preference that defaults to off. A collection that was always grouped now opens as flat Tracks until **Group by Release** is chosen.
 - The library schema is unchanged. Existing indexes adopt release-folder covers for disc folders on their next scan.
 
 ## Evidence
 
-Native captures at 150 % on a private desktop with a seeded fixture: tagged albums, a compilation, an album without artwork, a release of two disc folders, a two-CD CUE release and loose unnumbered recordings, all with generated artwork and silent audio. `tools/capture_music_presentation.py` repeats them.
+Native captures at 150 % on a private desktop with a seeded fixture: tagged albums, a compilation, an album without artwork, a release of two disc folders, a two-CD image-backed CUE compilation with lead-ins and per-track performers, and loose unnumbered recordings, all with generated artwork and silent audio. Both builds read the same seeded index. `tools/capture_music_presentation.py` repeats them.
 
 | View | Before | After |
 | --- | --- | --- |
@@ -52,12 +56,13 @@ Native captures at 150 % on a private desktop with a seeded fixture: tagged albu
 
 The Locations captures blank the breadcrumb, which shows the fixture's temporary path.
 
-A native journey on the final qualification build clicked the lower row of the two-disc release heading and the whole heading was selected ([capture](evidence/musical-hierarchy/after-heading-selected.webp)). Down moved to the first track, Enter played it, and a double-click on the next release's heading opened its page with **Play**. UI Automation names the release rows `Long Form, Meridian Collective, 2 CDs · 7 tracks · 31:34`, and the divider `CD 1, 4 tracks · 17:06`.
+A native journey on the final qualification build clicked the lower row of the CUE compilation's release heading in grouped tracks, and the whole heading was selected ([capture](evidence/musical-hierarchy/after-heading-selected.webp)). Down moved to CD 1's lead-in, Enter played it, and the heading's name then ended in `Now playing`. A double-click on the heading opened the release page with **Play Release**. UI Automation names the heading `Live Set, Various Artists, 2 CDs · 21 tracks · 1:10:37`.
 
-`cargo test --locked` passed 263 with 24 ignored, including new tests for multi-row heading indices and keyboard steps, saved layouts with a retired tree entry, and disc-folder covers. Formatting, warnings-denied Clippy across all targets and features, and source naming passed.
+`cargo test --locked` passed 264 with 24 ignored. New tests cover multi-row heading indices and keyboard steps, page disc headings, compilation detection, page layouts beside an explicit grouped layout, saved layouts with a retired tree entry, and disc-folder covers. Formatting, warnings-denied Clippy across all targets and features, and source naming passed.
 
 ## Open items
 
 - The tree's sort plumbing in its reader, history and reveal is unreachable now that Tree has no headings. Removing it is a separate cleanup.
+- A library page's layout is chosen once its listing arrives. A page that turns out to be a compilation may first draw a frame with the album layout while its rows load.
 - Physical 96 and 120 DPI, and the dock, divider and long-library journeys, were not rerun.
 - A Releases row of a playing disc, in the paged global Releases list, reveals its release only once that page is loaded.
