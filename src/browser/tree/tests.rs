@@ -1420,9 +1420,56 @@ fn seed_music_presentation() {
         &library.join("Meridian Collective - Long Form/cover.jpg"),
         4,
     );
+    // A two-CD compilation of image-backed sheets, each with a lead-in
+    // before its first chapter, as mixed CD compilations are authored.
     let live = library.join("Live Set");
-    cue(&live.join("CD 1"), "Live Set (CD1)", 12, false);
-    cue(&live.join("CD 2"), "Live Set (CD2)", 3, true);
+    let performers = [
+        "Kestrel Park",
+        "Mona Vale",
+        "The Quiet Engines",
+        "Orla Finch",
+        "Delta Ray",
+        "Night Ferry",
+        "Harbor Lights",
+    ];
+    let titles = [
+        "Opening Signal",
+        "Low Orbit",
+        "Static Bloom",
+        "Mirror Hall",
+        "Carrier Wave",
+        "Afterglow",
+        "Second Wind",
+        "Long Exposure",
+        "Glasshouse",
+        "Night Bus",
+        "Paper Moon",
+        "Last Call",
+    ];
+    for (disc, count) in [(1, 12), (2, 7)] {
+        let folder = live.join(format!("CD {disc}"));
+        fs::create_dir_all(&folder).unwrap();
+        let mut sheet = format!(
+            "PERFORMER \"Various Artists\"\nTITLE \"Live Set (CD{disc})\"\nREM DATE 1995\nFILE \"Live Set (CD{disc}).wav\" WAVE\n"
+        );
+        let mut at = 6;
+        for track in 0..count {
+            let index = if track == 0 {
+                "INDEX 00 00:00:00\nINDEX 01 00:06:00\n".to_owned()
+            } else {
+                format!("INDEX 01 {:02}:{:02}:00\n", at / 60, at % 60)
+            };
+            sheet.push_str(&format!(
+                "TRACK {:02} AUDIO\nTITLE \"{}\"\nPERFORMER \"{}\"\n{index}",
+                track + 1,
+                titles[(track + disc * 3) % titles.len()],
+                performers[(track * 3 + disc) % performers.len()],
+            ));
+            at += 180 + (track as u32 * 37 + disc as u32 * 11) % 90;
+        }
+        write_quiet_wav(&folder.join(format!("Live Set (CD{disc}).wav")), at);
+        fs::write(folder.join(format!("Live Set (CD{disc}).cue")), sheet).unwrap();
+    }
     write_artwork(&live.join("cover.jpg"), 5);
     let sketches = library.join("Sketches");
     fs::create_dir_all(&sketches).unwrap();
