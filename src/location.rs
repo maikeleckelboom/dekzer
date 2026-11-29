@@ -99,15 +99,16 @@ enum Target {
 fn classify(path: &Path) -> Target {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Target::Folder,
-        Ok(_)
-            if crate::library::is_audio(path)
-                || path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("cue")) =>
-        {
-            Target::Playable
+        Ok(m) if m.is_file() => {
+            if crate::library::is_sheet(path) || media_core::is_music_path(path) {
+                return Target::Playable;
+            }
+            match media_core::MediaSource::open(path).and_then(|s| s.select(None)) {
+                Ok(_) => Target::Playable,
+                Err(e) => Target::Unavailable(e.to_string()),
+            }
         }
-        Ok(_) => Target::Unavailable("This is a file, not a folder".into()),
+        Ok(_) => Target::Unavailable("This path is unavailable".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Target::Missing,
         Err(e) => Target::Unavailable(e.to_string()),
     }

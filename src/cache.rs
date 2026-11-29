@@ -16,11 +16,12 @@ impl Stamp {
         Self::from_metadata(&fs::metadata(path).ok()?)
     }
     pub fn from_metadata(m: &fs::Metadata) -> Option<Self> {
+        Self::from_parts(m.len(), m.modified().ok()?)
+    }
+    pub(crate) fn from_parts(bytes: u64, modified: std::time::SystemTime) -> Option<Self> {
         Some(Self {
-            bytes: m.len().try_into().ok()?,
-            modified: m
-                .modified()
-                .ok()?
+            bytes: bytes.try_into().ok()?,
+            modified: modified
                 .duration_since(UNIX_EPOCH)
                 .ok()?
                 .as_nanos()
@@ -50,7 +51,7 @@ pub(crate) const DATABASE: &str = "music-cache-v2.sqlite3";
 impl Cache {
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
         fs::create_dir_all(dir)?;
-        let db = Connection::open(dir.join(DATABASE))?;
+        let mut db = Connection::open(dir.join(DATABASE))?;
         db.busy_timeout(std::time::Duration::from_millis(200))?;
         db.execute_batch("PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
@@ -63,7 +64,19 @@ impl Cache {
             CREATE TABLE IF NOT EXISTS wave_evidence(path BLOB, requested BLOB, size INTEGER, modified INTEGER,
                 volume INTEGER, object INTEGER, data BLOB, UNIQUE(path,requested));
             CREATE TABLE IF NOT EXISTS disc_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,
-                path BLOB, bytes INTEGER, modified INTEGER, rate INTEGER, frames INTEGER, PRIMARY KEY(sheet,path)) WITHOUT ROWID;")?;
+                path BLOB, bytes INTEGER, modified INTEGER, rate INTEGER, frames INTEGER, stream INTEGER, PRIMARY KEY(sheet,path)) WITHOUT ROWID;")?;
+        let has_stream = |db: &Connection| {
+            db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('disc_sources') WHERE name='stream')",
+            [], |row| row.get::<_, bool>(0))
+        };
+        if !has_stream(&db)? {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if !has_stream(&tx)? {
+                tx.execute("ALTER TABLE disc_sources ADD COLUMN stream INTEGER", [])?;
+            }
+            tx.commit()?;
+        }
         Ok(Self(db))
     }
     pub fn program(&self, path: &Path) -> anyhow::Result<Vec<Track>> {
@@ -164,7 +177,9 @@ impl Cache {
                 |r| r.get(0),
             )
             .ok()?;
-        serde_json::from_slice(&bytes).ok()
+        serde_json::from_slice::<Track>(&bytes)
+            .ok()
+            .filter(|t| t.detected_format.is_some())
     }
     pub fn store_tags(&self, track: &Track, stamp: &Stamp) -> anyhow::Result<()> {
         self.0

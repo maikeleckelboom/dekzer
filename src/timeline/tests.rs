@@ -217,7 +217,7 @@ fn source_page_reused_across_chapters_and_invalidated_on_change() {
     fixture(&path, rate, frames);
     let mut wav = fs::read(&path).unwrap();
     wav[44..].fill(0);
-    let boundary = crate::recording::disc_frame(1, rate);
+    let boundary = crate::playback_reader::disc_frame(1, rate);
     let offset = 44 + (boundary - 1) * 4;
     wav[offset..offset + 4].copy_from_slice(&[0xff, 0x7f, 0x00, 0x80]);
     fs::write(&path, &wav).unwrap();

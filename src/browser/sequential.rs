@@ -516,7 +516,7 @@ impl Browser {
                     return;
                 }
             }
-            let batches = scanner.open(scope.path.clone(), true);
+            let batches = scanner.open(scope.path.clone(), true, None);
             let result = cx
                 .background_spawn(async move {
                     let mut tracks = Vec::new();

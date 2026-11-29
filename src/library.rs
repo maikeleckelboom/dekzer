@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use lofty::{config::ParseOptions, prelude::*, probe::Probe};
+use media_core::is_music_path;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -16,6 +16,8 @@ pub struct Track {
     #[serde(skip)]
     pub library_id: Option<crate::store::TrackId>,
     pub source: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_format: Option<String>,
     pub title: String,
     #[serde(default)]
     pub artist: String,
@@ -63,6 +65,7 @@ impl Track {
             library_id: None,
             title: name(&path),
             source: path,
+            detected_format: None,
             artist: String::new(),
             album_artist: None,
             album: String::new(),
@@ -87,6 +90,9 @@ impl Track {
             || folder_disc_number(&self.source).is_some()
     }
     pub fn format(&self) -> String {
+        if let Some(format) = &self.detected_format {
+            return format.clone();
+        }
         self.source
             .extension()
             .unwrap_or_default()
@@ -100,30 +106,45 @@ impl Track {
         }
     }
     pub fn read_tags(&mut self) -> bool {
-        let Ok(probe) = Probe::open(&self.source) else {
+        let Ok(source) = media_core::MediaSource::open(&self.source) else {
             return false;
         };
-        let Ok(file) = probe
-            .options(ParseOptions::new().read_cover_art(false))
-            .read()
-        else {
+        let id = source.default_stream_id();
+        let Some(stream) = source.streams().find(|s| Some(s.id) == id) else {
             return false;
         };
-        self.duration = Some(file.properties().duration().as_secs_f64());
-        if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
-            if let Some(title) = tag.title() {
-                self.title = title.into_owned();
+        let codec = stream.codec;
+        let format = match source.container() {
+            "wave" => Some("WAV"),
+            "aiff" => Some("AIFF"),
+            _ => codec,
+        };
+        self.duration = if source.container() == "matroska" && codec == Some("opus") {
+            stream.estimated_seconds
+        } else {
+            let Ok(reader) = source.select(id) else {
+                return false;
+            };
+            match reader.length() {
+                media_core::FrameLength::Declared(n)
+                | media_core::FrameLength::Measured(n)
+                | media_core::FrameLength::Estimated(n) => {
+                    Some(n as f64 / f64::from(reader.sample_rate()))
+                }
+                media_core::FrameLength::Unknown => stream.estimated_seconds,
             }
-            self.artist = tag.artist().unwrap_or_default().trim().to_owned();
-            self.album_artist = tag
-                .get_string(lofty::tag::ItemKey::AlbumArtist)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned);
-            self.album = tag.album().unwrap_or_default().into_owned();
-            self.number = tag.track();
-            self.disc_number = tag.disk();
-            self.year = tag.date().map(|d| u32::from(d.year));
+        };
+        self.detected_format = format.map(str::to_ascii_uppercase);
+        if let Ok(tags) = media_core::read_tags(&self.source, false) {
+            if let Some(title) = tags.title {
+                self.title = title;
+            }
+            self.artist = tags.artist.unwrap_or_default();
+            self.album_artist = tags.album_artist;
+            self.album = tags.album.unwrap_or_default();
+            self.number = tags.number;
+            self.disc_number = tags.disc;
+            self.year = tags.year;
         }
         true
     }
@@ -146,13 +167,6 @@ pub fn folder_name(path: &Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
-}
-pub fn is_audio(path: &Path) -> bool {
-    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
-        ["flac", "wav", "mp3", "aif", "aiff", "m4a", "opus", "ogg"]
-            .iter()
-            .any(|ext| s.eq_ignore_ascii_case(ext))
-    })
 }
 pub struct Folder {
     pub dirs: Vec<PathBuf>,
@@ -216,7 +230,7 @@ pub fn browse_while(
             }
         } else if !kind.is_file() {
             continue;
-        } else if is_audio(&p) {
+        } else if is_music_path(&p) {
             files.push(p);
         } else if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("cue")) {
             discs.push(p);
@@ -609,7 +623,7 @@ pub fn list_page(
         if !kind.is_file() || group_limit.is_none() {
             continue;
         }
-        if is_sheet(&p) || is_audio(&p) {
+        if is_sheet(&p) || is_music_path(&p) {
             // A CUE and its image commonly have identical stems.
             files.offer(
                 NameKey::new(entry.file_name().to_string_lossy().into_owned()),
@@ -665,7 +679,7 @@ pub fn list_page(
     })
 }
 
-fn is_sheet(path: &Path) -> bool {
+pub fn is_sheet(path: &Path) -> bool {
     path.extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("cue"))
 }

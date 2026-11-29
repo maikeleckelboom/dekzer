@@ -6,7 +6,7 @@
 use crate::{
     cache::{Cache, Stamp},
     library::Track,
-    recording::Recording,
+    playback_reader::PlaybackReader,
     timeline::Source,
 };
 use anyhow::{Result, ensure};
@@ -25,16 +25,17 @@ pub struct Reader {
     path: PathBuf,
     stamp: Stamp,
     object: Option<crate::store::NativeFile>,
-    decoder: Recording,
+    decoder: PlaybackReader,
     cursor: usize,
     buffer: Vec<Frame>,
     used: usize,
 }
 impl Reader {
     pub(crate) fn open(s: &Source) -> Result<Self> {
-        let decoder = Recording::open(&Track::file(s.path.clone()), None)?;
+        let decoder = PlaybackReader::open(&Track::file(s.path.clone()), None)?;
         ensure!(
             decoder.stamp.as_ref() == Some(&s.stamp)
+                && decoder.stream_key == s.stream_key
                 && decoder.object == s.object
                 && decoder.sample_rate() == s.rate
                 && decoder.num_frames() == s.frames,
@@ -123,10 +124,12 @@ fn source_unchanged(s: &Source) -> bool {
 }
 
 fn reader_for<'a>(s: &Source, reader: &'a mut Option<Reader>) -> Result<&'a mut Reader> {
-    if reader
-        .as_ref()
-        .is_none_or(|r| r.path != s.path || r.stamp != s.stamp || r.object != s.object)
-    {
+    if reader.as_ref().is_none_or(|r| {
+        r.path != s.path
+            || r.stamp != s.stamp
+            || r.object != s.object
+            || r.decoder.stream_key != s.stream_key
+    }) {
         *reader = Some(Reader::open(s)?);
     }
     Ok(reader.as_mut().unwrap())
@@ -159,6 +162,15 @@ impl Evidence {
     }
 }
 
+fn evidence_key(request: &EvidenceRequest, source: &Source) -> Vec<u8> {
+    let mut bytes = request.canonical_bytes();
+    if let Some(id) = source.stream_key {
+        bytes.extend(b"media-core-v1");
+        bytes.extend(id.to_le_bytes());
+    }
+    bytes
+}
+
 pub fn cached(source: &Source, request: &Evidence, cache: Option<&Cache>) -> Option<Page> {
     if !request.persistent() || !source_unchanged(source) {
         return None;
@@ -172,7 +184,7 @@ pub fn cached(source: &Source, request: &Evidence, cache: Option<&Cache>) -> Opt
         .query_row(
             params![
                 source.path.as_os_str().as_encoded_bytes(),
-                engine.canonical_bytes(),
+                evidence_key(&engine, source),
                 source.stamp.bytes,
                 source.stamp.modified,
                 source.object.map(|p| p.0),
@@ -208,7 +220,7 @@ pub fn store(source: &Source, request: &Evidence, cache: Option<&Cache>, page: &
         let written = tx.prepare_cached(
             "INSERT OR REPLACE INTO wave_evidence(path,requested,size,modified,volume,object,data) VALUES(?,?,?,?,?,?,?)",
         ).and_then(|mut query| query.execute(params![
-            source.path.as_os_str().as_encoded_bytes(), engine.canonical_bytes(), source.stamp.bytes,
+            source.path.as_os_str().as_encoded_bytes(), evidence_key(&engine,source), source.stamp.bytes,
             source.stamp.modified, source.object.map(|p| p.0), source.object.map(|p| p.1), bytes
         ]));
         if written.is_ok() {

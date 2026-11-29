@@ -1,6 +1,6 @@
 use super::*;
 use crate::library::DiscTrack;
-use crate::recording::disc_frame;
+use crate::playback_reader::disc_frame;
 use kira::Frame;
 use kira::backend::{Backend, Renderer};
 use std::path::Path;
@@ -53,7 +53,7 @@ pub(crate) fn fixture(path: &Path, rate: u32, n: usize) {
     }
     std::fs::write(path, wav).unwrap();
 }
-fn read_all(dec: &mut Recording) -> Vec<Frame> {
+fn read_all(dec: &mut PlaybackReader) -> Vec<Frame> {
     let mut frames = vec![];
     loop {
         let block = dec.decode().unwrap();
@@ -488,7 +488,7 @@ fn check_chapter_render(silent: bool) {
     )
     .unwrap();
     let tracks = crate::cue::read(&sheet).unwrap();
-    let recording = Recording::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
+    let decoder = PlaybackReader::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
     let monitor = crate::signal::SignalMonitor::default();
     let reader = monitor.subscribe();
     let mut output = AudioManager::<Capture>::new(AudioManagerSettings {
@@ -498,7 +498,7 @@ fn check_chapter_render(silent: bool) {
     .unwrap();
     let voice = output
         .play(ObservedData {
-            recording,
+            reader: decoder,
             start: 0,
             volume: 1.,
             fade_in: None,
@@ -568,14 +568,14 @@ fn renderer_credits_a_drained_tail_and_never_the_truncated_remainder() {
         }
         let mut track = Track::file(path);
         track.duration = Some(40.); // Display metadata does not control credit.
-        let recording = Recording::open(&track, None).unwrap();
-        assert_eq!(recording.num_frames(), expected);
-        let rate = f64::from(recording.sample_rate());
+        let reader = PlaybackReader::open(&track, None).unwrap();
+        assert_eq!(reader.num_frames(), expected);
+        let rate = f64::from(reader.sample_rate());
         let (publish, mut progress) = rtrb::RingBuffer::new(8192);
         let mut output = AudioManager::<Capture>::new(AudioManagerSettings::default()).unwrap();
         let voice = output
             .play(ObservedData {
-                recording,
+                reader,
                 start: 0,
                 volume: 1.,
                 fade_in: None,
@@ -1078,7 +1078,7 @@ fn cue_seek_and_both_channels_match_original_samples() {
             start: 11,
             end: Some(47),
         });
-        let mut d = Recording::open(&t, Some(47)).unwrap();
+        let mut d = PlaybackReader::open(&t, Some(47)).unwrap();
         let start = disc_frame(11, rate);
         for offset in [0, 1, 313, 1503, 0] {
             d.seek(offset).unwrap();
@@ -1144,7 +1144,7 @@ fn encoded_formats_open_decode_and_seek() {
                 .success()
         );
         let t = Track::file(path);
-        let mut d = Recording::open(&t, None).unwrap();
+        let mut d = PlaybackReader::open(&t, None).unwrap();
         let start = std::time::Instant::now();
         let original = read_all(&mut d);
         assert_eq!(original.len(), 48000, "{name} playable sample count");
@@ -1153,7 +1153,7 @@ fn encoded_formats_open_decode_and_seek() {
                 .iter()
                 .any(|s| s.left.abs() > 0.1 && s.right.abs() > 0.1)
         );
-        let mut d = Recording::open(&t, None).unwrap();
+        let mut d = PlaybackReader::open(&t, None).unwrap();
         d.seek(20000).unwrap();
         let seek = d.decode().unwrap();
         let error = seek
@@ -2094,7 +2094,7 @@ fn separate_files_continue_past_source_and_decoder_failures() {
     wav[28..32].copy_from_slice(&(48000u32 * 6).to_le_bytes());
     wav[32..34].copy_from_slice(&6u16.to_le_bytes());
     std::fs::write(&files[3].source, wav).unwrap();
-    let mut decoder = Recording::open(&files[3], None).unwrap();
+    let mut decoder = PlaybackReader::open(&files[3], None).unwrap();
     assert!(decoder.decode().is_err());
     fixture(&files[4].source, 48000, 24000);
     let mut e = Engine {

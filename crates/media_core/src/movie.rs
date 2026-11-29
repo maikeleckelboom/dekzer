@@ -4,7 +4,6 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
-    path::Path,
 };
 
 #[derive(Copy, Clone)]
@@ -73,49 +72,48 @@ fn header_field(f: &mut File, a: Atom) -> Result<u32> {
 }
 // A standard one-entry media edit removes encoder priming and trailing padding.
 // Complex edits require a segmented timeline; reject them explicitly.
-pub fn edit(path: &Path, id: u32, rate: u32) -> Result<Option<(i64, usize)>> {
-    let mut f = File::open(path)?;
+pub(super) fn edit(f: &mut File, id: u32, rate: u32) -> Result<Option<(i64, usize)>> {
     let root = Atom {
         data: 0,
         end: f.metadata()?.len(),
     };
-    let movie = one(&mut f, root, *b"moov")?.context("Missing MP4 movie")?;
-    let mvhd = one(&mut f, movie, *b"mvhd")?.context("Missing MP4 timescale")?;
-    let scale = header_field(&mut f, mvhd)?;
+    let movie = one(f, root, *b"moov")?.context("Missing MP4 movie")?;
+    let mvhd = one(f, movie, *b"mvhd")?.context("Missing MP4 timescale")?;
+    let scale = header_field(f, mvhd)?;
     ensure!(scale > 0, "Invalid MP4 timescale");
-    for t in children(&mut f, movie, *b"trak")? {
-        let Some(header) = one(&mut f, t, *b"tkhd")? else {
+    for t in children(f, movie, *b"trak")? {
+        let Some(header) = one(f, t, *b"tkhd")? else {
             continue;
         };
-        if header_field(&mut f, header)? != id {
+        if header_field(f, header)? != id {
             continue;
         }
-        let Some(edts) = one(&mut f, t, *b"edts")? else {
+        let Some(edts) = one(f, t, *b"edts")? else {
             return Ok(None);
         };
-        let Some(list) = one(&mut f, edts, *b"elst")? else {
+        let Some(list) = one(f, edts, *b"elst")? else {
             return Ok(None);
         };
-        let n = u32::from_be_bytes(bytes(&mut f, list, 4)?);
+        let n = u32::from_be_bytes(bytes(f, list, 4)?);
         if n == 0 {
             return Ok(None);
         }
         ensure!(n == 1, "Multi-part MP4 edits are unsupported");
-        let (duration, first, speed) = match bytes::<1>(&mut f, list, 0)?[0] {
+        let (duration, first, speed) = match bytes::<1>(f, list, 0)?[0] {
             0 => (
-                u64::from(u32::from_be_bytes(bytes(&mut f, list, 8)?)),
-                i64::from(i32::from_be_bytes(bytes(&mut f, list, 12)?)),
+                u64::from(u32::from_be_bytes(bytes(f, list, 8)?)),
+                i64::from(i32::from_be_bytes(bytes(f, list, 12)?)),
                 16,
             ),
             1 => (
-                u64::from_be_bytes(bytes(&mut f, list, 8)?),
-                i64::from_be_bytes(bytes(&mut f, list, 16)?),
+                u64::from_be_bytes(bytes(f, list, 8)?),
+                i64::from_be_bytes(bytes(f, list, 16)?),
                 24,
             ),
             _ => bail!("Unsupported MP4 edit version"),
         };
         ensure!(
-            first >= 0 && u32::from_be_bytes(bytes(&mut f, list, speed)?) == 0x10000,
+            first >= 0 && u32::from_be_bytes(bytes(f, list, speed)?) == 0x10000,
             "Unsupported MP4 edit rate or empty edit"
         );
         let count =

@@ -38,6 +38,7 @@ pub struct Batch {
 struct Request {
     path: PathBuf,
     recursive: bool,
+    explicit: Option<PathBuf>,
     output: Sender<Batch>,
 }
 #[derive(Clone)]
@@ -56,18 +57,30 @@ impl Scanner {
                     while let Ok(job) = rx.recv_blocking() {
                         let cache = crate::profile::location()
                             .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
-                        scan(&job.path, job.recursive, cache.as_ref(), &job.output);
+                        scan(
+                            &job.path,
+                            job.recursive,
+                            cache.as_ref(),
+                            job.explicit.as_deref(),
+                            &job.output,
+                        );
                     }
                 })
                 .expect("start discovery worker");
         }
         Self(tx)
     }
-    pub fn open(&self, path: PathBuf, recursive: bool) -> Receiver<Batch> {
+    pub fn open(
+        &self,
+        path: PathBuf,
+        recursive: bool,
+        explicit: Option<PathBuf>,
+    ) -> Receiver<Batch> {
         let (output, rx) = async_channel::bounded(3);
         let _ = self.0.force_send(Request {
             path,
             recursive,
+            explicit,
             output,
         });
         rx
@@ -98,9 +111,7 @@ pub(crate) struct Sources {
 impl Sources {
     fn add(&mut self, track: Track, batch: &mut Batch) {
         let track = Arc::new(track);
-        if track.disc.as_ref().is_none_or(|d| d.end.is_none()) {
-            self.enrich.push((self.next, track.clone()));
-        }
+        self.enrich.push((self.next, track.clone()));
         batch.rows.push((self.next, Some(track)));
         self.next += 1;
     }
@@ -262,20 +273,49 @@ fn walk_bounded(
     Some(sources)
 }
 
-fn scan(root: &Path, recursive: bool, cache: Option<&Cache>, out: &Sender<Batch>) {
-    scan_into(root, recursive, cache, &|| !out.is_closed(), &mut |batch| {
-        out.send_blocking(batch).is_ok()
-    });
+fn scan(
+    root: &Path,
+    recursive: bool,
+    cache: Option<&Cache>,
+    explicit: Option<&Path>,
+    out: &Sender<Batch>,
+) {
+    scan_into(
+        root,
+        recursive,
+        cache,
+        explicit,
+        &|| !out.is_closed(),
+        &mut |batch| out.send_blocking(batch).is_ok(),
+    );
 }
 fn scan_into(
     root: &Path,
     recursive: bool,
     cache: Option<&Cache>,
+    explicit: Option<&Path>,
     alive: &dyn Fn() -> bool,
     publish: &mut dyn FnMut(Batch) -> bool,
 ) {
     scan_with(root, recursive, cache, alive, publish, &mut |path| {
-        library::browse_while(path, cache, alive)
+        let mut folder = library::browse_while(path, cache, alive)?;
+        if path == root
+            && let Some(file) = explicit
+            && !media_core::is_music_path(file)
+            && !library::is_sheet(file)
+            && !folder
+                .tracks
+                .iter()
+                .any(|t| crate::places::same_path(&t.source, file))
+        {
+            match media_core::MediaSource::open(file)
+                .and_then(|source| source.select_while(None, alive))
+            {
+                Ok(_) => folder.tracks.push(Track::file(file.to_owned())),
+                Err(error) => folder.notices.push(format!("{} · {error}", file.display())),
+            }
+        }
+        Ok(folder)
     });
 }
 
@@ -295,8 +335,8 @@ fn scan_with(
     };
     let mut batch = Batch::default();
     let mut published = Instant::now();
-    // Source headers are read after all cheap discovery. Sibling chapters
-    // whose duration is known from INDEX 01 never need a probe.
+    // Consecutive chapters share one physical header and preserve authored durations.
+    let mut last_chapter: Option<Track> = None;
     let remaining_files: HashSet<_> = sources.files.into_values().collect();
     let mut unreadable = HashSet::new();
     for (index, track) in sources.enrich {
@@ -306,34 +346,44 @@ fn scan_with(
         if track.disc.is_none() && !remaining_files.contains(&index) {
             continue;
         }
-        let stamp = Stamp::read(&track.source);
-        let cached = stamp.as_ref().and_then(|s| cache?.tags(&track.source, s));
-        let tags = match cached {
-            Some(t) => t,
+        if unreadable.contains(&track.source) {
+            continue;
+        }
+        let tags = match last_chapter.take().filter(|t| t.source == track.source) {
+            Some(tags) => tags,
             None => {
-                let mut source = Track::file(track.source.clone());
-                if !source.read_tags() {
-                    if unreadable.insert(track.source.clone()) {
+                let stamp = Stamp::read(&track.source);
+                if let Some(cached) = stamp.as_ref().and_then(|s| cache?.tags(&track.source, s)) {
+                    cached
+                } else {
+                    let mut source = Track::file(track.source.clone());
+                    if !source.read_tags() {
+                        unreadable.insert(track.source.clone());
                         batch.unreadable.push(track.source.clone());
+                        continue;
                     }
-                    continue;
+                    if let (Some(c), Some(stamp)) = (cache, stamp.as_ref())
+                        && Stamp::read(&source.source).as_ref() == Some(stamp)
+                    {
+                        // A changed source will miss on the next visit.
+                        let _ = c.store_tags(&source, stamp);
+                    }
+                    source
                 }
-                if let (Some(c), Some(stamp)) = (cache, stamp.as_ref())
-                    && Stamp::read(&source.source).as_ref() == Some(stamp)
-                {
-                    // A changed source will miss on the next visit.
-                    let _ = c.store_tags(&source, stamp);
-                }
-                source
             }
         };
         let enriched = if let Some(d) = &track.disc {
             let mut t = (*track).clone();
-            t.duration = tags
-                .duration
-                .map(|seconds| (seconds - d.start as f64 / 75.).max(0.));
+            t.detected_format.clone_from(&tags.detected_format);
+            if d.end.is_none() {
+                t.duration = tags
+                    .duration
+                    .map(|seconds| (seconds - d.start as f64 / 75.).max(0.));
+            }
+            last_chapter = Some(tags);
             t
         } else {
+            last_chapter = None;
             tags
         };
         batch.rows.push((index, Some(Arc::new(enriched))));
@@ -455,11 +505,12 @@ pub(crate) fn tree_folder(
 pub fn folder_tracks(
     folder: &Path,
     recursive: bool,
+    explicit: Option<&Path>,
     cache: Option<&Cache>,
     alive: &dyn Fn() -> bool,
 ) -> Vec<Option<Arc<Track>>> {
     let mut rows = Vec::new();
-    scan_into(folder, recursive, cache, alive, &mut |batch| {
+    scan_into(folder, recursive, cache, explicit, alive, &mut |batch| {
         for (index, track) in batch.rows {
             if index == rows.len() {
                 rows.push(track);
@@ -485,7 +536,8 @@ pub fn local_program(
     context: library::DiscContext,
     cache: Option<&Cache>,
 ) -> anyhow::Result<LocalProgram> {
-    let rows = folder_tracks(folder, false, cache, &|| true);
+    let explicit = target.disc.is_none().then_some(target.source.as_path());
+    let rows = folder_tracks(folder, false, explicit, cache, &|| true);
     let Some(actual) = rows
         .iter()
         .flatten()

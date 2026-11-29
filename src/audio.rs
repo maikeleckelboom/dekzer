@@ -26,7 +26,7 @@ use std::{
 
 mod clock;
 
-pub use crate::recording::Recording;
+pub use crate::playback_reader::PlaybackReader;
 pub(crate) use clock::Position as RendererPosition;
 
 pub(crate) mod scrub;
@@ -615,7 +615,7 @@ impl Drop for OutputVoice {
 }
 
 struct ObservedDecoder {
-    recording: Recording,
+    reader: PlaybackReader,
     state: Arc<OutputState>,
     cursor: usize,
     failed: bool,
@@ -625,13 +625,13 @@ impl StreamDecoder for ObservedDecoder {
     type Error = io::Error;
 
     fn sample_rate(&self) -> u32 {
-        self.recording.sample_rate()
+        self.reader.sample_rate()
     }
     fn num_frames(&self) -> usize {
-        self.recording.num_frames()
+        self.reader.num_frames()
     }
     fn seek(&mut self, start: usize) -> io::Result<usize> {
-        self.cursor = self.recording.seek(start)?;
+        self.cursor = self.reader.seek(start)?;
         self.state.decoded.store(self.cursor, Ordering::Release);
         Ok(self.cursor)
     }
@@ -642,7 +642,7 @@ impl StreamDecoder for ObservedDecoder {
             std::thread::sleep(Duration::from_millis(1));
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
-        match self.recording.decode() {
+        match self.reader.decode() {
             Ok(frames) => {
                 self.cursor += frames.len();
                 self.state.decoded.store(self.cursor, Ordering::Release);
@@ -785,7 +785,7 @@ impl kira::sound::Sound for ObservedSound {
 }
 
 struct ObservedData {
-    recording: Recording,
+    reader: PlaybackReader,
     start: usize,
     volume: f32,
     fade_in: Option<Tween>,
@@ -797,8 +797,8 @@ impl kira::sound::SoundData for ObservedData {
     type Handle = OutputVoice;
 
     fn into_sound(self) -> io::Result<(Box<dyn kira::sound::Sound>, Self::Handle)> {
-        let rate = f64::from(self.recording.sample_rate());
-        let frames = self.recording.num_frames();
+        let rate = f64::from(self.reader.sample_rate());
+        let frames = self.reader.num_frames();
         let cursor = position_us(self.start as f64 / rate);
         let clock = Arc::new(clock::Clock::new(self.start));
         let state = Arc::new(OutputState {
@@ -807,7 +807,7 @@ impl kira::sound::SoundData for ObservedData {
             ..Default::default()
         });
         let data = StreamingSoundData::from_decoder(ObservedDecoder {
-            recording: self.recording,
+            reader: self.reader,
             state: state.clone(),
             cursor: self.start,
             failed: false,
@@ -1190,20 +1190,25 @@ impl Engine {
             .disc
             .as_ref()
             .and_then(|d| d.end);
-        let open = |end| Recording::open(&entry.track, end);
-        let grouped = open(end).and_then(|recording| {
-            let rate = recording.sample_rate();
-            let offset =
-                crate::recording::disc_frame(disc_start(&self.queue.entries[last].track), rate)
-                    .saturating_sub(crate::recording::disc_frame(disc_start(&entry.track), rate));
+        let open = |end| PlaybackReader::open(&entry.track, end);
+        let grouped = open(end).and_then(|reader| {
+            let rate = reader.sample_rate();
+            let offset = crate::playback_reader::disc_frame(
+                disc_start(&self.queue.entries[last].track),
+                rate,
+            )
+            .saturating_sub(crate::playback_reader::disc_frame(
+                disc_start(&entry.track),
+                rate,
+            ));
             anyhow::ensure!(
-                offset < recording.num_frames(),
+                offset < reader.num_frames(),
                 "A CUE track begins beyond the recording"
             );
-            Ok(recording)
+            Ok(reader)
         });
         // A malformed later chapter must not make an earlier playable one fail.
-        let mut recording = match grouped {
+        let mut reader = match grouped {
             Err(_) if last != index => {
                 group.truncate(1);
                 end = entry.track.disc.as_ref().and_then(|d| d.end);
@@ -1214,19 +1219,19 @@ impl Engine {
         .with_context(|| RecordingFailure(entry.track.title.clone()))?;
         if let Some(d) = crate::diagnostics::get() {
             d.opens.fetch_add(1, Ordering::Relaxed);
-            recording.playback_probe = Some(std::time::Instant::now());
+            reader.playback_probe = Some(std::time::Instant::now());
         }
-        self.status.source_revision = recording.stamp.clone();
-        self.status.source_object = recording.object;
-        self.rate = recording.sample_rate();
-        let first = crate::recording::disc_frame(disc_start(&entry.track), self.rate);
+        self.status.source_revision = reader.stamp.clone();
+        self.status.source_object = reader.object;
+        self.rate = reader.sample_rate();
+        let first = crate::playback_reader::disc_frame(disc_start(&entry.track), self.rate);
         for (chapter, queued) in group.iter_mut().zip(&self.queue.entries[index..]) {
-            let frame = crate::recording::disc_frame(disc_start(&queued.track), self.rate);
+            let frame = crate::playback_reader::disc_frame(disc_start(&queued.track), self.rate);
             chapter.offset = (frame - first) as f64 / f64::from(self.rate);
         }
         self.decoder_end = end;
-        self.length = recording.num_frames() as f64 / f64::from(recording.sample_rate());
-        let frame_count = recording.num_frames();
+        self.length = reader.num_frames() as f64 / f64::from(reader.sample_rate());
+        let frame_count = reader.num_frames();
         let start = ((position * f64::from(self.rate)).round() as usize).min(frame_count - 1);
         self.ensure_output()?;
         self.signal.reset();
@@ -1234,7 +1239,7 @@ impl Engine {
         let progress = if self.listening.is_some() {
             let activity_at = listening::timestamp();
             let (publish, progress) = rtrb::RingBuffer::new(PROGRESS_BLOCKS);
-            let source_object = recording.object;
+            let source_object = reader.object;
             let sheet_file = entry
                 .track
                 .disc
@@ -1270,7 +1275,7 @@ impl Engine {
             None
         };
         let played = device.play(ObservedData {
-            recording,
+            reader,
             start,
             volume: self.volume,
             fade_in,
@@ -1335,7 +1340,7 @@ impl Engine {
         let active = &self.queue.entries[ix].track;
         let Some(segment) = &active.disc else { return };
         let offset = |tick: u64| {
-            let frame = |tick| crate::recording::disc_frame(tick, self.rate);
+            let frame = |tick| crate::playback_reader::disc_frame(tick, self.rate);
             current.offset
                 + frame(tick).saturating_sub(frame(segment.start)) as f64 / f64::from(self.rate)
         };

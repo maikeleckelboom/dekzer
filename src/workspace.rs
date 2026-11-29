@@ -14,7 +14,7 @@ mod skin;
 
 use crate::{
     audio::Command,
-    browser::{Browser, Reveal, music_home},
+    browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
         self, Destination, Home, InstanceId, Instances, Pane, PaneEvent, PanelRecord, PanelType,
@@ -537,24 +537,29 @@ impl Workspace {
     /// A file or folder passed on the command line opens in the active
     /// browser, playing the file.
     fn open_argument(&mut self, target: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let is_file = crate::library::is_audio(&target)
-            || target
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
-        let folder = if is_file {
-            target
-                .parent()
-                .map(|p| p.to_owned())
-                .unwrap_or_else(music_home)
-        } else {
-            target.clone()
-        };
         let browser = self.ensure_browser(window, cx);
-        browser.update(cx, |b, cx| {
-            let request = is_file
-                .then(|| Reveal::Play(target, self.services.player.read(cx).play_request.next()));
-            b.open_revealing(folder, request, window, cx)
-        });
+        let navigation = browser.update(cx, Browser::begin_navigation);
+        let player = self.services.player.clone();
+        let generation = player.read(cx).play_request.next();
+        cx.spawn_in(window, async move |_, cx| {
+            let (target, is_dir) = cx
+                .background_spawn(async move {
+                    let is_dir = target.is_dir();
+                    (target, is_dir)
+                })
+                .await;
+            let _ = browser.update_in(cx, |b, window, cx| {
+                if !b.navigation_is_current(navigation) {
+                    return;
+                }
+                if is_dir {
+                    b.open(target, window, cx);
+                } else if let Some(parent) = target.parent().map(std::path::Path::to_owned) {
+                    b.open_revealing(parent, Some(Reveal::Play(target, generation)), window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     // ----- Panes ---------------------------------------------------------
@@ -1751,6 +1756,12 @@ impl Render for Workspace {
         };
         v_flex()
             .key_context("Disqro")
+            .on_drop(cx.listener(
+                |s, paths: &gpui::ExternalPaths, window, cx| match paths.paths() {
+                    [path] => s.open_argument(path.clone(), window, cx),
+                    _ => window.push_notification("Drop one file or folder to open it.", cx),
+                },
+            ))
             .track_focus(&self.focus)
             .size_full()
             .bg(m.canvas)

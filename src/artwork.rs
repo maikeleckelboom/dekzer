@@ -1,7 +1,6 @@
 use gpui_kit::{App, Asset, Global, RenderImage, Window};
 use hashlink::LinkedHashMap;
 use image::{ImageFormat, ImageReader, Limits};
-use lofty::{picture::PictureType, prelude::*, probe::Probe};
 use std::{
     fs,
     io::{Cursor, Read},
@@ -285,44 +284,8 @@ impl Thumbnail {
     }
 }
 
-/// Limit actual reads, including after seeks, independently of recording size.
-struct TagReader {
-    file: fs::File,
-    remaining: usize,
-}
-impl Read for TagReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let count = self.remaining.min(buf.len());
-        let n = self.file.read(&mut buf[..count])?;
-        self.remaining -= n;
-        Ok(n)
-    }
-}
-impl std::io::Seek for TagReader {
-    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        self.file.seek(pos)
-    }
-}
 fn embedded_thumbnail(path: &Path, edge: u32) -> Option<image::DynamicImage> {
-    let reader = TagReader {
-        file: fs::File::open(path).ok()?,
-        remaining: MAX_BYTES + 256 * 1024,
-    };
-    let tags = Probe::new(std::io::BufReader::new(reader))
-        .guess_file_type()
-        .ok()?
-        .options(lofty::config::ParseOptions::new().read_properties(false))
-        .read()
-        .ok()?;
-    let picture = front_picture(&tags)?;
-    decode(picture.data(), edge)
-}
-fn front_picture(file: &lofty::file::TaggedFile) -> Option<&lofty::picture::Picture> {
-    let mut pictures = file.tags().iter().flat_map(|t| t.pictures());
-    pictures
-        .clone()
-        .find(|p| p.pic_type() == PictureType::CoverFront)
-        .or_else(|| pictures.next())
+    decode(&media_core::read_tags(path, true).ok()?.cover?, edge)
 }
 #[derive(Default)]
 pub struct MediaInfo {
@@ -333,16 +296,12 @@ pub struct MediaInfo {
 }
 pub fn for_source(path: &Path) -> MediaInfo {
     let mut info = MediaInfo::default();
-    if let Ok(file) = Probe::open(path).and_then(|p| p.read()) {
-        if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
-            info.title = tag.title().map(|v| v.into_owned());
-            info.artist = tag.artist().map(|v| v.into_owned());
-            info.album = tag.album().map(|v| v.into_owned());
-        }
-        if let Some(pic) = front_picture(&file)
-            && let Some(bytes) = thumbnail(pic.data(), 288)
-        {
-            info.cover = Some(bytes);
+    if let Ok(tags) = media_core::read_tags(path, true) {
+        info.title = tags.title;
+        info.artist = tags.artist;
+        info.album = tags.album;
+        info.cover = tags.cover.and_then(|data| thumbnail(&data, 288));
+        if info.cover.is_some() {
             return info;
         }
     }
