@@ -97,6 +97,17 @@ def browser_states(profile_path):
     return {panel["id"]: panel["state"] for panel in walk(workspace["layout"]["center"])}
 
 
+def history(hwnd, point, forward=False):
+    """Press the mouse's Back or Forward button over `point` in a browser.
+    The toolbar has no permanent history buttons."""
+    target = W.POINT(point.x, point.y)
+    C.windll.user32.ScreenToClient(hwnd, C.byref(target))
+    position = (target.y << 16) | (target.x & 0xffff)
+    button = (2 if forward else 1) << 16
+    for message in (0x020B, 0x020C):
+        C.windll.user32.SendMessageW(hwnd, message, button, position)
+
+
 def right_click(hwnd, point):
     C.windll.user32.ScreenToClient(hwnd, C.byref(point))
     position = (point.y << 16) | (point.x & 0xffff)
@@ -286,15 +297,12 @@ def journey(exe, test_exe, output):
         click_control(hwnd, disc)
         click_control(hwnd, disc)
         wait_for(process, "Recordings")
-        hwnd, back = wait_for(process, "Back · Reference Library · Alt+Left")
-        click_control(hwnd, back)
+        hwnd, location = wait_for(process, "Location")
+        history(hwnd, location)
         wait_for(process, "Collapse CD 1")
-        dpi = C.windll.user32.GetDpiForWindow(hwnd)
-        # Forward sits beside Back: a 30 px button and a 2 px gap.
-        forward = W.POINT(back.x + round(32 * dpi / 96), back.y)
-        click_control(hwnd, forward)
+        history(hwnd, location, forward=True)
         wait_for(process, "Recordings")
-        click_control(hwnd, back)
+        history(hwnd, location)
         wait_for(process, "Collapse CD 1")
         hwnd, chapter = wait_for(process, "Chapter 01")
         click_control(hwnd, chapter)

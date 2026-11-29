@@ -9,7 +9,7 @@ from pathlib import Path
 
 import capture_reference_workspaces as native
 from private_desktop import run
-from qualify_music_browser import browser_states, close, launch, panel, tabs, wait_for
+from qualify_music_browser import browser_states, close, history, launch, panel, tabs, wait_for
 from qualify_spectrum import click_control
 from qualify_workspace_dock import layout_shape
 
@@ -50,9 +50,10 @@ def pan_to_end(hwnd, viewport, scale, horizontal):
 
 
 def geometry(rows, scale):
-    back = control(rows, "Back", "Button")
+    # The breadcrumb starts the toolbar, one bar inset from the panel edge.
+    location = control(rows, "Location", "Group")
     menu = control(rows, "Panel menu", "Button")
-    left = back["x"] - 6 * scale
+    left = location["x"] - 6 * scale
     top = control(rows, "Queue", "TabItem")["y"]
     bottom = control(rows, "Listening History", "TabItem")["y"]
     return dict(x=left, y=top, width=(menu["x"] + menu["width"] - left) / scale + 6,
@@ -85,7 +86,7 @@ def journey(exe, test_exe, out):
         rows = native.named_controls(hwnd)
         start = geometry(rows, scale)
         sibling_width = (control(rows, "Library", "TabItem")["x"] - control(rows, "Favorites", "TabItem")["x"]) / scale
-        assert save("restored_100_px_browser_width", sibling_width) >= 363
+        assert save("restored_100_px_browser_width", sibling_width) >= 293
         normalized = lambda: geometry(native.named_controls(hwnd), scale)
         # The handle overlays the start of the second slot, just after the browser.
         samples = [start]
@@ -94,7 +95,7 @@ def journey(exe, test_exe, out):
               lambda: samples.append(normalized()))
         save("held_horizontal_drag", samples)
         assert start["width"] > samples[-1]["width"] + 25
-        assert all(g["width"] >= 363 for g in samples) and samples[-1]["width"] <= 365
+        assert all(g["width"] >= 293 for g in samples) and samples[-1]["width"] <= 295
         g = samples[-1]
         heights = [g["height"]]
         sweep(hwnd, W.POINT(round(g["x"] + 130 * scale), round(g["y"] + g["height"] * scale)),
@@ -103,7 +104,7 @@ def journey(exe, test_exe, out):
         assert heights[0] > heights[-1] + 20 and all(h >= 177 for h in heights) and heights[-1] <= 179
 
         rows = native.named_controls(hwnd)
-        names = ["Back", "Forward", "Location", "Filter this view", "View", "Panel menu"]
+        names = ["Location", "Filter this view", "View", "Panel menu"]
         controls = [control(rows, name, "Group" if name == "Location" else "Button") for name in names]
         save("constrained_toolbar", controls)
         assert all(a["x"] + a["width"] <= b["x"] + 1 for a, b in zip(controls, controls[1:]))
@@ -125,27 +126,29 @@ def journey(exe, test_exe, out):
         wait_for(process, "Locations")
         native.capture(hwnd, out / "ancestor-menu.png")
         press_control(hwnd, "Collections", "MenuItem")
-        wait_for(process, "Back · Reference Library · Alt+Left")
-        press_control(hwnd, "Back", "Button")
+        wait_for(process, "Locations for Collections")
+        where = point(control(native.named_controls(hwnd), "Location", "Group"))
+        history(hwnd, where)
         wait_for(process, "Locations for Reference Library")
-        press_control(hwnd, "Forward", "Button")
-        wait_for(process, "Back · Reference Library · Alt+Left")
-        press_control(hwnd, "Back", "Button")
+        history(hwnd, where, forward=True)
+        wait_for(process, "Locations for Collections")
+        history(hwnd, where)
+        wait_for(process, "Locations for Reference Library")
         press_control(hwnd, "Filter this view", "Button")
         press_control(hwnd, "Clear and close filter", "Button")
         press_control(hwnd, "View", "Button")
         press_control(hwnd, "Tree")
         wait_for(process, "View · Tree")
         press_control(hwnd, "Panel menu", "Button")
-        wait_for(process, "Open in New Tab")
+        wait_for(process, "Go")
         native.press(hwnd, 0x1b)
-        save("constrained_navigation", ["ancestor selection", "Back", "Forward", "filter", "view", "panel menu"])
+        save("constrained_navigation", ["ancestor selection", "mouse Back", "mouse Forward", "filter", "view", "panel menu"])
 
         native.resize(hwnd, 720, 460)
         time.sleep(0.4)
         compact = normalized()
         save("small_window", compact)
-        assert abs(compact["width"] - 364) <= 1 and abs(compact["height"] - 178) <= 1
+        assert abs(compact["width"] - 294) <= 1 and abs(compact["height"] - 178) <= 1
         assert native.playing(hwnd)
         native.capture(hwnd, out / "small-window.png")
         rows = native.named_controls(hwnd)
@@ -177,7 +180,7 @@ def journey(exe, test_exe, out):
         native.resize(hwnd, 720, 460)
         time.sleep(0.4)
         compact = normalized()
-        assert abs(compact["width"] - 364) <= 1 and abs(compact["height"] - 178) <= 1
+        assert abs(compact["width"] - 294) <= 1 and abs(compact["height"] - 178) <= 1
     except Exception:
         if process.poll() is None:
             native.capture(hwnd, out / "failure.png")
