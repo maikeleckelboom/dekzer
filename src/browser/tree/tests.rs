@@ -1274,3 +1274,174 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
         tree.expansion().links.len()
     );
 }
+
+/// A silent mono recording of `seconds`, in the format of the other
+/// fixtures, long enough to show ordinary durations.
+fn write_quiet_wav(path: &Path, seconds: u32) {
+    write_wav(path, seconds);
+}
+
+/// Abstract generated artwork, so captures never show a real release's art.
+fn write_artwork(path: &Path, seed: u32) {
+    let hue = |k: f32, o: f32| (0.5 + 0.5 * (std::f32::consts::TAU * (k + o)).cos()) * 255.;
+    let base = seed as f32 * 0.137;
+    let image = image::RgbImage::from_fn(360, 360, |x, y| {
+        let (fx, fy) = (x as f32 / 360., y as f32 / 360.);
+        let ring = ((fx - 0.62).hypot(fy - 0.38) * 9. + seed as f32).sin() * 0.5 + 0.5;
+        let k = base + fy * 0.22 + ring * 0.08;
+        image::Rgb([
+            (hue(k, 0.) * (0.35 + 0.3 * ring)) as u8,
+            (hue(k, 0.33) * (0.35 + 0.3 * ring)) as u8,
+            (hue(k, 0.66) * (0.35 + 0.3 * ring)) as u8,
+        ])
+    });
+    image.save(path).unwrap();
+}
+
+#[test]
+#[ignore = "seeds the music presentation captures"]
+fn seed_music_presentation() {
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, ItemKey, Tag, TagExt, TagType},
+    };
+    let profile = PathBuf::from(std::env::var_os("DISQRO_BROWSER_FIXTURE").expect("fixture path"));
+    assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
+    let library = profile.join("Presentation Library");
+    struct Album<'a> {
+        folder: &'a str,
+        album: &'a str,
+        credit: &'a str,
+        year: u32,
+        disc: Option<u32>,
+        art: Option<u32>,
+        tracks: &'a [(&'a str, &'a str, u32)],
+    }
+    let albums = [
+        Album {
+            folder: "Aurora Fields - Northern Lines",
+            album: "Northern Lines",
+            credit: "Aurora Fields",
+            year: 2019,
+            disc: None,
+            art: Some(1),
+            tracks: &[
+                ("First Light", "Aurora Fields", 214),
+                ("Polar Drift", "Aurora Fields", 247),
+                ("Magnetic North", "Aurora Fields", 198),
+                ("Ice Choir", "Aurora Fields", 263),
+                ("Long Night", "Aurora Fields", 305),
+                ("Snowfield Radio", "Aurora Fields", 189),
+                ("Northern Lines", "Aurora Fields", 276),
+            ],
+        },
+        Album {
+            folder: "Harbor Lights - Tidal",
+            album: "Tidal",
+            credit: "Harbor Lights",
+            year: 2021,
+            disc: None,
+            art: None,
+            tracks: &[
+                ("Low Water", "Harbor Lights", 231),
+                ("Breakwater", "Harbor Lights", 202),
+                ("Salt", "Harbor Lights", 177),
+                ("Undertow", "Harbor Lights", 254),
+                ("High Tide", "Harbor Lights", 240),
+            ],
+        },
+        Album {
+            folder: "Night Transmissions",
+            album: "Night Transmissions",
+            credit: "Various Artists",
+            year: 2020,
+            disc: None,
+            art: Some(2),
+            tracks: &[
+                ("Signal", "Kestrel Park", 222),
+                ("Carrier Wave", "Mona Vale", 245),
+                ("Static Bloom", "The Quiet Engines", 199),
+                ("Late Frequency", "Orla Finch", 268),
+                ("Night Bus", "Kestrel Park", 210),
+                ("Shortwave Heart", "Delta Ray", 233),
+            ],
+        },
+        Album {
+            folder: "Meridian Collective - Long Form/CD1",
+            album: "Long Form (CD1)",
+            credit: "Meridian Collective",
+            year: 2017,
+            disc: Some(1),
+            art: None,
+            tracks: &[
+                ("Overture", "Meridian Collective", 186),
+                ("Slow Build", "Meridian Collective", 344),
+                ("The Middle Distance", "Meridian Collective", 401),
+                ("Interlude", "Meridian Collective", 95),
+            ],
+        },
+        Album {
+            folder: "Meridian Collective - Long Form/CD2",
+            album: "Long Form (CD2)",
+            credit: "Meridian Collective",
+            year: 2017,
+            disc: Some(2),
+            art: None,
+            tracks: &[
+                ("Return", "Meridian Collective", 263),
+                ("Second Movement", "Meridian Collective", 377),
+                ("Coda", "Meridian Collective", 228),
+            ],
+        },
+    ];
+    for album in &albums {
+        let folder = library.join(album.folder);
+        fs::create_dir_all(&folder).unwrap();
+        if let Some(seed) = album.art {
+            write_artwork(&folder.join("cover.jpg"), seed);
+        }
+        for (number, (title, artist, seconds)) in album.tracks.iter().enumerate() {
+            let path = folder.join(format!("{:02} {title}.wav", number + 1));
+            write_quiet_wav(&path, *seconds);
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.set_title((*title).into());
+            tag.set_artist((*artist).into());
+            tag.set_album(album.album.into());
+            tag.set_track(number as u32 + 1);
+            tag.insert_text(ItemKey::RecordingDate, album.year.to_string());
+            tag.insert_text(ItemKey::AlbumArtist, album.credit.into());
+            if let Some(disc) = album.disc {
+                tag.set_disk(disc);
+            }
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        }
+    }
+    write_artwork(
+        &library.join("Meridian Collective - Long Form/cover.jpg"),
+        4,
+    );
+    let live = library.join("Live Set");
+    cue(&live.join("CD 1"), "Live Set (CD1)", 12, false);
+    cue(&live.join("CD 2"), "Live Set (CD2)", 3, true);
+    write_artwork(&live.join("cover.jpg"), 5);
+    let sketches = library.join("Sketches");
+    fs::create_dir_all(&sketches).unwrap();
+    for (name, seconds) in [
+        ("Sketch at Dawn", 92),
+        ("Untitled Idea", 41),
+        ("Voice Memo 3", 63),
+    ] {
+        write_quiet_wav(&sketches.join(format!("{name}.wav")), seconds);
+    }
+    write_quiet_wav(&library.join("Opening Notes.wav"), 74);
+    let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
+    let id = store.add_root(&library).unwrap();
+    index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
+    let keys = store.disc_keys(Scope::Library(Some(id))).unwrap();
+    store.set_liked(&keys[1..3], true).unwrap();
+    store.set_rating(&keys[..2], 4).unwrap();
+    store
+        .create_playlist("Evening Session", &keys[..5])
+        .unwrap();
+    fs::write(profile.join("presentation-root.txt"), id.to_string()).unwrap();
+}
