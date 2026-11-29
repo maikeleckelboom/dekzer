@@ -864,7 +864,7 @@ const PAGE_PADDING: f32 = 20.;
 const PAGE_TITLE: f32 = 26.;
 /// The release's artist, between body text and the panel title.
 const PAGE_ARTIST: f32 = 15.;
-/// The play control of a release page, smaller than the player's.
+/// The page's play key, smaller than the player's transport.
 const PAGE_PLAY: f32 = 40.;
 /// Below this height for header and tracks together, the header compacts.
 const PAGE_HEADER_ROOM: f32 = 460.;
@@ -890,7 +890,7 @@ impl Browser {
 
     /// A release or CD page names what it lists above its tracks: what kind
     /// of release it is, its artwork, title and artist, what it holds, and
-    /// the silver play control the player uses. Its discs are divided in the
+    /// its play action. Its discs are divided in the
     /// table below only when there are several.
     fn page_header(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::collection::Disc;
@@ -963,27 +963,85 @@ impl Browser {
             "Play"
         };
         let tracks = self.table.downgrade();
+        let start = move |cx: &mut App| {
+            let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+        };
+        // The page's play action is a graphite key: it accompanies the
+        // player's turned silver button rather than repeating it.
+        let key = |path: &'static str| img(path).absolute().inset_0().size_full();
         let play = {
-            let tracks = tracks.clone();
-            let page = page.clone();
-            crate::player::silver_button(
-                "play-page",
-                if compact { 32. } else { PAGE_PLAY },
-                playing,
-                &m,
-            )
-            .aria_label(action)
-            .focusable()
-            .tab_stop(true)
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(action).build(w, cx))
-            .on_click(move |_, _, cx| {
-                let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-            })
-            .child(
-                Icon::default()
-                    .path(crate::assets::PLAY_FILL)
-                    .size(px(if compact { 13. } else { 15. })),
-            )
+            let start = start.clone();
+            let edge = if compact { 32. } else { PAGE_PLAY };
+            div()
+                .id("play-page")
+                .group("play-page")
+                .role(Role::Button)
+                .aria_label(action)
+                .focusable()
+                .tab_stop(true)
+                .flex_shrink_0()
+                .relative()
+                .size(px(edge))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(edge * 0.24))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .focus_visible(|d| d.border_color(m.focus_line()))
+                .child(key(crate::assets::KEY))
+                .child(
+                    key(crate::assets::KEY_HOVER)
+                        .opacity(0.)
+                        .group_hover("play-page", |d| d.opacity(1.)),
+                )
+                .child(
+                    key(crate::assets::KEY_PRESSED)
+                        .opacity(0.)
+                        .group_active("play-page", |d| d.opacity(1.)),
+                )
+                .child(
+                    Icon::default()
+                        .path(crate::assets::PLAY_FILL)
+                        .size(px((edge * 0.38).round()))
+                        .text_color(if playing { m.accent } else { m.text }),
+                )
+                .on_click(move |_, _, cx| start(cx))
+        };
+        // The artwork is the release's own play surface: hover shows it.
+        let artwork = |edge: f32, radius: f32, cx: &App| {
+            let start = start.clone();
+            div()
+                .id("page-art")
+                .group("page-art")
+                .relative()
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .overflow_hidden()
+                .cursor_pointer()
+                .child(crate::table::cover_tile(edge, art.clone(), cx))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(black().opacity(0.38))
+                        .opacity(0.)
+                        .group_hover("page-art", |d| d.opacity(1.))
+                        .child(
+                            Icon::default()
+                                .path(crate::assets::PLAY_FILL)
+                                .size(px((edge * 0.24).clamp(14., 32.)))
+                                .text_color(white().opacity(0.92)),
+                        ),
+                )
+                .tooltip(move |w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(action).build(w, cx)
+                })
+                .on_click(move |_, _, cx| start(cx))
         };
         let name = div()
             .min_w_0()
@@ -1003,7 +1061,7 @@ impl Browser {
             h_flex()
                 .h(px(page_header_height(true)))
                 .gap(px(size::INSET))
-                .child(crate::table::cover_tile(edge, art, cx))
+                .child(artwork(edge, 4., cx))
                 .child(
                     h_flex()
                         .flex_1()
@@ -1021,7 +1079,7 @@ impl Browser {
                     div()
                         .rounded(px(6.))
                         .shadow_md()
-                        .child(crate::table::cover_tile(edge, art, cx)),
+                        .child(artwork(edge, 6., cx)),
                 )
                 .child(
                     v_flex()
@@ -1058,11 +1116,7 @@ impl Browser {
                                             .text_size(px(size::TEXT))
                                             .text_color(m.text)
                                             .hover(|d| d.text_color(m.accent))
-                                            .on_click(move |_, _, cx| {
-                                                let _ = tracks.update(cx, |t, cx| {
-                                                    t.delegate().play_page(&page, cx)
-                                                });
-                                            })
+                                            .on_click(move |_, _, cx| start(cx))
                                             .child(action),
                                     )
                                     .child(

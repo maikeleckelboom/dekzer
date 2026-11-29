@@ -54,21 +54,14 @@ pub struct Materials {
     pub silver: Silver,
 }
 
-/// The brushed metal of the play button, the one control with a finish of
-/// its own. Everything around it stays flat.
+/// The satin metal of the volume handle, which relates to the turned play
+/// button's artwork. Everything around them stays flat.
 #[derive(Clone, Copy)]
 pub struct Silver {
     pub light: Hsla,
     pub dark: Hsla,
     /// The rim around the face.
     pub bezel: Hsla,
-    /// The glyph on the face.
-    pub ink: Hsla,
-    pub grain_light: Hsla,
-    pub grain_dark: Hsla,
-    /// Highlights and shade on the rim of the face.
-    pub edge_light: Hsla,
-    pub edge_dark: Hsla,
 }
 
 impl Silver {
@@ -85,12 +78,6 @@ impl Silver {
     }
     pub fn face(&self) -> Background {
         self.shade(0.)
-    }
-    pub fn face_hover(&self) -> Background {
-        self.shade(-0.04)
-    }
-    pub fn face_pressed(&self) -> Background {
-        self.shade(0.08)
     }
 }
 
@@ -145,11 +132,6 @@ impl Materials {
                 light: hex(0xdcdde1),
                 dark: hex(0xa4a6ad),
                 bezel: hex(0x4c4e55),
-                ink: hex(0x1b1c20),
-                grain_light: hexa(0xffffff, 0.07),
-                grain_dark: hexa(0x000000, 0.045),
-                edge_light: hexa(0xffffff, 0.55),
-                edge_dark: hexa(0x000000, 0.18),
             },
         }
     }
