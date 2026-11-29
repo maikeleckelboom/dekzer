@@ -35,6 +35,13 @@ pub enum ChannelLayout {
     Discrete(u16),
 }
 impl ChannelLayout {
+    pub(super) fn from_provider(channels: &Channels) -> Option<Self> {
+        match channels {
+            Channels::Positioned(mask) => Some(Self::Speakers(mask.bits())),
+            Channels::Discrete(n) => Some(Self::Discrete(*n)),
+            _ => None,
+        }
+    }
     pub fn count(self) -> usize {
         match self {
             Self::Speakers(mask) => mask.count_ones() as usize,
@@ -99,6 +106,7 @@ pub(super) struct SymphoniaReader {
     packet_length: bool,
     untrimmed_mpeg: bool,
     seek_ceiling: Option<u64>,
+    prepared: Option<std::sync::Arc<crate::preparation::Prepared>>,
     decoded_end: u64,
     shared_seek_end: Option<i64>,
     gain: f32,
@@ -108,6 +116,8 @@ impl SymphoniaReader {
     pub(super) fn new(
         mut source: SymphoniaSource,
         id: Option<u32>,
+        revision: crate::SourceRevision,
+        cache: Option<&crate::PreparationCache>,
         alive: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
         let id = id
@@ -162,8 +172,12 @@ impl SymphoniaReader {
             // Duplicated file handles share a cursor. Restore the demuxer's
             // physical read-ahead position before it reads another packet.
             let offset = source.file.stream_position()?;
-            let edit =
-                movie::edit(&mut source.file, id, rate).map_err(|e| invalid(e.to_string()))?;
+            let edit = movie::edit(&mut source.file, id, rate, alive).map_err(|e| match e
+                .downcast::<io::Error>()
+            {
+                Ok(io) => io,
+                Err(other) => invalid(other.to_string()),
+            })?;
             source.file.seek(SeekFrom::Start(offset))?;
             if let Some((first, frames)) = edit {
                 if timebase.numer.get() != 1 || timebase.denom.get() != rate {
@@ -182,6 +196,13 @@ impl SymphoniaReader {
                 );
             }
         }
+        let untrimmed_mpeg = matches!(format, FORMAT_ID_MP1 | FORMAT_ID_MP2 | FORMAT_ID_MP3)
+            && track.delay.is_none()
+            && track.padding.is_none();
+        let packet_length = format == FORMAT_ID_ADTS || untrimmed_mpeg;
+        let prepared = cache
+            .filter(|_| packet_length || (format == FORMAT_ID_MKV && params.codec == CODEC_ID_OPUS))
+            .and_then(|cache| cache.get(&source.file, revision, id));
         let mut gain = 1.;
         if params.codec == CODEC_ID_OPUS {
             if !matches!(format, FORMAT_ID_OGG | FORMAT_ID_MKV) {
@@ -206,8 +227,13 @@ impl SymphoniaReader {
                 if rate != 48000 {
                     return Err(unsupported("Matroska Opus requires 48 kHz"));
                 }
-                let (packets, end) =
-                    crate::webm::OpusPackets::open(source.reader, track.clone(), skip, alive)?;
+                let (packets, end) = crate::webm::OpusPackets::open(
+                    source.reader,
+                    track.clone(),
+                    skip,
+                    prepared.as_deref(),
+                    alive,
+                )?;
                 source.reader = packets;
                 timebase = TimeBase::try_new(1, 48000).unwrap();
                 length = FrameLength::Declared(
@@ -241,10 +267,7 @@ impl SymphoniaReader {
         }
         // Without encoder trim metadata the MPEG demuxer can mistake a bitrate
         // estimate for a sample count and trim valid final packets.
-        let untrimmed_mpeg = matches!(format, FORMAT_ID_MP1 | FORMAT_ID_MP2 | FORMAT_ID_MP3)
-            && track.delay.is_none()
-            && track.padding.is_none();
-        if format == FORMAT_ID_ADTS || untrimmed_mpeg {
+        if packet_length {
             length = track
                 .num_frames
                 .map_or(FrameLength::Unknown, FrameLength::Estimated);
@@ -269,9 +292,9 @@ impl SymphoniaReader {
                 ));
             }
             let info = crate::flac::StreamInfo::read(params.extra_data.as_deref())?;
-            if let Some(n) = info.length {
-                length = FrameLength::Declared(n)
-            }
+            length = info
+                .length
+                .map_or(FrameLength::Unknown, FrameLength::Declared);
             Some(info)
         } else {
             None
@@ -295,7 +318,8 @@ impl SymphoniaReader {
             cursor: 0,
             preroll,
             flac,
-            packet_length: format == FORMAT_ID_ADTS || untrimmed_mpeg,
+            packet_length,
+            prepared,
             untrimmed_mpeg,
             seek_ceiling: untrimmed_mpeg.then_some(track.num_frames).flatten(),
             decoded_end: 0,
@@ -306,6 +330,14 @@ impl SymphoniaReader {
     }
 }
 impl ReadAudio for SymphoniaReader {
+    fn start_from_origin(&mut self, frame: u64, _: &dyn Fn() -> bool) -> io::Result<()> {
+        if self.length.exact().is_some_and(|n| frame > n) {
+            return Err(invalid("Seek past source boundary"));
+        }
+        self.shared_seek_end = None;
+        self.cursor = frame;
+        Ok(())
+    }
     fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -320,6 +352,12 @@ impl ReadAudio for SymphoniaReader {
     fn require_length(&mut self, alive: &dyn Fn() -> bool) -> io::Result<u64> {
         if let Some(n) = self.length.exact() {
             return Ok(n);
+        }
+        let prepared = self.prepared.clone();
+        let _guard = prepared.as_ref().map(|p| p.lock(alive)).transpose()?;
+        if let Some(&frames) = prepared.as_ref().and_then(|p| p.length.get()) {
+            self.length = FrameLength::Measured(frames);
+            return Ok(frames);
         }
         let before = self.cursor;
         if self.packet_length && before == 0 {
@@ -338,15 +376,18 @@ impl ReadAudio for SymphoniaReader {
             self.length = FrameLength::Measured(n);
             self.cursor = n;
         } else {
-            while self.next_block()?.is_some() {
+            while self.next_block(alive)?.is_some() {
                 crate::check_active(alive)?;
             }
         }
         let frames = self.cursor;
-        self.seek(before)?;
+        self.seek(before, alive)?;
+        if let Some(prepared) = prepared.as_ref() {
+            let _ = prepared.length.set(frames);
+        }
         Ok(frames)
     }
-    fn seek(&mut self, frame: u64) -> io::Result<()> {
+    fn seek(&mut self, frame: u64, _alive: &dyn Fn() -> bool) -> io::Result<()> {
         if self.length.exact().is_some_and(|len| frame > len) {
             return Err(invalid("Seek past source boundary"));
         }
@@ -366,11 +407,12 @@ impl ReadAudio for SymphoniaReader {
             let ts = self
                 .shared_seek_end
                 .map_or(ts, |end| ts.min(i128::from(end)));
+            let target: i64 = ts.try_into().map_err(|_| invalid("Seek overflow"))?;
             self.reader
                 .seek(
                     SeekMode::Accurate,
                     SeekTo::Timestamp {
-                        ts: Timestamp::new(ts.try_into().map_err(|_| invalid("Seek overflow"))?),
+                        ts: Timestamp::new(target),
                         track_id: self.stream_id,
                     },
                 )
@@ -382,11 +424,11 @@ impl ReadAudio for SymphoniaReader {
         Ok(())
     }
     /// Borrows the reader's reusable sample storage until the next mutable call.
-    fn next_block(&mut self) -> io::Result<Option<PcmBlock<'_>>> {
+    fn next_block(&mut self, alive: &dyn Fn() -> bool) -> io::Result<Option<PcmBlock<'_>>> {
         if self.length.exact() == Some(self.cursor) {
             return Ok(None);
         }
-        let Some((layout, range)) = self.decode_packet()? else {
+        let Some((layout, range)) = self.decode_packet(alive)? else {
             return Ok(None);
         };
         let first_frame = self.cursor;
@@ -402,8 +444,12 @@ impl ReadAudio for SymphoniaReader {
     }
 }
 impl SymphoniaReader {
-    fn decode_packet(&mut self) -> io::Result<Option<(ChannelLayout, Range<usize>)>> {
+    fn decode_packet(
+        &mut self,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<Option<(ChannelLayout, Range<usize>)>> {
         loop {
+            crate::check_active(alive)?;
             let Some(mut packet) = self.reader.next_packet().map_err(provider_error)? else {
                 if self.length.exact().is_some_and(|n| self.cursor < n) {
                     return Err(io::Error::new(
@@ -455,11 +501,8 @@ impl SymphoniaReader {
             if block.frames() == 0 {
                 continue;
             }
-            let layout = match block.spec().channels() {
-                Channels::Positioned(mask) => ChannelLayout::Speakers(mask.bits()),
-                Channels::Discrete(n) => ChannelLayout::Discrete(*n),
-                _ => return Err(unsupported("Unsupported channel assignment")),
-            };
+            let layout = ChannelLayout::from_provider(block.spec().channels())
+                .ok_or_else(|| unsupported("Unsupported channel assignment"))?;
             let channels = layout.count();
             if !(1..=32).contains(&channels)
                 || block.spec().rate() != self.rate

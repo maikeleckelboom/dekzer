@@ -19,7 +19,7 @@ pub struct MediaTags {
     pub cover: Option<Vec<u8>>,
 }
 struct Budget {
-    file: File,
+    file: crate::input::Input,
     remaining: usize,
 }
 impl Read for Budget {
@@ -39,13 +39,26 @@ impl Seek for Budget {
     }
 }
 pub fn read_tags(path: &Path, cover: bool) -> io::Result<MediaTags> {
+    read_tags_while(path, cover, &|| true)
+}
+pub fn read_tags_while(
+    path: &Path,
+    cover: bool,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<MediaTags> {
+    crate::input::run(alive, || read(path, cover))
+}
+fn read(path: &Path, cover: bool) -> io::Result<MediaTags> {
     const COVER_LIMIT: usize = 12 * 1024 * 1024;
     let reader = Budget {
-        file: File::open(path)?,
+        file: crate::input::Input(File::open(path)?),
         remaining: COVER_LIMIT + 256 * 1024,
     };
-    let file = Probe::new(BufReader::new(reader))
-        .guess_file_type()?
+    let probe = Probe::new(BufReader::new(reader)).guess_file_type()?;
+    if probe.file_type().is_none() {
+        return Err(crate::unsupported("No tag reader for this format"));
+    }
+    let file = probe
         .options(
             ParseOptions::new()
                 .read_properties(false)
@@ -77,4 +90,58 @@ pub fn read_tags(path: &Path, cover: bool) -> io::Result<MediaTags> {
             .map(|p| p.data().to_vec());
     }
     Ok(tags)
+}
+
+impl crate::MediaSource {
+    /// Native FLAC already supplies its Vorbis comments while probing.
+    /// Other containers may need a separate descriptive tag reader.
+    pub fn probed_tags(&mut self) -> Option<MediaTags> {
+        use symphonia::core::meta::StandardTag::*;
+        let crate::Source::Standard(s) = &mut self.inner else {
+            return None;
+        };
+        if s.container() != "flac" {
+            return None;
+        }
+        let metadata = s.reader.metadata();
+        let revision = metadata.current()?;
+        if !metadata.is_latest() {
+            return None;
+        }
+        let mut result = MediaTags::default();
+        for tag in revision
+            .media
+            .tags
+            .iter()
+            .filter_map(|tag| tag.std.as_ref())
+        {
+            match tag {
+                TrackTitle(v) => {
+                    result.title.get_or_insert_with(|| v.to_string());
+                }
+                Album(v) => {
+                    result.album.get_or_insert_with(|| v.to_string());
+                }
+                Artist(v) => {
+                    result.artist.get_or_insert_with(|| v.trim().to_owned());
+                }
+                AlbumArtist(v) if !v.trim().is_empty() => {
+                    result
+                        .album_artist
+                        .get_or_insert_with(|| v.trim().to_owned());
+                }
+                TrackNumber(n) => {
+                    result.number = result.number.or((*n).try_into().ok());
+                }
+                DiscNumber(n) => {
+                    result.disc = result.disc.or((*n).try_into().ok());
+                }
+                RecordingDate(v) | ReleaseDate(v) => {
+                    result.year = result.year.or_else(|| v.get(..4)?.parse().ok());
+                }
+                _ => {}
+            }
+        }
+        Some(result)
+    }
 }

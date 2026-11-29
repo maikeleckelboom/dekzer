@@ -25,11 +25,17 @@ fn bytes<const N: usize>(f: &mut File, a: Atom, offset: u64) -> Result<[u8; N]> 
     f.read_exact(&mut b)?;
     Ok(b)
 }
-fn children(f: &mut File, parent: Atom, id: [u8; 4]) -> Result<Vec<Atom>> {
+fn children(
+    f: &mut File,
+    parent: Atom,
+    id: [u8; 4],
+    alive: &dyn Fn() -> bool,
+) -> Result<Vec<Atom>> {
     let mut pos = parent.data;
     let mut found = vec![];
     let mut count = 0;
     while pos < parent.end {
+        crate::check_active(alive)?;
         count += 1;
         ensure!(count <= 65536, "Too many MP4 boxes");
         let rest = Atom {
@@ -57,8 +63,8 @@ fn children(f: &mut File, parent: Atom, id: [u8; 4]) -> Result<Vec<Atom>> {
     }
     Ok(found)
 }
-fn one(f: &mut File, parent: Atom, id: [u8; 4]) -> Result<Option<Atom>> {
-    let v = children(f, parent, id)?;
+fn one(f: &mut File, parent: Atom, id: [u8; 4], alive: &dyn Fn() -> bool) -> Result<Option<Atom>> {
+    let v = children(f, parent, id, alive)?;
     ensure!(v.len() <= 1, "Duplicate MP4 timing box");
     Ok(v.into_iter().next())
 }
@@ -72,26 +78,31 @@ fn header_field(f: &mut File, a: Atom) -> Result<u32> {
 }
 // A standard one-entry media edit removes encoder priming and trailing padding.
 // Complex edits require a segmented timeline; reject them explicitly.
-pub(super) fn edit(f: &mut File, id: u32, rate: u32) -> Result<Option<(i64, usize)>> {
+pub(super) fn edit(
+    f: &mut File,
+    id: u32,
+    rate: u32,
+    alive: &dyn Fn() -> bool,
+) -> Result<Option<(i64, usize)>> {
     let root = Atom {
         data: 0,
         end: f.metadata()?.len(),
     };
-    let movie = one(f, root, *b"moov")?.context("Missing MP4 movie")?;
-    let mvhd = one(f, movie, *b"mvhd")?.context("Missing MP4 timescale")?;
+    let movie = one(f, root, *b"moov", alive)?.context("Missing MP4 movie")?;
+    let mvhd = one(f, movie, *b"mvhd", alive)?.context("Missing MP4 timescale")?;
     let scale = header_field(f, mvhd)?;
     ensure!(scale > 0, "Invalid MP4 timescale");
-    for t in children(f, movie, *b"trak")? {
-        let Some(header) = one(f, t, *b"tkhd")? else {
+    for t in children(f, movie, *b"trak", alive)? {
+        let Some(header) = one(f, t, *b"tkhd", alive)? else {
             continue;
         };
         if header_field(f, header)? != id {
             continue;
         }
-        let Some(edts) = one(f, t, *b"edts")? else {
+        let Some(edts) = one(f, t, *b"edts", alive)? else {
             return Ok(None);
         };
-        let Some(list) = one(f, edts, *b"elst")? else {
+        let Some(list) = one(f, edts, *b"elst", alive)? else {
             return Ok(None);
         };
         let n = u32::from_be_bytes(bytes(f, list, 4)?);

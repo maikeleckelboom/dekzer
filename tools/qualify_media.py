@@ -182,11 +182,43 @@ def extra_cases(exe, root, report):
     record("rf64-over-4gib", large)
 
 
+def smoke_fixtures(root):
+    """Regenerate the small versioned inputs used by cargo test."""
+    import tempfile
+
+    root.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / "signal.wav"
+        signal(source, 1, 48000, 38400)
+        for name, codec, options in [
+            ("edit.m4a", "aac", []), ("coded.aac", "aac", []),
+            ("headerless.mp3", "libmp3lame", ["-q:a", "4", "-write_xing", "0"]),
+            ("lossless.wv", "wavpack", []), ("granules.opus", "libopus", []),
+            ("blocks.webm", "libopus", []),
+        ]:
+            run(["ffmpeg", "-v", "error", "-y", "-i", source, "-map_metadata", "-1",
+                 "-c:a", codec, *options, root / name])
+        for name, codec, options in [
+            ("identified.mka", "ac3", []), ("unqualified.mka", "aac", []),
+            ("linear.rf64", "pcm_s16le", ["-rf64", "always", "-f", "wav"]),
+            ("linear.w64", "pcm_s16le", []),
+        ]:
+            run(["ffmpeg", "-v", "error", "-y", "-i", source, "-t", "0.032", "-c:a", codec, *options, root / name])
+        rf64 = (root / "linear.rf64").read_bytes()
+        (root / "linear.bw64").write_bytes(b"BW64" + rf64[4:])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("consumer", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("--smoke-fixtures", type=Path)
+    parser.add_argument("consumer", nargs="?", type=Path)
+    parser.add_argument("output", nargs="?", type=Path)
     args = parser.parse_args()
+    if args.smoke_fixtures:
+        smoke_fixtures(args.smoke_fixtures)
+        return 0
+    if not args.consumer or not args.output:
+        parser.error("provide a consumer and output directory")
     args.output.mkdir(parents=True, exist_ok=False)
     source = args.output / "input.wav"
     signal(source, 2, 48000, 96000)

@@ -1,12 +1,15 @@
 //! File-backed audio for workers, analysis tools and playback adapters.
 //! Probe once, inspect the audio streams, then transfer ownership to one reader.
 //! All offsets on an AudioReader are frames on the selected presentation timeline.
+mod preparation;
+pub use preparation::PreparationCache;
 mod flac;
+mod input;
 mod linear;
 mod metadata;
 mod wavpack;
 mod webm;
-pub use metadata::{MediaTags, read_tags};
+pub use metadata::{MediaTags, read_tags, read_tags_while};
 mod movie;
 mod reader;
 pub use reader::{ChannelLayout, FrameLength, PcmBlock};
@@ -76,7 +79,13 @@ pub struct AudioStream {
     pub profile: Option<&'static str>,
     pub sample_rate: Option<u32>,
     pub bits_per_sample: Option<u32>,
-    pub channel_layout: Option<String>,
+    pub channel_layout: Option<ChannelLayout>,
+    pub bits_per_coded_sample: Option<u32>,
+    /// Provider profile code, including profiles without a registered decoder.
+    pub profile_code: Option<u32>,
+    /// Provider timestamps before presentation edits, in rational seconds per tick.
+    pub time_base: Option<(u32, u32)>,
+    pub start_timestamp: Option<i64>,
     pub language: Option<String>,
     /// Container-level duration estimate for catalog display, in seconds.
     pub estimated_seconds: Option<f64>,
@@ -89,10 +98,15 @@ struct SymphoniaSource {
     file: File,
 }
 impl SymphoniaSource {
-    fn probe(file: File, stream: MediaSourceStream<'static>, marker: [u8; 4]) -> io::Result<Self> {
+    fn probe(
+        file: File,
+        stream: MediaSourceStream<'static>,
+        marker: [u8; 4],
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
         let reader: Box<dyn FormatReader> =
             if matches!(&marker, b".snd" | b"RF64" | b"BW64" | b"riff") {
-                Box::new(linear::LinearReader::open(stream, marker)?)
+                Box::new(linear::LinearReader::open(stream, marker, alive)?)
             } else {
                 symphonia::default::get_probe()
                     .probe(
@@ -132,7 +146,9 @@ impl SymphoniaSource {
             let info = codecs().get_audio_decoder(p.codec).map(|d| &d.codec.info);
             Some(AudioStream {
                 id: t.id,
-                codec: info.map(|i| i.short_name),
+                codec: info
+                    .map(|i| i.short_name)
+                    .or_else(|| identified_codec(p.codec)),
                 decoder: info.map(|i| {
                     if i.short_name == "opus" {
                         "libopus"
@@ -145,7 +161,9 @@ impl SymphoniaSource {
                     .map(|x| x.short_name),
                 sample_rate: p.sample_rate,
                 bits_per_sample: p.bits_per_sample,
-                channel_layout: p.channels.as_ref().map(ToString::to_string),
+                channel_layout: p.channels.as_ref().and_then(ChannelLayout::from_provider),
+                bits_per_coded_sample: p.bits_per_coded_sample.or(p.bits_per_sample),
+                profile_code: p.profile.map(|profile| profile.get()),
                 estimated_seconds: t
                     .duration
                     .zip(t.time_base)
@@ -159,9 +177,43 @@ impl SymphoniaSource {
                         })
                     }),
                 language: t.language.clone(),
+                time_base: t.time_base.map(|b| (b.numer.get(), b.denom.get())),
+                start_timestamp: t.time_base.map(|_| t.start_ts.get()),
             })
         })
     }
+}
+fn identified_codec(id: symphonia::core::codecs::audio::AudioCodecId) -> Option<&'static str> {
+    use symphonia::core::codecs::audio::well_known::*;
+    Some(match id {
+        CODEC_ID_AC3 => "ac3",
+        CODEC_ID_EAC3 => "eac3",
+        CODEC_ID_AC4 => "ac4",
+        CODEC_ID_DCA => "dts",
+        CODEC_ID_TRUEHD => "truehd",
+        CODEC_ID_WMA => "wma",
+        CODEC_ID_SPEEX => "speex",
+        CODEC_ID_MONKEYS_AUDIO => "ape",
+        CODEC_ID_WAVPACK => "wavpack",
+        CODEC_ID_TTA => "tta",
+        CODEC_ID_MUSEPACK => "musepack",
+        CODEC_ID_ATRAC1 => "atrac1",
+        CODEC_ID_ATRAC3 => "atrac3",
+        CODEC_ID_ATRAC3PLUS => "atrac3plus",
+        CODEC_ID_ATRAC9 => "atrac9",
+        CODEC_ID_RA10 => "ra14.4",
+        CODEC_ID_RA20 => "ra28.8",
+        CODEC_ID_COOK => "cook",
+        CODEC_ID_SIPR => "sipr",
+        CODEC_ID_RALF => "ralf",
+        CODEC_ID_SBC => "sbc",
+        CODEC_ID_APTX => "aptx",
+        CODEC_ID_APTX_HD => "aptx-hd",
+        CODEC_ID_LDAC => "ldac",
+        CODEC_ID_BINK_AUDIO => "bink-audio",
+        CODEC_ID_SMACKER_AUDIO => "smacker-audio",
+        _ => return None,
+    })
 }
 enum Source {
     Standard(SymphoniaSource),
@@ -184,7 +236,13 @@ impl MediaSource {
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::from_file(File::open(path)?)
     }
-    pub fn from_file(mut file: File) -> io::Result<Self> {
+    pub fn from_file(file: File) -> io::Result<Self> {
+        Self::from_file_while(file, &|| true)
+    }
+    pub fn from_file_while(file: File, alive: &dyn Fn() -> bool) -> io::Result<Self> {
+        input::run(alive, || Self::probe(file, alive))
+    }
+    fn probe(mut file: File, alive: &dyn Fn() -> bool) -> io::Result<Self> {
         use std::io::{Read, Seek, SeekFrom};
         let metadata = file.metadata()?;
         let revision = SourceRevision {
@@ -192,14 +250,17 @@ impl MediaSource {
             modified: metadata.modified().ok(),
         };
         file.seek(SeekFrom::Start(0))?;
-        let mut stream = MediaSourceStream::new(Box::new(file.try_clone()?), Default::default());
+        let mut stream = MediaSourceStream::new(
+            Box::new(input::Input(file.try_clone()?)),
+            Default::default(),
+        );
         let mut marker = [0; 4];
         stream.read_exact(&mut marker)?;
-        stream.seek(SeekFrom::Start(0))?;
+        seek_file(&mut stream, 0)?;
         let inner = if &marker == b"wvpk" {
             Source::WavPack(wavpack::WavPackReader::open(stream)?)
         } else {
-            Source::Standard(SymphoniaSource::probe(file, stream, marker)?)
+            Source::Standard(SymphoniaSource::probe(file, stream, marker, alive)?)
         };
         Ok(Self { inner, revision })
     }
@@ -234,6 +295,18 @@ impl MediaSource {
             .flat_map(SymphoniaSource::streams)
             .chain(wavpack)
     }
+    /// Reconstruct decoder history from the first packet of a fresh source.
+    /// The first block starts at frame. Reading it may decode the entire prefix.
+    pub fn reconstruct_while(
+        self,
+        id: Option<u32>,
+        frame: u64,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<AudioReader> {
+        let mut reader = self.select_while(id, alive)?;
+        reader.0.start_from_origin(frame, alive)?;
+        Ok(reader)
+    }
     pub fn select(self, id: Option<u32>) -> io::Result<AudioReader> {
         self.select_while(id, &|| true)
     }
@@ -243,13 +316,29 @@ impl MediaSource {
         id: Option<u32>,
         alive: &dyn Fn() -> bool,
     ) -> io::Result<AudioReader> {
-        check_active(alive)?;
-        let reader: Box<dyn ReadAudio> = match self.inner {
-            Source::Standard(s) => Box::new(reader::SymphoniaReader::new(s, id, alive)?),
-            Source::WavPack(s) if id.is_none_or(|i| i == 0) => Box::new(s),
-            Source::WavPack(_) => return Err(invalid("Unknown WavPack stream ID")),
-        };
-        Ok(AudioReader(reader))
+        self.select_with_cache(id, None, alive)
+    }
+    /// Reuse packet indexes and measured lengths for the same open-file identity and revision.
+    pub fn select_with_cache(
+        self,
+        id: Option<u32>,
+        cache: Option<&PreparationCache>,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<AudioReader> {
+        input::run(alive, || {
+            let reader: Box<dyn ReadAudio> = match self.inner {
+                Source::Standard(s) => Box::new(reader::SymphoniaReader::new(
+                    s,
+                    id,
+                    self.revision,
+                    cache,
+                    alive,
+                )?),
+                Source::WavPack(s) if id.is_none_or(|i| i == 0) => Box::new(s),
+                Source::WavPack(_) => return Err(invalid("Unknown WavPack stream ID")),
+            };
+            Ok(AudioReader(reader))
+        })
     }
 }
 fn check_active(alive: &dyn Fn() -> bool) -> io::Result<()> {
@@ -264,11 +353,14 @@ fn check_active(alive: &dyn Fn() -> bool) -> io::Result<()> {
 }
 
 trait ReadAudio: Send + Sync {
+    fn start_from_origin(&mut self, frame: u64, alive: &dyn Fn() -> bool) -> io::Result<()> {
+        self.seek(frame, alive)
+    }
     fn sample_rate(&self) -> u32;
     fn length(&self) -> FrameLength;
     fn stream_id(&self) -> u32;
-    fn seek(&mut self, frame: u64) -> io::Result<()>;
-    fn next_block(&mut self) -> io::Result<Option<PcmBlock<'_>>>;
+    fn seek(&mut self, frame: u64, alive: &dyn Fn() -> bool) -> io::Result<()>;
+    fn next_block(&mut self, alive: &dyn Fn() -> bool) -> io::Result<Option<PcmBlock<'_>>>;
     fn require_length(&mut self, alive: &dyn Fn() -> bool) -> io::Result<u64>;
 }
 /// Stateful worker-owned decoder. One instance has one presentation cursor.
@@ -289,13 +381,21 @@ impl AudioReader {
     }
     /// Discard the reader if the scan is canceled.
     pub fn require_length_while(&mut self, alive: &dyn Fn() -> bool) -> io::Result<u64> {
-        check_active(alive)?;
-        self.0.require_length(alive)
+        input::run(alive, || self.0.require_length(alive))
     }
     pub fn seek(&mut self, frame: u64) -> io::Result<()> {
-        self.0.seek(frame)
+        self.seek_while(frame, &|| true)
+    }
+    pub fn seek_while(&mut self, frame: u64, alive: &dyn Fn() -> bool) -> io::Result<()> {
+        input::run(alive, || self.0.seek(frame, alive))
     }
     pub fn next_block(&mut self) -> io::Result<Option<PcmBlock<'_>>> {
-        self.0.next_block()
+        self.next_block_while(&|| true)
+    }
+    pub fn next_block_while(
+        &mut self,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<Option<PcmBlock<'_>>> {
+        input::run(alive, || self.0.next_block(alive))
     }
 }

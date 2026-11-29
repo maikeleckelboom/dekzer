@@ -2,7 +2,10 @@
 //! container timestamps have tick precision and omit DiscardPadding. Index
 //! selected packet extents and TOCs, skipping video and encoded audio bodies.
 use crate::{invalid, unsupported};
-use std::io::{self, Read, Seek};
+use std::{
+    io::{self, Read, Seek},
+    sync::Arc,
+};
 use symphonia::core::{
     errors::{Error, Result as DecodeResult, SeekErrorKind},
     formats::prelude::*,
@@ -57,10 +60,12 @@ fn element(r: &mut MediaSourceStream<'_>, pos: u64, end: u64) -> io::Result<Elem
 fn children(
     r: &mut MediaSourceStream<'_>,
     parent: Element,
+    alive: &dyn Fn() -> bool,
     mut visit: impl FnMut(&mut MediaSourceStream<'_>, Element) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut pos = parent.data;
     while pos < parent.end {
+        crate::check_active(alive)?;
         let e = element(r, pos, parent.end)?;
         visit(r, e)?;
         pos = e.end;
@@ -68,12 +73,12 @@ fn children(
     Ok(())
 }
 fn integer(r: &mut MediaSourceStream<'_>, e: Element) -> io::Result<u64> {
-    let size = (e.end - e.data) as usize;
+    let size = e.end - e.data;
     if size > 8 {
         return Err(invalid("Oversized EBML integer"));
     }
     let mut buf = [0u8; 8];
-    r.read_exact(&mut buf[8 - size..])?;
+    r.read_exact(&mut buf[8 - size as usize..])?;
     Ok(u64::from_be_bytes(buf))
 }
 fn opus_frames(toc: u8, second: u8) -> io::Result<u32> {
@@ -110,13 +115,18 @@ struct Index {
     padding: u32,
 }
 impl Index {
-    fn tracks(&mut self, r: &mut MediaSourceStream<'_>, e: Element) -> io::Result<()> {
-        children(r, e, |r, entry| {
+    fn tracks(
+        &mut self,
+        r: &mut MediaSourceStream<'_>,
+        e: Element,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        children(r, e, alive, |r, entry| {
             if entry.id != 0xae {
                 return Ok(());
             }
             let (mut number, mut delay, mut altered) = (0, 0, false);
-            children(r, entry, |r, field| {
+            children(r, entry, alive, |r, field| {
                 match field.id {
                     0xd7 => number = integer(r, field)?,
                     0x56aa => delay = integer(r, field)?,
@@ -147,16 +157,19 @@ impl Index {
         alive: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let mut timestamp = None;
-        children(r, e, |r, child| {
-            crate::check_active(alive)?;
+        children(r, e, alive, |r, child| {
             match child.id {
                 0xe7 => timestamp = Some(integer(r, child)?),
                 0xa3 => self.block(r, child, timestamp, 0)?,
                 0xa0 => {
                     let (mut data, mut padding, mut state) = (None, 0, false);
-                    children(r, child, |r, field| {
+                    children(r, child, alive, |r, field| {
                         match field.id {
-                            0xa1 => data = Some(field),
+                            0xa1 => {
+                                if data.replace(field).is_some() {
+                                    return Err(invalid("Duplicate Matroska block"));
+                                }
+                            }
                             0x75a2 => {
                                 let size = field.end - field.data;
                                 let value = integer(r, field)?;
@@ -189,7 +202,12 @@ impl Index {
         padding: i64,
     ) -> io::Result<()> {
         crate::seek_file(r, e.data)?;
-        if vint(r, false)?.0 != u64::from(self.id) {
+        let extent = e.end - e.data;
+        let track = vint(&mut (&mut *r).take(extent), false)?.0;
+        if e.end.saturating_sub(r.stream_position()?) < 3 {
+            return Err(invalid("Short Matroska block header"));
+        }
+        if track != u64::from(self.id) {
             return Ok(());
         }
         if self.spans.len() >= MAX_PACKETS {
@@ -240,9 +258,14 @@ impl Index {
         Ok(())
     }
 }
+#[derive(Clone)]
+pub(super) struct PacketIndex {
+    spans: Arc<[Span]>,
+    end: u64,
+}
 pub(super) struct OpusPackets {
     stream: MediaSourceStream<'static>,
-    packets: Vec<Span>,
+    packets: Arc<[Span]>,
     next: usize,
     track: [Track; 1],
     info: MediaInfo,
@@ -254,68 +277,22 @@ impl OpusPackets {
         reader: Box<dyn FormatReader>,
         mut track: Track,
         delay: u16,
+        prepared: Option<&crate::preparation::Prepared>,
         alive: &dyn Fn() -> bool,
     ) -> io::Result<(Box<dyn FormatReader>, u64)> {
         let format = *reader.format_info();
         let mut stream = reader.into_inner();
-        let len = stream
-            .byte_len()
-            .ok_or_else(|| unsupported("Opus packet indexing requires a file"))?;
-        let mut index = Index {
-            id: track.id,
-            scale: 1_000_000,
-            delay,
-            track_checked: false,
-            clock_origin: None,
-            spans: Vec::new(),
-            frames: 0,
-            padding: 0,
+        let _guard = prepared.map(|p| p.lock(alive)).transpose()?;
+        let index = if let Some(index) = prepared.and_then(|p| p.packets.get()) {
+            index.clone()
+        } else {
+            let index = Self::index(&mut stream, track.id, delay, alive)?;
+            if let Some(prepared) = prepared {
+                let _ = prepared.packets.set(index.clone());
+            }
+            index
         };
-        let mut segment = false;
-        children(
-            &mut stream,
-            Element {
-                id: 0,
-                data: 0,
-                end: len,
-            },
-            |r, e| {
-                if e.id != SEGMENT {
-                    return Ok(());
-                }
-                if segment {
-                    return Err(unsupported("Multiple Matroska segments"));
-                }
-                segment = true;
-                children(r, e, |r, child| {
-                    crate::check_active(alive)?;
-                    match child.id {
-                        0x1549a966 => children(r, child, |r, field| {
-                            if field.id == 0x2ad7b1 {
-                                if !index.spans.is_empty() {
-                                    return Err(unsupported("Timestamp scale follows audio"));
-                                }
-                                index.scale = integer(r, field)?;
-                                if index.scale == 0 || index.scale > 1_000_000 {
-                                    return Err(unsupported(
-                                        "Unsupported Opus timestamp precision",
-                                    ));
-                                }
-                            }
-                            Ok(())
-                        })?,
-                        0x1654ae6b => index.tracks(r, child)?,
-                        CLUSTER => index.cluster(r, child, alive)?,
-                        _ => {}
-                    }
-                    Ok(())
-                })
-            },
-        )?;
-        if !index.track_checked || index.spans.is_empty() {
-            return Err(invalid("Missing Opus track or packets"));
-        }
-        let end = index.frames - u64::from(index.padding);
+        let end = index.end;
         track.time_base = TimeBase::try_new(1, 48000);
         track.num_frames = Some(end);
         let info = MediaInfo::from_track(&track);
@@ -331,6 +308,75 @@ impl OpusPackets {
             }),
             end,
         ))
+    }
+    fn index(
+        stream: &mut MediaSourceStream<'_>,
+        id: u32,
+        delay: u16,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<PacketIndex> {
+        let len = stream
+            .byte_len()
+            .ok_or_else(|| unsupported("Opus packet indexing requires a file"))?;
+        let mut index = Index {
+            id,
+            scale: 1_000_000,
+            delay,
+            track_checked: false,
+            clock_origin: None,
+            spans: Vec::new(),
+            frames: 0,
+            padding: 0,
+        };
+        let mut segment = false;
+        children(
+            stream,
+            Element {
+                id: 0,
+                data: 0,
+                end: len,
+            },
+            alive,
+            |r, e| {
+                if e.id != SEGMENT {
+                    return Ok(());
+                }
+                if segment {
+                    return Err(unsupported("Multiple Matroska segments"));
+                }
+                segment = true;
+                children(r, e, alive, |r, child| {
+                    match child.id {
+                        0x1549a966 => children(r, child, alive, |r, field| {
+                            if field.id == 0x2ad7b1 {
+                                if !index.spans.is_empty() {
+                                    return Err(unsupported("Timestamp scale follows audio"));
+                                }
+                                index.scale = integer(r, field)?;
+                                if index.scale == 0 || index.scale > 1_000_000 {
+                                    return Err(unsupported(
+                                        "Unsupported Opus timestamp precision",
+                                    ));
+                                }
+                            }
+                            Ok(())
+                        })?,
+                        0x1654ae6b => index.tracks(r, child, alive)?,
+                        CLUSTER => index.cluster(r, child, alive)?,
+                        _ => {}
+                    }
+                    Ok(())
+                })
+            },
+        )?;
+        if !index.track_checked || index.spans.is_empty() {
+            return Err(invalid("Missing Opus track or packets"));
+        }
+        let end = index.frames - u64::from(index.padding);
+        Ok(PacketIndex {
+            spans: index.spans.into(),
+            end,
+        })
     }
 }
 impl FormatReader for OpusPackets {

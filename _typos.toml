@@ -3,7 +3,7 @@ extend-exclude = ["/.local/", "/target/", "/docs/evidence/", "/vendor/gpui-base-
 [default]
 locale = "en-us"
 extend-ignore-re = [
-    '(?:timebase|tb)\.numer',                     # Symphonia field
+    '\.numer\b',                     # Symphonia field
     '\bSeekedTo\b',                         # Symphonia seek result
     '\b(?:caf|CAF|TAK)\b',                    # format names and extensions
     'NIN_(KEY)?SELECT',                    # Win32 notification constants

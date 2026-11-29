@@ -6,6 +6,8 @@ publish = false
 description = "File-backed audio probing, presentation timelines and bounded PCM decoding"
 
 [dependencies]
+scoped-tls-hkt = "=0.1.5"
+same-file = "1"
 anyhow = "1"
 symphonia = { version = "=0.6.1", default-features = false, features = ["all"] }
 symphonia-adapter-libopus = "=0.3.0"

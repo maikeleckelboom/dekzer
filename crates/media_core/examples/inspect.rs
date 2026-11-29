@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut limit = u64::MAX;
     let mut pcm = false;
     let mut tags = false;
+    let mut from_origin = false;
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -28,6 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--seek") => seek = value()?.parse()?,
             Some("--frames") => limit = value()?.parse()?,
             Some("--pcm") => pcm = true,
+            Some("--from-origin") => from_origin = true,
             Some("--tags") => tags = true,
             _ => return Err("unknown argument".into()),
         }
@@ -43,7 +45,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     for stream in source.streams() {
         eprintln!("{stream:?}")
     }
-    let mut reader = source.select(stream)?;
+    let mut reader = if from_origin {
+        source.reconstruct_while(stream, seek, &|| true)?
+    } else {
+        source.select(stream)?
+    };
     eprintln!(
         "selected={} rate={} length={:?} open_us={}",
         reader.stream_id(),

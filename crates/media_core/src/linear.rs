@@ -144,7 +144,12 @@ fn wave_format(r: &mut impl Read, size: u64) -> io::Result<Pcm> {
         stride: stride.into(),
     })
 }
-fn wave(r: &mut MediaSourceStream<'_>, wide: bool, len: u64) -> io::Result<(Pcm, u64, u64)> {
+fn wave(
+    r: &mut MediaSourceStream<'_>,
+    wide: bool,
+    len: u64,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<(Pcm, u64, u64)> {
     let (end, large_data) = if wide {
         if bytes::<12>(r)?
             != [
@@ -173,7 +178,15 @@ fn wave(r: &mut MediaSourceStream<'_>, wide: bool, len: u64) -> io::Result<(Pcm,
             .checked_add(8)
             .ok_or_else(|| invalid("RF64 size overflow"))?;
         let data = u64::from_le_bytes(bytes(r)?);
-        r.seek(SeekFrom::Start(20 + size.next_multiple_of(2)))?;
+        let _sample_count = bytes::<8>(r)?;
+        if u32::from_le_bytes(bytes(r)?) != 0 {
+            return Err(unsupported("RF64 ancillary chunk size table"));
+        }
+        let next = 20 + size.next_multiple_of(2);
+        if next > end {
+            return Err(invalid("ds64 exceeds RF64 extent"));
+        }
+        r.seek(SeekFrom::Start(next))?;
         (end, Some(data))
     };
     if end > len {
@@ -181,6 +194,7 @@ fn wave(r: &mut MediaSourceStream<'_>, wide: bool, len: u64) -> io::Result<(Pcm,
     }
     let mut format = None;
     for _ in 0..65536 {
+        crate::check_active(alive)?;
         let header = r.stream_position()?;
         if header >= end {
             break;
@@ -303,6 +317,7 @@ impl LinearReader {
     pub(super) fn open(
         mut source: MediaSourceStream<'static>,
         marker: [u8; 4],
+        alive: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
         let len = source
             .byte_len()
@@ -310,9 +325,9 @@ impl LinearReader {
         source.seek(SeekFrom::Start(4))?;
         let (format, (pcm, start, size)) = match &marker {
             b".snd" => (AU, au(&mut source, len)?),
-            b"RF64" => (RF64, wave(&mut source, false, len)?),
-            b"BW64" => (BW64, wave(&mut source, false, len)?),
-            b"riff" => (W64, wave(&mut source, true, len)?),
+            b"RF64" => (RF64, wave(&mut source, false, len, alive)?),
+            b"BW64" => (BW64, wave(&mut source, false, len, alive)?),
+            b"riff" => (W64, wave(&mut source, true, len, alive)?),
             _ => return Err(unsupported("Unrecognized linear PCM container")),
         };
         if !(8000..=384000).contains(&pcm.rate) || size > len - start || size % pcm.stride != 0 {

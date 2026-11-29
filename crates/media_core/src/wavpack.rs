@@ -45,6 +45,7 @@ pub(super) struct WavPackReader {
     bits: u32,
     layout: ChannelLayout,
     float: bool,
+    precision: u32,
     length: u64,
     cursor: u64,
     offset: u64,
@@ -68,10 +69,19 @@ impl WavPackReader {
             .total_samples_in_file()
             .ok_or_else(|| unsupported("WavPack has no declared frame count"))?
             .into();
+        let bits = u32::from(h.flags.bytes_per_sample()) * 8;
+        let precision = bits
+            .checked_sub(u32::from(h.flags.left_shift))
+            .filter(|&n| n > 0)
+            .ok_or_else(|| invalid("Invalid WavPack precision"))?;
+        if first.end() > length {
+            return Err(invalid("WavPack block exceeds declared length"));
+        }
         Ok(Self {
             source,
             rate,
-            bits: u32::from(h.flags.bytes_per_sample()) * 8,
+            bits,
+            precision,
             layout: ChannelLayout::Speakers(if h.flags.mono { 4 } else { 3 }),
             float: h.flags.float_data,
             length,
@@ -94,16 +104,13 @@ impl WavPackReader {
                 "lossless-integer"
             }),
             sample_rate: Some(self.rate),
-            bits_per_sample: Some(self.bits),
-            channel_layout: Some(
-                if self.layout.count() == 1 {
-                    "[FC]"
-                } else {
-                    "[FL,FR]"
-                }
-                .into(),
-            ),
+            bits_per_sample: Some(self.precision),
+            channel_layout: Some(self.layout),
+            bits_per_coded_sample: Some(self.precision),
+            profile_code: None,
             language: None,
+            time_base: Some((1, self.rate)),
+            start_timestamp: Some(0),
             estimated_seconds: Some(self.length as f64 / f64::from(self.rate)),
         }
     }
@@ -115,6 +122,7 @@ impl WavPackReader {
             || h.end() > self.length
             || f.standard_sample_rate() != Some(self.rate)
             || usize::from(f.channels_in_block()) != self.layout.count()
+            || u32::from(f.left_shift) != self.bits - self.precision
             || f.float_data != self.float
             || u32::from(f.bytes_per_sample()) * 8 != self.bits
         {
@@ -143,7 +151,7 @@ impl ReadAudio for WavPackReader {
     fn stream_id(&self) -> u32 {
         0
     }
-    fn seek(&mut self, frame: u64) -> io::Result<()> {
+    fn seek(&mut self, frame: u64, alive: &dyn Fn() -> bool) -> io::Result<()> {
         if frame > self.length {
             return Err(invalid("Seek past WavPack end"));
         }
@@ -154,6 +162,7 @@ impl ReadAudio for WavPackReader {
                 - 1;
             let (mut first, mut offset) = self.checkpoints[i];
             loop {
+                crate::check_active(alive)?;
                 let h = self.header_at(offset)?;
                 if u64::from(h.parsed.block_index) != first {
                     return Err(invalid("Discontinuous WavPack block index"));
@@ -173,7 +182,7 @@ impl ReadAudio for WavPackReader {
         self.cursor = frame;
         Ok(())
     }
-    fn next_block(&mut self) -> io::Result<Option<PcmBlock<'_>>> {
+    fn next_block(&mut self, _: &dyn Fn() -> bool) -> io::Result<Option<PcmBlock<'_>>> {
         if self.cursor == self.length {
             return Ok(None);
         }
