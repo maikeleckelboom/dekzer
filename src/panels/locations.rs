@@ -462,9 +462,12 @@ impl LocationsPanel {
             } else {
                 Disclosure::slot().into_any_element()
             };
+            // The row covers Kit's whole item, so its selection is the only one
+            // that shows.
             let content = h_flex()
                 .id("location-row")
-                .size_full()
+                .w_full()
+                .h(px(ROW))
                 .gap(px(4.))
                 .min_w_0()
                 .items_center()
@@ -478,6 +481,9 @@ impl LocationsPanel {
                 })
                 .pl(px(10. + depth as f32 * INDENT))
                 .pr(px(14.))
+                // As in Library, the selected folder takes the surface of the
+                // browser it opens in, across the full width of the sidebar.
+                .when(selected, |d| d.bg(m.canvas))
                 .when(!available, |d| d.opacity(0.45))
                 .child(expander)
                 .child(
@@ -592,7 +598,7 @@ impl LocationsPanel {
             ListItem::new(row_id)
                 .h(px(ROW))
                 .p_0()
-                .rounded(px(crate::theme::size::RADIUS))
+                .rounded_none()
                 .child(content)
         })
         .context_menu(move |_, entry, menu, _, cx| {

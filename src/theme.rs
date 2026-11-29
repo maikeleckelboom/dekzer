@@ -209,7 +209,7 @@ pub mod size {
     /// Table, tree and list rows.
     pub const ROW: f32 = 32.;
     /// Destinations in the Library sidebar.
-    pub const NAV_ROW: f32 = 34.;
+    pub const NAV_ROW: f32 = 32.;
     /// A standard control, such as a text field or labeled button.
     pub const CONTROL: f32 = 32.;
     /// An icon button inside a toolbar or header.
@@ -225,7 +225,7 @@ pub mod size {
     /// Space between groups of related controls.
     pub const GAP: f32 = 8.;
     /// Space between sections of a list, such as Library's.
-    pub const SECTION: f32 = 16.;
+    pub const SECTION: f32 = 18.;
 
     // Shape.
     /// Controls, rows and selection. Tabs are square: they continue into

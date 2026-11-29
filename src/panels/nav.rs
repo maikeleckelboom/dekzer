@@ -47,18 +47,23 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
 
 /// The leading icon column every navigation row shares.
 pub const ICON: f32 = crate::theme::size::ICON;
-/// Space between the leading icon column and the label.
-const ICON_GAP: f32 = 4.;
-const ROW_GAP: f32 = 6.;
-/// A row's distance from the sidebar's edges. With the row's own padding
-/// and focus border, its icon column lines up with the sheet label above.
-const ROW_MARGIN: f32 = 7.;
-const ROW_PADDING: f32 = 8.;
-/// Section headings: quieter and shorter than the rows they introduce.
+/// Space between the leading icon and the label.
+const ICON_GAP: f32 = 10.;
+/// The sidebar's one text edge. Sheet labels, section headings and every
+/// row's icon start here, so the sidebar reads as a single column.
+pub const EDGE: f32 = crate::workspace::skin::TAB_X;
+/// Section headings: smaller and stronger than the rows they introduce,
+/// sitting close to their first row and well clear of the section above.
 pub const HEADING_ROW: f32 = 28.;
+/// Space above a section heading.
+pub const SECTION_GAP: f32 = crate::theme::size::SECTION;
+/// Space between groups of destinations within a section.
+pub const GROUP_GAP: f32 = 10.;
 
 /// The surface every navigation row shares: height, insets, hover,
-/// selection and keyboard focus. Rows add their own leading column and label.
+/// selection and keyboard focus. Rows run the full width of the sidebar.
+/// The selected one takes the surface of the browser it opens in, as a
+/// selected tab takes its panel's; the pointer lifts a row halfway there.
 pub fn nav_surface(
     id: ElementId,
     label: SharedString,
@@ -73,53 +78,49 @@ pub fn nav_surface(
         .key_context("NavigationRow")
         .focusable()
         .tab_stop(true)
+        .w_full()
         .h(px(ROW))
-        .mx(px(ROW_MARGIN))
-        .px(px(ROW_PADDING))
-        .gap(px(ROW_GAP))
-        .rounded(px(crate::theme::size::RADIUS))
+        // The focus border is part of the edge inset.
+        .pl(px(EDGE - 1.))
+        .pr(px(EDGE - 1.))
+        .gap(px(ICON_GAP))
         .flex_shrink_0()
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
         .text_color(if selected { m.text } else { m.text_muted })
-        .when(selected, |d| d.bg(m.selected))
-        .when(!selected, |d| d.hover(|d| d.bg(m.hover).text_color(m.text)))
+        .when(selected, |d| d.bg(m.canvas))
+        .when(!selected, |d| {
+            d.hover(|d| {
+                d.bg(m.chrome.blend(m.canvas.opacity(0.5)))
+                    .text_color(m.text)
+            })
+        })
         // Keyboard focus outlines the row inside a border it always reserves.
         .border_1()
         .border_color(transparent_black())
         .focus_visible(|d| d.text_color(m.text).border_color(m.focus_line()))
 }
 
-/// Every Library row shares the same leading icon and label columns. A
-/// destination names itself with its icon. Collections and playlists leave
-/// the column empty: their heading already says what they are, and the
-/// indent shows that they belong to it.
+/// A Library row: an icon that says what the destination is, and its name.
 pub fn nav_row(
     id: ElementId,
-    icon: Option<Icon>,
+    icon: Icon,
     label: SharedString,
     selected: bool,
     m: &Materials,
 ) -> Stateful<Div> {
     nav_surface(id, label.clone(), selected, m)
-        .child(match icon {
-            Some(icon) => icon
-                .size(px(ICON))
-                .flex_shrink_0()
-                .mr(px(ICON_GAP))
-                .text_color(if selected { m.accent } else { m.text_faint })
-                .into_any_element(),
-            None => div()
-                .w(px(ICON + ICON_GAP))
-                .flex_shrink_0()
-                .into_any_element(),
-        })
+        .child(icon.size(px(ICON)).flex_shrink_0().text_color(if selected {
+            m.accent
+        } else {
+            m.text_faint
+        }))
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
-/// A Library section heading: a quiet label with its disclosure beside it.
-/// The section's add button stays in place and appears with the pointer or
-/// keyboard focus, so the heading never shifts.
+/// A Library section heading: a short, semibold label with its disclosure
+/// beside it. The section's add button stays in place and appears with the
+/// pointer or keyboard focus, so the heading never shifts.
 pub fn section_row(
     id: ElementId,
     title: SharedString,
@@ -133,9 +134,11 @@ pub fn section_row(
     nav_surface(id, format!("Browse {title}").into(), selected, m)
         .group(group.clone())
         .h(px(HEADING_ROW))
+        .pr(px(EDGE - 7.))
+        .gap(px(2.))
         .aria_expanded(open)
         .text_size(px(crate::theme::size::LABEL))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .when(!selected, |d| d.text_color(m.text_faint))
         .child(
             div()

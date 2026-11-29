@@ -12,7 +12,7 @@ mod media_tests;
 mod recovery;
 mod search;
 mod sidebar;
-mod skin;
+pub(crate) mod skin;
 
 use crate::{
     audio::Command,

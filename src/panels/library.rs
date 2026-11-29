@@ -6,7 +6,7 @@
 //! dropped on a playlist are added to it as new entries.
 use super::{
     Destination, PaneContent, PanelType, Router, Services,
-    nav::{DraggedFolder, ICON, ROW, nav_row, section_row},
+    nav::{DraggedFolder, EDGE, GROUP_GAP, ICON, ROW, SECTION_GAP, nav_row, section_row},
 };
 use crate::{
     audio::Command,
@@ -74,11 +74,6 @@ enum Section {
 /// Something saved with the panel changed.
 struct LibraryChanged;
 impl EventEmitter<LibraryChanged> for LibraryPanel {}
-
-/// Space above a section heading, separating it from the previous section.
-const SECTION_GAP: f32 = crate::theme::size::SECTION;
-/// Space between exploring the library and personal listening destinations.
-const GROUP_GAP: f32 = 12.;
 
 pub struct LibraryPanel {
     catalog: Entity<Catalog>,
@@ -299,7 +294,7 @@ impl LibraryPanel {
         let router = self.router.clone();
         let target = location.clone();
         Self::opens(
-            nav_row(id.into(), Some(icon), label.into(), selected, m).mt(px(gap)),
+            nav_row(id.into(), icon, label.into(), selected, m).mt(px(gap)),
             &self.router,
             location,
         )
@@ -321,7 +316,7 @@ impl LibraryPanel {
                 Self::opens(
                     nav_row(
                         "all-music".into(),
-                        Some(Icon::new(IconName::Library)),
+                        Icon::new(IconName::Library),
                         "All Music".into(),
                         matches!(
                             location,
@@ -372,7 +367,7 @@ impl LibraryPanel {
             Self::opens(
                 nav_row(
                     "recently-played".into(),
-                    Some(Icon::new(IconName::Clock)),
+                    Icon::new(IconName::Clock),
                     "Recently Played".into(),
                     location == Some(Location::RecentlyPlayed),
                     &m,
@@ -413,9 +408,15 @@ impl LibraryPanel {
                 _ => false,
             };
             let view = Location::Library(Some(id));
+            // A collection is a folder on disk: the icon says whether it can
+            // be reached.
             let row = nav_row(
                 ("collection", id as usize).into(),
-                None,
+                Icon::new(if c.online {
+                    IconName::Folder
+                } else {
+                    IconName::FolderX
+                }),
                 c.root.name.clone().into(),
                 selected,
                 &m,
@@ -558,9 +559,8 @@ impl LibraryPanel {
                 rows.push(
                     h_flex()
                         .h(px(ROW))
-                        .mx(px(7.))
-                        .pl(px(9.))
-                        .pr(px(9.))
+                        .pl(px(EDGE))
+                        .pr(px(EDGE - 4.))
                         .gap(px(6.))
                         .flex_shrink_0()
                         .items_center()
@@ -571,7 +571,13 @@ impl LibraryPanel {
                                 cx.notify();
                             }
                         }))
-                        .child(div().w(px(ICON + 4.)).flex_shrink_0())
+                        .child(
+                            Icon::new(IconName::ListMusic)
+                                .size(px(ICON))
+                                .flex_shrink_0()
+                                .mr(px(4.))
+                                .text_color(m.text_faint),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -584,7 +590,7 @@ impl LibraryPanel {
             }
             let row = nav_row(
                 ("playlist", id as usize).into(),
-                None,
+                Icon::new(IconName::ListMusic),
                 p.name.clone().into(),
                 selected,
                 &m,
@@ -708,9 +714,8 @@ impl Render for LibraryPanel {
                     .id("library")
                     .flex_1()
                     .min_h_0()
-                    .pt(px(8.))
-                    .pb(px(8.))
-                    .gap(px(2.))
+                    .pt(px(6.))
+                    .pb(px(12.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(self.render_rows(cx)),
