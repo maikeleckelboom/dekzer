@@ -58,7 +58,11 @@ pub struct ClosedPanel {
 pub struct Profile {
     pub volume: f32,
     pub full_cd: bool,
-    pub show_levels: bool,
+    /// The technical level readout beside the volume. The title bar's
+    /// master output meter is always shown.
+    pub detailed_levels: bool,
+    /// Where the player's waveform runs.
+    pub wave_layout: crate::player::WaveLayout,
     /// The dock layout, with every panel instance's own state. A layout with
     /// another version is replaced by the default layout.
     pub layout: Option<DockAreaState>,
@@ -79,7 +83,8 @@ impl Default for Profile {
         Self {
             volume: 0.65,
             full_cd: false,
-            show_levels: true,
+            detailed_levels: false,
+            wave_layout: Default::default(),
             layout: None,
             workspace: WorkspaceState::default(),
             table_layouts: None,

@@ -344,11 +344,9 @@ impl Render for LocationBar {
                 let physical = address.is_some();
                 menu.when_some(address.clone(), |menu, copy| {
                     menu.item(
-                        PopupMenuItem::new("Copy Address")
-                            .icon(IconName::Copy)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                            }),
+                        PopupMenuItem::new("Copy Address").on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        }),
                     )
                 })
                 .item(
@@ -357,7 +355,6 @@ impl Render for LocationBar {
                     } else {
                         "Go to Folder or File…"
                     })
-                    .icon(IconName::Pencil)
                     .action(Box::new(crate::workspace::FocusLocation)),
                 )
             })

@@ -60,6 +60,10 @@ pub const HEART_FILL: &str = "icons/heart-fill.svg";
 /// button's metal face.
 pub const PLAY_FILL: &str = "icons/play-fill.svg";
 pub const PAUSE_FILL: &str = "icons/pause-fill.svg";
+/// Filled variants of Lucide's skip back and skip forward (ISC license), so
+/// Previous and Next share the play button's solid glyphs.
+pub const SKIP_BACK_FILL: &str = "icons/skip-back-fill.svg";
+pub const SKIP_FORWARD_FILL: &str = "icons/skip-forward-fill.svg";
 pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
@@ -70,6 +74,8 @@ impl AssetSource for Assets {
             "icons/heart-fill.svg",
             "icons/play-fill.svg",
             "icons/pause-fill.svg",
+            "icons/skip-back-fill.svg",
+            "icons/skip-forward-fill.svg",
             "files/16/folder.svg",
             "files/20/folder-music.svg",
             "files/20/drive.svg"

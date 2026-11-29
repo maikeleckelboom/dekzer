@@ -1,91 +1,6 @@
-//! Local utility-pair commands. The dock owns pane lifetimes, geometry,
-//! dividers and drag targets in both arrangements.
+//! Sidebar visibility and the queue's sidebar. The dock owns pane lifetimes,
+//! geometry, dividers and drag targets.
 use super::*;
-use gpui_kit::base::Placement;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum SidebarAction {
-    Stack { below: PanelId, group: NodeId },
-    Group { bottom: PanelId, top: NodeId },
-}
-
-impl SidebarAction {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Stack { .. } => "Stack Vertically",
-            Self::Group { .. } => "Group as Tabs",
-        }
-    }
-
-    fn movement(self) -> (PanelId, InsertTarget) {
-        match self {
-            Self::Stack { below, group } => (
-                below,
-                InsertTarget::Split {
-                    node: group,
-                    placement: Placement::Bottom,
-                    size: None,
-                },
-            ),
-            Self::Group { bottom, top } => (
-                bottom,
-                InsertTarget::Tabs {
-                    node: top,
-                    ix: None,
-                    activate: false,
-                },
-            ),
-        }
-    }
-}
-
-/// Only offer a shortcut for a pair already sharing a group or vertical
-/// divider. Other placements remain under the user's normal dock controls.
-pub(super) fn arrangement(
-    tree: &PaneTree,
-    selected: PanelId,
-    peer: PanelId,
-) -> Option<SidebarAction> {
-    let group = tree.find_panel_node(selected)?;
-    let node = tree.find_node(group)?;
-    let PaneRef::Tabs { panels, .. } = node.kind() else {
-        return None;
-    };
-    if panels.len() == 2 && panels.contains(&peer) {
-        return Some(SidebarAction::Stack { below: peer, group });
-    }
-    if panels.len() != 1 {
-        return None;
-    }
-
-    let mut action = None;
-    tree.root().walk(&mut |node| {
-        if let PaneRef::Split {
-            axis: Axis::Vertical,
-            children,
-            ..
-        } = node.kind()
-        {
-            for pair in children.windows(2) {
-                if let (
-                    PaneRef::Tabs { panels: [top], .. },
-                    PaneRef::Tabs {
-                        panels: [bottom], ..
-                    },
-                ) = (pair[0].kind(), pair[1].kind())
-                    && ((*top == selected && *bottom == peer)
-                        || (*top == peer && *bottom == selected))
-                {
-                    action = Some(SidebarAction::Group {
-                        bottom: *bottom,
-                        top: pair[0].id(),
-                    });
-                }
-            }
-        }
-    });
-    action
-}
 
 impl Workspace {
     pub(super) fn sidebar_hidden(&self, side: Home) -> bool {
@@ -123,12 +38,12 @@ impl Workspace {
                 }
             }
         });
-        self.sync_queue_button(cx);
+        cx.notify();
         self.dock.update(cx, |_, cx| cx.notify());
     }
     // A custom layout may place Queue among browsers or visualizers. In
     // that case the control acts on Queue alone, preserving its companions.
-    fn queue_group(&self, cx: &App) -> Option<(Entity<Pane>, bool, bool)> {
+    pub(super) fn queue_group(&self, cx: &App) -> Option<(Entity<Pane>, bool, bool)> {
         let pane = self.pane_of_type(&panels::queue::QUEUE, cx)?;
         let id = Self::panel_id(&pane);
         let tree = self.center(cx);
@@ -155,17 +70,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn sync_queue_button(&self, cx: &mut Context<Self>) {
-        let shown = self
-            .queue_group(cx)
-            .is_some_and(|(_, sidebar, active)| if sidebar { !self.right_hidden } else { active });
-        self.services.player.update(cx, |p, cx| {
-            if p.queue_shown != shown {
-                p.queue_shown = shown;
-                cx.notify();
-            }
-        });
-    }
     pub(super) fn toggle_sidebar(&mut self, side: Home, w: &mut Window, cx: &mut Context<Self>) {
         match side {
             Home::Leading => self.left_hidden = !self.left_hidden,
@@ -181,120 +85,28 @@ impl Workspace {
         self.schedule_save(cx);
         cx.notify();
     }
-    pub(super) fn sidebar_button(&self, side: Home, cx: &mut Context<Self>) -> impl IntoElement {
-        // The button says what pressing it will do.
-        let verb = if self.sidebar_hidden(side) {
-            "Show"
+    /// The Library sidebar's button, at the title bar's leading edge. It
+    /// says what pressing it will do.
+    pub(super) fn sidebar_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = !self.sidebar_hidden(Home::Leading);
+        let label = if shown {
+            "Hide left sidebar"
         } else {
-            "Hide"
+            "Show left sidebar"
         };
-        let (id, icon, label, keys) = if side == Home::Leading {
-            (
-                "toggle-left",
-                IconName::PanelLeft,
-                "left sidebar",
-                "Ctrl+Alt+Left",
-            )
-        } else {
-            (
-                "toggle-right",
-                IconName::PanelRight,
-                "right sidebar",
-                "Ctrl+Alt+Right",
-            )
-        };
-        let label = format!("{verb} {label}");
-        let tip = format!("{label} · {keys}");
+        let m = *materials(cx);
         div().occlude().child(
-            Button::new(id)
+            Button::new("toggle-left")
                 .ghost()
                 .small()
-                .icon(Icon::new(icon).text_color(materials(cx).text_muted))
+                .icon(Icon::new(IconName::PanelLeft).text_color(if shown {
+                    m.text
+                } else {
+                    m.text_muted
+                }))
                 .accessibility_label(label)
-                .tooltip(tip)
-                .on_click(cx.listener(move |s, _, w, cx| s.toggle_sidebar(side, w, cx))),
+                .tooltip(format!("{label} · Ctrl+Alt+Left"))
+                .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(Home::Leading, w, cx))),
         )
-    }
-
-    pub(super) fn sidebar_action(&self, id: PanelId, cx: &App) -> Option<SidebarAction> {
-        let home = self.panes.get(&id)?.pane.read(cx).ty.home;
-        if home == Home::Main {
-            return None;
-        }
-        let tree = self.center(cx);
-        self.panes.iter().find_map(|(&peer, tracked)| {
-            (peer != id && tracked.pane.read(cx).ty.home == home)
-                .then(|| arrangement(&tree, id, peer))
-                .flatten()
-        })
-    }
-
-    pub(super) fn arrange_sidebar(
-        &mut self,
-        id: PanelId,
-        action: SidebarAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.sidebar_action(id, cx) != Some(action) {
-            return;
-        }
-        self.remember_layout(None, cx);
-        let (panel, target) = action.movement();
-        self.dock.update(cx, |dock, cx| {
-            dock.move_panel(panel, target, window, cx);
-            dock.select_panel(id, window, cx);
-        });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        Axis, InsertTarget, PaneRef, PaneTree, PanelId, Placement, RootKind, arrangement, px,
-    };
-
-    #[test]
-    fn stacking_in_either_order_and_regrouping_preserves_the_outer_slots() {
-        let [browser, first, second] = [1, 2, 3].map(PanelId::from_u64);
-        for (top, bottom) in [(first, second), (second, first)] {
-            let mut tree = PaneTree::new(RootKind::Split);
-            tree.split(tree.root().id(), browser, Placement::Right, Some(px(600.)));
-            tree.split(
-                tree.find_panel_node(browser).unwrap(),
-                first,
-                Placement::Left,
-                Some(px(220.)),
-            );
-            let group = tree.find_panel_node(first).unwrap();
-            tree.insert_panel(
-                second,
-                InsertTarget::Tabs {
-                    node: group,
-                    ix: None,
-                    activate: true,
-                },
-            );
-            let widths = |tree: &PaneTree| match tree.root().kind() {
-                PaneRef::Split {
-                    axis: Axis::Horizontal,
-                    sizes,
-                    ..
-                } => sizes.to_vec(),
-                _ => panic!("expected outer columns"),
-            };
-            let original = widths(&tree);
-            let browser_node = tree.find_panel_node(browser);
-            let (panel, target) = arrangement(&tree, top, bottom).unwrap().movement();
-            tree.move_panel(panel, target);
-            assert_eq!(tree.panels().collect::<Vec<_>>(), [top, bottom, browser]);
-            assert_eq!(widths(&tree), original);
-            assert_eq!(tree.find_panel_node(browser), browser_node);
-            assert_eq!(arrangement(&tree, top, browser), None);
-            let (panel, target) = arrangement(&tree, bottom, top).unwrap().movement();
-            tree.move_panel(panel, target);
-            assert_eq!(tree.find_panel_node(top), tree.find_panel_node(bottom));
-            assert_eq!(widths(&tree), original);
-        }
     }
 }

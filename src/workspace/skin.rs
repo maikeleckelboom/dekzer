@@ -43,6 +43,11 @@ const TAB_ICON: f32 = crate::theme::size::ICON_SMALL;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;
+/// The recess left above a selected tab, so it reads as a sheet rising
+/// from the panel rather than a block in the strip.
+const TAB_LIFT: f32 = 4.;
+/// The concave corners where a selected tab meets its panel.
+const TAB_FLARE: f32 = 6.;
 
 /// Shared panel commands and hover activation for all dock groups.
 pub struct SkinState {
@@ -248,6 +253,8 @@ impl TabGroupRenderer for Tabs {
         if tabs.is_empty() {
             return Empty.into_any_element();
         }
+        // A group of sidebar panels presents navigation sheets. Any group
+        // that holds a content panel presents workspace tabs throughout.
         let utility = tabs.iter().all(|&ix| is_utility(&group.panels()[ix], cx));
         let m = *materials(cx);
         let node = group.node();
@@ -259,7 +266,7 @@ impl TabGroupRenderer for Tabs {
         let shown = editing.unwrap_or(selected);
         let tabs: Vec<_> = tabs
             .into_iter()
-            .map(|ix| (ix, tabs::label_width(group, ix, window, cx)))
+            .map(|ix| (ix, tabs::label_width(group, ix, utility, window, cx)))
             .collect();
         let group = group.clone();
         let state = self.state.clone();
@@ -267,16 +274,35 @@ impl TabGroupRenderer for Tabs {
             let snap = |width| window.pixel_snap(px(width));
             let gap = snap(tabs::SPACING);
             let labels = tabs::TabLabels::new(&tabs, gap);
-            let widths = labels.fit(size.width, snap);
+            let mut widths = labels.fit(size.width, snap);
             let overflow = widths.overflow;
             let inline = !overflow && tabs.len() > 1;
+            // A sidebar's navigation sheets share its width equally, so they
+            // read as related surfaces rather than a row of document tabs.
+            let sheet = (utility && inline)
+                .then(|| {
+                    let count = tabs.len() as f32;
+                    let free = size.width - snap(crate::theme::size::TAB_DROP) - gap * (count - 1.);
+                    px((f32::from(free) / count).floor())
+                })
+                .filter(|share| tabs.iter().all(|&(_, natural)| natural <= *share));
+            if let Some(share) = sheet {
+                widths.tabs = share * tabs.len() as f32 + gap * (tabs.len() - 1) as f32;
+            }
             let visible: Vec<_> = tabs
                 .iter()
                 .filter(|&&(ix, _)| !overflow || ix == shown)
                 .map(|&(ix, natural)| {
-                    let width = if inline { natural } else { widths.tabs };
+                    let width = match sheet {
+                        Some(share) => share,
+                        None if inline => natural,
+                        None => widths.tabs,
+                    };
                     let compact_width = (width < natural).then_some(width);
-                    (ix, tab(&group, ix, &state, width, compact_width, cx))
+                    (
+                        ix,
+                        tab(&group, ix, &state, width, compact_width, utility, cx),
+                    )
                 })
                 .collect();
             let bounds = Rc::new(RefCell::new(Vec::new()));
@@ -442,7 +468,7 @@ fn is_utility(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>, cx: &Ap
 }
 
 /// One tab: icon, label and a close button that shows on the selected or
-/// hovered tab. It selects on click, closes on middle-click, drags to another
+/// hovered tab. As a navigation sheet (`sheet`) it shows its label alone. It selects on click, closes on middle-click, drags to another
 /// group or edge, takes tabs dropped on it, and opens when a track or folder
 /// rests over it while being dragged.
 fn tab(
@@ -451,6 +477,7 @@ fn tab(
     state: &Rc<SkinState>,
     width: Pixels,
     compact_width: Option<Pixels>,
+    sheet: bool,
     cx: &mut App,
 ) -> AnyElement {
     let m = *materials(cx);
@@ -462,7 +489,8 @@ fn tab(
         .as_ref()
         .and_then(|p| super::browser_of(p, cx))
         .is_some_and(|browser| browser.read(cx).active);
-    // The panel the listener is working in; its selected tab carries a rule.
+    // The panel the listener is working in: its selected tab's label is at
+    // full strength, while another group's selected tab rests a step back.
     let active_pane = pane.as_ref().is_some_and(|p| p.read(cx).is_active());
     let selected = group.active_panel().map(|p| p.panel_id(cx)) == Some(id);
     let (label, icon, renaming, accepts_folder) = match &pane {
@@ -534,6 +562,8 @@ fn tab(
     let drag = (!editing && group.is_draggable())
         .then(|| group.drag_panel(ix, cx))
         .flatten();
+    // A selected workspace tab takes its panel's canvas. A sidebar's
+    // selected sheet takes the sidebar's own surface.
     let surface = if utility { m.chrome } else { m.canvas };
     let tab = h_flex()
         .id(("tab", id.as_u64()))
@@ -547,8 +577,13 @@ fn tab(
         .h(px(STRIP_HEIGHT))
         .w(width)
         .min_w_0()
-        .pl(px(TAB_X))
-        .pr(px(if utility { TAB_X } else { TAB_END }))
+        .pt(px(TAB_LIFT))
+        .pl(px(TAB_X + TAB_FLARE / 2.))
+        .pr(px(if sheet {
+            TAB_X
+        } else {
+            TAB_END + TAB_FLARE / 2.
+        }))
         .gap(px(TAB_GAP))
         .flex_shrink_0()
         .rounded_t(px(crate::theme::size::TAB_RADIUS))
@@ -557,29 +592,33 @@ fn tab(
         .border_color(transparent_black())
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
-        .overflow_hidden()
-        .text_color(if selected { m.text } else { m.text_muted })
-        .when(selected, |d| d.bg(surface))
-        .when(selected && active_pane, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(crate::theme::size::TAB_RADIUS))
-                    .right(px(crate::theme::size::TAB_RADIUS))
-                    .h(px(2.))
-                    .rounded_b(px(1.))
-                    .bg(m.accent),
-            )
+        // No clip here: GPUI clips inside the border, which would cut the
+        // sheet off a pixel above the panel. The strip clips the tabs.
+        .text_color(match (selected, sheet) {
+            (true, true) => m.text,
+            (true, false) if active_pane => m.text,
+            (false, true) => m.text_faint,
+            _ => m.text_muted,
         })
-        .hover(move |d| {
-            if selected {
-                d
-            } else {
-                d.bg(m.hover).text_color(m.text)
-            }
+        .when(selected && sheet, |d| d.font_weight(FontWeight::MEDIUM))
+        .child(if selected {
+            sheet_surface(surface, m.line).into_any_element()
+        } else {
+            // Hover lightens the place the sheet would rise from.
+            div()
+                .absolute()
+                .top(px(TAB_LIFT - 1.))
+                .bottom(px(TAB_LIFT - 1.))
+                .left(px(TAB_FLARE - 1.))
+                .right(px(TAB_FLARE - 1.))
+                .rounded(px(crate::theme::size::TAB_RADIUS))
+                .invisible()
+                .group_hover(hover_group.clone(), |d| d.visible())
+                .bg(m.hover)
+                .into_any_element()
         })
-        .when(!utility, |d| {
+        .when(!selected, |d| d.hover(|d| d.text_color(m.text)))
+        .when(!sheet, |d| {
             d.child(
                 icon.size(px(TAB_ICON))
                     .flex_shrink_0()
@@ -595,7 +634,7 @@ fn tab(
         .child(label_element)
         // Keep hover geometry stable. In overflow the tab menu and middle
         // click still close the panel when its label needs this space.
-        .when(!utility && !editing && fits_close, |d| {
+        .when(!sheet && !editing && fits_close, |d| {
             d.child(
                 div()
                     .id(("tab-close", id.as_u64()))
@@ -672,10 +711,65 @@ fn tab(
             })
         });
     tab.context_menu(move |menu, w, cx| match &menu_pane {
-        Some(pane) => super::tab_menu(&workspace, pane, menu, w, cx),
+        Some(pane) => super::tab_menu(pane, menu, w, cx),
         None => menu,
     })
     .into_any_element()
+}
+
+/// The selected tab's surface: rounded where it rises from the strip and
+/// flared where it meets the panel below, so tab and panel are one sheet.
+/// A hairline edge follows its rim, so a dark sheet still separates from the
+/// recess around it; the edge stops where the sheet joins the panel.
+fn sheet_surface(color: Hsla, edge: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if let Some(path) = sheet_path(bounds, false) {
+                window.paint_path(path, color);
+            }
+            let inset = Bounds::new(
+                bounds.origin + point(px(0.), px(0.5)),
+                bounds.size - size(px(0.), px(0.5)),
+            );
+            if let Some(path) = sheet_path(inset, true) {
+                window.paint_path(path, edge);
+            }
+        },
+    )
+    // Absolute children are placed inside the tab's reserved focus border;
+    // reach back over it so the sheet meets the panel with no seam.
+    .absolute()
+    .top(px(-1.))
+    .bottom(px(-1.))
+    .left(px(-1.))
+    .right(px(-1.))
+}
+
+fn sheet_path(b: Bounds<Pixels>, stroke: bool) -> Option<Path<Pixels>> {
+    let (radius, flare) = (px(crate::theme::size::TAB_RADIUS + 1.), px(TAB_FLARE));
+    let (left, right) = (b.left() + flare, b.right() - flare);
+    let (top, bottom) = (b.top() + px(TAB_LIFT), b.bottom());
+    if right - left < radius * 2. {
+        return None;
+    }
+    let mut path = if stroke {
+        PathBuilder::stroke(px(1.))
+    } else {
+        PathBuilder::fill()
+    };
+    path.move_to(point(b.left(), bottom));
+    path.curve_to(point(left, bottom - flare), point(left, bottom));
+    path.line_to(point(left, top + radius));
+    path.curve_to(point(left + radius, top), point(left, top));
+    path.line_to(point(right - radius, top));
+    path.curve_to(point(right, top + radius), point(right, top));
+    path.line_to(point(right, bottom - flare));
+    path.curve_to(point(b.right(), bottom), point(right, bottom));
+    if !stroke {
+        path.close();
+    }
+    path.build().ok()
 }
 
 /// What follows the pointer while a tab is dragged.

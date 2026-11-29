@@ -79,7 +79,8 @@ impl Layout {
             ContextKind::Disc => &[Number, Title, Artist, Length, Favorite],
             ContextKind::Favorites => &[Cover, Title, Artist, Album, Length],
             ContextKind::Shelf => SHELF_FIELDS,
-            ContextKind::Tree => &[Title, Artist, Count, Length, Format],
+            // The hierarchy is the point: names, then how much each holds.
+            ContextKind::Tree => &[Title, Count, Length],
             ContextKind::Artists => ARTIST_FIELDS,
             _ => &[Cover, Title, Artist, Album, Length, Favorite],
         };
@@ -610,12 +611,12 @@ mod tests {
         let scrolling = |viewport: f32| layout.scrolling(&layout.widths(viewport), viewport);
         // Text columns give way to their minimums first. Then the right pair
         // still fits, and the inner left pin scrolls before the outer one.
-        assert_eq!(scrolling(200.), 0..5);
-        assert_eq!(scrolling(202.), 0..4);
-        assert_eq!(scrolling(334.), 1..4);
-        assert_eq!(scrolling(420.), 2..4);
+        assert_eq!(scrolling(170.), 0..5);
+        assert_eq!(scrolling(172.), 0..4);
+        assert_eq!(scrolling(304.), 1..4);
+        assert_eq!(scrolling(390.), 2..4);
         assert_eq!(scrolling(1000.), 2..4);
-        assert_eq!(layout.widths(200.), layout.widths(420.));
+        assert_eq!(layout.widths(170.), layout.widths(390.));
         assert_eq!(serde_json::to_value(layout).unwrap(), saved);
     }
     #[test]

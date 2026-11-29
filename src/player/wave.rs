@@ -6,7 +6,6 @@ use crate::{
     overview::{self, Surface, Texture, Viewport},
     timeline::{Overview, Source},
 };
-use gpui_kit::component::Selectable;
 use std::time::Instant;
 use std::{cell::RefCell, collections::BTreeMap};
 use waveform::{EvidencePage as Page, Role as WaveRole};
@@ -460,56 +459,50 @@ impl Player {
     /// Tabs on the timeline lane's upper edge name what the lane shows. The
     /// selected perspective shares the lane's surface and opens into it. A
     /// recording without a CD context offers only Track.
-    pub(super) fn perspectives(
+    /// The waveform's scope, at the end of the timeline lane: the playing
+    /// track, or the whole CD it belongs to. A recording that is not part
+    /// of a CD has only one scope, so nothing is shown.
+    pub(super) fn scope_selector(
         &self,
         overview: Option<Overview>,
         m: &Materials,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<AnyElement> {
+        let overview = overview?;
         let reason = self
             .unavailable
             .as_deref()
             .or_else(|| self.program.as_ref()?.limitation.as_deref());
         let mut row = h_flex()
-            .id("wave-perspectives")
+            .id("wave-scope")
             .role(Role::TabList)
-            .aria_label("Waveform perspective")
-            .h(px(PERSPECTIVE_HEIGHT))
-            .items_end();
-        let choices = match &overview {
-            Some(overview) => vec![
-                ("wave-track", "Track", false),
-                ("wave-disc", overview.label, true),
-            ],
-            None => vec![("wave-track", "Track", false)],
-        };
-        for (id, label, full) in choices {
-            let enabled = !full || overview.as_ref().is_some_and(|o| o.enabled);
+            .aria_label("Waveform scope")
+            .flex_shrink_0()
+            .h(px(22.))
+            .pl(px(6.))
+            .border_l_1()
+            .border_color(m.text.opacity(0.12))
+            .items_center();
+        for (id, label, full) in [
+            ("wave-track", "Track", false),
+            ("wave-disc", overview.label, true),
+        ] {
+            let enabled = !full || overview.enabled;
             let selected = self.disc_view() == full;
-            let tip = match &overview {
-                Some(o) if full && !enabled => o.unavailable_tip(reason, self.program.is_none()),
-                Some(_) => format!("{label} waveform · Alt+W"),
-                None => "The waveform of this recording".into(),
+            let tip = if full && !enabled {
+                overview.unavailable_tip(reason, self.program.is_none())
+            } else {
+                format!("{label} waveform · Alt+W")
             };
             row = row.child(
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .h_full()
-                    .px(px(10.))
-                    .rounded(px(0.))
-                    .rounded_t(px(crate::theme::size::RADIUS))
-                    .label(label)
-                    .text_size(px(crate::theme::size::TEXT_SMALL))
-                    .text_color(if selected { m.text } else { m.text_faint })
-                    .selected(selected)
-                    .when(selected, |b| b.bg(m.wave.lane))
+                crate::panels::header::scope_choice(id, label, selected, m)
+                    .h(px(22.))
                     .disabled(!enabled)
                     .tooltip(tip)
                     .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(full, cx))),
             );
         }
-        row
+        Some(row.into_any_element())
     }
     pub(super) fn waveform(
         &self,

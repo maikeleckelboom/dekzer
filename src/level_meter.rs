@@ -1,5 +1,10 @@
-//! Native level display. The player samples it on its existing visible transport
-//! updates (~25 Hz); it owns no timer, audio buffers or playback commands.
+//! Native level displays. The player samples them on its existing visible
+//! transport updates (~25 Hz); they own no timer, audio buffers or playback
+//! commands.
+//!
+//! Both presentations read the same tap on Kira's main track: after
+//! Disqro's volume and mute, before the output clamp and anything Windows
+//! does downstream. That makes them master output meters.
 use crate::{
     levels::{Levels, dbfs},
     signal::{LevelReader, SignalMonitor},
@@ -53,31 +58,80 @@ impl Lane {
     }
 }
 
+/// How a meter presents the same measurement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Presentation {
+    /// Continuous RMS bars with peak and hold markers and a dBFS scale, for
+    /// listeners who want technical readings.
+    Detailed(Axis),
+    /// Two short rows of segments in the title bar: quiet at rest, lit by
+    /// the signal while playing.
+    Segments,
+}
+
+/// The level at which each output segment lights, in dBFS. Resolution
+/// gathers toward full scale, where listening decisions are made.
+const SEGMENTS: [f32; 16] = [
+    -48., -42., -36., -31., -27., -23., -20., -17., -14., -12., -10., -8., -6., -4., -2., -0.5,
+];
+/// The first segment drawn in the warning color.
+const HOT_SEGMENT: usize = 14;
+const SEGMENT_WIDTH: f32 = 4.;
+const SEGMENT_HEIGHT: f32 = 3.;
+const SEGMENT_GAP: f32 = 2.;
+const ROW_GAP: f32 = 3.;
+
+/// How many segments `db` lights.
+fn lit(db: f32) -> usize {
+    SEGMENTS.iter().take_while(|&&at| db >= at).count()
+}
+
+/// The output meter's width, so the title bar can reserve it.
+pub(crate) const SEGMENTS_WIDTH: f32 =
+    SEGMENTS.len() as f32 * (SEGMENT_WIDTH + SEGMENT_GAP) - SEGMENT_GAP;
+
 pub(crate) struct LevelMeter {
     monitor: SignalMonitor,
     reader: Option<LevelReader>,
     epoch: u64,
     lanes: [Lane; 2],
     last: Instant,
-    axis: Axis,
+    presentation: Presentation,
     measured: Levels,
 }
 
 impl LevelMeter {
-    pub fn new(monitor: SignalMonitor, axis: Axis) -> Self {
+    pub fn new(monitor: SignalMonitor, presentation: Presentation) -> Self {
         Self {
             monitor,
             reader: None,
             epoch: 0,
             lanes: Default::default(),
             last: Instant::now(),
-            axis,
+            presentation,
             measured: Levels::default(),
         }
     }
 
+    /// What the display shows, at the precision it can show it. Movement
+    /// below this precision never repaints.
+    fn appearance(&self) -> [[i32; 4]; 2] {
+        self.lanes.map(|lane| match self.presentation {
+            Presentation::Detailed(_) => {
+                let ([rms, peak, held], over) = lane.appearance();
+                [rms, peak, held, over as i32]
+            }
+            Presentation::Segments => [
+                lit(lane.rms) as i32,
+                lit(lane.peak) as i32,
+                lit(lane.held) as i32,
+                lane.full_scale as i32,
+            ],
+        })
+    }
+
     pub fn sample(&mut self, active: bool, cx: &mut Context<Self>) {
-        let before = self.lanes.map(Lane::appearance);
+        let before = self.appearance();
         let now = Instant::now();
         if active {
             let reader = self.reader.get_or_insert_with(|| self.monitor.subscribe());
@@ -100,7 +154,7 @@ impl LevelMeter {
             self.lanes = Default::default();
         }
         self.last = now;
-        if self.lanes.map(Lane::appearance) != before {
+        if self.appearance() != before {
             cx.notify();
         }
     }
@@ -144,10 +198,100 @@ fn paint_lane(bounds: Bounds<Pixels>, axis: Axis, lane: Lane, m: Materials, w: &
     }
 }
 
+/// One row of the output meter. The signal lights segments up to its RMS
+/// level, a dimmer run continues to the sample peak, and the one-second
+/// peak hold keeps a single segment lit above them.
+fn paint_segments(bounds: Bounds<Pixels>, lane: Lane, m: Materials, w: &mut Window) {
+    let (body, peak, held) = (lit(lane.rms), lit(lane.peak), lit(lane.held));
+    let step = px(SEGMENT_WIDTH + SEGMENT_GAP);
+    for ix in 0..SEGMENTS.len() {
+        let tone = if ix >= HOT_SEGMENT {
+            m.warning
+        } else {
+            m.accent
+        };
+        let color = if lane.full_scale && ix + 1 == SEGMENTS.len() {
+            m.danger
+        } else if ix < body {
+            tone
+        } else if ix < peak {
+            tone.opacity(0.55)
+        } else if ix + 1 == held && held > peak {
+            tone.opacity(0.7)
+        } else {
+            // At rest the meter is a faint row of segments.
+            m.text.opacity(0.1)
+        };
+        let origin = point(bounds.left() + step * ix as f32, bounds.top());
+        w.paint_quad(
+            fill(
+                Bounds::new(origin, size(px(SEGMENT_WIDTH), px(SEGMENT_HEIGHT))),
+                color,
+            )
+            .corner_radii(px(1.)),
+        );
+    }
+}
+
+impl LevelMeter {
+    /// The title bar's master output meter.
+    fn render_segments(&self, m: Materials) -> Stateful<Div> {
+        let levels = self.measured;
+        let row = |ch: usize, name: &'static str| {
+            let lane = self.lanes[ch];
+            div()
+                .id(name)
+                .role(Role::Meter)
+                .aria_label(name)
+                .aria_value(format!(
+                    "{:.1} dBFS sample peak, {:.1} dBFS RMS",
+                    dbfs(levels.peak[ch]),
+                    dbfs(levels.rms[ch])
+                ))
+                .w(px(SEGMENTS_WIDTH))
+                .h(px(SEGMENT_HEIGHT))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, _, w, _| paint_segments(b, lane, m, w),
+                    )
+                    .size_full(),
+                )
+        };
+        v_flex()
+            .id("output-levels")
+            .role(Role::Group)
+            .aria_label("Master output")
+            .py(px(6.))
+            .gap(px(ROW_GAP))
+            .child(row(0, "Master output left"))
+            .child(row(1, "Master output right"))
+            .tooltip(move |w, cx| {
+                let reading = |ch: usize| {
+                    let peak = dbfs(levels.peak[ch]);
+                    if peak.is_finite() {
+                        format!("{peak:.1} dB")
+                    } else {
+                        "silent".into()
+                    }
+                };
+                Tooltip::new(format!(
+                    "Master output · sample peak\nL {}   R {}",
+                    reading(0),
+                    reading(1)
+                ))
+                .build(w, cx)
+            })
+    }
+}
+
 impl Render for LevelMeter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let axis = self.axis;
         let m = *materials(cx);
+        let axis = match self.presentation {
+            Presentation::Segments => return self.render_segments(m).into_any_element(),
+            Presentation::Detailed(axis) => axis,
+        };
         let levels = self.measured;
         let lane = |ch: usize, name: &'static str, label: &'static str| {
             let state = self.lanes[ch];
@@ -209,9 +353,10 @@ impl Render for LevelMeter {
             })
             .tooltip(move |w, cx| {
                 Tooltip::new(format!(
-                "RMS / sample peak (dBFS) · 1 s peak hold\nL  {:.1} / {:.1}     R  {:.1} / {:.1}",
+                "Master output · RMS / sample peak (dBFS) · 1 s peak hold\nL  {:.1} / {:.1}     R  {:.1} / {:.1}",
                 dbfs(levels.rms[0]), dbfs(levels.peak[0]), dbfs(levels.rms[1]), dbfs(levels.peak[1])
             )).build(w, cx)
             })
+            .into_any_element()
     }
 }

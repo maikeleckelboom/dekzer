@@ -86,7 +86,9 @@ gpui_kit::actions!(
         NewPlaylist,
         AddMusicFolder,
         NewBrowserTab,
-        CloseTab
+        CloseTab,
+        SplitRight,
+        SplitDown
     ]
 );
 
@@ -103,6 +105,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f4", FocusLocation, Some("Disqro")),
         KeyBinding::new("ctrl-t", NewBrowserTab, Some("Disqro")),
         KeyBinding::new("ctrl-w", CloseTab, Some("Disqro")),
+        // Splitting is a drag toward a panel's edge; these keep it reachable
+        // from the keyboard for the panel that has focus.
+        KeyBinding::new("ctrl-\\", SplitRight, Some("Disqro")),
+        KeyBinding::new("ctrl-shift-\\", SplitDown, Some("Disqro")),
         KeyBinding::new(
             "space",
             PlayPause,
@@ -112,8 +118,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("space", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("enter", OpenDirectory, Some("Tree")),
-        KeyBinding::new("alt-left", GoBack, Some("Disqro")),
+        // The last binding of an action is the one menus show.
         KeyBinding::new("backspace", GoBack, Some("Disqro && !Input")),
+        KeyBinding::new("alt-left", GoBack, Some("Disqro")),
         KeyBinding::new("alt-right", GoForward, Some("Disqro")),
         KeyBinding::new("alt-up", GoUp, Some("Disqro && !Queue")),
         KeyBinding::new(
@@ -278,7 +285,8 @@ impl Workspace {
             Player::new(
                 volume,
                 saved.full_cd,
-                saved.show_levels,
+                saved.detailed_levels,
+                saved.wave_layout,
                 listening.clone(),
                 wave_motion.clone(),
                 cx,
@@ -367,6 +375,9 @@ impl Workspace {
                     }
                 }
             }),
+            // Favorites can change anywhere; the player shows the playing
+            // recording's.
+            cx.observe(&catalog, |s: &mut Self, _, cx| s.sync_favorite(cx)),
             cx.subscribe_in(&catalog, window, |s: &mut Self, catalog, e, window, cx| {
                 if matches!(e, CatalogEvent::Structure(_)) {
                     let track = s.services.player.read(cx).status.track.clone();
@@ -394,6 +405,12 @@ impl Workspace {
                         cx,
                     ),
                 },
+                PlayerEvent::ToggleFavorite(track) => {
+                    let targets = Targets::Tracks(vec![track.clone()]);
+                    s.services
+                        .catalog
+                        .update(cx, |c, cx| c.toggle_like(targets, cx));
+                }
                 PlayerEvent::QueueChanged
                 | PlayerEvent::TrackChanged
                 | PlayerEvent::StateChanged => {
@@ -402,6 +419,7 @@ impl Workspace {
                         s.services
                             .catalog
                             .update(cx, |c, cx| c.index_playing(track, false, cx));
+                        s.sync_favorite(cx);
                     }
                     s.update_system(cx);
                     s.schedule_save(cx);
@@ -409,7 +427,6 @@ impl Workspace {
                 PlayerEvent::Notice(text) => {
                     w.push_notification(text.clone(), cx);
                 }
-                PlayerEvent::ToggleQueue => s.toggle_queue(w, cx),
                 PlayerEvent::PlaySelection
                 | PlayerEvent::WaveChanged
                 | PlayerEvent::WaveEvidence => {}
@@ -428,13 +445,6 @@ impl Workspace {
         ];
         let workspace = std::mem::take(&mut saved.workspace);
         let owner = cx.weak_entity();
-        {
-            // Panels shown alone have no tab; their headers offer the same menu.
-            let workspace = owner.clone();
-            cx.set_global(panels::PaneMenus(Rc::new(move |pane, menu, w, cx| {
-                tab_menu(&workspace, pane, menu, w, cx)
-            })));
-        }
         let search = cx.new(|cx| search::LibrarySearch::new(owner, catalog.clone(), window, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let mut app = Self {
@@ -1024,6 +1034,8 @@ impl Workspace {
         self.close_pane(&pane, window, cx);
         true
     }
+    /// Move `pane` into a new group beside its own. A panel alone in its
+    /// group stays where it is.
     fn split(
         &mut self,
         pane: &Entity<Pane>,
@@ -1034,6 +1046,9 @@ impl Workspace {
         let Some(node) = self.node_of(pane, cx) else {
             return;
         };
+        if self.group_members(node, cx).len() < 2 {
+            return;
+        }
         self.remember_layout(None, cx);
         let id = Self::panel_id(pane);
         // A move, not `split_at`: the tab leaves its group for the new one.
@@ -1171,7 +1186,8 @@ impl Workspace {
         Profile {
             volume: p.saved_volume(),
             full_cd: p.full_cd,
-            show_levels: p.show_levels,
+            detailed_levels: p.detailed_levels,
+            wave_layout: p.wave_layout,
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
                 left_hidden: self.left_hidden,
@@ -1428,6 +1444,16 @@ impl Workspace {
                 .update(cx, |t, cx| t.delegate().play(ix, cx));
         }
     }
+    fn sync_favorite(&self, cx: &mut Context<Self>) {
+        let player = self.services.player.clone();
+        let favorite = player
+            .read(cx)
+            .status
+            .track
+            .as_ref()
+            .is_some_and(|t| self.services.catalog.read(cx).mark_of(t).liked);
+        player.update(cx, |p, cx| p.set_favorite(favorite, cx));
+    }
     fn play_pause(&self, cx: &mut App) {
         let p = self.services.player.read(cx);
         if p.status.track.is_none() && p.queue().upcoming().is_empty() {
@@ -1438,6 +1464,9 @@ impl Workspace {
                 .update(cx, |p, cx| p.command(Command::Toggle, cx));
         }
     }
+    /// The application menu: what belongs to the whole window rather than
+    /// to one panel. Panels are shown from one submenu; layout recovery and
+    /// the window's own lifetime follow.
     fn workspace_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let prefs = self.prefs;
@@ -1450,101 +1479,97 @@ impl Workspace {
             .icon(Icon::new(IconName::Ellipsis).text_color(materials(cx).text_muted))
             .accessibility_label("Workspace")
             .tooltip("Workspace")
-            .dropdown_menu(move |mut menu, _, cx| {
-                menu = menu
-                    .menu("Go to Folder or File…", Box::new(FocusLocation))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
+                let panels = shell.clone();
+                let (reopen, undo, reset) = (shell.clone(), shell.clone(), shell.clone());
+                let (close_to_tray, hide, quit) = (shell.clone(), shell.clone(), shell.clone());
+                menu.min_w(px(248.))
                     .menu("Open Folder…", Box::new(OpenFolder))
+                    .menu("Go to Folder or File…", Box::new(FocusLocation))
                     .menu("Add Music Folder to Library…", Box::new(AddMusicFolder))
                     .menu("New Playlist", Box::new(NewPlaylist))
                     .separator()
-                    .menu("New Music Browser Tab", Box::new(NewBrowserTab));
-                for ty in panels::TYPES
-                    .iter()
-                    .copied()
-                    .filter(|t| t.key != panels::browser::TYPE.key)
-                {
-                    let s = shell.clone();
-                    let open = shell.upgrade().is_some_and(|w| w.read(cx).is_open(ty, cx));
-                    menu = menu.item(
-                        PopupMenuItem::new(match ty.instances {
-                            Instances::Single => format!("Show {}", ty.title),
-                            Instances::Multiple => format!("New {}", ty.title),
-                        })
-                        .icon(ty.icon)
-                        .when(ty.instances == Instances::Single, |item| item.checked(open))
-                        .on_click(move |_, w, cx| {
-                            let _ = s.update(cx, |s, cx| s.open_panel(ty, None, w, cx));
+                    .menu("New Music Browser Tab", Box::new(NewBrowserTab))
+                    .submenu("Panels", w, cx, move |menu, _, cx| {
+                        panel_menu(&panels, menu, cx)
+                    })
+                    .item(
+                        PopupMenuItem::new("Reopen Closed Panel")
+                            .disabled(!can_reopen)
+                            .on_click(move |_, w, cx| {
+                                let _ = reopen.update(cx, |s, cx| s.reopen_closed(w, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Undo Layout Change")
+                            .disabled(!can_undo)
+                            .on_click(move |_, w, cx| {
+                                let _ = undo.update(cx, |s, cx| s.undo_layout(w, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Restore Default Layout").on_click(move |_, w, cx| {
+                            let _ = reset.update(cx, |s, cx| s.reset(None, w, cx));
                         }),
-                    );
-                }
-                let levels = shell.clone();
-                let shown = shell
-                    .upgrade()
-                    .is_some_and(|s| s.read(cx).services.player.read(cx).show_levels);
-                menu = menu.item(
-                    PopupMenuItem::new("Show Stereo Levels")
-                        .checked(shown)
-                        .on_click(move |_, _, cx| {
-                            let _ = levels.update(cx, |s, cx| {
-                                s.services
-                                    .player
-                                    .update(cx, |p, cx| p.set_show_levels(!shown, cx));
-                                s.schedule_save(cx);
-                            });
-                        }),
-                );
-                let (s1, s3, s4, s5) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
-                let undo = shell.clone();
-                let reopen = shell.clone();
-                menu.item(
-                    PopupMenuItem::new("Reopen Closed Panel")
-                        .disabled(!can_reopen)
-                        .on_click(move |_, w, cx| {
-                            let _ = reopen.update(cx, |s, cx| s.reopen_closed(w, cx));
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new("Undo Layout Change")
-                        .disabled(!can_undo)
-                        .on_click(move |_, w, cx| {
-                            let _ = undo.update(cx, |s, cx| s.undo_layout(w, cx));
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new("Restore Default Layout").on_click(move |_, w, cx| {
-                        let _ = s1.update(cx, |s, cx| s.reset(None, w, cx));
-                    }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new("Close to Tray")
-                        .checked(prefs.close_to_tray)
-                        .disabled(!tray)
-                        .on_click(move |_, _, cx| {
-                            let _ = s3.update(cx, |s, cx| {
-                                s.prefs.close_to_tray = !s.prefs.close_to_tray;
-                                s.schedule_save(cx);
-                                cx.notify();
-                            });
-                        }),
-                )
-                .separator()
-                .item(PopupMenuItem::new("Hide to Tray").disabled(!tray).on_click(
-                    move |_, w, cx| {
-                        let _ = s4.update(cx, |s, cx| s.hide_to_tray(w, cx));
-                    },
-                ))
-                .item(PopupMenuItem::new("Quit Disqro").on_click(move |_, w, cx| {
-                    let _ = s5.update(cx, |s, cx| s.quit(w, cx));
-                }))
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Close to Tray")
+                            .checked(prefs.close_to_tray)
+                            .disabled(!tray)
+                            .on_click(move |_, _, cx| {
+                                let _ = close_to_tray.update(cx, |s, cx| {
+                                    s.prefs.close_to_tray = !s.prefs.close_to_tray;
+                                    s.schedule_save(cx);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(PopupMenuItem::new("Hide to Tray").disabled(!tray).on_click(
+                        move |_, w, cx| {
+                            let _ = hide.update(cx, |s, cx| s.hide_to_tray(w, cx));
+                        },
+                    ))
+                    .item(PopupMenuItem::new("Quit Disqro").on_click(move |_, w, cx| {
+                        let _ = quit.update(cx, |s, cx| s.quit(w, cx));
+                    }))
             })
             .into_any_element()
     }
-    /// The frame holds what belongs to the whole window: the Library
-    /// sidebar, Library search and the workspace menu. Navigation belongs to
-    /// each browser and lives in its header; the queue belongs to playback
-    /// and is shown from the player.
+    /// The queue's sidebar: the mirror of the Library sidebar's button at
+    /// the other end of the title bar.
+    fn queue_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let shown = self
+            .queue_group(cx)
+            .is_some_and(|(_, sidebar, active)| if sidebar { !self.right_hidden } else { active });
+        let label = if shown {
+            "Hide Queue · Ctrl+Alt+Right"
+        } else {
+            "Show Queue · Ctrl+Alt+Right"
+        };
+        let m = *materials(cx);
+        div()
+            .occlude()
+            .child(
+                Button::new("toggle-queue")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::PanelRight).text_color(if shown {
+                        m.text
+                    } else {
+                        m.text_muted
+                    }))
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .on_click(cx.listener(|s, _, w, cx| s.toggle_queue(w, cx))),
+            )
+            .into_any_element()
+    }
+    /// One composed surface: the Library sidebar at the leading edge, Library
+    /// search centered on the window, and at the trailing edge the master
+    /// output meter, the queue's sidebar and the application menu, before
+    /// the window controls. Navigation belongs to each browser.
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // Kit marks its underlying title bar as native caption. Occlude only
         // the client controls, leaving the flexible space between them draggable.
@@ -1552,22 +1577,32 @@ impl Workspace {
             h_flex()
                 .h_full()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(2.))
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let leading = client()
+        let leading = client().flex_shrink_0().child(self.sidebar_button(cx));
+        let meter = self.services.player.read(cx).output_meter();
+        let trailing = h_flex()
+            .h_full()
             .flex_shrink_0()
-            .child(self.sidebar_button(Home::Leading, cx));
-        let trailing = client()
-            .flex_shrink_0()
-            .child(div().occlude().child(self.workspace_menu(cx)));
+            .items_center()
+            .gap(px(14.))
+            // The meter informs; it takes no input, so the window can still
+            // be dragged from it.
+            .child(meter)
+            .child(
+                client()
+                    .child(self.queue_button(cx))
+                    .child(div().occlude().child(self.workspace_menu(cx))),
+            );
         // Equal flexible sides keep the search field centered in the window.
         h_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(px(6.))
+            .pl(px(4.))
+            .pr(px(10.))
             .child(
                 h_flex()
                     .flex_1()
@@ -1620,68 +1655,55 @@ impl Workspace {
                 Button::new("empty-open")
                     .small()
                     .label("Open a Panel")
-                    .dropdown_menu(move |menu, _, cx| picker_menu(&workspace, None, menu, cx)),
+                    .dropdown_menu(move |menu, _, cx| {
+                        let menu = menu
+                            .menu("New Music Browser Tab", Box::new(NewBrowserTab))
+                            .separator();
+                        panel_menu(&workspace, menu, cx)
+                    }),
             )
             .into_any_element()
     }
 }
 
-/// The panel picker: every type this build provides. A single-instance type
-/// that is open is shown where it is; any other pick adds an instance.
-fn picker_menu(
-    workspace: &WeakEntity<Workspace>,
-    node: Option<NodeId>,
-    mut menu: PopupMenu,
-    cx: &App,
-) -> PopupMenu {
-    for ty in panels::TYPES.iter().copied() {
+/// The panel picker: every other type this build provides. A single-instance
+/// panel is checked while it is open, and choosing it shows it where it is;
+/// any other choice adds an instance.
+fn panel_menu(workspace: &WeakEntity<Workspace>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
+    // A Music Browser has its own command, New Music Browser Tab.
+    for ty in panels::TYPES
+        .iter()
+        .copied()
+        .filter(|t| t.key != panels::browser::TYPE.key)
+    {
         let label = match ty.instances {
             Instances::Multiple => format!("New {}", ty.title),
             Instances::Single => ty.title.to_string(),
         };
+        let open = ty.instances == Instances::Single
+            && workspace
+                .upgrade()
+                .is_some_and(|w| w.read(cx).is_open(ty, cx));
         let workspace = workspace.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
-                .icon(ty.icon)
+                .checked(open)
                 .on_click(move |_, w, cx| {
-                    let _ = workspace.update(cx, |s, cx| s.open_panel(ty, node, w, cx));
+                    let _ = workspace.update(cx, |s, cx| s.open_panel(ty, None, w, cx));
                 }),
         );
     }
-    let can_reopen = workspace
-        .upgrade()
-        .is_some_and(|w| !w.read(cx).closed.is_empty());
-    let workspace = workspace.clone();
-    menu.separator().item(
-        PopupMenuItem::new("Reopen Closed Panel")
-            .disabled(!can_reopen)
-            .on_click(move |_, w, cx| {
-                let _ = workspace.update(cx, |s, cx| s.reopen_closed(w, cx));
-            }),
-    )
+    menu
 }
 
-/// A tab's menu: the panel's own actions, then splitting and closing.
+/// A tab's menu: what applies to this panel instance. Arranging panels is
+/// direct: drag a tab onto another group, or toward an edge to split.
 fn tab_menu(
-    workspace: &WeakEntity<Workspace>,
     pane: &Entity<Pane>,
     menu: PopupMenu,
     _: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let alone = workspace.upgrade().is_none_or(|w| {
-        let w = w.read(cx);
-        w.node_of(pane, cx)
-            .is_none_or(|node| w.group_members(node, cx).len() < 2)
-    });
-    let (a, b) = (workspace.clone(), workspace.clone());
-    let (p1, p2) = (pane.clone(), pane.clone());
-    let id = Workspace::panel_id(pane);
-    let arrangement = workspace
-        .upgrade()
-        .and_then(|w| w.read(cx).sidebar_action(id, cx));
-    let sidebar = workspace.clone();
-    let instance = pane.read(cx).ty.instances == Instances::Multiple;
     let address = browser_of(pane, cx).and_then(|b| {
         let b = b.read(cx);
         crate::location::physical_address(&b.location, b.page.as_ref())
@@ -1690,41 +1712,11 @@ fn tab_menu(
     Pane::menu(pane, menu, cx)
         .when_some(address, |menu, path| {
             menu.item(
-                PopupMenuItem::new("Copy Address")
-                    .icon(IconName::Copy)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-                    }),
-            )
-        })
-        .when(instance, |menu| menu.separator())
-        .when_some(arrangement, |menu, action| {
-            menu.item(
-                PopupMenuItem::new(action.label()).on_click(move |_, w, cx| {
-                    let _ = sidebar.update(cx, |s, cx| s.arrange_sidebar(id, action, w, cx));
+                PopupMenuItem::new("Copy Address").on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
                 }),
             )
         })
-        .item(
-            PopupMenuItem::new("Split Right")
-                .icon(IconName::SquareSplitHorizontal)
-                .disabled(alone)
-                .on_click(move |_, w, cx| {
-                    let _ = a.update(cx, |s, cx| {
-                        s.split(&p1, gpui_kit::base::Placement::Right, w, cx)
-                    });
-                }),
-        )
-        .item(
-            PopupMenuItem::new("Split Down")
-                .icon(IconName::SquareSplitVertical)
-                .disabled(alone)
-                .on_click(move |_, w, cx| {
-                    let _ = b.update(cx, |s, cx| {
-                        s.split(&p2, gpui_kit::base::Placement::Bottom, w, cx)
-                    });
-                }),
-        )
         .separator()
         .item(Pane::close_item(pane, cx))
 }
@@ -1755,6 +1747,7 @@ impl Render for Workspace {
             .size_full()
             .bg(m.canvas)
             .text_color(m.text)
+            .text_size(px(crate::theme::size::TEXT))
             .on_action(cx.listener(|s, _: &OpenFolder, w, cx| {
                 let browser = s.ensure_browser(w, cx);
                 browser.update(cx, |b, cx| b.choose(w, cx))
@@ -1832,6 +1825,16 @@ impl Render for Workspace {
                     .browser(cx)
                     .map(|b| BrowserPane::new_tab_state(b.read(cx), cx));
                 s.open_browser(None, state, None, w, cx);
+            }))
+            .on_action(cx.listener(|s, _: &SplitRight, w, cx| {
+                if let Some(pane) = s.focused_pane(w, cx) {
+                    s.split(&pane, gpui_kit::base::Placement::Right, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|s, _: &SplitDown, w, cx| {
+                if let Some(pane) = s.focused_pane(w, cx) {
+                    s.split(&pane, gpui_kit::base::Placement::Bottom, w, cx);
+                }
             }))
             .on_action(cx.listener(|s, _: &CloseTab, w, cx| {
                 if let Some(pane) = s.focused_pane(w, cx) {

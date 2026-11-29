@@ -7,6 +7,7 @@
 use crate::theme::{Materials, size};
 use gpui_kit::{
     component::{
+        Selectable, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
     },
@@ -52,4 +53,28 @@ pub fn detail(label: impl Into<SharedString>, m: &Materials) -> Div {
         .text_size(px(size::TEXT_SMALL))
         .text_color(m.text_muted)
         .child(label.into())
+}
+
+/// One choice of a local scope, such as a waveform's Track or Full CD or a
+/// history's period. Scopes are not tabs or workspace panels: the chosen one
+/// is set in full-strength medium text, the others rest quietly, and none
+/// takes a fill, so a row of them reads as one control.
+pub fn scope_choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    m: &Materials,
+) -> Button {
+    let text = if selected { m.text } else { m.text_faint };
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .h(px(24.))
+        .px(px(7.))
+        .label(label)
+        .text_size(px(size::TEXT_SMALL))
+        .text_color(text)
+        .when(selected, |b| b.font_weight(FontWeight::MEDIUM))
+        .selected(selected)
+        .bg(transparent_black())
 }
