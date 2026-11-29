@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false" data-asset="assets-keys-key-hover">
-<title>Disqro — Graphite key · hover</title>
-<desc>Static vector artwork. The host owns labels, input, values and accessibility.</desc>
-<defs><linearGradient id="assets-keys-key-hover-face" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#34373D"/><stop offset="1" stop-color="#292C32"/></linearGradient></defs>
-<g data-layer="surface" opacity="1"><rect x="2" y="2.5" width="28" height="28" rx="6.5" fill="#08090B" fill-opacity=".16"/><rect x="2.5" y="2.5" width="27" height="27" rx="6.5" fill="url(#assets-keys-key-hover-face)" stroke="#474C54" stroke-width=".7"/><path d="M8 3.3H24" fill="none" stroke="#FFFFFF" stroke-opacity=".09" stroke-width=".6" stroke-linecap="round"/></g>
-</svg>

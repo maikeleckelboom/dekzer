@@ -1261,8 +1261,7 @@ impl Browser {
             let context = match scope {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
-                // The listing confirms whether the page is a compilation.
-                Scope::Album(_) | Scope::Release(_) => t.delegate().page_context(),
+                Scope::Album(_) | Scope::Release(_) => ContextKind::Release,
                 Scope::Library(Some(_)) | Scope::CollectionFolder(_) if grouped => {
                     ContextKind::Disc
                 }

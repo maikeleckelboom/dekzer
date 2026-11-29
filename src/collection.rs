@@ -844,10 +844,9 @@ impl Disc {
                     .child(div().flex_1())
                     .child(extent)
             } else {
-                // On a release page each disc opens its own part of the
-                // listing: space above it, its glyph over the track numbers,
-                // its name over the titles, and a rule beneath.
-                let lead = title_x.max(size::INSET + size::ICON + size::GAP);
+                // On a release page each disc opens a section of the album:
+                // space above it, its name at a heading size over the titles
+                // with what it holds beside it, and a rule beneath.
                 h_flex()
                     .h(px(row * section.divider_rows() as f32))
                     .w_full()
@@ -855,39 +854,21 @@ impl Disc {
                     .items_end()
                     .child(
                         h_flex()
-                            .relative()
                             .w_full()
+                            .max_w(px(crate::table::LISTING_WIDTH + 2. * size::INSET))
                             .min_w_0()
                             .h(px(row))
                             .items_center()
-                            .pl(px(lead))
+                            .pl(px(title_x))
                             .pr(px(size::INSET))
-                            .gap(px(10.))
+                            .gap(px(size::INSET))
                             .border_b_1()
                             .border_color(m.line)
                             .child(
                                 div()
-                                    .absolute()
-                                    .left(px(size::INSET))
-                                    .top_0()
-                                    .bottom_0()
-                                    .flex()
-                                    .items_center()
-                                    .child(
-                                        gpui_kit::component::Icon::new(IconName::Disc3)
-                                            .size(px(size::ICON))
-                                            .text_color(if playing {
-                                                m.accent
-                                            } else {
-                                                m.text_faint
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
                                     .flex_shrink_0()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(size::TEXT))
+                                    .text_size(px(DISC_HEADING))
                                     .text_color(if playing { m.accent } else { m.text })
                                     .child(self.disc_label()),
                             )
@@ -1327,6 +1308,9 @@ impl TableDelegate for Discs {
         }
     }
 }
+
+/// A disc's name where it opens a section of a release page.
+const DISC_HEADING: f32 = 18.;
 
 /// The artwork edge of a release heading in a table of `row` high rows.
 pub(crate) fn heading_art(row: f32) -> f32 {

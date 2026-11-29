@@ -375,6 +375,17 @@ pub enum Grouping {
 /// The rows a release heading spans. Rows are uniform, so a heading taller
 /// than a track takes several of them and draws across them.
 pub(crate) const RELEASE_ROWS: usize = 2;
+/// A release page's list rows: one line, or two when a compilation names
+/// each track's artist beneath its title.
+pub(crate) const LISTING_ROW: f32 = 40.;
+pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
+/// The gutter for track numbers, the time at the end of a row, and the
+/// width a release page's rows and headings keep to.
+pub(crate) const LISTING_NUMBER: f32 = 28.;
+const LISTING_TIME: f32 = 52.;
+pub(crate) const LISTING_WIDTH: f32 = 880.;
+/// Where a release page's titles start, past the number gutter.
+pub(crate) const LISTING_TITLE_X: f32 = CELL_X + LISTING_NUMBER + crate::theme::size::INSET;
 /// The rows a disc heading spans on a release page, where it opens its
 /// part of the listing with space above it.
 pub(crate) const PAGE_DIVIDER_ROWS: usize = 2;
@@ -686,8 +697,8 @@ pub struct MusicTable {
     rows: Rows,
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
-    /// Whether the page shown credits several artists, so its tracks are
-    /// listed with the compilation layout.
+    /// Whether the page shown credits several artists, so each of its rows
+    /// names its artist beneath the title.
     compilation: bool,
     /// The first row of the heading under the pointer, which lights up as
     /// one block across its rows.
@@ -1004,6 +1015,10 @@ impl MusicTable {
         context: ContextKind,
         cx: &mut Context<TableState<Self>>,
     ) {
+        // A release page lists tracks in their musical order.
+        if context == ContextKind::Release {
+            table.delegate_mut().sort = None;
+        }
         if table.delegate().context != context {
             let delegate = table.delegate_mut();
             delegate.layouts.initialize(context);
@@ -1018,6 +1033,15 @@ impl MusicTable {
     /// height. The row at the top of the view stays there when it changes.
     pub fn sync_rows(table: &mut TableState<Self>) -> f32 {
         let d = table.delegate();
+        if d.context == ContextKind::Release {
+            let row = if d.compilation {
+                LISTING_ROW_TWO_LINES
+            } else {
+                LISTING_ROW
+            };
+            table.delegate_mut().row_height = row;
+            return row;
+        }
         let column = d
             .layout()
             .columns
@@ -1347,15 +1371,13 @@ impl MusicTable {
             Contents::Library(_) => self.query(cx),
         }
     }
-    /// The layout of a release or CD page: one artist's, or a compilation's.
-    pub fn page_context(&self) -> ContextKind {
-        if self.compilation {
-            ContextKind::Compilation
-        } else {
-            ContextKind::Album
-        }
+    /// Whether a release page lists the shown tracks: a list without
+    /// column headings.
+    pub fn is_listing(&self) -> bool {
+        self.context == ContextKind::Release
     }
-    /// Chooses a page's layout by whether its tracks credit several artists.
+    /// Lists a release or CD page, naming each track's artist when the
+    /// tracks credit several.
     pub fn set_page_tracks<'a>(
         table: &mut TableState<Self>,
         credit: Option<&str>,
@@ -1363,8 +1385,8 @@ impl MusicTable {
         cx: &mut Context<TableState<Self>>,
     ) {
         table.delegate_mut().compilation = crate::collection::credits_vary(credit, artists);
-        let context = table.delegate().page_context();
-        Self::set_context(table, context, cx);
+        Self::set_context(table, ContextKind::Release, cx);
+        cx.notify();
     }
     pub fn header(&self, ix: usize) -> Option<&Arc<Disc>> {
         self.rows.sections.header(ix)
@@ -1630,6 +1652,96 @@ impl MusicTable {
                 .and_then(|entry| entry.playlist_occurrence)
                 .and_then(|occurrence| self.rows.playlist_row_matches(row, occurrence))
                 .unwrap_or(true)
+    }
+    /// A track of a release page as an album lists it: its number in a
+    /// gutter, its title with the artist beneath on a compilation, the
+    /// heart and its time. The row stays within a readable width.
+    fn render_listing(
+        &self,
+        row: usize,
+        t: &Arc<Track>,
+        playing: bool,
+        available: bool,
+        mark: Mark,
+        cx: &mut Context<TableState<Self>>,
+    ) -> AnyElement {
+        use crate::theme::size;
+        let m = *materials(cx);
+        let number: AnyElement = if playing {
+            playing_icon(cx).into_any_element()
+        } else if !available {
+            Icon::new(IconName::TriangleAlert)
+                .size(px(size::ICON_SMALL))
+                .text_color(m.warning)
+                .into_any_element()
+        } else {
+            div()
+                .text_color(m.text_faint)
+                .font_features(crate::theme::tabular())
+                .child(
+                    t.display_number()
+                        .map(|n| n.to_string())
+                        .unwrap_or_default(),
+                )
+                .into_any_element()
+        };
+        let artist = self
+            .compilation
+            .then(|| t.artist.trim().to_owned())
+            .filter(|artist| !artist.is_empty());
+        h_flex()
+            .size_full()
+            .min_w_0()
+            .max_w(px(LISTING_WIDTH))
+            .items_center()
+            .gap(px(size::INSET))
+            .child(
+                h_flex()
+                    .w(px(LISTING_NUMBER))
+                    .flex_shrink_0()
+                    .justify_end()
+                    .child(number),
+            )
+            .child(
+                gpui_kit::component::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!available, |d| d.opacity(0.45))
+                    .child(
+                        div()
+                            .id(("track-title", self.cell_id(row)))
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(size::TEXT))
+                            .text_color(if playing { m.accent } else { m.text })
+                            .child(t.title.clone()),
+                    )
+                    .children(artist.map(|artist| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(size::TEXT_SMALL))
+                            .text_color(m.text_muted)
+                            .child(artist)
+                    })),
+            )
+            .child(
+                div()
+                    .size(px(28.))
+                    .flex_shrink_0()
+                    .child(self.render_like(row, mark, cx)),
+            )
+            .child(
+                div()
+                    .w(px(LISTING_TIME))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .font_features(crate::theme::tabular())
+                    .text_color(m.text_muted)
+                    .child(t.duration.map(clock).unwrap_or_default()),
+            )
+            .into_any_element()
     }
     /// A stable element id for the cells of row `ix`.
     fn cell_id(&self, ix: usize) -> u64 {
@@ -1935,6 +2047,25 @@ impl TableDelegate for MusicTable {
             });
         }
         let t = self.rows.track(row)?;
+        if self.context == ContextKind::Release {
+            let mut parts = Vec::new();
+            if let Some(number) = t.display_number() {
+                parts.push(number.to_string());
+            }
+            parts.push(t.title.clone());
+            if self.compilation && !t.artist.trim().is_empty() {
+                parts.push(t.artist.clone());
+            }
+            if let Some(duration) = t.duration {
+                parts.push(clock(duration));
+            }
+            let label = parts.join(", ");
+            return Some(if self.is_playing(row, t, cx) {
+                format!("{label} · Now playing").into()
+            } else {
+                label.into()
+            });
+        }
         let field = self.layout().columns[col].field;
         if field == Field::Number && self.is_playing(row, t, cx) {
             return Some(format!("Now playing · {}", field.value(t, self.mark(row, cx))).into());
@@ -1978,6 +2109,9 @@ impl TableDelegate for MusicTable {
         let available = self.rows.row(row).is_none_or(|r| r.available) && !unreadable;
         let mark = self.mark(row, cx);
         let playing = self.is_playing(row, &t, cx);
+        if self.context == ContextKind::Release {
+            return self.render_listing(row, &t, playing, available, mark, cx);
+        }
         let cell = cell.when(!available, |d| d.opacity(0.45));
         match f {
             Field::Number if playing => cell.child(playing_icon(cx)).into_any_element(),
@@ -2116,10 +2250,14 @@ impl TableDelegate for MusicTable {
             };
             let layout = self.layout();
             let widths = layout.widths(self.columns.viewport);
-            let title_x = layout
-                .fields()
-                .position(|field| field == Field::Title)
-                .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X);
+            let title_x = if self.context == ContextKind::Release {
+                LISTING_TITLE_X
+            } else {
+                layout
+                    .fields()
+                    .position(|field| field == Field::Title)
+                    .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X)
+            };
             let block = disc
                 .heading(section, height, title_x, art.flatten(), playing, cx)
                 .h(px(height * span as f32))
