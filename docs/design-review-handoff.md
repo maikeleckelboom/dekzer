@@ -25,7 +25,7 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
-- Tree still shows column headings, and Releases is still a table. Both belong to the browsing refinements in the specification.
+- Tree headings and the Releases table were addressed by the [musical hierarchy](musical-hierarchy.md) work.
 - Physical 96 and 120 DPI displays remain unverified.
 
 **Next action.** Owner evaluates `disqro-player-sidebar.exe`. Integration waits for authorization.
