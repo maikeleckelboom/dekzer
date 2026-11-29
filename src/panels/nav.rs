@@ -135,7 +135,7 @@ pub fn section_row(
         .group(group.clone())
         .h(px(HEADING_ROW))
         .pr(px(EDGE - 7.))
-        .gap(px(2.))
+        .gap(px(6.))
         .aria_expanded(open)
         .text_size(px(crate::theme::size::LABEL))
         .font_weight(FontWeight::SEMIBOLD)
