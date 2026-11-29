@@ -461,8 +461,8 @@ fn is_utility(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>, cx: &Ap
     pane_of(panel).is_some_and(|p| p.read(cx).ty.home != Home::Main)
 }
 
-/// One tab: its label and a close button that shows on the selected or
-/// hovered tab. As a navigation sheet (`sheet`) it shows its label alone. It selects on click, closes on middle-click, drags to another
+/// One tab: its label and a close button that shows while the pointer is
+/// over it. As a navigation sheet (`sheet`) it shows its label alone. It selects on click, closes on middle-click, drags to another
 /// group or edge, takes tabs dropped on it, and opens when a track or folder
 /// rests over it while being dragged.
 fn tab(
@@ -602,11 +602,11 @@ fn tab(
                     .justify_center()
                     .rounded(px(crate::theme::size::RADIUS - 2.))
                     .hover(|d| d.bg(m.control_hover))
-                    // Shown on the selected tab, and on another while the
-                    // pointer is over it, always in the same place.
-                    .when(!selected, |d| {
-                        d.invisible().group_hover(hover_group, |s| s.visible())
-                    })
+                    // Shown only while the pointer is over the tab, always in
+                    // the same place. Its space stays reserved, so the label
+                    // never moves.
+                    .invisible()
+                    .group_hover(hover_group, |s| s.visible())
                     .child(
                         Icon::new(IconName::X)
                             .size(px(12.))
