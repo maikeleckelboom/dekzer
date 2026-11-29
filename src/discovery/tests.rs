@@ -1,9 +1,10 @@
 use super::*;
+use crate::cache::Stamp;
 use std::fs;
 
 fn collect(path: &Path, recursive: bool, cache: Option<&Cache>) -> (Vec<Arc<Track>>, Vec<String>) {
     let (tx, rx) = async_channel::unbounded();
-    scan(path, recursive, cache, &tx);
+    scan(path, recursive, cache, None, &tx);
     drop(tx);
     let mut slots = Vec::new();
     let mut notices = Vec::new();
@@ -67,7 +68,7 @@ fn closing_receiver_releases_backpressured_walk() {
     let (tx, rx) = async_channel::bounded(1);
     let (done, ack) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        scan(&path, true, None, &tx);
+        scan(&path, true, None, None, &tx);
         done.send(()).unwrap();
     });
     assert!(rx.recv_blocking().unwrap().root.is_some());
@@ -241,7 +242,7 @@ fn unreadable_audio_is_told_apart_from_untagged_audio() {
     crate::audio::tests::fixture(&dir.path().join("untagged.wav"), 44100, 4410);
     fs::write(dir.path().join("empty.wav"), []).unwrap();
     let (tx, rx) = async_channel::unbounded();
-    scan(dir.path(), false, None, &tx);
+    scan(dir.path(), false, None, None, &tx);
     drop(tx);
     let mut unreadable = vec![];
     let mut durations = std::collections::HashMap::new();
@@ -281,7 +282,7 @@ fn loose_wavs_require_an_explicit_cd_selection_to_continue() {
     let first = &tracks[0];
     assert!(!Inferred.allows(first));
     assert!(
-        local_program(dir.path(), first, Inferred, None)
+        local_program(dir.path(), first, Inferred, None, &|| true)
             .unwrap()
             .tracks
             .is_empty()
@@ -295,7 +296,7 @@ fn loose_wavs_require_an_explicit_cd_selection_to_continue() {
     assert!(queue.upcoming().is_empty());
     assert_eq!(queue.revision, revision);
 
-    let explicit = local_program(dir.path(), first, Selected, None)
+    let explicit = local_program(dir.path(), first, Selected, None, &|| true)
         .unwrap()
         .tracks;
     assert_eq!(&*explicit, tracks);
@@ -335,7 +336,7 @@ fn tagged_wavs_continue_in_track_order_within_the_same_album_and_disc() {
     }
     let first = collect(dir.path(), false, None).0.remove(1);
     assert!(Inferred.allows(&first));
-    let program = local_program(dir.path(), &first, Inferred, None).unwrap();
+    let program = local_program(dir.path(), &first, Inferred, None, &|| true).unwrap();
     assert!(program.has_sibling_disc);
     let program = program.tracks;
     assert_eq!(
@@ -346,4 +347,25 @@ fn tagged_wavs_continue_in_track_order_within_the_same_album_and_disc() {
     queue.replace(program[..1].iter().cloned().collect(), 0);
     assert!(queue.continue_disc(queue.current_entry().unwrap().id, &program, Inferred));
     assert_eq!(queue.upcoming()[0].track.title, "a");
+}
+
+#[test]
+fn explicit_file_survives_folder_playback_projection_without_automatic_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("selected.mp4");
+    crate::audio::tests::fixture(&file, 48000, 4800);
+    assert!(folder_tracks(dir.path(), false, None, None, &|| true).is_empty());
+    let rows = folder_tracks(dir.path(), false, Some(&file), None, &|| true);
+    let track = rows[0].as_ref().unwrap();
+    assert_eq!(track.source, file);
+    assert_eq!(track.format(), "WAV");
+    let program = local_program(
+        dir.path(),
+        track,
+        crate::library::DiscContext::Selected,
+        None,
+        &|| true,
+    )
+    .unwrap();
+    assert!(program.tracks.iter().any(|t| t.same_item(track)));
 }

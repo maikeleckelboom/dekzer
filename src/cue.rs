@@ -1,4 +1,4 @@
-use crate::library::{DiscTrack, Track, is_audio};
+use crate::library::{DiscTrack, Track};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
@@ -70,7 +70,7 @@ fn parse(sheet: &Path, text: &str) -> Result<Vec<Track>> {
             "FILE" => {
                 let (file, _) = value(args)?;
                 let p = sheet.parent().unwrap_or(Path::new("")).join(file);
-                ensure!(is_audio(&p), "Unsupported CUE source");
+                // FILE explicitly identifies the asset. Probe when resolving the track.
                 source = Some(p);
                 in_track = false;
             }

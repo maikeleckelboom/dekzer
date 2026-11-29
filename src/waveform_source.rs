@@ -1,12 +1,12 @@
 //! Disqro's side of Waveform Native: validated, bounded source reads through
-//! the recording decoder, and the SQLite store for encoded evidence.
+//! the playback reader, and the SQLite store for encoded evidence.
 //!
 //! Waveform Native owns the measurements, their encoding and projection.
 //! Disqro owns decoding, file identity and revision checks, and storage.
 use crate::{
     cache::{Cache, Stamp},
     library::Track,
-    recording::Recording,
+    playback_reader::PlaybackReader,
     timeline::Source,
 };
 use anyhow::{Result, ensure};
@@ -25,20 +25,21 @@ pub struct Reader {
     path: PathBuf,
     stamp: Stamp,
     object: Option<crate::store::NativeFile>,
-    decoder: Recording,
+    decoder: PlaybackReader,
     cursor: usize,
     buffer: Vec<Frame>,
     used: usize,
 }
 impl Reader {
-    pub(crate) fn open(s: &Source) -> Result<Self> {
-        let decoder = Recording::open(&Track::file(s.path.clone()), None)?;
+    pub(crate) fn open(s: &Source, current: &dyn Fn() -> bool) -> Result<Self> {
+        let decoder = PlaybackReader::open_while(&Track::file(s.path.clone()), None, current)?;
         ensure!(
             decoder.stamp.as_ref() == Some(&s.stamp)
+                && decoder.stream_key == s.stream_key
                 && decoder.object == s.object
                 && decoder.sample_rate() == s.rate
                 && decoder.num_frames() == s.frames,
-            "Recording changed"
+            "Media source changed"
         );
         Ok(Self {
             path: s.path.clone(),
@@ -50,9 +51,9 @@ impl Reader {
             used: 0,
         })
     }
-    fn position(&mut self, frame: usize) -> Result<()> {
+    fn position(&mut self, frame: usize, current: &dyn Fn() -> bool) -> Result<()> {
         if self.cursor != frame {
-            self.decoder.seek(frame)?;
+            self.decoder.seek_while(frame, current)?;
             self.cursor = frame;
             self.buffer.clear();
             self.used = 0;
@@ -66,7 +67,7 @@ impl Reader {
         output: &mut [Frame],
         current: &impl Fn() -> bool,
     ) -> Result<()> {
-        self.position(start)?;
+        self.position(start, current)?;
         self.visit(start + output.len(), current, |first, chunk| {
             let index = first - start;
             output[index..index + chunk.len()].copy_from_slice(chunk);
@@ -82,7 +83,7 @@ impl Reader {
         while self.cursor < end {
             if self.used == self.buffer.len() {
                 ensure!(current(), "Analysis canceled");
-                self.buffer = self.decoder.decode()?;
+                self.buffer = self.decoder.decode_while(current)?;
                 self.used = 0;
                 ensure!(!self.buffer.is_empty(), "Unexpected source end");
             }
@@ -108,13 +109,13 @@ pub fn samples(
         range.start < range.end && range.end <= s.frames && source_unchanged(s),
         "Sample range unavailable"
     );
-    let reader = reader_for(s, reader)?;
-    reader.position(range.start)?;
+    let reader = reader_for(s, reader, current)?;
+    reader.position(range.start, current)?;
     let mut frames = Vec::with_capacity(range.len());
     reader.visit(range.end, current, |_, chunk| {
         frames.extend_from_slice(chunk)
     })?;
-    ensure!(source_unchanged(s), "Recording changed during analysis");
+    ensure!(source_unchanged(s), "Media source changed during analysis");
     Ok(frames)
 }
 
@@ -122,12 +123,18 @@ fn source_unchanged(s: &Source) -> bool {
     s.available && s.unchanged()
 }
 
-fn reader_for<'a>(s: &Source, reader: &'a mut Option<Reader>) -> Result<&'a mut Reader> {
-    if reader
-        .as_ref()
-        .is_none_or(|r| r.path != s.path || r.stamp != s.stamp || r.object != s.object)
-    {
-        *reader = Some(Reader::open(s)?);
+fn reader_for<'a>(
+    s: &Source,
+    reader: &'a mut Option<Reader>,
+    current: &dyn Fn() -> bool,
+) -> Result<&'a mut Reader> {
+    if reader.as_ref().is_none_or(|r| {
+        r.path != s.path
+            || r.stamp != s.stamp
+            || r.object != s.object
+            || r.decoder.stream_key != s.stream_key
+    }) {
+        *reader = Some(Reader::open(s, current)?);
     }
     Ok(reader.as_mut().unwrap())
 }
@@ -159,6 +166,15 @@ impl Evidence {
     }
 }
 
+fn evidence_key(request: &EvidenceRequest, source: &Source) -> Vec<u8> {
+    let mut bytes = request.canonical_bytes();
+    if let Some(id) = source.stream_key {
+        bytes.extend(b"media-core-v1");
+        bytes.extend(id.to_le_bytes());
+    }
+    bytes
+}
+
 pub fn cached(source: &Source, request: &Evidence, cache: Option<&Cache>) -> Option<Page> {
     if !request.persistent() || !source_unchanged(source) {
         return None;
@@ -172,7 +188,7 @@ pub fn cached(source: &Source, request: &Evidence, cache: Option<&Cache>) -> Opt
         .query_row(
             params![
                 source.path.as_os_str().as_encoded_bytes(),
-                engine.canonical_bytes(),
+                evidence_key(&engine, source),
                 source.stamp.bytes,
                 source.stamp.modified,
                 source.object.map(|p| p.0),
@@ -208,7 +224,7 @@ pub fn store(source: &Source, request: &Evidence, cache: Option<&Cache>, page: &
         let written = tx.prepare_cached(
             "INSERT OR REPLACE INTO wave_evidence(path,requested,size,modified,volume,object,data) VALUES(?,?,?,?,?,?,?)",
         ).and_then(|mut query| query.execute(params![
-            source.path.as_os_str().as_encoded_bytes(), engine.canonical_bytes(), source.stamp.bytes,
+            source.path.as_os_str().as_encoded_bytes(), evidence_key(&engine,source), source.stamp.bytes,
             source.stamp.modified, source.object.map(|p| p.0), source.object.map(|p| p.1), bytes
         ]));
         if written.is_ok() {
@@ -233,10 +249,10 @@ pub fn feed(
     ensure!(current(), "Analysis canceled");
     ensure!(
         range.end <= source.frames && source_unchanged(source),
-        "Recording changed"
+        "Media source changed"
     );
-    let reader = reader_for(source, reader)?;
-    reader.position(range.start)?;
+    let reader = reader_for(source, reader, current)?;
+    reader.position(range.start, current)?;
     let mut result = Ok(());
     let mut samples = Vec::new();
     reader.visit(range.end, current, |_, frames| {
@@ -249,7 +265,7 @@ pub fn feed(
     result?;
     ensure!(
         source_unchanged(source),
-        "Recording changed during analysis"
+        "Media source changed during analysis"
     );
     Ok(())
 }
@@ -275,6 +291,7 @@ pub fn load(
         current,
     )?;
     let page = analyzer.finish()?;
+    ensure!(current(), "Analysis canceled");
     store(source, request, cache, &page);
     Ok(page)
 }

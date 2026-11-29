@@ -6,8 +6,8 @@ The master output meter in the title bar and the optional detailed levels beneat
 
 | Stage | What happens |
 | --- | --- |
-| File and demux | The transport opens the source and selects the default audio track. Symphonia probes the container and reads timestamped packets. Recording identity, MP4 edits, Opus pre-skip and CUE boundaries belong to the source timeline. |
-| Decode and PCM | On Kira’s decoder thread, `Recording::decode` converts each decoded block to interleaved f32, trims to the requested source frames and builds stereo Kira frames. Mono feeds both channels. Opus applies its header gain. The waveform worker has its own decoder and cache. |
+| File and demux | The transport opens a Media Core source and selects its default audio stream. The reader resolves codec priming, padding and supported container edits. Disqro resolves CUE intervals against that presentation. |
+| Decode and PCM | Media Core returns borrowed interleaved f32 blocks in source channel order. The playback adapter trims the logical interval and creates stereo Kira frames. The waveform worker opens its own reader with the same mix and timing policy. [Source and channel contracts](media-core.md) |
 | Streaming voice | Kira feeds a 16,384-source-frame ring. The renderer interpolates at the output rate, applies voice fade and volume, then panning. Disqro’s slider and mute control that voice gain. |
 | Mix and tap | Kira sums routed tracks and voices. Its main track invokes effects in insertion order. Disqro installs one read-only observer here, after summation. |
 | Main output | Kira applies its main-track gain (unity in Disqro), clamps L/R to ±1 and writes f32 output. Mono output averages L and R. Outputs with more than two channels receive zero in the remaining channels. |

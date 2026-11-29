@@ -21,6 +21,9 @@ where
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Route {
     pub location: Location,
+    /// One explicitly admitted physical source in this folder visit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_file: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,8 +60,21 @@ impl Route {
     pub fn new(location: Location, page: Option<Page>) -> Self {
         Self {
             location,
+            explicit_file: None,
             page,
             shelf: None,
+        }
+    }
+
+    fn admit(&mut self, source: &Path) {
+        if let Location::Folder(root) = &self.location
+            && source
+                .parent()
+                .is_some_and(|parent| library::within(parent, root))
+            && !media_core::is_music_path(source)
+            && !library::is_sheet(source)
+        {
+            self.explicit_file = Some(source.to_owned());
         }
     }
 
@@ -487,6 +503,7 @@ impl Browser {
     pub(crate) fn route(&self) -> Route {
         Route {
             location: self.location.clone(),
+            explicit_file: self.explicit_file.clone(),
             page: self.page.clone(),
             shelf: self.shelf_origin.clone(),
         }
@@ -677,7 +694,13 @@ impl Browser {
             })
         };
         // Names may change between visits to the same destination.
+        let previous = visit.route.explicit_file.take();
         visit.route = route;
+        if visit.route.explicit_file.is_none()
+            && let Some(previous) = previous
+        {
+            visit.route.admit(&previous);
+        }
         let recording = matches!(arrival, Arrival::Recording(..));
         let (file, target) = match arrival {
             Arrival::Place(root) => {
@@ -776,6 +799,21 @@ impl Browser {
         self.navigation_trace.begin();
         let had_list_focus = self.list_focus(cx).is_focused(window);
         self.cancel_pending(cx);
+        if let Some(Reveal::Select(path) | Reveal::Play(path, _)) = &file {
+            visit.route.admit(path);
+        } else if let Some(RowKey::Track(path, None)) = target
+            .as_ref()
+            .or(visit.reveal.as_ref())
+            .or(visit.bookmark.selected.as_ref())
+        {
+            visit.route.admit(path);
+        }
+        let explicit = visit.route.explicit_file.take().filter(|file| {
+            matches!(&visit.route.location, Location::Folder(root)
+                if file.parent().is_some_and(|parent| library::within(parent, root)))
+        });
+        let admission_changed = self.explicit_file != explicit;
+        self.explicit_file = explicit;
         self.page = visit
             .route
             .page
@@ -853,6 +891,7 @@ impl Browser {
                 && crate::places::same_path(&self.path, &path)
                 && self.subfolders == recursive
                 && file.is_none()
+                && !admission_changed
             {
                 self.location = Location::Folder(path);
                 self.tree_root = visit.root;
@@ -1462,7 +1501,11 @@ impl Browser {
                     } else {
                         physical_key()
                     };
-                    self.reveal_row(current, key, mode, w, cx);
+                    let mut route = current;
+                    if track.disc.is_none() {
+                        route.admit(&track.source);
+                    }
+                    self.reveal_row(route, key, mode, w, cx);
                     return;
                 }
             }
@@ -1515,13 +1558,11 @@ impl Browser {
         } else {
             physical_key()
         };
-        self.reveal_row(
-            Route::new(Location::Folder(folder.to_owned()), page),
-            key,
-            mode,
-            w,
-            cx,
-        );
+        let mut route = Route::new(Location::Folder(folder.to_owned()), page);
+        if track.disc.is_none() {
+            route.admit(&track.source);
+        }
+        self.reveal_row(route, key, mode, w, cx);
     }
 
     fn reveal_row(
@@ -1532,7 +1573,9 @@ impl Browser {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.route().same(&route) {
+        if self.route().same(&route)
+            && (route.explicit_file.is_none() || route.explicit_file == self.explicit_file)
+        {
             self.history.record(self.saved_visit(cx));
             self.cancel_pending(cx);
             self.pending = Some(Pending {
@@ -1611,9 +1654,22 @@ pub fn continue_cd(
     if !context.allows(&track) {
         return;
     }
+    let ticket = player.read(cx).play_request.clone();
+    let generation = ticket.current();
     let (catalog, player) = (catalog.clone(), player.clone());
     cx.spawn(async move |cx| {
-        let result = Catalog::program(catalog.clone(), track.clone(), context, cx).await;
+        let result = Catalog::program(
+            catalog.clone(),
+            track.clone(),
+            context,
+            ticket.clone(),
+            generation,
+            cx,
+        )
+        .await;
+        if !ticket.is_current(generation) {
+            return;
+        }
         match result {
             Ok(tracks) if tracks.iter().any(|t| t.same_item(&track)) => {
                 player.update(cx, |p, cx| {

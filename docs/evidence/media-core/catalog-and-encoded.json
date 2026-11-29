@@ -1,0 +1,36 @@
+{
+  "baseline": [
+    "running 1 test",
+    "Synthetic: 100089 tracks; discovery 738.9964ms, grouping 34.6677ms, query 28.0764ms",
+    "Catalog search \"Volume 777\": 14.9556ms (6 grouped hits)",
+    "Catalog search \"Track 99\": 25.7485ms (5 grouped hits)",
+    "Catalog search \"Track\": 106.0529ms (5 grouped hits)",
+    "test discovery::tests::six_figure_collection_projection ... ok",
+    "",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 275 filtered out; finished in 49.27s"
+  ],
+  "candidate": [
+    "running 1 test",
+    "Synthetic: 100089 tracks; discovery 760.6719ms, grouping 33.9493ms, query 27.6418ms",
+    "Catalog search \"Volume 777\": 20.0679ms (6 grouped hits)",
+    "Catalog search \"Track 99\": 22.5557ms (5 grouped hits)",
+    "Catalog search \"Track\": 113.158ms (5 grouped hits)",
+    "test discovery::tests::six_figure_collection_projection ... ok",
+    "",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 276 filtered out; finished in 50.45s"
+  ],
+  "encodedCandidate": [
+    "running 1 test",
+    "lossless.flac: 48000 frames, decode + reopen/seek 1.189ms, peak sample difference 0",
+    "lossless.aiff: 48000 frames, decode + reopen/seek 676.8\u00b5s, peak sample difference 0",
+    "apple.m4a: 48000 frames, decode + reopen/seek 1.7515ms, peak sample difference 0",
+    "lossy.mp3: 48000 frames, decode + reopen/seek 1.7243ms, peak sample difference 0",
+    "aac.m4a: 48000 frames, decode + reopen/seek 1.8762ms, peak sample difference 0.14703728",
+    "music.opus: 48000 frames, decode + reopen/seek 8.2559ms, peak sample difference 0.00001168251",
+    "Opus vs FFmpeg maximum absolute sample difference: 0.0000002682209",
+    "vorbis.ogg: 48000 frames, decode + reopen/seek 2.8883ms, peak sample difference 0",
+    "test audio::tests::encoded_formats_open_decode_and_seek ... ok",
+    "",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 276 filtered out; finished in 2.75s"
+  ]
+}

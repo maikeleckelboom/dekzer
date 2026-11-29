@@ -534,10 +534,10 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
     }
     let recorded = db
         .prepare_cached(
-            "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name
+            "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format
              FROM tracks t JOIN files f ON f.id = t.anchor
              LEFT JOIN artists credit ON credit.id = t.album_artist_id
-             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = ?2 AND f.size = ?3 AND f.sample = ?4 AND f.digest = ?5",
+             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.size = ?3 AND f.sample = ?4 AND f.digest = ?5",
         )?
         .query_row(params![source.key, source.modified, source.size, source.evidence.sample, source.evidence.digest], |r| {
             let mut t = (**t).clone();
@@ -549,6 +549,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
             t.year = r.get(5)?;
             t.duration = r.get(6)?;
             t.album_artist = r.get(7)?;
+            t.detected_format = r.get(8)?;
             Ok(t)
         })
         .optional()?;
@@ -705,7 +706,9 @@ fn upsert_track(
         "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, album_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
             title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(
+            (SELECT prior.format FROM tracks prior JOIN files f ON f.id=prior.source
+             WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
             ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
          ON CONFLICT(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1)) DO UPDATE SET
             root_id = coalesce(excluded.root_id, root_id), album_id = excluded.album_id,
@@ -748,6 +751,8 @@ fn search_text(t: &Track) -> String {
     format!("{}\u{1}{}\u{1}{}", t.title, t.artist, t.album).to_lowercase()
 }
 
+/// Current tag evidence uses a versioned transformation of the modification timestamp. Existing
+/// rows refresh derived format and duration on their next ordinary scan.
 /// Reads tags and durations for the files of this scan
 /// that need them.
 fn enrich(
@@ -769,7 +774,7 @@ fn enrich(
         .prepare(
             "SELECT id, path, size, modified
              FROM files WHERE root_id = ?1 AND present = 1 AND seen = ?2
-               AND kind = 0 AND (tagged IS NULL OR tagged != modified)
+               AND kind = 0 AND (tagged IS NULL OR tagged != (-modified - 2))
              ORDER BY path_key",
         )?
         .query_map(params![root, generation], |r| {
@@ -794,27 +799,42 @@ fn enrich(
                     modified: f.modified,
                 };
                 let mut t = Track::file(f.path.clone());
-                if !t.read_tags() {
+                if !alive() {
                     return None;
                 }
-                if Stamp::read(&f.path).as_ref() != Some(&stamp) {
+                if let Some(cached) = cache.and_then(|c| c.tags(&f.path, &stamp)) {
+                    return Some(Some(cached));
+                }
+                let revision =
+                    crate::cache::Revision::read(&f.path).filter(|r| r.stamp == stamp)?;
+                let read = t.read_tags_while(alive);
+                if crate::cache::Revision::read(&f.path).as_ref() != Some(&revision) {
                     return None;
                 }
-                if let Some(c) = cache {
-                    let _ = c.store_tags(&t, &stamp);
+                match read {
+                    Ok(crate::library::TagRead::Complete) => {
+                        if let Some(c) = cache {
+                            let _ = c.store_tags(&t, &revision);
+                        }
+                        Some(Some(t))
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Some(None),
+                    _ => None,
                 }
-                Some(t)
             })
             .collect();
         let tx = scan_transaction(db, root, generation, alive)?;
         for (f, tags) in chunk.iter().zip(read) {
-            let updated = tx.prepare_cached("UPDATE files SET tagged = ?2 WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3")?
+            let Some(tags) = tags else { continue };
+            let updated = tx.prepare_cached("UPDATE files SET tagged = (-?2 - 2) WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3")?
                 .execute(params![f.id, f.modified, f.size])?;
             if updated == 0 {
                 continue;
             }
             let Some(mut t) = tags else { continue };
             t.source = f.path.clone();
+            tx.prepare_cached("UPDATE tracks SET format = ?2 WHERE source = ?1")?
+                .execute(params![f.id, t.format()])?;
             if let Some(seconds) = t.duration {
                 tx.prepare_cached(
                     "UPDATE tracks SET duration = max(0.0, ?2 - first_tick / 75.0)

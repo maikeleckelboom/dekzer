@@ -1,0 +1,448 @@
+{
+  "pcm.wave": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "float.wav": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "bwf.wav": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "ima.wav": {
+    "frames": 96615,
+    "referencePeak": 0.00146484375,
+    "seekPeak": 0,
+    "referenceLimit": 0.0015,
+    "seekLimit": 0.0015,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.00146484375,
+    "linuxSeekPeak": 0
+  },
+  "ms.wav": {
+    "frames": 96140,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0.001,
+    "seekLimit": 0.001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.aiff": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.aifc": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.flac": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.oga": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.mp2": {
+    "frames": 96768,
+    "referencePeak": 3.2141804695129395e-05,
+    "seekPeak": 0,
+    "referenceLimit": 0.002,
+    "seekLimit": 0.002,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 3.2141804695129395e-05,
+    "linuxSeekPeak": 0
+  },
+  "audio.mp3": {
+    "frames": 96000,
+    "referencePeak": 7.599592208862305e-07,
+    "seekPeak": 0,
+    "referenceLimit": 1e-05,
+    "seekLimit": 1e-05,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 7.599592208862305e-07,
+    "linuxSeekPeak": 0
+  },
+  "vbr.mp3": {
+    "frames": 97920,
+    "referencePeak": 7.152557373046875e-07,
+    "seekPeak": 0,
+    "referenceLimit": 1e-05,
+    "seekLimit": 1e-05,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 7.152557373046875e-07,
+    "linuxSeekPeak": 0
+  },
+  "apple.m4a": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "aac.m4b": {
+    "frames": 96000,
+    "referencePeak": 1.7881393432617188e-07,
+    "seekPeak": 0.004271574318408966,
+    "referenceLimit": 1e-05,
+    "seekLimit": 0.01,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 1.7881393432617188e-07,
+    "linuxSeekPeak": 0.004271574318408966
+  },
+  "audio.aac": {
+    "frames": 97280,
+    "referencePeak": 1.7881393432617188e-07,
+    "seekPeak": 0.005761324893683195,
+    "referenceLimit": 1e-05,
+    "seekLimit": 0.01,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 1.7881393432617188e-07,
+    "linuxSeekPeak": 0.005761324893683195
+  },
+  "audio.mov": {
+    "frames": 96000,
+    "referencePeak": 1.7881393432617188e-07,
+    "seekPeak": 0.004271574318408966,
+    "referenceLimit": 1e-05,
+    "seekLimit": 0.01,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 1.7881393432617188e-07,
+    "linuxSeekPeak": 0.004271574318408966
+  },
+  "audio.opus": {
+    "frames": 96000,
+    "referencePeak": 3.056228160858154e-05,
+    "seekPeak": 4.857778549194336e-06,
+    "referenceLimit": 0.001,
+    "seekLimit": 0.001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 3.056228160858154e-05,
+    "linuxSeekPeak": 4.857778549194336e-06
+  },
+  "audio.ogg": {
+    "frames": 96000,
+    "referencePeak": 1.4901161193847656e-07,
+    "seekPeak": 0,
+    "referenceLimit": 0.001,
+    "seekLimit": 0.001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 1.4901161193847656e-07,
+    "linuxSeekPeak": 0
+  },
+  "apple.caf": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "linear.caf": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.mka": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.webm": {
+    "frames": 96000,
+    "referencePeak": 3.056228160858154e-05,
+    "seekPeak": 4.857778549194336e-06,
+    "referenceLimit": 0.001,
+    "seekLimit": 0.001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 3.056228160858154e-05,
+    "linuxSeekPeak": 4.857778549194336e-06
+  },
+  "audio.au": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.w64": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "rf64.wav": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "audio.wv": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "layer1.mp1": {
+    "frames": 96000,
+    "referencePeak": 3.180652856826782e-05,
+    "seekPeak": 0,
+    "referenceLimit": 0.0001,
+    "seekLimit": 0.0001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 3.180652856826782e-05,
+    "linuxSeekPeak": 0
+  },
+  "mono.flac": {
+    "frames": 22050,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "surround.wav": {
+    "frames": 48000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "high-rate.wav": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "extensionless": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "wrong.txt": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "visual.mp4": {
+    "frames": 96000,
+    "referencePeak": 1.7881393432617188e-07,
+    "seekPeak": 0.004271574318408966,
+    "referenceLimit": 1e-05,
+    "seekLimit": 0.01,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 1.7881393432617188e-07,
+    "linuxSeekPeak": 0.004271574318408966
+  },
+  "visual.webm": {
+    "frames": 96000,
+    "referencePeak": 3.056228160858154e-05,
+    "seekPeak": 4.857778549194336e-06,
+    "referenceLimit": 0.001,
+    "seekLimit": 0.001,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 3.056228160858154e-05,
+    "linuxSeekPeak": 4.857778549194336e-06
+  },
+  "alternate-stream-1": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "alternate-stream-2": {
+    "frames": 22050,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "flac-tags-and-cover": {
+    "passed": true,
+    "linuxPassed": true
+  },
+  "video-only.mp4": {
+    "passed": true,
+    "expectedRejection": "No audio stream",
+    "linuxPassed": true
+  },
+  "quicktime-alac.mov": {
+    "passed": true,
+    "expectedRejection": "No audio stream",
+    "linuxPassed": true
+  },
+  "short.w64": {
+    "passed": true,
+    "expectedRejection": "Truncated",
+    "linuxPassed": true
+  },
+  "corrupt.wv": {
+    "passed": true,
+    "expectedRejection": "UnexpectedEof",
+    "linuxPassed": true
+  },
+  "checksum.wv": {
+    "passed": true,
+    "expectedRejection": "checksum mismatch",
+    "linuxPassed": true
+  },
+  "unsupported.mp3": {
+    "passed": true,
+    "expectedRejection": "no suitable format",
+    "linuxPassed": true
+  },
+  "broadcast.bw64": {
+    "frames": 96000,
+    "referencePeak": 0.0,
+    "seekPeak": 0,
+    "referenceLimit": 0,
+    "seekLimit": 0,
+    "passed": true,
+    "linuxPassed": true,
+    "linuxReferencePeak": 0.0,
+    "linuxSeekPeak": 0
+  },
+  "rf64-over-4gib": {
+    "passed": true,
+    "fileBytes": 4294975568,
+    "linuxPassed": true
+  }
+}

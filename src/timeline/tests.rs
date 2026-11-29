@@ -176,7 +176,7 @@ fn stale_tagged_album_context_has_a_disabled_album_overview() {
     assert_eq!(p.segments.len(), 1);
 }
 #[test]
-fn missing_recording_requires_a_verified_duration_for_this_sheet_revision() {
+fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("a.wav");
     let b = dir.path().join("b.wav");
@@ -217,7 +217,7 @@ fn source_page_reused_across_chapters_and_invalidated_on_change() {
     fixture(&path, rate, frames);
     let mut wav = fs::read(&path).unwrap();
     wav[44..].fill(0);
-    let boundary = crate::recording::disc_frame(1, rate);
+    let boundary = crate::playback_reader::disc_frame(1, rate);
     let offset = 44 + (boundary - 1) * 4;
     wav[offset..offset + 4].copy_from_slice(&[0xff, 0x7f, 0x00, 0x80]);
     fs::write(&path, &wav).unwrap();

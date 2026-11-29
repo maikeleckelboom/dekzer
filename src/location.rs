@@ -37,7 +37,7 @@ pub struct LocationBar {
     input: Entity<InputState>,
     editing: Option<(Location, Option<crate::collection::Page>)>,
     pending: bool,
-    request: u64,
+    request: crate::store::Ticket,
     error: Option<SharedString>,
     trail: Entity<Breadcrumbs>,
     _view: Subscription,
@@ -96,18 +96,19 @@ enum Target {
     Missing,
     Unavailable(String),
 }
-fn classify(path: &Path) -> Target {
+fn classify(path: &Path, alive: &dyn Fn() -> bool) -> Target {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Target::Folder,
-        Ok(_)
-            if crate::library::is_audio(path)
-                || path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("cue")) =>
-        {
-            Target::Playable
+        Ok(m) if m.is_file() => {
+            if crate::library::is_sheet(path) || media_core::is_music_path(path) {
+                return Target::Playable;
+            }
+            match crate::library::probe_explicit(path, alive) {
+                Ok(_) => Target::Playable,
+                Err(e) => Target::Unavailable(e.to_string()),
+            }
         }
-        Ok(_) => Target::Unavailable("This is a file, not a folder".into()),
+        Ok(_) => Target::Unavailable("This path is unavailable".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Target::Missing,
         Err(e) => Target::Unavailable(e.to_string()),
     }
@@ -119,7 +120,7 @@ impl LocationBar {
         cx.subscribe_in(&input, window, |bar, _, e, window, cx| match e {
             InputEvent::PressEnter { .. } => bar.submit(window, cx),
             InputEvent::Change => {
-                bar.request += 1;
+                bar.request.next();
                 bar.pending = false;
                 bar.error = None;
                 cx.notify();
@@ -135,7 +136,7 @@ impl LocationBar {
             input,
             editing: None,
             pending: false,
-            request: 0,
+            request: Default::default(),
             error: None,
             trail,
             _view: view,
@@ -169,7 +170,7 @@ impl LocationBar {
         )
     }
     fn reset(&mut self, cx: &mut Context<Self>) {
-        self.request += 1;
+        self.request.next();
         self.pending = false;
         self.editing = None;
         self.error = None;
@@ -186,7 +187,7 @@ impl LocationBar {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         self.pending = false;
-        self.request += 1;
+        self.request.next();
         self.editing = Some((browser.location.clone(), browser.page.clone()));
         self.error = None;
         self.input.update(cx, |s, cx| {
@@ -197,7 +198,7 @@ impl LocationBar {
         cx.notify();
     }
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.request += 1;
+        self.request.next();
         let was_focused = self.input.read(cx).focus_handle(cx).is_focused(window);
         self.editing = None;
         self.pending = false;
@@ -213,9 +214,10 @@ impl LocationBar {
         self.browser.read(cx).list_focus(cx).focus(window, cx);
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.request += 1;
-        let request = self.request;
+        let ticket = self.request.clone();
+        let request = ticket.next();
         let navigation = self.browser.update(cx, Browser::begin_navigation);
+        let intent = self.browser.read(cx).navigation_ticket();
         let raw = self.input.read(cx).value().to_string();
         let path = match parse(&raw) {
             Ok(p) => p,
@@ -230,9 +232,15 @@ impl LocationBar {
         // A network path can take seconds to answer; keep the window responsive.
         cx.spawn_in(window, async move |this, cx| {
             let probe = path.clone();
-            let target = cx.background_spawn(async move { classify(&probe) }).await;
+            let target = cx
+                .background_spawn(async move {
+                    classify(&probe, &|| {
+                        ticket.is_current(request) && intent.is_current(navigation)
+                    })
+                })
+                .await;
             let _ = this.update_in(cx, |bar, window, cx| {
-                if bar.request != request {
+                if !bar.request.is_current(request) {
                     return;
                 }
                 if !bar.browser.read(cx).navigation_is_current(navigation) {

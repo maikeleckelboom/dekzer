@@ -33,6 +33,9 @@ pub fn is_canceled(e: &anyhow::Error) -> bool {
 #[derive(Clone, Default)]
 pub struct Ticket(Arc<AtomicU64>);
 impl Ticket {
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
     pub fn next(&self) -> u64 {
         self.0.fetch_add(1, Ordering::SeqCst) + 1
     }

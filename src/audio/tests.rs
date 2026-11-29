@@ -1,6 +1,6 @@
 use super::*;
 use crate::library::DiscTrack;
-use crate::recording::disc_frame;
+use crate::playback_reader::disc_frame;
 use kira::Frame;
 use kira::backend::{Backend, Renderer};
 use std::path::Path;
@@ -53,7 +53,7 @@ pub(crate) fn fixture(path: &Path, rate: u32, n: usize) {
     }
     std::fs::write(path, wav).unwrap();
 }
-fn read_all(dec: &mut Recording) -> Vec<Frame> {
+fn read_all(dec: &mut PlaybackReader) -> Vec<Frame> {
     let mut frames = vec![];
     loop {
         let block = dec.decode().unwrap();
@@ -488,7 +488,7 @@ fn check_chapter_render(silent: bool) {
     )
     .unwrap();
     let tracks = crate::cue::read(&sheet).unwrap();
-    let recording = Recording::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
+    let decoder = PlaybackReader::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
     let monitor = crate::signal::SignalMonitor::default();
     let reader = monitor.subscribe();
     let mut output = AudioManager::<Capture>::new(AudioManagerSettings {
@@ -498,7 +498,7 @@ fn check_chapter_render(silent: bool) {
     .unwrap();
     let voice = output
         .play(ObservedData {
-            recording,
+            reader: decoder,
             start: 0,
             volume: 1.,
             fade_in: None,
@@ -568,14 +568,14 @@ fn renderer_credits_a_drained_tail_and_never_the_truncated_remainder() {
         }
         let mut track = Track::file(path);
         track.duration = Some(40.); // Display metadata does not control credit.
-        let recording = Recording::open(&track, None).unwrap();
-        assert_eq!(recording.num_frames(), expected);
-        let rate = f64::from(recording.sample_rate());
+        let reader = PlaybackReader::open(&track, None).unwrap();
+        assert_eq!(reader.num_frames(), expected);
+        let rate = f64::from(reader.sample_rate());
         let (publish, mut progress) = rtrb::RingBuffer::new(8192);
         let mut output = AudioManager::<Capture>::new(AudioManagerSettings::default()).unwrap();
         let voice = output
             .play(ObservedData {
-                recording,
+                reader,
                 start: 0,
                 volume: 1.,
                 fade_in: None,
@@ -1078,7 +1078,7 @@ fn cue_seek_and_both_channels_match_original_samples() {
             start: 11,
             end: Some(47),
         });
-        let mut d = Recording::open(&t, Some(47)).unwrap();
+        let mut d = PlaybackReader::open(&t, Some(47)).unwrap();
         let start = disc_frame(11, rate);
         for offset in [0, 1, 313, 1503, 0] {
             d.seek(offset).unwrap();
@@ -1144,7 +1144,7 @@ fn encoded_formats_open_decode_and_seek() {
                 .success()
         );
         let t = Track::file(path);
-        let mut d = Recording::open(&t, None).unwrap();
+        let mut d = PlaybackReader::open(&t, None).unwrap();
         let start = std::time::Instant::now();
         let original = read_all(&mut d);
         assert_eq!(original.len(), 48000, "{name} playable sample count");
@@ -1153,7 +1153,7 @@ fn encoded_formats_open_decode_and_seek() {
                 .iter()
                 .any(|s| s.left.abs() > 0.1 && s.right.abs() > 0.1)
         );
-        let mut d = Recording::open(&t, None).unwrap();
+        let mut d = PlaybackReader::open(&t, None).unwrap();
         d.seek(20000).unwrap();
         let seek = d.decode().unwrap();
         let error = seek
@@ -1303,7 +1303,15 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     tx.send(Command::Stop).unwrap();
     tx.send(Command::Seek(0.5)).unwrap();
     assert!(tx.send(Command::Step(1)).is_err());
-    let take = || rx.try_recv().unwrap().lock().unwrap().take().unwrap();
+    let take = || {
+        rx.try_recv()
+            .unwrap()
+            .pending
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+    };
     let seek = take();
     assert!(matches!(seek.command, Command::SeekTo(999.)));
     assert!(seek.applies_to(Some(7)));
@@ -1311,6 +1319,17 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     assert!(matches!(take().command, Command::Stop));
     assert!(matches!(take().command, Command::Seek(0.5)));
     assert!(rx.try_recv().is_err());
+
+    tx.send(Command::SeekTo(1.)).unwrap();
+    let running = rx.recv().unwrap();
+    running.pending.lock().unwrap().take().unwrap();
+    tx.send(Command::Seek(0.2)).unwrap();
+    assert!(running.superseded.load(Ordering::Acquire));
+    let sealed = rx.recv().unwrap();
+    sealed.pending.lock().unwrap().take().unwrap();
+    tx.send(Command::Volume(0.4)).unwrap();
+    tx.send(Command::SeekTo(2.)).unwrap();
+    assert!(!sealed.superseded.load(Ordering::Acquire));
 }
 
 /// Run against a local long recording or CUE. Only this qualification graph
@@ -1608,7 +1627,7 @@ fn a_release_sequence_opens_each_disc_and_ends_with_the_release() {
 }
 
 #[test]
-fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
+fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.wav");
     fixture(&path, 32000, 32000);
@@ -1638,6 +1657,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     };
     assert!(
         !Pending {
+            preparation: 0,
             entry: Some(origin),
             command: seek(origin, 0.125)
         }
@@ -1667,7 +1687,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     assert!(e.status.entry.is_some_and(|id| id != only));
     assert_eq!(e.status.position, 0.25);
 
-    // A changed recording or sheet rejects the seek before the queue changes.
+    // A changed source file or sheet rejects the seek before the queue changes.
     e.queue.replace(tracks[..1].iter().cloned().collect(), 0);
     e.select(Some(0), 0.);
     let origin = e.status.entry.unwrap();
@@ -1688,6 +1708,50 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     e.command(fresh).unwrap();
     assert_eq!((e.status.entry, e.queue.revision), (Some(origin), revision));
     assert_eq!(e.queue.entries.len(), 1);
+}
+
+#[test]
+fn restoring_beyond_the_catalog_estimate_preserves_the_reader_position() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/media_core/tests/fixtures/headerless.mp3");
+    let mut track = Track::file(path);
+    assert!(track.read_tags());
+    let saved = 39700. / 48000.;
+    assert!(track.duration.unwrap() < saved);
+    let mut queue = Queue::default();
+    queue.replace([Arc::new(track)].into_iter().collect(), 0);
+    let mut engine = Engine::default();
+    engine
+        .command(Command::Restore(Box::new(queue), saved))
+        .unwrap();
+    assert_eq!(engine.status.position, saved);
+    assert_eq!(engine.status.playback_state(), TransportState::Paused);
+    engine.command(Command::SeekTo(saved)).unwrap();
+    assert_eq!(engine.status.position, saved);
+}
+
+#[test]
+#[ignore = "uses the silent Windows output endpoint"]
+fn resuming_a_saved_position_uses_the_measured_endpoint() {
+    super::qualify_silently();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/media_core/tests/fixtures/headerless.mp3");
+    let mut track = Track::file(path);
+    assert!(track.read_tags());
+    let track = Arc::new(track);
+    for (saved, expected) in [(39700., 39700.), (40320., 0.)] {
+        let mut queue = Queue::default();
+        queue.replace([track.clone()].into_iter().collect(), 0);
+        let mut engine = Engine::default();
+        engine
+            .command(Command::Restore(Box::new(queue), saved / 48000.))
+            .unwrap();
+        engine.resume().unwrap();
+        assert!(engine.status.playing);
+        assert_eq!(engine.status.position, expected / 48000.);
+        assert_eq!(engine.status.duration, 40320. / 48000.);
+        engine.stop_voice();
+    }
 }
 
 #[test]
@@ -2035,7 +2099,7 @@ fn stale_context_cannot_replace_a_later_play_pause_or_media_stop() {
 }
 
 #[test]
-fn recording_recovery_is_bounded_and_interruptible() {
+fn source_failure_recovery_is_bounded_and_interruptible() {
     let root = tempfile::tempdir().unwrap();
     let missing = Track::file(root.path().join("absent.wav"));
     let mut e = Engine::default();
@@ -2052,7 +2116,7 @@ fn recording_recovery_is_bounded_and_interruptible() {
     for _ in 1..31 {
         e.tick().unwrap();
     }
-    assert!(e.tick().unwrap_err().is::<RecordingFailure>());
+    assert!(e.tick().unwrap_err().is::<SourceFailure>());
     assert!(!e.retry_next && e.voice.is_none());
     assert_eq!(e.consecutive_failures, 32);
     e.queue.set_repeat(Repeat::One);
@@ -2094,7 +2158,7 @@ fn separate_files_continue_past_source_and_decoder_failures() {
     wav[28..32].copy_from_slice(&(48000u32 * 6).to_le_bytes());
     wav[32..34].copy_from_slice(&6u16.to_le_bytes());
     std::fs::write(&files[3].source, wav).unwrap();
-    let mut decoder = Recording::open(&files[3], None).unwrap();
+    let mut decoder = PlaybackReader::open(&files[3], None).unwrap();
     assert!(decoder.decode().is_err());
     fixture(&files[4].source, 48000, 24000);
     let mut e = Engine {
@@ -2203,7 +2267,7 @@ fn losing_output_during_recovery_keeps_the_occurrence_and_cancels_skips() {
     let err = e
         .output_error(Error::new(ErrorKind::DeviceNotAvailable))
         .unwrap_err();
-    assert!(!err.is::<RecordingFailure>());
+    assert!(!err.is::<SourceFailure>());
     assert!(!e.retry_next && !e.status.playing);
     e.tick().unwrap();
     assert_eq!(e.queue.current, Some(0));

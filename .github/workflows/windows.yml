@@ -90,14 +90,14 @@ jobs:
           cargo fetch --locked --target x86_64-pc-windows-msvc >/dev/null 2>&1
       # Compiler and test diagnostics can contain private dependency source.
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings *> $null
+        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings *> $null
       - name: Tests
         shell: bash
         run: |
           set -eu
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          if ! cargo test --locked --color never >"$log" 2>&1; then
+          if ! cargo test --workspace --locked --color never >"$log" 2>&1; then
             # Report failing test identities, locations, and diagnostic codes only.
             sed -nE 's/^test ([a-zA-Z0-9_:]+) \.\.\. FAILED\r?$/Failed test: \1/p' "$log"
             grep -Eo 'panicked at src[/\\][a-zA-Z0-9_/\\.]+\.rs:[0-9]+:[0-9]+|LNK[0-9]{4}|error\[E[0-9]{4}\]|os error [0-9]+|STATUS_[A-Z_]+' "$log" | sort -u

@@ -267,7 +267,7 @@ impl Player {
                         self.segment = None;
                         self.generation = 0;
                         self.analysis.cancel();
-                        self.unavailable = Some("Recording changed since playback began".into());
+                        self.unavailable = Some("Media source changed since playback began".into());
                         cx.emit(PlayerEvent::WaveChanged);
                         cx.notify();
                         return;
@@ -623,7 +623,7 @@ impl Player {
                         label = format!("{n:02} · {label}");
                     }
                     if !s.source.available {
-                        label.push_str(" · Recording unavailable");
+                        label.push_str(" · Source file unavailable");
                     }
                     part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
                     if i > 0 {

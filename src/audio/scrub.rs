@@ -388,7 +388,10 @@ impl Decoder {
     }
 
     fn load_one(&mut self, plan: &Plan) -> bool {
-        let current = || self.config.id.load(Acquire) == plan.id;
+        let current = || {
+            self.config.id.load(Acquire) == plan.id
+                && self.config.source.load(Acquire) == plan.generation
+        };
         if self.config.failed.load(Acquire) == plan.id || !current() {
             return false;
         }
@@ -422,7 +425,7 @@ impl Decoder {
                 .as_ref()
                 .is_none_or(|(generation, _)| *generation != plan.generation)
             {
-                self.reader = Some((plan.generation, Reader::open(&plan.source)?));
+                self.reader = Some((plan.generation, Reader::open(&plan.source, &current)?));
                 if let Some(trace) = crate::diagnostics::get() {
                     trace.scrub_decoder_opens.fetch_add(1, Relaxed);
                 }
@@ -434,6 +437,7 @@ impl Decoder {
                 .read_into(start, &mut page.frames[..len], &current)
         })();
         if decoded.is_err() || !current() {
+            self.reader = None;
             if current() {
                 self.config.failed.store(plan.id, Release);
             }

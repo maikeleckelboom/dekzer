@@ -1402,3 +1402,87 @@ fn independent_large_artist_and_release_shelves_page_in_both_directions() {
         );
     }
 }
+
+#[test]
+fn explicit_sources_keep_personal_identities_after_rescan_and_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let music = temp.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let database = temp.path().join("library.sqlite3");
+    let mut store = Store::open(&database).unwrap();
+    let root = store.add_root(&music).unwrap();
+    let mut tracks = Vec::new();
+    for name in ["film.mp4", "untitled", "misleading.txt"] {
+        let file = music.join(name);
+        crate::audio::tests::fixture(&file, 48000, 4800);
+        let rows = crate::discovery::folder_tracks(&music, false, Some(&file), None, &|| true);
+        let track = rows
+            .into_iter()
+            .flatten()
+            .find(|t| t.source == file)
+            .unwrap();
+        assert_eq!(track.format(), "WAV");
+        tracks.push(track);
+    }
+    let ids = store.resolve(&tracks).unwrap();
+    store.set_liked(&ids, true).unwrap();
+    store.set_rating(&ids, 4).unwrap();
+    let playlist = store.create_playlist("Explicit sources", &ids).unwrap();
+    index(&mut store, root);
+    assert!(all(&store, Scope::Library(Some(root))).is_empty());
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    assert_eq!(store.marks().unwrap().len(), 3);
+    for mark in store.marks().unwrap() {
+        assert!(mark.2.liked && mark.2.rating == 4);
+    }
+    let restored = all(&store, Scope::Playlist(playlist));
+    assert_eq!(restored.len(), ids.len());
+    for (row, id) in restored.into_iter().zip(ids) {
+        assert_eq!(row.id, id);
+        assert!(row.available && DetachedFiles::default().available(&row));
+    }
+    let sheet = music.join("Movie.cue");
+    fs::write(
+        &sheet,
+        "FILE \"film.mp4\" WAVE\n TRACK 01 AUDIO\n INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let chapter = crate::cue::read(&sheet).unwrap().remove(0);
+    assert_eq!(chapter.source, tracks[0].source);
+    crate::playback_reader::PlaybackReader::open(&chapter, None).unwrap();
+}
+
+#[test]
+fn transient_tag_read_is_retried_on_an_unchanged_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let path = music.join("source.wav");
+    let hidden = dir.path().join("temporarily unavailable");
+    crate::audio::tests::fixture(&path, 48000, 4800);
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index_root(&mut store, root, None, &|| true, &mut |progress| {
+        if matches!(progress, Progress::Indexed(_)) {
+            fs::rename(&path, &hidden).unwrap();
+        }
+    })
+    .unwrap();
+    let marker = |store: &Store| {
+        store
+            .db
+            .query_row("SELECT tagged FROM files WHERE kind=0", [], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(marker(&store), None);
+    fs::rename(hidden, path).unwrap();
+    index(&mut store, root);
+    assert!(marker(&store).is_some());
+    assert_eq!(
+        all(&store, Scope::Library(Some(root)))[0].track.duration,
+        Some(0.1)
+    );
+}
