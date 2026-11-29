@@ -1303,7 +1303,15 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     tx.send(Command::Stop).unwrap();
     tx.send(Command::Seek(0.5)).unwrap();
     assert!(tx.send(Command::Step(1)).is_err());
-    let take = || rx.try_recv().unwrap().lock().unwrap().take().unwrap();
+    let take = || {
+        rx.try_recv()
+            .unwrap()
+            .pending
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+    };
     let seek = take();
     assert!(matches!(seek.command, Command::SeekTo(999.)));
     assert!(seek.applies_to(Some(7)));
@@ -1311,6 +1319,17 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     assert!(matches!(take().command, Command::Stop));
     assert!(matches!(take().command, Command::Seek(0.5)));
     assert!(rx.try_recv().is_err());
+
+    tx.send(Command::SeekTo(1.)).unwrap();
+    let running = rx.recv().unwrap();
+    running.pending.lock().unwrap().take().unwrap();
+    tx.send(Command::Seek(0.2)).unwrap();
+    assert!(running.superseded.load(Ordering::Acquire));
+    let sealed = rx.recv().unwrap();
+    sealed.pending.lock().unwrap().take().unwrap();
+    tx.send(Command::Volume(0.4)).unwrap();
+    tx.send(Command::SeekTo(2.)).unwrap();
+    assert!(!sealed.superseded.load(Ordering::Acquire));
 }
 
 /// Run against a local long recording or CUE. Only this qualification graph

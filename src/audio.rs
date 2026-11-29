@@ -235,7 +235,36 @@ struct Shared {
 
 /// Only adjacent seeks (or adjacent volume changes) may replace each other.
 /// A transport or queue action seals the preceding slot, preserving FIFO order.
-type Slot = Arc<Mutex<Option<Pending>>>;
+type Slot = Arc<CommandSlot>;
+
+#[derive(PartialEq)]
+enum Coalescing {
+    Volume(Option<u64>),
+    Seek(Option<u64>),
+    Program(Option<u64>, u64, crate::library::TrackList),
+}
+
+struct CommandSlot {
+    pending: Mutex<Option<Pending>>,
+    coalescing: Option<Coalescing>,
+    superseded: AtomicBool,
+}
+impl CommandSlot {
+    fn new(pending: Pending, coalescing: Option<Coalescing>) -> Slot {
+        Arc::new(Self {
+            pending: Mutex::new(Some(pending)),
+            coalescing,
+            superseded: AtomicBool::new(false),
+        })
+    }
+
+    fn is_seek(&self) -> bool {
+        matches!(
+            self.coalescing,
+            Some(Coalescing::Seek(_) | Coalescing::Program(..))
+        )
+    }
+}
 
 struct Pending {
     preparation: u64,
@@ -243,18 +272,15 @@ struct Pending {
     entry: Option<u64>,
 }
 impl Pending {
-    fn replaces(&self, old: &Self) -> bool {
-        let replace = matches!(
-            (&self.command, &old.command),
-            (Command::Volume(_), Command::Volume(_))
-                | (
-                    Command::Seek(_) | Command::SeekTo(_),
-                    Command::Seek(_) | Command::SeekTo(_)
-                )
-        ) || matches!((&self.command, &old.command), (
-            Command::SeekProgram(seek), Command::SeekProgram(previous)
-        ) if seek.origin == previous.origin && seek.program == previous.program);
-        replace && self.entry == old.entry
+    fn coalescing(&self) -> Option<Coalescing> {
+        Some(match &self.command {
+            Command::Volume(_) => Coalescing::Volume(self.entry),
+            Command::Seek(_) | Command::SeekTo(_) => Coalescing::Seek(self.entry),
+            Command::SeekProgram(seek) => {
+                Coalescing::Program(self.entry, seek.origin, seek.program.clone())
+            }
+            _ => return None,
+        })
     }
     fn applies_to(&self, entry: Option<u64>) -> bool {
         !matches!(
@@ -270,7 +296,7 @@ pub struct Commands {
     pub play_request: crate::store::Ticket,
     pub(crate) scrub_control: Arc<scrub::Control>,
     tx: mpsc::SyncSender<Slot>,
-    tail: Arc<Mutex<std::sync::Weak<Mutex<Option<Pending>>>>>,
+    tail: Arc<Mutex<std::sync::Weak<CommandSlot>>>,
     shared: Arc<Mutex<Shared>>,
 }
 impl Commands {
@@ -303,11 +329,14 @@ impl Commands {
         let (tx, rx) = mpsc::sync_channel(1);
         {
             let mut tail = self.tail.lock().unwrap();
-            let slot = Arc::new(Mutex::new(Some(Pending {
-                preparation: self.preparation.next(),
-                command: Command::Snapshot(tx),
-                entry: None,
-            })));
+            let slot = CommandSlot::new(
+                Pending {
+                    preparation: self.preparation.next(),
+                    command: Command::Snapshot(tx),
+                    entry: None,
+                },
+                None,
+            );
             self.tx
                 .send(slot)
                 .map_err(|_| anyhow::anyhow!("The playback queue could not be saved."))?;
@@ -341,15 +370,19 @@ impl Commands {
             command,
             entry,
         };
-        if let Some(slot) = tail.upgrade() {
-            let mut last = slot.lock().unwrap();
-            if last.as_ref().is_some_and(|old| pending.replaces(old)) {
+        let coalescing = pending.coalescing();
+        let previous = tail
+            .upgrade()
+            .filter(|s| coalescing.is_some() && s.coalescing == coalescing);
+        if let Some(slot) = &previous {
+            let mut last = slot.pending.lock().unwrap();
+            if last.is_some() {
                 *last = Some(pending);
                 return Ok(true);
             }
         }
-        let slot = Arc::new(Mutex::new(Some(pending)));
-        let mut accepted = slot.lock().unwrap();
+        let slot = CommandSlot::new(pending, coalescing);
+        let mut accepted = slot.pending.lock().unwrap();
         self.tx.try_send(slot.clone()).map_err(|e| match e {
             mpsc::TrySendError::Full(_) => {
                 anyhow::anyhow!("Playback controls are busy. Try the action again.")
@@ -360,6 +393,11 @@ impl Commands {
         })?;
         if supersedes {
             accepted.as_mut().unwrap().preparation = self.preparation.next();
+        }
+        if let Some(previous) = previous.filter(|s| s.is_seek()) {
+            // The consumer already took this adjacent seek. Interrupt its
+            // worker preparation only after the replacement has a FIFO slot.
+            previous.superseded.store(true, Ordering::Release);
         }
         *tail = Arc::downgrade(&slot);
         if supersedes {
@@ -435,16 +473,19 @@ impl Transport {
                     let mut scrub_admission = false;
                     let result = match command {
                         Some(slot) => {
-                            let pending =
-                                slot.lock().unwrap().take().expect("one transport consumer");
+                            let pending = slot
+                                .pending
+                                .lock()
+                                .unwrap()
+                                .take()
+                                .expect("one transport consumer");
                             scrub_admission =
                                 matches!(&pending.command, Command::BeginWaveScrub(_));
                             engine.preparation_generation = pending.preparation;
-                            if pending.applies_to(engine.status.entry) {
-                                engine.apply_pending(pending.command)
-                            } else {
-                                Ok(())
-                            }
+                            engine.seeking = slot.is_seek().then_some(slot);
+                            let result = engine.apply_pending(pending);
+                            engine.seeking = None;
+                            result
                         }
                         None => {
                             next_tick = std::time::Instant::now() + interval;
@@ -526,6 +567,7 @@ impl std::fmt::Display for SourceFailure {
 struct Engine {
     preparation: crate::store::Ticket,
     preparation_generation: u64,
+    seeking: Option<Slot>,
     signal: crate::signal::SignalMonitor,
     device: Option<AudioManager<DefaultBackend>>,
     voice: Option<OutputVoice>,
@@ -1198,7 +1240,11 @@ impl Engine {
             .get(index)
             .context("Track is unavailable")?
             .clone();
-        self.select(Some(index), position);
+        if self.seeking.is_some() && self.status.entry == Some(entry.id) {
+            self.status.position = position;
+        } else {
+            self.select(Some(index), position);
+        }
         let mut last = index;
         let mut group = vec![Chapter {
             id: entry.id,
@@ -1223,7 +1269,13 @@ impl Engine {
             .and_then(|d| d.end);
         let ticket = self.preparation.clone();
         let generation = self.preparation_generation;
-        let current = || ticket.is_current(generation);
+        let seeking = self.seeking.clone();
+        let current = || {
+            ticket.is_current(generation)
+                && seeking
+                    .as_ref()
+                    .is_none_or(|s| !s.superseded.load(Ordering::Acquire))
+        };
         let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
         let grouped = open(end).and_then(|reader| {
             let rate = reader.sample_rate();
@@ -1557,14 +1609,22 @@ impl Engine {
         self.credit_output();
         self.flush_occurrence();
     }
-    fn apply_pending(&mut self, command: Command) -> Result<()> {
-        if matches!(command, Command::Snapshot(_)) && self.deferred_voice.take().is_some() {
-            self.status.playing = false;
+    fn apply_pending(&mut self, pending: Pending) -> Result<()> {
+        if pending.applies_to(self.status.entry) {
+            if matches!(pending.command, Command::Snapshot(_))
+                && self.deferred_voice.take().is_some()
+            {
+                self.status.playing = false;
+            }
+            self.command(pending.command)?;
         }
-        self.command(command)?;
         // A conditional Next or Jump may have no destination. Resume the
         // selected occurrence if the superseding command kept its play intent.
         if self.preparation.is_current(self.preparation_generation)
+            && self
+                .seeking
+                .as_ref()
+                .is_none_or(|s| !s.superseded.load(Ordering::Acquire))
             && let Some((id, position, fade)) = self.deferred_voice.take()
             && self.status.entry == Some(id)
             && self.status.playing
