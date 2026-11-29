@@ -506,6 +506,9 @@ impl Browser {
             pane: None,
         }
     }
+    pub(crate) fn navigation_ticket(&self) -> Ticket {
+        self.intent.clone()
+    }
     pub fn navigation_is_current(&self, revision: u64) -> bool {
         self.intent.is_current(revision)
     }
@@ -1455,11 +1458,6 @@ impl Browser {
         let timing = std::env::var_os("DISQRO_TRACE_DISCOVERY").map(|_| std::time::Instant::now());
         self.task.take();
         self.location = Location::Folder(path.clone());
-        let explicit = reveal.as_ref().map(|r| match r {
-            Reveal::Select(p) | Reveal::Play(p, _) => p.clone(),
-        });
-        self.explicit_file =
-            explicit.filter(|file| !media_core::is_music_path(file) && !library::is_sheet(file));
         let events = (!self.listing_tree()).then(|| {
             self.scanner
                 .open(path.clone(), self.subfolders, self.explicit_file.clone())

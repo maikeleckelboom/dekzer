@@ -176,7 +176,7 @@ fn stale_tagged_album_context_has_a_disabled_album_overview() {
     assert_eq!(p.segments.len(), 1);
 }
 #[test]
-fn missing_recording_requires_a_verified_duration_for_this_sheet_revision() {
+fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("a.wav");
     let b = dir.path().join("b.wav");

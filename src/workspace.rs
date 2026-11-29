@@ -7,6 +7,8 @@
 //! and coordinates the one thing that spans them, the active Music Browser.
 //! The player is not a dock panel: it is part of the window, so no
 //! arrangement of panels can close it or interrupt playback.
+#[cfg(all(test, windows))]
+mod media_tests;
 mod recovery;
 mod search;
 mod sidebar;

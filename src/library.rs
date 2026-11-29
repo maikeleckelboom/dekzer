@@ -59,6 +59,12 @@ impl DiscContext {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TagRead {
+    Complete,
+    Incomplete,
+}
+
 impl Track {
     pub fn file(path: PathBuf) -> Self {
         Self {
@@ -105,26 +111,37 @@ impl Track {
             _ => self.source == other.source && self.disc == other.disc,
         }
     }
+    #[cfg(test)]
     pub fn read_tags(&mut self) -> bool {
-        let Ok(source) = media_core::MediaSource::open(&self.source) else {
-            return false;
-        };
+        self.read_tags_while(&|| true).is_ok()
+    }
+    pub fn read_tags_while(&mut self, alive: &dyn Fn() -> bool) -> std::io::Result<TagRead> {
+        use std::io::{Error, ErrorKind};
+        let mut source =
+            media_core::MediaSource::from_file_while(fs::File::open(&self.source)?, alive)?;
         let id = source.default_stream_id();
-        let Some(stream) = source.streams().find(|s| Some(s.id) == id) else {
-            return false;
-        };
+        let stream = source
+            .streams()
+            .find(|s| Some(s.id) == id)
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "No audio stream"))?;
         let codec = stream.codec;
         let format = match source.container() {
             "wave" => Some("WAV"),
             "aiff" => Some("AIFF"),
             _ => codec,
         };
-        self.duration = if source.container() == "matroska" && codec == Some("opus") {
+        let tags = source.probed_tags();
+        // Catalog durations are advisory. The selected reader owns all frame boundaries.
+        self.duration = if source.container() == "flac"
+            || (source.container() == "matroska" && codec == Some("opus"))
+        {
             stream.estimated_seconds
         } else {
-            let Ok(reader) = source.select(id) else {
-                return false;
-            };
+            let reader = source.select_with_cache(
+                id,
+                Some(crate::playback_reader::preparation_cache()),
+                alive,
+            )?;
             match reader.length() {
                 media_core::FrameLength::Declared(n)
                 | media_core::FrameLength::Measured(n)
@@ -135,18 +152,28 @@ impl Track {
             }
         };
         self.detected_format = format.map(str::to_ascii_uppercase);
-        if let Ok(tags) = media_core::read_tags(&self.source, false) {
-            if let Some(title) = tags.title {
-                self.title = title;
-            }
-            self.artist = tags.artist.unwrap_or_default();
-            self.album_artist = tags.album_artist;
-            self.album = tags.album.unwrap_or_default();
-            self.number = tags.number;
-            self.disc_number = tags.disc;
-            self.year = tags.year;
+        if !alive() {
+            return Err(ErrorKind::Interrupted.into());
         }
-        true
+        let tags = match tags
+            .map(Ok)
+            .unwrap_or_else(|| media_core::read_tags_while(&self.source, false, alive))
+        {
+            Ok(tags) => tags,
+            Err(e) if e.kind() == ErrorKind::Interrupted => return Err(e),
+            Err(e) if e.kind() == ErrorKind::Unsupported => return Ok(TagRead::Complete),
+            Err(_) => return Ok(TagRead::Incomplete),
+        };
+        if let Some(title) = tags.title {
+            self.title = title;
+        }
+        self.artist = tags.artist.unwrap_or_default();
+        self.album_artist = tags.album_artist;
+        self.album = tags.album.unwrap_or_default();
+        self.number = tags.number;
+        self.disc_number = tags.disc;
+        self.year = tags.year;
+        Ok(TagRead::Complete)
     }
 }
 
@@ -162,6 +189,16 @@ pub fn name(path: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+pub(crate) fn probe_explicit(path: &Path, alive: &dyn Fn() -> bool) -> std::io::Result<()> {
+    media_core::MediaSource::from_file_while(fs::File::open(path)?, alive)?
+        .select_with_cache(
+            None,
+            Some(crate::playback_reader::preparation_cache()),
+            alive,
+        )
+        .map(drop)
+}
+
 pub fn folder_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
@@ -257,9 +294,9 @@ pub fn browse_while(
     )
 }
 
-/// Builds the recordings of a folder from some of its files. Only `sheets`
+/// Builds a folder’s track listing from its media files. Only `sheets`
 /// contribute CUE programs, while every sheet in `claims` and every file in
-/// `claimed` (canonical paths) is removed from the loose recordings.
+/// `claimed` (canonical paths) is omitted from the standalone files.
 pub fn browse_files(
     mut folder: Folder,
     mut files: Vec<PathBuf>,
@@ -304,7 +341,7 @@ pub fn browse_files(
                 }
                 if present.len() < sources.len() {
                     folder.notices.push(format!(
-                        "{} · some source recordings are unavailable",
+                        "{} · some source files are unavailable",
                         folder_name(&sheet)
                     ));
                 }
@@ -338,10 +375,9 @@ pub fn browse_files(
             })
         });
         if !duplicate {
-            folder.notices.push(format!(
-                "{} · source recording unavailable",
-                folder_name(&sheet)
-            ));
+            folder
+                .notices
+                .push(format!("{} · source file unavailable", folder_name(&sheet)));
         }
     }
     sort_by_name(&mut files, name);
@@ -515,25 +551,25 @@ impl Window {
 }
 
 /// Where a paged folder listing resumes: after a subfolder, or after a
-/// recording file once every subfolder has been listed.
+/// media file once every subfolder has been listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListingCursor {
     Dirs(String),
     Files(String),
-    /// A recording reveal begins at its exact filename.
+    /// An explicit file reveal begins at its exact filename.
     AtFile(String),
 }
 
 /// The files of one page of a folder listing.
 pub enum ListedFiles {
-    /// Every recording and sheet of the folder. Small folders keep their
+    /// Every source file and CUE sheet in the folder. Small folders keep their
     /// albums and programs together.
     All {
         audio: Vec<PathBuf>,
         sheets: Vec<PathBuf>,
     },
     /// The next files by name in a folder with too many to group at once.
-    /// Sheets on other pages can still play these recordings, which
+    /// Sheets on other pages can still reference these sources, which
     /// `claimed_sources` resolves.
     Page {
         audio: Vec<PathBuf>,
@@ -544,7 +580,7 @@ pub enum ListedFiles {
 }
 
 /// One bounded page of a folder: its next subfolders and, once they are
-/// exhausted, its recordings.
+/// exhausted, its media files.
 pub struct FolderListing {
     pub dirs: Vec<PathBuf>,
     /// A resume point when more subfolders follow.
@@ -556,7 +592,7 @@ pub struct FolderListing {
     pub complete: bool,
 }
 
-/// Recordings and sheets a folder groups into albums and programs at once.
+/// Source files and CUE sheets a folder groups into albums and programs at once.
 pub const GROUPED_FILES: usize = 4096;
 
 /// Lists one page of `path` in a single pass over its entries. Only names
@@ -568,6 +604,7 @@ pub fn list_page(
     after: Option<&ListingCursor>,
     limit: usize,
     group_limit: Option<usize>,
+    explicit: Option<&Path>,
     current: impl Fn() -> bool,
 ) -> Result<FolderListing> {
     let (dirs_after, files_after) = match after {
@@ -623,7 +660,10 @@ pub fn list_page(
         if !kind.is_file() || group_limit.is_none() {
             continue;
         }
-        if is_sheet(&p) || is_music_path(&p) {
+        if is_sheet(&p)
+            || is_music_path(&p)
+            || explicit.is_some_and(|file| crate::places::same_path(file, &p))
+        {
             // A CUE and its image commonly have identical stems.
             files.offer(
                 NameKey::new(entry.file_name().to_string_lossy().into_owned()),
@@ -684,10 +724,10 @@ pub fn is_sheet(path: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("cue"))
 }
 
-/// The recordings among `audio` that a CUE sheet anywhere in `folder` plays,
+/// The sources in `audio` referenced by any CUE sheet in `folder`,
 /// as canonical paths. Every sheet is read in turn and only matches with
 /// `audio` are kept, so a page of a folder with any number of sheets takes
-/// memory bounded by the page, and no recording a program plays is listed
+/// memory bounded by the page, and no source claimed by a program is listed
 /// again on its own.
 pub fn claimed_sources(
     folder: &Path,

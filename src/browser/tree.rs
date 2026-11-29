@@ -1372,12 +1372,20 @@ fn sort_key(node: &Node, (field, direction): (Field, ColumnSort)) -> impl Ord + 
 }
 
 /// One page of a folder read from disk.
+#[cfg(test)]
 fn physical_branch(
     path: &Path,
     after: Option<&crate::library::ListingCursor>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Branch> {
-    physical_page(path, after, PAGE, crate::library::GROUPED_FILES, alive)
+    physical_page(
+        path,
+        after,
+        PAGE,
+        crate::library::GROUPED_FILES,
+        None,
+        alive,
+    )
 }
 
 fn physical_page(
@@ -1385,6 +1393,7 @@ fn physical_page(
     after: Option<&crate::library::ListingCursor>,
     limit: usize,
     group_limit: usize,
+    explicit: Option<&Path>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Branch> {
     let crate::discovery::FolderBranch {
@@ -1394,7 +1403,7 @@ fn physical_page(
         next,
         paged,
         notice,
-    } = crate::discovery::tree_folder(path, after, limit, group_limit, alive)?;
+    } = crate::discovery::tree_folder(path, after, limit, group_limit, explicit, alive)?;
     let mut nodes = dirs
         .into_iter()
         .map(|dir| Node::folder(None, dir))
@@ -1444,7 +1453,7 @@ fn indexed_dirs(
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<(Vec<Node>, Option<Cursor>)> {
     let after = after.map(|name| crate::library::ListingCursor::Dirs(name.to_owned()));
-    let listing = crate::library::list_page(path, after.as_ref(), PAGE, None, alive)?;
+    let listing = crate::library::list_page(path, after.as_ref(), PAGE, None, None, alive)?;
     Ok((
         listing
             .dirs
@@ -1736,8 +1745,10 @@ impl Browser {
                 .descendants
                 .clone()
                 .filter(|d| d.query == self.query);
+            let explicit = self.explicit_file.clone();
             cx.spawn(async move |browser, cx| {
                 let reader = reader::Reader {
+                    explicit,
                     descendants,
                     handle,
                     workers,

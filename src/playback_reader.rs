@@ -5,6 +5,11 @@ use kira::{Frame, sound::streaming::Decoder};
 use media_core::{AudioReader, MediaSource};
 use std::{fs::File, io};
 
+pub(crate) fn preparation_cache() -> &'static media_core::PreparationCache {
+    static CACHE: std::sync::OnceLock<media_core::PreparationCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 pub struct PlaybackReader {
     reader: AudioReader,
     pub(crate) stream_key: Option<u32>,
@@ -20,10 +25,17 @@ pub fn disc_frame(tick: u64, rate: u32) -> usize {
     ((u128::from(tick) * u128::from(rate) + 37) / 75) as usize
 }
 impl PlaybackReader {
+    #[cfg(test)]
     pub fn open(track: &Track, end: Option<u64>) -> Result<Self> {
+        Self::open_while(track, end, &|| true)
+    }
+    pub fn open_while(track: &Track, end: Option<u64>, current: &dyn Fn() -> bool) -> Result<Self> {
+        if !current() {
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+        }
         let file = File::open(&track.source)?;
         let object = crate::store::NativeFile::of(&file);
-        let source = MediaSource::from_file(file)?;
+        let source = MediaSource::from_file_while(file, current)?;
         let revision = source.revision();
         let stamp = revision
             .modified
@@ -42,17 +54,17 @@ impl PlaybackReader {
                 _ => false,
             };
         let stream_key = if original { None } else { id };
-        let mut reader = source.select(id)?;
+        let mut reader = source.select_with_cache(id, Some(preparation_cache()), current)?;
         let rate = reader.sample_rate();
-        let total = usize::try_from(reader.require_length()?)?;
+        let total = usize::try_from(reader.require_length_while(current)?)?;
         let start = track.disc.as_ref().map_or(0, |d| disc_frame(d.start, rate));
         let end = end.map_or(total, |tick| disc_frame(tick, rate));
         ensure!(
             start < end && end <= total,
-            "Track boundaries exceed the recording"
+            "Track boundaries exceed the source"
         );
         if start != 0 {
-            reader.seek(start as u64)?;
+            reader.seek_while(start as u64, current)?;
         }
         Ok(Self {
             reader,
@@ -76,14 +88,27 @@ impl Decoder for PlaybackReader {
         self.length
     }
     fn seek(&mut self, index: usize) -> io::Result<usize> {
+        self.seek_while(index, &|| true)
+    }
+    fn decode(&mut self) -> io::Result<Vec<Frame>> {
+        self.decode_while(&|| true)
+    }
+}
+impl PlaybackReader {
+    pub(crate) fn seek_while(
+        &mut self,
+        index: usize,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<usize> {
         let local = index.min(self.length);
         if local != self.cursor && local < self.length {
-            self.reader.seek((self.start + local) as u64)?;
+            self.reader
+                .seek_while((self.start + local) as u64, current)?;
         }
         self.cursor = local;
         Ok(local)
     }
-    fn decode(&mut self) -> io::Result<Vec<Frame>> {
+    pub(crate) fn decode_while(&mut self, current: &dyn Fn() -> bool) -> io::Result<Vec<Frame>> {
         let _timer = self.playback_probe.as_mut().and_then(|last| {
             let d = crate::diagnostics::get()?;
             let now = std::time::Instant::now();
@@ -98,7 +123,7 @@ impl Decoder for PlaybackReader {
         if self.cursor == self.length {
             return Ok(Vec::new());
         }
-        let block = self.reader.next_block()?.ok_or_else(|| {
+        let block = self.reader.next_block_while(current)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "Source ended before track boundary",

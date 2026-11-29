@@ -1,4 +1,5 @@
 use super::*;
+use crate::cache::Stamp;
 use std::fs;
 
 fn collect(path: &Path, recursive: bool, cache: Option<&Cache>) -> (Vec<Arc<Track>>, Vec<String>) {
@@ -281,7 +282,7 @@ fn loose_wavs_require_an_explicit_cd_selection_to_continue() {
     let first = &tracks[0];
     assert!(!Inferred.allows(first));
     assert!(
-        local_program(dir.path(), first, Inferred, None)
+        local_program(dir.path(), first, Inferred, None, &|| true)
             .unwrap()
             .tracks
             .is_empty()
@@ -295,7 +296,7 @@ fn loose_wavs_require_an_explicit_cd_selection_to_continue() {
     assert!(queue.upcoming().is_empty());
     assert_eq!(queue.revision, revision);
 
-    let explicit = local_program(dir.path(), first, Selected, None)
+    let explicit = local_program(dir.path(), first, Selected, None, &|| true)
         .unwrap()
         .tracks;
     assert_eq!(&*explicit, tracks);
@@ -335,7 +336,7 @@ fn tagged_wavs_continue_in_track_order_within_the_same_album_and_disc() {
     }
     let first = collect(dir.path(), false, None).0.remove(1);
     assert!(Inferred.allows(&first));
-    let program = local_program(dir.path(), &first, Inferred, None).unwrap();
+    let program = local_program(dir.path(), &first, Inferred, None, &|| true).unwrap();
     assert!(program.has_sibling_disc);
     let program = program.tracks;
     assert_eq!(
@@ -363,6 +364,7 @@ fn explicit_file_survives_folder_playback_projection_without_automatic_import() 
         track,
         crate::library::DiscContext::Selected,
         None,
+        &|| true,
     )
     .unwrap();
     assert!(program.tracks.iter().any(|t| t.same_item(track)));

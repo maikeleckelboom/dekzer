@@ -1,7 +1,7 @@
 //! A scan owns its directory stack and publishes bounded batches. Replacing its
 //! receiver cancels the walk, including a producer waiting for a slow UI.
 use crate::{
-    cache::{Cache, Stamp},
+    cache::Cache,
     library::{self, Track},
 };
 use async_channel::{Receiver, Sender};
@@ -31,8 +31,7 @@ pub struct Batch {
     pub incomplete: Vec<PathBuf>,
     /// Sheets that exist but could not be interpreted on this visit.
     pub failed_sheets: Vec<PathBuf>,
-    /// Sources whose audio header could not be read: not recordings Disqro
-    /// can play, as opposed to recordings without tags.
+    /// Sources whose technical properties could not be read.
     pub unreadable: Vec<PathBuf>,
 }
 struct Request {
@@ -299,8 +298,10 @@ fn scan_into(
 ) {
     scan_with(root, recursive, cache, alive, publish, &mut |path| {
         let mut folder = library::browse_while(path, cache, alive)?;
-        if path == root
-            && let Some(file) = explicit
+        if let Some(file) = explicit
+            && file
+                .parent()
+                .is_some_and(|parent| crate::places::same_path(path, parent))
             && !media_core::is_music_path(file)
             && !library::is_sheet(file)
             && !folder
@@ -308,9 +309,7 @@ fn scan_into(
                 .iter()
                 .any(|t| crate::places::same_path(&t.source, file))
         {
-            match media_core::MediaSource::open(file)
-                .and_then(|source| source.select_while(None, alive))
-            {
+            match crate::library::probe_explicit(file, alive) {
                 Ok(_) => folder.tracks.push(Track::file(file.to_owned())),
                 Err(error) => folder.notices.push(format!("{} · {error}", file.display())),
             }
@@ -319,8 +318,7 @@ fn scan_into(
     });
 }
 
-/// Discovers folders listed by `browse`, then reads the tags of the
-/// recordings they hold. Only recordings `browse` returned are opened.
+/// Discovers folders listed by `browse`, then reads tags from the media files it returned.
 fn scan_with(
     root: &Path,
     recursive: bool,
@@ -352,21 +350,29 @@ fn scan_with(
         let tags = match last_chapter.take().filter(|t| t.source == track.source) {
             Some(tags) => tags,
             None => {
-                let stamp = Stamp::read(&track.source);
-                if let Some(cached) = stamp.as_ref().and_then(|s| cache?.tags(&track.source, s)) {
+                let revision = crate::cache::Revision::read(&track.source);
+                if let Some(cached) = revision
+                    .as_ref()
+                    .and_then(|r| cache?.tags(&track.source, &r.stamp))
+                {
                     cached
                 } else {
                     let mut source = Track::file(track.source.clone());
-                    if !source.read_tags() {
+                    let Ok(read) = source.read_tags_while(alive) else {
                         unreadable.insert(track.source.clone());
                         batch.unreadable.push(track.source.clone());
                         continue;
+                    };
+                    if !alive() {
+                        return;
                     }
-                    if let (Some(c), Some(stamp)) = (cache, stamp.as_ref())
-                        && Stamp::read(&source.source).as_ref() == Some(stamp)
+                    if crate::cache::Revision::read(&source.source) != revision {
+                        continue;
+                    }
+                    if read == library::TagRead::Complete
+                        && let (Some(c), Some(revision)) = (cache, revision.as_ref())
                     {
-                        // A changed source will miss on the next visit.
-                        let _ = c.store_tags(&source, stamp);
+                        let _ = c.store_tags(&source, revision);
                     }
                     source
                 }
@@ -405,21 +411,22 @@ pub(crate) struct FolderBranch {
     pub unreadable: HashSet<PathBuf>,
     /// Where the next page starts when more entries follow.
     pub next: Option<library::ListingCursor>,
-    /// The recordings are one page of a folder too large to group by album.
+    /// The tracks are one page of a folder too large to group by album.
     pub paged: bool,
     pub notice: Option<String>,
 }
 
 /// One page of a folder for the Tree view: up to `limit` subfolders after
-/// `after`, then its recordings. Only the recordings on this page are read.
+/// `after`, then its tracks. Only sources on this page are read.
 pub(crate) fn tree_folder(
     folder: &Path,
     after: Option<&library::ListingCursor>,
     limit: usize,
     group_limit: usize,
+    explicit: Option<&Path>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<FolderBranch> {
-    let listing = library::list_page(folder, after, limit, Some(group_limit), alive)?;
+    let listing = library::list_page(folder, after, limit, Some(group_limit), explicit, alive)?;
     let mut next = listing.next_dir.map(library::ListingCursor::Dirs);
     let Some(files) = listing.files else {
         return Ok(FolderBranch {
@@ -441,7 +448,7 @@ pub(crate) fn tree_folder(
             next: resume,
         } => {
             next = resume.map(library::ListingCursor::Files);
-            // A sheet on any page owns the recordings it plays.
+            // A sheet on any page claims its referenced media files.
             let claimed = library::claimed_sources(folder, &audio, cache.as_ref(), alive)?;
             (audio, sheets, claimed, true)
         }
@@ -535,9 +542,10 @@ pub fn local_program(
     target: &Track,
     context: library::DiscContext,
     cache: Option<&Cache>,
+    alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<LocalProgram> {
     let explicit = target.disc.is_none().then_some(target.source.as_path());
-    let rows = folder_tracks(folder, false, explicit, cache, &|| true);
+    let rows = folder_tracks(folder, false, explicit, cache, alive);
     let Some(actual) = rows
         .iter()
         .flatten()

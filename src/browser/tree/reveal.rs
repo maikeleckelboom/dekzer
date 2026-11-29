@@ -145,7 +145,7 @@ fn physical_path(
         return Ok(Vec::new());
     };
     let cursor = crate::library::ListingCursor::AtFile(name.to_string_lossy().into_owned());
-    let page = physical_page(home, Some(&cursor), 32, group_limit, alive)?;
+    let page = physical_page(home, Some(&cursor), 32, group_limit, Some(anchor), alive)?;
     let matches = |t: &Track| {
         TreeId::track(t) == *target
             && extent.is_none_or(|d| t.disc.as_ref().is_some_and(|chapter| chapter.end == d.end))
@@ -449,8 +449,10 @@ impl Browser {
             .clone()
             .filter(|d| d.query == self.query);
         let window = self.window;
+        let explicit = self.explicit_file.clone();
         cx.spawn(async move |browser, cx| {
             let reader = reader::Reader {
+                explicit,
                 descendants,
                 handle: store.clone(),
                 workers: workers.clone(),

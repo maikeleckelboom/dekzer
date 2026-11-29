@@ -39,6 +39,8 @@ pub struct Status {
     pub source_object: Option<crate::store::NativeFile>,
     pub position: f64,
     pub duration: f64,
+    /// Catalog time is suitable for display before the reader resolves the selected interval.
+    duration_advisory: bool,
     pub playing: bool,
     pub previous: bool,
     pub next: bool,
@@ -148,6 +150,10 @@ impl Status {
         })
     }
 
+    fn at_end(&self) -> bool {
+        !self.duration_advisory && self.duration > 0. && self.position >= self.duration
+    }
+
     pub fn playback_state(&self) -> TransportState {
         if self.scrub.is_some() {
             TransportState::Scrubbing
@@ -155,7 +161,7 @@ impl Status {
             TransportState::Playing
         } else if self.error.is_some() {
             TransportState::Stopped
-        } else if self.duration > 0. && self.position >= self.duration {
+        } else if self.at_end() {
             TransportState::Finished
         } else if self.source_revision.is_some() || self.position > 0. {
             TransportState::Paused
@@ -232,6 +238,7 @@ struct Shared {
 type Slot = Arc<Mutex<Option<Pending>>>;
 
 struct Pending {
+    preparation: u64,
     command: Command,
     entry: Option<u64>,
 }
@@ -259,6 +266,7 @@ impl Pending {
 
 #[derive(Clone)]
 pub struct Commands {
+    preparation: crate::store::Ticket,
     pub play_request: crate::store::Ticket,
     pub(crate) scrub_control: Arc<scrub::Control>,
     tx: mpsc::SyncSender<Slot>,
@@ -281,6 +289,7 @@ impl Commands {
             Self {
                 tx,
                 shared,
+                preparation: Default::default(),
                 play_request: Default::default(),
                 scrub_control: Arc::default(),
                 tail: Default::default(),
@@ -292,12 +301,13 @@ impl Commands {
     // accepted before Quit, even if the UI has not received their notifications.
     pub fn snapshot(&self) -> Result<Option<crate::profile::SavedQueue>> {
         let (tx, rx) = mpsc::sync_channel(1);
-        let slot = Arc::new(Mutex::new(Some(Pending {
-            command: Command::Snapshot(tx),
-            entry: None,
-        })));
         {
             let mut tail = self.tail.lock().unwrap();
+            let slot = Arc::new(Mutex::new(Some(Pending {
+                preparation: self.preparation.next(),
+                command: Command::Snapshot(tx),
+                entry: None,
+            })));
             self.tx
                 .send(slot)
                 .map_err(|_| anyhow::anyhow!("The playback queue could not be saved."))?;
@@ -326,7 +336,11 @@ impl Commands {
             return Ok(false);
         }
         let supersedes = command.supersedes_play();
-        let pending = Pending { command, entry };
+        let pending = Pending {
+            preparation: self.preparation.current(),
+            command,
+            entry,
+        };
         if let Some(slot) = tail.upgrade() {
             let mut last = slot.lock().unwrap();
             if last.as_ref().is_some_and(|old| pending.replaces(old)) {
@@ -335,6 +349,7 @@ impl Commands {
             }
         }
         let slot = Arc::new(Mutex::new(Some(pending)));
+        let mut accepted = slot.lock().unwrap();
         self.tx.try_send(slot.clone()).map_err(|e| match e {
             mpsc::TrySendError::Full(_) => {
                 anyhow::anyhow!("Playback controls are busy. Try the action again.")
@@ -343,6 +358,9 @@ impl Commands {
                 anyhow::anyhow!("Playback controls are unavailable.")
             }
         })?;
+        if supersedes {
+            accepted.as_mut().unwrap().preparation = self.preparation.next();
+        }
         *tail = Arc::downgrade(&slot);
         if supersedes {
             self.play_request.next();
@@ -364,6 +382,7 @@ impl Transport {
             queue: Arc::default(),
         }));
         let (tx, rx) = Commands::channel(latest.clone(), 64);
+        let preparation = tx.preparation.clone();
         let scrub_control = tx.scrub_control.clone();
         let shared = latest.clone();
         let signal = crate::signal::SignalMonitor::default();
@@ -376,6 +395,7 @@ impl Transport {
             .spawn(move || {
                 let mut engine = Engine {
                     volume,
+                    preparation,
                     signal: monitor,
                     listening,
                     scrub_control,
@@ -419,8 +439,9 @@ impl Transport {
                                 slot.lock().unwrap().take().expect("one transport consumer");
                             scrub_admission =
                                 matches!(&pending.command, Command::BeginWaveScrub(_));
+                            engine.preparation_generation = pending.preparation;
                             if pending.applies_to(engine.status.entry) {
-                                engine.command(pending.command)
+                                engine.apply_pending(pending.command)
                             } else {
                                 Ok(())
                             }
@@ -493,9 +514,9 @@ struct Chapter {
 
 /// Only errors carrying this context are eligible for automatic skipping.
 #[derive(Debug)]
-struct RecordingFailure(String);
+struct SourceFailure(String);
 
-impl std::fmt::Display for RecordingFailure {
+impl std::fmt::Display for SourceFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Cannot play {}", self.0)
     }
@@ -503,6 +524,8 @@ impl std::fmt::Display for RecordingFailure {
 
 #[derive(Default)]
 struct Engine {
+    preparation: crate::store::Ticket,
+    preparation_generation: u64,
     signal: crate::signal::SignalMonitor,
     device: Option<AudioManager<DefaultBackend>>,
     voice: Option<OutputVoice>,
@@ -531,6 +554,7 @@ struct Engine {
     discarded_errors: u64,
     consecutive_failures: usize,
     retry_next: bool,
+    deferred_voice: Option<(u64, f64, Option<Tween>)>,
     volume: f32,
     status: Status,
     voice_id: u64,
@@ -631,7 +655,9 @@ impl StreamDecoder for ObservedDecoder {
         self.reader.num_frames()
     }
     fn seek(&mut self, start: usize) -> io::Result<usize> {
-        self.cursor = self.reader.seek(start)?;
+        self.cursor = self.reader.seek_while(start, &|| {
+            self.state.gate.load(Ordering::Acquire) & CLOSED == 0
+        })?;
         self.state.decoded.store(self.cursor, Ordering::Release);
         Ok(self.cursor)
     }
@@ -642,7 +668,10 @@ impl StreamDecoder for ObservedDecoder {
             std::thread::sleep(Duration::from_millis(1));
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
-        match self.reader.decode() {
+        match self
+            .reader
+            .decode_while(&|| self.state.gate.load(Ordering::Acquire) & CLOSED == 0)
+        {
             Ok(frames) => {
                 self.cursor += frames.len();
                 self.state.decoded.store(self.cursor, Ordering::Release);
@@ -915,7 +944,7 @@ fn db(volume: f32) -> Decibels {
         Decibels(20. * volume.log10())
     }
 }
-/// Whether `b` continues `a` in the same recording without a gap.
+/// Whether `b` continues `a` in the same source file without a gap.
 fn contiguous(a: &Track, b: &Track) -> bool {
     a.source == b.source
         && a.disc
@@ -991,6 +1020,7 @@ impl Engine {
         self.end_voice(End::Stopped);
     }
     fn end_voice(&mut self, reason: End) {
+        self.deferred_voice = None;
         self.close_scrub();
         self.detach_voice();
         self.finish_occurrence(reason, listening::timestamp());
@@ -1141,8 +1171,8 @@ impl Engine {
         self.status.entry = entry.map(|e| e.id);
         let duration = entry.and_then(|e| e.track.duration);
         self.status.duration = duration.unwrap_or(0.);
-        self.status.position =
-            duration.map_or(position.max(0.), |end| position.clamp(0., end.max(0.)));
+        self.status.duration_advisory = duration.is_some();
+        self.status.position = position.max(0.);
         if entry.is_none() {
             self.status.position = 0.;
         }
@@ -1161,13 +1191,14 @@ impl Engine {
         self.start_voice(index, position, None)
     }
     fn start_voice(&mut self, index: usize, position: f64, fade_in: Option<Tween>) -> Result<()> {
+        self.deferred_voice = None;
         let entry = self
             .queue
             .entries
             .get(index)
             .context("Track is unavailable")?
             .clone();
-        self.select(Some(index), 0.);
+        self.select(Some(index), position);
         let mut last = index;
         let mut group = vec![Chapter {
             id: entry.id,
@@ -1190,7 +1221,10 @@ impl Engine {
             .disc
             .as_ref()
             .and_then(|d| d.end);
-        let open = |end| PlaybackReader::open(&entry.track, end);
+        let ticket = self.preparation.clone();
+        let generation = self.preparation_generation;
+        let current = || ticket.is_current(generation);
+        let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
         let grouped = open(end).and_then(|reader| {
             let rate = reader.sample_rate();
             let offset = crate::playback_reader::disc_frame(
@@ -1203,20 +1237,60 @@ impl Engine {
             ));
             anyhow::ensure!(
                 offset < reader.num_frames(),
-                "A CUE track begins beyond the recording"
+                "A CUE track begins beyond the source"
             );
             Ok(reader)
         });
         // A malformed later chapter must not make an earlier playable one fail.
-        let mut reader = match grouped {
-            Err(_) if last != index => {
+        let reader = match grouped {
+            Err(_) if last != index && current() => {
                 group.truncate(1);
                 end = entry.track.disc.as_ref().and_then(|d| d.end);
                 open(end)
             }
             result => result,
+        };
+        let prepared = reader
+            .and_then(|mut reader| {
+                let rate = reader.sample_rate();
+                let chapter_frames = entry
+                    .track
+                    .disc
+                    .as_ref()
+                    .and_then(|d| {
+                        d.end.map(|end| {
+                            crate::playback_reader::disc_frame(end, rate)
+                                .saturating_sub(crate::playback_reader::disc_frame(d.start, rate))
+                        })
+                    })
+                    .unwrap_or(reader.num_frames())
+                    .min(reader.num_frames());
+                // A saved endpoint replays this occurrence. An underestimated catalog
+                // duration must preserve a saved position within the measured interval.
+                let start = if position >= chapter_frames as f64 / f64::from(rate) {
+                    0
+                } else {
+                    ((position * f64::from(rate)).round() as usize)
+                        .min(chapter_frames.saturating_sub(1))
+                };
+                reader.seek_while(start, &current)?;
+                Ok((reader, start))
+            })
+            .with_context(|| SourceFailure(entry.track.title.clone()));
+        let prepared = prepared.and_then(|voice| {
+            if current() {
+                self.ensure_output()?;
+            }
+            Ok(voice)
+        });
+        // FIFO selection and queue edits above still take effect. A superseded
+        // preparation never creates a voice or enters damaged-source recovery.
+        if !current() {
+            self.deferred_voice = Some((entry.id, position, fade_in));
+            self.status.playing = true;
+            return Ok(());
         }
-        .with_context(|| RecordingFailure(entry.track.title.clone()))?;
+        let (mut reader, start) = prepared?;
         if let Some(d) = crate::diagnostics::get() {
             d.opens.fetch_add(1, Ordering::Relaxed);
             reader.playback_probe = Some(std::time::Instant::now());
@@ -1232,8 +1306,6 @@ impl Engine {
         self.decoder_end = end;
         self.length = reader.num_frames() as f64 / f64::from(reader.sample_rate());
         let frame_count = reader.num_frames();
-        let start = ((position * f64::from(self.rate)).round() as usize).min(frame_count - 1);
-        self.ensure_output()?;
         self.signal.reset();
         let device = self.device.as_mut().unwrap();
         let progress = if self.listening.is_some() {
@@ -1283,7 +1355,7 @@ impl Engine {
         });
         let voice = played.map_err(|e| match e {
             kira::PlaySoundError::IntoSoundError(e) => {
-                anyhow::Error::new(e).context(RecordingFailure(entry.track.title.clone()))
+                anyhow::Error::new(e).context(SourceFailure(entry.track.title.clone()))
             }
             other => anyhow::Error::new(other).context("Cannot start the output voice"),
         })?;
@@ -1322,6 +1394,7 @@ impl Engine {
         let start = self.group[k].offset;
         let end = self.group.get(k + 1).map_or(self.limit, |c| c.offset);
         self.status.duration = end - start;
+        self.status.duration_advisory = false;
         self.status.position = (p - start).clamp(0., self.status.duration);
     }
     /// Remap the queued chapters inside the already open decoder range. An edit
@@ -1413,7 +1486,7 @@ impl Engine {
     }
     /// Try at most one occurrence per tick so controls can interrupt recovery.
     /// Preserve the count across voices that open but fail during decoding.
-    fn recording_failed(&mut self, error: anyhow::Error) -> Result<()> {
+    fn source_failed(&mut self, error: anyhow::Error) -> Result<()> {
         self.end_voice(End::SourceFailed);
         self.consecutive_failures += 1;
         if self.consecutive_failures >= self.queue.entries.len().min(32)
@@ -1424,7 +1497,7 @@ impl Engine {
         self.status.skipped = self
             .status
             .entry
-            .map(|id| (id, format!("Skipped recording · {error:#}")));
+            .map(|id| (id, format!("Skipped track · {error:#}")));
         self.retry_next = true;
         self.status.playing = true;
         Ok(())
@@ -1432,7 +1505,7 @@ impl Engine {
 
     fn play_eligible(&mut self, index: usize) -> Result<()> {
         match self.play(index, 0.) {
-            Err(e) if e.is::<RecordingFailure>() => self.recording_failed(e),
+            Err(e) if e.is::<SourceFailure>() => self.source_failed(e),
             result => result,
         }
     }
@@ -1460,7 +1533,7 @@ impl Engine {
             return Ok(());
         };
         let position = if self.queue.current == Some(index) {
-            if self.status.duration > 0. && self.status.position >= self.status.duration {
+            if self.status.at_end() {
                 // Replaying the selected entry from its start is a new
                 // occurrence, even though the queue entry itself is stable.
                 return self.play(index, 0.);
@@ -1472,6 +1545,7 @@ impl Engine {
         self.start_voice(index, position, None)
     }
     fn pause(&mut self) {
+        self.deferred_voice = None;
         if let Some(v) = &mut self.voice
             && self.status.playing
         {
@@ -1483,6 +1557,24 @@ impl Engine {
         self.credit_output();
         self.flush_occurrence();
     }
+    fn apply_pending(&mut self, command: Command) -> Result<()> {
+        if matches!(command, Command::Snapshot(_)) && self.deferred_voice.take().is_some() {
+            self.status.playing = false;
+        }
+        self.command(command)?;
+        // A conditional Next or Jump may have no destination. Resume the
+        // selected occurrence if the superseding command kept its play intent.
+        if self.preparation.is_current(self.preparation_generation)
+            && let Some((id, position, fade)) = self.deferred_voice.take()
+            && self.status.entry == Some(id)
+            && self.status.playing
+            && let Some(index) = self.queue.index_of(id)
+        {
+            self.start_voice(index, position, fade)?;
+        }
+        Ok(())
+    }
+
     fn command(&mut self, c: Command) -> Result<()> {
         if let Some(d) = crate::diagnostics::get() {
             d.commands.fetch_add(1, Ordering::Relaxed);
@@ -1734,6 +1826,7 @@ impl Engine {
             self.select(Some(i), 0.);
             self.status.seek_revision += 1;
             self.status.duration = seek.duration;
+            self.status.duration_advisory = false;
             self.status.position = seek.seconds;
         }
         Ok(())
@@ -2008,6 +2101,7 @@ impl Engine {
         } else {
             self.select(Some(index), 0.);
             self.status.duration = segment.len() as f64 / rate;
+            self.status.duration_advisory = false;
             self.status.position = position;
             self.status.source_revision = Some(source.stamp.clone());
             self.status.source_object = source.object;
@@ -2026,6 +2120,9 @@ impl Engine {
     }
 
     fn seek_to(&mut self, position: f64) -> Result<()> {
+        if self.status.duration_advisory {
+            return self.seek_position(position.max(0.));
+        }
         if self.status.duration <= 0. {
             return Ok(());
         }
@@ -2112,7 +2209,7 @@ impl Engine {
                     self.pause_checkpoint = false;
                     if let Some(error) = voice.pop_error() {
                         self.end_voice(End::SourceFailed);
-                        self.status.error = Some(format!("Cannot play the recording: {error}"));
+                        self.status.error = Some(format!("Audio decoding failed · {error}"));
                     } else {
                         self.flush_occurrence();
                     }
@@ -2127,7 +2224,7 @@ impl Engine {
                 {
                     if let Some(error) = voice.pop_error() {
                         self.end_voice(End::SourceFailed);
-                        self.status.error = Some(format!("Cannot play the recording: {error}"));
+                        self.status.error = Some(format!("Audio decoding failed · {error}"));
                     } else {
                         let position = self.credit_output();
                         self.update_position(position.min(self.limit));
@@ -2202,8 +2299,7 @@ impl Engine {
                 .as_ref()
                 .map(|t| t.title.clone())
                 .unwrap_or_default();
-            return self
-                .recording_failed(anyhow::Error::new(error).context(RecordingFailure(title)));
+            return self.source_failed(anyhow::Error::new(error).context(SourceFailure(title)));
         }
         let position = self.credit_output();
         let ended = stopped || position >= self.limit;

@@ -104,7 +104,9 @@ impl Analysis {
                             .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
                     }
                     let send = |u| current() && tx.send_blocking((job.id, u)).is_ok();
-                    match Program::resolve(&job.track, job.context, cache.as_ref()) {
+                    match Program::resolve_while(&job.track, job.context, cache.as_ref(), &current)
+                    {
+                        Ok(_) if !current() => continue,
                         Ok(program) => {
                             let p = Arc::new(program);
                             let start = p.index(&job.track).unwrap_or(0);
@@ -222,6 +224,9 @@ fn load_detail(
         !canceled.get()
     };
     let tile = key.load(cache, reader, &still_wanted).ok();
+    if tile.is_none() {
+        *reader = None;
+    }
     let ready = tile.is_some();
     let mut store = detail.lock().unwrap();
     let published = if canceled.get() {
@@ -381,6 +386,9 @@ fn measure_overview(
         }
     }
     let page = Arc::new(analyzer.finish()?);
+    if !current() {
+        return Ok(None);
+    }
     if !request.plan.preview {
         waveform_source::store(source, request, session.cache, &page);
     }

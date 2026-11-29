@@ -191,10 +191,19 @@ impl Program {
         let seg = self.segments.get(i)?;
         Some((i, seg.frame_at(time)))
     }
+    #[cfg(test)]
     pub fn resolve(
         track: &Arc<Track>,
         context: DiscContext,
         cache: Option<&Cache>,
+    ) -> Result<Self> {
+        Self::resolve_while(track, context, cache, &|| true)
+    }
+    pub fn resolve_while(
+        track: &Arc<Track>,
+        context: DiscContext,
+        cache: Option<&Cache>,
+        current: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let mut watch = Vec::new();
         let mut kind = ProgramKind::of(track, false);
@@ -219,6 +228,7 @@ impl Program {
                     track,
                     context,
                     cache,
+                    current,
                 )?;
                 if let Some(actual) = local.tracks.iter().find(|t| t.same_item(track)) {
                     kind = ProgramKind::of(actual, local.has_sibling_disc);
@@ -236,7 +246,7 @@ impl Program {
                 "No larger sequence was found"
             );
             ensure!(tracks.len() <= 256, "Program exceeds the overview limit");
-            let p = Self::build(&tracks, sheet, cache, true, kind)?;
+            let p = Self::build(&tracks, sheet, cache, true, kind, current)?;
             ensure!(
                 p.index(track).is_some(),
                 "Playing track differs from the current program"
@@ -247,7 +257,14 @@ impl Program {
             Ok(p) => return Ok(p),
             Err(e) => e,
         };
-        let mut p = Self::build(std::slice::from_ref(track), None, cache, false, kind)?;
+        let mut p = Self::build(
+            std::slice::from_ref(track),
+            None,
+            cache,
+            false,
+            kind,
+            current,
+        )?;
         p.watch = watch;
         if context.allows(track) {
             p.limitation = Some(failure.to_string());
@@ -260,15 +277,17 @@ impl Program {
         cache: Option<&Cache>,
         full_cd: bool,
         kind: ProgramKind,
+        current: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let mut sources = HashMap::<PathBuf, Arc<Source>>::new();
         let mut segments = Vec::new();
         let mut duration = 0u64;
         for t in tracks {
+            ensure!(current(), "Program preparation canceled");
             let source = match sources.get(&t.source) {
                 Some(s) => s.clone(),
                 None => {
-                    let s = Arc::new(describe(&t.source, sheet.as_ref(), cache)?);
+                    let s = Arc::new(describe(&t.source, sheet.as_ref(), cache, current)?);
                     sources.insert(t.source.clone(), s.clone());
                     s
                 }
@@ -321,15 +340,19 @@ fn describe(
     path: &Path,
     sheet: Option<&(PathBuf, Revision)>,
     cache: Option<&Cache>,
+    current: &dyn Fn() -> bool,
 ) -> Result<Source> {
     let key = path.as_os_str().as_encoded_bytes();
-    let source = if let Some(stamp) = Stamp::read(path) {
-        let reader = PlaybackReader::open(&Track::file(path.into()), None)?;
+    let source = if let Some(revision) = Revision::read(path) {
+        let stamp = revision.stamp.clone();
+        let reader = PlaybackReader::open_while(&Track::file(path.into()), None, current)?;
         let rate = reader.sample_rate();
         let frames = reader.num_frames();
         ensure!(
-            reader.stamp.as_ref() == Some(&stamp) && Stamp::read(path).as_ref() == Some(&stamp),
-            "Recording changed"
+            reader.stamp.as_ref() == Some(&stamp)
+                && reader.object == revision.object
+                && Revision::read(path).as_ref() == Some(&revision),
+            "Media source changed"
         );
         // Keep a verified length tied to the authored sheet revision for offline files.
         if let (Some(c), Some((p, s))) = (cache, sheet) {

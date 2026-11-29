@@ -3,6 +3,7 @@ use super::*;
 use crate::store::Handle;
 
 pub(super) struct Reader {
+    pub(super) explicit: Option<PathBuf>,
     pub(super) descendants: Option<Arc<Descendants>>,
     pub(super) handle: Option<Handle>,
     pub(super) workers: Arc<async_lock::Semaphore>,
@@ -112,6 +113,7 @@ impl Reader {
                     .await
             }
             (Source::Folder { root: None, path }, _) => {
+                let explicit = self.explicit.clone();
                 let work = ticket.clone();
                 let after = match cursor {
                     Some(Cursor::Listing(after)) => Some(after),
@@ -120,7 +122,14 @@ impl Reader {
                 cx.background_spawn(async move {
                     let _slot = workers.acquire().await;
                     anyhow::ensure!(work.is_current(generation), crate::store::Canceled);
-                    physical_branch(&path, after.as_ref(), &|| work.is_current(generation))
+                    physical_page(
+                        &path,
+                        after.as_ref(),
+                        PAGE,
+                        crate::library::GROUPED_FILES,
+                        explicit.as_deref(),
+                        &|| work.is_current(generation),
+                    )
                 })
                 .await
             }

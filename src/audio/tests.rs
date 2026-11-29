@@ -1608,7 +1608,7 @@ fn a_release_sequence_opens_each_disc_and_ends_with_the_release() {
 }
 
 #[test]
-fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
+fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.wav");
     fixture(&path, 32000, 32000);
@@ -1638,6 +1638,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     };
     assert!(
         !Pending {
+            preparation: 0,
             entry: Some(origin),
             command: seek(origin, 0.125)
         }
@@ -1667,7 +1668,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     assert!(e.status.entry.is_some_and(|id| id != only));
     assert_eq!(e.status.position, 0.25);
 
-    // A changed recording or sheet rejects the seek before the queue changes.
+    // A changed source file or sheet rejects the seek before the queue changes.
     e.queue.replace(tracks[..1].iter().cloned().collect(), 0);
     e.select(Some(0), 0.);
     let origin = e.status.entry.unwrap();
@@ -1688,6 +1689,50 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_recordings() {
     e.command(fresh).unwrap();
     assert_eq!((e.status.entry, e.queue.revision), (Some(origin), revision));
     assert_eq!(e.queue.entries.len(), 1);
+}
+
+#[test]
+fn restoring_beyond_the_catalog_estimate_preserves_the_reader_position() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/media_core/tests/fixtures/headerless.mp3");
+    let mut track = Track::file(path);
+    assert!(track.read_tags());
+    let saved = 39700. / 48000.;
+    assert!(track.duration.unwrap() < saved);
+    let mut queue = Queue::default();
+    queue.replace([Arc::new(track)].into_iter().collect(), 0);
+    let mut engine = Engine::default();
+    engine
+        .command(Command::Restore(Box::new(queue), saved))
+        .unwrap();
+    assert_eq!(engine.status.position, saved);
+    assert_eq!(engine.status.playback_state(), TransportState::Paused);
+    engine.command(Command::SeekTo(saved)).unwrap();
+    assert_eq!(engine.status.position, saved);
+}
+
+#[test]
+#[ignore = "uses the silent Windows output endpoint"]
+fn resuming_a_saved_position_uses_the_measured_endpoint() {
+    super::qualify_silently();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/media_core/tests/fixtures/headerless.mp3");
+    let mut track = Track::file(path);
+    assert!(track.read_tags());
+    let track = Arc::new(track);
+    for (saved, expected) in [(39700., 39700.), (40320., 0.)] {
+        let mut queue = Queue::default();
+        queue.replace([track.clone()].into_iter().collect(), 0);
+        let mut engine = Engine::default();
+        engine
+            .command(Command::Restore(Box::new(queue), saved / 48000.))
+            .unwrap();
+        engine.resume().unwrap();
+        assert!(engine.status.playing);
+        assert_eq!(engine.status.position, expected / 48000.);
+        assert_eq!(engine.status.duration, 40320. / 48000.);
+        engine.stop_voice();
+    }
 }
 
 #[test]
@@ -2035,7 +2080,7 @@ fn stale_context_cannot_replace_a_later_play_pause_or_media_stop() {
 }
 
 #[test]
-fn recording_recovery_is_bounded_and_interruptible() {
+fn source_failure_recovery_is_bounded_and_interruptible() {
     let root = tempfile::tempdir().unwrap();
     let missing = Track::file(root.path().join("absent.wav"));
     let mut e = Engine::default();
@@ -2052,7 +2097,7 @@ fn recording_recovery_is_bounded_and_interruptible() {
     for _ in 1..31 {
         e.tick().unwrap();
     }
-    assert!(e.tick().unwrap_err().is::<RecordingFailure>());
+    assert!(e.tick().unwrap_err().is::<SourceFailure>());
     assert!(!e.retry_next && e.voice.is_none());
     assert_eq!(e.consecutive_failures, 32);
     e.queue.set_repeat(Repeat::One);
@@ -2203,7 +2248,7 @@ fn losing_output_during_recovery_keeps_the_occurrence_and_cancels_skips() {
     let err = e
         .output_error(Error::new(ErrorKind::DeviceNotAvailable))
         .unwrap_err();
-    assert!(!err.is::<RecordingFailure>());
+    assert!(!err.is::<SourceFailure>());
     assert!(!e.retry_next && !e.status.playing);
     e.tick().unwrap();
     assert_eq!(e.queue.current, Some(0));

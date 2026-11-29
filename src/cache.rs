@@ -177,18 +177,26 @@ impl Cache {
                 |r| r.get(0),
             )
             .ok()?;
-        serde_json::from_slice::<Track>(&bytes)
-            .ok()
-            .filter(|t| t.detected_format.is_some())
+        let (object, track): (crate::store::NativeFile, Track) =
+            serde_json::from_slice(&bytes).ok()?;
+        let revision = Revision::read(path)?;
+        (revision.stamp == *stamp && revision.object == Some(object)).then_some(track)
     }
-    pub fn store_tags(&self, track: &Track, stamp: &Stamp) -> anyhow::Result<()> {
+    pub fn store_tags(&self, track: &Track, revision: &Revision) -> anyhow::Result<()> {
+        if Revision::read(&track.source).as_ref() != Some(revision) {
+            return Ok(());
+        }
+        let stamp = &revision.stamp;
+        let Some(object) = revision.object else {
+            return Ok(());
+        };
         self.0
             .prepare_cached("INSERT OR REPLACE INTO audio_tags VALUES(?,?,?,?)")?
             .execute(params![
                 track.source.as_os_str().as_encoded_bytes(),
                 stamp.bytes,
                 stamp.modified,
-                serde_json::to_vec(track)?
+                serde_json::to_vec(&(object, track))?
             ])?;
         Ok(())
     }
