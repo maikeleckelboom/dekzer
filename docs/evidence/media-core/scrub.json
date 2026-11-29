@@ -1,0 +1,50 @@
+{
+  "stationary_paused": [
+    64800.0,
+    64800
+  ],
+  "stationary_playing": [
+    507848.0,
+    507848
+  ],
+  "paused_cue_crossing": [
+    64800.0,
+    405501
+  ],
+  "escape_restored": [
+    459741.0,
+    459741
+  ],
+  "playing_reverse_release": [
+    548445.0,
+    442568
+  ],
+  "sample_zoom": [
+    673736.0,
+    673732
+  ],
+  "visual_inputs": 474,
+  "minimize_restored": [
+    673732.0,
+    673732
+  ],
+  "wide_zoom": [
+    673732.0,
+    1114621
+  ],
+  "analysis_pages_during_audition": 20,
+  "matched_deck_draws": 890,
+  "simultaneous_decks": 2,
+  "scene_draws_during_grabs": 37,
+  "pointer_to_deck_ms_p50_p95_p99_max": [
+    1.761,
+    2.7148,
+    3.062,
+    9.9547
+  ],
+  "rendered_movements": 391,
+  "pointer_to_audio_callback_max_ms": 10.015,
+  "normal_voices": 3,
+  "normal_file_opens": 3,
+  "scrub_source_opens": 1
+}

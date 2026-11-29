@@ -19,15 +19,16 @@ mod levels;
 mod library;
 mod listening;
 mod location;
-mod movie;
+#[cfg(test)]
+mod media_bench;
 mod ordered_result;
 mod overview;
 mod panels;
 mod places;
+mod playback_reader;
 mod player;
 mod profile;
 mod queue;
-mod recording;
 mod release;
 mod row_icon_button;
 mod signal;

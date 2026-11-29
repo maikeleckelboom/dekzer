@@ -832,6 +832,8 @@ impl Catalog {
         catalog: Entity<Self>,
         track: Arc<Track>,
         context: DiscContext,
+        ticket: crate::store::Ticket,
+        generation: u64,
         cx: &AsyncApp,
     ) -> anyhow::Result<TrackList> {
         if !context.allows(&track) {
@@ -859,8 +861,10 @@ impl Catalog {
         let cache_dir = catalog.read_with(cx, |c, _| c.cache_dir.clone());
         cx.background_spawn(async move {
             let cache = cache_dir.and_then(|dir| Cache::open(&dir).ok());
-            crate::discovery::local_program(&folder, &track, context, cache.as_ref())
-                .map(|program| program.tracks)
+            crate::discovery::local_program(&folder, &track, context, cache.as_ref(), &|| {
+                ticket.is_current(generation)
+            })
+            .map(|program| program.tracks)
         })
         .await
     }

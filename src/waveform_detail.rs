@@ -510,6 +510,7 @@ mod tests {
             path,
             stamp: revision.stamp,
             object: revision.object,
+            stream_key: None,
             rate: 48_000,
             frames: 16_384,
             available: true,

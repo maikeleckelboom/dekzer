@@ -609,7 +609,8 @@ fn folder_listing_pages_keep_their_order_and_bounded_reads() {
     let mut dirs = Vec::new();
     let mut pages = 0;
     let files = loop {
-        let page = crate::library::list_page(root, after.as_ref(), 3, Some(4), || true).unwrap();
+        let page =
+            crate::library::list_page(root, after.as_ref(), 3, Some(4), None, || true).unwrap();
         pages += 1;
         assert!(page.dirs.len() <= 3);
         dirs.extend(page.dirs);
@@ -632,7 +633,7 @@ fn folder_listing_pages_keep_their_order_and_bounded_reads() {
         panic!("A small folder groups all of its files");
     };
     assert_eq!((audio.len(), sheets.len()), (3, 0));
-    let canceled = crate::library::list_page(root, None, 3, Some(4), || false);
+    let canceled = crate::library::list_page(root, None, 3, Some(4), None, || false);
     assert!(canceled.is_err());
 }
 
@@ -879,7 +880,7 @@ fn every_sheet_of_a_paged_folder_owns_its_recordings() {
     let mut programs = Vec::new();
     let mut loose = Vec::new();
     loop {
-        let page = super::physical_page(root, after.as_ref(), 2, 3, &|| true).unwrap();
+        let page = super::physical_page(root, after.as_ref(), 2, 3, None, &|| true).unwrap();
         for node in page.nodes() {
             match &node.item {
                 Item::Disc { disc, .. } => programs.push(disc.title.clone()),

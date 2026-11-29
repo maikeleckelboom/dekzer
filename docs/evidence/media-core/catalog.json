@@ -1,0 +1,19 @@
+{
+  "cardinality": 40960,
+  "treeFolders": 4400,
+  "secondsIncludingUIAutomation": {
+    "Artists": 1.844,
+    "Releases": 2.125,
+    "Open Tree fixture": 1.047,
+    "View \u00b7 Tracks then Tree": 1.844
+  },
+  "navigationToRowsMs": {
+    "Artists": 540.471,
+    "Releases": 922.334,
+    "Open Tree fixture": null,
+    "View \u00b7 Tracks then Tree": 3.516
+  },
+  "foregroundLagMaxMs": 31.645,
+  "queuePosition": 0.19000000000000128,
+  "current": 10
+}

@@ -179,6 +179,7 @@ pub struct Browser {
     folder_traversal: sequential::FolderTraversal,
     indexed_sequence: sequential::IndexedSequence,
     folder_ready: bool,
+    explicit_file: Option<PathBuf>,
     raw: Vec<Option<Arc<Track>>>,
     pub prefs: ViewPrefs,
     pub discs: Entity<TableState<Discs>>,
@@ -465,6 +466,7 @@ impl Browser {
             navigation_trace: Default::default(),
             active: false,
             folder_ready: false,
+            explicit_file: None,
             raw: vec![],
             prefs,
             discs,
@@ -503,6 +505,9 @@ impl Browser {
             address: None,
             pane: None,
         }
+    }
+    pub(crate) fn navigation_ticket(&self) -> Ticket {
+        self.intent.clone()
     }
     pub fn navigation_is_current(&self, revision: u64) -> bool {
         self.intent.is_current(revision)
@@ -953,6 +958,7 @@ impl Browser {
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
                 path: self.path.clone(),
                 recursive: self.subfolders,
+                explicit: self.explicit_file.clone(),
                 grouped,
                 search: self.query.clone(),
             });
@@ -1452,8 +1458,10 @@ impl Browser {
         let timing = std::env::var_os("DISQRO_TRACE_DISCOVERY").map(|_| std::time::Instant::now());
         self.task.take();
         self.location = Location::Folder(path.clone());
-        let events =
-            (!self.listing_tree()).then(|| self.scanner.open(path.clone(), self.subfolders));
+        let events = (!self.listing_tree()).then(|| {
+            self.scanner
+                .open(path.clone(), self.subfolders, self.explicit_file.clone())
+        });
         cx.emit(ViewChanged);
         self.tree_root = root;
         self.path = path;

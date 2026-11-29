@@ -54,6 +54,7 @@ fn from_chapter(selection: Selection, start: usize) -> Command {
 #[derive(Clone)]
 pub struct ScanningFolder {
     pub path: PathBuf,
+    pub explicit: Option<PathBuf>,
     pub recursive: bool,
     pub grouped: bool,
     pub search: String,
@@ -230,6 +231,7 @@ impl MusicTable {
     fn play_folder(&self, action: FolderAction, displayed: &TrackList, cx: &mut App) {
         let Some(ScanningFolder {
             path,
+            explicit,
             recursive,
             grouped,
             search,
@@ -257,10 +259,13 @@ impl MusicTable {
                 .background_spawn(async move {
                     let cache = crate::profile::location()
                         .and_then(|p| crate::cache::Cache::open(&p.with_file_name("Cache")).ok());
-                    let raw =
-                        crate::discovery::folder_tracks(&path, recursive, cache.as_ref(), &|| {
-                            work.is_current(generation)
-                        });
+                    let raw = crate::discovery::folder_tracks(
+                        &path,
+                        recursive,
+                        explicit.as_deref(),
+                        cache.as_ref(),
+                        &|| work.is_current(generation),
+                    );
                     if !work.is_current(generation) {
                         return None;
                     }
