@@ -479,9 +479,6 @@ impl Player {
             .aria_label("Waveform scope")
             .flex_shrink_0()
             .h(px(22.))
-            .pl(px(6.))
-            .border_l_1()
-            .border_color(m.text.opacity(0.12))
             .items_center();
         for (id, label, full) in [
             ("wave-track", "Track", false),

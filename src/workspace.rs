@@ -287,8 +287,6 @@ impl Workspace {
             Player::new(
                 volume,
                 saved.full_cd,
-                saved.detailed_levels,
-                saved.wave_layout,
                 listening.clone(),
                 wave_motion.clone(),
                 cx,
@@ -1193,8 +1191,6 @@ impl Workspace {
         Profile {
             volume: p.saved_volume(),
             full_cd: p.full_cd,
-            detailed_levels: p.detailed_levels,
-            wave_layout: p.wave_layout,
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
                 left_hidden: self.left_hidden,

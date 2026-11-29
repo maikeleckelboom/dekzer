@@ -5,8 +5,8 @@ silent, private Windows desktop, starts playback and saves the whole window
 together with crops of the title bar, tab strips, sidebar, Music Browser
 toolbar, track rows and player. It then opens each menu that matters to
 the composition (application, panel, Go, tab, track row, sidebar row and
-player) and captures it open, and repeats the window in a narrow layout and
-with the compact player waveform. Every input goes only to the window this
+player actions) and captures it open, and repeats the window in a narrow
+layout. Every input goes only to the window this
 run creates; the listener's own profile is untouched.
 
     python tools/capture_design_slices.py <disqro.exe> <test.exe> <output>
@@ -14,9 +14,7 @@ run creates; the listener's own profile is untouched.
 import argparse
 import ctypes as C
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 import traceback
@@ -122,15 +120,6 @@ def journey(exe, test_exe, output):
             "sidebar": open_menu(process, hwnd, output, "sidebar", "Evening Session", right=True),
             "now-playing": open_menu(process, hwnd, output, "now-playing", "Now Playing actions"),
         }
-        # The player's own presentation menu, from its empty surface.
-        play_button = control(hwnd, "Pause") or control(hwnd, "Play")
-        if play_button:
-            point = W.POINT(play_button["x"] + round(260 * scale), play_button["y"] + play_button["height"] // 2)
-            right_click(hwnd, point)
-            time.sleep(0.5)
-            capture(hwnd, output / "menu-player.png")
-            press(hwnd, 0x1B)
-            time.sleep(0.3)
         # Hover and keyboard focus in the sidebar.
         row = control(hwnd, "Artists")
         if row:
@@ -147,22 +136,6 @@ def journey(exe, test_exe, output):
         time.sleep(1)
         capture(hwnd, output / "window-1100.png")
         results["playing"] = control(hwnd, "Pause") is not None
-    finally:
-        close(process)
-    # The compact player waveform, from the same saved workspace.
-    saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
-    saved["wave_layout"] = "compact"
-    (profile / "workspace-v1.json").write_text(json.dumps(saved), encoding="utf-8")
-    process = launch_saved(exe, profile)
-    try:
-        hwnd, _ = wait_for(process, "Opening Notes", timeout=20)
-        resize(hwnd, 1440, 900)
-        time.sleep(1)
-        play(process, ["Chapter 03"])
-        time.sleep(2.5)
-        capture(hwnd, output / "window-compact-1440.png")
-        crop(output / "window-compact-1440.png", output / "slice-player-compact.png",
-             (0, 900 - 140, 1440, 900), scale)
     finally:
         close(process)
     # The Library workspace, with two sheets in the sidebar.
@@ -206,13 +179,6 @@ def journey(exe, test_exe, output):
     finally:
         close(process)
     (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-
-
-def launch_saved(exe, profile):
-    """Start the player with the workspace the previous run saved."""
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(profile))
-    with (profile / "native.log").open("ab") as log:
-        return subprocess.Popen([exe, "--qualify-silent"], env=env, stdout=log, stderr=log)
 
 
 if __name__ == "__main__":

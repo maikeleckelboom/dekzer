@@ -34,7 +34,7 @@ The Windows workspace holds Music Browsers, Library, Locations, Queue and Queue 
 
 In the bottom player, switch between **Track** and **Full CD** with the waveform control or **Alt+W**. Both views follow the same running playback position. [Waveform perspectives and Windows verification](docs/musical-timeline.md)
 
-The master output meter in the title bar shows stereo RMS, sample peak and one-second peak hold during playback. Right-click the player for **Detailed Output Levels** with a dBFS scale. [Signal path and meter reference](docs/playback-signal.md)
+The master output meter in the title bar shows stereo RMS, sample peak and one-second peak hold during playback. [Signal path and meter reference](docs/playback-signal.md)
 
 Choose **Workspace → New Spectrum** to analyze the live stereo mix. The sliders button selects a calibrated trace or band RMS, stereo or individual channels, frequency range, resolution and response. Open another instance to compare settings side by side. [Spectrum and stereo measurements](docs/realtime-spectrum.md)
 
@@ -54,7 +54,7 @@ Open a music folder and choose **Add Folder to Library** in the Music Browser me
 - **First-class CUE support** — Browse and play individual tracks from single-file and multi-file CD images without
   splitting the audio.
 - **Music organization** — Playlists, favorites, ratings, and track metadata, including individual CUE tracks.
-- **Detailed waveforms** — GPU-rendered Stroke in the compact player and the centered Waveform deck. Zoom directly from the musical waveform into the decoded stereo samples. Shift+wheel or scroll horizontally to inspect another position, or choose **Follow playback** to return to the playhead. Press the detailed Waveform to hold the recording like a record, move to audition forward or backward, and release to play on; press Escape to cancel. The compact waveform seeks with a click. [Waveform scrubbing](docs/waveform-scrubbing.md) · [Waveform architecture and qualification](docs/waveform-native-gpu.md)
+- **Detailed waveforms** — GPU-rendered Stroke in the player and the centered Waveform deck. Zoom directly from the musical waveform into the decoded stereo samples. Shift+wheel or scroll horizontally to inspect another position, or choose **Follow playback** to return to the playhead. Press the detailed Waveform to hold the recording like a record, move to audition forward or backward, and release to play on; press Escape to cancel. The player waveform seeks with a click. [Waveform scrubbing](docs/waveform-scrubbing.md) · [Waveform architecture and qualification](docs/waveform-native-gpu.md)
 - **Modular visualizers** — Waveforms, spectrum analyzers, spectrograms, and experimental music visualizations. Open
   multiple simultaneously or create new ones over time.
 - **Customizable workspace** — GPUI Kit Dock with movable, resizable panels, saved layouts, and native application

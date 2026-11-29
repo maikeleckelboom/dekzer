@@ -14,7 +14,7 @@ use gpui_kit::{
         Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
-        menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         tooltip::Tooltip,
         v_flex,
     },
@@ -30,33 +30,24 @@ use std::{
 
 mod cursor;
 mod wave;
-use crate::level_meter::{LevelMeter, Presentation as MeterPresentation};
+use crate::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
 pub(crate) use wave::WaveTrack;
 
 /// The row holding the recording, transport and listening controls. The
 /// artwork fills its height.
-const CONTROL_ROW: f32 = 56.;
+const CONTROL_ROW: f32 = 60.;
 /// The play button, the one control with a finish of its own.
 const PLAY: f32 = 44.;
 /// Previous and Next, either side of the play button.
 const TRANSPORT_KEY: f32 = 36.;
 /// Shuffle and Repeat, the quieter outer pair of the transport.
 const MODE_KEY: f32 = 32.;
-/// The compact waveform's widest extent, centered under the transport.
-const COMPACT_WAVE_MAX: f32 = 760.;
-
-/// Where the player's waveform runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WaveLayout {
-    /// The full client width, beneath the controls.
-    #[default]
-    Full,
-    /// Width-constrained beneath the transport, between the recording and
-    /// the listening controls.
-    Compact,
-}
+/// The player's inset from the window edges, shared by the artwork and the
+/// listening controls so both line up with the waveform's ends.
+const EDGE: f32 = 16.;
+/// The elapsed and total time either side of the transport.
+const CLOCK: f32 = 44.;
 
 pub enum PlayerEvent {
     Locate(
@@ -135,10 +126,7 @@ pub struct Player {
     transport: Transport,
     /// The title bar's master output meter.
     output_meter: Entity<LevelMeter>,
-    /// The optional technical readout beside the volume.
-    meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
-    pub detailed_levels: bool,
     pub status: Status,
     queue: Arc<Queue>,
     pub volume: f32,
@@ -162,7 +150,7 @@ pub struct Player {
     waveform_scrub: Option<Arc<crate::audio::scrub::Gesture>>,
     visible: bool,
     drawn_position: f64,
-    /// Whether the compact waveform moves its playhead by itself.
+    /// Whether the player waveform moves its playhead by itself.
     cursor_retained: Rc<Cell<bool>>,
     /// The reachable frames of the shown chapter, by what they depend on.
     #[allow(clippy::type_complexity)]
@@ -175,27 +163,17 @@ pub struct Player {
     /// Whether the playing recording is a Favorite. The workspace keeps it
     /// current from the catalog.
     pub favorite: bool,
-    pub wave_layout: WaveLayout,
 }
 impl Player {
     pub fn new(
         volume: f32,
         full_cd: bool,
-        detailed_levels: bool,
-        wave_layout: WaveLayout,
         listening: Option<crate::listening::Writer>,
         motion: crate::panels::waveform::Motion,
         cx: &mut Context<Self>,
     ) -> Self {
         let transport = Transport::new(volume, listening);
-        let output_meter =
-            cx.new(|_| LevelMeter::new(transport.signal.clone(), MeterPresentation::Segments));
-        let meter = cx.new(|_| {
-            LevelMeter::new(
-                transport.signal.clone(),
-                MeterPresentation::Detailed(Axis::Horizontal),
-            )
-        });
+        let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
         let cursor_retained = Rc::new(Cell::new(false));
         let retained = cursor_retained.clone();
@@ -227,9 +205,7 @@ impl Player {
             play_request: transport.sender().play_request,
             transport,
             output_meter,
-            meter,
             wave_strip,
-            detailed_levels,
             status: Status::default(),
             queue: Arc::default(),
             volume,
@@ -256,7 +232,6 @@ impl Player {
             cursor_retained,
             navigable: Default::default(),
             favorite: false,
-            wave_layout,
         }
     }
     pub fn command(&mut self, c: Command, cx: &mut Context<Self>) {
@@ -302,17 +277,6 @@ impl Player {
             cx.notify();
         }
     }
-    pub fn set_detailed_levels(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.detailed_levels = shown;
-        self.sync_meter(cx);
-        cx.notify();
-    }
-    pub fn set_wave_layout(&mut self, layout: WaveLayout, cx: &mut Context<Self>) {
-        if self.wave_layout != layout {
-            self.wave_layout = layout;
-            cx.notify();
-        }
-    }
     pub fn set_favorite(&mut self, favorite: bool, cx: &mut Context<Self>) {
         if self.favorite != favorite {
             self.favorite = favorite;
@@ -323,13 +287,11 @@ impl Player {
         self.output_meter.clone()
     }
 
-    /// Meters sample on the transport's visible updates; a hidden window or
-    /// paused playback releases their subscriptions.
+    /// The meter samples on the transport's visible updates; a hidden
+    /// window or paused playback releases its subscription.
     fn sync_meter(&self, cx: &mut Context<Self>) {
         let active = self.visible && self.status.playing;
         self.output_meter.update(cx, |m, cx| m.sample(active, cx));
-        let detailed = active && self.detailed_levels;
-        self.meter.update(cx, |m, cx| m.sample(detailed, cx));
     }
     pub fn now_playing(&self) -> Option<NowPlaying> {
         let t = self.status.track.as_deref()?;
@@ -477,7 +439,7 @@ impl Player {
             cx.emit(PlayerEvent::WaveChanged);
         }
         // Redraw for position alone only when the clock turns over. The
-        // compact waveform moves its own playhead at the display's rate; only
+        // player waveform moves its own playhead at the display's rate; only
         // where it cannot does position redraw whenever the playhead moves on
         // screen.
         let (shown_position, shown_duration) = self.wave_time();
@@ -910,12 +872,6 @@ impl Render for Player {
                     }))
             });
 
-        let volume = v_flex()
-            .flex_shrink_0()
-            .gap(px(4.))
-            .child(volume)
-            .when(self.detailed_levels, |d| d.child(self.meter.clone()));
-
         let strip = self.wave_strip.clone();
         let seek = div()
             .flex()
@@ -929,10 +885,12 @@ impl Render for Player {
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element()
             });
+        // With nothing playing the clock keeps its place but shows nothing.
         let time = |t: f64| {
             div()
                 .flex_shrink_0()
-                .w(px(48.))
+                .w(px(CLOCK))
+                .when(!active, |d| d.invisible())
                 .text_size(px(crate::theme::size::TEXT_SMALL))
                 .font_features(crate::theme::tabular())
                 .text_color(m.text_faint)
@@ -1029,120 +987,63 @@ impl Render for Player {
                             .child(subtitle),
                     ),
             );
+        // Scope belongs with how the recording is heard, so it sits beside
+        // the volume rather than inside the waveform.
+        let scope = self.scope_selector(self.overview(), &m, cx);
         let listening = h_flex()
             .flex_1()
             .flex_basis(px(0.))
             .min_w_0()
+            .gap(px(12.))
             .items_center()
             .justify_end()
+            .children(scope)
             .child(volume);
-        let scope = self.scope_selector(self.overview(), &m, cx);
-        let lane = h_flex()
+        // The clock frames the transport: where the recording is on the
+        // left, how long it runs on the right.
+        let deck = h_flex()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .items_center()
+            .child(time(shown_position).text_right().text_color(m.text_muted))
+            .child(transport)
+            .child(time(duration));
+        let controls = h_flex()
+            .w_full()
+            .h(px(CONTROL_ROW))
+            .flex_shrink_0()
+            .px(px(EDGE))
+            .gap(px(16.))
+            .items_center()
+            .child(identity)
+            .child(deck)
+            .child(listening);
+        // The waveform runs the full client width and takes the height the
+        // player is given, anchoring the window's lower edge.
+        let lane = div()
             .id("timeline-lane")
             .w_full()
             .flex_1()
             .min_h(px(22.))
-            .pl(px(10.))
-            .pr(px(if scope.is_some() { 4. } else { 10. }))
-            .gap(px(8.))
-            .items_center()
+            .flex()
             .bg(m.wave.lane)
-            .rounded(px(crate::theme::size::RADIUS))
-            .child(time(shown_position).text_color(m.text_muted))
-            .child(seek)
-            .child(time(duration).text_right())
-            .children(scope);
+            .child(seek);
         let panel_height = self.panel_height.get().unwrap_or(px(100.));
-        let content = match self.wave_layout {
-            WaveLayout::Full => {
-                let controls = h_flex()
-                    .w_full()
-                    .h(px(CONTROL_ROW))
-                    .flex_shrink_0()
-                    .gap(px(16.))
-                    .items_center()
-                    .child(identity)
-                    .child(transport)
-                    .child(listening);
-                // The recording and its transport stay beside the content
-                // they came from; the timeline anchors the window's lower
-                // edge and takes the height the player is given.
-                v_flex()
-                    .w_full()
-                    .h(panel_height)
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .pb(px(12.))
-                    .gap(px(8.))
-                    .child(controls)
-                    .child(lane)
-            }
-            // The waveform narrows to an overview beneath the transport, so
-            // the recording and the listening controls frame both.
-            WaveLayout::Compact => h_flex()
-                .w_full()
-                .h(panel_height)
-                .px(px(16.))
-                .py(px(10.))
-                .gap(px(24.))
-                .items_center()
-                .child(identity)
-                .child(
-                    v_flex()
-                        .h_full()
-                        .flex_basis(px(COMPACT_WAVE_MAX))
-                        .flex_shrink(1.)
-                        .min_w(px(280.))
-                        .gap(px(6.))
-                        .items_center()
-                        .child(transport)
-                        .child(lane),
-                )
-                .child(listening),
-        };
-        let (compact, detailed) = (
-            self.wave_layout == WaveLayout::Compact,
-            self.detailed_levels,
-        );
-        let this = cx.entity();
         div()
             .id("player")
             .relative()
             .size_full()
-            .bg(m.raised)
+            .bg(m.wave.lane)
             .child(measure)
-            .child(content)
-            // How the player presents itself, chosen where it is seen.
-            .context_menu(move |menu, _, _| {
-                let (layout, levels) = (this.clone(), this.clone());
-                menu.item(
-                    PopupMenuItem::new("Compact Waveform")
-                        .checked(compact)
-                        .on_click(move |_, _, cx| {
-                            layout.update(cx, |p, cx| {
-                                p.set_wave_layout(
-                                    if compact {
-                                        WaveLayout::Full
-                                    } else {
-                                        WaveLayout::Compact
-                                    },
-                                    cx,
-                                );
-                                cx.emit(PlayerEvent::StateChanged);
-                            })
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new("Detailed Output Levels")
-                        .checked(detailed)
-                        .on_click(move |_, _, cx| {
-                            levels.update(cx, |p, cx| {
-                                p.set_detailed_levels(!detailed, cx);
-                                cx.emit(PlayerEvent::StateChanged);
-                            })
-                        }),
-                )
-            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .h(panel_height)
+                    .pt(px(10.))
+                    .gap(px(10.))
+                    .child(controls)
+                    .child(lane),
+            )
     }
 }
 
