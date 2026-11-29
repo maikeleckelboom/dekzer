@@ -61,9 +61,30 @@ fn preparation_phases() -> io::Result<()> {
         let cold = start.elapsed().as_micros();
         let start = Instant::now();
         assert_eq!(prepare(&path, &cache)?, frames);
+        let reused = start.elapsed().as_micros();
+        let target = frames * 9 / 10;
+        if !index {
+            let mut reader = MediaSource::open(&path)?.select(None)?;
+            let calls = Cell::new(0);
+            let error = reader
+                .seek_while(target, &|| {
+                    calls.set(calls.get() + 1);
+                    calls.get() < 8
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        }
+        let mut reader =
+            MediaSource::open(&path)?.select_with_cache(None, Some(&cache), &|| true)?;
+        let start = Instant::now();
+        reader.seek(target)?;
+        assert_eq!(reader.next_block()?.unwrap().first_frame, target);
         println!(
-            "{name} frames={frames} first_us={cold} reuse_us={} interrupted_us={latencies:?}",
+            "{name} deep_seek_first_block_us={}",
             start.elapsed().as_micros()
+        );
+        println!(
+            "{name} frames={frames} first_us={cold} reuse_us={reused} interrupted_us={latencies:?}"
         );
     }
     Ok(())

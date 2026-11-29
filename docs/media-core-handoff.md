@@ -1,13 +1,9 @@
-# Media Core mission
+# Media Core correction handoff
 
-Branch `integrate/media-core`, based on verified production main `01d609dc`. Waveform Native and its GPUI patch both resolve to `c0c765e4`. This worktree has independent build outputs and reuses local Cargo intermediates.
+Branch `integrate/media-core`, PR #49. The production baseline was `01d609dc` and the original PR qualification was `aee7a8e`. The corrected transport implementation is `9699f71`. Waveform Native and the Windows presentation patch retain their existing private pin.
 
-The production reader accepts a known length, one audio stream and up to two channels. It applies MP4 edits based on codec identity and reopens the path for edits. Its packet API allocates Kira frames for both playback and waveform analysis. Discovery admits eight extensions. The Format column derives from the filename. Persistent logical track identities and the personal library schema are outside the decoder boundary.
+The corrections bind preparation to its request, preserve explicit folder admission, retry incomplete metadata and distinguish catalog estimates from measured endpoints. Raw MPEG counts now agree before and after decoding. Origin reconstruction matched sequential AAC on the stress signal. Adjacent seeks cancel superseded work within their original FIFO ordering boundary.
 
-The core, product integration and generated compatibility runner are implemented. The Windows reference corpus passed all 45 cases. The independently built Linux package passed the original 44-case corpus, its three API tests, and focused positive/negative WavPack checks after checksum enforcement. The final Windows workspace suite passed 258 product and three core contract tests. Warnings-denied workspace Clippy passed.
+The [independent qualification report](media-correction-qualification.md) includes the optimized comparison, both 45-case corpora, independent Linux tests, 270 default workspace tests, mixed-file metadata, six native open/drop/restart journeys, catalog and scrub results. One FFmpeg fixture-generation attempt failed and both focused repeats passed. Actual Explorer OLE drag initiation, physical audible latency and unqualified codec profiles remain outside the evidence.
 
-The first native MP4 run selected the file but lost it during a second folder scan. The activation worker now carries the explicit file through its own projection. Its focused test and all five independent native opens passed. The final shutdown receipts name each requested asset and show more than three seconds of rendered transport. The private waveform scrub journey also passed.
-
-The final 40,960-row native catalog journey and the 100,089-track synthetic scan passed. The two optimized waveform workloads produced identical geometry and cache sizes on main and the mission branch. Release grew by 482,816 bytes. The normal and stress AAC seek errors, additional probe/metadata cost and unqualified profiles are recorded in the [qualification report](media-qualification.md).
-
-Implementation revision `ddaf29e`. The principal integration PR carries the final reviewed commit, tree, artifact digest and hosted status. The next action is independent review of that PR. Integration and release require owner approval.
+The [principal PR](https://github.com/maikeleckelboom/disqro/pull/49) carries final revision and tree provenance, the production digest and the hosted job results. The next action is owner review for merge authorization.

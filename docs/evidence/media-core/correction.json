@@ -1,0 +1,1129 @@
+{
+  "platform": "Windows 11 x64, Ryzen 7 8845HS; Ubuntu under WSL for standalone consumer",
+  "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "production": {
+    "bytes": 50576896,
+    "sha256": "5e6842f0c50d0a771d6d5fe3870eba45b2af4b0982f9650ec60d79f715917a9f"
+  },
+  "cases": {
+    "pcm.wave": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "float.wav": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "bwf.wav": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "ima.wav": {
+      "windows": {
+        "frames": 96615,
+        "referencePeak": 0.00146484375,
+        "seekPeak": 0,
+        "referenceLimit": 0.0015,
+        "seekLimit": 0.0015,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96615,
+        "referencePeak": 0.00146484375,
+        "seekPeak": 0,
+        "referenceLimit": 0.0015,
+        "seekLimit": 0.0015,
+        "passed": true
+      }
+    },
+    "ms.wav": {
+      "windows": {
+        "frames": 96140,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96140,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      }
+    },
+    "audio.aiff": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.aifc": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.flac": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.oga": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.mp2": {
+      "windows": {
+        "frames": 96768,
+        "referencePeak": 3.2141804695129395e-05,
+        "seekPeak": 0,
+        "referenceLimit": 0.002,
+        "seekLimit": 0.002,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96768,
+        "referencePeak": 3.2141804695129395e-05,
+        "seekPeak": 0,
+        "referenceLimit": 0.002,
+        "seekLimit": 0.002,
+        "passed": true
+      }
+    },
+    "audio.mp3": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 7.599592208862305e-07,
+        "seekPeak": 0,
+        "referenceLimit": 1e-05,
+        "seekLimit": 1e-05,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 7.599592208862305e-07,
+        "seekPeak": 0,
+        "referenceLimit": 1e-05,
+        "seekLimit": 1e-05,
+        "passed": true
+      }
+    },
+    "vbr.mp3": {
+      "windows": {
+        "frames": 97920,
+        "referencePeak": 7.152557373046875e-07,
+        "seekPeak": 0,
+        "referenceLimit": 1e-05,
+        "seekLimit": 1e-05,
+        "passed": true
+      },
+      "linux": {
+        "frames": 97920,
+        "referencePeak": 7.152557373046875e-07,
+        "seekPeak": 0,
+        "referenceLimit": 1e-05,
+        "seekLimit": 1e-05,
+        "passed": true
+      }
+    },
+    "apple.m4a": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "aac.m4b": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      }
+    },
+    "audio.aac": {
+      "windows": {
+        "frames": 97280,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.005761324893683195,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      },
+      "linux": {
+        "frames": 97280,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.005761324893683195,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      }
+    },
+    "audio.mov": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      }
+    },
+    "audio.opus": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      }
+    },
+    "audio.ogg": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 1.4901161193847656e-07,
+        "seekPeak": 0,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 1.4901161193847656e-07,
+        "seekPeak": 0,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      }
+    },
+    "apple.caf": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "linear.caf": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.mka": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.webm": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      }
+    },
+    "audio.au": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.w64": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "rf64.wav": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "audio.wv": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "layer1.mp1": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 3.180652856826782e-05,
+        "seekPeak": 0,
+        "referenceLimit": 0.0001,
+        "seekLimit": 0.0001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 3.180652856826782e-05,
+        "seekPeak": 0,
+        "referenceLimit": 0.0001,
+        "seekLimit": 0.0001,
+        "passed": true
+      }
+    },
+    "mono.flac": {
+      "windows": {
+        "frames": 22050,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 22050,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "surround.wav": {
+      "windows": {
+        "frames": 48000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 48000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "high-rate.wav": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "extensionless": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "wrong.txt": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "visual.mp4": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 1.7881393432617188e-07,
+        "seekPeak": 0.004271574318408966,
+        "referenceLimit": 1e-05,
+        "seekLimit": 0.01,
+        "passed": true
+      }
+    },
+    "visual.webm": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 3.056228160858154e-05,
+        "seekPeak": 4.857778549194336e-06,
+        "referenceLimit": 0.001,
+        "seekLimit": 0.001,
+        "passed": true
+      }
+    },
+    "alternate-stream-1": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "alternate-stream-2": {
+      "windows": {
+        "frames": 22050,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 22050,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "flac-tags-and-cover": {
+      "windows": {
+        "passed": true
+      },
+      "linux": {
+        "passed": true
+      }
+    },
+    "video-only.mp4": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "No audio stream"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "No audio stream"
+      }
+    },
+    "quicktime-alac.mov": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "No audio stream"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "No audio stream"
+      }
+    },
+    "short.w64": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "Truncated"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "Truncated"
+      }
+    },
+    "corrupt.wv": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "UnexpectedEof"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "UnexpectedEof"
+      }
+    },
+    "checksum.wv": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "checksum mismatch"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "checksum mismatch"
+      }
+    },
+    "unsupported.mp3": {
+      "windows": {
+        "passed": true,
+        "expectedRejection": "no suitable format"
+      },
+      "linux": {
+        "passed": true,
+        "expectedRejection": "no suitable format"
+      }
+    },
+    "broadcast.bw64": {
+      "windows": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      },
+      "linux": {
+        "frames": 96000,
+        "referencePeak": 0.0,
+        "seekPeak": 0,
+        "referenceLimit": 0,
+        "seekLimit": 0,
+        "passed": true
+      }
+    },
+    "rf64-over-4gib": {
+      "windows": {
+        "passed": true,
+        "fileBytes": 4294975568
+      },
+      "linux": {
+        "passed": true,
+        "fileBytes": 4294975568
+      }
+    }
+  },
+  "benchmark": {
+    "0-baseline-mix.flac": {
+      "wallMs": 895,
+      "cpuMs": 1859,
+      "peakBytes": 14311424,
+      "rows": [
+        "open_us [54, 102, 10844] first_pcm_us [76, 122, 11514] metadata_us [41, 57, 4011] seek_pcm_us [1070, 1668, 2091] solo_ms 344 four_ms 366 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "0-candidate-mix.flac": {
+      "wallMs": 708,
+      "cpuMs": 1688,
+      "peakBytes": 14200832,
+      "rows": [
+        "open_us [72, 87, 314] first_pcm_us [90, 105, 361] metadata_us [67, 78, 115] seek_pcm_us [93, 112, 127] solo_ms 295 four_ms 352 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "1-candidate-mix.flac": {
+      "wallMs": 706,
+      "cpuMs": 1719,
+      "peakBytes": 14241792,
+      "rows": [
+        "open_us [72, 109, 434] first_pcm_us [90, 135, 503] metadata_us [67, 120, 155] seek_pcm_us [93, 114, 151] solo_ms 306 four_ms 347 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "1-baseline-mix.flac": {
+      "wallMs": 753,
+      "cpuMs": 1859,
+      "peakBytes": 14266368,
+      "rows": [
+        "open_us [46, 83, 349] first_pcm_us [67, 95, 418] metadata_us [37, 43, 212] seek_pcm_us [94, 161, 223] solo_ms 316 four_ms 389 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "2-baseline-mix.flac": {
+      "wallMs": 736,
+      "cpuMs": 1797,
+      "peakBytes": 14311424,
+      "rows": [
+        "open_us [51, 93, 360] first_pcm_us [70, 129, 430] metadata_us [36, 67, 251] seek_pcm_us [99, 135, 229] solo_ms 321 four_ms 364 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "2-candidate-mix.flac": {
+      "wallMs": 681,
+      "cpuMs": 1594,
+      "peakBytes": 14254080,
+      "rows": [
+        "open_us [75, 134, 431] first_pcm_us [92, 164, 495] metadata_us [70, 119, 149] seek_pcm_us [91, 105, 123] solo_ms 296 four_ms 329 Pass { frames: 57600000, packets: 25000, returned_pcm_bytes: 460800000 }"
+      ]
+    },
+    "3-candidate-mix.flac": {
+      "wallMs": 1740,
+      "cpuMs": 1703,
+      "peakBytes": 17788928,
+      "rows": [
+        "cold,1,600.000,29.066,505.424,28.391,1683.696,442368,3,868424,67d63f007347faad",
+        "warm,1,600.000,1.215,1.215,1.636,1.636,442368,3,868424,67d63f007347faad"
+      ]
+    },
+    "3-baseline-mix.flac": {
+      "wallMs": 1817,
+      "cpuMs": 1812,
+      "peakBytes": 16777216,
+      "rows": [
+        "cold,1,600.000,37.735,522.310,37.015,1749.154,442368,3,868424,67d63f007347faad",
+        "warm,1,600.000,1.135,1.135,1.498,1.498,442368,3,868424,67d63f007347faad"
+      ]
+    },
+    "4-baseline-disc.cue": {
+      "wallMs": 4460,
+      "cpuMs": 4312,
+      "peakBytes": 25600000,
+      "rows": [
+        "cold,15,4440.000,22.675,1515.382,28.409,4344.233,6635520,18,6635952,79a2c49ca3c223e3",
+        "warm,15,4440.000,2.714,21.014,5.033,21.018,6635520,18,6635952,79a2c49ca3c223e3"
+      ]
+    },
+    "4-candidate-disc.cue": {
+      "wallMs": 4625,
+      "cpuMs": 4250,
+      "peakBytes": 26599424,
+      "rows": [
+        "cold,15,4440.000,11.858,1451.662,16.964,4518.301,6635520,18,6635952,79a2c49ca3c223e3",
+        "warm,15,4440.000,2.344,18.414,4.225,18.417,6635520,18,6635952,79a2c49ca3c223e3"
+      ]
+    }
+  },
+  "native": [
+    {
+      "file": "feature.mp4",
+      "dpi": 144,
+      "windowMs": 329,
+      "firstRenderTraceMs": 1000,
+      "packets": 141,
+      "errors": 0,
+      "peakWorkingBytes": 108670976,
+      "processCpuMs": 1969,
+      "observationMs": 3500,
+      "positionMs": 3102,
+      "detectedFormat": "AAC",
+      "dropAndRestart": true
+    },
+    {
+      "file": "extensionless",
+      "dpi": 144,
+      "windowMs": 312,
+      "firstRenderTraceMs": 1000,
+      "packets": 32,
+      "errors": 0,
+      "peakWorkingBytes": 112640000,
+      "processCpuMs": 1859,
+      "observationMs": 3453,
+      "positionMs": 3112,
+      "detectedFormat": "FLAC",
+      "dropAndRestart": true
+    },
+    {
+      "file": "reference.flac",
+      "dpi": 144,
+      "windowMs": 312,
+      "firstRenderTraceMs": 1000,
+      "packets": 32,
+      "errors": 0,
+      "peakWorkingBytes": 109576192,
+      "processCpuMs": 2000,
+      "observationMs": 3468,
+      "positionMs": 3122,
+      "detectedFormat": "FLAC",
+      "dropAndRestart": true
+    },
+    {
+      "file": "surround.wav",
+      "dpi": 144,
+      "windowMs": 312,
+      "firstRenderTraceMs": 1000,
+      "packets": 123,
+      "errors": 0,
+      "peakWorkingBytes": 109641728,
+      "processCpuMs": 1766,
+      "observationMs": 3469,
+      "positionMs": 3050,
+      "detectedFormat": "WAV",
+      "dropAndRestart": true
+    },
+    {
+      "file": "archive.wv",
+      "dpi": 144,
+      "windowMs": 312,
+      "firstRenderTraceMs": 1000,
+      "packets": 7,
+      "errors": 0,
+      "peakWorkingBytes": 109735936,
+      "processCpuMs": 1562,
+      "observationMs": 3453,
+      "positionMs": 3110,
+      "detectedFormat": "WAVPACK",
+      "dropAndRestart": true
+    },
+    {
+      "file": "wrong.txt",
+      "dpi": 144,
+      "windowMs": 297,
+      "firstRenderTraceMs": 1000,
+      "packets": 31,
+      "errors": 0,
+      "peakWorkingBytes": 110080000,
+      "processCpuMs": 1641,
+      "observationMs": 3438,
+      "positionMs": 3042,
+      "detectedFormat": "FLAC",
+      "dropAndRestart": true
+    }
+  ],
+  "scrub": {
+    "stationary_paused": [
+      28800.0,
+      28800
+    ],
+    "stationary_playing": [
+      353768.0,
+      353768
+    ],
+    "paused_cue_crossing": [
+      28800.0,
+      369501
+    ],
+    "escape_restored": [
+      389181.0,
+      389181
+    ],
+    "playing_reverse_release": [
+      426045.0,
+      320168
+    ],
+    "sample_zoom": [
+      446216.0,
+      446212
+    ],
+    "visual_inputs": 474,
+    "minimize_restored": [
+      446212.0,
+      446212
+    ],
+    "wide_zoom": [
+      446212.0,
+      887101
+    ],
+    "analysis_pages_during_audition": 27,
+    "matched_deck_draws": 887,
+    "simultaneous_decks": 2,
+    "scene_draws_during_grabs": 36,
+    "pointer_to_deck_ms_p50_p95_p99_max": [
+      1.1516,
+      4.1803,
+      4.4458,
+      4.5426
+    ],
+    "rendered_movements": 388,
+    "pointer_to_audio_callback_max_ms": 9.424,
+    "normal_voices": 3,
+    "normal_file_opens": 3,
+    "scrub_source_opens": 1
+  },
+  "catalog": {
+    "cardinality": 40960,
+    "treeFolders": 4400,
+    "secondsIncludingUIAutomation": {
+      "Artists": 0.921,
+      "Releases": 1.406,
+      "Open Tree fixture": 0.891,
+      "View · Tracks then Tree": 1.625
+    },
+    "navigationToRowsMs": {
+      "Artists": 315.662,
+      "Releases": 632.85,
+      "Open Tree fixture": null,
+      "View · Tracks then Tree": 2.839
+    },
+    "foregroundLagMaxMs": 20.687,
+    "queuePosition": 1.1620000000000008,
+    "current": 8
+  },
+  "aac": {
+    "fast": {
+      "peak": 0.14703728258609772,
+      "rms": 0.016348618984864238,
+      "previousRms": 0.06501948268918392,
+      "nextRms": 0.06440169653525415,
+      "firstMicroseconds": 1296
+    },
+    "origin": {
+      "peak": 0.0,
+      "rms": 0.0,
+      "previousRms": 0.06401527563020666,
+      "nextRms": 0.06399261500971704,
+      "firstMicroseconds": 1220
+    }
+  },
+  "longWebm": {
+    "frames": 28800000,
+    "referencePeak": 0.00016672699712216854,
+    "seekPeaks": {
+      "0": 0.0,
+      "971": 0.0,
+      "5923113": 3.3527612686157227e-07,
+      "14400007": 3.203749656677246e-07,
+      "28798971": 3.3527612686157227e-07,
+      "28798976": 3.3527612686157227e-07
+    }
+  },
+  "preparation": {
+    "long.aac": {
+      "frames": 172800000,
+      "firstUs": 31718,
+      "reusedUs": 572,
+      "phaseCancelUs": [
+        62,
+        64,
+        66,
+        75,
+        76,
+        89,
+        95,
+        104,
+        107
+      ],
+      "deepSeekFirstUs": 17333,
+      "replacementSeekUs": 1518,
+      "productCancelMedianP95MaxUs": [
+        76,
+        121,
+        223
+      ],
+      "nextMs": 67,
+      "stopReceiptUs": 51,
+      "shutdownReceiptUs": 79
+    },
+    "long.mp3": {
+      "frames": 172800000,
+      "firstUs": 23007,
+      "reusedUs": 174,
+      "phaseCancelUs": [
+        47,
+        54,
+        57,
+        60,
+        60,
+        62,
+        73,
+        75,
+        87
+      ],
+      "deepSeekFirstUs": 12121,
+      "replacementSeekUs": 1033,
+      "productCancelMedianP95MaxUs": [
+        60,
+        75,
+        84
+      ],
+      "nextMs": 48,
+      "stopReceiptUs": 147,
+      "shutdownReceiptUs": 79
+    },
+    "long.webm": {
+      "frames": 28800000,
+      "firstUs": 17184,
+      "reusedUs": 255,
+      "phaseCancelUs": [
+        39,
+        45,
+        49,
+        51,
+        53,
+        58,
+        58,
+        71,
+        83
+      ],
+      "deepSeekFirstUs": 1153,
+      "replacementSeekUs": 1548,
+      "productCancelMedianP95MaxUs": [
+        52,
+        78,
+        91
+      ],
+      "nextMs": 49,
+      "stopReceiptUs": 36,
+      "shutdownReceiptUs": 54
+    }
+  },
+  "mixedMetadata": {
+    "files": 240,
+    "formats": 12,
+    "headersUs": 2412650,
+    "coldIncludingSqliteWritesUs": 172691,
+    "warm240HitsUs": 15955
+  },
+  "six_figure_collection_projection": [
+    "Synthetic: 100089 tracks; discovery 795.842ms, grouping 33.1027ms, query 24.7679ms",
+    "Catalog search \"Volume 777\": 20.4743ms (6 grouped hits)",
+    "Catalog search \"Track 99\": 35.5721ms (5 grouped hits)",
+    "Catalog search \"Track\": 117.8315ms (5 grouped hits)"
+  ],
+  "encoded_formats_open_decode_and_seek": [
+    "lossless.flac: 48000 frames, decode + reopen/seek 1.4195ms, peak sample difference 0",
+    "lossless.aiff: 48000 frames, decode + reopen/seek 822.1µs, peak sample difference 0",
+    "apple.m4a: 48000 frames, decode + reopen/seek 1.7638ms, peak sample difference 0",
+    "lossy.mp3: 48000 frames, decode + reopen/seek 2.0683ms, peak sample difference 0",
+    "aac.m4a: 48000 frames, decode + reopen/seek 2.77ms, peak sample difference 0.14703728",
+    "music.opus: 48000 frames, decode + reopen/seek 9.7678ms, peak sample difference 0.00001168251",
+    "vorbis.ogg: 48000 frames, decode + reopen/seek 4.6076ms, peak sample difference 0"
+  ],
+  "encodedWorkloadAttempts": [
+    "Initial Vorbis fixture generation exited unsuccessfully before product decoding. FFmpeg supplied no diagnostic to the parent log.",
+    "Two consecutive focused repeats passed on the same executable."
+  ]
+}

@@ -34,4 +34,6 @@ Monkey’s Audio, Musepack, True Audio and TAK need additional decoders, long-fi
 
 Trackers and MIDI need deterministic renderers and a defined instrument/sample bank. Physical CDs add device ownership, media changes and read-error policies. Network streams need buffering, cancellation and a distinct seek contract. SACD images add disc navigation and DSD output policy. Each would change the source model.
 
+Default offline tests exercise repeated seeks against sequential PCM in MP4 AAC, raw ADTS, 48 and 24 kHz headerless VBR MP3, Ogg Opus, WebM Opus and WavPack. Tiny RF64, BW64 and Wave64 fixtures check integer samples at both ends. Matroska AC-3 and AAC distinguish codec identification, registration and selectable container timing. The extended FFmpeg run adds independent reference decoding across the matrix.
+
 For independent reader usage, admission, channel mixing, cache identity and migration see the [core contracts](media-core.md). For commands, native journeys, workload measurements and remaining qualification gaps see the [qualification report](media-qualification.md).

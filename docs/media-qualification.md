@@ -1,5 +1,7 @@
 # Media Core qualification
 
+The [independent correction report](media-correction-qualification.md) records the current PR qualification. The measurements below are the original integration baseline used for that comparison.
+
 Windows 11 x64 build 26300, Ryzen 7 8845HS, Rust 1.99.1 and FFmpeg 8.1.1. Baseline production main was `01d609dc`. The private Waveform Native dependency and its Windows presentation patch remained pinned to `c0c765e4`. Release and qualification players used separate output directories. All Windows application journeys used new profiles, silent audio and private desktops.
 
 ## Compatibility and independent reuse
