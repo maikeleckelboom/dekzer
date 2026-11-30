@@ -1437,7 +1437,6 @@ impl Workspace {
         let t = browser.read(cx).table.read(cx);
         if let Some(ix) = t
             .selected_row()
-            .filter(|&i| t.delegate().header(i).is_none())
             .or_else(|| (!t.delegate().is_empty()).then(|| t.delegate().first_track()))
         {
             browser
