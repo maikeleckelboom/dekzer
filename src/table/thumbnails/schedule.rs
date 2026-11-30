@@ -1,6 +1,5 @@
 //! Give each visible browser one FIFO turn for a bounded decode operation.
 use async_channel::{Receiver, Sender};
-use gpui_kit::BackgroundExecutor;
 use std::{
     collections::VecDeque,
     sync::Mutex,
@@ -11,14 +10,18 @@ use waveform::thumbnail::BackgroundDuty;
 static DECODER: DecodeQueue = DecodeQueue::new();
 
 pub(super) async fn decode<T>(
-    executor: &BackgroundExecutor,
     current: &impl Fn() -> bool,
     work: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     let turn = DECODER.acquire().await;
-    let rest = DECODER.rest();
-    if !rest.is_zero() {
-        executor.timer(rest).await;
+    // The Windows executor timer rounds short cooldowns to a system tick.
+    // Only the holder uses the background thread. Other browsers await their turn.
+    while current() {
+        let rest = DECODER.rest();
+        if rest.is_zero() {
+            break;
+        }
+        std::thread::sleep(rest.min(Duration::from_millis(5)));
     }
     anyhow::ensure!(current(), "Thumbnail superseded");
     let stamp = crate::diagnostics::begin_stage();
