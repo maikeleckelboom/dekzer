@@ -263,7 +263,11 @@ def journey(exe, test_exe, output):
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
-    process = launch(exe, output, profile(root, 1000))
+    settings = profile(root, 1000)
+    browser = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
+    browser["prefs"] = dict(mode="tracks", local_collections=[root])
+    browser["current"]["subfolders"] = False
+    process = launch(exe, output, settings)
     try:
         hwnd, _ = wait_for(process, "Browse Collections")
         wait_for(process, "Browse Playlists")
@@ -292,6 +296,7 @@ def journey(exe, test_exe, output):
 
     saved = browser_states(output / "workspace-v1.json")[1]
     assert saved["current"]["location"] == {"Library": root}
+    assert "subfolders" not in saved["current"] and "local_collections" not in saved["prefs"]
     assert saved["current"]["mode"] == "tree"
     expanded = saved["current"]["tree_expanded"]
     assert len(expanded) == 3, expanded

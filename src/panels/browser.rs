@@ -517,8 +517,7 @@ const CONTROL_GAP: f32 = 2.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
 const ICON_BUTTON: f32 = size::ICON_BUTTON;
-/// The view picker's chrome around its label: padding, icon, gaps and caret.
-const PICKER_CHROME: f32 = 58.;
+const PICKER_PADDING: f32 = 8.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
     (ViewMode::Albums, "Releases", IconName::DiscAlbum),
@@ -623,7 +622,7 @@ struct ToolbarLayout {
 /// Earlier locations button and the start of the current location.
 const ADDRESS_MIN: f32 = 132.;
 /// The narrowest view picker: its icon, caret and the start of its label.
-const PICKER_MIN: f32 = PICKER_CHROME + 20.;
+const PICKER_MIN: f32 = 78.;
 
 const MIN_WIDTH: f32 = ToolbarLayout::fixed(true) + PICKER_MIN + ADDRESS_MIN;
 
@@ -674,7 +673,10 @@ impl Browser {
                 crate::theme::label_width((*name).into(), px(size::TEXT_SMALL), window)
             })
             .fold(px(0.), Pixels::max)
-            + px(PICKER_CHROME)
+            // Kit's medium button places a 1-rem icon and caret around two
+            // half-rem gaps. Leave two logical pixels past each label edge.
+            + window.rem_size() * 3.
+            + px(2. * (PICKER_PADDING + 2.))
     }
 
     /// The shared toolbar for standalone and tabbed browsers.
@@ -1288,9 +1290,8 @@ fn view_picker(
         .ghost()
         .w(width)
         .h(px(ICON_BUTTON))
-        .px(px(8.))
+        .px(px(PICKER_PADDING))
         .justify_start()
-        .gap(px(6.))
         .icon(
             Icon::new(icon)
                 .size(px(size::ICON))
