@@ -155,6 +155,18 @@ def journey(exe, test_exe, output):
         hwnd, heading = wait_for(process, "Browse Collections")
         click_control(hwnd, wait_for(process, "Expand Playlists")[1])
         wait_for(process, "Collapse Playlists")
+        # With the pointer away from the sidebar, a focused disclosure of an
+        # open section is operated by Space and Enter, as clicking always
+        # could before the pointer revealed it.
+        hwnd, far = wait_for(process, "Filter this view")
+        hover(hwnd, far)
+        for before, after, key in (("Collapse Playlists", "Expand Playlists", 0x20),
+                                   ("Expand Playlists", "Collapse Playlists", 0x0D)):
+            control_rects(hwnd, [before], focus=True)
+            press(hwnd, key)
+            wait_for(process, after)
+        # The add button takes keyboard focus while hidden from the pointer.
+        control_rects(hwnd, ["Add Music Folder…"], focus=True)
         # A selected child is distinct from a selected overview.
         click_control(hwnd, wait_for(process, "Reference Library", min_y=heading.y)[1])
         time.sleep(0.4)
@@ -164,7 +176,8 @@ def journey(exe, test_exe, output):
     saved = library_state(output / "workspace-v1.json")
     assert not saved.get("collections_closed") and not saved.get("playlists_closed"), saved
     assert location(output) == {"Library": root}, location(output)
-    results.update(collapse_persisted=True, overview_without_toggle=True, playback_continued=True)
+    results.update(collapse_persisted=True, overview_without_toggle=True, playback_continued=True,
+                   keyboard_disclosure=True)
     (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
