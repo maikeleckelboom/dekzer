@@ -241,10 +241,11 @@ impl ShelfLink {
             Self::Playlist(id) => Location::Playlist(id),
         }
     }
-    fn icon(self) -> IconName {
+    pub fn subject(self) -> crate::artwork::identity::Subject {
+        use crate::artwork::identity::Subject;
         match self {
-            Self::Collection(_) => IconName::Library,
-            Self::Playlist(_) => IconName::ListMusic,
+            Self::Collection(id) => Subject::Collection(id),
+            Self::Playlist(id) => Subject::Playlist(id),
         }
     }
 }
@@ -333,11 +334,43 @@ impl Discs {
     }
 
     pub(crate) fn row_height(&self) -> f32 {
-        if self.directory_label.is_some() {
+        if self.directory_label == Some(ARTIST) {
             crate::table::ROW_HEIGHT
         } else {
             crate::table::artwork_row_height(SHELF_COVER)
         }
+    }
+    /// Whether the rows are playlists or collections, each presented by its
+    /// identity, name and contents. The list needs no column heading: the
+    /// tab and the breadcrumb already name it.
+    pub(crate) fn lists_identities(&self) -> bool {
+        self.directory_label.is_some_and(|label| label != ARTIST)
+    }
+    /// What a playlist or collection holds, or why it cannot be browsed.
+    fn link_detail(&self, link: ShelfLink, cx: &App) -> Option<(String, bool)> {
+        let browser = self.browser.as_ref()?.upgrade()?;
+        let catalog = browser.read(cx).catalog.read(cx);
+        Some(match link {
+            ShelfLink::Playlist(id) => {
+                let p = catalog.playlist(id)?;
+                let text = if p.entries == 0 {
+                    "Empty".into()
+                } else {
+                    Disc::extent(1, p.entries, p.duration.unwrap_or(0.), p.duration.is_some())
+                };
+                (text, true)
+            }
+            ShelfLink::Collection(id) => {
+                let c = catalog.collection(id)?;
+                if !c.online {
+                    ("Not available".into(), false)
+                } else if let Some(status) = c.status.clone().filter(|_| catalog.is_scanning(id)) {
+                    (status, true)
+                } else {
+                    (Disc::extent(1, c.root.tracks, c.root.duration, true), true)
+                }
+            }
+        })
     }
 
     pub(crate) fn set_rows(&mut self, rows: Vec<Shelf>) {
@@ -1142,13 +1175,41 @@ impl TableDelegate for Discs {
                 rel.discs.len(),
             ),
             Shelf::Link(link, title) => {
+                let (link, title) = (*link, title.clone());
+                let (detail, online) = self
+                    .link_detail(link, cx)
+                    .unwrap_or_else(|| (String::new(), true));
+                let identity = if online {
+                    crate::artwork::identity::tile(link.subject(), SHELF_COVER, window, cx)
+                } else {
+                    crate::artwork::identity::unavailable(SHELF_COVER, cx)
+                };
                 return cell
+                    .gap(px(crate::theme::size::INSET))
+                    .when(!online, |d| d.opacity(0.55))
+                    .child(identity)
                     .child(
-                        Icon::new(link.icon())
-                            .size(px(16.))
-                            .text_color(m.text_faint),
-                    )
-                    .child(div().truncate().child(title.clone()));
+                        gpui_kit::component::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(crate::theme::size::TEXT_SMALL))
+                                    .text_color(m.text_muted)
+                                    .font_features(crate::theme::tabular())
+                                    .child(detail),
+                            ),
+                    );
             }
             Shelf::Artist(artist) => {
                 if field != Field::Title {
@@ -1158,7 +1219,7 @@ impl TableDelegate for Discs {
                 let releases = artist.releases;
                 return cell
                     .child(
-                        Icon::new(IconName::MicVocal)
+                        Icon::new(IconName::UserRound)
                             .size(px(16.))
                             .text_color(m.text_faint),
                     )
@@ -1269,6 +1330,21 @@ impl TableDelegate for Discs {
                     return menu;
                 };
                 let open = location.clone();
+                let playlist = match row {
+                    Shelf::Link(ShelfLink::Playlist(id), name) => Some((*id, name.clone())),
+                    _ => None,
+                };
+                let collection = match row {
+                    Shelf::Link(ShelfLink::Collection(id), name) => Some((*id, name.clone())),
+                    _ => None,
+                };
+                let parts = browser.upgrade().map(|b| {
+                    let b = b.read(cx);
+                    (
+                        b.catalog.clone(),
+                        b.table.read(cx).delegate().player.clone(),
+                    )
+                });
                 let menu = menu.item(
                     gpui_kit::component::menu::PopupMenuItem::new("Open").on_click(
                         move |_, window, cx| {
@@ -1276,10 +1352,30 @@ impl TableDelegate for Discs {
                         },
                     ),
                 );
-                match &self.router {
+                let menu = match &self.router {
                     Some(router) => crate::panels::Destination::View(location)
                         .open_in_new_tab(menu, router.clone()),
                     None => menu,
+                };
+                use crate::panels::library::{playlist_editing, playlist_playback};
+                match (playlist, collection, parts) {
+                    (Some((id, name)), _, Some((catalog, player))) => {
+                        let menu = playlist_playback(menu.separator(), id, catalog.clone(), player);
+                        playlist_editing(menu.separator(), &name, id, catalog)
+                    }
+                    (_, Some((id, name)), _) => menu.separator().item(
+                        gpui_kit::component::menu::PopupMenuItem::new("Change Cover…").on_click(
+                            move |_, w, cx| {
+                                crate::artwork::identity::Editor::open(
+                                    crate::artwork::identity::Subject::Collection(id),
+                                    name.clone().into(),
+                                    w,
+                                    cx,
+                                )
+                            },
+                        ),
+                    ),
+                    _ => menu,
                 }
             }
         }

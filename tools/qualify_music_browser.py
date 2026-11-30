@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from private_desktop import run
+from private_desktop import run, verify_worker
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ctypes import wintypes as W
 
@@ -80,9 +80,16 @@ def close(process):
 
 
 def launch(exe, output, settings=None):
+    desktop = verify_worker()
+    output = output.resolve(strict=True)
+    personal = (Path(os.environ["LOCALAPPDATA"]) / "Disqro").resolve()
+    if output == personal or personal in output.parents:
+        raise RuntimeError("Qualification requires an isolated profile")
     if settings is not None:
         (output / "workspace-v1.json").write_text(json.dumps(settings), encoding="utf-8")
     with (output / "native.log").open("ab") as log:
+        log.write(f"Private desktop {desktop}, silent profile {output.name}\n".encode())
+        log.flush()
         return subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DISQRO_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 
@@ -160,7 +167,7 @@ def favorites_journey(exe, output):
         right_click(hwnd, point)
         click(process, "Remove from Favorites")
         wait_for(process, "No favorites yet. Add a track from its menu or with Alt+L.")
-        click(process, "All Music")
+        click(process, "Tracks")
         wait_for(process, "Favorite")
     finally:
         close(process)
@@ -240,7 +247,7 @@ def resize_journey(exe, output, root):
             filters = {s[key]["filter_width"] for s in states}
             # UIA rounds the two edges separately at fractional display scales.
             assert min(filters) > 0 and max(filters) - min(filters) <= 1, states
-        # At a legal browser width the short All Music / Favorites trail fits.
+        # At a legal browser width the short Tracks / Favorites trail fits.
         # The longer collection trail still crosses the ancestor-overflow threshold.
         assert not any(s["favorites"]["earlier_locations"] for s in states), states
         folded = [s["collection"]["earlier_locations"] for s in states]

@@ -20,6 +20,16 @@ Keep the toolchain, target triple, feature selection and compiler flags consiste
 
 ## Choose the build for the question
 
+For production qualification across worktrees, give each revision its own
+intermediate build directory as well as its own executable output. During
+identity qualification, two worktrees sharing intermediates produced
+byte-identical optimized players even though the candidate contained a new
+diagnostic and the resulting binary contained only the old one. A separate
+`--target-dir` did not isolate those intermediates. Use a fresh
+`CARGO_BUILD_BUILD_DIR` for the candidate, then reuse it for that checkout.
+Verify the executable digest, a changed behavior and the Media Core fixture
+paths before attributing results to a revision.
+
 | Work | Command | Output |
 | --- | --- | --- |
 | Types and borrow checking | `cargo check --locked` | Compiler diagnostics, without the player link |

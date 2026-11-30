@@ -45,13 +45,21 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
         .child(label)
 }
 
-/// The leading icon column every navigation row shares.
+/// A destination's glyph.
 pub const ICON: f32 = crate::theme::size::ICON;
-/// Space between the leading icon and the label.
+/// A playlist's or collection's identity: large enough for a four-cover
+/// mosaic to read as four covers, small enough to keep the list calm.
+pub const ART: f32 = 28.;
+/// Rows that lead with an identity.
+pub const ART_ROW: f32 = 40.;
+/// Space between the leading column and the label. Destination glyphs are
+/// centered in a column as wide as an identity, so glyph rows and artwork
+/// rows share one text edge.
 const ICON_GAP: f32 = 10.;
-/// The sidebar's one text edge. Sheet labels, section headings and every
-/// row's icon start here, so the sidebar reads as a single column.
+/// The sidebar's leading edge. Sheet labels, section headings and every
+/// row's leading column start here.
 pub const EDGE: f32 = crate::workspace::skin::TAB_X;
+
 /// Section headings: smaller and stronger than the rows they introduce,
 /// sitting close to their first row and well clear of the section above.
 pub const HEADING_ROW: f32 = 28.;
@@ -102,6 +110,8 @@ pub fn nav_surface(
 }
 
 /// A Library row: an icon that says what the destination is, and its name.
+/// The glyph is centered in the identity column; selection brightens it with
+/// the label rather than coloring it.
 pub fn nav_row(
     id: ElementId,
     icon: Icon,
@@ -110,11 +120,33 @@ pub fn nav_row(
     m: &Materials,
 ) -> Stateful<Div> {
     nav_surface(id, label.clone(), selected, m)
-        .child(icon.size(px(ICON)).flex_shrink_0().text_color(if selected {
-            m.accent
-        } else {
-            m.text_faint
-        }))
+        .child(
+            div()
+                .w(px(ART))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .child(icon.size(px(ICON)).text_color(if selected {
+                    m.text
+                } else {
+                    m.text_faint
+                })),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(label))
+}
+
+/// A row led by a playlist's or collection's identity, which carries its
+/// own color, so selection changes only the surface and the label.
+pub fn identity_row(
+    id: ElementId,
+    identity: Div,
+    label: SharedString,
+    selected: bool,
+    m: &Materials,
+) -> Stateful<Div> {
+    nav_surface(id, label.clone(), selected, m)
+        .h(px(ART_ROW))
+        .child(identity)
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
@@ -147,7 +179,11 @@ pub fn section_row(
                 .truncate()
                 .child(title.clone()),
         )
-        .child(Disclosure::new("disclosure", open, title).on_toggle(on_toggle))
+        .child(
+            Disclosure::new("disclosure", open, title)
+                .reveal_in(group.clone())
+                .on_toggle(on_toggle),
+        )
         .child(div().flex_1())
         .child(
             add_button

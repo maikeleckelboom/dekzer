@@ -1,0 +1,116 @@
+//! Where a playlist's or collection's artwork comes from: its first distinct
+//! releases, each represented by one available recording.
+//!
+//! Order follows what the listener owns, never a browser's sorting or
+//! filter: a playlist's own entry order, and a collection's folder order.
+//! The discs of one release count once, so a box set fills one tile, not four.
+use super::{PlaylistId, RootId, Store};
+use anyhow::Result;
+use rusqlite::params;
+use std::path::PathBuf;
+
+/// How many distinct releases a subject offers as artwork candidates. The
+/// composition shows four at most, and the rest stand in for releases
+/// without usable artwork.
+pub const CANDIDATES: usize = 8;
+
+/// One release's artwork: its representative recording, the CUE sheet that
+/// authored it, and the disc's own cover file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CoverSource {
+    pub source: PathBuf,
+    pub sheet: Option<PathBuf>,
+    pub cover: Option<PathBuf>,
+}
+
+fn cover_source(r: &rusqlite::Row, at: usize) -> rusqlite::Result<CoverSource> {
+    let anchor: String = r.get(at + 1)?;
+    Ok(CoverSource {
+        source: PathBuf::from(r.get::<_, String>(at)?),
+        sheet: (r.get::<_, i64>(at + 2)? == 1).then(|| PathBuf::from(anchor)),
+        cover: r.get::<_, Option<String>>(at + 3)?.map(PathBuf::from),
+    })
+}
+
+fn grouped(
+    rows: impl Iterator<Item = rusqlite::Result<(i64, CoverSource)>>,
+) -> Result<Vec<(i64, Vec<CoverSource>)>> {
+    let mut out: Vec<(i64, Vec<CoverSource>)> = Vec::new();
+    for row in rows {
+        let (id, source) = row?;
+        match out.last_mut() {
+            Some((last, sources)) if *last == id => sources.push(source),
+            _ => out.push((id, vec![source])),
+        }
+    }
+    Ok(out)
+}
+
+impl Store {
+    /// Each playlist's candidates, or only `only`'s, in entry order. A
+    /// release is represented by its first present entry; entries whose
+    /// recording is missing are passed over until they return.
+    pub fn playlist_artwork(
+        &self,
+        only: Option<PlaylistId>,
+    ) -> Result<Vec<(PlaylistId, Vec<CoverSource>)>> {
+        // A separate statement for one playlist lets SQLite use its index.
+        let filter = if only.is_some() {
+            "AND e.playlist_id = ?2"
+        } else {
+            "AND ?2 IS NULL"
+        };
+        let mut stmt = self.db.prepare_cached(&format!(
+            "WITH firsts AS (
+                SELECT e.playlist_id AS p, e.track_id AS track,
+                    min(e.position * 4294967296 + e.id) AS at
+                FROM playlist_entries e JOIN tracks t ON t.id = e.track_id
+                LEFT JOIN release_discs rd ON rd.album_id = t.album_id
+                WHERE t.present = 1 {filter}
+                GROUP BY e.playlist_id, coalesce(rd.first_id, t.album_id, -t.id)
+             ), picks AS (
+                SELECT p, track, row_number() OVER (PARTITION BY p ORDER BY at) AS n
+                FROM firsts
+             )
+             SELECT picks.p, s.path, a.path, a.kind, al.cover
+             FROM picks JOIN tracks t ON t.id = picks.track
+             JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
+             LEFT JOIN albums al ON al.id = t.album_id
+             WHERE picks.n <= ?1 ORDER BY picks.p, picks.n"
+        ))?;
+        // SQLite takes `track` from the row that holds the minimum.
+        let rows = stmt.query_map(params![CANDIDATES as i64, only], |r| {
+            Ok((r.get(0)?, cover_source(r, 1)?))
+        })?;
+        grouped(rows)
+    }
+
+    /// Every collection's candidates, in folder order: the first disc of
+    /// each release, represented by its first present recording.
+    pub fn collection_artwork(&self) -> Result<Vec<(RootId, Vec<CoverSource>)>> {
+        let mut stmt = self.db.prepare_cached(
+            "WITH discs AS (
+                SELECT al.root_id AS r, al.id, al.cover, al.sort_key,
+                    row_number() OVER (
+                        PARTITION BY al.root_id, coalesce(rd.first_id, al.id)
+                        ORDER BY al.sort_key, al.id) AS k
+                FROM albums al LEFT JOIN release_discs rd ON rd.album_id = al.id
+                WHERE al.root_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.present = 1)
+             ), picks AS (
+                SELECT r, id, cover, row_number() OVER (PARTITION BY r ORDER BY sort_key, id) AS n
+                FROM discs WHERE k = 1
+             )
+             SELECT picks.r, s.path, a.path, a.kind, picks.cover
+             FROM picks JOIN tracks t ON t.id = (
+                SELECT id FROM tracks WHERE album_id = picks.id AND present = 1
+                ORDER BY ordinal, id LIMIT 1)
+             JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
+             WHERE picks.n <= ?1 ORDER BY picks.r, picks.n",
+        )?;
+        let rows = stmt.query_map([CANDIDATES as i64], |r| {
+            Ok((r.get(0)?, cover_source(r, 1)?))
+        })?;
+        grouped(rows)
+    }
+}

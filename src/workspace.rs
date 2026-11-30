@@ -15,6 +15,7 @@ mod sidebar;
 pub(crate) mod skin;
 
 use crate::{
+    artwork::identity::{Identities, IdentityEvent},
     audio::Command,
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
@@ -305,6 +306,15 @@ impl Workspace {
         });
         let locations = cx
             .new(|cx| Locations::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
+        let identities = Identities::install(
+            crate::store::Store::location().as_deref(),
+            file.as_ref()
+                .and_then(|f| f.path().file_name())
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            std::mem::take(&mut saved.identities),
+            catalog.clone(),
+            cx,
+        );
         let services = Services {
             field_readouts: cx.new(|_| Default::default()),
             player: player.clone(),
@@ -347,6 +357,9 @@ impl Workspace {
             }),
             cx.subscribe(&locations, |s: &mut Self, _, _: &LocationsChanged, cx| {
                 s.schedule_save(cx)
+            }),
+            cx.subscribe_in(&identities, window, |_: &mut Self, _, e, w, cx| match e {
+                IdentityEvent::Notice(text) => w.push_notification(text.clone(), cx),
             }),
             cx.observe(&router, |s: &mut Self, _, cx| {
                 s.schedule_save(cx);
@@ -1208,6 +1221,9 @@ impl Workspace {
             window: self.prefs,
             collection: router.template.prefs.clone(),
             expanded: locations.expanded(cx),
+            identities: crate::artwork::identity::authority(cx)
+                .map(|i| i.read(cx).legacy().clone())
+                .unwrap_or_default(),
         }
     }
     /// What a library action applies to: the table's selection, or the
@@ -1389,11 +1405,16 @@ impl Workspace {
         let listening = self.listening.clone();
         // All personal edits issued before Quit must reach SQLite before process exit.
         let flushed = self.services.catalog.read(cx).handle().map(|s| s.drain());
+        // Cover choices too, including an image being stored.
+        let identities = crate::artwork::identity::authority(cx).and_then(|i| i.read(cx).drain());
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     if let Some(flushed) = flushed {
                         flushed.await?;
+                    }
+                    if let Some(identities) = identities {
+                        identities.await?;
                     }
                     snapshot.queue = commands.snapshot()?;
                     let history = listening.map_or(Ok(()), |writer| {

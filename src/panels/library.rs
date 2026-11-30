@@ -6,9 +6,13 @@
 //! dropped on a playlist are added to it as new entries.
 use super::{
     Destination, PaneContent, PanelType, Router, Services,
-    nav::{DraggedFolder, EDGE, GROUP_GAP, ICON, ROW, SECTION_GAP, nav_row, section_row},
+    nav::{
+        ART, ART_ROW, DraggedFolder, EDGE, GROUP_GAP, SECTION_GAP, identity_row, nav_row,
+        section_row,
+    },
 };
 use crate::{
+    artwork::identity::{self, Editor, Subject},
     audio::Command,
     browser::{Location, ViewChanged},
     catalog::{Catalog, CatalogEvent, Targets},
@@ -70,6 +74,13 @@ enum Section {
     Playlists,
 }
 
+/// Rows beyond the viewport, on either side, that resolve artwork before
+/// they are scrolled into view.
+const OVERSCAN: usize = 8;
+/// Before the first layout, artwork resolves for as many rows as a tall
+/// sidebar shows.
+const FIRST_ROWS: usize = 64;
+
 /// Something saved with the panel changed.
 struct LibraryChanged;
 impl EventEmitter<LibraryChanged> for LibraryPanel {}
@@ -96,6 +107,9 @@ impl LibraryPanel {
     ) -> Self {
         cx.observe(&services.catalog, |_, _, cx| cx.notify())
             .detach();
+        if let Some(identities) = identity::authority(cx) {
+            cx.observe(&identities, |_, _, cx| cx.notify()).detach();
+        }
         cx.subscribe_in(&services.catalog, window, |s, _, e, window, cx| {
             if let CatalogEvent::Created(id) = e {
                 s.rename_playlist(*id, window, cx);
@@ -201,35 +215,6 @@ impl LibraryPanel {
         self.renaming = Some((id, input));
         cx.notify();
     }
-    fn confirm_delete_playlist(
-        &mut self,
-        id: PlaylistId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(p) = self.catalog.read(cx).playlist(id).cloned() else {
-            return;
-        };
-        let catalog = self.catalog.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let catalog = catalog.clone();
-            alert
-                .title(format!("Delete “{}”?", p.name))
-                .description(match p.entries {
-                    0 => "The playlist is empty. Your music files are not changed.".to_string(),
-                    1 => "Its one entry will be removed. Your music files are not changed.".into(),
-                    n => format!(
-                        "Its {n} entries will be removed. Your music files are not changed."
-                    ),
-                })
-                .show_cancel(true)
-                .ok_text("Delete Playlist")
-                .on_ok(move |_, _, cx| {
-                    catalog.update(cx, |c, cx| c.delete_playlist(id, cx));
-                    true
-                })
-        });
-    }
     fn confirm_remove_root(&mut self, id: RootId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.catalog.read(cx).collection(id) else {
             return;
@@ -280,11 +265,12 @@ impl LibraryPanel {
     }
 
     /// A built-in destination: a row that opens `location`, with the same
-    /// open actions as every other.
+    /// open actions as every other. Tracks also offers the library's own
+    /// commands, as the whole library's entry point.
     fn destination_row(
         &self,
         (id, label): (&'static str, &'static str),
-        icon: Icon,
+        icon: IconName,
         location: Location,
         selected: bool,
         gap: f32,
@@ -292,103 +278,105 @@ impl LibraryPanel {
     ) -> AnyElement {
         let router = self.router.clone();
         let target = location.clone();
+        let library = location == Location::Library(None);
         Self::opens(
-            nav_row(id.into(), icon, label.into(), selected, m).mt(px(gap)),
+            nav_row(id.into(), Icon::new(icon), label.into(), selected, m).mt(px(gap)),
             &self.router,
             location,
         )
-        .context_menu(move |menu, _, _| Self::open_items(menu, router.clone(), target.clone()))
+        .context_menu(move |menu, _, _| {
+            let menu = Self::open_items(menu, router.clone(), target.clone());
+            if library {
+                Self::library_menu(menu.separator())
+            } else {
+                menu
+            }
+        })
         .into_any_element()
     }
+    /// Whether row `ix` is in view or close to it. The panel draws every
+    /// row, so only these resolve artwork: a long list of playlists must not
+    /// crowd the covers a table shows out of the shared cache.
+    fn near_view(&self, ix: usize) -> bool {
+        if self.scroll.bounds_for_item(0).is_none() {
+            return ix < FIRST_ROWS;
+        }
+        let first = self.scroll.top_item().saturating_sub(OVERSCAN);
+        (first..=self.scroll.bottom_item() + OVERSCAN).contains(&ix)
+    }
+    /// The identity of `subject`, shown by row `ix`, at the sidebar's size.
+    fn identity(&self, subject: Subject, ix: usize, window: &mut Window, cx: &mut App) -> Div {
+        if self.near_view(ix) {
+            identity::tile(subject, ART, window, cx)
+        } else {
+            identity::placeholder(ART, cx)
+        }
+    }
 
-    /// Library exploration, personal destinations, collections and
-    /// playlists, in that order.
-    fn render_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Ways to browse the whole library, the listener's own destinations,
+    /// collections and playlists, in that order. Spacing alone separates the
+    /// first two groups; collections and playlists have headings.
+    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let m = *materials(cx);
         let location = self.location(cx);
-        let catalog = self.catalog.read(cx);
         let mut rows = vec![];
-        {
-            let all = Location::Library(None);
-            let router = self.router.clone();
-            rows.push(
-                Self::opens(
-                    nav_row(
-                        "all-music".into(),
-                        Icon::new(IconName::Library),
-                        "All Music".into(),
-                        matches!(
-                            location,
-                            Some(
-                                Location::Library(None)
-                                    | Location::Album { root: None, .. }
-                                    | Location::Release { root: None, .. }
-                            )
-                        ),
-                        &m,
-                    ),
-                    &self.router,
-                    all.clone(),
-                )
-                .context_menu(move |menu, _, _| {
-                    let menu = Self::open_items(menu, router.clone(), all.clone());
-                    Self::library_menu(menu.separator())
-                })
-                .into_any_element(),
-            );
-        }
-        rows.push(self.destination_row(
-            ("artists", "Artists"),
-            Icon::new(IconName::MicVocal),
-            Location::Artists,
-            matches!(location, Some(Location::Artists | Location::Artist { .. })),
-            0.,
-            &m,
-        ));
-        rows.push(self.destination_row(
-            ("releases", "Releases"),
-            Icon::new(IconName::Disc3),
-            Location::Releases,
-            location == Some(Location::Releases),
-            0.,
-            &m,
-        ));
-        rows.push(self.destination_row(
-            ("liked", "Favorites"),
-            Icon::new(IconName::Heart),
-            Location::Liked,
-            location == Some(Location::Liked),
-            GROUP_GAP,
-            &m,
-        ));
-        let router = self.router.clone();
-        rows.push(
-            Self::opens(
-                nav_row(
-                    "recently-played".into(),
-                    Icon::new(IconName::Clock),
-                    "Recently Played".into(),
-                    location == Some(Location::RecentlyPlayed),
-                    &m,
+        let destinations = [
+            (
+                ("tracks", "Tracks"),
+                IconName::Music,
+                Location::Library(None),
+                matches!(
+                    location,
+                    Some(
+                        Location::Library(None)
+                            | Location::Album { root: None, .. }
+                            | Location::Release { root: None, .. }
+                    )
                 ),
-                &self.router,
+                0.,
+            ),
+            (
+                ("releases", "Releases"),
+                IconName::DiscAlbum,
+                Location::Releases,
+                location == Some(Location::Releases),
+                0.,
+            ),
+            (
+                ("artists", "Artists"),
+                IconName::UserRound,
+                Location::Artists,
+                matches!(location, Some(Location::Artists | Location::Artist { .. })),
+                0.,
+            ),
+            (
+                ("liked", "Favorites"),
+                IconName::Heart,
+                Location::Liked,
+                location == Some(Location::Liked),
+                GROUP_GAP,
+            ),
+            (
+                ("recently-played", "Recently Played"),
+                IconName::ClockFading,
                 Location::RecentlyPlayed,
-            )
-            .context_menu(move |menu, _, _| {
-                Self::open_items(menu, router.clone(), Location::RecentlyPlayed)
-            })
-            .into_any_element(),
-        );
+                location == Some(Location::RecentlyPlayed),
+                0.,
+            ),
+        ];
+        for (name, icon, target, selected, gap) in destinations {
+            rows.push(self.destination_row(name, icon, target, selected, gap, &m));
+        }
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
             ("Add Music Folder…", crate::workspace::AddMusicFolder),
             cx,
         ));
-        let collections: &[_] = if self.collections_closed {
-            &[]
+        let collections = if self.collections_closed {
+            vec![]
         } else {
-            &catalog.collections
+            self.catalog.read(cx).collections.clone()
         };
         for c in collections {
             let id = c.root.id;
@@ -397,7 +385,7 @@ impl LibraryPanel {
             let tip = (!c.online).then(|| format!("{} is not available", path.display()));
             let this = cx.weak_entity();
             let router = self.router.clone();
-            let scanning = catalog.is_scanning(id);
+            let scanning = self.catalog.read(cx).is_scanning(id);
             let selected = match location {
                 Some(
                     Location::Library(Some(r))
@@ -407,16 +395,18 @@ impl LibraryPanel {
                 _ => false,
             };
             let view = Location::Library(Some(id));
-            // A collection is a folder on disk: the icon says whether it can
-            // be reached.
-            let row = nav_row(
+            // A collection is a folder on disk: one that cannot be reached
+            // says so in place of its identity.
+            let art = if c.online {
+                self.identity(Subject::Collection(id), rows.len(), window, cx)
+            } else {
+                identity::unavailable(ART, cx)
+            };
+            let name = c.root.name.clone();
+            let row = identity_row(
                 ("collection", id as usize).into(),
-                Icon::new(if c.online {
-                    IconName::Folder
-                } else {
-                    IconName::FolderX
-                }),
-                c.root.name.clone().into(),
+                art,
+                name.clone().into(),
                 selected,
                 &m,
             )
@@ -441,6 +431,7 @@ impl LibraryPanel {
                 Self::opens(row, &self.router, view.clone()).context_menu(move |menu, _, _| {
                     let (b, c) = (this.clone(), this.clone());
                     let folder = path.clone();
+                    let name = name.clone();
                     let r = router.clone();
                     let menu = Self::open_items(menu, router.clone(), view.clone())
                         .item(
@@ -450,6 +441,11 @@ impl LibraryPanel {
                                     root: None,
                                 };
                                 Router::open(&r, destination, false, w, cx)
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Change Cover…").on_click(move |_, w, cx| {
+                                Editor::open(Subject::Collection(id), name.clone().into(), w, cx)
                             }),
                         )
                         .item(PopupMenuItem::new("Rescan").disabled(scanning).on_click(
@@ -469,7 +465,8 @@ impl LibraryPanel {
                 });
             rows.push(row.into_any_element());
         }
-        rows.extend(self.render_playlists(location, cx));
+        let playlists = self.render_playlists(location, rows.len(), window, cx);
+        rows.extend(playlists);
         rows
     }
     /// A section heading: its chevron collapses the section, the heading
@@ -534,9 +531,12 @@ impl LibraryPanel {
         .into_any_element()
     }
 
+    /// The Playlists heading and its rows, the first being row `first`.
     fn render_playlists(
         &self,
         location: Option<Location>,
+        first: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let m = *materials(cx);
@@ -554,10 +554,11 @@ impl LibraryPanel {
             let id = p.id;
             let selected = location == Some(Location::Playlist(id));
             if let Some((_, input)) = self.renaming.as_ref().filter(|(r, _)| *r == id) {
-                // The label gives way to the name field.
+                // The label gives way to the name field; the identity stays.
+                let art = self.identity(Subject::Playlist(id), first + rows.len(), window, cx);
                 rows.push(
                     h_flex()
-                        .h(px(ROW))
+                        .h(px(ART_ROW))
                         .pl(px(EDGE))
                         .pr(px(EDGE - 4.))
                         .gap(px(6.))
@@ -570,13 +571,7 @@ impl LibraryPanel {
                                 cx.notify();
                             }
                         }))
-                        .child(
-                            Icon::new(IconName::ListMusic)
-                                .size(px(ICON))
-                                .flex_shrink_0()
-                                .mr(px(4.))
-                                .text_color(m.text_faint),
-                        )
+                        .child(art.mr(px(4.)))
                         .child(
                             div()
                                 .flex_1()
@@ -587,9 +582,9 @@ impl LibraryPanel {
                 );
                 continue;
             }
-            let row = nav_row(
+            let row = identity_row(
                 ("playlist", id as usize).into(),
-                Icon::new(IconName::ListMusic),
+                self.identity(Subject::Playlist(id), first + rows.len(), window, cx),
                 p.name.clone().into(),
                 selected,
                 &m,
@@ -600,6 +595,7 @@ impl LibraryPanel {
                 self.router.clone(),
             );
             let this = cx.weak_entity();
+            let name = p.name.clone();
             rows.push(
                 playlist_target(
                     Self::opens(row, &self.router, Location::Playlist(id)),
@@ -611,7 +607,14 @@ impl LibraryPanel {
                 .context_menu(move |menu, _, _| {
                     let menu =
                         Self::open_items(menu, router.clone(), Location::Playlist(id)).separator();
-                    playlist_menu(menu, id, catalog.clone(), player.clone(), this.clone())
+                    playlist_menu(
+                        menu,
+                        &name,
+                        id,
+                        catalog.clone(),
+                        player.clone(),
+                        this.clone(),
+                    )
                 })
                 .into_any_element(),
             );
@@ -620,13 +623,29 @@ impl LibraryPanel {
     }
 }
 
-/// Play, queue, rename, duplicate or delete a playlist.
+/// Play, queue, rename, change the cover of, duplicate or delete a playlist.
 fn playlist_menu(
     menu: PopupMenu,
+    name: &str,
     id: PlaylistId,
     catalog: Entity<Catalog>,
     player: Entity<Player>,
     this: WeakEntity<LibraryPanel>,
+) -> PopupMenu {
+    let menu = playlist_playback(menu, id, catalog.clone(), player)
+        .separator()
+        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
+            let _ = this.update(cx, |s, cx| s.rename_playlist(id, w, cx));
+        }));
+    playlist_editing(menu, name, id, catalog)
+}
+
+/// Play the whole playlist in its own order, play it next, or queue it.
+pub(crate) fn playlist_playback(
+    menu: PopupMenu,
+    id: PlaylistId,
+    catalog: Entity<Catalog>,
+    player: Entity<Player>,
 ) -> PopupMenu {
     let play = move |next: Option<bool>, cx: &mut App| {
         let catalog_ = catalog.clone();
@@ -635,14 +654,7 @@ fn playlist_menu(
             return;
         };
         let Some(next) = next else {
-            crate::table::play_library(
-                &catalog_,
-                &player,
-                crate::catalog::ListeningList::Playlist(id),
-                None,
-                Command::Play,
-                cx,
-            );
+            play_playlist(&catalog_, &player, id, cx);
             return;
         };
         let keys = store.call(move |s| {
@@ -667,25 +679,80 @@ fn playlist_menu(
     };
     let play = Arc::new(play);
     let (p1, p2, p3) = (play.clone(), play.clone(), play);
-    let (a, b, c) = (this.clone(), this.clone(), this);
     menu.item(PopupMenuItem::new("Play").on_click(move |_, _, cx| p1(None, cx)))
         .item(PopupMenuItem::new("Play Next").on_click(move |_, _, cx| p2(Some(true), cx)))
         .item(PopupMenuItem::new("Add to Queue").on_click(move |_, _, cx| p3(Some(false), cx)))
-        .separator()
-        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
-            let _ = a.update(cx, |s, cx| s.rename_playlist(id, w, cx));
-        }))
-        .item(PopupMenuItem::new("Duplicate").on_click(move |_, _, cx| {
-            let _ = b.update(cx, |s, cx| {
-                s.catalog.update(cx, |c, cx| c.duplicate_playlist(id, cx))
-            });
-        }))
-        .separator()
-        .item(
-            PopupMenuItem::new("Delete Playlist…").on_click(move |_, w, cx| {
-                let _ = c.update(cx, |s, cx| s.confirm_delete_playlist(id, w, cx));
-            }),
-        )
+}
+
+/// Plays a whole playlist from its first entry, in its own order, whatever
+/// a browser shows of it.
+pub(crate) fn play_playlist(
+    catalog: &Entity<Catalog>,
+    player: &Entity<Player>,
+    id: PlaylistId,
+    cx: &mut App,
+) {
+    crate::table::play_library(
+        catalog,
+        player,
+        crate::catalog::ListeningList::Playlist(id),
+        None,
+        Command::Play,
+        cx,
+    );
+}
+
+/// Change the cover of, duplicate or delete a playlist.
+pub(crate) fn playlist_editing(
+    menu: PopupMenu,
+    name: &str,
+    id: PlaylistId,
+    catalog: Entity<Catalog>,
+) -> PopupMenu {
+    let name: SharedString = name.to_owned().into();
+    let duplicate = catalog.clone();
+    menu.item(
+        PopupMenuItem::new("Change Cover…")
+            .on_click(move |_, w, cx| Editor::open(Subject::Playlist(id), name.clone(), w, cx)),
+    )
+    .item(
+        PopupMenuItem::new("Duplicate")
+            .on_click(move |_, _, cx| duplicate.update(cx, |c, cx| c.duplicate_playlist(id, cx))),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Delete Playlist…")
+            .on_click(move |_, w, cx| confirm_delete_playlist(&catalog, id, w, cx)),
+    )
+}
+
+/// Asks before deleting a playlist. Music files are never changed.
+pub(crate) fn confirm_delete_playlist(
+    catalog: &Entity<Catalog>,
+    id: PlaylistId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(p) = catalog.read(cx).playlist(id).cloned() else {
+        return;
+    };
+    let catalog = catalog.clone();
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let catalog = catalog.clone();
+        alert
+            .title(format!("Delete “{}”?", p.name))
+            .description(match p.entries {
+                0 => "The playlist is empty. Your music files are not changed.".to_string(),
+                1 => "Its one entry will be removed. Your music files are not changed.".into(),
+                n => format!("Its {n} entries will be removed. Your music files are not changed."),
+            })
+            .show_cancel(true)
+            .ok_text("Delete Playlist")
+            .on_ok(move |_, _, cx| {
+                catalog.update(cx, |c, cx| c.delete_playlist(id, cx));
+                true
+            })
+    });
 }
 
 /// Adds a folder to the library where it is.
@@ -694,9 +761,10 @@ fn add_folder(catalog: &Entity<Catalog>, path: PathBuf, cx: &mut App) {
 }
 
 impl Render for LibraryPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
         let catalog = self.catalog.clone();
+        let rows = self.render_rows(window, cx);
         v_flex()
             .id("library-panel")
             .group("library-panel")
@@ -717,7 +785,7 @@ impl Render for LibraryPanel {
                     .pb(px(12.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(self.render_rows(cx)),
+                    .children(rows),
             )
             .child(
                 // Says what a folder dropped here will do, only while one is

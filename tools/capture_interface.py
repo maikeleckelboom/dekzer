@@ -198,7 +198,7 @@ def capture_states(process, output, prefix, results):
     rects = {}
     for name in ["Collapse Collections", "Collapse Playlists", "Browse Collections", "Browse Playlists",
                  "Add Music Folder…", "New Playlist", "Reference Library", "Evening Session",
-                 "All Music", "Artists", "Releases", "Favorites", "Recently Played",
+                 "Tracks", "Releases", "Artists", "Favorites", "Recently Played",
                  "Collapse Reference Library", "Collapse Live Set"]:
         rect = try_rect(hwnd, name)
         if rect:
@@ -256,7 +256,7 @@ def capture_destinations(exe, output, scale, root):
             ("Artists", "Various Artists", 0x0D), ("Releases", "Album Artist", 0x20),
         ]:
             if destination == "Artists":
-                control_rects(hwnd, ["All Music"], focus=True)
+                control_rects(hwnd, ["Tracks"], focus=True)
                 press(hwnd, 0x09)
             else:
                 control_rects(hwnd, [destination], focus=True)

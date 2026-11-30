@@ -64,6 +64,7 @@ pub struct Disclosure {
     disabled: bool,
     focus: Option<FocusHandle>,
     on_toggle: Option<Toggle>,
+    reveal: Option<SharedString>,
 }
 
 impl Disclosure {
@@ -75,7 +76,16 @@ impl Disclosure {
             disabled: false,
             focus: None,
             on_toggle: None,
+            reveal: None,
         }
+    }
+
+    /// While open, shows the disclosure only under the pointer anywhere in
+    /// `group`, or with keyboard focus. Closed, it always shows, so a
+    /// collapsed branch says so. Its space stays reserved either way.
+    pub fn reveal_in(mut self, group: impl Into<SharedString>) -> Self {
+        self.reveal = Some(group.into());
+        self
     }
 
     /// Shows the state without accepting input, such as for a branch that
@@ -118,6 +128,11 @@ impl RenderOnce for Disclosure {
             cx,
         )
         .aria_expanded(self.open)
+        .when_some(self.reveal.filter(|_| self.open), |d, group| {
+            d.invisible()
+                .group_hover(group, |d| d.visible())
+                .focus_visible(|d| d.visible())
+        })
         .when(interactive, |d| {
             d.key_context("Disclosure")
                 .when_some(self.focus, |d, focus| d.track_focus(&focus))

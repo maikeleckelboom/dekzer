@@ -6,17 +6,39 @@ use rusqlite::{Transaction, params};
 impl Store {
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT p.id, p.name, (SELECT count(*) FROM playlist_entries e WHERE e.playlist_id = p.id)
-             FROM playlists p ORDER BY p.name COLLATE NOCASE, p.id",
+            "SELECT p.id, p.name, count(e.id), sum(t.duration), count(t.duration)
+             FROM playlists p LEFT JOIN playlist_entries e ON e.playlist_id = p.id
+             LEFT JOIN tracks t ON t.id = e.track_id
+             GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id",
         )?;
         let rows = stmt.query_map([], |r| {
+            let entries = r.get::<_, i64>(2)?;
+            let timed = r.get::<_, i64>(4)?;
             Ok(Playlist {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                entries: r.get::<_, i64>(2)? as usize,
+                entries: entries as usize,
+                duration: (entries > 0 && timed == entries)
+                    .then(|| r.get::<_, f64>(3))
+                    .transpose()?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// The highest ids issued so far, from SQLite's AUTOINCREMENT record.
+    pub(super) fn subject_bounds(&self) -> Result<super::SubjectBounds> {
+        let bound = |table: &str| -> Result<i64> {
+            Ok(self
+                .db
+                .prepare_cached(
+                    "SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = ?1",
+                )?
+                .query_row([table], |r| r.get(0))?)
+        };
+        Ok(super::SubjectBounds {
+            playlists: bound("playlists")?,
+            collections: bound("roots")?,
+        })
     }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
         let name = clean_name(name)?;

@@ -11,6 +11,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 const PREVIEW: usize = 5;
 const PAGE: usize = 20;
 
+/// A playlist's or collection's identity in a result, and the column every
+/// result's glyph is centered in.
+const HIT_ART: f32 = 28.;
+
 pub(super) struct LibrarySearch {
     workspace: WeakEntity<Workspace>,
     catalog: Entity<Catalog>,
@@ -361,17 +365,45 @@ impl LibrarySearch {
         });
         browser.read(cx).list_focus(cx).focus(w, cx);
     }
-    fn row(&self, index: usize, hit: &Hit, cx: &Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        hit: &Hit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::artwork::identity::{self, Subject};
         let m = *materials(cx);
         let group = hit.target.group();
         let header = self.full_results()
             && (index == 0 || self.rows.hits[index - 1].target.group() != group);
-        let icon = match hit.target {
-            Target::Track(_) => IconName::Music,
-            Target::Artist(_) => IconName::User,
-            Target::Album(..) | Target::Release(..) => IconName::Disc3,
-            Target::Playlist(_) => IconName::ListMusic,
-            Target::Collection(_) => IconName::Library,
+        // Playlists and collections show their identity; everything else a
+        // glyph centered in the same column, so every title starts on one edge.
+        let glyph = |icon: IconName| {
+            div()
+                .w(px(HIT_ART))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .child(Icon::new(icon).size(px(15.)).text_color(m.text_muted))
+        };
+        let leading = match hit.target {
+            Target::Track(_) => glyph(IconName::Music),
+            Target::Artist(_) => glyph(IconName::UserRound),
+            Target::Album(..) | Target::Release(..) => glyph(IconName::DiscAlbum),
+            Target::Playlist(id) => identity::tile(Subject::Playlist(id), HIT_ART, window, cx),
+            Target::Collection(id) => {
+                if self
+                    .catalog
+                    .read(cx)
+                    .collection(id)
+                    .is_none_or(|c| c.online)
+                {
+                    identity::tile(Subject::Collection(id), HIT_ART, window, cx)
+                } else {
+                    identity::unavailable(HIT_ART, cx)
+                }
+            }
         };
         v_flex()
             .flex_shrink_0()
@@ -418,7 +450,8 @@ impl LibrarySearch {
                             .cursor_pointer()
                             .hover(|d| d.bg(m.hover))
                             .on_click(cx.listener(move |s, _, w, cx| s.open(index, w, cx)))
-                            .child(Icon::new(icon).size(px(15.)).text_color(m.text_muted))
+                            .items_center()
+                            .child(leading)
                             .child(
                                 v_flex()
                                     .min_w_0()
@@ -562,7 +595,12 @@ impl Render for LibrarySearch {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(rows.iter().enumerate().map(|(i, h)| self.row(i, h, cx))),
+                    .children(
+                        rows.iter()
+                            .enumerate()
+                            .map(|(i, h)| self.row(i, h, w, cx))
+                            .collect::<Vec<_>>(),
+                    ),
             )
             .child(
                 h_flex()

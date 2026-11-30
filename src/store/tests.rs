@@ -1486,3 +1486,173 @@ fn transient_tag_read_is_retried_on_an_unchanged_revision() {
         Some(0.1)
     );
 }
+
+#[test]
+fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    releases(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let track = |title: &str| titled(&rows, title).id;
+    let sheet = |folder: &str| Some(root.join(folder).join("disc.cue"));
+    // CD 2 of Vol I comes first, so it represents the release; CD 1 of the
+    // same release and a repeat of the single add nothing.
+    let mix = s
+        .create_playlist(
+            "Mix",
+            &[
+                track("Vol I (CD2) two"),
+                track("Single one"),
+                track("Vol I (CD1) one"),
+                track("Single two"),
+                track("Vol II (CD2) one"),
+            ],
+        )
+        .unwrap();
+    let empty = s.create_playlist("Empty", &[]).unwrap();
+    let playlists = s.playlist_artwork(None).unwrap();
+    assert_eq!(playlists.len(), 1, "an empty playlist offers no artwork");
+    let (id, sources) = &playlists[0];
+    assert_eq!(*id, mix);
+    assert_ne!(*id, empty);
+    let sheets: Vec<_> = sources.iter().map(|c| c.sheet.clone()).collect();
+    assert_eq!(
+        sheets,
+        [sheet("Vol I/CD2"), sheet("Single/CD"), sheet("Vol II/CD2")]
+    );
+    assert_eq!(sources[0].source, root.join("Vol I/CD2/disc.flac"));
+
+    // Reordering the playlist is what changes its artwork; a browser's
+    // sorting never reaches this order.
+    let entries: Vec<_> = s
+        .entries(mix)
+        .unwrap()
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    s.move_entries(mix, &[entries[4]], Some(entries[0]))
+        .unwrap();
+    let only = s.playlist_artwork(Some(mix)).unwrap();
+    assert_eq!(only.len(), 1);
+    assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
+    let sheets: Vec<_> = only[0].1.iter().map(|c| c.sheet.clone()).collect();
+    assert_eq!(
+        sheets,
+        [sheet("Vol II/CD2"), sheet("Vol I/CD2"), sheet("Single/CD")]
+    );
+
+    // A collection offers its releases in folder order, each by its first disc.
+    let collections = s.collection_artwork().unwrap();
+    assert_eq!(collections.len(), 1);
+    let sheets: Vec<_> = collections[0].1.iter().map(|c| c.sheet.clone()).collect();
+    assert_eq!(
+        sheets,
+        [sheet("Single/CD"), sheet("Vol I/CD1"), sheet("Vol II/CD1")]
+    );
+}
+
+#[test]
+fn catalog_pruning_preserves_images_authored_during_subject_enumeration() {
+    use crate::artwork::identity::{
+        Choices, Identity, Subject, Symbol, Tint,
+        store::{Ledger, ListedSubjects, prepare},
+    };
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::{sync::mpsc::sync_channel, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let library = path.join("library.sqlite3");
+    let mut writer = Store::open(&library).unwrap();
+    let deleted = writer.create_playlist("Deleted", &[]).unwrap();
+    let ledger = || Ledger::open(&path.join("identities.sqlite3"), path.join("Artwork")).unwrap();
+    let mut identities = ledger();
+    let star = Identity::Symbol {
+        symbol: Symbol::Star,
+        tint: Some(Tint::Blue),
+    };
+    identities
+        .set(Subject::Playlist(deleted), Some(&star))
+        .unwrap();
+    writer.delete_playlist(deleted).unwrap();
+
+    let source = path.join("chosen.png");
+    image::RgbImage::from_pixel(32, 32, image::Rgb([140, 50, 20]))
+        .save(&source)
+        .unwrap();
+    let prepared = prepare(&source).unwrap();
+    let reader = Store::open(&library).unwrap();
+    let (enumerated, start) = sync_channel(0);
+    let (published, resume) = sync_channel(0);
+    let mut gate = Some((enumerated, resume));
+    // Both enumerations have finished when the first sequence query is prepared.
+    reader
+        .db
+        .authorizer(Some(move |ctx: AuthContext<'_>| {
+            if matches!(
+                ctx.action,
+                AuthAction::Read {
+                    table_name: "sqlite_sequence",
+                    ..
+                }
+            ) && let Some((enumerated, resume)) = gate.take()
+            {
+                enumerated.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+
+    let (listing, playlist, collection, file, bytes) = thread::scope(|scope| {
+        let star = &star;
+        let publishing = scope.spawn(move || {
+            start.recv_timeout(Duration::from_secs(10)).unwrap();
+            let playlist = Subject::Playlist(writer.create_playlist("Concurrent", &[]).unwrap());
+            let collection = Subject::Collection(writer.add_root(&path.join("Music")).unwrap());
+            let mut other = ledger();
+            let (file, _) = other.adopt(playlist, &prepared).unwrap();
+            other.set(collection, Some(star)).unwrap();
+            let bytes = fs::read(path.join("Artwork").join(&file)).unwrap();
+            published.send(()).unwrap();
+            (playlist, collection, file, bytes)
+        });
+        let listing = reader.list_subjects().unwrap();
+        let (playlist, collection, file, bytes) = publishing.join().unwrap();
+        (listing, playlist, collection, file, bytes)
+    });
+
+    let removed = identities
+        .prune_unlisted(&ListedSubjects::from(&listing))
+        .unwrap();
+    assert_eq!(removed, [Subject::Playlist(deleted)]);
+    let current = reader.list_subjects().unwrap();
+    assert!(
+        current
+            .playlists
+            .iter()
+            .any(|p| Subject::Playlist(p.id) == playlist)
+    );
+    assert!(
+        current
+            .roots
+            .iter()
+            .any(|r| Subject::Collection(r.id) == collection)
+    );
+    assert!(
+        identities
+            .prune_unlisted(&ListedSubjects::from(&current))
+            .unwrap()
+            .is_empty()
+    );
+    let restored = ledger().load("test", &Choices::default()).unwrap();
+    assert_eq!(
+        restored.get(playlist),
+        Some(&Identity::Image { file: file.clone() })
+    );
+    assert_eq!(restored.get(collection), Some(&star));
+    assert_eq!(fs::read(path.join("Artwork").join(file)).unwrap(), bytes);
+}

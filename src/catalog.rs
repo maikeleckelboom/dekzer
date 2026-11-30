@@ -6,11 +6,13 @@
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
 use crate::{
+    artwork::identity::{Subject, store::ListedSubjects},
     cache::Cache,
     library::{DiscContext, Track, TrackList},
     queue::Selection,
     store::{
-        self, Handle, Locator, Mark, PlaylistId, Progress, RootId, Row, Scope, Store, TrackId,
+        self, CoverSource, Handle, Locator, Mark, PlaylistId, Progress, RootId, Row, Scope, Store,
+        TrackId,
     },
 };
 use gpui_kit::{prelude::*, *};
@@ -139,7 +141,7 @@ impl ListeningList {
                 .iter()
                 .find(|p| p.id == id)
                 .map(|p| p.name.clone()),
-            Scope::Library(None) => Some("All Music".into()),
+            Scope::Library(None) => Some("Tracks".into()),
             Scope::Library(Some(id)) | Scope::CollectionFolder(id) => catalog
                 .collections
                 .iter()
@@ -172,11 +174,21 @@ impl ListeningList {
     }
 }
 
+#[derive(Clone)]
 pub struct Collection {
     pub root: store::Root,
     pub online: bool,
     /// What the indexer is doing, while it is busy with this collection.
     pub status: Option<String>,
+}
+
+/// Which playlists' artwork a playlist edit can change.
+#[derive(Clone, Copy)]
+enum Refresh {
+    Nothing,
+    Playlist(PlaylistId),
+    /// The playlist the edit itself creates.
+    Created,
 }
 
 pub enum CatalogEvent {
@@ -192,6 +204,10 @@ pub enum CatalogEvent {
     Structure(RootId),
     /// A playlist was just created and can be named.
     Created(PlaylistId),
+    /// A playlist was deleted or a collection removed from the library.
+    Removed(Subject),
+    /// Live subjects and issued IDs from one library snapshot.
+    Listed(Arc<ListedSubjects>),
     Notice(String),
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
@@ -204,6 +220,14 @@ pub struct Catalog {
     cache_dir: Option<PathBuf>,
     pub collections: Vec<Collection>,
     pub playlists: Vec<store::Playlist>,
+    /// Each subject's artwork candidates, as [`store::artwork`] chooses them.
+    artwork: HashMap<Subject, Arc<[CoverSource]>>,
+    /// Advances whenever the candidates are read again, so cover files that
+    /// appeared since are found.
+    pub artwork_revision: u64,
+    /// Issues generations for reading every subject's candidates, so a
+    /// burst of scans reads them once.
+    artwork_reads: store::Ticket,
     marks: Arc<HashMap<TrackId, Mark>>,
     located: Arc<HashMap<Locator, TrackId>>,
     listening: Arc<HashMap<TrackId, crate::listening::Totals>>,
@@ -232,6 +256,9 @@ impl Catalog {
             cache_dir,
             collections: vec![],
             playlists: vec![],
+            artwork: HashMap::new(),
+            artwork_revision: 0,
+            artwork_reads: Default::default(),
             marks: Arc::default(),
             located: Arc::default(),
             listening: Arc::default(),
@@ -393,10 +420,8 @@ impl Catalog {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let loaded = store
-                .call(|s| Ok((s.roots()?, s.playlists()?, s.marks()?)))
-                .await;
-            let (roots, playlists, marks) = match loaded {
+            let loaded = store.call(|s| Ok((s.list_subjects()?, s.marks()?))).await;
+            let (listing, marks) = match loaded {
                 Ok(v) => v,
                 Err(e) => {
                     let _ =
@@ -404,12 +429,19 @@ impl Catalog {
                     return;
                 }
             };
-            let paths: Vec<_> = roots.iter().map(|r| (r.id, r.path.clone())).collect();
+            let subjects = Arc::new(ListedSubjects::from(&listing));
+            let paths: Vec<_> = listing
+                .roots
+                .iter()
+                .map(|r| (r.id, r.path.clone()))
+                .collect();
             let _ = this.update(cx, |c, cx| {
-                c.set_roots(roots);
-                c.playlists = playlists;
+                c.set_roots(listing.roots);
+                c.playlists = listing.playlists;
                 c.set_marks(marks);
                 c.loaded = true;
+                c.reload_artwork(cx);
+                cx.emit(CatalogEvent::Listed(subjects));
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
                 cx.notify();
@@ -455,6 +487,71 @@ impl Catalog {
                 }
             })
             .collect();
+    }
+    /// Reads every subject's candidates again, after the library itself was
+    /// read, and looks for cover files anew. Artwork is derived presentation:
+    /// while it is read, and if reading it fails, the previous candidates
+    /// stay, and nothing else waits for it.
+    fn reload_artwork(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let generation = self.artwork_reads.next();
+        let pending = store.query(&self.artwork_reads, generation, |s| {
+            Ok((s.playlist_artwork(None)?, s.collection_artwork()?))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update(cx, |c, cx| match result {
+                Ok((playlists, collections)) if c.artwork_reads.is_current(generation) => {
+                    c.artwork.clear();
+                    c.replace_artwork(|_| false, playlists, Subject::Playlist);
+                    c.replace_artwork(|_| false, collections, Subject::Collection);
+                    c.artwork_revision += 1;
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) if store::is_canceled(&e) => {}
+                Err(e) => eprintln!("Playlist and collection artwork: {e:#}"),
+            });
+        })
+        .detach();
+    }
+    /// Reads one playlist's candidates again after an edit that committed.
+    fn refresh_playlist_artwork(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let pending = store.call(move |s| s.playlist_artwork(Some(id)));
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update(cx, |c, cx| match result {
+                Ok(artwork) => {
+                    c.replace_artwork(|s| s == Subject::Playlist(id), artwork, Subject::Playlist);
+                    cx.notify();
+                }
+                Err(e) => eprintln!("Playlist artwork: {e:#}"),
+            });
+        })
+        .detach();
+    }
+    /// Replaces the candidates of the subjects `replaced` selects.
+    fn replace_artwork(
+        &mut self,
+        replaced: impl Fn(Subject) -> bool,
+        artwork: Vec<(i64, Vec<CoverSource>)>,
+        subject: fn(i64) -> Subject,
+    ) {
+        self.artwork.retain(|s, _| !replaced(*s));
+        self.artwork.extend(
+            artwork
+                .into_iter()
+                .map(|(id, sources)| (subject(id), sources.into())),
+        );
+    }
+    /// The releases whose covers can stand for `subject`, in owned order.
+    pub fn artwork(&self, subject: Subject) -> Arc<[CoverSource]> {
+        self.artwork.get(&subject).cloned().unwrap_or_default()
     }
     fn set_marks(&mut self, marks: Vec<store::TrackMark>) {
         self.marks = Arc::default();
@@ -517,6 +614,13 @@ impl Catalog {
     }
     pub fn playlist(&self, id: PlaylistId) -> Option<&store::Playlist> {
         self.playlists.iter().find(|p| p.id == id)
+    }
+    /// Whether a playlist or collection is in the library.
+    pub fn exists(&self, subject: Subject) -> bool {
+        match subject {
+            Subject::Playlist(id) => self.playlist(id).is_some(),
+            Subject::Collection(id) => self.collection(id).is_some(),
+        }
     }
 
     pub fn mark(&self, id: TrackId) -> Mark {
@@ -600,12 +704,16 @@ impl Catalog {
         );
     }
 
+    /// Runs a playlist edit. Once it commits, the playlists are read again
+    /// and the edited playlist's artwork is refreshed separately, so a
+    /// failure there cannot turn a committed edit into a reported failure.
     fn edit_playlist<T: Send + 'static>(
         &mut self,
         targets: Targets,
+        refresh: Refresh,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> Option<PlaylistId> + 'static,
     ) {
         self.write(
             targets,
@@ -616,7 +724,13 @@ impl Catalog {
             },
             move |c, (value, playlists), cx| {
                 c.playlists = playlists;
-                done(c, value, cx);
+                let created = done(c, value, cx);
+                match (refresh, created) {
+                    (Refresh::Playlist(id), _) | (Refresh::Created, Some(id)) => {
+                        c.refresh_playlist_artwork(id, cx)
+                    }
+                    _ => {}
+                }
                 cx.emit(CatalogEvent::Changed);
             },
         );
@@ -654,21 +768,26 @@ impl Catalog {
         }
         self.edit_playlist(
             targets,
+            Refresh::Playlist(id),
             cx,
             move |s, ids| s.add_entries(id, &ids, None).map(|_| ()),
-            |_, _, _| {},
+            |_, _, _| None,
         );
     }
     /// Creates a playlist holding `targets`, ready to be named.
     pub fn new_playlist(&mut self, targets: Targets, cx: &mut Context<Self>) {
         self.edit_playlist(
             targets,
+            Refresh::Created,
             cx,
             |s, ids| {
                 let name = s.unique_playlist_name("New Playlist")?;
                 s.create_playlist(&name, &ids)
             },
-            |_, id, cx| cx.emit(CatalogEvent::Created(id)),
+            |_, id, cx| {
+                cx.emit(CatalogEvent::Created(id));
+                Some(id)
+            },
         );
     }
     pub fn rename_playlist(&mut self, id: PlaylistId, name: String, cx: &mut Context<Self>) {
@@ -677,39 +796,61 @@ impl Catalog {
         }
         self.edit_playlist(
             Targets::Tracks(vec![]),
+            Refresh::Nothing,
             cx,
             move |s, _| s.rename_playlist(id, &name),
-            |_, _, _| {},
+            |_, _, _| None,
         );
     }
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.edit_playlist(
             Targets::Tracks(vec![]),
+            Refresh::Nothing,
             cx,
             move |s, _| s.delete_playlist(id),
-            |_, _, _| {},
+            move |c, _, cx| {
+                c.artwork.remove(&Subject::Playlist(id));
+                cx.emit(CatalogEvent::Removed(Subject::Playlist(id)));
+                None
+            },
         );
     }
     pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        let destination = crate::artwork::identity::authority(cx)
+            .map(|authority| authority.update(cx, |s, _| s.duplicate(Subject::Playlist(id))));
         let base = self
             .playlist(id)
             .map_or_else(|| "Playlist".into(), |p| format!("{} Copy", p.name));
         self.edit_playlist(
             Targets::Tracks(vec![]),
+            Refresh::Created,
             cx,
             move |s, _| {
                 let name = s.unique_playlist_name(&base)?;
-                s.duplicate_playlist(id, &name)
+                let copy = s.duplicate_playlist(id, &name)?;
+                if let Some(destination) = destination {
+                    let _ = destination.send(Subject::Playlist(copy));
+                }
+                Ok(copy)
             },
-            |_, id, cx| cx.emit(CatalogEvent::Created(id)),
+            move |c, copy, cx| {
+                // Until its own are read, the copy shows the original's
+                // artwork, which is the same.
+                if let Some(artwork) = c.artwork.get(&Subject::Playlist(id)).cloned() {
+                    c.artwork.insert(Subject::Playlist(copy), artwork);
+                }
+                cx.emit(CatalogEvent::Created(copy));
+                Some(copy)
+            },
         );
     }
     pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
         self.edit_playlist(
             Targets::Tracks(vec![]),
+            Refresh::Playlist(id),
             cx,
             move |s, _| s.remove_entries(id, &entries),
-            |_, _, _| {},
+            |_, _, _| None,
         );
     }
     pub fn move_entries(
@@ -721,9 +862,10 @@ impl Catalog {
     ) {
         self.edit_playlist(
             Targets::Tracks(vec![]),
+            Refresh::Playlist(id),
             cx,
             move |s, _| s.move_entries(id, &entries, before),
-            |_, _, _| {},
+            |_, _, _| None,
         );
     }
 
@@ -941,6 +1083,8 @@ impl Catalog {
                 Ok((roots, marks)) => {
                     c.set_roots(roots);
                     c.set_marks(marks);
+                    c.reload_artwork(cx);
+                    cx.emit(CatalogEvent::Removed(Subject::Collection(id)));
                     c.refresh_listening_locations();
                     cx.emit(CatalogEvent::Changed);
                     cx.emit(CatalogEvent::Content);

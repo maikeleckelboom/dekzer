@@ -32,6 +32,7 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         Download,
         FolderPlus,
+        FolderX,
         Pin,
         X,
         Pencil,
@@ -51,7 +52,27 @@ gpui_kit::assets::icon_assets!(
         Music,
         Folder,
         Folders,
-        MicVocal
+        UserRound,
+        DiscAlbum,
+        ClockFading,
+        Headphones,
+        Radio,
+        Guitar,
+        Piano,
+        Drum,
+        Flame,
+        Zap,
+        Sparkles,
+        Coffee,
+        Car,
+        Dumbbell,
+        PartyPopper,
+        Leaf,
+        Snowflake,
+        Mountain,
+        Rocket,
+        Gem,
+        Skull
     ]
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.

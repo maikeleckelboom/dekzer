@@ -25,6 +25,7 @@ use std::{
 };
 
 pub mod artists;
+pub mod artwork;
 mod identity;
 mod index;
 pub mod listening;
@@ -37,6 +38,7 @@ mod tests;
 mod worker;
 
 pub use artists::{ArtistId, ArtistRow};
+pub use artwork::CoverSource;
 pub use identity::NativeFile;
 pub use index::{Progress, Summary, index_root};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
@@ -180,6 +182,8 @@ pub struct Root {
     pub path: PathBuf,
     pub name: String,
     pub tracks: usize,
+    /// Total playing time of the present tracks whose length is known.
+    pub duration: f64,
     pub scanned: bool,
 }
 
@@ -188,6 +192,23 @@ pub struct Playlist {
     pub id: PlaylistId,
     pub name: String,
     pub entries: usize,
+    /// Total playing time, when every entry's length is known.
+    pub duration: Option<f64>,
+}
+
+/// The highest playlist and collection ids the library has issued. Ids are
+/// never reused, so a subject above these was created after they were read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubjectBounds {
+    pub playlists: i64,
+    pub collections: i64,
+}
+
+/// The catalog rows and the issued IDs used to identify deleted subjects.
+pub struct SubjectListing {
+    pub roots: Vec<Root>,
+    pub playlists: Vec<Playlist>,
+    pub bounds: SubjectBounds,
 }
 
 pub struct Store {
@@ -229,13 +250,25 @@ impl Store {
         Self { db }
     }
 
+    pub fn list_subjects(&self) -> Result<SubjectListing> {
+        let snapshot = self.db.unchecked_transaction()?;
+        let listing = SubjectListing {
+            roots: self.roots()?,
+            playlists: self.playlists()?,
+            bounds: self.subject_bounds()?,
+        };
+        snapshot.commit()?;
+        Ok(listing)
+    }
+
     // Registered collections
 
     pub fn roots(&self) -> Result<Vec<Root>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT r.id, r.path, r.name, r.scanned_at IS NOT NULL,
-                (SELECT count(*) FROM tracks t WHERE t.root_id = r.id AND t.present = 1)
-             FROM roots r ORDER BY r.name COLLATE NOCASE, r.id",
+            "SELECT r.id, r.path, r.name, r.scanned_at IS NOT NULL, count(t.id),
+                coalesce(sum(t.duration), 0)
+             FROM roots r LEFT JOIN tracks t ON t.root_id = r.id AND t.present = 1
+             GROUP BY r.id ORDER BY r.name COLLATE NOCASE, r.id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(Root {
@@ -244,6 +277,7 @@ impl Store {
                 name: r.get(2)?,
                 scanned: r.get(3)?,
                 tracks: r.get::<_, i64>(4)? as usize,
+                duration: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

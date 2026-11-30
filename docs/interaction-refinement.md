@@ -2,7 +2,7 @@
 
 ## Music Browser
 
-Artists, Releases, and the existing Library destinations share the Music Browser and its table. An artist's Tracks view lists recordings with that performer credit. Its Releases view includes all discs of a release when the artist performed on any disc or was explicitly credited as the album artist. Global Releases includes indexed albums and authored programs, including compilations and multi-disc releases. Loose tracks remain available through All Music, Collections, and Locations.
+Artists, Releases, and the existing Library destinations share the Music Browser and its table. An artist's Tracks view lists recordings with that performer credit. Its Releases view includes all discs of a release when the artist performed on any disc or was explicitly credited as the album artist. Global Releases includes indexed albums and authored programs, including compilations and multi-disc releases. Loose tracks remain available through Tracks, Collections, and Locations.
 
 The scanner reads album-artist tags and the CUE sheet's performer separately from per-track credits. A release credit stays empty if the scan finds conflicting credits. The catalog keeps stable recording IDs and derives release membership once per collection scan. The Artists directory and global search share artist IDs and a performer index. [Persistent library](persistent-library.md)
 

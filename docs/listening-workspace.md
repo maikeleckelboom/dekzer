@@ -51,7 +51,7 @@ Enter accepts a drive path such as `C:\Music\Albums`, a UNC path such as `\\serv
 
 ### Library and Locations
 
-**Library** aligns All Music, registered collections, Liked Tracks and individual playlists in one list. **Locations** shows the filesystem hierarchy under each Place. New profiles and **Reset Places to Defaults** start with C: under its Windows display name, then Downloads, Music and additional available drives. Saved Places retain their order and labels. Library and Locations each keep their own scroll position and selection.
+**Library** aligns Tracks, registered collections, Liked Tracks and individual playlists in one list. **Locations** shows the filesystem hierarchy under each Place. New profiles and **Reset Places to Defaults** start with C: under its Windows display name, then Downloads, Music and additional available drives. Saved Places retain their order and labels. Library and Locations each keep their own scroll position and selection.
 
 - Click a Place or folder name to open it. Click the arrow to open or close a branch without leaving the current folder.
 - The Place menu offers **Open in New Tab**, **Open Beside**, **Add to Library**, **Rename Shortcut** and **Remove from Places**. Click a Place or press Enter to open it.
