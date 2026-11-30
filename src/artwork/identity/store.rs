@@ -487,7 +487,7 @@ mod tests {
             })
         );
         ledger.adopt(Subject::Collection(3), &image).unwrap();
-        assert_eq!(files(dir.path()), [image.name.clone()]);
+        assert_eq!(files(dir.path()), std::slice::from_ref(&image.name));
         ledger.set(Subject::Playlist(1), None).unwrap();
         ledger
             .set(
@@ -498,7 +498,11 @@ mod tests {
                 }),
             )
             .unwrap();
-        assert_eq!(files(dir.path()), [image.name.clone()], "still used by 2");
+        assert_eq!(
+            files(dir.path()),
+            std::slice::from_ref(&image.name),
+            "still used by 2"
+        );
         let removed = ledger.prune(&[Subject::Playlist(2)], &[], &[]).unwrap();
         assert_eq!(removed, [Subject::Playlist(2)]);
         assert!(files(dir.path()).is_empty(), "reclaimed with its last use");
@@ -515,10 +519,10 @@ mod tests {
         let mut ledger = open(dir.path());
         ledger.adopt(Subject::Playlist(1), &a).unwrap();
         ledger.adopt(Subject::Playlist(1), &b).unwrap();
-        assert_eq!(files(dir.path()), [b.name.clone()]);
+        assert_eq!(files(dir.path()), std::slice::from_ref(&b.name));
         // Choosing the same picture again changes nothing.
         ledger.adopt(Subject::Playlist(1), &b).unwrap();
-        assert_eq!(files(dir.path()), [b.name.clone()]);
+        assert_eq!(files(dir.path()), std::slice::from_ref(&b.name));
         let restored = open(dir.path()).load().unwrap();
         assert_eq!(
             restored.get(Subject::Playlist(1)),
@@ -548,7 +552,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("Artwork")).unwrap();
         std::fs::write(dir.path().join("Artwork").join(&a.name), b"x").unwrap();
         ledger.load().unwrap();
-        assert_eq!(files(dir.path()), [a.name.clone()]);
+        assert_eq!(files(dir.path()), std::slice::from_ref(&a.name));
         // Adopting that name again overwrites nothing and registers it.
         ledger.adopt(Subject::Playlist(4), &a).unwrap();
         assert_eq!(ledger.load().unwrap().playlists.len(), 1);
@@ -563,7 +567,7 @@ mod tests {
         primary.adopt(Subject::Playlist(1), &image).unwrap();
         recovery.adopt(Subject::Playlist(2), &image).unwrap();
         primary.set(Subject::Playlist(1), None).unwrap();
-        assert_eq!(files(dir.path()), [image.name.clone()]);
+        assert_eq!(files(dir.path()), std::slice::from_ref(&image.name));
         assert_eq!(primary.load().unwrap(), recovery.load().unwrap());
         recovery.set(Subject::Playlist(2), None).unwrap();
         assert!(files(dir.path()).is_empty());

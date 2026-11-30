@@ -23,7 +23,7 @@ mod tile;
 
 pub use editor::{Editor, bind_keys};
 pub use model::{Choices, Identity, Subject, Symbol, Tint};
-pub use tile::{placeholder, tile, unavailable};
+pub use tile::{placeholder, radius, tile, unavailable};
 
 use crate::{
     artwork::CoverFile,

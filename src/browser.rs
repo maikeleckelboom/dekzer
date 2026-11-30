@@ -466,6 +466,23 @@ impl Browser {
             },
         )
         .detach();
+        // Identities, and the artwork and contents they summarize, are drawn
+        // by the playlist header and the Playlists and Collections lists.
+        let shows_identities = |b: &mut Self, cx: &mut Context<Self>| {
+            if matches!(
+                b.location,
+                Location::Playlists | Location::Collections | Location::Playlist(_)
+            ) {
+                b.discs.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
+        };
+        cx.observe(&catalog, move |b, _, cx| shows_identities(b, cx))
+            .detach();
+        if let Some(identities) = crate::artwork::identity::authority(cx) {
+            cx.observe(&identities, move |b, _, cx| shows_identities(b, cx))
+                .detach();
+        }
         Self {
             path: PathBuf::new(),
             location: Location::Folder(PathBuf::new()),
