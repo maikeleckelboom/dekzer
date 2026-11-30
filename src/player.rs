@@ -28,6 +28,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
+mod camera;
 mod cursor;
 mod wave;
 use crate::level_meter::LevelMeter;
@@ -134,6 +135,7 @@ pub struct Player {
     muted_from: Option<f32>,
     level_bounds: Rc<Cell<Bounds<Pixels>>>,
     panel_height: Rc<Cell<Option<Pixels>>>,
+    camera: camera::Camera,
     scrub: Option<wave::StripSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     source_info: artwork::MediaInfo,
@@ -213,6 +215,7 @@ impl Player {
             muted_from: None,
             level_bounds: Default::default(),
             panel_height: Default::default(),
+            camera: Default::default(),
             scrub: None,
             seek_bounds: Default::default(),
             source_info: Default::default(),
@@ -268,6 +271,9 @@ impl Player {
             return;
         }
         self.visible = visible;
+        if !visible {
+            self.wave_strip.update(cx, |strip, _| strip.clear());
+        }
         self.transport.set_quiet(!visible);
         self.sync_meter(cx);
         if visible {
@@ -405,6 +411,9 @@ impl Player {
             self.sync_meter(cx);
         }
         if track_changed {
+            if !self.disc_view() {
+                self.camera = Default::default();
+            }
             self.segment = self
                 .program
                 .as_ref()

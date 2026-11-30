@@ -1,0 +1,90 @@
+//! Compact timeline coordinates. A fraction addresses program time across
+//! independently clocked CD sources, or physical frames within a single chapter.
+use waveform::{Viewport, interaction::ZoomLimits};
+
+#[derive(Clone, Copy)]
+pub(super) struct Camera {
+    pub view: Viewport,
+    pub following: bool,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            view: Viewport::fit(1),
+            following: false,
+        }
+    }
+}
+
+impl Camera {
+    pub fn navigate(
+        &mut self,
+        frames: usize,
+        delta: [f64; 2],
+        shift: bool,
+        pointer: f64,
+        width: f64,
+    ) {
+        let Ok(limits) = ZoomLimits::new(32.min(frames as u64), frames as u64) else {
+            return;
+        };
+        let scale = frames as f64;
+        let view = Viewport {
+            first: self.view.first * scale,
+            span: self.view.span * scale,
+        };
+        let next = limits.navigate(view, delta, shift, pointer, width, frames, 0.5);
+        let span = (next.span / scale).min(1.);
+        self.view = Viewport {
+            first: (next.first / scale).clamp(0., 1. - span),
+            span,
+        };
+        self.following = false;
+    }
+
+    pub fn follow(&mut self, at: f64) {
+        self.view.first = (at - self.view.span / 2.).clamp(0., 1. - self.view.span);
+    }
+
+    /// Clip before allocating a render target. Even at maximum zoom a
+    /// chapter occupies at most the width of the player.
+    pub fn part(self, first: f64, span: f64, frames: usize) -> Option<(f64, f64, Viewport)> {
+        let start = self.view.first.max(first);
+        let end = self.view.frame_at(1.).min(first + span);
+        if end <= start || frames == 0 {
+            return None;
+        }
+        let physical = frames as f64 / span;
+        Some((
+            (start - self.view.first) / self.view.span,
+            (end - start) / self.view.span,
+            Viewport {
+                first: (start - first) * physical,
+                span: (end - start) * physical,
+            },
+        ))
+    }
+
+    pub fn screen(self, fraction: f64) -> f64 {
+        (fraction - self.view.first) / self.view.span
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn navigation_and_drawing_share_chapter_coordinates() {
+        let mut camera = Camera::default();
+        camera.navigate(480_000, [0., 100.], false, 0.75, 800.);
+        assert!((camera.view.frame_at(0.75) - 0.75).abs() < 1e-12);
+        let (left, width, part) = camera.part(0.5, 0.5, 240_000).unwrap();
+        let fraction = (0.75 - left) / width;
+        assert!((part.frame_at(fraction) - 120_000.).abs() < 1e-8);
+        camera.follow(0.);
+        assert_eq!(camera.view.first, 0.);
+        camera.follow(1.);
+        assert!((camera.view.frame_at(1.) - 1.).abs() < 1e-12);
+    }
+}

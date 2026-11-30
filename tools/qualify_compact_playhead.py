@@ -82,6 +82,7 @@ def cursor_report(rows, frequency, seconds, duration):
         draw_interval_ms=quantiles(intervals),
         player_renders=sum(row.stage == "player_render" for row in rows),
         strip_renders=sum(row.stage == "wave_strip_render" for row in rows),
+        waveform_geometry_draws=sum(row.stage == "shared_device_update" for row in rows),
         deck_draws=sum(row.stage == "wave_motion" for row in rows),
         overview_paints=sum(row.stage in ("wave_compact_track", "wave_compact_disc") for row in rows),
     )

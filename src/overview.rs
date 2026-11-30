@@ -1,6 +1,10 @@
 //! Waveform surfaces in Disqro's views, drawn by Waveform Native.
 use gpui_kit::{prelude::*, *};
-use std::{ops::Range, sync::atomic::Ordering};
+use std::{
+    ops::Range,
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+};
 use waveform::PixelViewport;
 use waveform::{Role, Style, View};
 
@@ -52,21 +56,75 @@ impl Surface {
     }
 }
 
-pub fn paint(evidence: Evidence, surface: Surface, texture: Texture) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, cx| {
-            let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
-            if let Some(d) = crate::diagnostics::get() {
-                d.frames.fetch_add(1, Ordering::Relaxed);
-            }
-            let Some((target, view)) = surface.target(bounds, window.scale_factor()) else {
-                return;
-            };
-            let _ = texture.paint(window, cx, target, view, &evidence, surface.viewport.first);
-        },
-    )
-    .size_full()
+#[derive(Default)]
+pub(super) struct StripSurface {
+    texture: Texture,
+    pub detail: Option<Rc<crate::waveform_detail::View>>,
+}
+
+impl StripSurface {
+    pub fn paint(
+        &self,
+        surface: Surface,
+        page: Arc<waveform::EvidencePage>,
+        source: Arc<crate::timeline::Source>,
+        generation: u64,
+    ) -> impl IntoElement + use<> {
+        let texture = self.texture.clone();
+        let detail = self.detail.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
+                if let Some(d) = crate::diagnostics::get() {
+                    d.frames.fetch_add(1, Ordering::Relaxed);
+                }
+                let Some((target, mut view)) = surface.target(bounds, window.scale_factor()) else {
+                    return;
+                };
+                if surface.viewport.span < surface.playable.len() as f64 {
+                    view = surface.pixels().project_continuous(view.width, view.height);
+                }
+                let mut evidence = Evidence {
+                    overview: Some(page.clone()),
+                    ..Default::default()
+                };
+                if let Some(detail) = &detail
+                    && let Ok(rate) = waveform::SampleRate::new(source.rate)
+                {
+                    let first = surface.playable.start;
+                    let segment = waveform::FrameRange {
+                        start: first as u64,
+                        end: surface.playable.end as u64,
+                    };
+                    let preview = waveform::FrameRange::new(
+                        segment.start,
+                        segment.start + page.frame_count() as u64,
+                    )
+                    .ok();
+                    let physical = Viewport {
+                        first: surface.viewport.first + first as f64,
+                        ..surface.viewport
+                    };
+                    let data = detail.residency(generation, &source, preview, |latency| {
+                        waveform::planning::residency(
+                            rate,
+                            segment,
+                            view.required_range(),
+                            physical,
+                            view.width as f64,
+                            Default::default(),
+                            latency,
+                        )
+                    });
+                    evidence.pages = data.pages;
+                    evidence.samples = data.samples;
+                }
+                let _ = texture.paint(window, cx, target, view, &evidence, surface.viewport.first);
+            },
+        )
+        .size_full()
+    }
 }
 
 #[cfg(test)]
