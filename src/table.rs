@@ -2325,14 +2325,16 @@ impl TableDelegate for MusicTable {
             });
             let playing = self.heading_playing(section, cx);
             let hovered = self.hovered_heading == Some(first);
+            // Kit paints hover and selection on individual physical rows.
+            // Composite on the canvas so the whole logical heading owns its tint.
             let background = if primary {
-                if focused {
+                m.canvas.blend(if focused {
                     m.selected
                 } else {
-                    m.canvas.blend(m.selected.opacity(0.48))
-                }
+                    m.selected.opacity(0.48)
+                })
             } else if hovered {
-                m.hover
+                m.canvas.blend(m.hover)
             } else {
                 m.canvas
             };
