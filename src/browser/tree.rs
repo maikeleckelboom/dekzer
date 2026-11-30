@@ -24,7 +24,6 @@ use descendants::Descendants;
 mod reader;
 mod residency;
 mod reveal;
-mod snapshot;
 mod table;
 pub(super) use reveal::recording_identity;
 pub(crate) use table::TreeTable;
@@ -101,7 +100,7 @@ impl TreeId {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 enum Item {
     Collection {
         id: RootId,
@@ -127,9 +126,8 @@ enum Item {
     },
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 struct Node {
-    #[serde(skip)]
     has_matching_descendant: bool,
     id: TreeId,
     item: Item,
@@ -342,7 +340,6 @@ enum Source {
     Album(i64, Arc<Disc>),
     Loaded(Arc<[Node]>),
     Offline,
-    Snapshot(Arc<snapshot::Snapshot>),
 }
 impl Node {
     fn source(&self) -> Option<Source> {
@@ -482,7 +479,6 @@ struct Branch {
     /// The batch the branch waits for, and whether a filter searches it
     /// rather than the viewport showing it.
     wanted: Option<(Want, bool)>,
-    snapshot: Option<Arc<snapshot::Snapshot>>,
     /// Its items are open unless collapsed, inside an expanded subtree.
     deep: bool,
 }
@@ -604,7 +600,6 @@ struct Tree {
     #[cfg(test)]
     node_limit: Option<usize>,
     root: Option<Source>,
-    sort: Option<(Field, ColumnSort)>,
     /// The filter whose matches released pages keep.
     query: String,
     /// Advances whenever the viewport moves, to order pages by use.
@@ -922,12 +917,6 @@ impl Tree {
             .flat_map(Branch::nodes)
     }
 
-    /// Whether the active sort orders the items of branch `id`. Discs and
-    /// releases keep their authored order.
-    fn sorts(&self, id: &Option<TreeId>) -> bool {
-        self.sort.is_some() && !matches!(id, Some(TreeId::Disc(_) | TreeId::Release(_)))
-    }
-
     /// Keeps released pages' matches only for `query`.
     fn set_query(&mut self, query: &str) {
         if self.query == query {
@@ -950,16 +939,6 @@ impl Tree {
             }
         }
         self.branches.values_mut().for_each(invalidate);
-    }
-
-    fn set_sort(&mut self, sort: Option<(Field, ColumnSort)>) {
-        if self.sort != sort {
-            self.reveal = None;
-            self.sort = sort;
-            self.pending.clear();
-            self.branches.clear();
-            self.first.clear();
-        }
     }
 
     /// Marks the pages the viewport is near as in use.
@@ -1138,15 +1117,7 @@ impl Tree {
                             .map(|page| Fetch::Page(index, page.start.clone())),
                     };
                     if let Some(fetch) = fetch {
-                        return Some((
-                            id,
-                            branch
-                                .snapshot
-                                .clone()
-                                .map(Source::Snapshot)
-                                .or_else(source)?,
-                            fetch,
-                        ));
+                        return Some((id, source()?, fetch));
                     }
                 }
                 for node in tree.children(&id) {
@@ -1177,11 +1148,9 @@ impl Tree {
     #[cfg(test)]
     fn visible(
         &mut self,
-        sort: Option<(Field, ColumnSort)>,
         filter: &str,
         marks: &dyn Fn(&Track) -> crate::store::Mark,
     ) -> Vec<TreeRow> {
-        self.set_sort(sort);
         self.set_query(filter);
         self.project(Lens::new(filter, None, marks).as_ref()).rows
     }
@@ -1377,30 +1346,6 @@ impl<'a> Projection<'a> {
     }
 }
 
-/// Orders sibling items by `sort`, numbers by value and text without case.
-fn order_value(node: &Node, field: Field) -> (u64, String) {
-    let value = node.value(field);
-    let numeric = match &node.item {
-        Item::Track { track, .. } if field == Field::Length => track.duration,
-        Item::Disc { disc, .. } if field == Field::Length => Some(disc.duration()),
-        _ if matches!(field, Field::Number | Field::Count | Field::Year) => value.parse().ok(),
-        _ => None,
-    };
-    (
-        numeric.map_or(0, |n| n.max(0.).to_bits()),
-        value.to_lowercase(),
-    )
-}
-
-fn sort_key(node: &Node, (field, direction): (Field, ColumnSort)) -> impl Ord + use<> {
-    let key = order_value(node, field);
-    if direction == ColumnSort::Descending {
-        (None, Some(std::cmp::Reverse(key)))
-    } else {
-        (Some(key), None)
-    }
-}
-
 /// One page of a folder read from disk.
 #[cfg(test)]
 fn physical_branch(
@@ -1438,12 +1383,14 @@ fn physical_page(
         .into_iter()
         .map(|dir| Node::folder(None, dir))
         .collect::<Vec<_>>();
-    for entry in Discs::shelve(programs) {
+    let entries = if paged {
+        programs.into_iter().map(Shelf::Disc).collect()
+    } else {
+        Discs::releases(programs)
+    };
+    for entry in entries {
         match entry {
-            Shelf::Release(release) if !paged => {
-                nodes.push(Node::release(release, path.to_owned()))
-            }
-            Shelf::Disc(disc) if !paged && disc.release.is_some() => {}
+            Shelf::Release(release) => nodes.push(Node::release(release, path.to_owned())),
             // A page of a large folder groups only authored programs: an
             // album by tags could continue on another page.
             Shelf::Disc(disc)
@@ -1459,13 +1406,6 @@ fn physical_page(
                     .cloned()
                     .map(|t| Node::track(t, None)),
             ),
-            Shelf::Release(release) => nodes.extend(release.discs.iter().flat_map(|disc| {
-                disc.tracks
-                    .iter()
-                    .cloned()
-                    .map(|t| Node::track(t, None))
-                    .collect::<Vec<_>>()
-            })),
             Shelf::Link(..) | Shelf::Artist(_) => {}
         }
     }
@@ -1517,7 +1457,7 @@ fn indexed_contents(
     tree_releases(&mut discs);
     let mut taken = HashSet::new();
     let mut contents = Vec::new();
-    for entry in Discs::shelve(discs) {
+    for entry in Discs::releases(discs) {
         match entry {
             Shelf::Release(release) => {
                 taken.extend(
@@ -1528,9 +1468,7 @@ fn indexed_contents(
                 );
                 contents.push(Node::release(release, path.to_owned()));
             }
-            Shelf::Disc(disc)
-                if disc.release.is_none() && crate::places::same_path(&disc.folder, path) =>
-            {
+            Shelf::Disc(disc) if crate::places::same_path(&disc.folder, path) => {
                 contents.push(Node::disc(disc, path.to_owned()));
             }
             _ => {}
@@ -1762,10 +1700,6 @@ impl Browser {
             });
             let handle = self.catalog.read(cx).handle();
             let workers = self.tree.read(cx).delegate().workers.clone();
-            let tree = &self.tree.read(cx).delegate().tree;
-            let sort = tree
-                .sort
-                .filter(|_| !matches!(source, Source::Snapshot(_)) && tree.sorts(&id));
             let cursor = fetch.cursor().cloned();
             let descendants = self
                 .tree
@@ -1785,7 +1719,7 @@ impl Browser {
                     ticket: ticket.clone(),
                     generation,
                 };
-                let result = reader.read(source, cursor, sort, cx).await;
+                let result = reader.read(source, cursor, cx).await;
                 let _ = browser.update(cx, |b, cx| {
                     if !ticket.is_current(generation) || !b.listing_tree() {
                         return;

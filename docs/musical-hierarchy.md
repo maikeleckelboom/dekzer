@@ -16,7 +16,7 @@ The Music Browser presents music by what it is, not as one generic table. Tracks
 
 - **DataTable** is right wherever rows benefit from columns or the browser's selection model: Tracks, grouped tracks, pages and Releases. It virtualizes with uniform rows, so a heading taller than a track spans several rows. Each row draws the whole heading and shows its own slice, so the rows read as one block.
 - **Multi-row headings** stay contained in the track table: `Sections` maps headings and tracks to rows, `render_tr` draws the slices, and `MusicTable::select_heading_as_one` keeps selection on a heading's first row, with arrow keys stepping over the rest. Unit tests cover the index mapping and keyboard steps; a heading is announced once per row with its full name. A variable-height list such as GPUI's `list` or Kit's VirtualList would draw headings natively, but would also have to replace the table's column layout, resizing, pinning, sorting, multi-selection, drag sources and context menus. That is a far larger and riskier change than this mapping, so it was not made.
-- **Tree** is, candidly, a headerless one-column DataTable rather than a list component. It behaves as a list: names at full width, no headings, single selection, disclosure and contextual extents. Its lazy 4,096-item batches, released runs, inline messages, filter lenses, exact reveal and scroll restoration are built on that row engine. **Kit Tree** keeps every item and its children in memory and flattens them on change, so it would regress large libraries. Its remaining table machinery is a fixed one-column layout. Its sort support in the reader, history and reveal no longer has an entry point.
+- **Tree** is, candidly, a headerless one-column DataTable rather than a list component. It behaves as a list: names at full width, no headings, single selection, disclosure and contextual extents. Its lazy 4,096-item batches, released runs, inline messages, filter lenses, exact reveal and scroll restoration are built on that row engine. **Kit Tree** keeps every item and its children in memory and flattens them on change, so it would regress large libraries. The fixed name column shares viewport sizing with the other browser tables. Tree reads and reveals follow the authored order directly.
 - **Kit List and ListItem** provide single selection without ranges, column sorting, drag sources or the browser's context menus. They fit simple pickers, not the music views.
 - **VirtualList** measures variable heights and would suit a cover grid. A grid needs two-dimensional keyboard navigation, multi-selection and paging. It was considered and not built: release rows with artwork keep sorting and paging and serve the same identity.
 
@@ -31,7 +31,7 @@ The Music Browser presents music by what it is, not as one generic table. Tracks
 
 ## Saved configurations
 
-- Saved column layouts are kept as they are. Previously one layout served both grouped tracks and release pages. A saved layout edited for grouped tracks, with Cover, Album, Year, Rating or listening statistics added, keeps applying to grouped tracks. Release pages now start from their own Album and Compilation layouts, and the listener's edits there are saved separately.
+- Saved column layouts are kept as they are. Previously one layout served both grouped tracks and release pages. A saved layout edited for grouped tracks, with Cover, Album, Year, Rating or listening statistics added, keeps applying to grouped tracks. Release and CD pages use a fixed track list.
 - Releases starts with Title, Year, Tracks and Time. A saved Releases layout that shows Album Artist keeps the column, and the credit then leaves the row's second line.
 - Layouts stop saving a `tree` entry; an older one is ignored on load. A sort saved with a Tree visit is no longer restored.
 - `grouped` is a new browser preference that defaults to off. A collection that was always grouped now opens as flat Tracks until **Group by Release** is chosen.
@@ -68,7 +68,6 @@ A native journey on the final qualification build clicked the lower row of the C
 
 ## Open items
 
-- The tree's sort plumbing in its reader, history and reveal is unreachable now that Tree has no headings. Removing it is a separate cleanup.
 - A library page's layout is chosen once its listing arrives. A page that turns out to be a compilation may first draw a frame with the album layout while its rows load.
 - Physical 96 and 120 DPI, and the dock, divider and long-library journeys, were not rerun.
-- A Releases row of a playing disc, in the paged global Releases list, reveals its release only once that page is loaded.
+The paged Releases list resolves saved disc identities through indexed release membership before choosing the initial viewport.

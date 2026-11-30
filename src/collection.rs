@@ -403,7 +403,7 @@ impl Discs {
         }
     }
     /// Top-level albums and releases. Each release owns its numbered discs.
-    pub fn shelve(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
+    pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
         let order = crate::release::ordered(
             discs
                 .iter()
@@ -446,17 +446,9 @@ impl Discs {
                 count: found.iter().map(|d| d.count).sum(),
                 duration: found.iter().map(|d| d.duration).sum(),
                 complete: found.iter().all(|d| d.complete),
-                discs: found.clone(),
+                discs: found,
             })));
-            rows.extend(found.into_iter().map(Shelf::Disc));
         }
-        rows
-    }
-    /// The Releases list: each release once, and each disc that belongs to
-    /// no release. A release's discs are divided on its own page.
-    pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
-        let mut rows = Self::shelve(discs);
-        rows.retain(|row| !matches!(row, Shelf::Disc(disc) if disc.release.is_some()));
         rows
     }
     pub fn group<'a>(
@@ -961,25 +953,11 @@ pub(crate) fn shelf_order(parent: &Shelf, field: Field) -> (u64, String) {
 }
 
 fn ordered_shelf(source: &[Shelf], field: Field, direction: ColumnSort, output: &mut Vec<Shelf>) {
-    let mut families = Vec::new();
-    let mut start = 0;
-    while let Some(parent) = source.get(start) {
-        let end = match parent {
-            Shelf::Release(release) => start + 1 + release.discs.len(),
-            _ => start + 1,
-        }
-        .min(source.len());
-        families.push(&source[start..end]);
-        start = end;
-    }
-    families.sort_by_cached_key(|family| {
-        let parent = &family[0];
-        shelf_order(parent, field)
-    });
+    output.extend_from_slice(source);
+    output.sort_by_cached_key(|row| shelf_order(row, field));
     if direction == ColumnSort::Descending {
-        families.reverse();
+        output.reverse();
     }
-    output.extend(families.into_iter().flatten().cloned());
 }
 
 impl TableColumns for Discs {
@@ -1433,7 +1411,7 @@ mod release_tests {
         ];
         let discs = Discs::group(&rows, &Default::default(), Path::new(r"M:\"));
         assert_eq!(discs.len(), 3);
-        let shelf = Discs::shelve(discs);
+        let mut shelf = Discs::releases(discs);
         let labels: Vec<String> = shelf
             .iter()
             .map(|r| match r {
@@ -1446,19 +1424,21 @@ mod release_tests {
                 },
             })
             .collect();
-        assert_eq!(labels, ["Single", "release Live 2", "CD 1", "CD 2"]);
+        assert_eq!(labels, ["Single", "release Live 2"]);
+        // Put the standalone album after the two-disc release. It must sort independently.
+        shelf.reverse();
         let mut sorted = Vec::new();
         super::ordered_shelf(
             &shelf,
             crate::table::Field::Title,
-            gpui_kit::component::table::ColumnSort::Ascending,
+            gpui_kit::component::table::ColumnSort::Descending,
             &mut sorted,
         );
         assert_eq!(
             sorted.iter().map(Shelf::key).collect::<Vec<_>>(),
-            [1, 2, 3, 0].map(|i| shelf[i].key())
+            [1, 0].map(|i| shelf[i].key())
         );
         let discs = shelf.iter().filter(|r| matches!(r, Shelf::Disc(_))).count();
-        assert_eq!(discs, 3);
+        assert_eq!(discs, 1);
     }
 }

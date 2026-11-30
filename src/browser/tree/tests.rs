@@ -8,7 +8,6 @@ use crate::{
     store::{Mark, Scope, Store, Ticket, index_root},
     table::Field,
 };
-use gpui_kit::component::table::ColumnSort;
 use std::{
     collections::HashMap,
     fs,
@@ -82,15 +81,15 @@ fn physical_tree_loads_only_expanded_branches_and_keeps_all_authored_chapters() 
     tree.toggle(disc.id.clone(), &Some(folder.clone()));
     tree.branches
         .insert(Some(disc.id.clone()), Branch::page(children.to_vec(), None));
-    let descending = tree.visible(None, "", &|_| Mark::default());
-    let chapters = descending
+    let visible = tree.visible("", &|_| Mark::default());
+    let chapters = visible
         .iter()
         .filter_map(TreeRow::node)
         .filter(|n| matches!(n.item, Item::Track { disc: Some(_), .. }))
         .collect::<Vec<_>>();
     assert_eq!(chapters[0].value(Field::Title), "Chapter 01");
     assert_eq!(chapters[19].id, key);
-    let matches = tree.visible(None, "chapter 20", &|_| Mark::default());
+    let matches = tree.visible("chapter 20", &|_| Mark::default());
     let labels: Vec<_> = matches
         .iter()
         .filter_map(TreeRow::node)
@@ -199,7 +198,6 @@ struct Harness {
     shown: Range<usize>,
     page_size: usize,
     filter: String,
-    sort: Option<(Field, ColumnSort)>,
     rows: Vec<TreeRow>,
     len: usize,
     boundaries: Vec<Boundary>,
@@ -223,7 +221,6 @@ impl Harness {
             shown: 0..WINDOW,
             page_size: BATCH,
             filter: String::new(),
-            sort: None,
             rows: Vec::new(),
             len: 0,
             boundaries: Vec::new(),
@@ -233,7 +230,6 @@ impl Harness {
     }
 
     fn project(&mut self) {
-        self.tree.set_sort(self.sort);
         self.tree.set_query(&self.filter);
         let marks = |_: &Track| Mark::default();
         let lens = Lens::new(&self.filter, None, &marks);
@@ -412,46 +408,6 @@ fn a_filter_finds_matches_beyond_the_loaded_total_and_stops_reading() {
     assert_eq!(view.len, all.len());
     assert_eq!(view.logical()[0].as_deref(), Some("Folder 00000"));
     eprintln!("filter peak loaded {}", view.peak);
-}
-
-#[test]
-fn large_branch_order_and_identity_seek_share_the_same_disk_index() {
-    // The background index owns ordering, including ties across source pages.
-    let writer = super::snapshot::Writer::new().unwrap();
-    let sort = (Field::Title, ColumnSort::Descending);
-    let all = folders(2 * BATCH + 3);
-    for page in all.chunks(BATCH) {
-        writer
-            .append_nodes(Branch::page(page.to_vec(), None), sort.0)
-            .unwrap();
-    }
-    let ticket = Ticket::default();
-    let generation = ticket.next();
-    let index = writer
-        .finish(sort.1 == ColumnSort::Descending, ticket, generation)
-        .unwrap();
-    let mut previous = String::new();
-    for offset in (0..all.len()).step_by(BATCH) {
-        let page = index.page_with_limit(offset, BATCH).unwrap();
-        assert!(page.nodes().count() <= BATCH);
-        for node in page.nodes() {
-            let title = node.value(Field::Title);
-            assert!(previous.is_empty() || previous > title);
-            previous = title;
-        }
-    }
-    let rank = index.position(&all[BATCH].id).unwrap().unwrap();
-    assert_eq!(rank, all.len() - BATCH - 1);
-    assert_eq!(
-        index
-            .page_with_limit(rank / BATCH * BATCH, BATCH)
-            .unwrap()
-            .nodes()
-            .nth(rank % BATCH)
-            .unwrap()
-            .id,
-        all[BATCH].id
-    );
 }
 
 #[test]
@@ -746,7 +702,7 @@ fn indexed_filters_keep_unloaded_folders_whose_contents_match() {
     tree.branches
         .insert(None, indexed_branch(&store, id, &root).unwrap());
     // Loaded rows alone cannot see into the collapsed folders.
-    assert!(titles(&tree.visible(None, "needle", &|_| Mark::default())).is_empty());
+    assert!(titles(&tree.visible("needle", &|_| Mark::default())).is_empty());
     // The root can be ready before the descendant worker. A recording
     // arrival must remain pending through publication and root replacement.
     assert!(tree.ready_for_arrival());
@@ -1206,7 +1162,7 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                 }))
             })
             .collect();
-        let Shelf::Release(group) = Discs::shelve(discs).remove(0) else {
+        let Shelf::Release(group) = Discs::releases(discs).remove(0) else {
             panic!("release header");
         };
         Node::release(group, folder)

@@ -205,58 +205,30 @@ impl reader::Reader {
         &self,
         source: Source,
         target: TreeId,
-        sort: Option<(Field, ColumnSort)>,
         cx: &AsyncApp,
     ) -> anyhow::Result<Located> {
-        let mut page = self.read(source.clone(), None, sort, cx).await?;
+        let mut page = self.read(source.clone(), None, cx).await?;
         let mut prefix = Vec::new();
         let mut cursor = None;
-        if let Some(index) = page.snapshot.clone() {
+        loop {
             let id = target.clone();
-            let descendants = self.descendants.clone();
-            let (rank, found) = cx
+            let (next, found) = cx
                 .background_spawn(async move {
-                    let rank = index
-                        .position(&id)?
-                        .ok_or_else(|| anyhow::anyhow!("Recording moved"))?;
-                    let page = index.page(rank / PAGE * PAGE)?;
-                    let page = match descendants {
-                        Some(index) => index.annotate(page)?,
-                        None => page,
-                    };
-                    anyhow::Ok((rank, page))
+                    let found = page.nodes().any(|n| n.id == id);
+                    (page, found)
                 })
-                .await?;
-            for start in (0..rank / PAGE * PAGE).step_by(PAGE) {
-                prefix.push(Slot::unloaded(
-                    (start > 0).then_some(Cursor::Offset(start)),
-                    PAGE,
-                ));
+                .await;
+            page = next;
+            if found {
+                break;
             }
-            let start = rank / PAGE * PAGE;
-            cursor = (start > 0).then_some(Cursor::Offset(start));
-            page = found;
-        } else {
-            loop {
-                let id = target.clone();
-                let (next, found) = cx
-                    .background_spawn(async move {
-                        let found = page.nodes().any(|n| n.id == id);
-                        (page, found)
-                    })
-                    .await;
-                page = next;
-                if found {
-                    break;
-                }
-                let next = page
-                    .more
-                    .clone()
-                    .ok_or_else(|| anyhow::anyhow!("Recording moved"))?;
-                prefix.push(Slot::unloaded(cursor, page.pages[0].len));
-                cursor = Some(next.clone());
-                page = self.read(source.clone(), Some(next), None, cx).await?;
-            }
+            let next = page
+                .more
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Recording moved"))?;
+            prefix.push(Slot::unloaded(cursor, page.pages[0].len));
+            cursor = Some(next.clone());
+            page = self.read(source.clone(), Some(next), cx).await?;
         }
         page.pages[0].start = cursor;
         prefix.append(&mut page.pages);
@@ -431,12 +403,6 @@ impl Browser {
         let Some(root) = tree.root.clone() else {
             return;
         };
-        let order = tree.sort;
-        let indexes: HashMap<_, _> = tree
-            .branches
-            .iter()
-            .filter_map(|(id, b)| Some((id.clone(), b.snapshot.clone()?)))
-            .collect();
         self.tree.update(cx, |table, _| {
             table.delegate_mut().tree.reveal = Some(Request(ticket.clone()))
         });
@@ -487,26 +453,12 @@ impl Browser {
                 let nodes = result?;
                 let mut path = Vec::new();
                 let mut source = Some(root);
-                let mut sort = order;
-                let mut parent = None;
                 for node in nodes {
                     let current = source
                         .take()
                         .ok_or_else(|| anyhow::anyhow!("Invalid recording hierarchy"))?;
                     source = node.source();
-                    let next_sort = if matches!(node.item, Item::Disc { .. } | Item::Release { .. })
-                    {
-                        None
-                    } else {
-                        order
-                    };
-                    let (current, current_sort) = match indexes.get(&parent) {
-                        Some(index) => (Source::Snapshot(index.clone()), None),
-                        None => (current, sort),
-                    };
-                    parent = Some(node.id.clone());
-                    path.push(reader.locate(current, node.id, current_sort, cx).await?);
-                    sort = next_sort;
+                    path.push(reader.locate(current, node.id, cx).await?);
                 }
                 anyhow::Ok(path)
             }
@@ -520,7 +472,6 @@ impl Browser {
                         if !ticket.is_current(generation)
                             || !b.navigation_is_current(revision)
                             || !b.listing_tree()
-                            || b.tree.read(cx).delegate().tree.sort != order
                         {
                             return;
                         }

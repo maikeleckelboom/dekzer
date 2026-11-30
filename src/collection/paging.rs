@@ -1,6 +1,5 @@
 //! Indexed destination summaries. Build ranks once per filter or sort, then
-//! hydrate only the displayed window. A release and its numbered discs form
-//! one sorting unit even when the viewport crosses a page boundary.
+//! hydrate only the displayed window. Each release occupies one rank.
 use super::*;
 use crate::{
     ordered_result::{Snapshot, Writer},
@@ -26,25 +25,17 @@ impl ShelfIndex {
         generation: u64,
     ) -> anyhow::Result<Self> {
         let writer = Writer::new()?;
-        let mut family = 0;
         let mut count = 0;
         let mut duration = 0.;
-        let mut append = |rows: Vec<Shelf>| -> anyhow::Result<()> {
-            let Some(parent) = rows.first() else {
-                return Ok(());
-            };
+        let append = |row: Shelf| -> anyhow::Result<()> {
             anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
-            let order = sort.map_or_else(Default::default, |(field, _)| shelf_order(parent, field));
-            for (member, row) in rows.iter().enumerate() {
-                writer.append(&row.key(), row, order.clone(), family, member)?;
-            }
-            family += 1;
-            Ok(())
+            let order = sort.map_or_else(Default::default, |(field, _)| shelf_order(&row, field));
+            writer.append(&row.key(), &row, order)
         };
         if artists {
             store.visit_artists(filter, |artist| {
                 count += 1;
-                append(vec![Shelf::Artist(Arc::new(artist))])
+                append(Shelf::Artist(Arc::new(artist)))
             })?;
         } else {
             let mut discs = Vec::new();
@@ -55,7 +46,9 @@ impl ShelfIndex {
                     .as_ref()
                     .map_or(album.id, |release| release.first);
                 if group != Some(key) {
-                    append(Discs::releases(std::mem::take(&mut discs)))?;
+                    Discs::releases(std::mem::take(&mut discs))
+                        .into_iter()
+                        .try_for_each(&append)?;
                     group = Some(key);
                 }
                 count += album.count;
@@ -63,7 +56,7 @@ impl ShelfIndex {
                 discs.push(Arc::new(Disc::from_album(album)));
                 Ok(())
             })?;
-            append(Discs::releases(discs))?;
+            Discs::releases(discs).into_iter().try_for_each(append)?;
         }
         let descending = sort.is_some_and(|(_, d)| d == ColumnSort::Descending);
         Ok(Self {
@@ -86,20 +79,20 @@ impl ShelfPage {
     pub fn initial(
         index: Arc<Snapshot>,
         keys: &[RowKey],
-        recording: bool,
+        store: &Store,
     ) -> anyhow::Result<(Self, Vec<Shelf>)> {
         let mut known = HashMap::new();
         for key in keys {
-            if let Some(rank) = index.position(key)? {
+            let mut rank = index.position(key)?;
+            // Older bookmarks can name a disc which now shares its release's row.
+            if rank.is_none()
+                && let RowKey::Disc(DiscId::Library(album)) = key
+                && let Some(member) = store.membership(*album)?
+            {
+                rank = index.position(&RowKey::Release(DiscId::Library(member.first)))?;
+            }
+            if let Some(rank) = rank {
                 known.insert(key.clone(), rank);
-                if recording
-                    && matches!(key, RowKey::Disc(_))
-                    && let Some(Shelf::Disc(disc)) = index.rows::<Shelf>(rank, 1)?.first()
-                    && let Some(member) = &disc.release
-                    && let Some(parent) = index.position(&RowKey::Release(member.key.clone()))?
-                {
-                    known.insert(RowKey::Release(member.key.clone()), parent);
-                }
             }
         }
         let at = keys.iter().find_map(|k| known.get(k)).copied().unwrap_or(0);

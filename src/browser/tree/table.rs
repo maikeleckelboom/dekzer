@@ -43,7 +43,6 @@ pub(crate) struct TreeTable {
     pub(super) restore: Option<(Option<TreeId>, Viewport)>,
     pub(super) workers: Arc<async_lock::Semaphore>,
     pub(crate) layout: Layout,
-    pub(crate) sort: Option<(Field, ColumnSort)>,
     columns: ColumnInteraction,
     disclosure_focus: crate::disclosure::VirtualFocus<TreeId>,
     browser: WeakEntity<Browser>,
@@ -70,7 +69,6 @@ impl TreeTable {
             filter: String::new(),
             restore: None,
             workers: Arc::new(async_lock::Semaphore::new(2)),
-            sort: None,
             layout: Layout::for_fields(&[Field::Title]),
             columns: ColumnInteraction::default(),
             disclosure_focus: Default::default(),
@@ -264,7 +262,6 @@ impl TreeTable {
         let view = Viewport::capture(table, height, |index| d.row_key(index));
         let catalog = d.catalog.clone();
         let d = table.delegate_mut();
-        d.tree.set_sort(d.sort);
         d.tree.set_query(&d.filter);
         let marks = |track: &Track| catalog.read(cx).mark_of(track);
         let lens = Lens::new(&d.filter, d.tree.descendants.as_deref(), &marks);
@@ -371,10 +368,6 @@ impl TreeTable {
             .item(item("Collapse All", ExpandAction::CollapseAll, anything))
     }
 
-    fn field(&self, index: usize) -> Field {
-        self.layout.fields().nth(index).unwrap_or(Field::Title)
-    }
-
     fn playing(&self, node: &Node, cx: &App) -> bool {
         self.player
             .read(cx)
@@ -407,7 +400,7 @@ impl TableColumns for TreeTable {
         Some(self.browser.clone())
     }
     fn sort(&self) -> Option<(Field, ColumnSort)> {
-        self.sort
+        None
     }
     fn available_fields(&self) -> &'static [Field] {
         &[Field::Title]
@@ -455,19 +448,15 @@ impl TableDelegate for TreeTable {
         self.table_tail()
     }
 
-    fn cell_label(&self, row: usize, col: usize, cx: &App) -> Option<SharedString> {
-        let field = self.field(col);
+    fn cell_label(&self, row: usize, _: usize, cx: &App) -> Option<SharedString> {
         let node = match self.row(row)? {
             TreeRow::Node { node, .. } => node,
             other => {
-                return other
-                    .text()
-                    .filter(|_| field == Field::Title)
-                    .map(Into::into);
+                return other.text().map(Into::into);
             }
         };
-        let title = node.value(field);
-        Some(if field == Field::Title && self.playing(node, cx) {
+        let title = node.value(Field::Title);
+        Some(if self.playing(node, cx) {
             format!("{title} · Now playing").into()
         } else {
             title.into()
@@ -495,11 +484,10 @@ impl TableDelegate for TreeTable {
     fn render_td(
         &mut self,
         index: usize,
-        col: usize,
+        _: usize,
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let field = self.field(col);
         let m = *materials(cx);
         let cell = h_flex().size_full().min_w_0().gap(px(6.));
         let Some(row) = self.row(index) else {
@@ -509,9 +497,7 @@ impl TableDelegate for TreeTable {
             TreeRow::Message { depth, text, .. } => cell
                 .pl(px((*depth).min(10) as f32 * INDENT + MESSAGE_INSET))
                 .text_color(m.text_faint)
-                .when(field == Field::Title, |cell| {
-                    cell.child(div().truncate().child(text.clone()))
-                }),
+                .child(div().truncate().child(text.clone())),
             TreeRow::Released { .. } => cell,
             TreeRow::Node {
                 node,
@@ -520,13 +506,7 @@ impl TableDelegate for TreeTable {
                 parent,
             } => {
                 let open = *open;
-                let label = node.value(field);
-                if field != Field::Title {
-                    return cell
-                        .when(field.right_aligned(), |d| d.justify_end())
-                        .text_color(m.text_muted)
-                        .child(div().truncate().child(label));
-                }
+                let label = node.value(Field::Title);
                 let icon = match &node.item {
                     Item::Collection { .. } => IconName::Library,
                     Item::Folder { .. } if open => IconName::FolderOpen,

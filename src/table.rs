@@ -1199,18 +1199,7 @@ impl MusicTable {
                 })
                 .collect();
             let discs: Arc<[Arc<Disc>]> = groups.iter().map(|(d, _)| d.clone()).collect();
-            // A page's artists decide its layout; a page is one release.
-            let artists = if page {
-                let rows = s.rows(q.scope, &listing.keys)?;
-                Some(
-                    rows.into_iter()
-                        .map(|r| r.track.artist.clone())
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                None
-            };
-            Ok((listing, Sections::new(groups, grouping), discs, artists))
+            Ok((listing, Sections::new(groups, grouping), discs))
         });
         let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
@@ -1219,7 +1208,7 @@ impl MusicTable {
                 if t.delegate().view != view || !t.delegate().keys_ticket.is_current(generation) {
                     return None;
                 }
-                let (listing, sections, discs, artists) = match result {
+                let (listing, sections, discs) = match result {
                     Ok(listing) => listing,
                     Err(e) if store::is_canceled(&e) => return None,
                     Err(e) => {
@@ -1238,10 +1227,15 @@ impl MusicTable {
                 } else if !discs.is_empty() {
                     t.delegate_mut().page_discs = discs;
                 }
-                if let Some(artists) = artists {
+                if page {
                     let discs = t.delegate().page_discs.clone();
                     let credit = discs.first().and_then(|d| d.album_artist());
-                    Self::set_page_tracks(t, credit, artists.iter().map(String::as_str), cx);
+                    Self::set_page_tracks(
+                        t,
+                        credit,
+                        listing.page_artists.iter().map(String::as_str),
+                        cx,
+                    );
                 }
                 t.delegate_mut().selection.ordered.take();
                 if let Contents::Library(p) = &mut t.delegate_mut().rows.data {

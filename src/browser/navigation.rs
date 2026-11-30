@@ -468,9 +468,6 @@ impl Pending {
             .cloned()
             .collect()
     }
-    pub(super) fn is_recording(&self) -> bool {
-        self.recording
-    }
 
     pub(super) fn indexed_child(&self) -> Option<Scope> {
         match self.target.as_ref()? {
@@ -572,8 +569,8 @@ impl Browser {
             subfolders: self
                 .folder_scope()
                 .or_else(|| self.location.is_folder().then_some(self.subfolders)),
-            sort: if self.listing_tree() {
-                self.tree.read(cx).delegate().sort
+            sort: if self.listing_tree() || self.is_page() {
+                None
             } else if self.listing_shelf() {
                 self.discs.read(cx).delegate().sort
             } else {
@@ -851,23 +848,16 @@ impl Browser {
                 },
             )
         });
-        let shelf = self.page.is_none()
-            && (visit.route.location.is_directory()
-                || visit.route.location.presentation(visit.mode) == Some(ViewMode::Albums));
-        if visit.mode == ViewMode::Tree
-            && self.page.is_none()
-            && matches!(
-                visit.route.location,
-                Location::Folder(_) | Location::Library(_)
-            )
-        {
-            // The tree lists items in their own order. A sort saved while it
-            // had column headings is not restored.
-            self.tree.update(cx, |t, _| t.delegate_mut().sort = None);
-        } else if shelf {
-            self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
-        } else {
-            self.table.update(cx, |t, _| t.delegate_mut().sort = sort);
+        let location = &visit.route.location;
+        let presentation = location.presentation(self.prefs.mode);
+        if self.page.is_none() {
+            if location.is_directory() || presentation == Some(ViewMode::Albums) {
+                self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
+            } else if presentation != Some(ViewMode::Tree)
+                && !matches!(location, Location::Album { .. } | Location::Release { .. })
+            {
+                self.table.update(cx, |t, _| t.delegate_mut().sort = sort);
+            }
         }
         let target = target.or_else(|| if file.is_none() { visit.reveal } else { None });
         self.pending = Some(Pending {

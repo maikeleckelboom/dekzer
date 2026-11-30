@@ -1102,7 +1102,6 @@ impl Browser {
             .map_or_else(Vec::new, Pending::shelf_keys);
         keys.extend(selected.clone());
         keys.extend(view.anchor.clone());
-        let recording = self.pending.as_ref().is_some_and(Pending::is_recording);
         let location = self.location.clone();
         let search = self.query.clone();
         let ticket = self.albums.clone();
@@ -1120,11 +1119,8 @@ impl Browser {
                         let index = crate::collection::ShelfIndex::build(
                             &store, artists, &search, sort, ticket, generation,
                         )?;
-                        let (page, rows) = crate::collection::ShelfPage::initial(
-                            index.snapshot,
-                            &keys,
-                            recording,
-                        )?;
+                        let (page, rows) =
+                            crate::collection::ShelfPage::initial(index.snapshot, &keys, &store)?;
                         anyhow::Ok((page, rows, index.count, index.duration))
                     })
                     .await
