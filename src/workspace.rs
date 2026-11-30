@@ -392,6 +392,9 @@ impl Workspace {
             // recording's.
             cx.observe(&catalog, |s: &mut Self, _, cx| s.sync_favorite(cx)),
             cx.subscribe_in(&catalog, window, |s: &mut Self, catalog, e, window, cx| {
+                if matches!(e, CatalogEvent::Marks(changes) if changes.likes_changed()) {
+                    s.sync_favorite(cx);
+                }
                 if matches!(e, CatalogEvent::Structure(_)) {
                     let track = s.services.player.read(cx).status.track.clone();
                     catalog.update(cx, |c, cx| c.index_playing(track, true, cx));
@@ -419,7 +422,10 @@ impl Workspace {
                     ),
                 },
                 PlayerEvent::ToggleFavorite(track) => {
-                    let targets = Targets::Tracks(vec![track.clone()]);
+                    let targets = match track.library_id {
+                        Some(id) => Targets::Keys(crate::store::Scope::Library(None), vec![id]),
+                        None => Targets::Tracks(vec![track.clone()]),
+                    };
                     s.services
                         .catalog
                         .update(cx, |c, cx| c.toggle_like(targets, cx));

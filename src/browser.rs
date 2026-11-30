@@ -419,6 +419,7 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
+                CatalogEvent::Marks(changes) => b.marks_changed(changes, cx),
                 CatalogEvent::Listening(changes) => {
                     let order = changes.is_empty() || changes.iter().any(|change| change.order);
                     b.table
@@ -1389,6 +1390,26 @@ impl Browser {
         }
     }
     /// Likes, ratings, playlists or an index scan changed library rows.
+    fn marks_changed(&mut self, changes: &crate::catalog::MarkChanges, cx: &mut Context<Self>) {
+        if self.location.is_directory() {
+            return;
+        }
+        let filtered = changes.changes_filter(&Term::parse(&self.query));
+        if self.listing_tree() || self.listing_discs() {
+            if filtered {
+                self.filter(cx);
+            }
+            return;
+        }
+        if self.location.is_folder() && filtered {
+            self.filter_folder(false, cx);
+            return;
+        }
+        self.table.update(cx, |t, cx| {
+            MusicTable::marks_changed(t, changes, filtered, cx)
+        });
+    }
+
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         if self.listing_tree() || self.location.is_directory() {
             self.filter(cx);

@@ -191,7 +191,34 @@ enum Refresh {
     Created,
 }
 
+/// Durable recording marks changed by a single edit.
+#[derive(Default)]
+pub struct MarkChanges {
+    pub ids: HashSet<TrackId>,
+    pub locators: HashSet<Locator>,
+    transitions: Vec<(Mark, Mark)>,
+}
+
+impl MarkChanges {
+    pub fn likes_changed(&self) -> bool {
+        self.transitions.iter().any(|(a, b)| a.liked != b.liked)
+    }
+
+    pub fn ratings_changed(&self) -> bool {
+        self.transitions.iter().any(|(a, b)| a.rating != b.rating)
+    }
+
+    pub fn changes_filter(&self, terms: &[store::Term]) -> bool {
+        terms.iter().any(|term| {
+            self.transitions
+                .iter()
+                .any(|(a, b)| term.mark_matches(*a) != term.mark_matches(*b))
+        })
+    }
+}
+
 pub enum CatalogEvent {
+    Marks(MarkChanges),
     PlayingDisc,
     /// Collections or playlists changed.
     Changed,
@@ -628,6 +655,9 @@ impl Catalog {
     }
     /// The marks of a track met while browsing.
     pub fn mark_of(&self, t: &Track) -> Mark {
+        if let Some(id) = t.library_id {
+            return self.mark(id);
+        }
         if self.located.is_empty() {
             return Mark::default();
         }
@@ -674,12 +704,10 @@ impl Catalog {
             let result = pending.await;
             let _ = this.update(cx, |c, cx| match result {
                 Ok((value, marks)) => {
+                    done(c, value, cx);
                     if let Some(marks) = marks {
                         c.set_marks(marks);
                     }
-                    done(c, value, cx);
-                    cx.emit(CatalogEvent::Content);
-                    cx.notify();
                 }
                 Err(e) => cx.emit(CatalogEvent::Notice(format!("{e:#}"))),
             });
@@ -700,7 +728,20 @@ impl Catalog {
                 edit(s, &ids)?;
                 s.marks_for(&ids)
             },
-            |c, marks, _| c.apply_marks(marks),
+            |c, marks, cx| {
+                let mut changes = MarkChanges::default();
+                for (id, locator, mark) in &marks {
+                    let before = c.mark(*id);
+                    if before != *mark && changes.ids.insert(*id) {
+                        changes.transitions.push((before, *mark));
+                        changes.locators.extend(locator.iter().cloned());
+                    }
+                }
+                c.apply_marks(marks);
+                if !changes.ids.is_empty() {
+                    cx.emit(CatalogEvent::Marks(changes));
+                }
+            },
         );
     }
 
@@ -732,6 +773,8 @@ impl Catalog {
                     _ => {}
                 }
                 cx.emit(CatalogEvent::Changed);
+                cx.emit(CatalogEvent::Content);
+                cx.notify();
             },
         );
     }
@@ -1220,5 +1263,53 @@ impl Drop for Catalog {
         if let Some((_, active)) = &self.scanning {
             active.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, MarkChanges};
+    use crate::store::Term;
+
+    #[test]
+    fn mark_edits_only_invalidate_filters_whose_membership_can_change() {
+        let changes = MarkChanges {
+            transitions: vec![(
+                Mark {
+                    liked: true,
+                    rating: 3,
+                },
+                Mark {
+                    liked: true,
+                    rating: 4,
+                },
+            )],
+            ..Default::default()
+        };
+        assert!(changes.ratings_changed());
+        assert!(!changes.likes_changed());
+        assert!(changes.changes_filter(&Term::parse("rating:4")));
+        for filter in [
+            "",
+            "title:Opening",
+            "liked:true",
+            "rating:0",
+            "rating:3",
+            "rating:5",
+        ] {
+            assert!(!changes.changes_filter(&Term::parse(filter)), "{filter}");
+        }
+        let removed = MarkChanges {
+            transitions: vec![(
+                Mark {
+                    liked: true,
+                    rating: 3,
+                },
+                Mark::default(),
+            )],
+            ..Default::default()
+        };
+        assert!(removed.changes_filter(&Term::parse("liked:false")));
+        assert!(removed.changes_filter(&Term::parse("rating:0")));
     }
 }

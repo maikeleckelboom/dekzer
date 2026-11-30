@@ -103,7 +103,7 @@ def press(hwnd, key):
     user32.PostMessageW(hwnd, 0x0101, key, 0xC0000000)
 
 
-def reverse_tab(hwnd):
+def modified_key(hwnd, modifier, key):
     # SetKeyboardState is thread-local. Attach only the worker and its private
     # test window and restore before detaching. The Windows backend handles
     # keydown in the message pump, so it must be queued.
@@ -118,17 +118,21 @@ def reverse_tab(hwnd):
         if not user32.GetKeyboardState(saved):
             raise C.WinError()
         keys = type(saved).from_buffer_copy(saved)
-        keys[0x10] |= 0x80
+        keys[modifier] |= 0x80
         if not user32.SetKeyboardState(keys):
             raise C.WinError()
         try:
-            press(hwnd, 0x09)
+            press(hwnd, key)
             # Hold the modifier across dispatch, as with a physical chord.
             time.sleep(0.2)
         finally:
             user32.SetKeyboardState(saved)
     finally:
         user32.AttachThreadInput(current, target, False)
+
+
+def reverse_tab(hwnd):
+    modified_key(hwnd, 0x10, 0x09)
 
 
 def try_rect(hwnd, label, min_y=None):

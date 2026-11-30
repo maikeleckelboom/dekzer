@@ -5,7 +5,7 @@
 //! collection costs one indexed scan and a sort per search or sort change.
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
-use super::{AlbumId, PlaylistId, RootId, Row, Store, TrackId};
+use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId};
 use crate::library::{DiscTrack, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
@@ -80,6 +80,15 @@ pub enum Term {
     Liked(bool),
 }
 impl Term {
+    pub(crate) fn mark_matches(&self, mark: Mark) -> Option<bool> {
+        match self {
+            Self::Rating(0) => Some(mark.rating == 0),
+            Self::Rating(n) => Some(mark.rating >= *n),
+            Self::Liked(liked) => Some(mark.liked == *liked),
+            _ => None,
+        }
+    }
+
     pub fn parse(search: &str) -> Vec<Self> {
         search
             .split_whitespace()
@@ -110,7 +119,7 @@ impl Term {
     }
     /// Whether a track met while browsing matches. `mark` is only consulted
     /// for `rating:` and `liked:` terms.
-    pub fn matches(&self, t: &Track, mark: impl Fn() -> super::Mark) -> bool {
+    pub fn matches(&self, t: &Track, mark: impl Fn() -> Mark) -> bool {
         let has = |s: &str, v: &str| s.to_lowercase().contains(v);
         match self {
             Self::Any(v) => {
@@ -122,9 +131,7 @@ impl Term {
             Self::Album(v) => has(&t.album, v),
             Self::Format(v) => t.format() == *v,
             Self::Year(y) => t.year == Some(*y),
-            Self::Rating(0) => mark().rating == 0,
-            Self::Rating(n) => mark().rating >= *n,
-            Self::Liked(l) => mark().liked == *l,
+            Self::Rating(_) | Self::Liked(_) => self.mark_matches(mark()).unwrap_or_default(),
         }
     }
     fn sql(&self, args: &mut Vec<Box<dyn ToSql>>) -> String {

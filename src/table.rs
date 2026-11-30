@@ -358,6 +358,7 @@ struct Paged {
     child_row: Option<(Scope, i64)>,
     cache: HashMap<i64, Row>,
     loaded: bool,
+    refresh_metadata: bool,
     grouped: bool,
 }
 
@@ -1235,6 +1236,7 @@ impl MusicTable {
                 child_row: None,
                 cache: HashMap::new(),
                 loaded: false,
+                refresh_metadata: true,
                 grouped,
             });
         }
@@ -1243,13 +1245,19 @@ impl MusicTable {
     /// Queries the library view again, keeping the rows on screen until the
     /// new listing arrives.
     pub fn query(&mut self, cx: &mut Context<TableState<Self>>) {
+        self.query_listing(true, cx);
+    }
+
+    fn query_listing(&mut self, refresh_metadata: bool, cx: &mut Context<TableState<Self>>) {
         let Contents::Library(p) = &mut self.rows.data else {
             return;
         };
         let Some(store) = self.catalog.read(cx).handle() else {
             return;
         };
+        p.refresh_metadata |= refresh_metadata;
         p.loaded = false;
+        let refresh_metadata = p.refresh_metadata;
         let q = store::Query {
             scope: p.scope,
             search: p.search.clone(),
@@ -1302,7 +1310,9 @@ impl MusicTable {
                 let selected = t.selected_row().and_then(|i| t.delegate().rows.key(i));
                 let anchor = top_anchor(t);
                 let count = listing.keys.len();
-                t.delegate_mut().artwork_revision = generation;
+                if refresh_metadata {
+                    t.delegate_mut().artwork_revision = generation;
+                }
                 t.delegate_mut().rows.sections = sections;
                 // A sorted page lists no discs and keeps the ones it named.
                 if !page {
@@ -1327,13 +1337,16 @@ impl MusicTable {
                     p.child_row = listing.child_row;
                     p.requested_child = None;
                     p.loaded = true;
-                    p.cache.clear();
+                    p.refresh_metadata = false;
+                    if refresh_metadata {
+                        p.cache.clear();
+                    }
                 }
                 let ix = selected.and_then(|k| t.delegate().rows.position(&k));
                 reselect(t, ix, cx);
                 t.delegate_mut().page_ticket.next();
                 restore_anchor(t, &anchor);
-                t.delegate_mut().request_rows(true, cx);
+                t.delegate_mut().request_rows(refresh_metadata, cx);
                 cx.notify();
                 Some((count, listing.duration))
             });
@@ -1418,6 +1431,78 @@ impl MusicTable {
             self.catalog.read(cx).listening_of(t)
         });
     }
+    pub fn marks_changed(
+        t: &mut TableState<Self>,
+        changes: &crate::catalog::MarkChanges,
+        filtered: bool,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let table = t.delegate();
+        let rating_order =
+            changes.ratings_changed() && matches!(table.sort, Some((Field::Rating, _)));
+        match &table.rows.data {
+            Contents::Library(p)
+                if filtered || (p.scope == Scope::Liked && changes.likes_changed()) =>
+            {
+                t.delegate_mut().query_listing(false, cx);
+            }
+            Contents::Library(p)
+                if rating_order && {
+                    let tracks = if p.scope.keys_are_entries() {
+                        &p.playlist_tracks[..]
+                    } else {
+                        &p.keys[..]
+                    };
+                    !p.loaded || tracks.iter().any(|id| changes.ids.contains(id))
+                } =>
+            {
+                t.delegate_mut().query_listing(false, cx)
+            }
+            Contents::Folder { original, .. }
+                if rating_order
+                    && original
+                        .iter()
+                        .any(|track| changes.locators.contains(&store::Locator::of(track))) =>
+            {
+                let selected = t.selected_row().and_then(|i| table.rows.key(i));
+                let anchor = top_anchor(t);
+                t.delegate_mut().apply_sort(cx);
+                reselect(t, selected.and_then(|key| t.delegate().position(&key)), cx);
+                restore_anchor(t, &anchor);
+                cx.notify();
+            }
+            _ => {
+                let shows_change = if table.is_listing() {
+                    changes.likes_changed()
+                } else {
+                    table
+                        .layout()
+                        .columns
+                        .iter()
+                        .any(|column| match column.field {
+                            Field::Favorite => changes.likes_changed(),
+                            Field::Rating => changes.ratings_changed(),
+                            _ => false,
+                        })
+                };
+                if shows_change
+                    && table.visible.clone().any(|row| match &table.rows.data {
+                        Contents::Library(_) => table
+                            .rows
+                            .row(row)
+                            .is_some_and(|r| changes.ids.contains(&r.id)),
+                        Contents::Folder { .. } => table
+                            .rows
+                            .track(row)
+                            .is_some_and(|t| changes.locators.contains(&store::Locator::of(t))),
+                    })
+                {
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     pub fn listening_changed(
         t: &mut TableState<Self>,
         order: bool,
@@ -3067,6 +3152,7 @@ mod tests {
                     child_row: listing.child_row,
                     cache,
                     loaded: true,
+                    refresh_metadata: false,
                     grouped: order.is_none(),
                 }),
             }
@@ -3097,6 +3183,7 @@ mod tests {
                 child_row: None,
                 cache: Default::default(),
                 loaded: true,
+                refresh_metadata: false,
                 grouped: false,
             }),
         };
