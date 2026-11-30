@@ -336,7 +336,7 @@ impl Program {
         })
     }
 }
-fn describe(
+pub(crate) fn describe(
     path: &Path,
     sheet: Option<&(PathBuf, Revision)>,
     cache: Option<&Cache>,

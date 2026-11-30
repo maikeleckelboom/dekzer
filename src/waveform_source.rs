@@ -28,6 +28,7 @@ pub struct Reader {
     decoder: PlaybackReader,
     cursor: usize,
     buffer: Vec<Frame>,
+    stereo: Vec<[f32; 2]>,
     used: usize,
 }
 impl Reader {
@@ -48,6 +49,7 @@ impl Reader {
             decoder,
             cursor: 0,
             buffer: vec![],
+            stereo: Vec::new(),
             used: 0,
         })
     }
@@ -254,14 +256,16 @@ pub fn feed(
     let reader = reader_for(source, reader, current)?;
     reader.position(range.start, current)?;
     let mut result = Ok(());
-    let mut samples = Vec::new();
-    reader.visit(range.end, current, |_, frames| {
+    let mut samples = std::mem::take(&mut reader.stereo);
+    let read = reader.visit(range.end, current, |_, frames| {
         if result.is_ok() {
             samples.clear();
             samples.extend(frames.iter().map(|f| [f.left, f.right]));
             result = analyzer.push(&samples);
         }
-    })?;
+    });
+    reader.stereo = samples;
+    read?;
     result?;
     ensure!(
         source_unchanged(source),

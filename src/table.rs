@@ -4,6 +4,7 @@
 mod columns;
 mod layout;
 mod playback;
+mod thumbnails;
 mod transfer;
 use crate::{
     audio::Command,
@@ -130,6 +131,7 @@ pub enum Field {
     /// The track's artwork: an image column, compact by default and
     /// resizable up to a large cover, that never sorts.
     Cover,
+    Waveform,
     Title,
     Artist,
     Album,
@@ -145,9 +147,10 @@ pub enum Field {
     Favorite,
 }
 impl Field {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Number,
         Self::Cover,
+        Self::Waveform,
         Self::Title,
         Self::Artist,
         Self::Album,
@@ -167,6 +170,7 @@ impl Field {
             Self::Number => "#",
             Self::Count => "Tracks",
             Self::Cover => "Cover",
+            Self::Waveform => "Waveform",
             Self::Title => "Title",
             Self::Artist => "Artist",
             Self::Album => "Album",
@@ -200,6 +204,7 @@ impl Field {
     fn width(self) -> f32 {
         match self {
             Self::Cover => COVER_WIDTH,
+            Self::Waveform => 128.,
             Self::Number => 36.,
             Self::Count => 68.,
             Self::Favorite => FAVORITE_WIDTH,
@@ -229,6 +234,7 @@ impl Field {
     fn max_width(self) -> f32 {
         match self {
             Self::Cover => COVER_MAX_WIDTH,
+            Self::Waveform => 320.,
             _ => 1200.,
         }
     }
@@ -252,7 +258,7 @@ impl Field {
                 .display_number()
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
-            Self::Cover | Self::Favorite | Self::Count => String::new(),
+            Self::Waveform | Self::Cover | Self::Favorite | Self::Count => String::new(),
             Self::Title => t.title.clone(),
             Self::Artist => t.artist.clone(),
             Self::Album => t.album.clone(),
@@ -289,7 +295,7 @@ impl Field {
     fn order(self) -> Option<store::Order> {
         use store::Order as O;
         Some(match self {
-            Self::Cover | Self::Favorite | Self::Count => return None,
+            Self::Waveform | Self::Cover | Self::Favorite | Self::Count => return None,
             Self::Number => O::Number,
             Self::Title => O::Title,
             Self::Artist => O::Artist,
@@ -737,6 +743,7 @@ pub struct MusicTable {
     keys_ticket: Ticket,
     page_ticket: Ticket,
     visible: Range<usize>,
+    thumbnails: thumbnails::WindowDemand,
     /// Bumps when the table switches views; late results are dropped.
     view: u64,
 }
@@ -1001,6 +1008,7 @@ impl MusicTable {
             keys_ticket: Ticket::default(),
             page_ticket: Ticket::default(),
             visible: 0..0,
+            thumbnails: Default::default(),
             view: 0,
         }
     }
@@ -1307,6 +1315,7 @@ impl MusicTable {
                         p.cache.retain(|k, _| keep.contains(k));
                     }
                 }
+                d.sync_thumbnails(cx);
                 cx.notify();
             });
         })
@@ -2000,6 +2009,7 @@ impl TableDelegate for MusicTable {
         if self.visible != range {
             self.visible = range;
             self.request_rows(false, cx);
+            self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
                 let _ = browser.update(cx, |_, cx| cx.emit(crate::browser::ViewChanged));
@@ -2068,6 +2078,11 @@ impl TableDelegate for MusicTable {
         {
             return Some(format!("{} · Now playing", t.title).into());
         }
+        if field == Field::Waveform {
+            let available = self.rows.row(row).is_none_or(|r| r.available)
+                && !self.unreadable.contains(&t.source);
+            return Some(self.thumbnails.label(t, available).into());
+        }
         (!matches!(field, Field::Cover | Field::Favorite)).then(|| {
             field
                 .display(t, self.mark(row, cx), self.catalog.read(cx))
@@ -2128,6 +2143,7 @@ impl TableDelegate for MusicTable {
                         }),
                 )
                 .into_any_element(),
+            Field::Waveform => self.thumbnails.cell(&t, available, playing, cx),
             Field::Rating => cell
                 .child(self.render_rating(row, mark, cx))
                 .into_any_element(),
