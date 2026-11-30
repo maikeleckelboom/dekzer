@@ -72,6 +72,8 @@ pub struct Profile {
     pub collection: crate::collection::ViewPrefs,
     /// Folders open in Locations.
     pub expanded: Vec<String>,
+    /// The playlist and collection identities the listener chose.
+    pub identities: crate::artwork::identity::Saved,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -86,6 +88,7 @@ impl Default for Profile {
             window: WindowPrefs::default(),
             collection: Default::default(),
             expanded: Vec::new(),
+            identities: Default::default(),
         }
     }
 }

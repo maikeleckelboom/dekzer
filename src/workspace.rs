@@ -15,6 +15,7 @@ mod sidebar;
 pub(crate) mod skin;
 
 use crate::{
+    artwork::identity::{Identities, IdentityEvent},
     audio::Command,
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
@@ -305,6 +306,12 @@ impl Workspace {
         });
         let locations = cx
             .new(|cx| Locations::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
+        let identities = {
+            let saved = std::mem::take(&mut saved.identities);
+            let dir = profile::location().and_then(|p| p.parent().map(|dir| dir.join("Artwork")));
+            let catalog = catalog.clone();
+            cx.new(|cx| Identities::new(saved, dir, catalog, cx))
+        };
         let services = Services {
             field_readouts: cx.new(|_| Default::default()),
             player: player.clone(),
@@ -312,6 +319,7 @@ impl Workspace {
             catalog: catalog.clone(),
             locations: locations.clone(),
             router: router.clone(),
+            identities: identities.clone(),
         };
         // Every type can be rebuilt from a saved layout by its key.
         for ty in panels::TYPES.iter().copied() {
@@ -347,6 +355,10 @@ impl Workspace {
             }),
             cx.subscribe(&locations, |s: &mut Self, _, _: &LocationsChanged, cx| {
                 s.schedule_save(cx)
+            }),
+            cx.subscribe_in(&identities, window, |s: &mut Self, _, e, w, cx| match e {
+                IdentityEvent::Changed => s.schedule_save(cx),
+                IdentityEvent::Notice(text) => w.push_notification(text.clone(), cx),
             }),
             cx.observe(&router, |s: &mut Self, _, cx| {
                 s.schedule_save(cx);
@@ -1208,6 +1220,7 @@ impl Workspace {
             window: self.prefs,
             collection: router.template.prefs.clone(),
             expanded: locations.expanded(cx),
+            identities: self.services.identities.read(cx).saved().clone(),
         }
     }
     /// What a library action applies to: the table's selection, or the

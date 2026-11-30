@@ -515,7 +515,7 @@ const ICON_BUTTON: f32 = size::ICON_BUTTON;
 const PICKER_CHROME: f32 = 58.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
-    (ViewMode::Albums, "Releases", IconName::Disc3),
+    (ViewMode::Albums, "Releases", IconName::DiscAlbum),
     (ViewMode::Tree, "Tree", IconName::ListTree),
 ];
 const SCOPE_CHOICES: [(bool, &str, IconName); 2] = [

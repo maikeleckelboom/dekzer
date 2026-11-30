@@ -1,3 +1,7 @@
+//! Cover art: resolving a recording's artwork files and decoding them at the
+//! few sizes the interface paints.
+pub mod identity;
+
 use gpui_kit::{App, Asset, Global, RenderImage, Window};
 use hashlink::LinkedHashMap;
 use image::{ImageFormat, ImageReader, Limits};
@@ -83,6 +87,22 @@ impl Asset for TrackCover {
     }
 }
 impl TrackCover {
+    /// The artwork of one release that a playlist or collection shows.
+    pub fn of(release: &crate::store::CoverSource, listing: u64) -> Self {
+        let source = release.source.clone();
+        let authored_folder = release
+            .sheet
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|folder| Some(*folder) != source.parent())
+            .map(ToOwned::to_owned);
+        Self {
+            source,
+            authored_folder,
+            disc_cover: release.cover.clone(),
+            listing,
+        }
+    }
     async fn resolve(self) -> Arc<[CoverFile]> {
         let mut files = Vec::new();
         if let Some(mut audio) = CoverFile::new(self.source.clone()) {
@@ -184,6 +204,16 @@ impl TrackCover {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(CoverFile, Arc<RenderImage>)> {
+        self.lookup(size, window, cx).flatten()
+    }
+    /// Like [`Self::image`], but tells a cover that is still loading
+    /// (`None`) from one the recording does not have (`Some(None)`).
+    pub fn lookup(
+        self,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Option<(CoverFile, Arc<RenderImage>)>> {
         if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
             cx.remove_asset::<Self>(&old);
         }
@@ -191,10 +221,10 @@ impl TrackCover {
         for file in sources.iter() {
             // Wait for the preferred source before requesting its fallback.
             if let Some(image) = CoverThumbnail::get(file, size, window, cx)? {
-                return Some((file.clone(), image));
+                return Some(Some((file.clone(), image)));
             }
         }
-        None
+        Some(None)
     }
 }
 /// One cover decoded to fit an edge from [`EDGES`].

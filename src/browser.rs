@@ -1727,7 +1727,7 @@ impl Browser {
         let catalog = self.catalog.read(cx);
         match location {
             Location::Folder(path) => breadcrumb::folder_label(path),
-            Location::Library(None) => "All Music".into(),
+            Location::Library(None) => "Tracks".into(),
             Location::Library(Some(r)) => catalog
                 .collection(*r)
                 .map_or_else(|| "Collection".into(), |c| c.root.name.clone()),

@@ -1158,7 +1158,7 @@ impl TableDelegate for Discs {
                 let releases = artist.releases;
                 return cell
                     .child(
-                        Icon::new(IconName::MicVocal)
+                        Icon::new(IconName::UserRound)
                             .size(px(16.))
                             .text_color(m.text_faint),
                     )

@@ -368,8 +368,8 @@ impl LibrarySearch {
             && (index == 0 || self.rows.hits[index - 1].target.group() != group);
         let icon = match hit.target {
             Target::Track(_) => IconName::Music,
-            Target::Artist(_) => IconName::User,
-            Target::Album(..) | Target::Release(..) => IconName::Disc3,
+            Target::Artist(_) => IconName::UserRound,
+            Target::Album(..) | Target::Release(..) => IconName::DiscAlbum,
             Target::Playlist(_) => IconName::ListMusic,
             Target::Collection(_) => IconName::Library,
         };

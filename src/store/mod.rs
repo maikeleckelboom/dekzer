@@ -25,6 +25,7 @@ use std::{
 };
 
 pub mod artists;
+pub mod artwork;
 mod identity;
 mod index;
 pub mod listening;
@@ -37,6 +38,7 @@ mod tests;
 mod worker;
 
 pub use artists::{ArtistId, ArtistRow};
+pub use artwork::CoverSource;
 pub use identity::NativeFile;
 pub use index::{Progress, Summary, index_root};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
