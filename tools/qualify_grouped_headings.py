@@ -1,15 +1,17 @@
 """Exercise grouped release and CD identity on a silent private Windows desktop."""
 import argparse
+import ctypes as C
 import json
 from pathlib import Path
 import sys
+import time
 import traceback
 
 from capture_music_presentation import seed, settings
-from capture_reference_workspaces import capture, named_controls, press, resize
+from capture_reference_workspaces import capture, mouse, named_controls, press, resize
 from private_desktop import run
 from qualify_music_browser import browser_states, click, close, history, launch, right_click, wait_for
-from qualify_spectrum import W, click_control
+from qualify_spectrum import W, click_control, print_window
 
 
 def snapshot(hwnd, output, name):
@@ -24,6 +26,26 @@ def centers(controls, prefix):
     found = [c for c in controls if c["name"].startswith(prefix)]
     return [W.POINT(c["x"] + c["width"] // 2, c["y"] + c["height"] // 2)
             for c in sorted(found, key=lambda c: c["y"])]
+
+
+def verify_tint(hwnd, release, disc, output, state):
+    # PrintWindow crops its image to DWM's visible frame. Sample the blank
+    # center of both release slices and of the neighboring disc divider.
+    frame = W.RECT()
+    result = C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame))
+    assert result == 0, result
+    x = release[0].x - frame.left
+    ys = [p.y - frame.top for p in (release[0], release[-1], disc)]
+    deadline = time.monotonic() + 3
+    while True:
+        image = print_window(hwnd)
+        colors = [image.getpixel((x, y)) for y in ys]
+        if colors[0] == colors[1] and colors[1] != colors[2]:
+            return colors
+        if time.monotonic() >= deadline:
+            image.save(output / f"{state}-tint-failure.png")
+            raise AssertionError(f"{state} release and disc background samples: {colors}")
+        time.sleep(0.1)
 
 
 def journey(exe, test_exe, output):
@@ -44,12 +66,15 @@ def journey(exe, test_exe, output):
         disc1 = centers(controls, "CD 1,")
         disc2 = centers(controls, "CD 2,")
         assert len(release) >= 2 and disc1 and disc2, [c["name"] for c in controls]
+        mouse(hwnd, 0x0200, release[-1], 0)
+        results["hover_rgb"] = verify_tint(hwnd, release, disc1[0], output, "hover")
         right_click(hwnd, W.POINT(release[-1].x, release[-1].y))
         wait_for(app, "Open Release")
         menu = {c["name"] for c in snapshot(hwnd, output, "release-menu")}
         assert "Play Release" in menu and "Open CD" not in menu and "Play CD" not in menu, menu
         press(hwnd, 0x1B)
         click_control(hwnd, release[-1])
+        results["selected_rgb"] = verify_tint(hwnd, release, disc1[0], output, "selection")
         press(hwnd, 0x28)
         press(hwnd, 0x0D)
         wait_for(app, "1, Overture, 3:06")
