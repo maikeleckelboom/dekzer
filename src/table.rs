@@ -335,7 +335,7 @@ pub const NO_MATCHES: &str = "No matching tracks";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum RowKey {
     Disc(DiscId),
-    /// A release in the Releases list, by its first disc.
+    /// A release heading or shelf entry, identified by its first disc.
     Release(DiscId),
     Link(crate::collection::ShelfLink),
     Artist(crate::store::ArtistId),
@@ -411,27 +411,41 @@ pub struct Sections(Arc<[Section]>);
 pub(crate) struct Section {
     /// The first row of the heading.
     header: usize,
-    /// The rows the heading spans: a release heading, a disc divider or both.
-    span: usize,
+    /// Physical rows occupied by this one selectable heading.
+    pub(crate) span: usize,
     end: usize,
-    /// Heading rows of the sections before this one.
     before: usize,
-    pub(crate) release: bool,
-    pub(crate) divider: bool,
-    /// Whether the section is one release among others in grouped tracks,
-    /// rather than a disc of a release page.
-    pub(crate) grouped: bool,
+    pub(crate) kind: Heading,
     pub(crate) disc: Arc<Disc>,
-    pub(crate) totals: Totals,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum Heading {
+    Album(Totals),
+    Divider { grouped: bool },
+}
+
 impl Section {
-    /// The heading's height in rows.
-    pub(crate) fn span(&self) -> usize {
-        self.span
+    pub(crate) fn release(&self) -> Option<&crate::collection::Membership> {
+        match self.kind {
+            Heading::Album(_) => self.disc.release.as_deref(),
+            Heading::Divider { .. } => None,
+        }
     }
-    /// The rows of the disc divider, after any release rows.
-    pub(crate) fn divider_rows(&self) -> usize {
-        self.span - usize::from(self.release) * RELEASE_ROWS
+
+    fn key(&self) -> RowKey {
+        match self.release() {
+            Some(member) => RowKey::Release(member.key.clone()),
+            None => RowKey::Disc(self.disc.id.clone()),
+        }
+    }
+
+    fn matches(&self, key: &RowKey) -> bool {
+        match (self.release(), key) {
+            (Some(member), RowKey::Release(id)) => member.key.same(id),
+            (None, RowKey::Disc(id)) => self.disc.id.same(id),
+            _ => false,
+        }
     }
 }
 impl Sections {
@@ -443,6 +457,19 @@ impl Sections {
         let release_of = |i: usize| groups[i].0.release.as_ref().map(|m| &m.key);
         let mut sections = Vec::with_capacity(groups.len());
         let (mut row, mut before) = (0, 0);
+        let mut push = |disc: &Arc<Disc>, kind, span, count| {
+            let end = row + span + count;
+            sections.push(Section {
+                header: row,
+                span,
+                end,
+                before,
+                kind,
+                disc: disc.clone(),
+            });
+            row = end;
+            before += span;
+        };
         for (i, (disc, count)) in groups.iter().enumerate() {
             let key = release_of(i);
             let continues = key.is_some() && i > 0 && release_of(i - 1) == key;
@@ -454,12 +481,11 @@ impl Sections {
                 Grouping::Discs if i > 0 => PAGE_DIVIDER_ROWS,
                 _ => 1,
             };
-            let span = usize::from(release) * RELEASE_ROWS + usize::from(divider) * divider_rows;
-            let mut totals = Totals {
-                complete: true,
-                ..Totals::default()
-            };
             if release {
+                let mut totals = Totals {
+                    complete: true,
+                    ..Totals::default()
+                };
                 let members = groups[i..]
                     .iter()
                     .enumerate()
@@ -470,26 +496,29 @@ impl Sections {
                     totals.duration += member.duration();
                     totals.complete &= member.is_complete();
                 }
+                push(
+                    disc,
+                    Heading::Album(totals),
+                    RELEASE_ROWS,
+                    if divider { 0 } else { *count },
+                );
             }
-            sections.push(Section {
-                header: row,
-                span,
-                end: row + span + count,
-                before,
-                release,
-                divider,
-                grouped: grouping == Grouping::Releases,
-                disc: disc.clone(),
-                totals,
-            });
-            row += span + count;
-            before += span;
+            if divider {
+                push(
+                    disc,
+                    Heading::Divider {
+                        grouped: grouping == Grouping::Releases,
+                    },
+                    divider_rows,
+                    *count,
+                );
+            }
         }
         Self(sections.into())
     }
     /// Every heading row.
     fn rows(&self) -> usize {
-        self.0.iter().map(Section::span).sum()
+        self.0.last().map_or(0, |s| s.before + s.span)
     }
     /// The section whose heading or tracks include `row`.
     fn locate(&self, row: usize) -> Option<&Section> {
@@ -501,8 +530,24 @@ impl Sections {
         let section = self.locate(row)?;
         (row < section.header + section.span).then(|| (section, row - section.header))
     }
-    fn header(&self, row: usize) -> Option<&Arc<Disc>> {
-        self.heading(row).map(|(section, _)| &section.disc)
+    /// Normalize a pointer hit or a keyboard step into a continuation row.
+    fn selection_target(
+        &self,
+        row: usize,
+        previous: Option<&RowKey>,
+        keyboard: bool,
+    ) -> Option<usize> {
+        let (section, slot) = self.heading(row)?;
+        if slot == 0 {
+            return None;
+        }
+        Some(
+            if keyboard && previous.is_some_and(|key| section.matches(key)) {
+                section.header + section.span
+            } else {
+                section.header
+            },
+        )
     }
     fn parent(&self, row: usize) -> Option<&Disc> {
         let section = self.locate(row)?;
@@ -542,8 +587,8 @@ impl Rows {
             }
     }
     fn key(&self, row: usize) -> Option<RowKey> {
-        if let Some(disc) = self.sections.header(row) {
-            return Some(RowKey::Disc(disc.id.clone()));
+        if let Some((section, _)) = self.sections.heading(row) {
+            return Some(section.key());
         }
         let ix = self.sections.data_index(row)?;
         match &self.data {
@@ -552,12 +597,12 @@ impl Rows {
         }
     }
     fn position(&self, k: &RowKey) -> Option<usize> {
-        if let RowKey::Disc(id) = k {
+        if matches!(k, RowKey::Disc(_) | RowKey::Release(_)) {
             return self
                 .sections
                 .0
                 .iter()
-                .find(|section| section.disc.id == *id)
+                .find(|section| section.matches(k))
                 .map(|section| section.header);
         }
         let ix = match (&self.data, k) {
@@ -622,7 +667,7 @@ impl Rows {
         let first = self.sections.display_index(0);
         let step = |i: usize| i.saturating_add_signed(direction).clamp(first, last);
         let mut next = current.map_or(first, step);
-        while self.sections.header(next).is_some() {
+        while self.sections.heading(next).is_some() {
             let after = step(next);
             if after == next {
                 break;
@@ -666,12 +711,15 @@ impl Selection {
         if marked.is_empty()
             && let Some(k) = primary
                 .and_then(|i| rows.key(i))
-                .filter(|k| !matches!(k, RowKey::Disc(_)))
+                .filter(|k| matches!(k, RowKey::Track(..) | RowKey::Key(_)))
         {
             marked.insert(k.clone());
             self.anchor = Some(k);
         }
-        let Some(clicked) = rows.key(at).filter(|k| !matches!(k, RowKey::Disc(_))) else {
+        let Some(clicked) = rows
+            .key(at)
+            .filter(|k| matches!(k, RowKey::Track(..) | RowKey::Key(_)))
+        else {
             return;
         };
         self.cursor = Some(clicked.clone());
@@ -687,7 +735,7 @@ impl Selection {
             marked.extend(
                 (from.min(at)..=from.max(at))
                     .filter_map(|i| rows.key(i))
-                    .filter(|k| !matches!(k, RowKey::Disc(_))),
+                    .filter(|k| matches!(k, RowKey::Track(..) | RowKey::Key(_))),
             );
             self.anchor.get_or_insert(clicked);
         } else {
@@ -710,7 +758,8 @@ pub struct MusicTable {
     /// one block across its rows.
     hovered_heading: Option<usize>,
     folder_sections: Sections,
-    pub programs: Arc<[Arc<Disc>]>,
+    programs: Arc<[Arc<Disc>]>,
+    playing_folder_release: Option<DiscId>,
     pub folder_page: Option<Page>,
     pub scanning_folder: Option<ScanningFolder>,
     pub layouts: Layouts,
@@ -780,13 +829,15 @@ pub fn set_rows_in_place(
 ) {
     let top = top_anchor(t);
     t.delegate_mut().set_rows(rows, sections, cx);
-    restore_anchor(t, top);
+    restore_anchor(t, &top);
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Viewport {
     pub(crate) anchor: Option<RowKey>,
     within_row: f32,
+    /// Physical continuation row within a logical heading. Older bookmarks start at its top.
+    heading_slot: usize,
     scroll: f32,
     horizontal: f32,
 }
@@ -801,6 +852,7 @@ impl Viewport {
         let first = (scroll / height) as usize;
         Self {
             anchor: (scroll > 0.).then(|| key(first)).flatten(),
+            heading_slot: 0,
             within_row: scroll - first as f32 * height,
             scroll,
             horizontal: (-f32::from(table.horizontal_scroll_handle.offset().x)).max(0.),
@@ -835,11 +887,28 @@ impl Viewport {
             })
     }
 }
-fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
-    Viewport::capture(t, t.delegate().row_height, |row| t.delegate().rows.key(row))
+pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
+    let rows = &t.delegate().rows;
+    let mut slot = 0;
+    let mut view = Viewport::capture(t, t.delegate().row_height, |row| {
+        slot = rows.sections.heading(row).map_or(0, |(_, slot)| slot);
+        rows.key(row)
+    });
+    view.heading_slot = slot;
+    view
 }
-fn restore_anchor(t: &TableState<MusicTable>, viewport: Viewport) {
-    viewport.restore(t, t.delegate().row_height, |key| t.delegate().position(key));
+pub(crate) fn restore_anchor(t: &TableState<MusicTable>, viewport: &Viewport) {
+    let rows = &t.delegate().rows;
+    viewport.restore(t, t.delegate().row_height, |key| {
+        let first = rows.position(key)?;
+        Some(
+            first
+                + rows
+                    .sections
+                    .heading(first)
+                    .map_or(0, |(s, _)| viewport.heading_slot.min(s.span - 1)),
+        )
+    });
 }
 /// Starts a newly opened view at its first row.
 pub fn scroll_to_top<D: TableDelegate>(t: &mut TableState<D>) {
@@ -986,6 +1055,7 @@ impl MusicTable {
             hovered_heading: None,
             compilation: false,
             programs: Arc::default(),
+            playing_folder_release: None,
             folder_page: None,
             scanning_folder: None,
             folder_sections: Sections::default(),
@@ -1257,7 +1327,7 @@ impl MusicTable {
                 let ix = selected.and_then(|k| t.delegate().rows.position(&k));
                 reselect(t, ix, cx);
                 t.delegate_mut().page_ticket.next();
-                restore_anchor(t, anchor);
+                restore_anchor(t, &anchor);
                 t.delegate_mut().request_rows(true, cx);
                 cx.notify();
                 Some((count, listing.duration))
@@ -1391,8 +1461,8 @@ impl MusicTable {
         Self::set_context(table, ContextKind::Release, cx);
         cx.notify();
     }
-    pub fn header(&self, ix: usize) -> Option<&Arc<Disc>> {
-        self.rows.sections.header(ix)
+    pub(crate) fn header(&self, ix: usize) -> Option<&Section> {
+        self.rows.sections.heading(ix).map(|(section, _)| section)
     }
     /// A heading spans several rows and is selected as one, by its first.
     /// When `row` is a later row of a heading, selects the heading, or the
@@ -1405,34 +1475,19 @@ impl MusicTable {
         keyboard: bool,
         cx: &mut Context<TableState<Self>>,
     ) -> bool {
-        let d = table.delegate();
-        let Some((first, span, _)) = d.heading_rows(row).filter(|(first, ..)| *first != row) else {
+        let Some(target) = table
+            .delegate()
+            .rows
+            .sections
+            .selection_target(row, previous, keyboard)
+        else {
             return false;
-        };
-        let from_heading = previous.and_then(|key| d.position(key)) == Some(first);
-        let target = if from_heading && keyboard {
-            (first + span).min(d.len().saturating_sub(1))
-        } else {
-            first
         };
         table.set_selected_row(target, cx);
         true
     }
-    /// For a row of a heading: its first row, the rows it spans, and
-    /// whether `ix` falls within its release identity rather than a disc.
-    pub fn heading_rows(&self, ix: usize) -> Option<(usize, usize, bool)> {
-        let (section, slot) = self.rows.sections.heading(ix)?;
-        Some((
-            section.header,
-            section.span(),
-            section.release && slot < RELEASE_ROWS,
-        ))
-    }
     pub fn selected_key(&self, ix: usize) -> Option<RowKey> {
         self.rows.key(ix)
-    }
-    pub fn row_height(&self) -> f32 {
-        self.row_height
     }
     pub fn bind_focus(
         table: &mut TableState<Self>,
@@ -1464,16 +1519,6 @@ impl MusicTable {
         self.rows.sections.display_index(0)
     }
     pub(crate) fn child_position(&self, key: &RowKey, id: &DiscId) -> Option<usize> {
-        if matches!(key, RowKey::Release(_))
-            && let Some(section) = self
-                .rows
-                .sections
-                .0
-                .iter()
-                .find(|s| s.disc.release.as_ref().is_some_and(|m| m.key.same(id)))
-        {
-            return Some(section.header);
-        }
         match (&self.rows.data, id) {
             (Contents::Library(p), DiscId::Library(id)) => {
                 let child = if matches!(key, RowKey::Release(_)) {
@@ -1635,13 +1680,61 @@ impl MusicTable {
             Contents::Library(p) => Targets::Keys(p.scope, p.keys.to_vec()),
         }
     }
+    pub fn set_folder_programs(&mut self, programs: Arc<[Arc<Disc>]>, cx: &App) {
+        if !Arc::ptr_eq(&self.programs, &programs) {
+            self.programs = programs;
+            self.update_playing_folder_release(cx);
+        }
+    }
+
+    /// Resolve membership once when the track or folder changes, including
+    /// discs hidden by a filter. Rendering a heading never scans the folder.
+    pub fn update_playing_folder_release(&mut self, cx: &App) {
+        self.playing_folder_release =
+            self.player
+                .read(cx)
+                .status
+                .track
+                .as_ref()
+                .and_then(|track| {
+                    self.programs
+                        .iter()
+                        .find(|d| d.id.contains(track))
+                        .and_then(|d| d.release.as_ref())
+                        .map(|m| m.key.clone())
+                });
+    }
+
+    fn heading_playing(&self, section: &Section, cx: &App) -> bool {
+        let Some(member) = section.release() else {
+            return self.disc_playing(&section.disc, cx);
+        };
+        let status = &self.player.read(cx).status;
+        let Some(track) = status.track.as_ref().filter(|_| status.playing) else {
+            return false;
+        };
+        match &member.key {
+            DiscId::Library(id) => self
+                .catalog
+                .read(cx)
+                .playing_disc(track)
+                .and_then(|d| d.release.as_ref())
+                .is_some_and(|r| r.first == *id),
+            id => self.playing_folder_release.as_ref() == Some(id),
+        }
+    }
+
     pub(crate) fn disc_playing(&self, disc: &Disc, cx: &App) -> bool {
         let status = &self.player.read(cx).status;
         let Some(track) = status.track.as_ref().filter(|_| status.playing) else {
             return false;
         };
         match disc.id {
-            DiscId::Library(id) => self.catalog.read(cx).playing_album(track) == Some(id),
+            DiscId::Library(id) => self
+                .catalog
+                .read(cx)
+                .playing_disc(track)
+                .is_some_and(|d| d.album == id),
             _ => disc.id.contains(track) && disc.tracks.iter().any(|t| t.same_item(track)),
         }
     }
@@ -1977,7 +2070,7 @@ impl TableColumns for MusicTable {
         t.delegate_mut().cycle_sort(field, cx);
         let ix = selected.and_then(|k| t.delegate().position(&k));
         reselect(t, ix, cx);
-        restore_anchor(t, viewport);
+        restore_anchor(t, &viewport);
     }
 }
 
@@ -2025,11 +2118,13 @@ impl TableDelegate for MusicTable {
         self.table_heading(ix, cx)
     }
     fn cell_label(&self, row: usize, col: usize, cx: &App) -> Option<SharedString> {
-        if let Some((section, slot)) = self.rows.sections.heading(row) {
+        if let Some(section) = self.header(row) {
+            if col != 0 {
+                return None;
+            }
             // The release rows name the release; a divider names its disc.
             let d = &section.disc;
-            let name = if section.release && slot < RELEASE_ROWS {
-                let t = section.totals;
+            let name = if let Heading::Album(t) = section.kind {
                 let extent = Disc::extent(t.discs, t.count, t.duration, t.complete);
                 match d.album_artist() {
                     Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
@@ -2042,12 +2137,10 @@ impl TableDelegate for MusicTable {
                     Disc::extent(1, d.count, d.duration(), d.is_complete())
                 )
             };
-            return (col == 0).then(|| {
-                if self.disc_playing(d, cx) {
-                    format!("{name} · Now playing").into()
-                } else {
-                    name.into()
-                }
+            return Some(if self.heading_playing(section, cx) {
+                format!("{name} · Now playing").into()
+            } else {
+                name.into()
             });
         }
         let t = self.rows.track(row)?;
@@ -2238,23 +2331,26 @@ impl TableDelegate for MusicTable {
         if let Some((section, slot)) = self.rows.sections.heading(row) {
             let disc = section.disc.clone();
             let first = section.header;
-            let span = section.span();
+            let span = section.span;
             let height = self.row_height;
-            let art = section.release.then(|| {
+            let album_heading = matches!(section.kind, Heading::Album(_));
+            let art = album_heading.then(|| {
                 let edge = crate::collection::heading_art(height);
                 disc.section_cover(edge, self.artwork_revision, window, cx)
                     .map(|(_, image)| image)
             });
-            let playing = self.disc_playing(&disc, cx);
+            let playing = self.heading_playing(section, cx);
             let hovered = self.hovered_heading == Some(first);
+            // Kit paints hover and selection on individual physical rows.
+            // Composite on the canvas so the whole logical heading owns its tint.
             let background = if primary {
-                if focused {
+                m.canvas.blend(if focused {
                     m.selected
                 } else {
-                    m.canvas.blend(m.selected.opacity(0.48))
-                }
+                    m.selected.opacity(0.48)
+                })
             } else if hovered {
-                m.hover
+                m.canvas.blend(m.hover)
             } else {
                 m.canvas
             };
@@ -2271,7 +2367,7 @@ impl TableDelegate for MusicTable {
             let block = disc
                 .heading(section, height, title_x, art.flatten(), playing, cx)
                 .h(px(height * span as f32))
-                .when(section.release && first > 0, |d| {
+                .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)
                 });
             // Every row of the heading draws the whole heading and shows the
@@ -2304,11 +2400,13 @@ impl TableDelegate for MusicTable {
                     cx.notify();
                 }))
                 .tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(format!(
-                        "{}  ·  {}",
-                        disc.title,
-                        disc.folder.display()
-                    ))
+                    gpui_kit::component::tooltip::Tooltip::new(
+                        if album_heading && disc.release.is_some() {
+                            disc.release_title().to_owned()
+                        } else {
+                            format!("{}  ·  {}", disc.title, disc.folder.display())
+                        },
+                    )
                     .build(w, cx)
                 });
         }
@@ -2452,8 +2550,25 @@ impl TableDelegate for MusicTable {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
-        if let Some(disc) = self.header(ix).cloned() {
-            return disc_menu(menu, &disc, self.browser.clone(), cx.weak_entity(), cx);
+        if let Some(section) = self.header(ix) {
+            if let Some(member) = section.release() {
+                return release_items(
+                    menu,
+                    member.key.clone(),
+                    member.title.clone(),
+                    section.disc.root,
+                    self.browser.clone(),
+                    cx.weak_entity(),
+                    cx,
+                );
+            }
+            return disc_menu(
+                menu,
+                &section.disc,
+                self.browser.clone(),
+                cx.weak_entity(),
+                cx,
+            );
         }
         let Some(track) = self.rows.track(ix).cloned() else {
             return menu;
@@ -2741,12 +2856,20 @@ mod tests {
             [3, 4, 6, 9]
         );
         let (first, _) = sections.heading(0).unwrap();
-        assert!(first.release && first.divider && first.span() == 3);
-        assert_eq!((first.totals.discs, first.totals.count), (2, 3));
-        let (second, slot) = sections.heading(5).unwrap();
-        assert!(!second.release && second.divider && slot == 0);
+        let super::Heading::Album(totals) = first.kind else {
+            panic!("expected a release heading")
+        };
+        assert_eq!((first.span, totals.discs, totals.count), (2, 2, 3));
+        for row in [2, 5] {
+            let (divider, slot) = sections.heading(row).unwrap();
+            assert!(matches!(
+                divider.kind,
+                super::Heading::Divider { grouped: true }
+            ));
+            assert_eq!((divider.span, slot), (1, 0));
+        }
         let (single, slot) = sections.heading(8).unwrap();
-        assert!(single.release && !single.divider && slot == 1);
+        assert!(matches!(single.kind, super::Heading::Album(_)) && slot == 1);
         let rows = Rows {
             sections,
             data: Contents::Folder {
@@ -2764,6 +2887,47 @@ mod tests {
         assert_eq!(rows.adjacent_track(Some(9), -1), Some(6));
         assert_eq!(rows.position(&rows.key(7).unwrap()), Some(7));
         assert_eq!(rows.key(8), rows.key(7));
+        let release = RowKey::Release(discs[0].release.as_ref().unwrap().key.clone());
+        let cd1 = RowKey::Disc(discs[0].id.clone());
+        let cd2 = RowKey::Disc(discs[1].id.clone());
+        for (row, expected, first) in [
+            (0, &release, 0),
+            (1, &release, 0),
+            (2, &cd1, 2),
+            (5, &cd2, 5),
+        ] {
+            assert_eq!(rows.key(row).as_ref(), Some(expected));
+            assert_eq!(rows.position(expected), Some(first));
+        }
+        // Down steps from the release to CD 1. Up from CD 1 and a pointer
+        // hit on the lower half both select the top of the release.
+        assert_eq!(
+            rows.sections.selection_target(1, Some(&release), true),
+            Some(2)
+        );
+        assert_eq!(rows.sections.selection_target(1, Some(&cd1), true), Some(0));
+        assert_eq!(
+            rows.sections.selection_target(1, Some(&release), false),
+            Some(0)
+        );
+        assert_eq!(
+            rows.sections.selection_target(2, Some(&release), true),
+            None
+        );
+        let mut selection = Selection::default();
+        selection.modify(&rows, Some(0), 3, false, true);
+        selection.modify(&rows, Some(3), 6, true, false);
+        assert_eq!(selection.len(), 3);
+        assert!(!selection.marked.contains(&release));
+        assert!(!selection.marked.contains(&cd2));
+        // Legacy bookmarks serialized the disc identity even for the first
+        // member. Restore that disc's own divider with the current row map.
+        let saved: RowKey =
+            serde_json::from_value(serde_json::json!({"Disc": discs[0].id})).unwrap();
+        assert_eq!(rows.position(&saved), Some(2));
+        let filtered = Sections::new([(discs[1].clone(), 1)], Grouping::Releases);
+        assert_eq!(filtered.heading(0).unwrap().0.key(), release);
+        assert_eq!(filtered.heading(2).unwrap().0.key(), cd2);
     }
     #[test]
     fn filtering_preserves_chapter_keys_and_indents_only_visible_children() {
@@ -2968,6 +3132,7 @@ mod tests {
     fn viewport_relocates_its_logical_row_and_keeps_the_pixel_remainder() {
         let viewport = Viewport {
             anchor: Some(RowKey::Key(617)),
+            heading_slot: 0,
             within_row: 12.5,
             scroll: 100.5,
             horizontal: 30.,

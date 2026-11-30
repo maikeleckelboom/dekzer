@@ -507,9 +507,9 @@ impl Catalog {
         .detach();
     }
 
-    pub fn playing_album(&self, track: &Track) -> Option<store::AlbumId> {
+    pub fn playing_disc(&self, track: &Track) -> Option<&store::query::RegisteredDisc> {
         self.playing_track.as_ref().filter(|t| t.same_item(track))?;
-        Some(self.playing_disc.as_ref()?.album)
+        self.playing_disc.as_ref()
     }
 
     pub fn collection(&self, id: RootId) -> Option<&Collection> {

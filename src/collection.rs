@@ -710,168 +710,167 @@ impl Disc {
         use crate::theme::size;
         let m = *materials(cx);
         let edge = heading_art(row);
-        let mut block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
-        if section.release {
-            let mut credit = Vec::new();
-            if let Some(artist) = self.album_artist() {
-                credit.push(artist.to_owned());
-            }
-            if let Some(year) = self.year {
-                credit.push(year.to_string());
-            }
-            let totals = section.totals;
-            block = block.child(
-                h_flex()
-                    .h(px(row * crate::table::RELEASE_ROWS as f32))
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .px(px(size::INSET))
-                    .gap(px(size::INSET))
-                    .child(crate::table::cover_tile(edge, art, cx))
-                    .child(
-                        gpui_kit::component::v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .gap(px(6.))
-                                    .child(
+        let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
+        match section.kind {
+            crate::table::Heading::Album(totals) => {
+                let mut credit = Vec::new();
+                if let Some(artist) = self.album_artist() {
+                    credit.push(artist.to_owned());
+                }
+                if let Some(year) = self.year {
+                    credit.push(year.to_string());
+                }
+                block.child(
+                    h_flex()
+                        .h(px(row * crate::table::RELEASE_ROWS as f32))
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .px(px(size::INSET))
+                        .gap(px(size::INSET))
+                        .child(crate::table::cover_tile(edge, art, cx))
+                        .child(
+                            gpui_kit::component::v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_size(px(size::TEXT))
+                                                .text_color(if playing { m.accent } else { m.text })
+                                                .child(self.release_title().to_owned()),
+                                        )
+                                        .when(playing, |d| d.child(crate::table::playing_icon(cx))),
+                                )
+                                .when(!credit.is_empty(), |d| {
+                                    d.child(
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(size::TEXT))
-                                            .text_color(if playing { m.accent } else { m.text })
-                                            .child(self.release_title().to_owned()),
+                                            .text_size(px(size::TEXT_SMALL))
+                                            .text_color(m.text_muted)
+                                            .child(credit.join("  ·  ")),
                                     )
-                                    .when(playing, |d| d.child(crate::table::playing_icon(cx))),
-                            )
-                            .when(!credit.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(size::TEXT_SMALL))
-                                        .text_color(m.text_muted)
-                                        .child(credit.join("  ·  ")),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(size::TEXT_SMALL))
-                            .text_color(m.text_faint)
-                            .font_features(crate::theme::tabular())
-                            .child(Self::extent(
-                                totals.discs,
-                                totals.count,
-                                totals.duration,
-                                totals.complete,
-                            )),
-                    ),
-            );
-        }
-        if section.divider {
-            let subtitle = self
-                .release
-                .as_ref()
-                .map(|m| m.subtitle.clone())
-                .filter(|s| !s.is_empty());
-            let extent = div()
-                .flex_shrink_0()
-                .text_size(px(size::TEXT_SMALL))
-                .text_color(m.text_faint)
-                .font_features(crate::theme::tabular())
-                .child(Self::extent(1, self.count, self.duration, self.complete));
-            let subtitle = subtitle.map(|subtitle| {
-                div()
-                    .min_w_0()
-                    .truncate()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(size::TEXT_SMALL))
+                                .text_color(m.text_faint)
+                                .font_features(crate::theme::tabular())
+                                .child(Self::extent(
+                                    totals.discs,
+                                    totals.count,
+                                    totals.duration,
+                                    totals.complete,
+                                )),
+                        ),
+                )
+            }
+            crate::table::Heading::Divider { grouped } => {
+                let subtitle = self
+                    .release
+                    .as_ref()
+                    .map(|m| m.subtitle.clone())
+                    .filter(|s| !s.is_empty());
+                let extent = div()
+                    .flex_shrink_0()
                     .text_size(px(size::TEXT_SMALL))
-                    .text_color(m.text_muted)
-                    .child(subtitle)
-            });
-            let playing_mark =
-                (playing && !section.release).then(|| crate::table::playing_icon(cx));
-            block = block.child(if section.grouped {
-                // Beneath its release's heading, a disc is a quiet divider:
-                // its glyph over the track numbers, its name over the titles.
-                h_flex()
-                    .relative()
-                    .h(px(row * section.divider_rows() as f32))
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .pl(px(title_x.max(size::INSET + size::ICON + size::GAP)))
-                    .pr(px(size::INSET))
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(size::INSET))
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                gpui_kit::component::Icon::new(IconName::Disc3)
-                                    .size(px(size::ICON_SMALL))
-                                    .text_color(if playing { m.accent } else { m.text_faint }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(size::TEXT_SMALL))
-                            .text_color(m.text_muted)
-                            .child(self.disc_label()),
-                    )
-                    .children(subtitle)
-                    .children(playing_mark)
-                    .child(div().flex_1())
-                    .child(extent)
-            } else {
-                // On a release page each disc opens a section of the album:
-                // space above it, its name at a heading size over the titles
-                // with what it holds beside it, and a rule beneath.
-                h_flex()
-                    .h(px(row * section.divider_rows() as f32))
-                    .w_full()
-                    .min_w_0()
-                    .items_end()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .max_w(px(crate::table::LISTING_WIDTH + 2. * size::INSET))
-                            .min_w_0()
-                            .h(px(row))
-                            .items_center()
-                            .pl(px(title_x))
-                            .pr(px(size::INSET))
-                            .gap(px(size::INSET))
-                            .border_b_1()
-                            .border_color(m.line)
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(DISC_HEADING))
-                                    .text_color(if playing { m.accent } else { m.text })
-                                    .child(self.disc_label()),
-                            )
-                            .children(subtitle)
-                            .children(playing_mark)
-                            .child(div().flex_1())
-                            .child(extent),
-                    )
-            });
+                    .text_color(m.text_faint)
+                    .font_features(crate::theme::tabular())
+                    .child(Self::extent(1, self.count, self.duration, self.complete));
+                let subtitle = subtitle.map(|subtitle| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(size::TEXT_SMALL))
+                        .text_color(m.text_muted)
+                        .child(subtitle)
+                });
+                let playing_mark = playing.then(|| crate::table::playing_icon(cx));
+                block.child(if grouped {
+                    // Beneath its release's heading, a disc is a quiet divider:
+                    // its glyph over the track numbers, its name over the titles.
+                    h_flex()
+                        .relative()
+                        .h(px(row * section.span as f32))
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .pl(px(title_x.max(size::INSET + size::ICON + size::GAP)))
+                        .pr(px(size::INSET))
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(size::INSET))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    gpui_kit::component::Icon::new(IconName::Disc3)
+                                        .size(px(size::ICON_SMALL))
+                                        .text_color(if playing { m.accent } else { m.text_faint }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(size::TEXT_SMALL))
+                                .text_color(m.text_muted)
+                                .child(self.disc_label()),
+                        )
+                        .children(subtitle)
+                        .children(playing_mark)
+                        .child(div().flex_1())
+                        .child(extent)
+                } else {
+                    // On a release page each disc opens a section of the album:
+                    // space above it, its name at a heading size over the titles
+                    // with what it holds beside it, and a rule beneath.
+                    h_flex()
+                        .h(px(row * section.span as f32))
+                        .w_full()
+                        .min_w_0()
+                        .items_end()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .max_w(px(crate::table::LISTING_WIDTH + 2. * size::INSET))
+                                .min_w_0()
+                                .h(px(row))
+                                .items_center()
+                                .pl(px(title_x))
+                                .pr(px(size::INSET))
+                                .gap(px(size::INSET))
+                                .border_b_1()
+                                .border_color(m.line)
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(DISC_HEADING))
+                                        .text_color(if playing { m.accent } else { m.text })
+                                        .child(self.disc_label()),
+                                )
+                                .children(subtitle)
+                                .children(playing_mark)
+                                .child(div().flex_1())
+                                .child(extent),
+                        )
+                })
+            }
         }
-        block
     }
     pub fn duration(&self) -> f64 {
         self.duration
