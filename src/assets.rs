@@ -32,6 +32,7 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         Download,
         FolderPlus,
+        FolderX,
         Pin,
         X,
         Pencil,

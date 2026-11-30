@@ -141,6 +141,12 @@ impl TrackCover {
 // GPUI's asset cache is explicitly owned. Evict both the loader and the
 // atlas image. Negative results and pending requests count against the cap.
 const CAPACITY: usize = 256;
+/// Resolved cover locations kept: a few paths each, so many more than
+/// decoded covers. Every visible playlist or collection may look through up
+/// to eight releases for four covers, and the sidebar, lists, headers and
+/// tables together must not push each other's locations out while they
+/// stay in view, or they would resolve again on every frame.
+const LOCATIONS: usize = 1024;
 /// Thumbnails are decoded at a few fixed edges, in device pixels, so a cover
 /// is decoded again only when its settled size needs a larger edge.
 const EDGES: [u32; 5] = [64, 96, 128, 192, 256];
@@ -161,7 +167,7 @@ fn touch<K: Clone + std::hash::Hash + Eq>(keys: &mut LinkedHashMap<K, ()>, key: 
         return None;
     }
     keys.insert(key.clone(), ());
-    (keys.len() > CAPACITY).then(|| keys.pop_front().unwrap().0)
+    (keys.len() > LOCATIONS).then(|| keys.pop_front().unwrap().0)
 }
 fn edges(requested: Requested) -> impl DoubleEndedIterator<Item = usize> {
     (0..EDGES.len()).filter(move |i| requested & 1 << i != 0)
@@ -438,14 +444,14 @@ mod tests {
     #[test]
     fn cache_retains_a_shared_source_and_evicts_the_oldest_other_source() {
         let mut keys = LinkedHashMap::new();
-        for k in 0..CAPACITY {
+        for k in 0..LOCATIONS {
             assert!(touch(&mut keys, &k).is_none());
         }
         for _ in 0..13 {
             assert!(touch(&mut keys, &0).is_none());
         }
-        assert_eq!(touch(&mut keys, &CAPACITY), Some(1));
-        assert_eq!(keys.len(), CAPACITY);
+        assert_eq!(touch(&mut keys, &LOCATIONS), Some(1));
+        assert_eq!(keys.len(), LOCATIONS);
     }
     #[test]
     fn covers_decode_at_few_edges_and_evict_by_pixels() {
