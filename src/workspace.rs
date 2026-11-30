@@ -306,12 +306,12 @@ impl Workspace {
         });
         let locations = cx
             .new(|cx| Locations::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
-        let identities = {
-            let saved = std::mem::take(&mut saved.identities);
-            let dir = profile::location().and_then(|p| p.parent().map(|dir| dir.join("Artwork")));
-            let catalog = catalog.clone();
-            cx.new(|cx| Identities::new(saved, dir, catalog, cx))
-        };
+        let identities = Identities::install(
+            crate::store::Store::location().as_deref(),
+            std::mem::take(&mut saved.identities),
+            catalog.clone(),
+            cx,
+        );
         let services = Services {
             field_readouts: cx.new(|_| Default::default()),
             player: player.clone(),
@@ -319,7 +319,6 @@ impl Workspace {
             catalog: catalog.clone(),
             locations: locations.clone(),
             router: router.clone(),
-            identities: identities.clone(),
         };
         // Every type can be rebuilt from a saved layout by its key.
         for ty in panels::TYPES.iter().copied() {
@@ -356,8 +355,7 @@ impl Workspace {
             cx.subscribe(&locations, |s: &mut Self, _, _: &LocationsChanged, cx| {
                 s.schedule_save(cx)
             }),
-            cx.subscribe_in(&identities, window, |s: &mut Self, _, e, w, cx| match e {
-                IdentityEvent::Changed => s.schedule_save(cx),
+            cx.subscribe_in(&identities, window, |_: &mut Self, _, e, w, cx| match e {
                 IdentityEvent::Notice(text) => w.push_notification(text.clone(), cx),
             }),
             cx.observe(&router, |s: &mut Self, _, cx| {
@@ -1220,7 +1218,7 @@ impl Workspace {
             window: self.prefs,
             collection: router.template.prefs.clone(),
             expanded: locations.expanded(cx),
-            identities: self.services.identities.read(cx).saved().clone(),
+            identities: Default::default(),
         }
     }
     /// What a library action applies to: the table's selection, or the
@@ -1402,11 +1400,16 @@ impl Workspace {
         let listening = self.listening.clone();
         // All personal edits issued before Quit must reach SQLite before process exit.
         let flushed = self.services.catalog.read(cx).handle().map(|s| s.drain());
+        // Cover choices too, including an image being stored.
+        let identities = crate::artwork::identity::authority(cx).and_then(|i| i.read(cx).drain());
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     if let Some(flushed) = flushed {
                         flushed.await?;
+                    }
+                    if let Some(identities) = identities {
+                        identities.await?;
                     }
                     snapshot.queue = commands.snapshot()?;
                     let history = listening.map_or(Ok(()), |writer| {

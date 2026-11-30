@@ -13,7 +13,10 @@ use std::{
 };
 
 const MAX_BYTES: usize = 12 * 1024 * 1024;
-fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
+/// Every decode of an original, for thumbnails and for images the listener
+/// chooses, shares this budget. Each decode is bounded by [`decode`]'s limits.
+pub(crate) static DECODERS: async_lock::Semaphore = async_lock::Semaphore::new(2);
+pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     if data.len() > MAX_BYTES {
         return None;
     }
@@ -39,7 +42,7 @@ fn thumbnail(data: &[u8], edge: u32) -> Option<Vec<u8>> {
     image.write_to(&mut out, ImageFormat::Png).ok()?;
     Some(out.into_inner())
 }
-fn file_bytes(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
@@ -204,7 +207,9 @@ impl TrackCover {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(CoverFile, Arc<RenderImage>)> {
-        self.lookup(size, window, cx).flatten()
+        self.lookup(size, window, cx)
+            .flatten()
+            .map(|(file, cover)| (file, cover.image))
     }
     /// Like [`Self::image`], but tells a cover that is still loading
     /// (`None`) from one the recording does not have (`Some(None)`).
@@ -213,15 +218,15 @@ impl TrackCover {
         size: f32,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Option<(CoverFile, Arc<RenderImage>)>> {
+    ) -> Option<Option<(CoverFile, Cover)>> {
         if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
             cx.remove_asset::<Self>(&old);
         }
         let sources = window.use_asset::<Self>(&self, cx)?;
         for file in sources.iter() {
             // Wait for the preferred source before requesting its fallback.
-            if let Some(image) = CoverThumbnail::get(file, size, window, cx)? {
-                return Some(Some((file.clone(), image)));
+            if let Some(cover) = CoverThumbnail::cover(file, size, window, cx)? {
+                return Some(Some((file.clone(), cover)));
             }
         }
         Some(None)
@@ -233,6 +238,67 @@ pub struct Thumbnail {
     file: CoverFile,
     edge: u32,
 }
+
+/// What a picture looks like, in a few bytes: the direction of brightness
+/// changes on a 9 by 8 grid, and its average color. The same artwork
+/// embedded in two recordings, or saved twice at different sizes or
+/// locations, gives matching prints, so a mosaic can show it once. It is
+/// computed from the thumbnail already being decoded, never by reading an
+/// original again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fingerprint {
+    /// One bit per neighboring pair of cells: whether brightness falls
+    /// clearly from left to right. Nearly equal cells read as level, so
+    /// resampling noise in flat areas does not flip bits.
+    shape: u64,
+    /// Average red, green and blue, each in 32 steps.
+    tone: [u8; 3],
+}
+impl Fingerprint {
+    pub fn of(image: &image::DynamicImage) -> Self {
+        let grid = image
+            .resize_exact(9, 8, image::imageops::FilterType::Triangle)
+            .into_rgb8();
+        let luma = |x: u32, y: u32| {
+            let [r, g, b] = grid.get_pixel(x, y).0.map(i32::from);
+            (r * 299 + g * 587 + b * 114) / 1000
+        };
+        let mut shape = 0u64;
+        for y in 0..8 {
+            for x in 0..8 {
+                shape = shape << 1 | u64::from(luma(x, y) - luma(x + 1, y) > 3);
+            }
+        }
+        let mut sum = [0u32; 3];
+        for pixel in grid.pixels() {
+            for (total, channel) in sum.iter_mut().zip(pixel.0) {
+                *total += u32::from(channel);
+            }
+        }
+        Self {
+            shape,
+            tone: sum.map(|total| (total / 72 / 8) as u8),
+        }
+    }
+    /// Whether two prints show the same picture: a few cells may differ
+    /// after resampling, and the average color hardly at all.
+    pub fn matches(&self, other: &Self) -> bool {
+        (self.shape ^ other.shape).count_ones() <= 4
+            && self
+                .tone
+                .iter()
+                .zip(other.tone)
+                .all(|(a, b)| a.abs_diff(b) <= 1)
+    }
+}
+
+/// A decoded thumbnail and its fingerprint.
+#[derive(Clone)]
+pub struct Cover {
+    pub image: Arc<RenderImage>,
+    pub print: Fingerprint,
+}
+
 pub struct CoverThumbnail;
 impl CoverThumbnail {
     /// The thumbnail of `file` for `size` logical pixels: `None` while it
@@ -244,6 +310,15 @@ impl CoverThumbnail {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Option<Arc<RenderImage>>> {
+        Self::cover(file, size, window, cx).map(|cover| cover.map(|c| c.image))
+    }
+    /// Like [`Self::get`], with the cover's fingerprint.
+    pub fn cover(
+        file: &CoverFile,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Option<Cover>> {
         if let Some(d) = crate::diagnostics::get() {
             d.cover_requests
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -267,8 +342,8 @@ impl CoverThumbnail {
                         file: old.clone(),
                         edge: EDGES[edge],
                     };
-                    if let Some(Some(image)) = cx.fetch_asset::<Self>(&old) {
-                        cx.drop_image(image, Some(window));
+                    if let Some(Some(cover)) = cx.fetch_asset::<Self>(&old) {
+                        cx.drop_image(cover.image, Some(window));
                     }
                     cx.remove_asset::<Self>(&old);
                 }
@@ -286,14 +361,13 @@ impl CoverThumbnail {
 }
 impl Asset for CoverThumbnail {
     type Source = Thumbnail;
-    type Output = Option<Arc<RenderImage>>;
+    type Output = Option<Cover>;
     fn load(cover: Thumbnail, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         cover.render()
     }
 }
 impl Thumbnail {
-    async fn render(self) -> Option<Arc<RenderImage>> {
-        static DECODERS: async_lock::Semaphore = async_lock::Semaphore::new(2);
+    async fn render(self) -> Option<Cover> {
         let _permit = DECODERS.acquire().await;
         if let Some(d) = crate::diagnostics::get() {
             d.cover_loads
@@ -306,11 +380,15 @@ impl Thumbnail {
         } else {
             decode(&file_bytes(&file.path)?, edge)?
         };
+        let print = Fingerprint::of(&image);
         let mut bgra = image.into_rgba8();
         for pixel in bgra.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
-        Some(Arc::new(RenderImage::new([image::Frame::new(bgra)])))
+        Some(Cover {
+            image: Arc::new(RenderImage::new([image::Frame::new(bgra)])),
+            print,
+        })
     }
 }
 
@@ -411,6 +489,34 @@ mod tests {
         assert_eq!(evicted.len(), 16);
         assert_eq!(covers.images.back().map(|(_, r)| *r), Some(0b10001));
         assert_eq!(covers.pixels, PIXELS);
+    }
+    #[test]
+    fn the_same_picture_has_one_fingerprint_at_any_size_or_location() {
+        let art = |w: u32, h: u32, flip: bool| {
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
+                let (x, y) = (x * 64 / w, y * 64 / h);
+                let v = if flip { 63 - x } else { x };
+                image::Rgb([(v * 4) as u8, (y * 3) as u8, ((x ^ y) * 4) as u8])
+            }))
+        };
+        let original = art(600, 600, false);
+        let embedded = art(300, 300, false);
+        assert_eq!(Fingerprint::of(&original), Fingerprint::of(&embedded));
+        // A cover decoded at two thumbnail edges agrees with itself.
+        assert_eq!(
+            Fingerprint::of(&original.thumbnail(64, 64)),
+            Fingerprint::of(&original.thumbnail(192, 192))
+        );
+        assert_ne!(
+            Fingerprint::of(&original),
+            Fingerprint::of(&art(600, 600, true))
+        );
+        // Flat pictures differ by tone.
+        let flat = |v: u8| {
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 32, image::Rgb([v; 3])))
+        };
+        assert_ne!(Fingerprint::of(&flat(0)), Fingerprint::of(&flat(255)));
+        assert_eq!(Fingerprint::of(&flat(30)), Fingerprint::of(&flat(30)));
     }
     #[test]
     fn small_originals_are_not_enlarged() {

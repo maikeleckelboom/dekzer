@@ -72,8 +72,11 @@ pub struct Profile {
     pub collection: crate::collection::ViewPrefs,
     /// Folders open in Locations.
     pub expanded: Vec<String>,
-    /// The playlist and collection identities the listener chose.
-    pub identities: crate::artwork::identity::Saved,
+    /// Cover choices an earlier build saved here. They are adopted once by
+    /// the identity store beside the library, which now keeps them, and are
+    /// not written again.
+    #[serde(skip_serializing)]
+    pub identities: crate::artwork::identity::Choices,
 }
 impl Default for Profile {
     fn default() -> Self {

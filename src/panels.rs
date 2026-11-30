@@ -560,7 +560,6 @@ pub struct Services {
     pub catalog: Entity<Catalog>,
     pub locations: Entity<locations::Locations>,
     pub router: Entity<Router>,
-    pub identities: Entity<crate::artwork::identity::Identities>,
 }
 
 #[cfg(test)]
