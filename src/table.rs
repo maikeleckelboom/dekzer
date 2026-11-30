@@ -1268,6 +1268,11 @@ impl MusicTable {
         };
         let child = p.requested_child;
         let listing = store.query(&self.keys_ticket, generation, move |s| {
+            if let Some(trace) = crate::diagnostics::get() {
+                trace
+                    .track_listings
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             let (listing, albums) = s.table_listing(&q, grouped, child)?;
             let groups: Vec<_> = albums
                 .into_iter()
@@ -1358,6 +1363,11 @@ impl MusicTable {
             .collect();
         if wanted.is_empty() {
             return;
+        }
+        if let Some(trace) = crate::diagnostics::get() {
+            trace
+                .track_pages
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let generation = self.page_ticket.next();
         let view = self.view;
@@ -2203,6 +2213,14 @@ impl TableDelegate for MusicTable {
             .min_w_0()
             .when(f.right_aligned(), |d| d.justify_end());
         let Some(t) = self.rows.track(row).cloned() else {
+            if f == Field::Title
+                && let Some(trace) = crate::diagnostics::get()
+                && matches!(self.rows.key(row), Some(RowKey::Key(_)))
+            {
+                trace
+                    .missing_title_cells
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             return cell.into_any_element();
         };
         let unreadable = matches!(self.rows.data, Contents::Folder { .. })
