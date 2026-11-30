@@ -61,6 +61,10 @@ pub struct Identities {
     revision: u64,
     /// Subjects with an image import outstanding, with its revision.
     importing: HashMap<Subject, u64>,
+    /// Choices an earlier build saved with this session's workspace file.
+    /// The workspace keeps saving them until the store confirms it has
+    /// adopted them, so a failure to open the store loses nothing.
+    legacy: Choices,
     _catalog: Subscription,
 }
 impl EventEmitter<IdentityEvent> for Identities {}
@@ -68,9 +72,10 @@ impl EventEmitter<IdentityEvent> for Identities {}
 impl Identities {
     /// Opens the identity store beside the library at `library` and makes
     /// the result the application's authority. `legacy` holds choices an
-    /// earlier build saved with the workspace profile.
+    /// earlier build saved with the workspace file named `source`.
     pub fn install(
         library: Option<&Path>,
+        source: String,
         legacy: Choices,
         catalog: Entity<Catalog>,
         cx: &mut App,
@@ -79,15 +84,20 @@ impl Identities {
             store::Handle::spawn(
                 library.with_file_name("identities.sqlite3"),
                 library.with_file_name("Artwork"),
-                legacy,
             )
         });
-        let this = cx.new(|cx| Self::new(store, catalog, cx));
+        let this = cx.new(|cx| Self::new(store, source, legacy, catalog, cx));
         cx.set_global(Authority(this.clone()));
         this
     }
 
-    fn new(store: Option<store::Handle>, catalog: Entity<Catalog>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        store: Option<store::Handle>,
+        source: String,
+        legacy: Choices,
+        catalog: Entity<Catalog>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscription = cx.subscribe(&catalog, |s: &mut Self, catalog, e, cx| match e {
             CatalogEvent::Removed(subject) => s.forget(*subject, cx),
             CatalogEvent::Duplicated { from, to } => s.copy(*from, *to, cx),
@@ -106,16 +116,20 @@ impl Identities {
             revisions: HashMap::new(),
             revision: 0,
             importing: HashMap::new(),
+            legacy,
             _catalog: subscription,
         };
         if let Some(store) = this.store.clone() {
-            let loaded = store.call(|ledger| ledger.load());
+            let legacy = this.legacy.clone();
+            let loaded = store.call(move |ledger| ledger.load(&source, &legacy));
             cx.spawn(async move |this, cx| {
                 let loaded = loaded.await;
                 let _ = this.update(cx, |s, cx| {
                     s.ready = true;
                     match loaded {
                         Ok(choices) => {
+                            // Adopted: the workspace may stop saving them.
+                            s.legacy = Choices::default();
                             // A choice made while the store loaded wins.
                             for (subject, identity) in choices.iter() {
                                 if !s.revisions.contains_key(&subject) {
@@ -148,6 +162,11 @@ impl Identities {
     /// Whether an image chosen for `subject` is still being prepared.
     pub fn importing(&self, subject: Subject) -> bool {
         self.importing.contains_key(&subject)
+    }
+    /// Choices an earlier build saved with the workspace that the store has
+    /// not yet confirmed adopting.
+    pub fn legacy(&self) -> &Choices {
+        &self.legacy
     }
     /// Resolves once every choice made so far is stored.
     pub fn drain(&self) -> Option<impl Future<Output = anyhow::Result<()>> + use<>> {
@@ -225,12 +244,18 @@ impl Identities {
     /// A duplicated playlist starts with the identity of its original,
     /// sharing any image.
     fn copy(&mut self, from: Subject, to: Subject, cx: &mut Context<Self>) {
-        if let Some(identity) = self.choices.get(from).cloned() {
-            self.supersede(to);
-            self.choices.set(to, Some(identity));
-            cx.notify();
-        }
-        self.record(cx, move |ledger| ledger.copy(from, to), |_, _, _| {});
+        let revision = self.supersede(to);
+        self.record(
+            cx,
+            move |ledger| ledger.copy(from, to),
+            move |s, identity, cx| {
+                if s.revisions.get(&to) == Some(&revision) {
+                    s.choices.set(to, identity);
+                    s.locate_images(cx);
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Forgets choices for subjects deleted while no session was running.
@@ -326,45 +351,50 @@ impl Identities {
                 if s.revisions.get(&subject) != Some(&revision) {
                     return;
                 }
-                s.importing.remove(&subject);
-                cx.notify();
-                if !s.catalog.read(cx).exists(subject) {
-                    return;
-                }
-                let Some(prepared) = prepared else {
-                    cx.emit(IdentityEvent::Notice(
-                        "That file could not be read as a PNG or JPEG image.".into(),
-                    ));
+                let exists = s.catalog.read(cx).exists(subject);
+                let Some(prepared) = prepared.filter(|_| exists) else {
+                    s.importing.remove(&subject);
+                    cx.notify();
+                    if exists {
+                        cx.emit(IdentityEvent::Notice(
+                            "That file could not be read as a PNG or JPEG image.".into(),
+                        ));
+                    }
                     return;
                 };
-                let name = prepared.name.clone();
-                s.choices
-                    .set(subject, Some(Identity::Image { file: name.clone() }));
-                s.forget_unused_images();
-                s.record(
-                    cx,
-                    move |ledger| {
-                        Ok(ledger
-                            .adopt(subject, &prepared)
-                            .map_err(|e| format!("{e:#}")))
-                    },
-                    move |s, adopted, cx| {
-                        let file = match adopted {
-                            Ok(file) => Some(file),
-                            Err(e) => {
-                                cx.emit(IdentityEvent::Notice(format!(
-                                    "The image could not be stored: {e}"
-                                )));
-                                None
+                // The identity changes only once the store has the image.
+                // Until then the previous identity stays, and stays if
+                // storing fails.
+                let store = s.store.clone();
+                let Some(store) = store else {
+                    return;
+                };
+                let adopted = store.call(move |ledger| ledger.adopt(subject, &prepared));
+                cx.spawn(async move |this, cx| {
+                    let adopted = adopted.await;
+                    let _ = this.update(cx, |s, cx| {
+                        let current = s.revisions.get(&subject) == Some(&revision);
+                        if current {
+                            s.importing.remove(&subject);
+                        }
+                        match adopted {
+                            // A newer choice was sent after this one, so the
+                            // store already holds it in its place.
+                            Ok(_) if !current => {}
+                            Ok((name, file)) => {
+                                s.choices
+                                    .set(subject, Some(Identity::Image { file: name.clone() }));
+                                s.images.insert(name, Some(file));
+                                s.forget_unused_images();
                             }
-                        };
-                        // Shown as missing if it could not be stored.
-                        if s.choices.uses(&name) {
-                            s.images.insert(name, file);
+                            Err(e) => cx.emit(IdentityEvent::Notice(format!(
+                                "The image could not be stored: {e:#}"
+                            ))),
                         }
                         cx.notify();
-                    },
-                );
+                    });
+                })
+                .detach();
             });
         })
         .detach();

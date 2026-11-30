@@ -308,6 +308,9 @@ impl Workspace {
             .new(|cx| Locations::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
         let identities = Identities::install(
             crate::store::Store::location().as_deref(),
+            file.as_ref()
+                .and_then(|f| f.path().file_name())
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             std::mem::take(&mut saved.identities),
             catalog.clone(),
             cx,
@@ -1218,7 +1221,9 @@ impl Workspace {
             window: self.prefs,
             collection: router.template.prefs.clone(),
             expanded: locations.expanded(cx),
-            identities: Default::default(),
+            identities: crate::artwork::identity::authority(cx)
+                .map(|i| i.read(cx).legacy().clone())
+                .unwrap_or_default(),
         }
     }
     /// What a library action applies to: the table's selection, or the

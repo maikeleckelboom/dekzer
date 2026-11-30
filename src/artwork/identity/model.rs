@@ -197,7 +197,6 @@ impl Choices {
                     .map(|(id, i)| (Subject::Collection(*id), i)),
             )
     }
-    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.playlists.is_empty() && self.collections.is_empty()
     }

@@ -72,10 +72,10 @@ pub struct Profile {
     pub collection: crate::collection::ViewPrefs,
     /// Folders open in Locations.
     pub expanded: Vec<String>,
-    /// Cover choices an earlier build saved here. They are adopted once by
-    /// the identity store beside the library, which now keeps them, and are
-    /// not written again.
-    #[serde(skip_serializing)]
+    /// Cover choices an earlier build saved here. The identity store beside
+    /// the library adopts them; until it confirms that, they are saved here
+    /// unchanged, so failing to open the store loses nothing.
+    #[serde(skip_serializing_if = "crate::artwork::identity::Choices::is_empty")]
     pub identities: crate::artwork::identity::Choices,
 }
 impl Default for Profile {
@@ -196,6 +196,9 @@ impl ProfileFile {
             }
         }
     }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
     pub fn commit(&self, revision: u64, snapshot: &Profile) -> anyhow::Result<()> {
         let mut committed = self.committed.lock().unwrap();
         if revision > *committed {
@@ -251,6 +254,20 @@ mod tests {
         for key in ["detailed_levels", "wave_layout", "show_levels"] {
             assert!(saved.get(key).is_none(), "{key}");
         }
+    }
+    #[test]
+    fn earlier_cover_choices_are_saved_unchanged_until_adopted() {
+        let saved = serde_json::json!({
+            "identities": {"collections": {"1": {"kind": "symbol", "symbol": "folder", "tint": "red"}}}
+        });
+        let p: Profile = serde_json::from_value(saved.clone()).unwrap();
+        // While the identity store has not confirmed adopting them, a save
+        // writes them back as they were.
+        let written = serde_json::to_value(&p).unwrap();
+        assert_eq!(written["identities"], saved["identities"]);
+        // Once adopted, the workspace snapshot carries none and omits them.
+        let adopted = serde_json::to_value(Profile::default()).unwrap();
+        assert!(adopted.get("identities").is_none());
     }
     #[test]
     fn late_snapshot_cannot_overwrite_shutdown() {

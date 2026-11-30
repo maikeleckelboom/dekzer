@@ -46,7 +46,7 @@ def rows(output, playlist):
     db = sqlite3.connect(f"file:{output / 'identities.sqlite3'}?mode=ro", uri=True)
     try:
         return dict(db.execute("SELECT kind || ':' || subject, identity FROM identities").fetchall()), \
-            [r[0] for r in db.execute("SELECT name FROM images ORDER BY name")]
+            [r[0] for r in db.execute("SELECT file FROM images ORDER BY file")]
     finally:
         db.close()
 
@@ -71,8 +71,10 @@ for ($i=0; $i -lt $all.Count; $i++) { $r = $all.Item($i).Current.BoundingRectang
 
 
 def stored(output):
+    """The content digests of the images in the Artwork folder. Each stored
+    image has a file of its own, named by its digest and its row."""
     folder = output / "Artwork"
-    return sorted(p.name for p in folder.glob("*.png")) if folder.is_dir() else []
+    return sorted(p.stem.split("-")[0] for p in folder.glob("*.png")) if folder.is_dir() else []
 
 
 def until(condition, timeout=15, message="condition"):
@@ -198,7 +200,7 @@ def journey(exe, library, name, output):
         until(lambda: stored(output) == first, message="the newer choice")
         time.sleep(6)
         assert stored(output) == first, stored(output)
-        assert json.loads(rows(output, playlist)[0][key])["file"] == first[0]
+        assert json.loads(rows(output, playlist)[0][key])["file"].startswith(first[0])
         # Reset while an import is prepared: the reset stands.
         choose(process, pictures["large"])
         click_control(hwnd, wait_for(process, "Reset to Default")[1])

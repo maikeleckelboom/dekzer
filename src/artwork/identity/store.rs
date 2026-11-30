@@ -7,17 +7,24 @@
 //! library's own schema would make every existing library unreadable by
 //! this build, so identities have a database of their own.
 //!
-//! Authored images are published and reclaimed inside the database
-//! transaction that references or releases them:
+//! A file cannot take part in a database transaction, so authored images
+//! follow an order in which no crash or rollback can leave a reference to a
+//! missing file:
 //!
-//! - An image file is written, flushed and renamed into place before the
-//!   transaction that first refers to it commits. A crash before the commit
-//!   leaves at most an unreferenced file, never a reference without one.
-//! - A file is deleted only while the transaction that proves nothing
-//!   refers to it holds the write lock, so no session can adopt it in
-//!   between. If deleting fails, the image stays registered and is retried
-//!   when the store next opens.
-//! - Files the store never registered are left alone.
+//! - **Publication.** Each stored image has a file of its own, named by its
+//!   content digest and its row. The file is written, flushed and renamed
+//!   into place before the transaction that registers it and first refers
+//!   to it commits. A crash before the commit leaves at most a file nothing
+//!   refers to, which the store never deletes.
+//! - **Reuse.** Choosing a picture that is already stored refers to that
+//!   image again only if its file still holds exactly that content.
+//! - **Reclamation.** Nothing is deleted while a reference is being removed.
+//!   Once that transaction has committed, a second transaction checks again
+//!   that nothing refers to the image and marks it as reclaimed. A marked
+//!   image is never referred to again, by this session or any other: a new
+//!   choice of the same picture stores a new file. Only then is the file
+//!   deleted, and its row after it. Work interrupted at any step is
+//!   finished when the store next opens.
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
 use super::model::{Choices, Identity, Subject};
@@ -30,7 +37,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const SCHEMA: &str = "
 CREATE TABLE identities(
     kind INTEGER NOT NULL,
@@ -40,8 +47,17 @@ CREATE TABLE identities(
     PRIMARY KEY(kind, subject)
 ) WITHOUT ROWID;
 CREATE INDEX identity_images ON identities(image) WHERE image IS NOT NULL;
--- Authored images this store owns, by file name in its image folder.
-CREATE TABLE images(name TEXT PRIMARY KEY) WITHOUT ROWID;
+-- Authored images this store owns, by file name in its image folder, with
+-- the digest of their content. A reclaimed image is never referred to again.
+CREATE TABLE images(
+    id INTEGER PRIMARY KEY,
+    file TEXT NOT NULL UNIQUE,
+    digest TEXT NOT NULL,
+    reclaimed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX image_digests ON images(digest) WHERE reclaimed = 0;
+-- Workspace files whose earlier cover choices have been adopted.
+CREATE TABLE adopted(source TEXT PRIMARY KEY) WITHOUT ROWID;
 ";
 
 /// Edge of an authored image, in pixels: enough for a large header at 200 %
@@ -63,20 +79,32 @@ fn subject(kind: i64, id: i64) -> Option<Subject> {
 }
 
 /// The path of the authored image `name`, if `name` is one the store could
-/// have written: a content digest in lowercase hexadecimal.
+/// have written: a content digest in lowercase hexadecimal, optionally
+/// followed by its row.
 pub fn image_path(dir: &Path, name: &str) -> Option<PathBuf> {
     let stem = name.strip_suffix(".png")?;
-    ((16..=64).contains(&stem.len())
-        && stem
+    let (digest, row) = stem.split_once('-').unwrap_or((stem, "0"));
+    ((16..=64).contains(&digest.len())
+        && digest
             .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && !row.is_empty()
+        && row.len() <= 19
+        && row.bytes().all(|b| b.is_ascii_digit()))
     .then(|| dir.join(name))
 }
 
-/// A chosen image, bounded and encoded, named by its content but not yet
-/// written anywhere.
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A chosen image, bounded and encoded, with the digest of its content, but
+/// not yet written anywhere.
 pub struct Prepared {
-    pub name: String,
+    pub digest: String,
     png: Vec<u8>,
 }
 
@@ -87,27 +115,59 @@ pub fn prepare(path: &Path) -> Option<Prepared> {
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     let png = png.into_inner();
-    let digest = Sha256::digest(&png);
-    let name = digest[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
-        + ".png";
-    Some(Prepared { name, png })
+    Some(Prepared {
+        digest: digest(&png),
+        png,
+    })
+}
+
+/// Points where tests interrupt the store, as a crash or failure would.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Before a transaction that changes references commits.
+    BeforeCommit,
+    /// After an image is marked as reclaimed, before its file is deleted.
+    AfterMark,
+    /// Deleting a reclaimed image's file fails.
+    Remove,
+}
+
+/// Where a test interrupts the store; nothing outside tests.
+#[derive(Default)]
+struct Faults {
+    #[cfg(test)]
+    at: Option<Fault>,
+}
+impl Faults {
+    /// Fails at `at` when a test asked it to.
+    fn check(&self, at: Fault) -> Result<()> {
+        #[cfg(test)]
+        if self.at == Some(at) {
+            anyhow::bail!("Injected {at:?}");
+        }
+        let _ = at;
+        Ok(())
+    }
+}
+
+fn commit(tx: Transaction, faults: &Faults) -> Result<()> {
+    faults.check(Fault::BeforeCommit)?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub struct Ledger {
     db: Connection,
     /// The image folder.
     dir: PathBuf,
+    faults: Faults,
 }
 
 impl Ledger {
     /// Opens the store at `path`, creating it with the current schema when
     /// there is none. A store with another schema is refused unchanged.
-    /// `legacy` holds choices an earlier build saved with the workspace;
-    /// they are adopted once, when the store is created.
-    pub fn open(path: &Path, dir: PathBuf, legacy: &Choices) -> Result<Self> {
+    pub fn open(path: &Path, dir: PathBuf) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -132,56 +192,97 @@ impl Ledger {
                 tx.execute_batch(SCHEMA)
                     .context("Create the identity store")?;
                 tx.pragma_update(None, "user_version", VERSION)?;
-                for (subject, identity) in legacy.iter() {
-                    write(&tx, subject, Some(identity))?;
-                    if let Some(name) = identity.image() {
-                        tx.execute("INSERT OR IGNORE INTO images VALUES(?1)", [name])?;
-                    }
-                }
             }
             tx.commit()?;
         }
         // Only a store this build can open is switched to write-ahead logging.
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "FULL")?;
-        Ok(Self { db, dir })
+        Ok(Self {
+            db,
+            dir,
+            faults: Faults::default(),
+        })
     }
 
-    /// Every recorded choice. Images that lost their last reference while
-    /// a session was interrupted are reclaimed first.
-    pub fn load(&mut self) -> Result<Choices> {
-        let tx = self
+    /// Every recorded choice. Choices an earlier build saved with the
+    /// workspace file `source` are adopted first, once per file, for
+    /// subjects that have no choice yet. Images that lost their last
+    /// reference while a session was interrupted are reclaimed.
+    pub fn load(&mut self, source: &str, legacy: &Choices) -> Result<Choices> {
+        if !legacy.is_empty() {
+            self.adopt_legacy(source, legacy)?;
+        }
+        let unused: Vec<String> = self
             .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let orphans: Vec<String> = tx
             .prepare(
-                "SELECT name FROM images
-                 WHERE NOT EXISTS (SELECT 1 FROM identities WHERE image = images.name)",
+                "SELECT file FROM images WHERE reclaimed = 0
+                 AND NOT EXISTS (SELECT 1 FROM identities WHERE image = images.file)",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        for name in orphans {
-            reclaim(&tx, &self.dir, &name)?;
-        }
+        self.reclaim(unused)?;
         let mut choices = Choices::default();
-        {
-            let mut stmt = tx.prepare("SELECT kind, subject, identity FROM identities")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, String>(2)?))
-            })?;
-            for row in rows {
-                let (kind, id, json) = row?;
-                // A choice a later build wrote and this one cannot read is
-                // kept in the store and shown as the default.
-                if let (Some(subject), Ok(identity)) =
-                    (subject(kind, id), serde_json::from_str(&json))
-                {
-                    choices.set(subject, Some(identity));
-                }
+        let mut stmt = self
+            .db
+            .prepare("SELECT kind, subject, identity FROM identities")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        })?;
+        for row in rows {
+            let (kind, id, json) = row?;
+            // A choice a later build wrote and this one cannot read is kept
+            // in the store and shown as the default.
+            if let (Some(subject), Ok(identity)) = (subject(kind, id), serde_json::from_str(&json))
+            {
+                choices.set(subject, Some(identity));
             }
         }
-        tx.commit()?;
         Ok(choices)
+    }
+
+    fn adopt_legacy(&mut self, source: &str, legacy: &Choices) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx
+            .prepare("SELECT 1 FROM adopted WHERE source = ?1")?
+            .exists([source])?
+        {
+            return Ok(());
+        }
+        for (subject, identity) in legacy.iter() {
+            let (k, id) = kind(subject);
+            let chosen = tx
+                .prepare_cached("SELECT 1 FROM identities WHERE kind = ?1 AND subject = ?2")?
+                .exists(params![k, id])?;
+            if chosen {
+                continue;
+            }
+            if let Some(name) = identity.image() {
+                if image_path(&self.dir, name).is_none() {
+                    continue;
+                }
+                let state: Option<bool> = tx
+                    .query_row(
+                        "SELECT reclaimed FROM images WHERE file = ?1",
+                        [name],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match state {
+                    // Its file is being deleted: keep the default instead.
+                    Some(true) => continue,
+                    Some(false) => {}
+                    None => {
+                        tx.execute("INSERT INTO images(file, digest) VALUES(?1, '')", [name])?;
+                    }
+                }
+            }
+            write(&tx, subject, Some(identity))?;
+        }
+        tx.execute("INSERT INTO adopted VALUES(?1)", [source])?;
+        commit(tx, &self.faults)
     }
 
     /// Records `identity` for `subject`, or forgets its choice.
@@ -190,45 +291,62 @@ impl Ledger {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let released = write(&tx, subject, identity)?;
-        if let Some(name) = released {
-            release(&tx, &self.dir, &name)?;
-        }
-        tx.commit()?;
-        Ok(())
+        commit(tx, &self.faults)?;
+        self.reclaim(released)
     }
 
-    /// Publishes a prepared image and makes it `subject`'s identity, in one
-    /// transaction. The same picture is stored once, however often chosen.
-    pub fn adopt(&mut self, subject: Subject, image: &Prepared) -> Result<CoverFile> {
-        let target = image_path(&self.dir, &image.name).context("Name the image")?;
+    /// Stores a prepared image and makes it `subject`'s identity in one
+    /// transaction. A picture already stored is referred to again when its
+    /// file still holds exactly that content.
+    pub fn adopt(&mut self, subject: Subject, image: &Prepared) -> Result<(String, CoverFile)> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !target.is_file() {
-            std::fs::create_dir_all(&self.dir)?;
-            let mut partial = tempfile::Builder::new()
-                .prefix(".import-")
-                .suffix(".partial")
-                .tempfile_in(&self.dir)?;
-            partial.write_all(&image.png)?;
-            partial.as_file().sync_all()?;
-            // Another session may have published the same picture.
-            if let Err(e) = partial.persist_noclobber(&target) {
-                ensure!(target.is_file(), e.error);
+        let stored: Vec<String> = tx
+            .prepare("SELECT file FROM images WHERE digest = ?1 AND reclaimed = 0 ORDER BY id")?
+            .query_map([&image.digest], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let reusable = stored.into_iter().find(|file| {
+            image_path(&self.dir, file)
+                .and_then(|path| std::fs::read(path).ok())
+                .is_some_and(|bytes| digest(&bytes) == image.digest)
+        });
+        let file = match reusable {
+            Some(file) => file,
+            None => {
+                tx.execute(
+                    "INSERT INTO images(file, digest) VALUES('', ?1)",
+                    [&image.digest],
+                )?;
+                let id = tx.last_insert_rowid();
+                let file = format!("{}-{id}.png", image.digest);
+                tx.execute(
+                    "UPDATE images SET file = ?1 WHERE id = ?2",
+                    params![file, id],
+                )?;
+                // No row has this name, so a file already here is left from
+                // a publication that never committed, and may be replaced.
+                std::fs::create_dir_all(&self.dir)?;
+                let mut partial = tempfile::Builder::new()
+                    .prefix(".import-")
+                    .suffix(".partial")
+                    .tempfile_in(&self.dir)?;
+                partial.write_all(&image.png)?;
+                partial.as_file().sync_all()?;
+                partial.persist(self.dir.join(&file)).map_err(|e| e.error)?;
+                file
             }
-        }
-        tx.execute("INSERT OR IGNORE INTO images VALUES(?1)", [&image.name])?;
-        let identity = Identity::Image {
-            file: image.name.clone(),
         };
-        if let Some(name) = write(&tx, subject, Some(&identity))? {
-            release(&tx, &self.dir, &name)?;
-        }
-        tx.commit()?;
-        CoverFile::new(target).context("Read the stored image")
+        let identity = Identity::Image { file: file.clone() };
+        let released = write(&tx, subject, Some(&identity))?;
+        commit(tx, &self.faults)?;
+        self.reclaim(released)?;
+        let path = self.dir.join(&file);
+        Ok((file, CoverFile::new(path).context("Read the stored image")?))
     }
 
-    /// Gives `to` the identity `from` has, sharing any authored image.
+    /// Gives `to` the identity `from` has, sharing any authored image, and
+    /// returns it.
     pub fn copy(&mut self, from: Subject, to: Subject) -> Result<Option<Identity>> {
         let tx = self
             .db
@@ -242,10 +360,9 @@ impl Ledger {
             )
             .optional()?;
         let identity = identity.and_then(|json| serde_json::from_str::<Identity>(&json).ok());
-        if let Some(name) = write(&tx, to, identity.as_ref())? {
-            release(&tx, &self.dir, &name)?;
-        }
-        tx.commit()?;
+        let released = write(&tx, to, identity.as_ref())?;
+        commit(tx, &self.faults)?;
+        self.reclaim(released)?;
         Ok(identity)
     }
 
@@ -277,13 +394,55 @@ impl Ledger {
         }
         removed.sort();
         removed.dedup();
+        let mut released = Vec::new();
         for &s in &removed {
-            if let Some(name) = write(&tx, s, None)? {
-                release(&tx, &self.dir, &name)?;
-            }
+            released.extend(write(&tx, s, None)?);
+        }
+        commit(tx, &self.faults)?;
+        self.reclaim(released)?;
+        Ok(removed)
+    }
+
+    /// Reclaims the images in `candidates` that nothing refers to, and
+    /// finishes every reclamation an earlier session left unfinished. Runs
+    /// only after the references were removed and committed.
+    fn reclaim(&mut self, candidates: impl IntoIterator<Item = String>) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for file in candidates {
+            tx.execute(
+                "UPDATE images SET reclaimed = 1 WHERE file = ?1 AND reclaimed = 0
+                 AND NOT EXISTS (SELECT 1 FROM identities WHERE image = ?1)",
+                [&file],
+            )?;
         }
         tx.commit()?;
-        Ok(removed)
+        self.faults.check(Fault::AfterMark)?;
+        let marked: Vec<String> = self
+            .db
+            .prepare("SELECT file FROM images WHERE reclaimed = 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for file in marked {
+            let removed = match image_path(&self.dir, &file) {
+                Some(_) if self.faults.check(Fault::Remove).is_err() => false,
+                Some(path) => match std::fs::remove_file(path) {
+                    Ok(()) => true,
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                },
+                None => true,
+            };
+            // A file that could not be deleted keeps its mark and is
+            // retried when the store next opens.
+            if removed {
+                self.db.execute(
+                    "DELETE FROM images WHERE file = ?1 AND reclaimed = 1",
+                    [&file],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Looks up authored images by name. `None` is an image that is gone.
@@ -333,38 +492,6 @@ fn write(
     Ok(old.flatten().filter(|old| Some(old.as_str()) != new))
 }
 
-/// Reclaims `name` if nothing refers to it any more.
-fn release(tx: &Transaction, dir: &Path, name: &str) -> Result<()> {
-    let used = tx
-        .prepare_cached("SELECT 1 FROM identities WHERE image = ?1 LIMIT 1")?
-        .exists([name])?;
-    if !used {
-        reclaim(tx, dir, name)?;
-    }
-    Ok(())
-}
-
-/// Deletes an unreferenced registered image while `tx` holds the write lock.
-fn reclaim(tx: &Transaction, dir: &Path, name: &str) -> Result<()> {
-    let registered = tx
-        .prepare_cached("SELECT 1 FROM images WHERE name = ?1")?
-        .exists([name])?;
-    if !registered {
-        return Ok(());
-    }
-    let removed = match image_path(dir, name) {
-        Some(path) => match std::fs::remove_file(path) {
-            Ok(()) => true,
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        },
-        None => true,
-    };
-    if removed {
-        tx.execute("DELETE FROM images WHERE name = ?1", [name])?;
-    }
-    Ok(())
-}
-
 type Job = Box<dyn FnOnce(Result<&mut Ledger, &str>) + Send>;
 
 /// The store's thread. Dropping the last handle lets it finish the jobs
@@ -373,12 +500,12 @@ type Job = Box<dyn FnOnce(Result<&mut Ledger, &str>) + Send>;
 pub struct Handle(async_channel::Sender<Job>);
 
 impl Handle {
-    pub fn spawn(path: PathBuf, dir: PathBuf, legacy: Choices) -> Self {
+    pub fn spawn(path: PathBuf, dir: PathBuf) -> Self {
         let (tx, rx) = async_channel::unbounded::<Job>();
         std::thread::Builder::new()
             .name("disqro-identities".into())
             .spawn(move || {
-                let mut ledger = Ledger::open(&path, dir, &legacy).map_err(|e| format!("{e:#}"));
+                let mut ledger = Ledger::open(&path, dir).map_err(|e| format!("{e:#}"));
                 while let Ok(job) = rx.recv_blocking() {
                     job(ledger.as_mut().map_err(|e| e.as_str()));
                 }
@@ -406,221 +533,22 @@ impl Handle {
                 .map_err(|_| anyhow::anyhow!("The identity store has stopped."))?
         }
     }
-    /// Resolves once every job sent before it has finished.
+    /// Resolves once every job sent before it has finished, whether or not
+    /// the store could be opened: a store that never opened has nothing to
+    /// write, and must not keep the application from quitting.
     pub fn drain(&self) -> impl Future<Output = Result<()>> + use<> {
-        self.call(|_| Ok(()))
+        let (tx, rx) = async_channel::bounded(1);
+        let sent = self.0.send_blocking(Box::new(move |_| {
+            let _ = tx.send_blocking(());
+        }));
+        async move {
+            sent.map_err(|_| anyhow::anyhow!("The identity store has stopped."))?;
+            rx.recv()
+                .await
+                .map_err(|_| anyhow::anyhow!("The identity store has stopped."))
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Ledger, STORED_EDGE, image_path, prepare};
-    use crate::artwork::identity::model::{Choices, Identity, Subject, Symbol, Tint};
-
-    fn picture(dir: &std::path::Path, name: &str, w: u32, h: u32, shade: u8) -> std::path::PathBuf {
-        let path = dir.join(name);
-        image::RgbImage::from_pixel(w, h, image::Rgb([shade, 40, 90]))
-            .save(&path)
-            .unwrap();
-        path
-    }
-    fn open(dir: &std::path::Path) -> Ledger {
-        Ledger::open(
-            &dir.join("identities.sqlite3"),
-            dir.join("Artwork"),
-            &Choices::default(),
-        )
-        .unwrap()
-    }
-    fn files(dir: &std::path::Path) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(dir.join("Artwork")) else {
-            return vec![];
-        };
-        let mut names: Vec<_> = entries
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
-    #[test]
-    fn prepared_images_are_bounded_named_by_content_and_never_outside_the_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = picture(dir.path(), "photo.png", 1600, 900, 10);
-        let original = std::fs::read(&source).unwrap();
-        let first = prepare(&source).unwrap();
-        let again = prepare(&source).unwrap();
-        assert_eq!(first.name, again.name);
-        assert_eq!(first.name.len(), 36);
-        let mut ledger = open(dir.path());
-        let file = ledger.adopt(Subject::Playlist(1), &first).unwrap();
-        let copy = image::open(file.path()).unwrap();
-        assert_eq!((copy.width(), copy.height()), (STORED_EDGE, 288));
-        // The original is only read.
-        assert_eq!(std::fs::read(&source).unwrap(), original);
-        let store = dir.path().join("Artwork");
-        assert_eq!(
-            image_path(&store, &first.name),
-            Some(file.path().to_owned())
-        );
-        assert!(image_path(&store, "..\\..\\evil.png").is_none());
-        assert!(image_path(&store, "0123456789ABCDEF.png").is_none());
-        assert!(prepare(&dir.path().join("missing.png")).is_none());
-        std::fs::write(dir.path().join("text.png"), b"not an image").unwrap();
-        assert!(prepare(&dir.path().join("text.png")).is_none());
-    }
-
-    #[test]
-    fn a_shared_image_is_kept_until_its_last_reference_goes() {
-        let dir = tempfile::tempdir().unwrap();
-        let image = prepare(&picture(dir.path(), "a.png", 64, 64, 200)).unwrap();
-        let mut ledger = open(dir.path());
-        ledger.adopt(Subject::Playlist(1), &image).unwrap();
-        // A duplicated playlist shares the picture.
-        assert_eq!(
-            ledger
-                .copy(Subject::Playlist(1), Subject::Playlist(2))
-                .unwrap(),
-            Some(Identity::Image {
-                file: image.name.clone()
-            })
-        );
-        ledger.adopt(Subject::Collection(3), &image).unwrap();
-        assert_eq!(files(dir.path()), std::slice::from_ref(&image.name));
-        ledger.set(Subject::Playlist(1), None).unwrap();
-        ledger
-            .set(
-                Subject::Collection(3),
-                Some(&Identity::Symbol {
-                    symbol: Symbol::Star,
-                    tint: Some(Tint::Blue),
-                }),
-            )
-            .unwrap();
-        assert_eq!(
-            files(dir.path()),
-            std::slice::from_ref(&image.name),
-            "still used by 2"
-        );
-        let removed = ledger.prune(&[Subject::Playlist(2)], &[], &[]).unwrap();
-        assert_eq!(removed, [Subject::Playlist(2)]);
-        assert!(files(dir.path()).is_empty(), "reclaimed with its last use");
-        let choices = ledger.load().unwrap();
-        assert_eq!(choices.playlists.len(), 0);
-        assert_eq!(choices.collections.len(), 1);
-    }
-
-    #[test]
-    fn replacing_an_image_keeps_the_new_one_and_reclaims_the_old() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = prepare(&picture(dir.path(), "a.png", 64, 64, 10)).unwrap();
-        let b = prepare(&picture(dir.path(), "b.png", 64, 64, 250)).unwrap();
-        let mut ledger = open(dir.path());
-        ledger.adopt(Subject::Playlist(1), &a).unwrap();
-        ledger.adopt(Subject::Playlist(1), &b).unwrap();
-        assert_eq!(files(dir.path()), std::slice::from_ref(&b.name));
-        // Choosing the same picture again changes nothing.
-        ledger.adopt(Subject::Playlist(1), &b).unwrap();
-        assert_eq!(files(dir.path()), std::slice::from_ref(&b.name));
-        let restored = open(dir.path()).load().unwrap();
-        assert_eq!(
-            restored.get(Subject::Playlist(1)),
-            Some(&Identity::Image { file: b.name })
-        );
-    }
-
-    #[test]
-    fn interrupted_work_never_leaves_a_reference_to_a_missing_image() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = prepare(&picture(dir.path(), "a.png", 64, 64, 10)).unwrap();
-        let mut ledger = open(dir.path());
-        ledger.adopt(Subject::Playlist(1), &a).unwrap();
-        // A crash after an image lost its last reference but before it was
-        // deleted: the registration survives and the next open reclaims it.
-        ledger
-            .db
-            .execute("DELETE FROM identities WHERE subject = 1", [])
-            .unwrap();
-        assert_eq!(files(dir.path()).len(), 1);
-        drop(ledger);
-        let mut ledger = open(dir.path());
-        assert!(ledger.load().unwrap().is_empty());
-        assert!(files(dir.path()).is_empty());
-        // A crash after an image was written but before it was referenced
-        // leaves a file the store never registered. It is kept.
-        std::fs::create_dir_all(dir.path().join("Artwork")).unwrap();
-        std::fs::write(dir.path().join("Artwork").join(&a.name), b"x").unwrap();
-        ledger.load().unwrap();
-        assert_eq!(files(dir.path()), std::slice::from_ref(&a.name));
-        // Adopting that name again overwrites nothing and registers it.
-        ledger.adopt(Subject::Playlist(4), &a).unwrap();
-        assert_eq!(ledger.load().unwrap().playlists.len(), 1);
-    }
-
-    #[test]
-    fn two_sessions_share_one_store_and_neither_deletes_the_others_image() {
-        let dir = tempfile::tempdir().unwrap();
-        let image = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
-        let mut primary = open(dir.path());
-        let mut recovery = open(dir.path());
-        primary.adopt(Subject::Playlist(1), &image).unwrap();
-        recovery.adopt(Subject::Playlist(2), &image).unwrap();
-        primary.set(Subject::Playlist(1), None).unwrap();
-        assert_eq!(files(dir.path()), std::slice::from_ref(&image.name));
-        assert_eq!(primary.load().unwrap(), recovery.load().unwrap());
-        recovery.set(Subject::Playlist(2), None).unwrap();
-        assert!(files(dir.path()).is_empty());
-    }
-
-    #[test]
-    fn pruning_spares_subjects_created_after_the_library_was_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut ledger = open(dir.path());
-        let star = Identity::Symbol {
-            symbol: Symbol::Star,
-            tint: None,
-        };
-        for id in [1, 2, 9] {
-            ledger.set(Subject::Playlist(id), Some(&star)).unwrap();
-        }
-        ledger.set(Subject::Collection(5), Some(&star)).unwrap();
-        // Playlist 2 was deleted while no session was running; 9 was
-        // created after the library was read, when the highest id was 8.
-        let removed = ledger
-            .prune(&[], &[Subject::Playlist(1)], &[(0, 8)])
-            .unwrap();
-        assert_eq!(removed, [Subject::Playlist(2)]);
-        let choices = ledger.load().unwrap();
-        assert!(choices.get(Subject::Playlist(9)).is_some());
-        assert!(choices.get(Subject::Collection(5)).is_some());
-    }
-
-    #[test]
-    fn earlier_workspace_choices_are_adopted_once_and_other_schemas_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("identities.sqlite3");
-        let mut legacy = Choices::default();
-        let blue_flame = Identity::Symbol {
-            symbol: Symbol::Flame,
-            tint: Some(Tint::Blue),
-        };
-        legacy.set(Subject::Collection(2), Some(blue_flame.clone()));
-        let mut ledger = Ledger::open(&path, dir.path().join("Artwork"), &legacy).unwrap();
-        assert_eq!(ledger.load().unwrap(), legacy);
-        ledger.set(Subject::Collection(2), None).unwrap();
-        drop(ledger);
-        // Not adopted a second time.
-        let mut ledger = Ledger::open(&path, dir.path().join("Artwork"), &legacy).unwrap();
-        assert!(ledger.load().unwrap().is_empty());
-        drop(ledger);
-
-        let other = dir.path().join("other.sqlite3");
-        let db = rusqlite::Connection::open(&other).unwrap();
-        db.pragma_update(None, "user_version", 7).unwrap();
-        drop(db);
-        let before = std::fs::read(&other).unwrap();
-        assert!(Ledger::open(&other, dir.path().join("Artwork"), &legacy).is_err());
-        assert_eq!(std::fs::read(&other).unwrap(), before);
-    }
-}
+mod tests;
