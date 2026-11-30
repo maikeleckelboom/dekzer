@@ -134,7 +134,7 @@ impl MusicTable {
                             break;
                         };
                     let key = super::key(&track);
-                    let result = session.load(&track, &executor, &current).await;
+                    let result = session.load(&track, &current).await;
                     if !current() {
                         break;
                     }
@@ -245,7 +245,6 @@ impl Session {
     async fn load(
         &mut self,
         track: &Track,
-        executor: &BackgroundExecutor,
         current: &impl Fn() -> bool,
     ) -> anyhow::Result<Thumbnail> {
         if !self
@@ -261,7 +260,7 @@ impl Session {
                 {
                     Some(source) => source,
                     None => {
-                        schedule::decode(executor, current, || {
+                        schedule::decode(current, || {
                             timeline::describe(&track.source, None, None, current)
                         })
                         .await?
@@ -326,7 +325,7 @@ impl Session {
                 };
                 let mut analyzer = measurement.begin(source.rate)?;
                 for start in (range.start..range.end).step_by(DECODE_FRAMES) {
-                    schedule::decode(executor, current, || {
+                    schedule::decode(current, || {
                         waveform_source::feed(
                             source,
                             start..(start + DECODE_FRAMES).min(range.end),
