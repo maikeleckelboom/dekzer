@@ -56,12 +56,15 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
         return frame.bg(m.control);
     };
     let this = identities.read(cx);
-    if !this.ready {
+    if this.state == super::StoreState::Loading {
         return frame.bg(m.control);
     }
     match this.identity(subject) {
         Identity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
         Identity::Image { file } => match this.image(&file) {
+            None if this.state == super::StoreState::Unavailable => {
+                symbol_tile(frame, subject.fallback(), None, size, &m)
+            }
             None => frame.bg(m.control),
             Some(None) => symbol_tile(frame, subject.fallback(), None, size, &m),
             Some(Some(file)) => match CoverThumbnail::get(&file, size, window, cx) {

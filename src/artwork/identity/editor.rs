@@ -199,7 +199,7 @@ impl Render for Editor {
                 v_flex()
                     .gap(px(12.))
                     .child(self.symbols(current, tint, &m, cx))
-                    .child(self.tints(current, tint, &m, cx))
+                    .child(self.tints(tint, &m, cx))
             }
             Kind::Image => {
                 let choose = |e: &mut Self, cx: &mut Context<Self>| {
@@ -261,6 +261,13 @@ impl Render for Editor {
 }
 
 impl Editor {
+    fn requested_symbol(&self, cx: &App) -> (Symbol, Option<Tint>) {
+        match self.identities.read(cx).requested(self.subject) {
+            Identity::Symbol { symbol, tint } => (symbol, tint),
+            _ => (self.subject.fallback(), None),
+        }
+    }
+
     fn symbols(
         &self,
         current: Option<Symbol>,
@@ -273,6 +280,7 @@ impl Editor {
         for (ix, &symbol) in Symbol::ALL.iter().enumerate() {
             let selected = current == Some(symbol);
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
+                let (_, tint) = e.requested_symbol(cx);
                 e.set(Identity::Symbol { symbol, tint }, cx)
             };
             grid = grid.child(on_enter(
@@ -294,18 +302,12 @@ impl Editor {
         }
         grid
     }
-    fn tints(
-        &self,
-        current: Option<Symbol>,
-        tint: Option<Tint>,
-        m: &Materials,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let symbol = current.unwrap_or(self.subject.fallback());
+    fn tints(&self, tint: Option<Tint>, m: &Materials, cx: &mut Context<Self>) -> Div {
         let swatch = |id: (&'static str, usize), color: Option<Tint>, cx: &mut Context<Self>| {
             let selected = tint == color;
             let label = color.map_or("Neutral", Tint::label);
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
+                let (symbol, _) = e.requested_symbol(cx);
                 e.set(
                     Identity::Symbol {
                         symbol,

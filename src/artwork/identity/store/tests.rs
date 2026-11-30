@@ -158,13 +158,71 @@ fn an_interrupted_reclamation_finishes_when_the_store_next_opens() {
         ledger.adopt(Subject::Playlist(1), &a).unwrap();
         ledger.faults.at = Some(fault);
         // The reset itself committed; deleting the file was interrupted.
-        let _ = ledger.set(Subject::Playlist(1), None);
+        ledger.set(Subject::Playlist(1), None).unwrap();
         assert_eq!(files(dir.path()).len(), 1, "{fault:?}");
         drop(ledger);
         let mut ledger = open(dir.path());
         assert!(choices(&mut ledger).is_empty());
         assert!(files(dir.path()).is_empty(), "{fault:?}");
     }
+}
+
+#[test]
+fn sqlite_commit_failure_preserves_the_published_reference_and_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let subject = Subject::Playlist(3);
+    let mut ledger = open(dir.path());
+    let a = prepare(&picture(dir.path(), "a.png", 16, 16, 1)).unwrap();
+    let b = prepare(&picture(dir.path(), "b.png", 16, 16, 2)).unwrap();
+    let (name, original) = ledger.adopt(subject, &a).unwrap();
+    ledger
+        .db
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+         CREATE TABLE parent(id INTEGER PRIMARY KEY);
+         CREATE TABLE child(id REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER reject_commit AFTER UPDATE ON identities
+         BEGIN INSERT INTO child VALUES(1); END;",
+        )
+        .unwrap();
+    assert!(ledger.adopt(subject, &b).is_err());
+    assert!(ledger.set(subject, None).is_err());
+    drop(ledger);
+    assert_eq!(
+        choices(&mut open(dir.path())).get(subject),
+        Some(&image(&name))
+    );
+    assert_eq!(std::fs::read(original.path()).unwrap(), a.png);
+}
+
+#[test]
+fn delayed_reclaimer_cannot_unlink_a_republished_filename() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
+    let subject = Subject::Playlist(1);
+    let mut delayed = open(dir.path());
+    let (old, _) = delayed.adopt(subject, &picture).unwrap();
+    let mut other = open(dir.path());
+    let (listed, snapshot) = std::sync::mpsc::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    delayed.faults.after_listing = Some(Box::new(move || {
+        listed.send(()).unwrap();
+        paused
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap();
+    }));
+    std::thread::scope(|scope| {
+        scope.spawn(move || delayed.set(subject, None).unwrap());
+        snapshot.recv().unwrap();
+        assert!(choices(&mut other).is_empty());
+        assert!(files(dir.path()).is_empty());
+        let (new, _) = other.adopt(subject, &picture).unwrap();
+        assert_eq!(new, old, "exercise actual SQLite row and filename reuse");
+        resume.send(()).unwrap();
+    });
+    assert_eq!(files(dir.path()), std::slice::from_ref(&old));
+    assert_eq!(choices(&mut other).get(subject), Some(&image(&old)));
+    assert_eq!(std::fs::read(other.dir.join(old)).unwrap(), picture.png);
 }
 
 #[test]
@@ -221,6 +279,10 @@ fn a_stored_file_is_reused_only_while_it_holds_the_expected_picture() {
     assert!(image::open(file.path()).is_ok());
     // The damaged file still belongs to playlist 1 and is kept.
     assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
+    std::fs::remove_file(file.path()).unwrap();
+    let (fresh, restored) = ledger.adopt(Subject::Playlist(3), &picture).unwrap();
+    assert_ne!(again, fresh);
+    assert!(image::open(restored.path()).is_ok());
 }
 
 #[test]
@@ -270,10 +332,12 @@ fn earlier_workspace_choices_are_adopted_once_per_file_without_replacing_newer_o
     // exists, and an image it names that no longer exists falls back.
     let mut recovery = Choices::default();
     recovery.set(Subject::Collection(1), Some(STAR));
+    recovery.set(Subject::Collection(2), Some(STAR));
     recovery.set(Subject::Playlist(7), Some(STAR));
     recovery.set(Subject::Playlist(8), Some(image("0123456789abcdef.png")));
     let restored = ledger.load("workspace-session-1.json", &recovery).unwrap();
     assert_eq!(restored.get(Subject::Collection(1)), Some(&red_folder));
+    assert_eq!(restored.get(Subject::Collection(2)), None, "explicit reset");
     assert_eq!(restored.get(Subject::Playlist(7)), Some(&STAR));
     assert_eq!(
         restored.get(Subject::Playlist(8)),
@@ -294,4 +358,25 @@ fn other_schemas_are_refused_unchanged() {
         assert!(Ledger::open(&other, dir.path().join("Artwork")).is_err());
         assert_eq!(std::fs::read(&other).unwrap(), before);
     }
+}
+
+#[test]
+fn adoption_preserves_an_image_named_by_an_unopened_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Artwork");
+    std::fs::create_dir(&folder).unwrap();
+    let name = "0123456789abcdef.png";
+    let original = picture(&folder, name, 12, 12, 44);
+    let bytes = std::fs::read(&original).unwrap();
+    let mut ledger = open(dir.path());
+    let mut earlier = Choices::default();
+    earlier.set(Subject::Collection(1), Some(image(name)));
+    ledger.load("primary", &earlier).unwrap();
+    ledger.set(Subject::Collection(1), None).unwrap();
+    earlier.set(Subject::Collection(2), Some(image(name)));
+    let mut reopened = open(dir.path());
+    let recovered = reopened.load("recovery", &earlier).unwrap();
+    assert_eq!(recovered.get(Subject::Collection(1)), None);
+    assert_eq!(recovered.get(Subject::Collection(2)), Some(&image(name)));
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
 }

@@ -206,11 +206,6 @@ pub enum CatalogEvent {
     Created(PlaylistId),
     /// A playlist was deleted or a collection removed from the library.
     Removed(Subject),
-    /// A playlist was copied into a new one.
-    Duplicated {
-        from: Subject,
-        to: Subject,
-    },
     /// Collections and playlists were read from the library, which had
     /// issued ids up to these bounds.
     Listed(store::SubjectBounds),
@@ -831,6 +826,8 @@ impl Catalog {
         );
     }
     pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        let destination = crate::artwork::identity::authority(cx)
+            .map(|authority| authority.update(cx, |s, _| s.duplicate(Subject::Playlist(id))));
         let base = self
             .playlist(id)
             .map_or_else(|| "Playlist".into(), |p| format!("{} Copy", p.name));
@@ -840,7 +837,11 @@ impl Catalog {
             cx,
             move |s, _| {
                 let name = s.unique_playlist_name(&base)?;
-                s.duplicate_playlist(id, &name)
+                let copy = s.duplicate_playlist(id, &name)?;
+                if let Some(destination) = destination {
+                    let _ = destination.send(Subject::Playlist(copy));
+                }
+                Ok(copy)
             },
             move |c, copy, cx| {
                 // Until its own are read, the copy shows the original's
@@ -848,10 +849,6 @@ impl Catalog {
                 if let Some(artwork) = c.artwork.get(&Subject::Playlist(id)).cloned() {
                     c.artwork.insert(Subject::Playlist(copy), artwork);
                 }
-                cx.emit(CatalogEvent::Duplicated {
-                    from: Subject::Playlist(id),
-                    to: Subject::Playlist(copy),
-                });
                 cx.emit(CatalogEvent::Created(copy));
                 Some(copy)
             },

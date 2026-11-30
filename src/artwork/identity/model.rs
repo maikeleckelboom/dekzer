@@ -200,9 +200,10 @@ impl Choices {
     pub fn is_empty(&self) -> bool {
         self.playlists.is_empty() && self.collections.is_empty()
     }
-    /// Whether any choice uses the authored image `name`.
-    pub fn uses(&self, name: &str) -> bool {
-        self.iter().any(|(_, i)| i.image() == Some(name))
+    pub fn image_names(&self) -> std::collections::HashSet<&str> {
+        self.iter()
+            .filter_map(|(_, identity)| identity.image())
+            .collect()
     }
 }
 
@@ -248,7 +249,7 @@ mod tests {
         assert_eq!(json, expected);
         let restored: Choices = serde_json::from_value(json).unwrap();
         assert_eq!(restored, choices);
-        assert!(choices.uses("0123456789abcdef.png"));
+        assert!(choices.image_names().contains("0123456789abcdef.png"));
         assert_eq!(
             choices.set(Subject::Playlist(4), None),
             Some(red_star),

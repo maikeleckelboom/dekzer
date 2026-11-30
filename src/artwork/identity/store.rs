@@ -23,7 +23,9 @@
 //!   that nothing refers to the image and marks it as reclaimed. A marked
 //!   image is never referred to again, by this session or any other: a new
 //!   choice of the same picture stores a new file. Only then is the file
-//!   deleted, and its row after it. Work interrupted at any step is
+//!   deleted, and its row after it, under a writer lock that revalidates
+//!   the mark. A row number (and therefore a filename) can be reused.
+//!   Work interrupted during reclamation is
 //!   finished when the store next opens.
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
@@ -138,6 +140,8 @@ pub enum Fault {
 struct Faults {
     #[cfg(test)]
     at: Option<Fault>,
+    #[cfg(test)]
+    after_listing: Option<Box<dyn FnOnce() + Send>>,
 }
 impl Faults {
     /// Fails at `at` when a test asked it to.
@@ -210,18 +214,20 @@ impl Ledger {
     /// subjects that have no choice yet. Images that lost their last
     /// reference while a session was interrupted are reclaimed.
     pub fn load(&mut self, source: &str, legacy: &Choices) -> Result<Choices> {
+        self.maintain(|ledger| {
+            let unused = ledger
+                .db
+                .prepare(
+                    "SELECT file FROM images WHERE reclaimed = 0
+                     AND NOT EXISTS (SELECT 1 FROM identities WHERE image = images.file)",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            ledger.reclaim(unused)
+        });
         if !legacy.is_empty() {
             self.adopt_legacy(source, legacy)?;
         }
-        let unused: Vec<String> = self
-            .db
-            .prepare(
-                "SELECT file FROM images WHERE reclaimed = 0
-                 AND NOT EXISTS (SELECT 1 FROM identities WHERE image = images.file)",
-            )?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        self.reclaim(unused)?;
         let mut choices = Choices::default();
         let mut stmt = self
             .db
@@ -260,9 +266,10 @@ impl Ledger {
                 continue;
             }
             if let Some(name) = identity.image() {
-                if image_path(&self.dir, name).is_none() {
-                    continue;
-                }
+                ensure!(
+                    image_path(&self.dir, name).is_some(),
+                    "Invalid stored cover filename"
+                );
                 let state: Option<bool> = tx
                     .query_row(
                         "SELECT reclaimed FROM images WHERE file = ?1",
@@ -271,8 +278,7 @@ impl Ledger {
                     )
                     .optional()?;
                 match state {
-                    // Its file is being deleted: keep the default instead.
-                    Some(true) => continue,
+                    Some(true) => anyhow::bail!("An earlier cover is still being reclaimed"),
                     Some(false) => {}
                     None => {
                         tx.execute("INSERT INTO images(file, digest) VALUES(?1, '')", [name])?;
@@ -285,14 +291,16 @@ impl Ledger {
         commit(tx, &self.faults)
     }
 
-    /// Records `identity` for `subject`, or forgets its choice.
+    /// An explicit default is a durable choice that prevents stale adoption.
     pub fn set(&mut self, subject: Subject, identity: Option<&Identity>) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let released = write(&tx, subject, identity)?;
+        let default = subject.default_identity();
+        let released = write(&tx, subject, Some(identity.unwrap_or(&default)))?;
         commit(tx, &self.faults)?;
-        self.reclaim(released)
+        self.cleanup(released);
+        Ok(())
     }
 
     /// Stores a prepared image and makes it `subject`'s identity in one
@@ -308,8 +316,8 @@ impl Ledger {
             .collect::<rusqlite::Result<_>>()?;
         let reusable = stored.into_iter().find(|file| {
             image_path(&self.dir, file)
-                .and_then(|path| std::fs::read(path).ok())
-                .is_some_and(|bytes| digest(&bytes) == image.digest)
+                .and_then(|path| crate::artwork::file_bytes(&path))
+                .is_some_and(|bytes| bytes == image.png)
         });
         let file = match reusable {
             Some(file) => file,
@@ -339,10 +347,10 @@ impl Ledger {
         };
         let identity = Identity::Image { file: file.clone() };
         let released = write(&tx, subject, Some(&identity))?;
+        let cover = CoverFile::new(self.dir.join(&file)).context("Read the stored image")?;
         commit(tx, &self.faults)?;
-        self.reclaim(released)?;
-        let path = self.dir.join(&file);
-        Ok((file, CoverFile::new(path).context("Read the stored image")?))
+        self.cleanup(released);
+        Ok((file, cover))
     }
 
     /// Gives `to` the identity `from` has, sharing any authored image, and
@@ -359,10 +367,16 @@ impl Ledger {
                 |r| r.get(0),
             )
             .optional()?;
-        let identity = identity.and_then(|json| serde_json::from_str::<Identity>(&json).ok());
-        let released = write(&tx, to, identity.as_ref())?;
+        let identity = identity
+            .map(|json| serde_json::from_str::<Identity>(&json))
+            .transpose()?;
+        let released = write(
+            &tx,
+            to,
+            Some(identity.as_ref().unwrap_or(&to.default_identity())),
+        )?;
         commit(tx, &self.faults)?;
-        self.reclaim(released)?;
+        self.cleanup(released);
         Ok(identity)
     }
 
@@ -399,8 +413,21 @@ impl Ledger {
             released.extend(write(&tx, s, None)?);
         }
         commit(tx, &self.faults)?;
-        self.reclaim(released)?;
+        self.cleanup(released);
         Ok(removed)
+    }
+
+    fn maintain(&mut self, job: impl FnOnce(&mut Self) -> Result<()>) {
+        if let Err(error) = job(self) {
+            eprintln!("Authored image cleanup deferred: {error:#}");
+        }
+    }
+
+    fn cleanup(&mut self, released: impl IntoIterator<Item = String>) {
+        let mut released = released.into_iter().peekable();
+        if released.peek().is_some() {
+            self.maintain(|ledger| ledger.reclaim(released));
+        }
     }
 
     /// Reclaims the images in `candidates` that nothing refers to, and
@@ -424,8 +451,31 @@ impl Ledger {
             .prepare("SELECT file FROM images WHERE reclaimed = 1")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        #[cfg(test)]
+        if let Some(after_listing) = self.faults.after_listing.take() {
+            after_listing();
+        }
         for file in marked {
-            let removed = match image_path(&self.dir, &file) {
+            // The snapshot is a work list, never permission to unlink.
+            // Publication, legacy adoption and other reclaimers use this
+            // same SQLite writer lock. Hold it from the check through unlink.
+            let tx = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let owned: Option<bool> = tx
+                .query_row(
+                    "SELECT digest <> '' FROM images WHERE file = ?1 AND reclaimed = 1
+                 AND NOT EXISTS (SELECT 1 FROM identities WHERE image = ?1)",
+                    [&file],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(owned) = owned else {
+                continue;
+            };
+            // A legacy workspace can still be the only other reference to
+            // its original image. Retire our registration but keep its file.
+            let removed = match image_path(&self.dir, &file).filter(|_| owned) {
                 Some(_) if self.faults.check(Fault::Remove).is_err() => false,
                 Some(path) => match std::fs::remove_file(path) {
                     Ok(()) => true,
@@ -436,11 +486,12 @@ impl Ledger {
             // A file that could not be deleted keeps its mark and is
             // retried when the store next opens.
             if removed {
-                self.db.execute(
+                tx.execute(
                     "DELETE FROM images WHERE file = ?1 AND reclaimed = 1",
                     [&file],
                 )?;
             }
+            tx.commit()?;
         }
         Ok(())
     }
@@ -472,9 +523,15 @@ fn write(
             |r| r.get(0),
         )
         .optional()?;
-    let identity = identity.filter(|i| **i != subject.default_identity());
     match identity {
         Some(identity) => {
+            if let Some(name) = identity.image() {
+                ensure!(
+                    tx.prepare_cached("SELECT 1 FROM images WHERE file = ?1 AND reclaimed = 0")?
+                        .exists([name])?,
+                    "The chosen image is no longer available"
+                );
+            }
             tx.execute(
                 "INSERT INTO identities(kind, subject, identity, image) VALUES(?1, ?2, ?3, ?4)
                  ON CONFLICT(kind, subject) DO UPDATE SET identity = ?3, image = ?4",
@@ -492,7 +549,7 @@ fn write(
     Ok(old.flatten().filter(|old| Some(old.as_str()) != new))
 }
 
-type Job = Box<dyn FnOnce(Result<&mut Ledger, &str>) + Send>;
+type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 
 /// The store's thread. Dropping the last handle lets it finish the jobs
 /// already sent and stop.
@@ -507,30 +564,15 @@ impl Handle {
             .spawn(move || {
                 let mut ledger = Ledger::open(&path, dir).map_err(|e| format!("{e:#}"));
                 while let Ok(job) = rx.recv_blocking() {
-                    job(ledger.as_mut().map_err(|e| e.as_str()));
+                    job(ledger.as_mut().map_err(|e| anyhow::anyhow!("{e}")));
                 }
             })
             .expect("start the identity store");
         Self(tx)
     }
-    pub fn call<T, F>(&self, f: F) -> impl Future<Output = Result<T>> + use<T, F>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Ledger) -> Result<T> + Send + 'static,
-    {
-        let (tx, rx) = async_channel::bounded(1);
-        let sent = self.0.send_blocking(Box::new(move |ledger| {
-            let result = match ledger {
-                Ok(ledger) => f(ledger),
-                Err(e) => Err(anyhow::anyhow!("{e}")),
-            };
-            let _ = tx.send_blocking(result);
-        }));
-        async move {
-            sent.map_err(|_| anyhow::anyhow!("The identity store has stopped."))?;
-            rx.recv()
-                .await
-                .map_err(|_| anyhow::anyhow!("The identity store has stopped."))?
+    pub fn submit(&self, job: impl FnOnce(Result<&mut Ledger>) + Send + 'static) {
+        if let Err(unsent) = self.0.send_blocking(Box::new(job)) {
+            (unsent.0)(Err(anyhow::anyhow!("The identity store has stopped.")));
         }
     }
     /// Resolves once every job sent before it has finished, whether or not

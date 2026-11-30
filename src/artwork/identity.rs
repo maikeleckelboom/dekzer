@@ -12,12 +12,12 @@
 //! - [`tile`]: drawing an identity at any size.
 //! - [`editor`]: the dialog that changes one.
 //!
-//! [`Identities`] is the one authority every surface reads. It applies a
-//! choice at once and sends it to the store, which records choices in the
-//! order they were made.
+//! [`Identities`] is the one authority every surface reads. It publishes the latest
+//! confirmed choice after the store has reconciled outstanding edits.
 mod compose;
 mod editor;
 mod model;
+mod publication;
 pub mod store;
 mod tile;
 
@@ -31,6 +31,17 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use std::{collections::HashMap, path::Path};
+
+use publication::Edit;
+
+type Update = Box<dyn FnOnce(&mut Identities, &mut Context<Identities>) + Send>;
+
+#[derive(PartialEq, Eq)]
+enum StoreState {
+    Loading,
+    Ready,
+    Unavailable,
+}
 
 /// The application's one identity authority.
 struct Authority(Entity<Identities>);
@@ -49,18 +60,13 @@ pub struct Identities {
     choices: Choices,
     catalog: Entity<Catalog>,
     store: Option<store::Handle>,
-    /// Whether the store's choices have been read.
-    ready: bool,
+    state: StoreState,
     /// Authored images, looked up off the interface thread. A name that is
     /// absent is still being looked up; `None` is an image that is gone.
     images: HashMap<String, Option<CoverFile>>,
-    /// Advances with every choice made for a subject. An image import that
-    /// finishes after a newer choice, or after its subject was removed, is
-    /// discarded.
-    revisions: HashMap<Subject, u64>,
-    revision: u64,
-    /// Subjects with an image import outstanding, with its revision.
-    importing: HashMap<Subject, u64>,
+    publications: publication::Publications,
+    /// One foreground receiver preserves the order of the worker's replies.
+    updates: async_channel::Sender<Update>,
     /// Choices an earlier build saved with this session's workspace file.
     /// The workspace keeps saving them until the store confirms it has
     /// adopted them, so a failure to open the store loses nothing.
@@ -100,51 +106,55 @@ impl Identities {
     ) -> Self {
         let subscription = cx.subscribe(&catalog, |s: &mut Self, catalog, e, cx| match e {
             CatalogEvent::Removed(subject) => s.forget(*subject, cx),
-            CatalogEvent::Duplicated { from, to } => s.copy(*from, *to, cx),
             CatalogEvent::Listed(bounds) => {
                 let live = catalog.read(cx).subjects();
-                s.prune(live, *bounds, cx)
+                s.prune(live, *bounds)
             }
             _ => {}
         });
+        let (updates, replies) = async_channel::unbounded::<Update>();
+        cx.spawn(async move |this, cx| {
+            while let Ok(update) = replies.recv().await {
+                if this.update(cx, update).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let this = Self {
-            choices: Choices::default(),
+            choices: legacy.clone(),
             catalog,
-            ready: store.is_none(),
+            state: if store.is_some() {
+                StoreState::Loading
+            } else {
+                StoreState::Unavailable
+            },
             store,
             images: HashMap::new(),
-            revisions: HashMap::new(),
-            revision: 0,
-            importing: HashMap::new(),
+            publications: publication::Publications::default(),
+            updates,
             legacy,
             _catalog: subscription,
         };
-        if let Some(store) = this.store.clone() {
-            let legacy = this.legacy.clone();
-            let loaded = store.call(move |ledger| ledger.load(&source, &legacy));
-            cx.spawn(async move |this, cx| {
-                let loaded = loaded.await;
-                let _ = this.update(cx, |s, cx| {
-                    s.ready = true;
-                    match loaded {
-                        Ok(choices) => {
-                            // Adopted: the workspace may stop saving them.
-                            s.legacy = Choices::default();
-                            // A choice made while the store loaded wins.
-                            for (subject, identity) in choices.iter() {
-                                if !s.revisions.contains_key(&subject) {
-                                    s.choices.set(subject, Some(identity.clone()));
-                                }
-                            }
-                            s.locate_images(cx);
-                        }
-                        Err(e) => s.failed(e, cx),
+        let earlier = this.legacy.clone();
+        this.record(
+            move |ledger| ledger.load(&source, &earlier),
+            |s, result, cx| {
+                match result {
+                    Ok(choices) => {
+                        s.choices = choices;
+                        s.legacy = Choices::default();
+                        s.state = StoreState::Ready;
+                        s.locate_images();
                     }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+                    Err(error) => {
+                        s.state = StoreState::Unavailable;
+                        s.failed(error, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
         this
     }
 
@@ -161,7 +171,7 @@ impl Identities {
     }
     /// Whether an image chosen for `subject` is still being prepared.
     pub fn importing(&self, subject: Subject) -> bool {
-        self.importing.contains_key(&subject)
+        self.publications.importing(subject)
     }
     /// Choices an earlier build saved with the workspace that the store has
     /// not yet confirmed adopting.
@@ -173,107 +183,128 @@ impl Identities {
         self.store.as_ref().map(store::Handle::drain)
     }
 
-    fn supersede(&mut self, subject: Subject) -> u64 {
-        self.revision += 1;
-        self.revisions.insert(subject, self.revision);
-        self.revision
-    }
-    fn failed(&self, e: anyhow::Error, cx: &mut Context<Self>) {
+    fn failed(&self, error: anyhow::Error, cx: &mut Context<Self>) {
         cx.emit(IdentityEvent::Notice(format!(
-            "Cover choices could not be saved: {e:#}"
+            "Cover choices could not be saved: {error:#}"
         )));
     }
-    /// Runs `job` on the store and reports a failure.
+
     fn record<T: Send + 'static>(
         &self,
-        cx: &mut Context<Self>,
         job: impl FnOnce(&mut store::Ledger) -> anyhow::Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, anyhow::Result<T>, &mut Context<Self>) + Send + 'static,
     ) {
-        let Some(store) = &self.store else {
-            return;
-        };
-        let pending = store.call(job);
-        cx.spawn(async move |this, cx| {
-            let result = pending.await;
-            let _ = this.update(cx, |s, cx| match result {
-                Ok(value) => done(s, value, cx),
-                Err(e) => s.failed(e, cx),
-            });
-        })
-        .detach();
+        let Some(store) = &self.store else { return };
+        let updates = self.updates.clone();
+        store.submit(move |ledger| {
+            let result = ledger.and_then(job);
+            let _ = updates.send_blocking(Box::new(move |s, cx| done(s, result, cx)));
+        });
     }
 
-    /// Chooses `identity` for `subject`; `None` restores its default. Any
-    /// image import still outstanding for the subject is superseded.
-    pub fn set(&mut self, subject: Subject, identity: Option<Identity>, cx: &mut Context<Self>) {
-        if !self.ready {
-            return;
+    fn available(&self, subject: Subject, cx: &mut Context<Self>) -> bool {
+        if self.state != StoreState::Ready {
+            cx.emit(IdentityEvent::Notice(
+                "Cover choices need an available identity store.".into(),
+            ));
         }
-        self.supersede(subject);
-        self.importing.remove(&subject);
-        let identity = identity.filter(|i| *i != subject.default_identity());
-        if identity.as_ref() == self.choices.get(subject) {
-            cx.notify();
-            return;
-        }
-        self.choices.set(subject, identity.clone());
-        self.forget_unused_images();
-        self.record(
-            cx,
-            move |ledger| ledger.set(subject, identity.as_ref()),
-            |_, _, _| {},
-        );
+        self.state == StoreState::Ready && self.catalog.read(cx).exists(subject)
+    }
+
+    fn publish(&mut self, subject: Subject, edit: Edit, cx: &mut Context<Self>) {
+        let (revision, job) = self.publications.begin(subject, edit);
+        self.record(job, move |s, result, cx| {
+            if let Some(status) =
+                s.publications
+                    .acknowledge(subject, revision, result, &mut s.choices)
+            {
+                if let Err(error) = status {
+                    s.failed(error, cx);
+                }
+                s.forget_unused_images();
+                s.locate_images();
+                cx.notify();
+            }
+        });
         cx.notify();
     }
 
-    /// A playlist was deleted or a collection removed from the library.
+    /// The editor composes successive symbol and tint clicks from user intent.
+    fn requested(&self, subject: Subject) -> Identity {
+        self.publications
+            .requested(subject)
+            .cloned()
+            .unwrap_or_else(|| self.identity(subject))
+    }
+
+    pub fn set(&mut self, subject: Subject, identity: Option<Identity>, cx: &mut Context<Self>) {
+        if self.available(subject, cx) {
+            let choice = identity.unwrap_or_else(|| subject.default_identity());
+            self.publish(subject, Edit::Choose(choice), cx);
+        }
+    }
+
     fn forget(&mut self, subject: Subject, cx: &mut Context<Self>) {
-        self.supersede(subject);
-        self.importing.remove(&subject);
+        self.publications.forget(subject);
         self.choices.set(subject, None);
         self.forget_unused_images();
         self.record(
-            cx,
             move |ledger| ledger.prune(&[subject], &[], &[]),
-            |_, _, _| {},
+            move |s, result, cx| {
+                if let Err(error) = result {
+                    s.failed(error, cx);
+                }
+                s.choices.set(subject, None);
+                s.forget_unused_images();
+                cx.notify();
+            },
         );
         cx.notify();
     }
 
-    /// A duplicated playlist starts with the identity of its original,
-    /// sharing any image.
-    fn copy(&mut self, from: Subject, to: Subject, cx: &mut Context<Self>) {
-        let revision = self.supersede(to);
+    /// Reserve the copy in user order before the library assigns its new ID.
+    /// Later source edits and Quit's barrier both follow this job. A failed
+    /// library transaction drops the sender and releases the reservation.
+    pub fn duplicate(&self, from: Subject) -> std::sync::mpsc::Sender<Subject> {
+        let (created, destination) = std::sync::mpsc::channel();
         self.record(
-            cx,
-            move |ledger| ledger.copy(from, to),
-            move |s, identity, cx| {
-                if s.revisions.get(&to) == Some(&revision) {
-                    s.choices.set(to, identity);
-                    s.locate_images(cx);
+            move |ledger| {
+                let Ok(to) = destination.recv() else {
+                    return Ok(None);
+                };
+                let choice = ledger
+                    .copy(from, to)?
+                    .unwrap_or_else(|| to.default_identity());
+                Ok(Some((to, choice)))
+            },
+            |s, result, cx| match result {
+                Ok(Some((to, choice))) => {
+                    s.publications.committed(to, choice, &mut s.choices);
+                    s.locate_images();
                     cx.notify();
                 }
+                Ok(None) => {}
+                Err(error) => s.failed(error, cx),
             },
         );
+        created
     }
 
     /// Forgets choices for subjects deleted while no session was running.
-    fn prune(
-        &mut self,
-        live: Vec<Subject>,
-        bounds: crate::store::SubjectBounds,
-        cx: &mut Context<Self>,
-    ) {
+    fn prune(&mut self, live: Vec<Subject>, bounds: crate::store::SubjectBounds) {
         let bounds = [(0, bounds.playlists), (1, bounds.collections)];
         self.record(
-            cx,
             move |ledger| ledger.prune(&[], &live, &bounds),
-            |s, removed, cx| {
+            |s, result, cx| {
+                let removed = match result {
+                    Ok(removed) => removed,
+                    Err(error) => return s.failed(error, cx),
+                };
                 if removed.is_empty() {
                     return;
                 }
                 for subject in removed {
+                    s.publications.forget(subject);
                     s.choices.set(subject, None);
                 }
                 s.forget_unused_images();
@@ -283,16 +314,18 @@ impl Identities {
     }
 
     fn forget_unused_images(&mut self) {
-        let choices = &self.choices;
-        self.images.retain(|name, _| choices.uses(name));
+        if !self.images.is_empty() {
+            let names = self.choices.image_names();
+            self.images.retain(|name, _| names.contains(name.as_str()));
+        }
     }
 
     /// Looks up every chosen image's file on the store's thread.
-    fn locate_images(&mut self, cx: &mut Context<Self>) {
+    fn locate_images(&mut self) {
         let names: Vec<String> = self
             .choices
-            .iter()
-            .filter_map(|(_, i)| i.image())
+            .image_names()
+            .into_iter()
             .filter(|name| !self.images.contains_key(*name))
             .map(ToOwned::to_owned)
             .collect();
@@ -300,10 +333,19 @@ impl Identities {
             return;
         }
         self.record(
-            cx,
             move |ledger| Ok(ledger.locate(names)),
             |s, found, cx| {
-                s.images.extend(found);
+                match found {
+                    Ok(found) => {
+                        let used = s.choices.image_names();
+                        s.images.extend(
+                            found
+                                .into_iter()
+                                .filter(|(name, _)| used.contains(name.as_str())),
+                        );
+                    }
+                    Err(error) => s.failed(error, cx),
+                }
                 cx.notify();
             },
         );
@@ -313,10 +355,7 @@ impl Identities {
     /// identity. Nothing changes if the file cannot be read as an image, if
     /// the listener makes another choice first, or if the subject is gone.
     pub fn choose_image(&mut self, subject: Subject, cx: &mut Context<Self>) {
-        if self.store.is_none() || !self.ready {
-            cx.emit(IdentityEvent::Notice(
-                "Images need workspace storage, which is unavailable.".into(),
-            ));
+        if !self.available(subject, cx) {
             return;
         }
         let chosen = cx.prompt_for_paths(PathPromptOptions {
@@ -332,69 +371,11 @@ impl Identities {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            // Choosing a file is the newest choice for the subject.
-            let Ok(revision) = this.update(cx, |s, cx| {
-                let revision = s.supersede(subject);
-                s.importing.insert(subject, revision);
-                cx.notify();
-                revision
-            }) else {
-                return;
-            };
-            let prepared = cx
-                .background_spawn(async move {
-                    let _permit = crate::artwork::DECODERS.acquire().await;
-                    store::prepare(&path)
-                })
-                .await;
             let _ = this.update(cx, |s, cx| {
-                if s.revisions.get(&subject) != Some(&revision) {
+                if !s.available(subject, cx) {
                     return;
                 }
-                let exists = s.catalog.read(cx).exists(subject);
-                let Some(prepared) = prepared.filter(|_| exists) else {
-                    s.importing.remove(&subject);
-                    cx.notify();
-                    if exists {
-                        cx.emit(IdentityEvent::Notice(
-                            "That file could not be read as a PNG or JPEG image.".into(),
-                        ));
-                    }
-                    return;
-                };
-                // The identity changes only once the store has the image.
-                // Until then the previous identity stays, and stays if
-                // storing fails.
-                let store = s.store.clone();
-                let Some(store) = store else {
-                    return;
-                };
-                let adopted = store.call(move |ledger| ledger.adopt(subject, &prepared));
-                cx.spawn(async move |this, cx| {
-                    let adopted = adopted.await;
-                    let _ = this.update(cx, |s, cx| {
-                        let current = s.revisions.get(&subject) == Some(&revision);
-                        if current {
-                            s.importing.remove(&subject);
-                        }
-                        match adopted {
-                            // A newer choice was sent after this one, so the
-                            // store already holds it in its place.
-                            Ok(_) if !current => {}
-                            Ok((name, file)) => {
-                                s.choices
-                                    .set(subject, Some(Identity::Image { file: name.clone() }));
-                                s.images.insert(name, Some(file));
-                                s.forget_unused_images();
-                            }
-                            Err(e) => cx.emit(IdentityEvent::Notice(format!(
-                                "The image could not be stored: {e:#}"
-                            ))),
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                s.publish(subject, Edit::Import(path), cx);
             });
         })
         .detach();
