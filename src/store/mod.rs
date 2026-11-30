@@ -204,6 +204,13 @@ pub struct SubjectBounds {
     pub collections: i64,
 }
 
+/// The catalog rows and the issued IDs used to identify deleted subjects.
+pub struct SubjectListing {
+    pub roots: Vec<Root>,
+    pub playlists: Vec<Playlist>,
+    pub bounds: SubjectBounds,
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -241,6 +248,17 @@ impl Store {
         configure(&db).unwrap();
         schema::initialize(&mut db).unwrap();
         Self { db }
+    }
+
+    pub fn list_subjects(&self) -> Result<SubjectListing> {
+        let snapshot = self.db.unchecked_transaction()?;
+        let listing = SubjectListing {
+            roots: self.roots()?,
+            playlists: self.playlists()?,
+            bounds: self.subject_bounds()?,
+        };
+        snapshot.commit()?;
+        Ok(listing)
     }
 
     // Registered collections

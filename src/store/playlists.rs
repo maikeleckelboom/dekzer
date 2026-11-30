@@ -26,7 +26,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     /// The highest ids issued so far, from SQLite's AUTOINCREMENT record.
-    pub fn subject_bounds(&self) -> Result<super::SubjectBounds> {
+    pub(super) fn subject_bounds(&self) -> Result<super::SubjectBounds> {
         let bound = |table: &str| -> Result<i64> {
             Ok(self
                 .db

@@ -30,7 +30,7 @@ use crate::{
     catalog::{Catalog, CatalogEvent},
 };
 use gpui_kit::{prelude::*, *};
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use publication::Edit;
 
@@ -104,12 +104,9 @@ impl Identities {
         catalog: Entity<Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.subscribe(&catalog, |s: &mut Self, catalog, e, cx| match e {
+        let subscription = cx.subscribe(&catalog, |s: &mut Self, _, e, cx| match e {
             CatalogEvent::Removed(subject) => s.forget(*subject, cx),
-            CatalogEvent::Listed(bounds) => {
-                let live = catalog.read(cx).subjects();
-                s.prune(live, *bounds)
-            }
+            CatalogEvent::Listed(subjects) => s.prune(subjects.clone()),
             _ => {}
         });
         let (updates, replies) = async_channel::unbounded::<Update>();
@@ -291,10 +288,9 @@ impl Identities {
     }
 
     /// Forgets choices for subjects deleted while no session was running.
-    fn prune(&mut self, live: Vec<Subject>, bounds: crate::store::SubjectBounds) {
-        let bounds = [(0, bounds.playlists), (1, bounds.collections)];
+    fn prune(&mut self, subjects: Arc<store::ListedSubjects>) {
         self.record(
-            move |ledger| ledger.prune(&[], &live, &bounds),
+            move |ledger| ledger.prune_unlisted(&subjects),
             |s, result, cx| {
                 let removed = match result {
                     Ok(removed) => removed,

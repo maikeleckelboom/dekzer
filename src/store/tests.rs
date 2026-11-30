@@ -1553,3 +1553,106 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
         [sheet("Single/CD"), sheet("Vol I/CD1"), sheet("Vol II/CD1")]
     );
 }
+
+#[test]
+fn catalog_pruning_preserves_images_authored_during_subject_enumeration() {
+    use crate::artwork::identity::{
+        Choices, Identity, Subject, Symbol, Tint,
+        store::{Ledger, ListedSubjects, prepare},
+    };
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::{sync::mpsc::sync_channel, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let library = path.join("library.sqlite3");
+    let mut writer = Store::open(&library).unwrap();
+    let deleted = writer.create_playlist("Deleted", &[]).unwrap();
+    let ledger = || Ledger::open(&path.join("identities.sqlite3"), path.join("Artwork")).unwrap();
+    let mut identities = ledger();
+    let star = Identity::Symbol {
+        symbol: Symbol::Star,
+        tint: Some(Tint::Blue),
+    };
+    identities
+        .set(Subject::Playlist(deleted), Some(&star))
+        .unwrap();
+    writer.delete_playlist(deleted).unwrap();
+
+    let source = path.join("chosen.png");
+    image::RgbImage::from_pixel(32, 32, image::Rgb([140, 50, 20]))
+        .save(&source)
+        .unwrap();
+    let prepared = prepare(&source).unwrap();
+    let reader = Store::open(&library).unwrap();
+    let (enumerated, start) = sync_channel(0);
+    let (published, resume) = sync_channel(0);
+    let mut gate = Some((enumerated, resume));
+    // Both enumerations have finished when the first sequence query is prepared.
+    reader
+        .db
+        .authorizer(Some(move |ctx: AuthContext<'_>| {
+            if matches!(
+                ctx.action,
+                AuthAction::Read {
+                    table_name: "sqlite_sequence",
+                    ..
+                }
+            ) && let Some((enumerated, resume)) = gate.take()
+            {
+                enumerated.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+
+    let (listing, playlist, collection, file, bytes) = thread::scope(|scope| {
+        let star = &star;
+        let publishing = scope.spawn(move || {
+            start.recv_timeout(Duration::from_secs(10)).unwrap();
+            let playlist = Subject::Playlist(writer.create_playlist("Concurrent", &[]).unwrap());
+            let collection = Subject::Collection(writer.add_root(&path.join("Music")).unwrap());
+            let mut other = ledger();
+            let (file, _) = other.adopt(playlist, &prepared).unwrap();
+            other.set(collection, Some(star)).unwrap();
+            let bytes = fs::read(path.join("Artwork").join(&file)).unwrap();
+            published.send(()).unwrap();
+            (playlist, collection, file, bytes)
+        });
+        let listing = reader.list_subjects().unwrap();
+        let (playlist, collection, file, bytes) = publishing.join().unwrap();
+        (listing, playlist, collection, file, bytes)
+    });
+
+    let removed = identities
+        .prune_unlisted(&ListedSubjects::from(&listing))
+        .unwrap();
+    assert_eq!(removed, [Subject::Playlist(deleted)]);
+    let current = reader.list_subjects().unwrap();
+    assert!(
+        current
+            .playlists
+            .iter()
+            .any(|p| Subject::Playlist(p.id) == playlist)
+    );
+    assert!(
+        current
+            .roots
+            .iter()
+            .any(|r| Subject::Collection(r.id) == collection)
+    );
+    assert!(
+        identities
+            .prune_unlisted(&ListedSubjects::from(&current))
+            .unwrap()
+            .is_empty()
+    );
+    let restored = ledger().load("test", &Choices::default()).unwrap();
+    assert_eq!(
+        restored.get(playlist),
+        Some(&Identity::Image { file: file.clone() })
+    );
+    assert_eq!(restored.get(collection), Some(&star));
+    assert_eq!(fs::read(path.join("Artwork").join(file)).unwrap(), bytes);
+}

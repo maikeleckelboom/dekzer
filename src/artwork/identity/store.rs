@@ -39,6 +39,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Immutable evidence for pruning, captured before the UI publishes the listing.
+pub struct ListedSubjects {
+    live: Vec<Subject>,
+    bounds: crate::store::SubjectBounds,
+}
+
+impl From<&crate::store::SubjectListing> for ListedSubjects {
+    fn from(listing: &crate::store::SubjectListing) -> Self {
+        Self {
+            live: listing
+                .playlists
+                .iter()
+                .map(|p| Subject::Playlist(p.id))
+                .chain(listing.roots.iter().map(|r| Subject::Collection(r.id)))
+                .collect(),
+            bounds: listing.bounds,
+        }
+    }
+}
+
 const VERSION: i64 = 2;
 const SCHEMA: &str = "
 CREATE TABLE identities(
@@ -378,6 +398,14 @@ impl Ledger {
         commit(tx, &self.faults)?;
         self.cleanup(released);
         Ok(identity)
+    }
+
+    pub fn prune_unlisted(&mut self, subjects: &ListedSubjects) -> Result<Vec<Subject>> {
+        let bounds = [
+            (0, subjects.bounds.playlists),
+            (1, subjects.bounds.collections),
+        ];
+        self.prune(&[], &subjects.live, &bounds)
     }
 
     /// Forgets the choices of subjects that no longer exist: those listed,

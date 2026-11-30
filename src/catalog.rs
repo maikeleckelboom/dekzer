@@ -6,7 +6,7 @@
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
 use crate::{
-    artwork::identity::Subject,
+    artwork::identity::{Subject, store::ListedSubjects},
     cache::Cache,
     library::{DiscContext, Track, TrackList},
     queue::Selection,
@@ -206,9 +206,8 @@ pub enum CatalogEvent {
     Created(PlaylistId),
     /// A playlist was deleted or a collection removed from the library.
     Removed(Subject),
-    /// Collections and playlists were read from the library, which had
-    /// issued ids up to these bounds.
-    Listed(store::SubjectBounds),
+    /// Live subjects and issued IDs from one library snapshot.
+    Listed(Arc<ListedSubjects>),
     Notice(String),
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
@@ -421,10 +420,8 @@ impl Catalog {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let loaded = store
-                .call(|s| Ok((s.roots()?, s.playlists()?, s.marks()?, s.subject_bounds()?)))
-                .await;
-            let (roots, playlists, marks, bounds) = match loaded {
+            let loaded = store.call(|s| Ok((s.list_subjects()?, s.marks()?))).await;
+            let (listing, marks) = match loaded {
                 Ok(v) => v,
                 Err(e) => {
                     let _ =
@@ -432,14 +429,19 @@ impl Catalog {
                     return;
                 }
             };
-            let paths: Vec<_> = roots.iter().map(|r| (r.id, r.path.clone())).collect();
+            let subjects = Arc::new(ListedSubjects::from(&listing));
+            let paths: Vec<_> = listing
+                .roots
+                .iter()
+                .map(|r| (r.id, r.path.clone()))
+                .collect();
             let _ = this.update(cx, |c, cx| {
-                c.set_roots(roots);
-                c.playlists = playlists;
+                c.set_roots(listing.roots);
+                c.playlists = listing.playlists;
                 c.set_marks(marks);
                 c.loaded = true;
                 c.reload_artwork(cx);
-                cx.emit(CatalogEvent::Listed(bounds));
+                cx.emit(CatalogEvent::Listed(subjects));
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
                 cx.notify();
@@ -619,18 +621,6 @@ impl Catalog {
             Subject::Playlist(id) => self.playlist(id).is_some(),
             Subject::Collection(id) => self.collection(id).is_some(),
         }
-    }
-    /// Every playlist and collection in the library.
-    pub fn subjects(&self) -> Vec<Subject> {
-        self.playlists
-            .iter()
-            .map(|p| Subject::Playlist(p.id))
-            .chain(
-                self.collections
-                    .iter()
-                    .map(|c| Subject::Collection(c.root.id)),
-            )
-            .collect()
     }
 
     pub fn mark(&self, id: TrackId) -> Mark {
