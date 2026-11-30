@@ -76,7 +76,7 @@ def journey(exe, test_exe, output):
         point = center(browser)
         reference.mouse(hwnd, 0x204, point, 2)
         reference.mouse(hwnd, 0x205, point, 0)
-        click(process, "Open in New Tab")
+        click(process, "Duplicate Tab")
         before = visible_tabs(hwnd)
         checks["two visible browser instances"] = sum(t[0] == browser[0] for t in before) == 2
 
