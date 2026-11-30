@@ -87,12 +87,20 @@ fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>
     Ok(serde_json::from_value::<Vec<serde_json::Value>>(value)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|visit| serde_json::from_value(visit).ok())
+        .filter_map(read_visit)
         .collect())
 }
 fn read_current<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
+    Ok(read_visit(value))
+}
+
+fn read_visit(value: serde_json::Value) -> Option<SavedVisit> {
+    let mut visit: SavedVisit = serde_json::from_value(value).ok()?;
+    if !visit.route.location.is_folder() {
+        visit.subfolders = None;
+    }
+    Some(visit)
 }
 
 pub struct BrowserPane {
@@ -164,9 +172,7 @@ impl BrowserPane {
     pub fn new_tab_state(browser: &Browser, cx: &App) -> BrowserState {
         let mut visit = SavedVisit::new(browser.route(), browser.prefs.mode);
         visit.root = browser.tree_root.clone();
-        visit.subfolders = browser
-            .folder_scope()
-            .or_else(|| browser.location.is_folder().then_some(browser.subfolders));
+        visit.subfolders = browser.location.is_folder().then_some(browser.subfolders);
         visit.query = browser.search.read(cx).value().to_string();
         BrowserState {
             current: Some(visit),
@@ -1649,6 +1655,35 @@ mod tests {
         assert_eq!(saved["back"][0]["mode"], "tracks");
         assert_eq!(saved["forward"][0]["mode"], "tracks");
         assert!(saved["back"][0].get("albums").is_none());
+    }
+
+    #[test]
+    fn legacy_folder_scope_survives_only_on_physical_folder_visits() {
+        let collection =
+            serde_json::json!({"location":{"Library":11},"subfolders":false,"query":"mix"});
+        let folder = serde_json::json!({"location":{"Folder":"C:/Music"},"subfolders":true});
+        let state: BrowserState = serde_json::from_value(serde_json::json!({
+            "current": collection,
+            "back": [folder, collection],
+            "forward": [collection],
+            "recent": [collection, folder],
+            "prefs": {"mode":"tracks","local_collections":[11]}
+        }))
+        .unwrap();
+        let saved = serde_json::to_value(state).unwrap();
+        for visit in [
+            &saved["current"],
+            &saved["back"][1],
+            &saved["forward"][0],
+            &saved["recent"][0],
+        ] {
+            assert_eq!(visit["location"]["Library"], 11);
+            assert_eq!(visit["query"], "mix");
+            assert!(visit.get("subfolders").is_none());
+        }
+        assert_eq!(saved["back"][0]["subfolders"], true);
+        assert_eq!(saved["recent"][1]["subfolders"], true);
+        assert!(saved["prefs"].get("local_collections").is_none());
     }
 
     #[test]

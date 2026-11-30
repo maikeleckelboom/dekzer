@@ -129,7 +129,7 @@ impl MusicTable {
                 self.play_folder(FolderAction::Collection, original, cx);
             }
             Contents::Library(p) => {
-                if !matches!(p.scope, Scope::Library(_) | Scope::CollectionFolder(_)) {
+                if !matches!(p.scope, Scope::Library(_)) {
                     return;
                 }
                 play_library(

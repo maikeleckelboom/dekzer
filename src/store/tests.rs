@@ -1123,9 +1123,9 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
         Some(second.id)
     );
     assert_eq!(
-        s.reveal_key(Scope::CollectionFolder(root), first.id, None)
+        s.reveal_key(Scope::Library(Some(root)), first.id, None)
             .unwrap(),
-        None
+        Some(first.id)
     );
 }
 
@@ -1191,27 +1191,30 @@ fn six_figure_listening_snapshot() {
 }
 
 #[test]
-fn collection_folder_scope_uses_indexed_anchors_and_keeps_playback_in_scope() {
+fn registered_collection_membership_includes_descendant_discs_without_root_audio() {
     let temp = tempfile::tempdir().unwrap();
     let music = temp.path().join("Music");
     collection(&music);
-    fs::write(music.join("root.wav"), b"loose recording").unwrap();
     let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
     let root = store.add_root(&music).unwrap();
     index(&mut store, root);
-
-    let direct = Scope::CollectionFolder(root);
-    let rows = all(&store, direct);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].track.title, "root");
-    assert_eq!(all(&store, Scope::Library(Some(root))).len(), 9);
-    let shelf = store.collection_albums(direct, "").unwrap();
-    assert_eq!(shelf.len(), 1);
-    assert_eq!(shelf[0].count, 1);
+    let scope = Scope::Library(Some(root));
+    let rows = all(&store, scope);
+    assert_eq!(rows.len(), 8);
+    let shelf = store.collection_albums(scope, "").unwrap();
     assert_eq!(
-        store.collection_keys(direct, String::new()).unwrap(),
-        [rows[0].key]
+        shelf.iter().map(|disc| disc.count).sum::<usize>(),
+        rows.len()
     );
+    let keys = store.collection_keys(scope, String::new()).unwrap();
+    assert_eq!(keys.len(), rows.len());
+    for row in rows {
+        assert!(keys.contains(&row.key));
+        assert_eq!(
+            store.reveal_key(scope, row.id, None).unwrap(),
+            Some(row.key)
+        );
+    }
 }
 
 #[test]

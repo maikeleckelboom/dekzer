@@ -142,7 +142,7 @@ impl ListeningList {
                 .find(|p| p.id == id)
                 .map(|p| p.name.clone()),
             Scope::Library(None) => Some("Tracks".into()),
-            Scope::Library(Some(id)) | Scope::CollectionFolder(id) => catalog
+            Scope::Library(Some(id)) => catalog
                 .collections
                 .iter()
                 .find(|c| c.root.id == id)

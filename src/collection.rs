@@ -44,7 +44,6 @@ pub struct ViewPrefs {
     /// Whether Tracks groups a collection's recordings by release. Tracks
     /// is a flat table unless the listener groups it.
     pub grouped: bool,
-    pub local_collections: Vec<RootId>,
     pub subfolders: Vec<SubfolderRule>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,19 +54,6 @@ pub struct SubfolderRule {
 /// Remembered folder choices beyond this many forget the oldest.
 const RULES: usize = 256;
 impl ViewPrefs {
-    pub fn collection_includes_subfolders(&self, root: RootId) -> bool {
-        !self.local_collections.contains(&root)
-    }
-
-    pub fn set_collection_subfolders(&mut self, root: RootId, include: bool) {
-        self.local_collections.retain(|&id| id != root);
-        if !include {
-            self.local_collections.push(root);
-            let excess = self.local_collections.len().saturating_sub(RULES);
-            self.local_collections.drain(..excess);
-        }
-    }
-
     /// Whether `folder` is browsed with its subfolders: the choice made for
     /// it or its nearest ancestor, or not.
     pub fn includes_subfolders(&self, folder: &Path) -> bool {

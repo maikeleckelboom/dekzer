@@ -19,7 +19,6 @@ use std::{
 pub enum Scope {
     /// One registered collection, or all of them.
     Library(Option<RootId>),
-    CollectionFolder(RootId),
     Album(AlbumId),
     /// Every disc of the release whose first disc this is, in disc order.
     Release(AlbumId),
@@ -264,7 +263,6 @@ pub(crate) struct ContentsCursor {
 enum Albums<'a> {
     Disc(AlbumId),
     Root(Option<RootId>),
-    CollectionFolder(RootId),
     TreeFolders(RootId, &'a [PathBuf]),
     Release(&'a ReleaseContents),
     Artist(super::ArtistId),
@@ -332,7 +330,6 @@ impl Store {
     pub fn collection_keys(&self, scope: Scope, search: String) -> Result<Vec<i64>> {
         let root = match scope {
             Scope::Library(root) => root,
-            Scope::CollectionFolder(root) => Some(root),
             _ => anyhow::bail!("Expected a collection scope"),
         };
         let snapshot = self.db.unchecked_transaction()?;
@@ -445,15 +442,6 @@ impl Store {
                 }],
                 "coalesce(al.year, 4294967295), al.sort_key, al.id, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
             ),
-            Scope::CollectionFolder(root) => {
-                args.push(Box::new(root));
-                (
-                    "t.id",
-                    "tracks t JOIN albums al ON al.id = t.album_id",
-                    vec![COLLECTION_FOLDER.into()],
-                    "al.sort_key, al.id, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
-                )
-            }
             Scope::Album(album) => {
                 args.push(Box::new(album));
                 (
@@ -556,7 +544,7 @@ impl Store {
     ) -> Result<(Listing, Vec<AlbumRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
         let (listing, sections) = match query.scope {
-            scope @ (Scope::Library(_) | Scope::CollectionFolder(_)) if grouped => (
+            scope @ Scope::Library(_) if grouped => (
                 self.listing(query)?,
                 self.collection_albums(scope, &query.search)?,
             ),
@@ -656,7 +644,6 @@ impl Store {
         let (parameter, condition) = match scope {
             Scope::Library(None) => (0, "t.root_id IS NOT NULL".into()),
             Scope::Library(Some(root)) => (root, "t.root_id = ?1".into()),
-            Scope::CollectionFolder(root) => (root, COLLECTION_FOLDER.into()),
             Scope::Album(album) => (album, "t.album_id = ?1".into()),
             Scope::Release(first) => (first, "coalesce(d.first_id, t.album_id) = ?1".into()),
             Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.album_id IN ({})", super::artists::albums_of(1))),
@@ -813,9 +800,6 @@ impl Store {
     pub fn collection_albums(&self, scope: Scope, search: &str) -> Result<Vec<AlbumRow>> {
         match scope {
             Scope::Library(root) => self.albums(root, search),
-            Scope::CollectionFolder(root) => {
-                self.album_rows(Albums::CollectionFolder(root), search)
-            }
             Scope::ArtistReleases(id) => self.album_rows(Albums::Artist(id), search),
             Scope::Releases => self.album_rows(Albums::Catalog, search),
             _ => anyhow::bail!("Expected a collection scope"),
@@ -1276,10 +1260,6 @@ impl Store {
             Albums::Catalog => {
                 "t.root_id IS NOT NULL AND t.present = 1 AND al.is_release = 1".into()
             }
-            Albums::CollectionFolder(root) => {
-                args.push(Box::new(*root));
-                COLLECTION_FOLDER.into()
-            }
             Albums::TreeFolders(root, folders) => {
                 args.push(Box::new(*root));
                 let values = folders
@@ -1403,12 +1383,6 @@ impl Store {
             .flatten())
     }
 }
-
-// The album directory belongs to the logical program's anchor, which can
-// differ from the source directory for a multi-file CUE.
-const COLLECTION_FOLDER: &str = "t.root_id = ?1 AND t.present = 1
-    AND substr(al.sort_key, 1, instr(al.sort_key, char(1)) - 1)
-        = (SELECT path_key FROM roots WHERE id = ?1)";
 
 fn where_clause(filter: &[String]) -> String {
     if filter.is_empty() {

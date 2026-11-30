@@ -647,12 +647,8 @@ impl Browser {
     }
 
     pub(crate) fn folder_scope(&self) -> Option<bool> {
-        (self.page.is_none()
-            && matches!(
-                self.location,
-                Location::Folder(_) | Location::Library(Some(_))
-            ))
-        .then_some(self.subfolders)
+        (self.location.is_folder() && self.page.is_none() && !self.listing_tree())
+            .then_some(self.subfolders)
     }
     pub fn listing_shelf(&self) -> bool {
         self.listing_discs() || self.location.is_directory()
@@ -664,7 +660,6 @@ impl Browser {
             | Location::Collections
             | Location::Playlists
             | Location::Artists => return None,
-            Location::Library(Some(root)) if !self.subfolders => Scope::CollectionFolder(*root),
             Location::Releases => Scope::Releases,
             Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
             Location::Artist { id, .. } => Scope::Artist(*id),
@@ -819,24 +814,15 @@ impl Browser {
     /// Shows the open folder with or without its subfolders, and remembers
     /// the choice for it and the folders inside it.
     pub fn set_subfolders(&mut self, include: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_scope() == Some(include) {
+        let Location::Folder(path) = &self.location else {
+            return;
+        };
+        if self.folder_scope().is_none_or(|current| current == include) {
             return;
         }
-        match &self.location {
-            Location::Folder(path) => {
-                self.prefs.set_subfolders(path, include);
-                self.subfolders = include;
-                if !self.listing_tree() {
-                    self.reload(window, cx);
-                }
-            }
-            Location::Library(Some(root)) => {
-                self.prefs.set_collection_subfolders(*root, include);
-                self.subfolders = include;
-                self.filter(cx);
-            }
-            _ => return,
-        }
+        self.prefs.set_subfolders(path, include);
+        self.subfolders = include;
+        self.reload(window, cx);
         cx.emit(ViewChanged);
         cx.notify();
     }
@@ -1270,7 +1256,7 @@ impl Browser {
         }
         let grouped = match scope {
             Scope::Release(_) | Scope::Album(_) => true,
-            Scope::Library(Some(_)) | Scope::CollectionFolder(_) => self.prefs.grouped,
+            Scope::Library(Some(_)) => self.prefs.grouped,
             _ => false,
         } && !self.listing_discs();
         self.table.update(cx, |t, cx| {
@@ -1278,9 +1264,7 @@ impl Browser {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
                 Scope::Album(_) | Scope::Release(_) => ContextKind::Release,
-                Scope::Library(Some(_)) | Scope::CollectionFolder(_) if grouped => {
-                    ContextKind::Disc
-                }
+                Scope::Library(Some(_)) if grouped => ContextKind::Disc,
                 _ => ContextKind::Mixed,
             };
             MusicTable::set_context(t, context, cx);

@@ -566,9 +566,7 @@ impl Browser {
             query: self.search.read(cx).value().to_string(),
             root: self.tree_root.clone(),
             child: self.folder_child.clone(),
-            subfolders: self
-                .folder_scope()
-                .or_else(|| self.location.is_folder().then_some(self.subfolders)),
+            subfolders: self.location.is_folder().then_some(self.subfolders),
             sort: if self.listing_tree() || self.is_page() {
                 None
             } else if self.listing_shelf() {
@@ -901,11 +899,7 @@ impl Browser {
                 self.load_from(path, file, visit.root, tree_reveal, window, cx);
             }
         } else {
-            if let Location::Library(Some(root)) = location {
-                self.subfolders = visit
-                    .subfolders
-                    .unwrap_or_else(|| self.prefs.collection_includes_subfolders(root));
-            }
+            self.subfolders = false;
             self.folder_traversal = Default::default();
             self.generation += 1;
             if self.busy {
