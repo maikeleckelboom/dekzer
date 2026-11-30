@@ -19,7 +19,8 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 | Content toolbars, such as the Music Browser's | `BAR` | 42 |
 | Table column headings | `HEADING` | 32 |
 | Table, tree, queue and Locations rows | `ROW` | 32 |
-| Library destinations | `NAV_ROW` | 34 |
+| Library destinations | `NAV_ROW` | 32 |
+| Library rows led by an identity | `nav::ART_ROW`, `nav::ART` | 40, 28 |
 | Standard control | `CONTROL` | 32 |
 | Icon button in a toolbar or header | `ICON_BUTTON` | 30 |
 | Icons | `ICON`, `ICON_SMALL` | 16, 14 |
@@ -54,9 +55,15 @@ Tabs and sheets are flat, square blocks the full height of the strip, with mediu
 
 ## Sidebar
 
-The sidebar is one column with one text edge. Sheet labels, section headings and every row's icon start 14 px from the sidebar's edge, the same inset as the sheet labels, so nothing is indented and no column stands empty. Every row carries an icon that says what it is: Library destinations keep their distinct outline icons, a collection shows a folder (crossed out while it cannot be reached) and a playlist shows a music list. Rows are 32 px, the table row height, and follow one another without gaps. A small gap separates exploring the library from Favorites and Recently Played. Section headings are 28 px, in the 12 px label size and semibold, and stand 18 px clear of the section above, so they read as labels for the rows below them rather than as rows. A heading's disclosure sits beside its title. Its add button stays in place and appears with the pointer or keyboard focus, so the heading never shifts.
+The sidebar is one column. Sheet labels, section headings and every row's leading column start 14 px from the sidebar's edge. The leading column is as wide as a 28 px identity, and destination glyphs are centered in it, so every label in Library starts on one edge 52 px in, whether the row leads with a glyph or with artwork.
 
-Rows run the full width of the sidebar and are square, like tabs. The selected row takes the surface of the browser it opens in, as a selected tab takes its panel's, and its icon takes the accent. The pointer lifts a row halfway toward that surface. Locations uses the same selection for folders.
+Library opens with ways to browse the whole library: **Tracks**, **Releases** and **Artists**. A small gap, not a heading, separates the listener's own destinations, **Favorites** and **Recently Played**. Tracks names what All Music listed: every recording, beside the release and artist views of the same library. Releases keeps its name because it covers compilations, singles, multi-disc sets and CUE programs, not only albums. The glyphs are restrained outlines: notes, a disc in a sleeve, a person rather than a microphone (artists include producers and instrumentalists), a heart and a fading clock. Destination rows are 32 px.
+
+Collections and playlists lead with an identity: a 28 px tile, 4 px rounded, in a 40 px row. A playlist shows its own artwork by default, composed from the covers of its first distinct releases in playlist order: one cover fills the tile, two share it side by side, three give the first the left half, and four make a two-by-two grid. A release counts once however many of its tracks or discs the playlist holds, the same picture never fills two cells, and releases without artwork are passed over. An empty playlist, or one without artwork, shows a music-list symbol. A collection is a folder on disk, so it shows a folder until the listener chooses otherwise; a collection that cannot be reached shows a crossed-out folder. **Change Cover…** in a playlist's or collection's menu chooses its artwork, one of 28 symbols with an optional muted tint, or an image of the listener's own, and resets it. Comparison at 24, 28 and 32 px chose 28: at 24 a four-cover mosaic stops reading as four covers, and at 32 the list loosens without showing more.
+
+Section headings are 28 px, in the 12 px label size and semibold, and stand 18 px clear of the section above, so they read as labels for the rows below them rather than as rows. A heading's disclosure sits beside its title and its add button at the trailing edge. While a section is open, both appear with the pointer or keyboard focus; a collapsed section keeps its disclosure, which says so. Their space stays reserved, so the heading never shifts.
+
+Rows run the full width of the sidebar and are square, like tabs. The selected row takes the surface of the browser it opens in, as a selected tab takes its panel's, and its glyph and label brighten to full strength; there is no accent line or colored icon. Identities keep their own colors in every state. The pointer lifts a row halfway toward the selected surface. Locations uses the same selection for folders. [Sidebar identities](sidebar-identities.md)
 
 ## Menus
 

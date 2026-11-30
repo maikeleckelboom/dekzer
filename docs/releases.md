@@ -8,7 +8,7 @@
 
 C:, Downloads, Music, other available drives and your own Places are roots of one tree. The arrow opens a branch and the name opens its folder. The address bar and Parent reveal the ancestors of the destination. Back and Forward preserve the tree's manual expansion. Library and Locations share a tab group by default and can stack vertically in the same sidebar. [Controls and menus](listening-workspace.md#library-and-locations)
 
-**Add Music Folder** is available from the Library menu, the collection menus and the empty All Music view. **All Music** shows the complete index. Each registered collection has its own row.
+**Add Music Folder** is available from the Library menu, the collection menus and the empty Tracks view. **Tracks** shows the complete index. Each registered collection has its own row.
 
 ## What counts as a release
 

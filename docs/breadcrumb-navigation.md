@@ -6,7 +6,7 @@ The Music Browser shows its active route in one row. Click an ancestor's label t
 
 | Segment | Chevron choices |
 | --- | --- |
-| All Music, Collections, Playlists, or Liked Tracks | Switch among these library scopes. |
+| Tracks, Collections, Playlists, or Liked Tracks | Switch among these library scopes. |
 | Registered collection or playlist | Open another collection or playlist. |
 | Release or standalone CD | Choose from the unfiltered release order in that scope. Multi-CD releases open their release page. Standalone CDs open their CD page. |
 | CD within a release | Choose another CD in authored order. |
