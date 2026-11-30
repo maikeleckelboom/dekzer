@@ -1,6 +1,8 @@
 """Exercise optional thumbnails, cache reuse, replacement, and the compact camera on a private desktop."""
 import argparse
 import csv
+import ctypes as C
+from ctypes import wintypes as W
 import json
 import math
 import os
@@ -18,10 +20,12 @@ from collections import Counter
 from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, resize
 from private_desktop import run
-from qualify_spectrum import click_control, user32
-from qualify_music_browser import close, right_click, wait_for
-from qualify_waveform import performance_counter, screen_point, wheel
+from qualify_spectrum import click_control, kernel, user32
+from qualify_music_browser import close, panel, right_click, tabs, wait_for
+from qualify_waveform import counter_frequency, performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
+
+THUMBNAILS = Path("Cache/waveform-thumbnails.sqlite3")
 
 
 def recording(path, variant):
@@ -51,12 +55,105 @@ def camera(player, since, accepts):
     return until(changed, "the requested compact camera")
 
 
-def with_column(config):
+def thumbnail_layout():
     cols = dict(columns=[dict(field=name, width=width) for name, width in
                          (("Title", 240), ("Waveform", 170), ("Artist", 140), ("Length", 80))])
+    return dict(version=3, mixed=cols, disc=cols, playlist=cols)
+
+
+def with_column(config):
     state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
-    state["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    state["layouts"] = thumbnail_layout()
     return config
+
+
+def scheduler(exe, test_exe, output):
+    profile = output / "scheduler"
+    profile.mkdir()
+    mixes, tracks = profile / "Mixes", profile / "Tracks"
+    mixes.mkdir()
+    tracks.mkdir()
+    short = tracks / "Short recording.wav"
+    recording(short, 0.4)
+    with wave.open(str(short), "rb") as source:
+        params, samples = source.getparams(), source.readframes(source.getnframes())
+    with wave.open(str(mixes / "Long mix.wav"), "wb") as target:
+        target.setparams(params)
+        for _ in range(450):
+            target.writeframesraw(samples)
+
+    config = with_column(settings(dict(location=dict(Folder=str(mixes)), mode="tracks"), {}))
+    center = config["layout"]["center"]
+    center["children"].append(tabs(panel("queue", 5), panel("browser", 4,
+        current=dict(location=dict(Folder=str(tracks)), mode="tracks"), layouts=thumbnail_layout())))
+    center["info"]["stack"]["sizes"] = [220, 610, 610]
+    stages = profile / "stages.csv"
+    (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
+    with (profile / "player.log").open("wb") as log:
+        app = subprocess.Popen([exe, "--qualify-silent"], stdout=log, stderr=log,
+            env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages)))
+    try:
+        hwnd = wait_for(app)
+        dpi = resize(hwnd, 1440, 900)
+        player = NativePlayer(hwnd, stages)
+        started = until(lambda: next((row[0] for row in player.stage("thumbnail_measure_started")
+                                      if row[3] == params.framerate * 900), None), "long measurement start")
+        player.click("Tracks")
+        finished = until(lambda: next((row[0] for row in player.stage("thumbnail_measured")
+                                       if row[3] == params.nframes), None), "independent short waveform")
+        assert started < finished, (started, finished)
+        assert not any(row[3] == params.framerate * 900 and row[0] <= finished
+                       for row in player.stage("thumbnail_measured"))
+        until(lambda: any(os.fsdecode(r[0]).endswith(short.name) for r in rows(profile / THUMBNAILS)),
+              "short waveform on disk")
+        capture(hwnd, output / "independent-browsers.png")
+    finally:
+        close(app)
+
+    result = {"dpi": dpi, "short_ready_ms_after_long_start": (finished - started) * 1000 / counter_frequency()}
+    for cancel in (False, True):
+        name = "canceled-retry" if cancel else "transient-retry"
+        profile = output / name
+        root, _ = seed(test_exe, profile)
+        recording_path = profile / "Presentation Library" / "Opening Notes.wav"
+        config = with_column(settings(dict(location=dict(Library=root), mode="tracks", query="Opening Notes"), {}))
+        group = config["layout"]["center"]["children"][1]
+        group["children"] += (panel("queue", 4),)
+        (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
+        stages = profile / "stages.csv"
+        kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+        kernel.CreateFileW.restype = W.HANDLE
+        handle = kernel.CreateFileW(str(recording_path), 0x80000000, 0, None, 3, 0x80, None)
+        if handle in (None, C.c_void_p(-1).value):
+            raise C.WinError()
+        try:
+            with (profile / "player.log").open("wb") as log:
+                app = subprocess.Popen([exe, "--qualify-silent"], stdout=log, stderr=log,
+                    env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages)))
+            try:
+                hwnd = wait_for(app)
+                resize(hwnd, 1440, 900)
+                player = NativePlayer(hwnd, stages)
+                retry = until(lambda: player.stage("thumbnail_retry") or None, "retry after a sharing violation")
+                if cancel:
+                    player.click("Queue")
+                kernel.CloseHandle(handle)
+                handle = None
+                if cancel:
+                    # The source is readable throughout the would-be retry window.
+                    time.sleep(1.5)
+                    assert not rows(profile / THUMBNAILS), "hidden browser persisted canceled work"
+                    player.click("Presentation Library")
+                until(lambda: any(os.fsdecode(r[0]).endswith(recording_path.name) for r in rows(profile / THUMBNAILS)),
+                      "recovering the preview after a sharing violation")
+                wait_for(app, "Waveform ready")
+                result[name] = {"scheduled": len(retry), "recovered": True}
+            finally:
+                close(app)
+        finally:
+            if handle is not None:
+                kernel.CloseHandle(handle)
+    return result
 
 
 def catalog(exe, test_exe, output):
@@ -95,7 +192,7 @@ def catalog(exe, test_exe, output):
             wait_for(app, label)
             if name == "tracks-grouped":
                 wait_for(app, "Waveform ready", timeout=35)
-                until(lambda: len(rows(profile / "Cache" / "music-cache-v2.sqlite3")) >= 5, "chapter thumbnails")
+                until(lambda: len(rows(profile / THUMBNAILS)) >= 5, "chapter thumbnails")
             capture(hwnd, output / f"{name}.png")
         finally:
             close(app)
@@ -112,7 +209,7 @@ def journey(exe, output, test_exe):
         recording(path, variant * 0.4)
     for index in range(256):
         os.link(patterns[index % len(patterns)], folder / f"Piece {index:03}.wav")
-    database = output / "Cache" / "music-cache-v2.sqlite3"
+    database = output / THUMBNAILS
     report = {}
     for phase in ("cold", "warm", "replacement"):
         config = with_column(settings(dict(location=dict(Folder=str(folder)), mode="tracks"), {}))
@@ -207,6 +304,7 @@ def journey(exe, output, test_exe):
     if test_exe:
         catalog(exe, test_exe, output)
         report["catalog_captures"] = ["tracks-grouped", "release-cue"]
+        report["scheduler"] = scheduler(exe, test_exe, output)
     (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 

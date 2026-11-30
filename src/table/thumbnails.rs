@@ -1,25 +1,28 @@
 //! Lightweight evidence for the displayed portion of a track table.
+mod cache;
+mod schedule;
+
 use super::*;
 use crate::{
     cache::Cache,
     timeline::{self, Source},
     waveform_source::{self, Evidence, Reader},
 };
-use rusqlite::params;
+use cache::ThumbnailCache;
 use std::{
+    collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 use waveform::{
     FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
     analysis::{OVERVIEW_COLUMNS, Plan},
-    thumbnail::{Appearance, BackgroundDuty, Thumbnail, ThumbnailKey},
+    thumbnail::{Appearance, Thumbnail, ThumbnailKey},
 };
 
 const WINDOW: usize = 128;
-// One independent decoder across all Music Browsers. Playback and interactive
-// evidence use their own readers and never acquire this permit.
-static DECODER: async_lock::Semaphore = async_lock::Semaphore::new(1);
+const DECODE_FRAMES: usize = 32_768;
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct WindowDemand {
@@ -107,26 +110,49 @@ impl MusicTable {
         let (send, receive) = async_channel::bounded(4);
         demand.task = Some(cx.spawn(async move |table, cx| {
             let worker_ticket = ticket.clone();
+            let executor = cx.background_executor().clone();
             let _worker = cx.background_spawn(async move {
                 let current = || worker_ticket.is_current(generation);
                 if !current() {
                     return;
                 }
-                let cache = crate::profile::location()
-                    .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
-                let mut session = Session::default();
-                for track in rows {
-                    let permit = DECODER.acquire().await;
+                let mut session = Session::new();
+                let mut fresh = rows.into_iter();
+                let mut retries: VecDeque<(Instant, Arc<Track>)> = VecDeque::new();
+                while current() {
+                    let (track, retried) =
+                        if retries.front().is_some_and(|(at, _)| *at <= Instant::now()) {
+                            (retries.pop_front().unwrap().1, true)
+                        } else if let Some(track) = fresh.next() {
+                            (track, false)
+                        } else if let Some((at, _)) = retries.front() {
+                            executor
+                                .timer(at.saturating_duration_since(Instant::now()))
+                                .await;
+                            continue;
+                        } else {
+                            break;
+                        };
+                    let key = super::key(&track);
+                    let result = session.load(&track, &executor, &current).await;
                     if !current() {
                         break;
                     }
-                    let key = super::key(&track);
-                    let thumbnail = session
-                        .load(&track, cache.as_ref(), &current)
-                        .ok()
-                        .map(Arc::new);
-                    drop(permit);
-                    if !current() || send.send((key, thumbnail)).await.is_err() {
+                    if result.is_err() {
+                        session.source = None;
+                        session.reader = None;
+                        if !retried {
+                            crate::diagnostics::stage(
+                                crate::diagnostics::begin_stage(),
+                                "thumbnail_retry",
+                                0,
+                                0,
+                            );
+                            retries.push_back((Instant::now() + RETRY_DELAY, track));
+                            continue;
+                        }
+                    }
+                    if send.send((key, result.ok().map(Arc::new))).await.is_err() {
                         break;
                     }
                 }
@@ -190,10 +216,11 @@ impl WindowDemand {
     }
 }
 
-#[derive(Default)]
 struct Session {
     source: Option<Source>,
     reader: Option<Reader>,
+    thumbnails: Option<ThumbnailCache>,
+    evidence: Option<Cache>,
 }
 
 fn fingerprint(value: impl Hash) -> u64 {
@@ -202,32 +229,23 @@ fn fingerprint(value: impl Hash) -> u64 {
     hash.finish()
 }
 
-/// A cache hit needs only a file revision check and the validated stream
-/// description from the original measurement. Never open the codec on a hit.
-fn cached_source(cache: &Cache, path: &std::path::Path) -> Option<Source> {
-    let revision = crate::cache::Revision::read(path)?;
-    let (volume, object) = (revision.object.map(|v| v.0), revision.object.map(|v| v.1));
-    let (rate, frames, stream_key) = cache.0.query_row(
-        "SELECT rate,frames,stream FROM wave_thumbnails WHERE path=? AND size=? AND modified=? AND volume IS ? AND object IS ? LIMIT 1",
-        params![path.as_os_str().as_encoded_bytes(), revision.stamp.bytes, revision.stamp.modified, volume, object],
-        |row| Ok((row.get(0)?, row.get::<_, i64>(1)?, row.get(2)?)),
-    ).ok()?;
-    Some(Source {
-        path: path.into(),
-        stamp: revision.stamp,
-        object: revision.object,
-        stream_key,
-        rate,
-        frames: usize::try_from(frames).ok()?,
-        available: true,
-    })
-}
-
 impl Session {
-    fn load(
+    fn new() -> Self {
+        let dir = crate::profile::location().map(|path| path.with_file_name("Cache"));
+        Self {
+            source: None,
+            reader: None,
+            thumbnails: dir
+                .as_deref()
+                .and_then(|path| ThumbnailCache::open(path).ok()),
+            evidence: dir.as_deref().and_then(|path| Cache::open(path).ok()),
+        }
+    }
+
+    async fn load(
         &mut self,
         track: &Track,
-        cache: Option<&Cache>,
+        executor: &BackgroundExecutor,
         current: &impl Fn() -> bool,
     ) -> anyhow::Result<Thumbnail> {
         if !self
@@ -236,9 +254,18 @@ impl Session {
             .is_some_and(|s| s.path == track.source && s.unchanged())
         {
             self.source = Some(
-                match cache.and_then(|cache| cached_source(cache, &track.source)) {
+                match self
+                    .thumbnails
+                    .as_ref()
+                    .and_then(|cache| cache.source(&track.source))
+                {
                     Some(source) => source,
-                    None => timeline::describe(&track.source, None, None, current)?,
+                    None => {
+                        schedule::decode(executor, current, || {
+                            timeline::describe(&track.source, None, None, current)
+                        })
+                        .await?
+                    }
                 },
             );
         }
@@ -254,32 +281,27 @@ impl Session {
         );
         let segment = Segment::new(id, info, interval)?;
         let key = ThumbnailKey::new(segment, Appearance::Monochrome)?;
-        let path = source.path.as_os_str().as_encoded_bytes();
-        let (volume, object) = (source.object.map(|v| v.0), source.object.map(|v| v.1));
-        if let Some(cache) = cache {
-            let record: Option<Vec<u8>> = cache.0.query_row(
-                "SELECT data FROM wave_thumbnails WHERE path=? AND first=? AND end=? AND size=? AND modified=? AND volume IS ? AND object IS ?",
-                params![path, interval.start as i64, interval.end as i64, source.stamp.bytes, source.stamp.modified, volume, object], |r| r.get(0)
-            ).ok();
-            if let Some(record) = record
-                && let Ok(thumbnail) = Thumbnail::decode(key, &record)
-            {
-                anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
-                    "thumbnail_cached",
-                    range.len() as u64,
-                    record.len() as u64,
-                );
-                return Ok(thumbnail);
-            }
+        if let Some(record) = self
+            .thumbnails
+            .as_ref()
+            .and_then(|cache| cache.record(source, interval))
+            && let Ok(thumbnail) = Thumbnail::decode(key, &record)
+        {
+            anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
+            crate::diagnostics::stage(
+                crate::diagnostics::begin_stage(),
+                "thumbnail_cached",
+                range.len() as u64,
+                record.len() as u64,
+            );
+            return Ok(thumbnail);
         }
         let overview = Evidence {
             playable: range.clone(),
             plan: Plan::overview(source.rate, range.len(), OVERVIEW_COLUMNS)
                 .with_channel_power(waveform_source::CHANNEL_POWER),
         };
-        let thumbnail = match waveform_source::cached(source, &overview, cache)
+        let thumbnail = match waveform_source::cached(source, &overview, self.evidence.as_ref())
             .and_then(|page| key.derive(segment, &page).ok())
         {
             Some(thumbnail) => {
@@ -292,29 +314,28 @@ impl Session {
                 thumbnail
             }
             None => {
+                crate::diagnostics::stage(
+                    crate::diagnostics::begin_stage(),
+                    "thumbnail_measure_started",
+                    range.len() as u64,
+                    0,
+                );
                 let measurement = Evidence {
                     playable: range.clone(),
                     plan: key.measurement().plan,
                 };
                 let mut analyzer = measurement.begin(source.rate)?;
-                let duty = BackgroundDuty::new(25)?;
-                for start in (range.start..range.end).step_by(32768) {
-                    let began = Instant::now();
-                    waveform_source::feed(
-                        source,
-                        start..(start + 32768).min(range.end),
-                        &mut analyzer,
-                        &mut self.reader,
-                        current,
-                    )?;
-                    let rest = duty.rest_after(began.elapsed());
-                    let rest_start = Instant::now();
-                    while current() && rest_start.elapsed() < rest {
-                        std::thread::sleep(
-                            rest.saturating_sub(rest_start.elapsed())
-                                .min(Duration::from_millis(5)),
-                        );
-                    }
+                for start in (range.start..range.end).step_by(DECODE_FRAMES) {
+                    schedule::decode(executor, current, || {
+                        waveform_source::feed(
+                            source,
+                            start..(start + DECODE_FRAMES).min(range.end),
+                            &mut analyzer,
+                            &mut self.reader,
+                            current,
+                        )
+                    })
+                    .await?;
                 }
                 let thumbnail = key.derive(segment, &analyzer.finish()?)?;
                 crate::diagnostics::stage(
@@ -327,10 +348,10 @@ impl Session {
             }
         };
         anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
-        if let Some(cache) = cache {
-            let _ = cache.0.execute("INSERT OR REPLACE INTO wave_thumbnails(path,first,end,size,modified,volume,object,rate,frames,stream,data) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                params![path, interval.start as i64, interval.end as i64, source.stamp.bytes, source.stamp.modified, volume, object, source.rate, source.frames as i64, source.stream_key, thumbnail.encode()]);
+        if let Some(cache) = self.thumbnails.as_mut() {
+            let _ = cache.store(source, interval, &thumbnail, current);
         }
+        anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
         Ok(thumbnail)
     }
 }
