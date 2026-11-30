@@ -311,6 +311,8 @@ pub struct Listing {
     pub duration: f64,
     /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
+    /// Up to two distinct normalized performer credits for album track-list layout.
+    pub page_artists: Vec<String>,
     /// First matching row of an explicitly requested child in a flat table.
     pub child_row: Option<(Scope, i64)>,
 }
@@ -492,8 +494,10 @@ impl Store {
             ),
             None => default.into(),
         };
+        let page = matches!(q.scope, Scope::Album(_) | Scope::Release(_));
+        let artist = if page { ", t.artist_key" } else { "" };
         let sql = format!(
-            "SELECT {key}, t.duration, t.album_id, t.id FROM {from}
+            "SELECT {key}, t.duration, t.album_id, t.id{artist} FROM {from}
              JOIN files s ON s.id = t.source
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
@@ -507,6 +511,12 @@ impl Store {
         let mut ranked = Vec::new();
         while let Some(r) = rows.next()? {
             let key = r.get(0)?;
+            if page && listing.page_artists.len() < 2 {
+                let artist = r.get_ref(4)?.as_str()?;
+                if !artist.is_empty() && listing.page_artists.first().is_none_or(|a| a != artist) {
+                    listing.page_artists.push(artist.to_owned());
+                }
+            }
             if let ListingContext::FlatTable { child, albums } = context {
                 if q.scope.keys_are_entries() {
                     listing.playlist_tracks.push(r.get(3)?);
@@ -813,7 +823,6 @@ impl Store {
     }
 
     /// Whether an indexed disc belongs to a release of several discs.
-    #[cfg(test)]
     pub fn membership(&self, album: AlbumId) -> Result<Option<AlbumRelease>> {
         Ok(self
             .db

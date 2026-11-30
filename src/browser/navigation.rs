@@ -468,9 +468,6 @@ impl Pending {
             .cloned()
             .collect()
     }
-    pub(super) fn is_recording(&self) -> bool {
-        self.recording
-    }
 
     pub(super) fn indexed_child(&self) -> Option<Scope> {
         match self.target.as_ref()? {
@@ -555,7 +552,7 @@ impl Browser {
                     .and_then(key)
                     .or_else(|| self.selected.clone()),
                 marked: table.delegate().marked_selection().map(Arc::new),
-                viewport: Viewport::capture(table, table.delegate().row_height(), key),
+                viewport: crate::table::top_anchor(table),
             }
         }
     }
@@ -572,8 +569,8 @@ impl Browser {
             subfolders: self
                 .folder_scope()
                 .or_else(|| self.location.is_folder().then_some(self.subfolders)),
-            sort: if self.listing_tree() {
-                self.tree.read(cx).delegate().sort
+            sort: if self.listing_tree() || self.is_page() {
+                None
             } else if self.listing_shelf() {
                 self.discs.read(cx).delegate().sort
             } else {
@@ -851,21 +848,16 @@ impl Browser {
                 },
             )
         });
-        let shelf = self.page.is_none()
-            && (visit.route.location.is_directory()
-                || visit.route.location.presentation(visit.mode) == Some(ViewMode::Albums));
-        if visit.mode == ViewMode::Tree
-            && self.page.is_none()
-            && matches!(
-                visit.route.location,
-                Location::Folder(_) | Location::Library(_)
-            )
-        {
-            self.tree.update(cx, |t, _| t.delegate_mut().sort = sort);
-        } else if shelf {
-            self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
-        } else {
-            self.table.update(cx, |t, _| t.delegate_mut().sort = sort);
+        let location = &visit.route.location;
+        let presentation = location.presentation(self.prefs.mode);
+        if self.page.is_none() {
+            if location.is_directory() || presentation == Some(ViewMode::Albums) {
+                self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
+            } else if presentation != Some(ViewMode::Tree)
+                && !matches!(location, Location::Album { .. } | Location::Release { .. })
+            {
+                self.table.update(cx, |t, _| t.delegate_mut().sort = sort);
+            }
         }
         let target = target.or_else(|| if file.is_none() { visit.reveal } else { None });
         self.pending = Some(Pending {
@@ -957,13 +949,23 @@ impl Browser {
                 visit.route.location,
                 Location::Folder(_) | Location::Library(_)
             )
-            && let Some(RowKey::Disc(id) | RowKey::Release(id)) = visit
+            && let Some(key) = visit
                 .bookmark
                 .viewport
                 .anchor
                 .as_ref()
                 .or(visit.bookmark.selected.as_ref())
-            && let Some(name) = self.disc_label(id)
+            && let Some(name) = match key {
+                RowKey::Disc(id) => self.disc_label(id),
+                RowKey::Release(id) => self.program_title(
+                    &Route::new(
+                        visit.route.location.clone(),
+                        Some(Page::Release(id.clone())),
+                    ),
+                    false,
+                ),
+                _ => None,
+            }
         {
             label = format!("{label} › {name}");
         }
@@ -1193,7 +1195,7 @@ impl Browser {
             });
         } else {
             self.table.update(cx, |t, cx| {
-                let height = MusicTable::sync_rows(t);
+                MusicTable::sync_rows(t);
                 let selected = target.or_else(|| {
                     mark.selected
                         .as_ref()
@@ -1210,8 +1212,7 @@ impl Browser {
                     t.delegate_mut().clear_marks();
                 }
                 if pending.target.is_none() {
-                    mark.viewport
-                        .restore(t, height, |key| t.delegate().position(key));
+                    crate::table::restore_anchor(t, &mark.viewport);
                 }
                 if let Some(row) = target {
                     reveal(&t.vertical_scroll_handle, row);

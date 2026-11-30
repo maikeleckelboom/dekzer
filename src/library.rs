@@ -183,6 +183,16 @@ pub fn folder_disc_number(file: &Path) -> Option<u32> {
     crate::release::disc_folder(file.parent()?.file_name()?.to_str()?).map(|(n, _)| n)
 }
 
+/// The artwork of the folder `dir`, or, for a disc folder such as `CD 2`
+/// without its own, of the release folder that holds it. Track rows resolve
+/// their covers by the same rule.
+pub fn folder_cover<'a, T>(dir: &Path, covers: impl Fn(&Path) -> Option<&'a T>) -> Option<&'a T> {
+    covers(dir).or_else(|| {
+        crate::release::disc_folder(dir.file_name()?.to_str()?)?;
+        covers(dir.parent()?)
+    })
+}
+
 pub fn name(path: &Path) -> String {
     path.file_stem()
         .unwrap_or(path.as_os_str())

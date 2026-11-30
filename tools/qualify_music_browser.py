@@ -238,7 +238,8 @@ def resize_journey(exe, output, root):
             widths = [s[key]["address_width"] for s in states]
             assert all(after <= before + 1 for before, after in zip(widths, widths[1:])), states
             filters = {s[key]["filter_width"] for s in states}
-            assert len(filters) == 1 and filters.pop() > 0, states
+            # UIA rounds the two edges separately at fractional display scales.
+            assert min(filters) > 0 and max(filters) - min(filters) <= 1, states
         # At a legal browser width the short All Music / Favorites trail fits.
         # The longer collection trail still crosses the ancestor-overflow threshold.
         assert not any(s["favorites"]["earlier_locations"] for s in states), states
@@ -264,7 +265,7 @@ def journey(exe, test_exe, output):
 
         _, sidebar = wait_for(process, "Browse Collections")
         choose_view(process, "Tracks", "Releases", min_x=sidebar.x + 180)
-        wait_for(process, "Album / Disc")
+        wait_for(process, "Release")
         time.sleep(0.25)
         screenshot(hwnd, output / "releases.png")
 
@@ -310,7 +311,7 @@ def journey(exe, test_exe, output):
         wait_for(process, "Pause")
         # The Library's Releases destination, so the reveal leaves Library 1.
         click(process, "Releases")
-        wait_for(process, "Album / Disc")
+        wait_for(process, "Release")
         click(process, "Go to Playing Track")
         wait_for(process, "Pause")
         screenshot(hwnd, output / "reveal-release.png")

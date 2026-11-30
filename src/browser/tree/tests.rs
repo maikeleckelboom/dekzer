@@ -8,7 +8,6 @@ use crate::{
     store::{Mark, Scope, Store, Ticket, index_root},
     table::Field,
 };
-use gpui_kit::component::table::ColumnSort;
 use std::{
     collections::HashMap,
     fs,
@@ -82,15 +81,15 @@ fn physical_tree_loads_only_expanded_branches_and_keeps_all_authored_chapters() 
     tree.toggle(disc.id.clone(), &Some(folder.clone()));
     tree.branches
         .insert(Some(disc.id.clone()), Branch::page(children.to_vec(), None));
-    let descending = tree.visible(None, "", &|_| Mark::default());
-    let chapters = descending
+    let visible = tree.visible("", &|_| Mark::default());
+    let chapters = visible
         .iter()
         .filter_map(TreeRow::node)
         .filter(|n| matches!(n.item, Item::Track { disc: Some(_), .. }))
         .collect::<Vec<_>>();
     assert_eq!(chapters[0].value(Field::Title), "Chapter 01");
     assert_eq!(chapters[19].id, key);
-    let matches = tree.visible(None, "chapter 20", &|_| Mark::default());
+    let matches = tree.visible("chapter 20", &|_| Mark::default());
     let labels: Vec<_> = matches
         .iter()
         .filter_map(TreeRow::node)
@@ -199,7 +198,6 @@ struct Harness {
     shown: Range<usize>,
     page_size: usize,
     filter: String,
-    sort: Option<(Field, ColumnSort)>,
     rows: Vec<TreeRow>,
     len: usize,
     boundaries: Vec<Boundary>,
@@ -223,7 +221,6 @@ impl Harness {
             shown: 0..WINDOW,
             page_size: BATCH,
             filter: String::new(),
-            sort: None,
             rows: Vec::new(),
             len: 0,
             boundaries: Vec::new(),
@@ -233,7 +230,6 @@ impl Harness {
     }
 
     fn project(&mut self) {
-        self.tree.set_sort(self.sort);
         self.tree.set_query(&self.filter);
         let marks = |_: &Track| Mark::default();
         let lens = Lens::new(&self.filter, None, &marks);
@@ -412,46 +408,6 @@ fn a_filter_finds_matches_beyond_the_loaded_total_and_stops_reading() {
     assert_eq!(view.len, all.len());
     assert_eq!(view.logical()[0].as_deref(), Some("Folder 00000"));
     eprintln!("filter peak loaded {}", view.peak);
-}
-
-#[test]
-fn large_branch_order_and_identity_seek_share_the_same_disk_index() {
-    // The background index owns ordering, including ties across source pages.
-    let writer = super::snapshot::Writer::new().unwrap();
-    let sort = (Field::Title, ColumnSort::Descending);
-    let all = folders(2 * BATCH + 3);
-    for page in all.chunks(BATCH) {
-        writer
-            .append_nodes(Branch::page(page.to_vec(), None), sort.0)
-            .unwrap();
-    }
-    let ticket = Ticket::default();
-    let generation = ticket.next();
-    let index = writer
-        .finish(sort.1 == ColumnSort::Descending, ticket, generation)
-        .unwrap();
-    let mut previous = String::new();
-    for offset in (0..all.len()).step_by(BATCH) {
-        let page = index.page_with_limit(offset, BATCH).unwrap();
-        assert!(page.nodes().count() <= BATCH);
-        for node in page.nodes() {
-            let title = node.value(Field::Title);
-            assert!(previous.is_empty() || previous > title);
-            previous = title;
-        }
-    }
-    let rank = index.position(&all[BATCH].id).unwrap().unwrap();
-    assert_eq!(rank, all.len() - BATCH - 1);
-    assert_eq!(
-        index
-            .page_with_limit(rank / BATCH * BATCH, BATCH)
-            .unwrap()
-            .nodes()
-            .nth(rank % BATCH)
-            .unwrap()
-            .id,
-        all[BATCH].id
-    );
 }
 
 #[test]
@@ -746,7 +702,7 @@ fn indexed_filters_keep_unloaded_folders_whose_contents_match() {
     tree.branches
         .insert(None, indexed_branch(&store, id, &root).unwrap());
     // Loaded rows alone cannot see into the collapsed folders.
-    assert!(titles(&tree.visible(None, "needle", &|_| Mark::default())).is_empty());
+    assert!(titles(&tree.visible("needle", &|_| Mark::default())).is_empty());
     // The root can be ready before the descendant worker. A recording
     // arrival must remain pending through publication and root replacement.
     assert!(tree.ready_for_arrival());
@@ -1206,7 +1162,7 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                 }))
             })
             .collect();
-        let Shelf::Release(group) = Discs::shelve(discs).remove(0) else {
+        let Shelf::Release(group) = Discs::releases(discs).remove(0) else {
             panic!("release header");
         };
         Node::release(group, folder)
@@ -1273,4 +1229,222 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
         tree.pending.len(),
         tree.expansion().links.len()
     );
+}
+
+/// A silent mono recording of `seconds`, in the format of the other
+/// fixtures, long enough to show ordinary durations.
+fn write_quiet_wav(path: &Path, seconds: u32) {
+    write_wav(path, seconds);
+}
+
+/// Abstract generated artwork, so captures never show a real release's art.
+fn write_artwork(path: &Path, seed: u32) {
+    let hue = |k: f32, o: f32| (0.5 + 0.5 * (std::f32::consts::TAU * (k + o)).cos()) * 255.;
+    let base = seed as f32 * 0.137;
+    let image = image::RgbImage::from_fn(360, 360, |x, y| {
+        let (fx, fy) = (x as f32 / 360., y as f32 / 360.);
+        let ring = ((fx - 0.62).hypot(fy - 0.38) * 9. + seed as f32).sin() * 0.5 + 0.5;
+        let k = base + fy * 0.22 + ring * 0.08;
+        image::Rgb([
+            (hue(k, 0.) * (0.35 + 0.3 * ring)) as u8,
+            (hue(k, 0.33) * (0.35 + 0.3 * ring)) as u8,
+            (hue(k, 0.66) * (0.35 + 0.3 * ring)) as u8,
+        ])
+    });
+    image.save(path).unwrap();
+}
+
+#[test]
+#[ignore = "seeds the music presentation captures"]
+fn seed_music_presentation() {
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, ItemKey, Tag, TagExt, TagType},
+    };
+    let profile = PathBuf::from(std::env::var_os("DISQRO_BROWSER_FIXTURE").expect("fixture path"));
+    assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
+    let library = profile.join("Presentation Library");
+    struct Album<'a> {
+        folder: &'a str,
+        album: &'a str,
+        credit: &'a str,
+        year: u32,
+        disc: Option<u32>,
+        art: Option<u32>,
+        tracks: &'a [(&'a str, &'a str, u32)],
+    }
+    let albums = [
+        Album {
+            folder: "Aurora Fields - Northern Lines",
+            album: "Northern Lines",
+            credit: "Aurora Fields",
+            year: 2019,
+            disc: None,
+            art: Some(1),
+            tracks: &[
+                ("First Light", "Aurora Fields", 214),
+                ("Polar Drift", "Aurora Fields", 247),
+                ("Magnetic North", "Aurora Fields", 198),
+                ("Ice Choir", "Aurora Fields", 263),
+                ("Long Night", "Aurora Fields", 305),
+                ("Snowfield Radio", "Aurora Fields", 189),
+                ("Northern Lines", "Aurora Fields", 276),
+            ],
+        },
+        Album {
+            folder: "Harbor Lights - Tidal",
+            album: "Tidal",
+            credit: "Harbor Lights",
+            year: 2021,
+            disc: None,
+            art: None,
+            tracks: &[
+                ("Low Water", "Harbor Lights", 231),
+                ("Breakwater", "Harbor Lights", 202),
+                ("Salt", "Harbor Lights", 177),
+                ("Undertow", "Harbor Lights", 254),
+                ("High Tide", "Harbor Lights", 240),
+            ],
+        },
+        Album {
+            folder: "Night Transmissions",
+            album: "Night Transmissions",
+            credit: "Various Artists",
+            year: 2020,
+            disc: None,
+            art: Some(2),
+            tracks: &[
+                ("Signal", "Kestrel Park", 222),
+                ("Carrier Wave", "Mona Vale", 245),
+                ("Static Bloom", "The Quiet Engines", 199),
+                ("Late Frequency", "Orla Finch", 268),
+                ("Night Bus", "Kestrel Park", 210),
+                ("Shortwave Heart", "Delta Ray", 233),
+            ],
+        },
+        Album {
+            folder: "Meridian Collective - Long Form/CD1",
+            album: "Long Form (CD1)",
+            credit: "Meridian Collective",
+            year: 2017,
+            disc: Some(1),
+            art: None,
+            tracks: &[
+                ("Overture", "Meridian Collective", 186),
+                ("Slow Build", "Meridian Collective", 344),
+                ("The Middle Distance", "Meridian Collective", 401),
+                ("Interlude", "Meridian Collective", 95),
+            ],
+        },
+        Album {
+            folder: "Meridian Collective - Long Form/CD2",
+            album: "Long Form (CD2)",
+            credit: "Meridian Collective",
+            year: 2017,
+            disc: Some(2),
+            art: None,
+            tracks: &[
+                ("Return", "Meridian Collective", 263),
+                ("Second Movement", "Meridian Collective", 377),
+                ("Coda", "Meridian Collective", 228),
+            ],
+        },
+    ];
+    for album in &albums {
+        let folder = library.join(album.folder);
+        fs::create_dir_all(&folder).unwrap();
+        if let Some(seed) = album.art {
+            write_artwork(&folder.join("cover.jpg"), seed);
+        }
+        for (number, (title, artist, seconds)) in album.tracks.iter().enumerate() {
+            let path = folder.join(format!("{:02} {title}.wav", number + 1));
+            write_quiet_wav(&path, *seconds);
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.set_title((*title).into());
+            tag.set_artist((*artist).into());
+            tag.set_album(album.album.into());
+            tag.set_track(number as u32 + 1);
+            tag.insert_text(ItemKey::RecordingDate, album.year.to_string());
+            tag.insert_text(ItemKey::AlbumArtist, album.credit.into());
+            if let Some(disc) = album.disc {
+                tag.set_disk(disc);
+            }
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        }
+    }
+    write_artwork(
+        &library.join("Meridian Collective - Long Form/cover.jpg"),
+        4,
+    );
+    // A two-CD compilation of image-backed sheets, each with a lead-in
+    // before its first chapter, as mixed CD compilations are authored.
+    let live = library.join("Live Set");
+    let performers = [
+        "Kestrel Park",
+        "Mona Vale",
+        "The Quiet Engines",
+        "Orla Finch",
+        "Delta Ray",
+        "Night Ferry",
+        "Harbor Lights",
+    ];
+    let titles = [
+        "Opening Signal",
+        "Low Orbit",
+        "Static Bloom",
+        "Mirror Hall",
+        "Carrier Wave",
+        "Afterglow",
+        "Second Wind",
+        "Long Exposure",
+        "Glasshouse",
+        "Night Bus",
+        "Paper Moon",
+        "Last Call",
+    ];
+    for (disc, count) in [(1, 12), (2, 7)] {
+        let folder = live.join(format!("CD {disc}"));
+        fs::create_dir_all(&folder).unwrap();
+        let mut sheet = format!(
+            "PERFORMER \"Various Artists\"\nTITLE \"Live Set (CD{disc})\"\nREM DATE 1995\nFILE \"Live Set (CD{disc}).wav\" WAVE\n"
+        );
+        let mut at = 6;
+        for track in 0..count {
+            let index = if track == 0 {
+                "INDEX 00 00:00:00\nINDEX 01 00:06:00\n".to_owned()
+            } else {
+                format!("INDEX 01 {:02}:{:02}:00\n", at / 60, at % 60)
+            };
+            sheet.push_str(&format!(
+                "TRACK {:02} AUDIO\nTITLE \"{}\"\nPERFORMER \"{}\"\n{index}",
+                track + 1,
+                titles[(track + disc * 3) % titles.len()],
+                performers[(track * 3 + disc) % performers.len()],
+            ));
+            at += 180 + (track as u32 * 37 + disc as u32 * 11) % 90;
+        }
+        write_quiet_wav(&folder.join(format!("Live Set (CD{disc}).wav")), at);
+        fs::write(folder.join(format!("Live Set (CD{disc}).cue")), sheet).unwrap();
+    }
+    write_artwork(&live.join("cover.jpg"), 5);
+    let sketches = library.join("Sketches");
+    fs::create_dir_all(&sketches).unwrap();
+    for (name, seconds) in [
+        ("Sketch at Dawn", 92),
+        ("Untitled Idea", 41),
+        ("Voice Memo 3", 63),
+    ] {
+        write_quiet_wav(&sketches.join(format!("{name}.wav")), seconds);
+    }
+    write_quiet_wav(&library.join("Opening Notes.wav"), 74);
+    let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
+    let id = store.add_root(&library).unwrap();
+    index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
+    let keys = store.disc_keys(Scope::Library(Some(id))).unwrap();
+    store.set_liked(&keys[1..3], true).unwrap();
+    store.set_rating(&keys[..2], 4).unwrap();
+    store
+        .create_playlist("Evening Session", &keys[..5])
+        .unwrap();
+    fs::write(profile.join("presentation-root.txt"), id.to_string()).unwrap();
 }

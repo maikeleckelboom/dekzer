@@ -25,9 +25,9 @@ In the Thunderdome archive this finds 48 releases of two to four CDs and keeps t
 
 ## Browsing
 
-**Releases** shows a release with its cover, title, album artist, year, number of CDs, tracks and time. Its CDs appear as `CD 1`, `CD 2`, and so on, with their own tracks, time and folder. Single CDs keep their own row. Double-click a release to open its page, or a CD to open that CD. The Releases table always shows the child CDs. Tree offers expandable branches in applicable destinations.
+**Releases** lists each release once: its cover, its title with the album artist and number of CDs beneath, and its year, tracks and time. Single CDs keep their own row. Double-click a release to open its page, where its CDs are divided as `CD 1`, `CD 2` and so on. Tree offers expandable branches in applicable destinations. [Musical hierarchy](musical-hierarchy.md)
 
-A release page lists every CD of the release under its section headers, in the shared track table, with search, sorting and selection as everywhere else. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
+A release page names the release above its tracks, with its artwork, credit, extent and **Play Release**, and lists every CD under its own divider in the shared track table, with search, sorting and selection as everywhere else. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
 
 ![A collection's releases with their CDs](evidence/release-overview.png)
 

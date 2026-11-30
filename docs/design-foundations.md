@@ -110,6 +110,7 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 
 ## Browsing direction
 
+- The current implementation of this direction is described in [Musical hierarchy](musical-hierarchy.md).
 - **Tree** gives the available width to the item name in a minimal hierarchical list. Use a disclosure for expandable rows, restrained indentation and contextual counts or durations. Remove permanent column headers and repetitive metadata. Keep lazy loading, virtualization, keyboard and range selection, drag and drop, expansion, exact reveal, scroll restoration and independent browser history. In Library, simplify verified musical relationships. In Locations, show the physical hierarchy. Matching titles alone cannot establish identity.
 - **Tracks** provides a flat track table by default, with optional grouping. Preserve configured column order, widths, pinning, sorting, filtering, selection, contextual playback order and each browser’s saved choices.
 - **Releases** centers artwork, release and artist identity, contextual playback actions and a clear disc-to-track hierarchy. Multi-disc releases and CUE chapters keep stable navigation and playback identities. [Browser contracts](unified-music-browser.md) · [Releases](releases.md)

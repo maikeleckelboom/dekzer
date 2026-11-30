@@ -38,7 +38,8 @@ pub(crate) use wave::WaveTrack;
 /// artwork fills its height.
 const CONTROL_ROW: f32 = 60.;
 /// The play button, the one control with a finish of its own.
-const PLAY: f32 = 44.;
+/// The turned transport artwork's canvas, its mount and shadow included.
+const PLAY: f32 = 48.;
 /// Previous and Next, either side of the play button.
 const TRANSPORT_KEY: f32 = 36.;
 /// Shuffle and Repeat, the quieter outer pair of the transport.
@@ -677,48 +678,50 @@ impl Render for Player {
         });
 
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
-        let lit = s.playing && s.scrub.is_none();
+        let enabled = active || self.can_start;
+        // The turned silver transport: a machined cap in a dark mount. While
+        // playing it shows Pause, with a ring lit around the cap as on a deck.
+        let layer = |path: &'static str| img(path).absolute().inset_0().size_full();
         let play = div()
             .id("play-pause")
+            .group("play-pause")
             .role(Role::Button)
             .aria_label(if play_will_pause { "Pause" } else { "Play" })
             .size(px(PLAY))
             .flex_shrink_0()
             .relative()
             .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(m.silver.face())
-            .border_1()
-            .border_color(m.silver.bezel)
-            .text_color(m.silver.ink)
-            // While playing, a ring lights around the button, as on a deck.
-            .shadow(silver_ring(&m, lit))
-            .child(silver_grain(&m))
-            .when(active || self.can_start, |d| {
+            .border_2()
+            .border_color(transparent_black())
+            .child(layer(if play_will_pause {
+                crate::assets::TRANSPORT_PAUSE
+            } else {
+                crate::assets::TRANSPORT_PLAY
+            }))
+            .when(enabled && !play_will_pause, |d| {
+                d.child(
+                    layer(crate::assets::TRANSPORT_PLAY_HOVER)
+                        .opacity(0.)
+                        .group_hover("play-pause", |s| s.opacity(1.)),
+                )
+                .child(
+                    layer(crate::assets::TRANSPORT_PLAY_PRESSED)
+                        .opacity(0.)
+                        .group_active("play-pause", |s| s.opacity(1.)),
+                )
+            })
+            .when(enabled, |d| {
                 d.focusable()
                     .tab_stop(true)
                     .key_context("TransportControl")
-                    .focus_visible(|d| d.border_2().border_color(m.focus_line()))
-                    .hover(|d| d.bg(m.silver.face_hover()))
-                    .active(|d| d.bg(m.silver.face_pressed()))
+                    .focus_visible(|d| d.border_color(m.focus_line()))
                     .on_click(cx.listener(|p, _, _, cx| p.command(Command::Toggle, cx)))
             })
-            .when(!active && !self.can_start, |d| {
+            .when(!enabled, |d| {
                 d.opacity(0.4)
                     .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
             })
-            .tooltip(|w, cx| Tooltip::new("Play or pause · Space").build(w, cx))
-            .child(
-                Icon::default()
-                    .path(if play_will_pause {
-                        crate::assets::PAUSE_FILL
-                    } else {
-                        crate::assets::PLAY_FILL
-                    })
-                    .size(px(17.)),
-            );
+            .tooltip(|w, cx| Tooltip::new("Play or pause · Space").build(w, cx));
 
         // One control group: the inner keys sit close to the play button and
         // the quieter modes stand a little apart at either end.
@@ -1045,56 +1048,4 @@ impl Render for Player {
                     .child(lane),
             )
     }
-}
-
-/// The play button's resting lift, and the ring that lights around it while
-/// playing.
-fn silver_ring(m: &crate::theme::Materials, lit: bool) -> Vec<BoxShadow> {
-    let shadow = |color: Hsla, y: f32, blur: f32, spread: f32, inset: bool| BoxShadow {
-        color,
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(spread),
-        inset,
-    };
-    let mut shadows = vec![
-        // A machined edge: light catches the upper rim, the lower rim falls
-        // into shade.
-        shadow(m.silver.edge_light, 1., 0., 0., true),
-        shadow(m.silver.edge_dark, -1., 0., 0., true),
-        // The button stands slightly proud of the player.
-        shadow(black().opacity(0.4), 1., 2., 0., false),
-    ];
-    if lit {
-        // A thin lit ring, close to the rim, with only a trace of glow.
-        shadows.push(shadow(m.accent.opacity(0.75), 0., 0., 1.5, false));
-        shadows.push(shadow(m.accent.opacity(0.14), 0., 6., 1.5, false));
-    }
-    shadows
-}
-
-/// Concentric machining on the button face: a few faint rings.
-fn silver_grain(m: &crate::theme::Materials) -> impl IntoElement {
-    let (light, dark) = (m.silver.grain_light, m.silver.grain_dark);
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let radius = bounds.size.width.min(bounds.size.height) * 0.5;
-            for i in 1..9 {
-                let r = radius * (i as f32 / 9.);
-                let ring = Bounds::new(center - point(r, r), size(r * 2., r * 2.));
-                window.paint_quad(quad(
-                    ring,
-                    r,
-                    transparent_black(),
-                    px(1.),
-                    if i % 2 == 0 { light } else { dark },
-                    BorderStyle::Solid,
-                ));
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }

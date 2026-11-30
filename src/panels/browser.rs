@@ -183,7 +183,6 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
     let mut layouts = browser.table.read(cx).delegate().layouts.clone();
     layouts.shelf = browser.discs.read(cx).delegate().shelf_layout.clone();
     layouts.artists = browser.discs.read(cx).delegate().artist_layout.clone();
-    layouts.tree = browser.tree.read(cx).delegate().layout.clone();
     layouts
 }
 
@@ -521,6 +520,8 @@ const SCOPE_CHOICES: [(bool, &str, IconName); 2] = [
 #[derive(Clone, Copy)]
 struct BrowserViews {
     mode: Option<ViewMode>,
+    /// Whether Tracks is grouped by release, where it can be.
+    grouped: Option<bool>,
     subfolders: Option<bool>,
     /// The presentations the destination offers.
     choices: &'static [ViewMode],
@@ -548,6 +549,16 @@ impl BrowserViews {
                     menu.item(PopupMenuItem::new(name).checked(mode == value).on_click(
                         move |_, w, cx| browser.update(cx, |b, cx| b.view(value, w, cx)),
                     ));
+            }
+            if let Some(grouped) = self.grouped {
+                let browser = browser.clone();
+                menu = menu.separator().item(
+                    PopupMenuItem::new("Group by Release")
+                        .checked(grouped)
+                        .on_click(move |_, _, cx| {
+                            browser.update(cx, |b, cx| b.set_grouped(!grouped, cx))
+                        }),
+                );
             }
             if self.subfolders.is_some() {
                 menu = menu.separator();
@@ -773,6 +784,7 @@ impl Browser {
                 .has_presentations()
                 .then(|| self.presentation())
                 .flatten(),
+            grouped: self.grouping(),
             subfolders: self.folder_scope(),
             choices: self.presentations(),
         }
@@ -838,6 +850,221 @@ impl Browser {
                         cx.stop_propagation();
                     }
                 }))
+                .into_any_element(),
+        )
+    }
+}
+
+/// The artwork edge of a release page header, and of its compact form.
+const PAGE_ART: f32 = 136.;
+const COMPACT_PAGE_ART: f32 = 40.;
+/// The space above and below a release page header's artwork.
+const PAGE_PADDING: f32 = 20.;
+/// A release page's content edge, where its rows' number gutter starts.
+const PAGE_EDGE: f32 = 4. + size::INSET;
+/// The title of a release page, a display size above the panel title.
+const PAGE_TITLE: f32 = 28.;
+/// The release's artist, between body text and the panel title.
+const PAGE_ARTIST: f32 = 15.;
+/// Below this height for header and tracks together, the header compacts.
+const PAGE_HEADER_ROOM: f32 = 460.;
+
+/// The height of a release page header.
+fn page_header_height(compact: bool) -> f32 {
+    if compact {
+        COMPACT_PAGE_ART + 2. * size::GAP
+    } else {
+        PAGE_ART + 2. * PAGE_PADDING
+    }
+}
+
+impl Browser {
+    /// Whether the destination is one release or CD.
+    fn shows_page(&self) -> bool {
+        self.is_page()
+            || matches!(
+                self.location,
+                Location::Album { .. } | Location::Release { .. }
+            )
+    }
+
+    /// A release or CD page names what it lists above its tracks: its
+    /// artwork, title, artist and year, and what it holds. Its play action
+    /// stands apart, below that description. Its discs open sections of the
+    /// track list below only when there are several.
+    fn page_header(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::collection::Disc;
+        if !self.shows_page() {
+            return None;
+        }
+        let table = self.table.read(cx);
+        let delegate = table.delegate();
+        let discs = delegate.page_discs.clone();
+        let first = discs.first()?.clone();
+        let revision = delegate.artwork_revision;
+        let playing = discs.iter().any(|disc| delegate.disc_playing(disc, cx));
+        let m = *materials(cx);
+        let compact = self.compact_page_header;
+        let edge = if compact { COMPACT_PAGE_ART } else { PAGE_ART };
+        let art = discs
+            .iter()
+            .find_map(|disc| disc.section_cover(edge, revision, window, cx))
+            .map(|(_, image)| image);
+        let release = first.release.clone().or_else(|| self.membership.clone());
+        let title = release
+            .as_ref()
+            .map_or_else(|| first.title.clone(), |m| m.title.clone());
+        // A CD of a release says which one it is beneath the release title.
+        let disc_line = (discs.len() == 1 && release.is_some()).then(|| {
+            let mut label = first.disc_label();
+            if let Some(subtitle) = release
+                .as_ref()
+                .map(|m| &m.subtitle)
+                .filter(|s| !s.is_empty())
+            {
+                label = format!("{label}  \u{b7}  {subtitle}");
+            }
+            label
+        });
+        let credit = [
+            first.album_artist().map(str::to_owned),
+            first.year().map(|year| year.to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  \u{b7}  ");
+        let mut holds = vec![Disc::extent(
+            discs.len(),
+            discs.iter().map(|d| d.count).sum(),
+            discs.iter().map(|d| d.duration()).sum(),
+            discs.iter().all(|d| d.is_complete()),
+        )];
+        if discs.iter().all(|d| d.format() == first.format()) {
+            holds.push(first.format().to_owned());
+        }
+        let page = if discs.len() > 1 {
+            crate::collection::Page::Release(
+                release
+                    .as_ref()
+                    .map_or_else(|| first.id.clone(), |m| m.key.clone()),
+            )
+        } else {
+            crate::collection::Page::Disc(first.id.clone())
+        };
+        let action = if discs.len() > 1 {
+            "Play Release"
+        } else {
+            "Play"
+        };
+        let tracks = self.table.downgrade();
+        let play = h_flex()
+            .id("play-page")
+            .role(Role::Button)
+            .aria_label(action)
+            .focusable()
+            .tab_stop(true)
+            .flex_shrink_0()
+            .h(px(if compact { 28. } else { size::CONTROL + 2. }))
+            .pl(px(size::INSET))
+            .pr(px(size::INSET + 2.))
+            .gap(px(size::GAP))
+            .items_center()
+            .rounded(px(size::RADIUS))
+            .bg(m.control)
+            .border_1()
+            .border_color(m.line)
+            .cursor_pointer()
+            .hover(|d| d.bg(m.hover))
+            .active(|d| d.bg(m.raised))
+            .focus_visible(|d| d.border_color(m.focus_line()))
+            .child(
+                Icon::default()
+                    .path(crate::assets::PLAY_FILL)
+                    .size(px(size::ICON_SMALL))
+                    .text_color(if playing { m.accent } else { m.text }),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(size::TEXT))
+                    .text_color(m.text)
+                    .child(action),
+            )
+            .on_click(move |_, _, cx| {
+                let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+            });
+        let quiet = |text: String, size: f32, color: Hsla| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(size))
+                .text_color(color)
+                .child(text)
+        };
+        let name = div()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(m.text)
+            .child(title);
+        let artwork = div()
+            .flex_shrink_0()
+            .rounded(px(if compact { 4. } else { 6. }))
+            .when(!compact, |d| d.shadow_md())
+            .child(crate::table::cover_tile(edge, art, cx));
+        let header = if compact {
+            h_flex()
+                .h(px(page_header_height(true)))
+                .gap(px(size::INSET))
+                .child(artwork)
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(size::INSET))
+                        .child(name.text_size(px(size::TITLE)))
+                        .child(quiet(credit, size::TEXT, m.text_muted)),
+                )
+                .child(play)
+        } else {
+            h_flex()
+                .h(px(page_header_height(false)))
+                .gap(px(PAGE_PADDING + 4.))
+                .child(artwork)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(PAGE_ART))
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .gap(px(3.))
+                                .child(
+                                    name.text_size(px(PAGE_TITLE))
+                                        .line_height(px(PAGE_TITLE + 6.)),
+                                )
+                                .children(disc_line.map(|line| quiet(line, PAGE_ARTIST, m.text)))
+                                .child(quiet(credit, PAGE_ARTIST, m.text_muted))
+                                .child(
+                                    quiet(holds.join("  \u{b7}  "), size::TEXT_SMALL, m.text_faint)
+                                        .font_features(crate::theme::tabular()),
+                                ),
+                        )
+                        .child(h_flex().child(play)),
+                )
+        };
+        Some(
+            header
+                .id("page-header")
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .pl(px(PAGE_EDGE))
+                .pr(px(PAGE_PADDING))
+                .bg(m.canvas)
                 .into_any_element(),
         )
     }
@@ -1003,11 +1230,15 @@ impl Render for Browser {
                             }
                         }
                     })
-                    .child(crate::table::browser_table(
-                        &self.tree,
-                        crate::table::ROW_HEIGHT,
-                        "Music tree",
-                    ))
+                    // A hierarchy of names: no column headings to label.
+                    .child(
+                        crate::table::browser_table(
+                            &self.tree,
+                            crate::table::ROW_HEIGHT,
+                            "Music tree",
+                        )
+                        .header_row_height(px(0.)),
+                    )
                     .children(focus_outline(focused, &m)),
             );
         }
@@ -1048,6 +1279,14 @@ impl Render for Browser {
         }
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
+        if let Some(header) = self.page_header(window, cx) {
+            view = view.child(header);
+        }
+        let listing = self.table.read(cx).delegate().is_listing();
+        let header_height = self
+            .shows_page()
+            .then_some(page_header_height(self.compact_page_header));
+        let this = cx.entity().downgrade();
         view.child(
             div()
                 .id("tracks-viewport")
@@ -1079,16 +1318,30 @@ impl Render for Browser {
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     crate::table::fit_columns(&fit, f32::from(bounds.size.width).floor(), w, cx);
+                    // A short pane gives the tracks the room a full header
+                    // would take.
+                    if let Some(header) = header_height {
+                        let compact = f32::from(bounds.size.height) + header < PAGE_HEADER_ROOM;
+                        let this = this.clone();
+                        w.on_next_frame(move |_, cx| {
+                            let _ = this.update(cx, |b, cx| {
+                                if b.compact_page_header != compact {
+                                    b.compact_page_header = compact;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    }
                 })
                 .key_context("MusicTracks")
                 .flex_1()
                 .min_h_0()
                 .text_size(px(crate::theme::size::TEXT))
-                .child(crate::table::browser_table(
-                    &self.table,
-                    row_height,
-                    "Recordings",
-                ))
+                .child(
+                    crate::table::browser_table(&self.table, row_height, "Recordings")
+                        // A release page is a track list: no column headings.
+                        .when(listing, |table| table.header_row_height(px(0.))),
+                )
                 .children(focus_outline(focused, &m)),
         )
     }

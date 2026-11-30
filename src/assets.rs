@@ -56,10 +56,14 @@ gpui_kit::assets::icon_assets!(
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.
 pub const HEART_FILL: &str = "icons/heart-fill.svg";
-/// Filled variants of Lucide's play and pause (ISC license), for the play
-/// button's metal face.
+/// A filled variant of Lucide's play (ISC license), for play actions.
 pub const PLAY_FILL: &str = "icons/play-fill.svg";
-pub const PAUSE_FILL: &str = "icons/pause-fill.svg";
+/// The turned silver transport from Player Assets 01: full-color artwork
+/// of the play button's mount, cap and glyph in each state.
+pub const TRANSPORT_PLAY: &str = "transport/play.svg";
+pub const TRANSPORT_PLAY_HOVER: &str = "transport/play-hover.svg";
+pub const TRANSPORT_PLAY_PRESSED: &str = "transport/play-pressed.svg";
+pub const TRANSPORT_PAUSE: &str = "transport/pause.svg";
 /// Filled variants of Lucide's skip back and skip forward (ISC license), so
 /// Previous and Next share the play button's solid glyphs.
 pub const SKIP_BACK_FILL: &str = "icons/skip-back-fill.svg";
@@ -73,9 +77,12 @@ impl AssetSource for Assets {
         let custom = embedded!(
             "icons/heart-fill.svg",
             "icons/play-fill.svg",
-            "icons/pause-fill.svg",
             "icons/skip-back-fill.svg",
             "icons/skip-forward-fill.svg",
+            "transport/play.svg",
+            "transport/play-hover.svg",
+            "transport/play-pressed.svg",
+            "transport/pause.svg",
             "files/16/folder.svg",
             "files/20/folder-music.svg",
             "files/20/drive.svg"

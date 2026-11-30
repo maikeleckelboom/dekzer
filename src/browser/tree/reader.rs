@@ -11,15 +11,8 @@ pub(super) struct Reader {
     pub(super) generation: u64,
 }
 
-fn offset(cursor: &Option<Cursor>) -> usize {
-    match cursor {
-        Some(Cursor::Offset(offset)) => *offset,
-        _ => 0,
-    }
-}
-
 impl Reader {
-    pub(super) async fn raw(
+    async fn raw(
         &self,
         source: Source,
         cursor: Option<Cursor>,
@@ -30,10 +23,6 @@ impl Reader {
         let workers = self.workers.clone();
         anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
         match (source, self.handle.clone()) {
-            (Source::Snapshot(snapshot), _) => {
-                cx.background_spawn(async move { snapshot.page(offset(&cursor)) })
-                    .await
-            }
             (Source::Loaded(nodes), _) => Ok(Branch::slice(
                 &nodes,
                 match cursor {
@@ -140,63 +129,14 @@ impl Reader {
         &self,
         source: Source,
         cursor: Option<Cursor>,
-        sort: Option<(Field, ColumnSort)>,
         cx: &AsyncApp,
     ) -> anyhow::Result<Branch> {
-        let page = self.ordered(source, cursor, sort, cx).await?;
+        let page = self.raw(source, cursor, cx).await?;
         if let Some(index) = self.descendants.clone() {
             cx.background_spawn(async move { index.annotate(page) })
                 .await
         } else {
             Ok(page)
         }
-    }
-    async fn ordered(
-        &self,
-        source: Source,
-        cursor: Option<Cursor>,
-        sort: Option<(Field, ColumnSort)>,
-        cx: &AsyncApp,
-    ) -> anyhow::Result<Branch> {
-        let page = self.raw(source.clone(), cursor, cx).await?;
-        let Some(sort) = sort else {
-            return Ok(page);
-        };
-        if page.more.is_none() {
-            return Ok(cx
-                .background_spawn(async move {
-                    let mut page = page;
-                    if let Some(nodes) = &mut page.pages[0].nodes {
-                        nodes.sort_by_cached_key(|node| sort_key(node, sort));
-                    }
-                    page
-                })
-                .await);
-        }
-        let mut page = page;
-        let mut writer = cx
-            .background_spawn(async { snapshot::Writer::new() })
-            .await?;
-        loop {
-            let more = page.more.take();
-            writer = cx
-                .background_spawn(async move {
-                    writer.append_nodes(page, sort.0)?;
-                    anyhow::Ok(writer)
-                })
-                .await?;
-            let Some(cursor) = more else {
-                break;
-            };
-            page = self.raw(source.clone(), Some(cursor), cx).await?;
-        }
-        let ticket = self.ticket.clone();
-        let generation = self.generation;
-        cx.background_spawn(async move {
-            writer
-                .finish(sort.1 == ColumnSort::Descending, ticket, generation)?
-                .page(0)
-        })
-        .await
     }
 }

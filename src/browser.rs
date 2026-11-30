@@ -11,8 +11,8 @@ use crate::{
     player::{Player, PlayerEvent},
     store::{PlaylistId, RootId, Scope, Term, Ticket},
     table::{
-        ContextKind, Field, Layouts, MusicTable, RowKey, Sections, reselect, scroll_to_top,
-        set_rows_in_place,
+        ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
+        scroll_to_top, set_rows_in_place,
     },
 };
 pub(crate) use breadcrumb::{BreadcrumbChoice, BreadcrumbChoices};
@@ -188,6 +188,8 @@ pub struct Browser {
     pub page: Option<Page>,
     /// The release of the CD page shown, folder or indexed.
     pub membership: Option<Arc<Membership>>,
+    /// A short pane shows a release page's header in a single line.
+    pub(crate) compact_page_header: bool,
     membership_pending: bool,
     pub count: usize,
     pub duration: Option<f64>,
@@ -248,7 +250,6 @@ impl Browser {
     ) -> Self {
         let this = cx.weak_entity();
         let shelf_layout = columns.shelf.clone();
-        let tree_layout = columns.tree.clone();
         let artist_layout = columns.artists.clone();
         let table = cx.new(|cx| {
             let mut table = crate::table::managed_table(
@@ -278,7 +279,7 @@ impl Browser {
         .detach();
         let tree = cx.new(|cx| {
             crate::table::managed_table(
-                TreeTable::new(this.clone(), catalog.clone(), player.clone(), tree_layout),
+                TreeTable::new(this.clone(), catalog.clone(), player.clone()),
                 window,
                 cx,
             )
@@ -303,6 +304,11 @@ impl Browser {
             if matches!(ev, PlayerEvent::PlaySelection) && !b.active {
                 return;
             }
+            if matches!(ev, PlayerEvent::TrackChanged) {
+                b.table.update(cx, |t, cx| {
+                    t.delegate_mut().update_playing_folder_release(cx)
+                });
+            }
             if b.listing_tree() {
                 match ev {
                     PlayerEvent::PlaySelection => b.play_tree_selection(cx),
@@ -323,7 +329,6 @@ impl Browser {
                 PlayerEvent::PlaySelection => t.delegate().play(
                     t.delegate()
                         .cursor_row(t.selected_row())
-                        .filter(|&i| t.delegate().header(i).is_none())
                         .unwrap_or_else(|| t.delegate().first_track()),
                     cx,
                 ),
@@ -373,6 +378,13 @@ impl Browser {
             window,
             |b: &mut Self, t, event, w, cx| match event {
                 TableEvent::SelectRow(i) => {
+                    let keyboard = w.last_input_was_keyboard();
+                    let previous = b.selected.clone();
+                    if t.update(cx, |t, cx| {
+                        MusicTable::select_heading_as_one(t, *i, previous.as_ref(), keyboard, cx)
+                    }) {
+                        return;
+                    }
                     b.selected = t.read(cx).delegate().selected_key(*i);
                     t.update(cx, |t, cx| {
                         t.delegate_mut().clear_marks();
@@ -473,6 +485,7 @@ impl Browser {
             tree,
             page: None,
             membership: None,
+            compact_page_header: false,
             membership_pending: false,
             count: 0,
             duration: None,
@@ -709,8 +722,14 @@ impl Browser {
     }
     pub fn activate(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
         let table = self.table.read(cx).delegate();
-        if let Some(disc) = table.header(ix).cloned() {
-            self.open_disc(&disc, w, cx);
+        if let Some(section) = table.header(ix) {
+            let disc = section.disc.clone();
+            if let Some(member) = section.release() {
+                let (key, title) = (member.key.clone(), member.title.clone());
+                self.open_release(&key, title, disc.root, w, cx);
+            } else {
+                self.open_disc(&disc, w, cx);
+            }
         } else {
             self.table.update(cx, |t, cx| t.delegate().play(ix, cx));
         }
@@ -804,6 +823,26 @@ impl Browser {
         cx.emit(ViewChanged);
         cx.notify();
     }
+    /// Whether Tracks is grouped by release here, when it can be: in a
+    /// collection, or a folder shown with its subfolders.
+    pub fn grouping(&self) -> Option<bool> {
+        let groupable = match self.location {
+            Location::Library(Some(_)) => true,
+            Location::Folder(_) => self.can_list_discs(),
+            _ => false,
+        };
+        (groupable && self.page.is_none() && self.presentation() == Some(ViewMode::Tracks))
+            .then_some(self.prefs.grouped)
+    }
+    pub fn set_grouped(&mut self, grouped: bool, cx: &mut Context<Self>) {
+        if self.grouping().is_none_or(|current| current == grouped) {
+            return;
+        }
+        self.prefs.grouped = grouped;
+        self.filter(cx);
+        cx.emit(ViewChanged);
+        cx.notify();
+    }
     pub fn view(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.presentation() == Some(mode) && self.prefs.mode == mode {
             return;
@@ -872,7 +911,7 @@ impl Browser {
         let catalog = self.catalog.read(cx);
         let single_disc = crate::collection::is_single_disc(&self.programs);
         let grouped = match &self.page {
-            None => self.can_list_discs(),
+            None => self.can_list_discs() && self.prefs.grouped,
             // A disc page is one group, headed once by its artwork.
             Some(Page::Release(_) | Page::Disc(_)) => true,
         };
@@ -904,7 +943,17 @@ impl Browser {
         if shelf {
             self.set_discs(groups.iter().map(|(d, _)| d.clone()).collect(), cx);
         }
-        let sections = Sections::new(groups);
+        let page_discs: Arc<[Arc<Disc>]> = if self.page.is_some() {
+            discs.iter().cloned().collect()
+        } else {
+            Arc::default()
+        };
+        let grouping = if self.page.is_some() {
+            Grouping::Discs
+        } else {
+            Grouping::Releases
+        };
+        let sections = Sections::new(groups, grouping);
         let only_folders = !self.busy
             && self.query.is_empty()
             && !self.subfolders
@@ -945,15 +994,26 @@ impl Browser {
                     }
                 });
             }
-            let context = if grouped || self.page.is_some() || single_disc {
-                ContextKind::Disc
+            if self.page.is_some() {
+                let credit = discs.first().and_then(|d| d.album_artist());
+                let artists = discs
+                    .iter()
+                    .flat_map(|d| &d.tracks)
+                    .map(|t| t.artist.as_str());
+                MusicTable::set_page_tracks(t, credit, artists, cx);
             } else {
-                ContextKind::Mixed
-            };
-            MusicTable::set_context(t, context, cx);
+                let context = if grouped || single_disc {
+                    ContextKind::Disc
+                } else {
+                    ContextKind::Mixed
+                };
+                MusicTable::set_context(t, context, cx);
+            }
             t.delegate_mut().artwork_revision = self.generation;
             t.delegate_mut().folder_covers = self.covers.clone();
-            t.delegate_mut().programs = self.programs.clone();
+            t.delegate_mut()
+                .set_folder_programs(self.programs.clone(), cx);
+            t.delegate_mut().page_discs = page_discs;
             t.delegate_mut().folder_page = self.page.clone();
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
                 path: self.path.clone(),
@@ -977,7 +1037,7 @@ impl Browser {
         });
     }
     fn set_discs(&mut self, items: Vec<Arc<Disc>>, cx: &mut App) {
-        self.set_shelf(Discs::shelve(items), None, cx);
+        self.set_shelf(Discs::releases(items), None, cx);
     }
     fn set_shelf(&mut self, rows: Vec<Shelf>, label: Option<&'static str>, cx: &mut App) {
         let empty = if self.busy || self.notice.is_some() {
@@ -1045,7 +1105,6 @@ impl Browser {
             .map_or_else(Vec::new, Pending::shelf_keys);
         keys.extend(selected.clone());
         keys.extend(view.anchor.clone());
-        let recording = self.pending.as_ref().is_some_and(Pending::is_recording);
         let location = self.location.clone();
         let search = self.query.clone();
         let ticket = self.albums.clone();
@@ -1063,11 +1122,8 @@ impl Browser {
                         let index = crate::collection::ShelfIndex::build(
                             &store, artists, &search, sort, ticket, generation,
                         )?;
-                        let (page, rows) = crate::collection::ShelfPage::initial(
-                            index.snapshot,
-                            &keys,
-                            recording,
-                        )?;
+                        let (page, rows) =
+                            crate::collection::ShelfPage::initial(index.snapshot, &keys, &store)?;
                         anyhow::Ok((page, rows, index.count, index.duration))
                     })
                     .await
@@ -1195,21 +1251,19 @@ impl Browser {
         if self.listing_discs() {
             self.load_albums(cx);
         }
-        let grouped = matches!(
-            scope,
-            Scope::Library(Some(_))
-                | Scope::CollectionFolder(_)
-                | Scope::Release(_)
-                | Scope::Album(_)
-        ) && !self.listing_discs();
+        let grouped = match scope {
+            Scope::Release(_) | Scope::Album(_) => true,
+            Scope::Library(Some(_)) | Scope::CollectionFolder(_) => self.prefs.grouped,
+            _ => false,
+        } && !self.listing_discs();
         self.table.update(cx, |t, cx| {
             let context = match scope {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
-                Scope::Album(_)
-                | Scope::Release(_)
-                | Scope::Library(Some(_))
-                | Scope::CollectionFolder(_) => ContextKind::Disc,
+                Scope::Album(_) | Scope::Release(_) => ContextKind::Release,
+                Scope::Library(Some(_)) | Scope::CollectionFolder(_) if grouped => {
+                    ContextKind::Disc
+                }
                 _ => ContextKind::Mixed,
             };
             MusicTable::set_context(t, context, cx);
@@ -1256,7 +1310,7 @@ impl Browser {
                             duration += album.duration;
                             items.push(Arc::new(Disc::from_album(album)));
                         }
-                        Ok((Discs::shelve(items), count, duration))
+                        Ok((Discs::releases(items), count, duration))
                     })
                     .await
                 }

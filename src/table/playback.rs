@@ -145,7 +145,15 @@ impl MusicTable {
     }
 
     pub fn play(&self, row: usize, cx: &mut App) {
-        self.play_row(row, false, cx);
+        if let Some(section) = self.header(row) {
+            let page = match section.release() {
+                Some(member) => Page::Release(member.key.clone()),
+                None => Page::Disc(section.disc.id.clone()),
+            };
+            self.play_page(&page, cx);
+        } else {
+            self.play_row(row, false, cx);
+        }
     }
 
     pub(super) fn play_track(&self, row: usize, cx: &mut App) {

@@ -25,7 +25,7 @@ impl Writer {
             PRAGMA temp_store=FILE;
             PRAGMA cache_size=-2048;
             CREATE TABLE items(sequence INTEGER PRIMARY KEY, identity BLOB UNIQUE NOT NULL,
-                number INTEGER NOT NULL, label TEXT NOT NULL, family INTEGER NOT NULL, member INTEGER NOT NULL, payload BLOB NOT NULL);
+                number INTEGER NOT NULL, label TEXT NOT NULL, payload BLOB NOT NULL);
             CREATE TABLE positions(rank INTEGER PRIMARY KEY, item INTEGER UNIQUE NOT NULL);",
         )?;
         db.execute_batch("BEGIN")?;
@@ -37,20 +37,16 @@ impl Writer {
         key: &K,
         value: &T,
         order: (u64, String),
-        family: usize,
-        member: usize,
     ) -> anyhow::Result<()> {
         self.db
             .prepare_cached(
-                "INSERT INTO items(identity,number,label,family,member,payload)
-            VALUES(?,?,?,?,?,?) ON CONFLICT(identity) DO NOTHING",
+                "INSERT INTO items(identity,number,label,payload)
+            VALUES(?,?,?,?) ON CONFLICT(identity) DO NOTHING",
             )?
             .execute(params![
                 serde_json::to_vec(key)?,
                 order.0 as i64,
                 order.1,
-                i64::try_from(family)?,
-                i64::try_from(member)?,
                 serde_json::to_vec(value)?
             ])?;
         Ok(())
@@ -65,9 +61,9 @@ impl Writer {
         self.db
             .progress_handler(2048, Some(move || !ticket.is_current(generation)))?;
         let order = if descending {
-            "number DESC, label DESC, family DESC, member, sequence"
+            "number DESC, label DESC, sequence DESC"
         } else {
-            "number, label, family, member, sequence"
+            "number, label, sequence"
         };
         let len = self.db.execute(
             &format!("INSERT INTO positions(item) SELECT sequence FROM items ORDER BY {order}"),
