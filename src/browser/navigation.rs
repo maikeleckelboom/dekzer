@@ -552,7 +552,7 @@ impl Browser {
                     .and_then(key)
                     .or_else(|| self.selected.clone()),
                 marked: table.delegate().marked_selection().map(Arc::new),
-                viewport: Viewport::capture(table, table.delegate().row_height(), key),
+                viewport: crate::table::top_anchor(table),
             }
         }
     }
@@ -949,13 +949,23 @@ impl Browser {
                 visit.route.location,
                 Location::Folder(_) | Location::Library(_)
             )
-            && let Some(RowKey::Disc(id) | RowKey::Release(id)) = visit
+            && let Some(key) = visit
                 .bookmark
                 .viewport
                 .anchor
                 .as_ref()
                 .or(visit.bookmark.selected.as_ref())
-            && let Some(name) = self.disc_label(id)
+            && let Some(name) = match key {
+                RowKey::Disc(id) => self.disc_label(id),
+                RowKey::Release(id) => self.program_title(
+                    &Route::new(
+                        visit.route.location.clone(),
+                        Some(Page::Release(id.clone())),
+                    ),
+                    false,
+                ),
+                _ => None,
+            }
         {
             label = format!("{label} › {name}");
         }
@@ -1185,7 +1195,7 @@ impl Browser {
             });
         } else {
             self.table.update(cx, |t, cx| {
-                let height = MusicTable::sync_rows(t);
+                MusicTable::sync_rows(t);
                 let selected = target.or_else(|| {
                     mark.selected
                         .as_ref()
@@ -1202,8 +1212,7 @@ impl Browser {
                     t.delegate_mut().clear_marks();
                 }
                 if pending.target.is_none() {
-                    mark.viewport
-                        .restore(t, height, |key| t.delegate().position(key));
+                    crate::table::restore_anchor(t, &mark.viewport);
                 }
                 if let Some(row) = target {
                     reveal(&t.vertical_scroll_handle, row);

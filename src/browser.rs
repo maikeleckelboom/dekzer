@@ -304,6 +304,11 @@ impl Browser {
             if matches!(ev, PlayerEvent::PlaySelection) && !b.active {
                 return;
             }
+            if matches!(ev, PlayerEvent::TrackChanged) {
+                b.table.update(cx, |t, cx| {
+                    t.delegate_mut().update_playing_folder_release(cx)
+                });
+            }
             if b.listing_tree() {
                 match ev {
                     PlayerEvent::PlaySelection => b.play_tree_selection(cx),
@@ -324,7 +329,6 @@ impl Browser {
                 PlayerEvent::PlaySelection => t.delegate().play(
                     t.delegate()
                         .cursor_row(t.selected_row())
-                        .filter(|&i| t.delegate().header(i).is_none())
                         .unwrap_or_else(|| t.delegate().first_track()),
                     cx,
                 ),
@@ -718,15 +722,13 @@ impl Browser {
     }
     pub fn activate(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
         let table = self.table.read(cx).delegate();
-        if let Some(disc) = table.header(ix).cloned() {
-            // The release identity of a heading opens the release; its disc
-            // divider, or a heading of a single disc, opens the disc.
-            match (&disc.release, table.heading_rows(ix)) {
-                (Some(m), Some((_, _, true))) => {
-                    let (key, title) = (m.key.clone(), m.title.clone());
-                    self.open_release(&key, title, disc.root, w, cx)
-                }
-                _ => self.open_disc(&disc, w, cx),
+        if let Some(section) = table.header(ix) {
+            let disc = section.disc.clone();
+            if let Some(member) = section.release() {
+                let (key, title) = (member.key.clone(), member.title.clone());
+                self.open_release(&key, title, disc.root, w, cx);
+            } else {
+                self.open_disc(&disc, w, cx);
             }
         } else {
             self.table.update(cx, |t, cx| t.delegate().play(ix, cx));
@@ -1009,7 +1011,8 @@ impl Browser {
             }
             t.delegate_mut().artwork_revision = self.generation;
             t.delegate_mut().folder_covers = self.covers.clone();
-            t.delegate_mut().programs = self.programs.clone();
+            t.delegate_mut()
+                .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;
             t.delegate_mut().folder_page = self.page.clone();
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
