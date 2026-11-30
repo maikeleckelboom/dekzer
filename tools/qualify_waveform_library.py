@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
@@ -14,7 +15,7 @@ import wave
 from array import array
 from collections import Counter
 
-from capture_music_presentation import settings
+from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, resize
 from private_desktop import run
 from qualify_spectrum import click_control, user32
@@ -50,7 +51,60 @@ def camera(player, since, accepts):
     return until(changed, "the requested compact camera")
 
 
-def journey(exe, output):
+def with_column(config):
+    cols = dict(columns=[dict(field=name, width=width) for name, width in
+                         (("Title", 240), ("Waveform", 170), ("Artist", 140), ("Length", 80))])
+    state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
+    state["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    return config
+
+
+def catalog(exe, test_exe, output):
+    profile = output / "catalog"
+    root, albums = seed(test_exe, profile)
+    library = profile / "Presentation Library"
+    # Fill the seed's existing mono PCM chunks while keeping tags, chapter
+    # boundaries and duration. Only this disposable profile is modified.
+    for index, path in enumerate(sorted(library.rglob("*.wav"))):
+        with path.open("r+b") as audio:
+            audio.seek(12)
+            while chunk := audio.read(8):
+                tag, length = struct.unpack("<4sI", chunk)
+                if tag == b"data":
+                    sample = array("h", (round(24000 * math.sin(i / 11)) for i in range(8000)))
+                    for section in range(16):
+                        amplitude = 0.1 + 0.85 * math.sin(section * 0.44 + index) ** 2
+                        pattern = array("h", (round(x * amplitude) for x in sample)).tobytes()
+                        frames = (section + 1) * (length // 2) // 16 - section * (length // 2) // 16
+                        repeats, rest = divmod(frames * 2, len(pattern))
+                        audio.write(pattern * repeats + pattern[:rest])
+                    break
+                audio.seek(length + length % 2, 1)
+    views = scenarios(root, albums, library)
+    for name in ("tracks-grouped", "release-cue"):
+        current, prefs, label = views[name]
+        config = with_column(settings(current, prefs))
+        (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
+        stages = output / f"{name}-stages.csv"
+        env = dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages))
+        with (output / f"{name}.log").open("wb") as log:
+            app = subprocess.Popen([exe, "--qualify-silent"], env=env, stdout=log, stderr=log)
+        try:
+            hwnd = wait_for(app)
+            resize(hwnd, 1440, 900)
+            wait_for(app, label)
+            if name == "tracks-grouped":
+                wait_for(app, "Waveform ready", timeout=35)
+                until(lambda: len(rows(profile / "Cache" / "music-cache-v2.sqlite3")) >= 5, "chapter thumbnails")
+            capture(hwnd, output / f"{name}.png")
+        finally:
+            close(app)
+        if name == "release-cue":
+            with stages.open(encoding="utf-8") as trace:
+                assert not any(r["stage"].startswith("thumbnail_") for r in csv.DictReader(trace))
+
+
+def journey(exe, output, test_exe):
     folder = output / "Recordings"
     cue, _ = fixture(folder, "single")
     patterns = [output / f"pattern-{i}.wav" for i in range(6)]
@@ -58,14 +112,10 @@ def journey(exe, output):
         recording(path, variant * 0.4)
     for index in range(256):
         os.link(patterns[index % len(patterns)], folder / f"Piece {index:03}.wav")
-    cols = dict(columns=[dict(field=name, width=width) for name, width in
-                         (("Title", 240), ("Waveform", 170), ("Artist", 140), ("Length", 80))])
     database = output / "Cache" / "music-cache-v2.sqlite3"
     report = {}
-    for phase in ("cold", "warm", "replacement", "grouped"):
-        config = settings(dict(location=dict(Folder=str(folder)), mode="tracks"), dict(grouped=phase == "grouped"))
-        state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
-        state["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    for phase in ("cold", "warm", "replacement"):
+        config = with_column(settings(dict(location=dict(Folder=str(folder)), mode="tracks"), {}))
         (output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
         stages = output / f"{phase}-stages.csv"
         env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PRESENTATION_STAGES=str(stages),
@@ -84,7 +134,7 @@ def journey(exe, output):
             resize(hwnd, 1440, 900)
             until(lambda: len(rows(database)) >= 5, "five persisted visible thumbnails")
             player = NativePlayer(hwnd, stages)
-            event = "thumbnail_cached" if phase in ("warm", "grouped") else "thumbnail_measured"
+            event = "thumbnail_cached" if phase == "warm" else "thumbnail_measured"
             until(lambda: player.stage(event) or None, event)
             wait_for(app, "Waveform ready")
             if phase == "warm":
@@ -154,6 +204,9 @@ def journey(exe, output):
         with (output / f"{phase}-audio.csv").open(encoding="utf-8", newline="") as file:
             audio = [r for r in csv.DictReader(file) if all(r.values())]
         assert all(int(row[key]) == 0 for row in audio for key in ("device_errors", "decode_errors", "wave_gpu_errors"))
+    if test_exe:
+        catalog(exe, test_exe, output)
+        report["catalog_captures"] = ["tracks-grouped", "release-cue"]
     (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
@@ -161,15 +214,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
+    parser.add_argument("--test-exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            journey(args.exe, args.output)
+            journey(args.exe, args.output, args.test_exe)
         except BaseException:
             (args.output / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
         args.output.mkdir(parents=True, exist_ok=False)
-        run([sys.executable, "-B", __file__, str(args.exe), str(args.output), "--worker"], 180)
-
+        run([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], 240)
