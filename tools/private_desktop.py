@@ -1,6 +1,7 @@
 """Run a qualification subprocess on a Win32 desktop which is never displayed."""
 import ctypes as C
 from ctypes import wintypes as W
+import re
 import subprocess
 import time
 from uuid import uuid4
@@ -26,6 +27,33 @@ class Limits(C.Structure):
 class ExtendedLimits(C.Structure):
     _fields_ = [("basic", Limits), ("io_counters", C.c_uint64 * 6),
                 ("memory_limits", C.c_size_t * 4)]
+
+
+def verify_worker():
+    """Verify the inherited desktop and containment before launching any player."""
+    u, k = C.windll.user32, C.windll.kernel32
+    u.GetThreadDesktop.restype = u.OpenInputDesktop.restype = W.HANDLE
+    current = u.GetThreadDesktop(k.GetCurrentThreadId())
+    active = u.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+    if not active:
+        raise C.WinError()
+
+    def desktop_name(handle):
+        name, size = C.create_unicode_buffer(256), W.DWORD()
+        if not u.GetUserObjectInformationW(W.HANDLE(handle), 2, name, C.sizeof(name), C.byref(size)):
+            raise C.WinError()
+        return name.value
+
+    try:
+        name = desktop_name(current)
+        if not re.fullmatch(r"disqro-qualification-[0-9a-f]{32}", name) or name == desktop_name(active):
+            raise RuntimeError("Qualification requires a private desktop")
+        contained = W.BOOL()
+        if not k.IsProcessInJob(W.HANDLE(-1), None, C.byref(contained)) or not contained:
+            raise RuntimeError("Qualification requires an isolated process job")
+        return name
+    finally:
+        u.CloseDesktop(W.HANDLE(active))
 
 
 def run(command, timeout):

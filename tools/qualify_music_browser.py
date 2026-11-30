@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from private_desktop import run
+from private_desktop import run, verify_worker
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ctypes import wintypes as W
 
@@ -80,9 +80,16 @@ def close(process):
 
 
 def launch(exe, output, settings=None):
+    desktop = verify_worker()
+    output = output.resolve(strict=True)
+    personal = (Path(os.environ["LOCALAPPDATA"]) / "Disqro").resolve()
+    if output == personal or personal in output.parents:
+        raise RuntimeError("Qualification requires an isolated profile")
     if settings is not None:
         (output / "workspace-v1.json").write_text(json.dumps(settings), encoding="utf-8")
     with (output / "native.log").open("ab") as log:
+        log.write(f"Private desktop {desktop}, silent profile {output.name}\n".encode())
+        log.flush()
         return subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DISQRO_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 

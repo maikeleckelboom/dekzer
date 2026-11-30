@@ -15,7 +15,6 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -75,6 +74,16 @@ def stored(output):
     image has a file of its own, named by its digest and its row."""
     folder = output / "Artwork"
     return sorted(p.stem.split("-")[0] for p in folder.glob("*.png")) if folder.is_dir() else []
+
+
+def published(output, playlist):
+    """Wait for a live reference and the matching file after replacement cleanup."""
+    choices, registered = rows(output, playlist)
+    name = json.loads(choices.get(f"0:{playlist}", "{}")).get("file")
+    if name and registered == [name] and (output / "Artwork" / name).is_file():
+        digest = name.split("-")[0]
+        if stored(output) == [digest]:
+            return digest
 
 
 def until(condition, timeout=15, message="condition"):
@@ -150,10 +159,14 @@ def images(output):
 
 def journey(exe, library, name, output):
     output.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(library, output / "library.sqlite3")
+    source = sqlite3.connect(f"{library.as_uri()}?mode=ro", uri=True)
     db = sqlite3.connect(output / "library.sqlite3")
-    playlist = db.execute("SELECT id FROM playlists WHERE name = ?", (name,)).fetchone()[0]
-    db.close()
+    try:
+        source.backup(db)
+        playlist = db.execute("SELECT id FROM playlists WHERE name = ?", (name,)).fetchone()[0]
+    finally:
+        source.close()
+        db.close()
     key = f"0:{playlist}"
     pictures = images(output)
     originals = {p: p.read_bytes() for p in pictures.values()}
@@ -187,26 +200,23 @@ def journey(exe, library, name, output):
         assert key not in rows(output, playlist)[0] and not stored(output)
         # An image, then another: only the newer one is kept.
         choose(process, pictures["red"])
-        first = until(lambda: stored(output), message="the first image")
+        first = until(lambda: published(output, playlist), message="the first image")
         time.sleep(0.5)
         screenshot(hwnd, output / "editor-image.png")
         choose(process, pictures["blue"])
-        until(lambda: stored(output) and stored(output) != first, message="the replacement")
-        replaced = stored(output)
-        assert len(replaced) == 1, replaced
+        until(lambda: (current := published(output, playlist)) and current != first, message="the replacement")
         # A slow import overtaken by a newer choice is discarded.
         choose(process, pictures["large"])
         choose(process, pictures["red"])
-        until(lambda: stored(output) == first, message="the newer choice")
+        until(lambda: published(output, playlist) == first, message="the newer choice")
         time.sleep(6)
-        assert stored(output) == first, stored(output)
-        assert json.loads(rows(output, playlist)[0][key])["file"].startswith(first[0])
+        assert published(output, playlist) == first
         # Reset while an import is prepared: the reset stands.
         choose(process, pictures["large"])
         click_control(hwnd, wait_for(process, "Reset to Default")[1])
         time.sleep(6)
         choices, registered = rows(output, playlist)
-        assert key not in choices and not stored(output) and not registered, (choices, registered)
+        assert json.loads(choices[key]) == {"kind": "artwork"} and not stored(output) and not registered, (choices, registered)
         results["picker"] = dict(cancel=True, unreadable=True, replaced=True, superseded=True,
                                  reset_during_import=True)
 
