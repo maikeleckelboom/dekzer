@@ -144,7 +144,7 @@ impl Cursor {
         let scale = window.scale_factor();
         let size = size(
             DevicePixels((f32::from(bounds.size.width) * scale).round().max(1.) as i32),
-            DevicePixels((f32::from(bounds.size.height) * scale).round().max(1.) as i32),
+            DevicePixels(1),
         );
         let prepared = gpui_windows_gpu::with_d3d11(window, |_, device, _| {
             if self.target.as_ref().is_none_or(|target| {
@@ -183,7 +183,7 @@ impl Cursor {
             return false;
         }
         let x = fraction.and_then(|fraction| self.device_x(fraction));
-        if x.is_some() && x == self.drawn {
+        if x == self.drawn {
             return true;
         }
         if self.draw(fraction, color, window).is_err() {

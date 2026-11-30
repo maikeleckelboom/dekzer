@@ -440,30 +440,30 @@ impl Waveform {
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         let state = &mut self.position;
         let followed = state.inspecting.is_none();
-        if e.modifiers.shift || dx.abs() > dy.abs() {
-            let input = if dx.abs() > dy.abs() { dx } else { dy };
-            let width = layout.time_length();
-            let input = if layout.axis.reversed() {
-                -input
-            } else {
-                input
-            };
-            let moved = state.viewport.frame_at(0.5) - input * state.viewport.span / width;
-            state.inspecting = Some(moved.clamp(0., track.source.frames.saturating_sub(1) as f64));
+        let pan = e.modifiers.shift || dx.abs() > dy.abs();
+        let reverse_pan = pan && layout.axis.reversed();
+        let direction = if reverse_pan { -1. } else { 1. };
+        let pointer = if followed {
+            0.5
+        } else {
+            layout.fraction(e.position)
+        };
+        let max = (f64::from(track.source.rate) * DETAIL_SECONDS) as u64;
+        let Ok(limits) = waveform::interaction::ZoomLimits::new(32, max) else {
+            return;
+        };
+        let zoomed = limits.navigate(
+            state.viewport,
+            [dx * direction, dy * direction],
+            e.modifiers.shift,
+            pointer,
+            layout.time_length(),
+            track.source.frames,
+            0.5,
+        );
+        if pan {
+            state.inspecting = Some(zoomed.frame_at(0.5));
         } else if dy != 0. {
-            let anchor = if state.inspecting.is_some() {
-                layout.fraction(e.position)
-            } else {
-                0.5
-            };
-            let rate = f64::from(track.source.rate);
-            let span = state.viewport.span * (-dy * 0.0035).clamp(-3., 3.).exp();
-            let zoomed = state.viewport.zoom(
-                span,
-                anchor,
-                (rate * DETAIL_SECONDS) as usize,
-                track.source.frames,
-            );
             if zoomed.span == state.viewport.span {
                 cx.stop_propagation();
                 return;
