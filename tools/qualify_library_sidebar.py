@@ -45,6 +45,15 @@ def hover(hwnd, target):
     C.windll.user32.SendMessageW(hwnd, 0x200, 0, (p.y << 16) | (p.x & 0xffff))
 
 
+def press_revealed(process, label):
+    """An open section shows its disclosure under the pointer: hover, then press."""
+    hwnd, target = wait_for(process, label)
+    hover(hwnd, target)
+    time.sleep(0.25)
+    click_control(hwnd, target)
+    return hwnd
+
+
 def location(output):
     return browser_states(output / "workspace-v1.json")[1]["current"]["location"]
 
@@ -73,10 +82,13 @@ def journey(exe, test_exe, output):
             # Allow for rounding when reading integer screen coordinates.
             for rect in (disclosure, add):
                 assert all(abs(edge - 20 * dpi / 96) <= 1 for edge in rect[2:]), rect
+            # The add button ends 8 px inside the heading: its 7 px padding
+            # and the border reserved for the focus outline.
             right_inset = row[0] + row[2] - add[0] - add[2]
-            assert abs(right_inset - 11 * dpi / 96) <= 1, (row, add)
+            assert abs(right_inset - 8 * dpi / 96) <= 1, (row, add)
             assert add[0] - disclosure[0] - disclosure[2] >= 6 * dpi / 96 - 1
-        assert (toggle[0], folder[0]) == (playlist_toggle[0], playlist[0])
+        # Disclosures follow their titles; the add buttons share the trailing edge.
+        assert folder[0] == playlist[0], (folder, playlist)
         empty = W.POINT((toggle[0] + toggle[2] + folder[0]) // 2, heading.y)
         assert toggle[0] + toggle[2] <= empty.x < folder[0]
         hover(hwnd, empty)
@@ -105,16 +117,20 @@ def journey(exe, test_exe, output):
 
         # The outer padding of the playlist button creates a playlist while
         # the Collections overview stays open. Escape finishes the name edit.
-        x, y, width, height = playlist
+        # Measure again: rows above may have loaded since. The pointer
+        # reveals the button before it presses it.
+        x, y, width, height = control_rects(hwnd, ["New Playlist"])[0]
+        hover(hwnd, W.POINT(x + width - 3, y + height // 2))
+        time.sleep(0.25)
         click_control(hwnd, W.POINT(x + width - 3, y + height // 2))
         wait_for(process, "Playlist name")
         press(hwnd, 0x1B)
 
         # The chevron collapses without navigating or stopping playback.
-        click_control(hwnd, wait_for(process, "Collapse Collections")[1])
+        press_revealed(process, "Collapse Collections")
         wait_for(process, "Expand Collections")
         assert present(process, "Pause"), "Collapsing interrupted playback"
-        click_control(hwnd, wait_for(process, "Collapse Playlists")[1])
+        press_revealed(process, "Collapse Playlists")
         wait_for(process, "Expand Playlists")
         assert not present(process, "Evening Session"), "A collapsed section kept its rows"
         time.sleep(0.3)
