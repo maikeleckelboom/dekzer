@@ -19,6 +19,8 @@ Use the design specification for the current interface. This handoff records the
 
 The design specification tracks acceptance, implementation status, verify/refine items and deferred work. Use the linked contracts for analysis, Cue Points and artwork. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Analysis observation](analysis-observation-frontend.md) · [Cue Points and release artwork](marker-artwork-frontend.md)
 
+**Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
+
 ## Evidence
 
 Native captures at 150 % on a private desktop with the seeded fixture and silent output: [before](evidence/interface-refinement/before-listening.webp) and [after](evidence/interface-refinement/after-listening.webp) Listening, [Library](evidence/interface-refinement/after-library.webp), [Analysis](evidence/interface-refinement/after-analysis.webp), [player](evidence/interface-refinement/slice-player.webp), [sidebar](evidence/interface-refinement/slice-sidebar.webp), [sheets](evidence/interface-refinement/slice-sheets-and-tabs.webp), [application menu](evidence/interface-refinement/menu-application.webp), [Go submenu](evidence/interface-refinement/menu-panel-go.webp) and [tab menu](evidence/interface-refinement/menu-tab.webp). `tools/capture_design_slices.py` repeats the slices, menus and hover states; its run opened every menu and playback continued. A selected Locations folder was checked natively and not kept as evidence because it shows a personal path.

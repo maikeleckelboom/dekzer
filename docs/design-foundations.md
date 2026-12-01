@@ -150,7 +150,7 @@ The accepted analysis experience puts per-track details in a popover anchored to
 | Seek slider and waveform | The player shows a waveform lane. Dedicated Waveform panels are available in the workspace. | Make the seek slider the default transport surface and the player waveform optional. Both presentations share the same position, scope and seek behavior. |
 | Release artwork, gallery and booklet | Cover selection, artwork inventory and gallery contracts are available. | Complete the release gallery and booklet reading experience. [Frontend contract](marker-artwork-frontend.md#open-an-edition-or-disc) |
 | Cue Points | Track-owned cue points and waveform marker actions are available. | Complete the Cue Points presentation using the existing marker actions and seek contract. [Frontend contract](marker-artwork-frontend.md#cue-points) |
-| Analysis | The coordinator and desktop adapter expose track, request and aggregate observations and explicit request controls. The analysis cell, popover and global presentation await frontend implementation. | Add the Music Browser status cell and its track popover, with aggregate and request-level presentation globally. [Frontend contract](analysis-observation-frontend.md) |
+| Analysis status cell, track popover and global presentation | The analysis observation backend is implemented. The analysis status cell, track popover and global presentation await frontend implementation. [Integrated revision and qualification](https://github.com/maikeleckelboom/dekzer/pull/75) | Add the Music Browser status cell and its track popover, with aggregate and request-level presentation globally. [Frontend contract](analysis-observation-frontend.md) |
 
 ### Verify/refine
 
