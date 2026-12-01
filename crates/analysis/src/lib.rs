@@ -1,5 +1,8 @@
 //! Durable, profile-scoped musical analysis. Catalog IDs belong to request members;
 //! computations and artifacts are shared by verified stream interpretation and interval.
+mod pcm;
+mod requests;
+pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
 mod spectral;
 mod stems;
 mod store;
@@ -24,7 +27,8 @@ pub use stems::{MAX_REGIONAL_FRAMES, StemChunk};
 pub use target::{BoundSource, CueSpan, Target};
 use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(i64)]
 pub enum Output {
     SpectralPreview = 1,
@@ -49,12 +53,12 @@ impl Engine {
     pub fn producer(&self) -> String {
         match self.name {
             "spectral" => format!(
-                "wf-native-{}-{}-{}-compact1-mix1-timeline1",
+                "wf-native-{}-{}-{}-compact1-mix1-timeline2",
                 waveform_core::ANALYSIS_REVISION,
                 waveform_core::thumbnail::THUMBNAIL_REVISION,
                 evidence_codec::FORMAT_VERSION
             ),
-            _ => "mid-residual-overlap1-mix1-timeline1".into(),
+            _ => "mid-residual-overlap1-mix1-timeline2".into(),
         }
     }
 }
@@ -114,14 +118,16 @@ impl Default for Limits {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestId(pub i64);
 pub struct Member {
     pub recording: i64,
     pub target: Target,
 }
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize)]
 pub struct Status {
+    pub resolving: u64,
+    pub sealed: bool,
     pub control: String,
     pub total: u64,
     pub fulfilled: u64,
@@ -133,8 +139,10 @@ pub struct Status {
     pub outdated: u64,
     pub canceled: u64,
 }
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Activity {
+    pub bound: bool,
+    pub work_state: Option<String>,
     pub recording: i64,
     pub state: String,
     pub attempt: u64,
@@ -291,12 +299,13 @@ impl Coordinator {
     ) -> Result<Vec<Activity>> {
         ensure!((1..=1024).contains(&limit), "Invalid activity page size");
         let db = self.inner().db();
-        let mut stmt=db.prepare("SELECT m.recording,j.state,j.attempt,j.completed,j.total,a.id IS NOT NULL,j.detail
-            FROM members m JOIN requests r ON m.request=r.id JOIN jobs j ON j.id=m.job LEFT JOIN artifacts a ON a.job=j.id AND a.product=r.product
-            WHERE r.id=?1 AND (?2 IS NULL OR m.recording>?2) ORDER BY m.recording LIMIT ?3")?;
+        let mut stmt = db.prepare("SELECT recording,state,attempt,completed,total,available,detail,bound,work_state
+            FROM member_status WHERE request=?1 AND (?2 IS NULL OR recording>?2) ORDER BY recording LIMIT ?3")?;
         Ok(stmt
             .query_map(params![id.0, after_recording, limit as i64], |r| {
                 Ok(Activity {
+                    bound: r.get(7)?,
+                    work_state: r.get(8)?,
                     recording: r.get(0)?,
                     state: r.get(1)?,
                     attempt: r.get::<_, i64>(2)? as u64,
@@ -440,12 +449,14 @@ impl Coordinator {
         let key = target
             .spec
             .job_key(&Output::RegionalStems.engine().producer())?;
-        let end: Option<i64> = self.inner().db().query_row(
-            "SELECT max(c.end) FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?",
-            [key],
-            |r| r.get(0),
-        )?;
-        Ok(end.map(|n| target.spec.first..n as u64))
+        let job: Option<i64> = self
+            .inner()
+            .db()
+            .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
+            .optional()?;
+        let Some(job) = job else { return Ok(None) };
+        let end = worker::prefix(self.inner(), job, &target.spec)?;
+        Ok((end > target.spec.first).then_some(target.spec.first..end))
     }
     pub fn stem_chunk(&self, target: &Target, at: u64) -> Result<Option<StemChunk>> {
         worker::stem_chunk(self.inner(), target, at)

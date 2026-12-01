@@ -24,6 +24,11 @@ CREATE TABLE requests (
     token TEXT NOT NULL,
     catalog BLOB NOT NULL CHECK(length(catalog)=16),
     product INTEGER NOT NULL,
+    scope TEXT NOT NULL DEFAULT '"bound_members"',
+    sealed INTEGER NOT NULL DEFAULT 1 CHECK(sealed IN (0,1)),
+    generation INTEGER NOT NULL DEFAULT 1,
+    resolution_error TEXT,
+    snapshot_millis INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER)),
     control TEXT NOT NULL DEFAULT 'active',
     UNIQUE(catalog,token)
 ) STRICT;
@@ -31,7 +36,10 @@ CREATE TABLE members (
     request INTEGER NOT NULL REFERENCES requests ON DELETE CASCADE,
     recording INTEGER NOT NULL,
     canceled INTEGER NOT NULL DEFAULT 0,
-    job INTEGER NOT NULL REFERENCES jobs,
+    job INTEGER REFERENCES jobs,
+    binding_state TEXT CHECK(binding_state IN ('unavailable','outdated','failed')),
+    binding_detail TEXT,
+    CHECK((job IS NULL) = (binding_state IS NOT NULL)),
     PRIMARY KEY(request, recording)
 ) STRICT;
 CREATE INDEX membership_by_job ON members(job, request);

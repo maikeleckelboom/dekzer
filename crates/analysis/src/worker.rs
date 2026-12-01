@@ -179,7 +179,7 @@ fn open(
     inner: &Inner,
     spec: &Spec,
     alive: &dyn Fn() -> bool,
-) -> Result<(VerifiedSource, AudioReader)> {
+) -> Result<(VerifiedSource, AudioReader, bool)> {
     // Visit known locations in bounded pages without keeping the database locked while opening or hashing.
     let key = spec.source_key()?;
     let mut after = Vec::new();
@@ -206,6 +206,12 @@ fn open(
             continue;
         }
         let source = MediaSource::from_file_while(verified.reader()?, alive)?;
+        let codec = source
+            .streams()
+            .find(|s| s.id == spec.stream.id)
+            .and_then(|s| s.codec);
+        let seek_exact = codec.is_some_and(|c| c.starts_with("pcm"))
+            || (source.container() == "flac" && codec == Some("flac"));
         let mut reader = source.select_while(Some(spec.stream.id), alive)?;
         if reader.stream_id() != spec.stream.id
             || reader.sample_rate() != spec.stream.rate
@@ -213,7 +219,7 @@ fn open(
         {
             return Err(Outdated.into());
         }
-        return Ok((verified, reader));
+        return Ok((verified, reader, seek_exact));
     }
     if replaced {
         return Err(Outdated.into());
@@ -286,17 +292,15 @@ fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: boo
     let Some(first) = missing.first() else {
         return Ok(());
     };
-    let (source, mut reader) = open(inner, &first.spec, alive)?;
+    let (source, reader, seek_exact) = open(inner, &first.spec, alive)?;
     if first.stems {
-        let resume: i64 = inner.db().query_row(
-            "SELECT coalesce(max(end),?) FROM stem_chunks WHERE job=?",
-            params![first.spec.first as i64, first.id],
-            |r| r.get(0),
-        )?;
+        let resume = prefix(inner, first.id, &first.spec)?;
+        let first_window = (resume / stems::HOP).saturating_sub(1) * stems::HOP;
+        let mut cursor = crate::pcm::Cursor::new(&source, reader, seek_exact, first_window, alive)?;
         stems::separate(
-            &mut reader,
+            &mut cursor,
             &first.spec,
-            u64::try_from(resume)?,
+            resume,
             alive,
             |n, total| {
                 inner.db().execute(
@@ -337,7 +341,9 @@ fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: boo
             .map(|j| Measurement::new(j.spec.clone()))
             .collect::<Result<Vec<_>>>()?;
         let mut clock = Instant::now();
-        spectral::measure(&mut reader, &mut entries, alive, |pos| {
+        let start = entries.iter().map(|m| m.spec.first).min().unwrap();
+        let mut cursor = crate::pcm::Cursor::new(&source, reader, seek_exact, start, alive)?;
+        spectral::measure(&mut cursor, &mut entries, alive, |pos| {
             if clock.elapsed() >= Duration::from_millis(150) {
                 let db = inner.db();
                 for job in &missing {
@@ -380,6 +386,56 @@ fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: boo
         }
     }
     Ok(())
+}
+
+/// Verify committed bytes and contiguous hop geometry before exposing coverage
+/// or accepting a restart checkpoint. A missing suffix invalidates a full marker.
+pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
+    let mut db = inner.db();
+    let tx = db.transaction()?;
+    let mut cursor = spec.first;
+    let mut damaged = false;
+    {
+        let mut stmt =
+            tx.prepare("SELECT first,end,data,digest FROM stem_chunks WHERE job=? ORDER BY first")?;
+        let mut rows = stmt.query([job])?;
+        while let Some(row) = rows.next()? {
+            let from = u64::try_from(row.get::<_, i64>(0)?)?;
+            let end = u64::try_from(row.get::<_, i64>(1)?)?;
+            let data = row.get_ref(2)?.as_blob()?;
+            let expected: [u8; 32] = row.get(3)?;
+            let hop_end = (cursor / stems::HOP + 1) * stems::HOP;
+            if from != cursor
+                || end != hop_end.min(spec.end)
+                || cursor >= spec.end
+                || data.len() != (end - cursor) as usize * 12
+                || <[u8; 32]>::from(Sha256::digest(data)) != expected
+            {
+                if from < cursor {
+                    cursor = spec.first;
+                }
+                damaged = true;
+                break;
+            }
+            cursor = end;
+        }
+    }
+    let full: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM artifacts WHERE job=? AND product=3)",
+        [job],
+        |r| r.get(0),
+    )?;
+    if damaged || (full && cursor != spec.end) {
+        tx.execute("DELETE FROM artifacts WHERE job=? AND product=3", [job])?;
+        tx.execute(
+            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
+            params![job, cursor as i64],
+        )?;
+        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Regional coverage failed validation' WHERE id=?",[job])?;
+        tx.commit()?;
+        inner.notify();
+    }
+    Ok(cursor)
 }
 
 pub(crate) fn stem_chunk(
