@@ -1425,7 +1425,7 @@ fn sustained_output_observation() {
 
 #[test]
 fn shutdown_receipt_includes_pending_queue_edits() {
-    let transport = Transport::new(0., None);
+    let transport = Transport::new(0., None, None);
     let tracks = [Track::file("first.wav".into())].into_iter().collect();
     transport.send(Command::Enqueue(tracks), None).unwrap();
     let saved = transport.sender().snapshot().unwrap().unwrap();
@@ -2212,7 +2212,7 @@ fn separate_file_transition_observation() {
             Arc::new(Track::file(path))
         })
         .collect();
-    let t = Transport::new(0.5, None);
+    let t = Transport::new(0.5, None, None);
     let capture = t.signal.pcm();
     let _demand = capture.subscribe();
     t.send(Command::Play(tracks.into(), 0), None).unwrap();

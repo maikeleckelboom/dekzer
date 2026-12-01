@@ -5,7 +5,6 @@
 //! to an exact engine `SourceKey` and keeps its playback generation fence for
 //! in-flight work: a result computed for an older generation is abandoned.
 use crate::{
-    cache::Cache,
     timeline::Source,
     waveform_source::{self, Evidence as RequestEvidence, Reader},
 };
@@ -99,7 +98,6 @@ impl Key {
 
     pub(crate) fn load(
         &self,
-        cache: Option<&Cache>,
         reader: &mut Option<Reader>,
         current: &impl Fn() -> bool,
     ) -> anyhow::Result<Tile> {
@@ -112,7 +110,6 @@ impl Key {
                 Tile::Evidence(Arc::new(waveform_source::load(
                     &self.source,
                     &evidence,
-                    cache,
                     reader,
                     current,
                 )?))
@@ -136,11 +133,10 @@ impl Work {
 
     pub fn load(
         &self,
-        cache: Option<&Cache>,
         reader: &mut Option<Reader>,
         current: &impl Fn() -> bool,
     ) -> anyhow::Result<Tile> {
-        self.key.load(cache, reader, current)
+        self.key.load(reader, current)
     }
 }
 

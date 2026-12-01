@@ -1,21 +1,16 @@
 //! Dekzer's side of Waveform Native: validated, bounded source reads through
-//! the playback reader, and the SQLite store for encoded evidence.
+//! the playback reader for progressive geometry and demand-driven detail.
 //!
 //! Waveform Native owns the measurements, their encoding and projection.
-//! Dekzer owns decoding, file identity and revision checks, and storage.
-use crate::{
-    cache::{Cache, Stamp},
-    library::Track,
-    playback_reader::PlaybackReader,
-    timeline::Source,
-};
+//! Dekzer owns decoding and checks the active presentation source.
+use crate::{cache::Stamp, library::Track, playback_reader::PlaybackReader, timeline::Source};
 use anyhow::{Result, ensure};
 use kira::{Frame, sound::streaming::Decoder};
-use rusqlite::params;
-use std::{ops::Range, path::PathBuf, sync::atomic::Ordering::Relaxed};
+
+use std::{ops::Range, path::PathBuf};
 use waveform::EvidencePage as Page;
-use waveform::analysis::{LEAF, Plan};
-use waveform::{Analyzer, EvidenceRequest, FrameRange, SampleRate, evidence_codec};
+use waveform::analysis::Plan;
+use waveform::{Analyzer, EvidenceRequest, FrameRange, SampleRate};
 
 /// Preserve channel energy when a stereo recording cancels in the mono sum.
 pub(crate) const CHANNEL_POWER: waveform::analysis::ChannelPower =
@@ -160,85 +155,6 @@ impl Evidence {
     pub fn begin(&self, rate: u32) -> Result<Analyzer> {
         Ok(Analyzer::new(SampleRate::new(rate)?, &self.request()?)?)
     }
-
-    // Persist overview and reusable base tiers. Close-up refinements stay in memory.
-    fn persistent(&self) -> bool {
-        !self.plan.preview
-            && (self.plan.overview || self.plan.leaf_frames.is_some_and(|w| w >= LEAF))
-    }
-}
-
-fn evidence_key(request: &EvidenceRequest, source: &Source) -> Vec<u8> {
-    let mut bytes = request.canonical_bytes();
-    if let Some(id) = source.stream_key {
-        bytes.extend(b"media-core-v1");
-        bytes.extend(id.to_le_bytes());
-    }
-    bytes
-}
-
-pub fn cached(source: &Source, request: &Evidence, cache: Option<&Cache>) -> Option<Page> {
-    if !request.persistent() || !source_unchanged(source) {
-        return None;
-    }
-    let engine = request.request().ok()?;
-    let db = &cache?.0;
-    let mut query = db.prepare_cached(
-        "SELECT data FROM wave_evidence WHERE path=? AND requested=? AND size=? AND modified=? AND volume IS ? AND object IS ?",
-    ).ok()?;
-    let page = query
-        .query_row(
-            params![
-                source.path.as_os_str().as_encoded_bytes(),
-                evidence_key(&engine, source),
-                source.stamp.bytes,
-                source.stamp.modified,
-                source.object.map(|p| p.0),
-                source.object.map(|p| p.1)
-            ],
-            |row| {
-                let bytes = row.get_ref(0)?.as_blob()?;
-                Ok(evidence_codec::decode(bytes, &engine).ok())
-            },
-        )
-        .ok()
-        .flatten()?;
-    if let Some(d) = crate::diagnostics::get() {
-        d.page_hits.fetch_add(1, Relaxed);
-    }
-    Some(page)
-}
-
-pub fn store(source: &Source, request: &Evidence, cache: Option<&Cache>, page: &Page) {
-    if let Some(d) = crate::diagnostics::get() {
-        d.page_misses.fetch_add(1, Relaxed);
-    }
-    let Some(cache) = cache.filter(|_| request.persistent()) else {
-        return;
-    };
-    let Ok(engine) = request.request() else {
-        return;
-    };
-    let Ok(bytes) = evidence_codec::encode(page, &engine) else {
-        return;
-    };
-    if let Ok(tx) = cache.0.unchecked_transaction() {
-        let written = tx.prepare_cached(
-            "INSERT OR REPLACE INTO wave_evidence(path,requested,size,modified,volume,object,data) VALUES(?,?,?,?,?,?,?)",
-        ).and_then(|mut query| query.execute(params![
-            source.path.as_os_str().as_encoded_bytes(), evidence_key(&engine,source), source.stamp.bytes,
-            source.stamp.modified, source.object.map(|p| p.0), source.object.map(|p| p.1), bytes
-        ]));
-        if written.is_ok() {
-            if tx.last_insert_rowid() % 32 == 0 {
-                let _ = tx.execute(
-                    "DELETE FROM wave_evidence WHERE rowid <= (SELECT rowid FROM wave_evidence ORDER BY rowid DESC LIMIT 1 OFFSET 512)",
-                    [],
-                );
-            }
-            let _ = tx.commit();
-        }
-    }
 }
 
 pub fn feed(
@@ -277,14 +193,11 @@ pub fn feed(
 pub fn load(
     source: &Source,
     request: &Evidence,
-    cache: Option<&Cache>,
     reader: &mut Option<Reader>,
     current: &impl Fn() -> bool,
 ) -> Result<Page> {
     ensure!(current(), "Analysis canceled");
-    if let Some(page) = cached(source, request, cache) {
-        return Ok(page);
-    }
+
     let mut analyzer = request.begin(source.rate)?;
     let range = analyzer.decode_range();
     feed(
@@ -296,6 +209,10 @@ pub fn load(
     )?;
     let page = analyzer.finish()?;
     ensure!(current(), "Analysis canceled");
-    store(source, request, cache, &page);
+    if let Some(trace) = crate::diagnostics::get() {
+        trace
+            .page_misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     Ok(page)
 }

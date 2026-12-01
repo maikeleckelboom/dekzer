@@ -414,7 +414,11 @@ pub struct Transport {
     pub changed: async_channel::Receiver<()>,
 }
 impl Transport {
-    pub fn new(volume: f32, listening: Option<listening::Writer>) -> Self {
+    pub fn new(
+        volume: f32,
+        listening: Option<listening::Writer>,
+        analysis_host: Option<crate::musical_analysis::AnalysisHost>,
+    ) -> Self {
         let latest = Arc::new(Mutex::new(Shared {
             status: Status::default(),
             queue: Arc::default(),
@@ -432,6 +436,7 @@ impl Transport {
             .name("dekzer-transport".into())
             .spawn(move || {
                 let mut engine = Engine {
+                    analysis_host,
                     volume,
                     preparation,
                     signal: monitor,
@@ -565,6 +570,7 @@ impl std::fmt::Display for SourceFailure {
 
 #[derive(Default)]
 struct Engine {
+    analysis_host: Option<crate::musical_analysis::AnalysisHost>,
     preparation: crate::store::Ticket,
     preparation_generation: u64,
     seeking: Option<Slot>,
@@ -1233,6 +1239,7 @@ impl Engine {
         self.start_voice(index, position, None)
     }
     fn start_voice(&mut self, index: usize, position: f64, fade_in: Option<Tween>) -> Result<()> {
+        let _priority = self.analysis_host.as_ref().map(|host| host.foreground());
         self.deferred_voice = None;
         let entry = self
             .queue

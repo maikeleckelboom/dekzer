@@ -61,8 +61,6 @@ impl Cache {
                 ordinal INTEGER, source TEXT NOT NULL, number INTEGER, first_tick INTEGER, last_tick INTEGER,
                 title TEXT, artist TEXT, album TEXT, album_artist TEXT, year INTEGER, disc_number INTEGER, PRIMARY KEY(sheet,ordinal)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS audio_tags(path BLOB PRIMARY KEY, bytes INTEGER, modified INTEGER, data BLOB) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS wave_evidence(path BLOB, requested BLOB, size INTEGER, modified INTEGER,
-                volume INTEGER, object INTEGER, data BLOB, UNIQUE(path,requested));
             CREATE TABLE IF NOT EXISTS disc_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,
                 path BLOB, bytes INTEGER, modified INTEGER, rate INTEGER, frames INTEGER, stream INTEGER, PRIMARY KEY(sheet,path)) WITHOUT ROWID;")?;
         let has_stream = |db: &Connection| {

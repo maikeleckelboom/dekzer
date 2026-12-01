@@ -4,6 +4,7 @@ import csv
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ from qualify_music_browser import close, panel, right_click, tabs, wait_for
 from qualify_waveform import counter_frequency, performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
 
-THUMBNAILS = Path("Cache/waveform-thumbnails.sqlite3")
+THUMBNAILS = Path("analysis.sqlite3")
 
 
 def recording(path, variant):
@@ -41,9 +42,16 @@ def rows(database):
     if not database.exists():
         return []
     with sqlite3.connect(database) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='wave_thumbnails'").fetchone():
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='artifacts'").fetchone():
             return []
-        return list(db.execute("SELECT path,first,end,modified,length(data) FROM wave_thumbnails ORDER BY path,first"))
+        observations = db.execute("""
+            SELECT l.path, json_extract(j.spec, '$.first'), json_extract(j.spec, '$.end'),
+                   l.container, length(a.data)
+            FROM artifacts a JOIN jobs j ON j.id=a.job JOIN locations l ON l.source=j.source
+            WHERE a.product=1 ORDER BY l.path, j.id
+        """)
+        return [(p.decode("utf-16-le"), first, end, digest, size)
+                for p, first, end, digest, size in observations]
 
 
 def camera(player, since, accepts):
@@ -96,14 +104,14 @@ def scheduler(exe, test_exe, output):
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1440, 900)
         player = NativePlayer(hwnd, stages)
-        started = until(lambda: next((row[0] for row in player.stage("thumbnail_measure_started")
+        started = until(lambda: next((row[0] for row in player.stage("thumbnail_requested")
                                       if row[3] == params.framerate * 900), None), "long measurement start")
         player.click("Tracks")
-        finished = until(lambda: next((row[0] for row in player.stage("thumbnail_measured")
+        finished = until(lambda: next((row[0] for row in player.stage("thumbnail_ready")
                                        if row[3] == params.nframes), None), "independent short waveform")
         assert started < finished, (started, finished)
         assert not any(row[3] == params.framerate * 900 and row[0] <= finished
-                       for row in player.stage("thumbnail_measured"))
+                       for row in player.stage("thumbnail_ready"))
         until(lambda: any(os.fsdecode(r[0]).endswith(short.name) for r in rows(profile / THUMBNAILS)),
               "short waveform on disk")
         capture(hwnd, output / "independent-browsers.png")
@@ -220,7 +228,7 @@ def journey(exe, output, test_exe):
         if phase == "replacement":
             replaced = folder / "Piece 000.wav"
             temp = output / "changed.wav"
-            recording(temp, 2)
+            recording(temp, 17.5)
             temp.replace(replaced)
         command = [exe, "--qualify-silent"]
         with (output / f"{phase}.log").open("wb") as log:
@@ -231,11 +239,11 @@ def journey(exe, output, test_exe):
             resize(hwnd, 1440, 900)
             until(lambda: len(rows(database)) >= 5, "five persisted visible thumbnails")
             player = NativePlayer(hwnd, stages)
-            event = "thumbnail_cached" if phase == "warm" else "thumbnail_measured"
+            event = "thumbnail_cached" if phase == "warm" else "thumbnail_ready"
             until(lambda: player.stage(event) or None, event)
             wait_for(app, "Waveform ready")
             if phase == "warm":
-                assert not player.stage("thumbnail_measured")
+                assert not player.stage("thumbnail_ready")
             capture(hwnd, output / f"{phase}.png")
             if phase == "cold":
                 wait_for(app, "Chapter Alpha")
@@ -281,17 +289,18 @@ def journey(exe, output, test_exe):
                 capture(hwnd, output / "chapter-trace.png")
                 menu("Fit Overview")
                 report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_cd_deep=deep)
+                started = performance_counter()
                 for _ in range(12):
                     wheel(hwnd, 0.74, 0.54, -360)
-                until(lambda: len(rows(database)) >= 20, "rescheduled visible thumbnails")
+                until(lambda: player.stage("thumbnail_cached", started), "shared content reused on scroll")
             observed = rows(database)
             report[phase] = dict(records=len(observed), largest_record=max(r[4] for r in observed),
                                  events=dict(Counter(r[2] for r in player.records() if r[2].startswith("thumbnail_"))))
-            assert len(observed) < 100 and report[phase]["largest_record"] <= 2103, report
+            assert len(observed) < 100 and report[phase]["largest_record"] <= 38 * 1024, report
             if phase == "warm":
                 assert report[phase]["events"].get("thumbnail_cached", 0) > 0
             if phase == "replacement":
-                assert any(os.fsdecode(r[0]).endswith("Piece 000.wav") and r[3] == replaced.stat().st_mtime_ns for r in observed)
+                assert any(os.fsdecode(r[0]).endswith("Piece 000.wav") and r[3] == hashlib.sha256(replaced.read_bytes()).digest() for r in observed)
         except BaseException:
             if hwnd:
                 capture(hwnd, output / f"{phase}-failure.png")
