@@ -745,7 +745,7 @@ impl Store {
                 "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.first_tick, t.last_tick,
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
-                    s.size, s.modified, s.volume, s.file_index, s.digest, s.sample, al.cover, credit.name, t.format
+                    s.verified_container, s.audio_scheme, s.verified_audio, al.cover, credit.name, t.format
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN albums al ON al.id = t.album_id
                  LEFT JOIN artists credit ON credit.id = t.album_artist_id
@@ -773,17 +773,19 @@ impl Store {
                 track.disc_number = r.get(12)?;
                 track.year = r.get(13)?;
                 track.duration = r.get(14)?;
-                track.album_artist = r.get(25)?;
-                track.detected_format = r.get(26)?;
+                track.album_artist = r.get(22)?;
+                track.detected_format = r.get(23)?;
                 Ok(Row {
                     key: r.get(0)?,
                     id: r.get(1)?,
                     track: Arc::new(track),
                     available: r.get(15)?,
-                    cover: r.get::<_, Option<String>>(24)?.map(PathBuf::from),
+                    cover: r.get::<_, Option<String>>(21)?.map(PathBuf::from),
                     root: r.get(16)?,
                     source_root: r.get(17)?,
-                    revision: super::identity::Revision::columns(r, 18)?,
+                    container: r.get(18)?,
+                    audio_scheme: r.get(19)?,
+                    audio: r.get(20)?,
                 })
             })?;
             for row in rows {
