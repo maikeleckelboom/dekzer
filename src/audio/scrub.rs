@@ -10,7 +10,7 @@ use std::{
     ops::Range,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
         mpsc,
     },
     time::{Duration, Instant},
@@ -220,7 +220,9 @@ impl Gesture {
 
 #[derive(Default)]
 struct Config {
+    closed: AtomicBool,
     id: AtomicU64,
+    rendering: AtomicU64,
     source: AtomicU64,
     start: AtomicUsize,
     end: AtomicUsize,
@@ -261,6 +263,7 @@ pub(super) struct Output {
     config: Arc<Config>,
     plan: Arc<Mutex<Option<Plan>>>,
     wake: mpsc::SyncSender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
     source: Option<Arc<Source>>,
     generation: u64,
 }
@@ -286,10 +289,11 @@ impl Output {
             pages: Default::default(),
             cursor: Cursor::default(),
             observed_motion: 0,
+            rendered_gesture: 0,
         };
         let worker_config = config.clone();
         let worker_plan = plan.clone();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("dekzer-scrub-pcm".into())
             .spawn(move || {
                 Decoder {
@@ -304,14 +308,16 @@ impl Output {
                 }
                 .run(listen);
             })?;
-        device.play(sound)?;
-        Ok(Self {
+        let output = Self {
             config,
             plan,
             wake,
+            worker: Some(worker),
             source: None,
             generation: 0,
-        })
+        };
+        device.play(sound)?;
+        Ok(output)
     }
 
     pub fn start(&mut self, gesture: &Gesture, volume: f32) {
@@ -351,11 +357,21 @@ impl Output {
     pub fn failed(&self, id: u64) -> bool {
         self.config.failed.load(Acquire) == id
     }
+
+    pub fn rendering(&self, id: u64) -> bool {
+        id != 0 && self.config.id.load(Acquire) == id && self.config.rendering.load(Acquire) == id
+    }
 }
 
 impl Drop for Output {
     fn drop(&mut self) {
+        self.config.closed.store(true, Release);
         self.stop();
+        if let Some(worker) = self.worker.take() {
+            // Media reads observe the canceled gesture. No plan or audio lock
+            // is held while the control thread waits for the reader to release it.
+            let _ = worker.join();
+        }
     }
 }
 
@@ -372,7 +388,7 @@ struct Decoder {
 
 impl Decoder {
     fn run(&mut self, wake: mpsc::Receiver<()>) {
-        loop {
+        while !self.config.closed.load(Acquire) {
             let plan = self.plan.lock().unwrap().clone();
             if let Some(p) = plan {
                 if self.load_one(&p) {
@@ -542,6 +558,7 @@ struct Audition {
     pages: [Option<Page>; CACHE],
     cursor: Cursor,
     observed_motion: u64,
+    rendered_gesture: u64,
 }
 
 impl SoundData for Audition {
@@ -554,6 +571,14 @@ impl SoundData for Audition {
 }
 
 impl Sound for Audition {
+    fn on_start_processing(&mut self) {
+        // A hardware callback can contain several Kira chunks. Keep a positive
+        // reading through its end even if motion reached its target partway in.
+        self.config
+            .rendering
+            .store(std::mem::take(&mut self.rendered_gesture), Release);
+    }
+
     fn process(&mut self, out: &mut [Frame], dt: f64, _: &Info) {
         for _ in 0..IN_FLIGHT {
             let Ok(page) = self.ready.pop() else { break };
@@ -588,6 +613,10 @@ impl Sound for Audition {
         let read = |position: f64| sample_at(pages, generation, &bounds, position);
         let first = self.cursor.position;
         self.cursor.render(out, dt, read, active, volume);
+        if self.cursor.position != first && self.rendered_gesture != id {
+            self.rendered_gesture = id;
+            self.config.rendering.store(id, Release);
+        }
         if self.cursor.position != first
             && let Some(motion) = self.cursor.motion
             && self.observed_motion != motion.serial
@@ -602,7 +631,7 @@ impl Sound for Audition {
     }
 
     fn finished(&self) -> bool {
-        false
+        self.config.closed.load(Acquire)
     }
 }
 

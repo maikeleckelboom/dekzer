@@ -1,5 +1,5 @@
 //! Stereo observations cross the callback boundary in complete, sequence-stamped blocks.
-//! Only effect construction and the analysis worker access the consumer mutex.
+//! Only output activation and the analysis worker access the consumer mutex.
 use kira::Frame;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
@@ -25,7 +25,7 @@ pub struct Capture {
     readers: AtomicUsize,
     epoch: AtomicU64,
     latest_end: AtomicU64,
-    consumer: Mutex<Option<Consumer<Block>>>,
+    consumer: Mutex<Option<Arc<Mutex<Consumer<Block>>>>>,
 }
 
 pub struct Demand(Arc<Capture>);
@@ -36,13 +36,18 @@ impl Drop for Demand {
 }
 
 impl Capture {
+    pub fn has_demand(&self) -> bool {
+        self.readers.load(Relaxed) != 0
+    }
     pub fn writer(&self) -> Writer {
         let (producer, reader) = RingBuffer::new(SLOTS);
         // A replacement device starts a new frame sequence. A panel can
         // subscribe after construction and before the first completed block.
         let mut consumer = self.consumer.lock().unwrap();
         self.latest_end.store(0, Release);
-        *consumer = Some(reader);
+        let retired = consumer.replace(Arc::new(Mutex::new(reader)));
+        drop(consumer);
+        drop(retired);
         Writer {
             producer,
             epoch: 0,
@@ -70,7 +75,11 @@ impl Capture {
     /// A stalled worker gets at most one ringful per pass. Missed blocks are
     /// visible as gaps even when the producer couldn't enqueue a newer block.
     pub fn drain(&self, mut take: impl FnMut(Block)) -> u64 {
-        if let Some(rx) = self.consumer.lock().unwrap().as_mut() {
+        // The worker can run several transforms inside take(). Activation only
+        // swaps the consumer slot, so an FFT on a retired ring cannot delay it.
+        let reader = self.consumer.lock().unwrap().clone();
+        if let Some(reader) = reader {
+            let mut rx = reader.lock().unwrap();
             for _ in 0..rx.slots() {
                 if let Ok(block) = rx.pop() {
                     take(block);
@@ -91,7 +100,7 @@ pub struct Writer {
 
 impl Writer {
     pub fn observe(&mut self, capture: &Capture, rate: u32, mut frames: &[Frame]) {
-        if capture.readers.load(Relaxed) == 0 {
+        if !capture.has_demand() {
             return;
         }
         let epoch = capture.epoch();
@@ -172,17 +181,35 @@ mod tests {
         assert_ne!(old, capture.epoch());
     }
     #[test]
-    fn replacement_writer_exposes_its_origin_before_the_first_block() {
+    fn replacement_writer_starts_at_zero_while_an_old_block_is_still_being_analyzed() {
         let capture = Arc::new(Capture::default());
         let demand = capture.subscribe();
         let mut old = capture.writer();
         old.observe(&capture, 48000, &[Frame::ZERO; BLOCK * 2]);
         assert_eq!(capture.position(), (BLOCK * 2) as u64);
         drop(old);
-        let mut new = capture.writer();
-        capture.reset(); // SignalTap::init for the replacement endpoint
-        assert_eq!(capture.position(), 0);
-        new.observe(&capture, 96000, &[Frame::ZERO; BLOCK]);
+        std::thread::scope(|scope| {
+            let (entered, draining) = std::sync::mpsc::sync_channel(0);
+            let (release, proceed) = std::sync::mpsc::sync_channel(0);
+            let old_capture = &capture;
+            scope.spawn(move || {
+                old_capture.drain(|block| {
+                    if block.start == 0 {
+                        entered.send(()).unwrap();
+                        // A stalled spectral transform must not hold the route slot.
+                        proceed
+                            .recv_timeout(std::time::Duration::from_secs(3))
+                            .unwrap();
+                    }
+                });
+            });
+            draining.recv().unwrap();
+            let mut new = capture.writer();
+            capture.reset();
+            assert_eq!(capture.position(), 0);
+            new.observe(&capture, 96000, &[Frame::ZERO; BLOCK]);
+            release.send(()).unwrap();
+        });
         capture.drain(|b| assert_eq!((b.start, b.rate, b.epoch), (0, 96000, capture.epoch())));
         drop(demand);
     }

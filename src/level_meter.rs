@@ -2,8 +2,7 @@
 //! existing visible transport updates (~25 Hz); it owns no timer, audio
 //! buffers or playback commands.
 //!
-//! It reads the tap on Kira's main track: after Dekzer's volume and mute,
-//! before the output clamp and anything Windows does downstream.
+//! It reads the rendered master program after gain, clamp and output mapping.
 use crate::{
     levels::{Levels, dbfs},
     signal::{LevelReader, SignalMonitor},

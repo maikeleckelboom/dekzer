@@ -1,10 +1,6 @@
-//! Read-only observation on Kira's main track, before main gain and output clamp.
+//! Master program observation after Kira's gain, clamp and output channel mapping.
 use crate::levels::{Levels, Measurement};
-use kira::{
-    Frame,
-    effect::{Effect, EffectBuilder},
-    info::Info,
-};
+use kira::Frame;
 use std::sync::{
     Arc,
     atomic::{
@@ -87,6 +83,20 @@ impl SignalMonitor {
     pub fn pcm(&self) -> Arc<crate::capture::Capture> {
         self.0.pcm.clone()
     }
+
+    /// Activate on the control thread, after the previous renderer has retired.
+    /// Candidate streams can be opened silently without disturbing the current tap.
+    pub(crate) fn output_tap(&self, rate: u32) -> OutputTap {
+        let writer = self.0.pcm.writer();
+        self.reset();
+        OutputTap {
+            writer,
+            shared: self.0.clone(),
+            rate,
+            epoch: self.0.epoch.load(SeqCst),
+            meter: Measurement::new(rate),
+        }
+    }
 }
 
 pub struct LevelReader(Arc<Shared>);
@@ -105,23 +115,7 @@ impl Drop for LevelReader {
     }
 }
 
-impl EffectBuilder for SignalMonitor {
-    type Handle = ();
-    fn build(self) -> (Box<dyn Effect>, ()) {
-        (
-            Box::new(SignalTap {
-                writer: self.0.pcm.writer(),
-                shared: self.0,
-                rate: 0,
-                epoch: 0,
-                meter: Measurement::new(0),
-            }),
-            (),
-        )
-    }
-}
-
-struct SignalTap {
+pub(crate) struct OutputTap {
     writer: crate::capture::Writer,
     shared: Arc<Shared>,
     rate: u32,
@@ -129,27 +123,20 @@ struct SignalTap {
     meter: Measurement,
 }
 
-impl Effect for SignalTap {
-    fn init(&mut self, rate: u32, _: usize) {
-        self.on_change_sample_rate(rate);
+impl OutputTap {
+    /// Kira supplied the final f32 program in endpoint channel order. The private
+    /// qualification sink observes exactly that program, then submits digital silence.
+    pub(crate) fn finish_buffer(&mut self, rendered: &mut [f32], channels: u16, silent: bool) {
+        self.observe(rendered, usize::from(channels));
+        if silent {
+            rendered.fill(0.);
+        }
     }
-    fn on_change_sample_rate(&mut self, rate: u32) {
-        self.shared.pcm.reset();
-        self.rate = rate;
-        self.epoch = self.shared.epoch.fetch_add(1, SeqCst).wrapping_add(1);
-        self.meter = Measurement::new(rate);
-        self.shared.latest.write(self.epoch, Levels::default());
-    }
-    fn process(&mut self, input: &mut [Frame], _: f64, _: &Info) {
-        self.observe(input);
-    }
-}
 
-impl SignalTap {
-    // Both observers borrow the same immutable mix block.
-    fn observe(&mut self, input: &[Frame]) {
-        self.writer.observe(&self.shared.pcm, self.rate, input);
-        if self.shared.readers.load(Relaxed) == 0 {
+    fn observe(&mut self, rendered: &[f32], channels: usize) {
+        let levels = self.shared.readers.load(Relaxed) != 0;
+        let capture = self.shared.pcm.has_demand();
+        if !levels && !capture {
             return;
         }
         let epoch = self.shared.epoch.load(SeqCst);
@@ -157,8 +144,22 @@ impl SignalTap {
             self.meter = Measurement::new(self.rate);
             self.epoch = epoch;
         }
-        self.meter
-            .observe(input, |levels| self.shared.latest.write(epoch, levels));
+        let mut frames = [Frame::ZERO; crate::capture::BLOCK];
+        for chunk in rendered.chunks(frames.len() * channels) {
+            let count = chunk.len() / channels;
+            let block = &mut frames[..count];
+            for (frame, pair) in block.iter_mut().zip(chunk.chunks_exact(channels)) {
+                // Mono endpoints have one rendered sample. Both monitor lanes show it.
+                *frame = Frame::new(pair[0], *pair.get(1).unwrap_or(&pair[0]));
+            }
+            if capture {
+                self.writer.observe(&self.shared.pcm, self.rate, block);
+            }
+            if levels {
+                self.meter
+                    .observe(block, |value| self.shared.latest.write(epoch, value));
+            }
+        }
     }
 }
 

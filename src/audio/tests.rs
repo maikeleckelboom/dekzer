@@ -25,6 +25,23 @@ fn render(output: &mut AudioManager<Capture>, block: &mut [f32]) {
     renderer.process(block, 2);
 }
 
+/// Every test manager applies the final physical silence override.
+fn connect_default(engine: &mut Engine) {
+    let inventory = output::discover().unwrap();
+    let endpoint = OutputPolicy::SystemDefault.destination(&inventory).unwrap();
+    let candidate = output::Candidate::open(endpoint).unwrap();
+    engine.ensure_output().unwrap();
+    let active = candidate.active().clone();
+    engine
+        .device
+        .as_mut()
+        .unwrap()
+        .backend_mut()
+        .commit(candidate)
+        .unwrap();
+    Arc::make_mut(&mut engine.status.output).active = Some(active);
+}
+
 fn samples(i: usize) -> [i16; 2] {
     [
         ((i * 173 % 32749) as i16) - 16374,
@@ -114,6 +131,7 @@ fn scrub_renders_decoded_pcm_in_both_directions_and_reaches_silence() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(!heard.is_empty(), "decoded samples never reached the mixer");
+    assert!(sound.rendering(gesture.id));
     for _ in 0..8 {
         heard.extend(read());
     }
@@ -123,6 +141,10 @@ fn scrub_renders_decoded_pcm_in_both_directions_and_reaches_silence() {
         assert_eq!(actual, expected(first + i), "forward source frame {i}");
     }
     assert!(heard[910..].iter().all(|frame| *frame == [0.; 2]));
+    assert!(
+        !sound.rendering(gesture.id),
+        "stationary pointer kept advancing"
+    );
 
     gesture.move_to(first as f64, last as f64, -48_000., Instant::now());
     let reversed: Vec<_> = (0..8).flat_map(|_| read()).collect();
@@ -318,7 +340,7 @@ fn scrub_keeps_queue_occurrences_and_listening_separate_until_release() {
     let error = kira::backend::cpal::cpal::Error::new(
         kira::backend::cpal::cpal::ErrorKind::DeviceNotAvailable,
     );
-    assert!(engine.output_error(error).is_err());
+    engine.output_error(error);
     assert!(interrupted.closed());
     assert!(!engine.status.playing);
 
@@ -448,6 +470,64 @@ fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
 }
 
 #[test]
+fn master_levels_and_capture_follow_final_gain_clamp_and_endpoint_mapping() {
+    use kira::{sound::static_sound::StaticSoundData, track::MainTrackBuilder};
+    // The mix is (2.8, 0.5). Main gain halves it, then Kira clamps the left
+    // side to unity. Mono hardware folds to 0.625 only after that clamp.
+    for channels in [1u16, 2, 6] {
+        let signal = crate::signal::SignalMonitor::default();
+        let levels = signal.subscribe();
+        let capture = signal.pcm();
+        let _demand = capture.subscribe();
+        let mut tap = signal.output_tap(48_000);
+        let mut output = AudioManager::<Capture>::new(AudioManagerSettings {
+            main_track_builder: MainTrackBuilder::new().volume(db(0.5)),
+            ..Default::default()
+        })
+        .unwrap();
+        for (right, gain) in [(0.5, 1.), (-0.25, 1.), (0.5, 0.5), (0., 1.)] {
+            output
+                .play(
+                    StaticSoundData {
+                        sample_rate: 48_000,
+                        frames: vec![Frame::new(0.8, right); 8192].into(),
+                        settings: Default::default(),
+                        slice: None,
+                    }
+                    .volume(db(gain)),
+                )
+                .unwrap();
+        }
+        let mut samples = vec![0.; 128 * usize::from(channels)];
+        for _ in 0..40 {
+            let renderer = output.backend_mut().0.as_mut().unwrap();
+            renderer.on_start_processing();
+            renderer.process(&mut samples, channels);
+            tap.finish_buffer(&mut samples, channels, false);
+        }
+        let expected = if channels == 1 {
+            [0.625; 2]
+        } else {
+            [1., 0.25]
+        };
+        let latest = levels.latest().unwrap();
+        for (actual, expected) in latest.peak.into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-4);
+        }
+        let mut last = None;
+        capture.drain(|block| last = block.frames.last().copied());
+        let last = last.unwrap();
+        assert!((last.left - expected[0]).abs() < 1e-4);
+        assert!((last.right - expected[1]).abs() < 1e-4);
+        assert!(
+            samples
+                .chunks_exact(usize::from(channels))
+                .all(|frame| frame.iter().skip(2).all(|s| *s == 0.))
+        );
+    }
+}
+
+#[test]
 fn renderer_preserves_stereo_samples_across_a_disc_chapter() {
     check_chapter_render(false);
 }
@@ -467,7 +547,7 @@ impl Drop for ObservedDecoder {
     }
 }
 
-fn await_queued_fixture(voice: &OutputVoice, expected_frames: usize) {
+pub(super) fn await_queued_fixture(voice: &OutputVoice, expected_frames: usize) {
     let (done, signal) = &voice.state.decoder_finished;
     let (done, _) = signal
         .wait_timeout_while(done.lock().unwrap(), Duration::from_secs(3), |done| !*done)
@@ -491,11 +571,8 @@ fn check_chapter_render(silent: bool) {
     let decoder = PlaybackReader::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
     let monitor = crate::signal::SignalMonitor::default();
     let reader = monitor.subscribe();
-    let mut output = AudioManager::<Capture>::new(AudioManagerSettings {
-        main_track_builder: output_track(monitor, silent),
-        ..Default::default()
-    })
-    .unwrap();
+    let mut tap = monitor.output_tap(48_000);
+    let mut output = AudioManager::<Capture>::new(AudioManagerSettings::default()).unwrap();
     let voice = output
         .play(ObservedData {
             reader: decoder,
@@ -517,6 +594,7 @@ fn check_chapter_render(silent: bool) {
             break;
         }
         render(&mut output, &mut block);
+        tap.finish_buffer(&mut block, 2, silent);
         frames.extend_from_slice(block.as_chunks::<2>().0);
     }
     assert_eq!(voice.state(), PlaybackState::Stopped);
@@ -1238,6 +1316,7 @@ fn output_levels_follow_transport_and_contiguous_chapters() {
         volume: 0.125,
         ..Default::default()
     };
+    connect_default(&mut e);
     let reader = e.signal.subscribe();
     let pcm = e.signal.pcm();
     let _demand = pcm.subscribe();
@@ -1332,8 +1411,7 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     assert!(!sealed.superseded.load(Ordering::Acquire));
 }
 
-/// Run against a local long recording or CUE. Only this qualification graph
-/// silences the main fader, downstream of the production observation point.
+/// Run against a long recording with the qualification sink silenced after observation.
 #[test]
 #[ignore = "ten-minute CPAL soak; set DEKZER_SOAK_SOURCE to a long audio file or CUE"]
 fn sustained_output_observation() {
@@ -1354,22 +1432,15 @@ fn sustained_output_observation() {
         vec![Arc::new(Track::file(source))].into()
     };
     let signal = crate::signal::SignalMonitor::default();
-    let device = AudioManager::new(AudioManagerSettings {
-        main_track_builder: MainTrackBuilder::new()
-            .with_effect(signal.clone())
-            .volume(Decibels::SILENCE),
-        ..Default::default()
-    })
-    .unwrap();
     let reader = signal.subscribe();
     let analyzer = crate::spectrum_worker::Hub::new(signal.pcm());
     let (_spectrum, readings) = analyzer.subscribe(Default::default()).unwrap();
     let mut engine = Engine {
         signal,
-        device: Some(device),
         volume: 1.,
         ..Default::default()
     };
+    connect_default(&mut engine);
     crate::diagnostics::start();
     engine.command(Command::Play(tracks.into(), 0)).unwrap();
     let epoch = reader.epoch();
@@ -2060,6 +2131,19 @@ fn queue_heading_tracks_pause_finish_stop_and_restoration() {
         playing: true,
         ..Default::default()
     };
+    assert_eq!(s.playback_state(), TransportState::Waiting);
+    Arc::make_mut(&mut s.output).active = Some(
+        output::Candidate::simulated(
+            Endpoint {
+                id: "endpoint".into(),
+                name: "USB".into(),
+            },
+            48_000,
+            2,
+        )
+        .active()
+        .clone(),
+    );
     assert_eq!(s.playback_state(), TransportState::Playing);
     s.playing = false;
     s.source_revision = Some(crate::cache::Stamp {
@@ -2151,20 +2235,25 @@ fn separate_files_continue_past_source_and_decoder_failures() {
     .collect();
     fixture(&files[0].source, 48000, 24000);
     std::fs::write(&files[2].source, b"unsupported file").unwrap();
-    // The PCM container opens, then our streaming decoder rejects three channels.
+    // A valid header lets preparation succeed. Premature EOF on the decode
+    // worker must skip precisely this occurrence and reach the final file.
     fixture(&files[3].source, 48000, 48000);
-    let mut wav = std::fs::read(&files[3].source).unwrap();
-    wav[22..24].copy_from_slice(&3u16.to_le_bytes());
-    wav[28..32].copy_from_slice(&(48000u32 * 6).to_le_bytes());
-    wav[32..34].copy_from_slice(&6u16.to_le_bytes());
-    std::fs::write(&files[3].source, wav).unwrap();
-    let mut decoder = PlaybackReader::open(&files[3], None).unwrap();
-    assert!(decoder.decode().is_err());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&files[3].source)
+        .unwrap()
+        .set_len(44 + 2_048 * 4)
+        .unwrap();
+    assert_eq!(
+        PlaybackReader::open(&files[3], None).unwrap().num_frames(),
+        48_000
+    );
     fixture(&files[4].source, 48000, 24000);
     let mut e = Engine {
         volume: 0.5,
         ..Default::default()
     };
+    connect_default(&mut e);
     let reader = e.signal.subscribe();
     e.command(Command::Play(files.clone().into(), 0)).unwrap();
     let mut heard_last = false;
@@ -2253,7 +2342,7 @@ fn separate_file_transition_observation() {
 }
 
 #[test]
-fn losing_output_during_recovery_keeps_the_occurrence_and_cancels_skips() {
+fn losing_output_holds_damaged_source_recovery_until_a_route_is_active() {
     use kira::backend::cpal::cpal::{Error, ErrorKind};
     let track = Track::file("absent.wav".into());
     let mut e = Engine::default();
@@ -2262,13 +2351,11 @@ fn losing_output_during_recovery_keeps_the_occurrence_and_cancels_skips() {
     e.select(Some(0), 0.);
     e.retry_next = true;
     e.status.playing = true;
-    e.output_error(Error::new(ErrorKind::Xrun)).unwrap();
+    e.routes = Some(routing::Routing::spawn());
+    e.output_error(Error::new(ErrorKind::Xrun));
     assert!(e.retry_next);
-    let err = e
-        .output_error(Error::new(ErrorKind::DeviceNotAvailable))
-        .unwrap_err();
-    assert!(!err.is::<SourceFailure>());
-    assert!(!e.retry_next && !e.status.playing);
+    e.output_error(Error::new(ErrorKind::DeviceNotAvailable));
+    assert!(e.retry_next && e.status.playing);
     e.tick().unwrap();
     assert_eq!(e.queue.current, Some(0));
     assert!(e.status.skipped.is_none());

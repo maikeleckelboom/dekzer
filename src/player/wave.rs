@@ -82,15 +82,17 @@ impl WaveTrack {
             };
         }
         let sample = self.position(at);
+        let advancing = (self.playing && self.presentation.is_some())
+            || sample.is_some_and(|position| position.advancing);
         let mut frame = sample.map_or_else(|| previous.unwrap_or(self.frame as f64), |p| p.frame);
         if let Some(previous) = previous
-            && (self.playing || sample.is_some_and(|position| position.advancing))
+            && advancing
         {
             frame = frame.max(previous);
         }
         Presented {
             frame: frame.clamp(0., self.source.frames.saturating_sub(1) as f64),
-            advancing: self.playing || sample.is_some_and(|p| p.advancing),
+            advancing,
             sample,
         }
     }
@@ -122,7 +124,15 @@ impl Player {
             seek,
             navigable: self.navigable(program, index),
             frame: segment.elapsed_frame(self.status.position),
-            presentation: self.status.presentation.clone(),
+            // A parked renderer can retain its clock through a disconnect.
+            // Expose the transport's held frame until a route is attached.
+            presentation: self
+                .status
+                .output
+                .active
+                .as_ref()
+                .and(self.status.presentation.as_ref())
+                .cloned(),
             playing: self.status.playing,
             scrub_frame: self
                 .waveform_scrub

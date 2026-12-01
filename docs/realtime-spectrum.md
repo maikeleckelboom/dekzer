@@ -5,21 +5,21 @@ Open **Workspace → New Spectrum** in the title bar. Use the sliders button ins
 ## Signal path and ownership
 
 ```text
-Media Core reader → Kira streaming voices → stereo main mix → main gain → clamp → WASAPI
-                                                   │
-                                              shared &[Frame]
-                                                   ├─ Mission 13 RMS and peaks
-                                                   └─ demand → SPSC blocks → analysis worker
-                                                                                ├─ FFT by resolution
-                                                                                └─ latest reading per panel → GPUI
+Media Core → streaming voice / scrub audition → stereo mix → main gain → clamp → channel map
+                                                                                      │
+                                                                       output tap ────┴─→ WASAPI
+                                                                           ├─ RMS and peaks
+                                                                           └─ SPSC blocks
+                                                                                 ↓
+                                                                           FFT worker → panels
 ```
 
-The tap observes Kira's main-track effect input after voice gain. System volume, endpoint processing, buffering and the DAC are downstream. The transport still owns the output device and decoder. The waveform worker reads source pages for Track and Full CD projections. Playback spectrum analysis reads the live mix and opens no source files. [Playback path](playback-signal.md) · [Waveform architecture](musical-timeline.md)
+The tap observes the rendered program after output channel mapping. Mono hardware supplies the same folded sample to both analysis lanes. System volume, endpoint processing, buffering and the DAC are downstream. The waveform worker reads source pages for Track and Full CD projections. Playback spectrum analysis reads the live mix and opens no source files. [Playback path](playback-signal.md) · [Waveform architecture](musical-timeline.md)
 
 | Owner | Work and lifetime |
 |---|---|
-| Kira effect builder | Allocates one single-producer/single-consumer ring with 256 slots. The existing Kira dependency already uses the pinned real-time ring library. |
-| Audio effect | Borrows immutable stereo frames. With PCM demand, it assembles 128-frame blocks and tries one nonblocking push per block. With no PCM readers it tests one atomic and returns to the original levels path. Sample processing performs no allocation, locks, I/O, timestamps or GPUI calls. Optional trace counters use atomics. |
+| Route activation | Allocates one single-producer/single-consumer ring with 256 slots. The existing Kira dependency already uses the pinned real-time ring library. |
+| Output tap | Borrows the mapped endpoint buffer and reads stereo frames in fixed blocks. With PCM demand, it assembles 128-frame blocks and tries one nonblocking push per block. With no PCM readers it tests one atomic and returns to the original levels path. Sample processing performs no allocation, locks, I/O, timestamps or GPUI calls. Optional trace counters use atomics. |
 | Transport and Kira | Replacing a voice or changing the output sample rate advances the PCM epoch. Joining contiguous CUE chapters within one voice preserves it. Starting the first PCM observation opens a fresh epoch. Levels has independent subscribers and measurement history. |
 | Analysis worker | Starts on the first active panel. Drains a bounded snapshot of the ring and keeps the latest 32,768 contiguous frames in a mirrored history. It blocks on control messages when idle. It caches FFT plans, both complex outputs, bins and scratch by transform length. Clients due on the same sample window and resolution share both FFTs and stereo statistics. |
 | GPUI | A panel subscribes while playing, displayed in its tab group and visible to the window system. A capacity-one channel replaces an unread result. Only the plot entity receives measurement notifications. Panel-setting changes alone mark the workspace dirty. Cached axis text survives signal updates and resizing. Standard GPUI strokes draw the two traces and quads draw bands, markers and guides. |
@@ -40,7 +40,7 @@ The stereo footer measures the unwindowed samples over the same time interval. C
 
 The target window durations are 85, 170 and 340 ms. The nearest power of two is selected at the actual output rate, bounded to 1,024–32,768 frames. At 48 kHz these give 4,096, 8,192 and 16,384 frames with 11.72, 5.86 and 2.93 Hz bin spacing. The standard Blackman window centers energy about 85 ms behind its newest sample. Worker scheduling, the audio device and rendering contribute additional delay. The sequence identifies samples at the tap and carries no hardware presentation timestamp.
 
-The trace uses 256 log-spaced points. A bass-only range spreads 20–500 Hz across the plot. Increasing the point count or panel width cannot resolve tones inside the window's main lobe. A half-bin sine has approximately 1.1 dB of scalloping loss. Narrower octave smoothing approaches the available FFT resolution. Each panel applies its own 12 ms attack, linear dB release and optional peak hold using elapsed **sample time**. The plotted floor is −90 dBFS. Output above digital full scale remains measurable and the chart tops out at +6 dBFS.
+The trace uses 256 log-spaced points. A bass-only range spreads 20–500 Hz across the plot. Increasing the point count or panel width cannot resolve tones inside the window's main lobe. A half-bin sine has approximately 1.1 dB of scalloping loss. Narrower octave smoothing approaches the available FFT resolution. Each panel applies its own 12 ms attack, linear dB release and optional peak hold using elapsed **sample time**. The plotted floor is −90 dBFS. The chart allows +6 dBFS of headroom for spectral projection and display tilt. Input samples are clamped to full scale at the output tap.
 
 Panels publish at 15, 30 or 60 Hz. Integer subdivisions of a shared clock permit independent rates while reusing transforms. The UI can resize and process input between spectrum updates. During sustained digital silence the worker still drains new input, skips the FFT, lets the trace and peaks decay, and stops publishing once they reach the floor. Pause, stop, tab deactivation, close and minimize release capture demand. [Panel lifecycle](../src/panels/spectrum.rs) · [Native drawing](../src/panels/spectrum/plot.rs)
 
@@ -54,7 +54,7 @@ The reference was inspected at the requested revision. Dekzer uses its own captu
 | [spectrum/lib.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/spectrum/src/lib.rs) | Pawse caches a real FFT, compensates coherent gain, averages fractional-octave power and integrates zones. Dekzer adds complex mid/side analysis, explicit DC/Nyquist treatment and separate peak and RMS conventions. Flat tilt is the default and strong narrow treble lines survive projection. |
 | [spectrum_view/mod.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/pawse/src/spectrum_view/mod.rs) and [paint.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/pawse/src/spectrum_view/paint.rs) | Pawse adapts point count and idle scheduling, builds meshes for filled or stroked curves, and uses quads for rules. Dekzer moves FFT work off the view thread, gates work on dock and native visibility, caches shaped labels and caps trace geometry. The band view uses quads throughout. |
 | [bit_perfect.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/audio_output/src/bit_perfect.rs) | Pawse distinguishes exclusive output, volume, mute, sample-rate mismatch, sample precision and processing. Dekzer asserts bit preservation across its observer. WASAPI shared-mode endpoint integrity remains a separate measurement question. |
-| [equalizer/processor.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/equalizer/src/processor.rs) | Pawse separates control generations, prepared processing state and the UI. Dekzer adopts prepared worker state and keeps the audio effect read-only. |
+| [equalizer/processor.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/equalizer/src/processor.rs) | Pawse separates control generations, prepared processing state and the UI. Dekzer adopts prepared worker state and keeps program observation read-only. |
 | [loudness/meter.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/loudness/src/meter.rs) and [tests.rs](https://github.com/popovpsk/pawse/blob/546aed00ea2a36734a507f2c5b66fac91d7b182b/crates/loudness/src/tests.rs) | Pawse's weighted, gated loudness meter tests known signals across rates. Dekzer uses generated signals with explicit reference levels for bin amplitude, band mean square, silence, phase, leakage and time response. |
 
 ## Engineering review

@@ -357,7 +357,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
             .max()
             .unwrap_or(15)
             .max(streams.hz());
-        let current = h.epoch == epoch
+        let current = h.epoch == capture.epoch()
             && head.saturating_sub(h.end) < (h.rate / 20) as u64
             && now - last_input < Duration::from_millis(150);
         streams.publish(&h, current, tick);
