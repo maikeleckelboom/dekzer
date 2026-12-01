@@ -6,6 +6,7 @@
 use crate::{cache::Stamp, library::Track, playback_reader::PlaybackReader, timeline::Source};
 use anyhow::{Result, ensure};
 use kira::{Frame, sound::streaming::Decoder};
+use media_core::{AudioRevision, VerifiedSource};
 
 use std::{ops::Range, path::PathBuf};
 use waveform::EvidencePage as Page;
@@ -17,6 +18,7 @@ pub(crate) const CHANNEL_POWER: waveform::analysis::ChannelPower =
     waveform::analysis::ChannelPower::Stereo;
 
 pub struct Reader {
+    pin: Option<VerifiedSource>,
     path: PathBuf,
     stamp: Stamp,
     object: Option<crate::store::NativeFile>,
@@ -38,6 +40,7 @@ impl Reader {
             "Media source changed"
         );
         Ok(Self {
+            pin: None,
             path: s.path.clone(),
             stamp: s.stamp.clone(),
             object: s.object,
@@ -48,6 +51,70 @@ impl Reader {
             used: 0,
         })
     }
+    /// Bind one bounded detail-read burst to immutable bytes. The presentation
+    /// keeps only the revision once its worker releases this reader.
+    pub(crate) fn bind_detail(
+        slot: &mut Option<Self>,
+        source: &Source,
+        current: &dyn Fn() -> bool,
+    ) -> Result<AudioRevision> {
+        if let Some(reader) = slot
+            && reader.matches(source)
+            && let Some(pin) = &reader.pin
+        {
+            return Ok(pin.audio_revision());
+        }
+        slot.take();
+        let pin = VerifiedSource::open_while(&source.path, current)?;
+        ensure!(
+            pin.object() == source.object && source.unchanged(),
+            "Detail source changed"
+        );
+        // The global playback preparation cache uses cheap locator evidence.
+        // Pin-bound work must interpret the actual opened revision independently.
+        let decoder = PlaybackReader::from_file_while(
+            &Track::file(source.path.clone()),
+            None,
+            pin.reader()?,
+            None,
+            current,
+        )?;
+        ensure!(
+            decoder.stream_key == source.stream_key
+                && decoder.sample_rate() == source.rate
+                && decoder.num_frames() == source.frames,
+            "Detail source timeline changed"
+        );
+        let revision = pin.audio_revision();
+        *slot = Some(Self {
+            pin: Some(pin),
+            path: source.path.clone(),
+            stamp: source.stamp.clone(),
+            object: source.object,
+            decoder,
+            cursor: 0,
+            buffer: Vec::new(),
+            stereo: Vec::new(),
+            used: 0,
+        });
+        Ok(revision)
+    }
+
+    pub(crate) fn validate_detail(&self, current: &dyn Fn() -> bool) -> Result<()> {
+        self.pin
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Detail source pin was lost"))?
+            .revalidate_while(current)?;
+        Ok(())
+    }
+
+    fn matches(&self, s: &Source) -> bool {
+        self.path == s.path
+            && self.stamp == s.stamp
+            && self.object == s.object
+            && self.decoder.stream_key == s.stream_key
+    }
+
     fn position(&mut self, frame: usize, current: &dyn Fn() -> bool) -> Result<()> {
         if self.cursor != frame {
             self.decoder.seek_while(frame, current)?;
@@ -125,12 +192,7 @@ fn reader_for<'a>(
     reader: &'a mut Option<Reader>,
     current: &dyn Fn() -> bool,
 ) -> Result<&'a mut Reader> {
-    if reader.as_ref().is_none_or(|r| {
-        r.path != s.path
-            || r.stamp != s.stamp
-            || r.object != s.object
-            || r.decoder.stream_key != s.stream_key
-    }) {
+    if reader.as_ref().is_none_or(|r| !r.matches(s)) {
         *reader = Some(Reader::open(s, current)?);
     }
     Ok(reader.as_mut().unwrap())

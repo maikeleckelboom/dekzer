@@ -33,7 +33,22 @@ impl PlaybackReader {
         if !current() {
             return Err(io::Error::from(io::ErrorKind::Interrupted).into());
         }
-        let file = File::open(&track.source)?;
+        Self::from_file_while(
+            track,
+            end,
+            File::open(&track.source)?,
+            Some(preparation_cache()),
+            current,
+        )
+    }
+
+    pub(crate) fn from_file_while(
+        track: &Track,
+        end: Option<u64>,
+        file: File,
+        cache: Option<&media_core::PreparationCache>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let object = crate::store::NativeFile::of(&file);
         let source = MediaSource::from_file_while(file, current)?;
         let revision = source.revision();
@@ -54,7 +69,7 @@ impl PlaybackReader {
                 _ => false,
             };
         let stream_key = if original { None } else { id };
-        let mut reader = source.select_with_cache(id, Some(preparation_cache()), current)?;
+        let mut reader = source.select_with_cache(id, cache, current)?;
         let rate = reader.sample_rate();
         let total = usize::try_from(reader.require_length_while(current)?)?;
         let start = track.disc.as_ref().map_or(0, |d| disc_frame(d.start, rate));
