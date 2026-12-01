@@ -745,6 +745,18 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     let mix = s.create_playlist("Mix", &[old, old]).unwrap();
     let positions = s.entries(mix).unwrap();
 
+    // A previous audio interpretation still names the same container.
+    assert_eq!(
+        s.db.execute(
+            "UPDATE files SET audio_scheme = 'previous-scheme', verified_audio = zeroblob(32)",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    index(&mut s, root);
+    assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
+
     fs::write(&path, tagged_wave(b"Repaired", 500)).unwrap();
     index(&mut s, root);
     assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
