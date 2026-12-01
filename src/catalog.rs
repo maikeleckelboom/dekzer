@@ -275,7 +275,11 @@ pub enum CatalogEvent {
         id: PlaylistId,
         entries: Option<PlaylistEntriesChange>,
     },
-    PlayingDisc,
+    PlayingDisc {
+        refresh: bool,
+    },
+    /// Artwork selection, role or booklet order committed to the catalog.
+    ArtworkChanged,
     /// Collections or playlists changed.
     Changed,
     /// Library rows changed; open views should query again.
@@ -325,6 +329,8 @@ pub struct Catalog {
     playing_lookup: store::Ticket,
     playing_track: Option<Arc<Track>>,
     playing_disc: Option<store::query::RegisteredDisc>,
+    playing_cover: Option<store::artwork_edits::SelectedArtwork>,
+    artwork_watch: Option<Task<()>>,
 }
 
 impl Catalog {
@@ -358,6 +364,8 @@ impl Catalog {
             playing_lookup: Default::default(),
             playing_track: None,
             playing_disc: None,
+            playing_cover: None,
+            artwork_watch: None,
         };
         this.load(true, cx);
         this
@@ -509,8 +517,8 @@ impl Catalog {
         }
         self.request(
             cx,
-            |s| Ok((s.list_subjects()?, s.marks()?)),
-            move |c, (listing, marks), cx| {
+            |s| Ok((s.list_subjects()?, s.marks()?, s.artwork_revision()?)),
+            move |c, (listing, marks, artwork_revision), cx| {
                 let subjects = Arc::new(ListedSubjects::from(&listing));
                 let paths: Vec<_> = listing
                     .roots
@@ -522,6 +530,7 @@ impl Catalog {
                 c.set_marks(marks);
                 c.loaded = true;
                 c.reload_artwork(cx);
+                c.watch_artwork(artwork_revision, cx);
                 cx.emit(CatalogEvent::Listed(subjects));
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
@@ -557,6 +566,38 @@ impl Catalog {
                 }));
             },
         );
+    }
+
+    /// Also observes edits made by the headless editor in another process.
+    /// A single scalar read runs on the catalog worker; idle artwork never
+    /// triggers directory enumeration, image verification or browser refresh.
+    fn watch_artwork(&mut self, mut seen: i64, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        self.artwork_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let Ok(revision) = store.call(|s| s.artwork_revision()).await else {
+                    continue;
+                };
+                if revision != seen {
+                    seen = revision;
+                    if this
+                        .update(cx, |c, cx| {
+                            c.index_playing(c.playing_track.clone(), true, cx);
+                            cx.emit(CatalogEvent::ArtworkChanged);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }));
     }
     fn set_roots(&mut self, roots: Vec<store::Root>) {
         let previous = std::mem::take(&mut self.collections);
@@ -670,18 +711,26 @@ impl Catalog {
         let revision = self.playing_lookup.next();
         self.playing_track = track.clone();
         self.playing_disc = None;
+        self.playing_cover = None;
         let (Some(store), Some(track)) = (&self.store, track) else {
             return;
         };
         let lookup = store.query(&self.playing_lookup, revision, move |s| {
-            s.registered_disc(&track)
+            let disc = s.registered_disc(&track)?;
+            let cover = disc
+                .as_ref()
+                .map(|d| s.playing_cover(d.album))
+                .transpose()?
+                .flatten();
+            Ok((disc, cover))
         });
         cx.spawn(async move |this, cx| {
-            let disc = lookup.await.ok().flatten();
+            let (disc, cover) = lookup.await.unwrap_or_default();
             let _ = this.update(cx, |c, cx| {
                 if c.playing_lookup.is_current(revision) {
                     c.playing_disc = disc;
-                    cx.emit(CatalogEvent::PlayingDisc);
+                    c.playing_cover = cover;
+                    cx.emit(CatalogEvent::PlayingDisc { refresh });
                 }
             });
         })
@@ -691,6 +740,14 @@ impl Catalog {
     pub fn playing_disc(&self, track: &Track) -> Option<&store::query::RegisteredDisc> {
         self.playing_track.as_ref().filter(|t| t.same_item(track))?;
         self.playing_disc.as_ref()
+    }
+
+    pub(crate) fn playing_cover(
+        &self,
+        track: &Track,
+    ) -> Option<store::artwork_edits::SelectedArtwork> {
+        self.playing_disc(track)?;
+        self.playing_cover.clone()
     }
 
     pub fn collection(&self, id: RootId) -> Option<&Collection> {

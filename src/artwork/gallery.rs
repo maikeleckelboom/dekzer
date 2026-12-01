@@ -1,0 +1,573 @@
+//! Worker-facing edition inventory. A view owns one name scan and one owner's
+//! edit projection. Only requested FLAC files and occurrences with saved edits
+//! need byte verification. No reader or decoded image is retained by the view.
+use super::{
+    inspection::{disc_id, policy},
+    inventory::indexed_scope,
+    picture::{self, Descriptor, PictureLocator, VerifiedImage},
+};
+use crate::{
+    release::artwork::{self, Budget, Issue, Owner, Role},
+    store::{
+        AlbumId, PictureSources, Store,
+        artwork_edits::{Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex},
+    },
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+#[cfg(test)]
+mod tests;
+
+/// The stable occurrence key is the catalog and owner from the binding plus
+/// the relative path or the catalog FLAC locator. A digest identifies bytes.
+#[derive(Clone, Serialize)]
+pub(crate) struct Asset {
+    pub path: PathBuf,
+    pub inferred_owner: Owner,
+    pub inferred_role: Role,
+    pub mime: String,
+    pub delivery: DeliveryKind,
+    pub encoded_length: Option<u64>,
+    pub picture: Option<Descriptor>,
+    pub edit: Option<Edit>,
+}
+
+impl Asset {
+    pub fn role(&self) -> &Role {
+        self.edit
+            .as_ref()
+            .and_then(|e| e.role.as_ref())
+            .unwrap_or(&self.inferred_role)
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DeliveryKind {
+    Image,
+    Attachment,
+    LinkedPicture,
+}
+
+impl DeliveryKind {
+    fn for_mime(mime: &str) -> Self {
+        if mime.eq_ignore_ascii_case("image/jpeg") || mime.eq_ignore_ascii_case("image/png") {
+            Self::Image
+        } else if mime == "-->" {
+            Self::LinkedPicture
+        } else {
+            Self::Attachment
+        }
+    }
+}
+
+fn external_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "pdf" => "application/pdf",
+        "tiff" | "tif" => "image/tiff",
+        _ => "application/octet-stream",
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct DetachedEdit {
+    pub edit: Edit,
+    pub state: PinState,
+    pub reason: String,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct DiscOwner {
+    pub number: u32,
+    pub member: AlbumId,
+    pub owner: Option<i64>,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct Gallery {
+    #[serde(skip)]
+    database: PathBuf,
+    #[serde(skip)]
+    inventory: std::sync::Arc<[artwork::Candidate]>,
+    #[serde(skip)]
+    disc: u32,
+    pub member: AlbumId,
+    pub binding: Binding,
+    pub folder: PathBuf,
+    pub discs: Vec<DiscOwner>,
+    pub assets: Vec<Asset>,
+    pub issues: Vec<Issue>,
+    pub picture_sources: PictureSources,
+    // A caller can distinguish a source with no pictures from an unopened one.
+    pub enumerated_files: Vec<i64>,
+    pub detached_edits: Vec<DetachedEdit>,
+    /// Ordered indexes into this snapshot's assets, including both endsheets.
+    pub booklet: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Observation {
+    Current,
+    EditsChanged,
+    MembershipChanged,
+    Unavailable,
+}
+
+impl Gallery {
+    pub fn open(
+        database: &Path,
+        member: AlbumId,
+        kind: OwnerKind,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let store = Store::open_inventory_reader(database)?;
+        let tx = store.artwork_snapshot()?;
+        let binding = store.artwork_binding(member, kind)?;
+        let scope = indexed_scope(&store, member)?;
+        let disc = store.artwork_disc_number(member)?;
+        let discs = store
+            .release_discs(member)?
+            .into_iter()
+            .map(|member| {
+                Ok(DiscOwner {
+                    member,
+                    number: store.artwork_disc_number(member)?,
+                    owner: store.artwork_owner_id(member, OwnerKind::Disc)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let edits = store.artwork_edits(&binding)?;
+        let picture_sources = store.owner_picture_sources(member, kind)?;
+        tx.commit()?;
+        let rules = policy(Some(&database.with_file_name("artwork-conventions.json")))?;
+        let manifest = artwork::inventory(&scope, &rules, Budget::default(), active);
+        ensure!(active(), "Gallery request canceled");
+        let mut gallery = Self {
+            database: database.into(),
+            member,
+            binding,
+            inventory: manifest.assets.into(),
+            disc,
+            folder: scope.root().into(),
+            discs,
+            assets: vec![],
+            issues: manifest.issues,
+            picture_sources,
+            enumerated_files: vec![],
+            detached_edits: vec![],
+            booklet: vec![],
+        };
+        gallery.project(edits, active)?;
+        Ok(gallery)
+    }
+
+    /// A cheap catalog checkpoint, suitable for rejecting a late publication.
+    /// Filesystem changes within the same scan require explicit inventory refresh.
+    pub fn check_current(&self) -> Result<()> {
+        ensure!(
+            self.observe()? == Observation::Current,
+            "Gallery binding changed"
+        );
+        Ok(())
+    }
+
+    pub fn observe(&self) -> Result<Observation> {
+        let db = Store::open_inventory_reader(&self.database)?;
+        let Some(binding) = db.observed_artwork_binding(self.member, self.binding.kind)? else {
+            return Ok(Observation::Unavailable);
+        };
+        Ok(if binding == self.binding {
+            Observation::Current
+        } else if binding.catalog == self.binding.catalog
+            && binding.owner == self.binding.owner
+            && binding.generation == self.binding.generation
+        {
+            Observation::EditsChanged
+        } else {
+            Observation::MembershipChanged
+        })
+    }
+
+    /// Refresh durable edits without reading directories again. Consume the old
+    /// snapshot so failed or canceled projection cannot partially update a view.
+    pub fn refresh_edits(mut self, active: &dyn Fn() -> bool) -> Result<Self> {
+        let db = Store::open_inventory_reader(&self.database)?;
+        let tx = db.artwork_snapshot()?;
+        let binding = db.artwork_binding(self.member, self.binding.kind)?;
+        ensure!(
+            binding.catalog == self.binding.catalog
+                && binding.owner == self.binding.owner
+                && binding.generation == self.binding.generation,
+            "Gallery membership changed. Reload the inventory."
+        );
+        let edits = db.artwork_edits(&binding)?;
+        tx.commit()?;
+        self.binding = binding;
+        self.project(edits, active)?;
+        Ok(self)
+    }
+
+    /// Expand one current source on demand. A release or disc with hundreds
+    /// of tracks never opens those containers as a side effect of gallery load.
+    pub fn with_pictures(mut self, file: i64, active: &dyn Fn() -> bool) -> Result<Self> {
+        self.check_current()?;
+        if self.enumerated_files.contains(&file) {
+            return Ok(self);
+        }
+        let source = self.picture_file(file)?;
+        let db = Store::open_inventory_reader(&self.database)?;
+        let pictures = picture::enumerate(source, Some(file), None, active, |src| {
+            db.check_picture_source(self.member, self.binding.kind, file, src)
+        })?;
+        ensure!(
+            self.assets.iter().filter(|a| a.picture.is_some()).count() + pictures.len() <= 1024,
+            "Gallery embedded picture limit reached"
+        );
+        let owner = db.picture_association(self.binding.owner, file)?;
+        let external_count = self.assets.partition_point(|a| a.picture.is_none());
+        for descriptor in pictures {
+            self.assets.push(Asset {
+                path: descriptor
+                    .location
+                    .as_ref()
+                    .context("Missing catalog picture location")?
+                    .into(),
+                inferred_role: descriptor.inferred_role.clone(),
+                inferred_owner: owner.clone(),
+                mime: descriptor.mime.clone(),
+                delivery: DeliveryKind::for_mime(&descriptor.mime),
+                encoded_length: Some(descriptor.encoded_length.into()),
+                picture: Some(descriptor),
+                edit: None,
+            });
+        }
+        self.assets[external_count..].sort_by_key(|a| {
+            let picture = a.picture.as_ref().expect("embedded occurrence");
+            (picture.file, picture.ordinal)
+        });
+        self.enumerated_files.push(file);
+        self.refresh_edits(active)
+    }
+
+    fn picture_file(&self, id: i64) -> Result<&Path> {
+        self.picture_sources
+            .files
+            .iter()
+            .find(|f| f.id == Some(id))
+            .map(|f| f.path.as_path())
+            .context("Embedded picture file is unavailable to this owner")
+    }
+
+    /// Open exactly one observed occurrence. A saved correction pins its bytes.
+    pub fn verified_asset(&self, path: &Path, active: &dyn Fn() -> bool) -> Result<VerifiedImage> {
+        self.open_asset(path, artwork_image::ENCODED_LIMIT, active)
+    }
+
+    pub fn edit_digest(&self, path: &Path, active: &dyn Fn() -> bool) -> Result<String> {
+        Ok(hex(self.open_asset(path, u64::MAX, active)?.digest()))
+    }
+
+    fn open_asset(
+        &self,
+        path: &Path,
+        limit: u64,
+        active: &dyn Fn() -> bool,
+    ) -> Result<VerifiedImage> {
+        self.check_current()?;
+        let asset = self
+            .assets
+            .iter()
+            .find(|a| a.path == path)
+            .context("Occurrence is outside this gallery")?;
+        let image = if let Some(locator) = PictureLocator::parse(path)? {
+            let image = VerifiedImage::observed_picture(
+                self.picture_file(locator.file)?,
+                &locator,
+                active,
+            )?;
+            Store::open_inventory_reader(&self.database)?.check_picture_source(
+                self.member,
+                self.binding.kind,
+                locator.file,
+                image.source(),
+            )?;
+            image
+        } else {
+            VerifiedImage::external(super::inspection::open_scoped_with_limit(
+                &self.folder,
+                path,
+                limit,
+                active,
+            )?)
+        };
+        ensure!(
+            asset
+                .edit
+                .as_ref()
+                .is_none_or(|e| e.digest == hex(image.digest())),
+            "Edited artwork content changed"
+        );
+        ensure!(active(), "Gallery request canceled");
+        self.check_current()?;
+        Ok(image)
+    }
+
+    /// A UI commits against the binding it displayed. All filesystem work
+    /// precedes the short SQLite transaction and runs on the caller's worker.
+    pub fn commit(&self, request: &EditRequest, active: &dyn Fn() -> bool) -> Result<()> {
+        ensure!(
+            request.binding == self.binding,
+            "Artwork owner changed. Refresh its inventory before editing."
+        );
+        self.check_current()?;
+        let mut change = request.change.clone();
+        if let Some((path, digest)) = change.edit_location()
+            && let Some(edit) = self
+                .assets
+                .iter()
+                .find(|a| &a.path == path)
+                .and_then(|a| a.edit.as_ref())
+            && edit.digest == digest
+        {
+            path.clone_from(&edit.path);
+        }
+        let request = EditRequest {
+            binding: request.binding.clone(),
+            change,
+        };
+        let mut store = Store::open_artwork_writer(&self.database)?;
+        let image = if let Some((path, digest)) = request.change.location() {
+            let image = if let Some(locator) = PictureLocator::parse(path)? {
+                let file = store
+                    .picture_source(self.member, self.binding.kind, locator.file)?
+                    .context("Embedded picture source is outside the selected owner")?;
+                let image = VerifiedImage::embedded_while(&file, &locator, digest, active)?;
+                store.check_picture_source(
+                    self.member,
+                    self.binding.kind,
+                    locator.file,
+                    image.source(),
+                )?;
+                image
+            } else {
+                ensure!(
+                    self.inventory.iter().any(|a| a.path == path),
+                    "Artwork location is outside this inventory"
+                );
+                let limit = if matches!(request.change, Change::Select { .. }) {
+                    artwork_image::ENCODED_LIMIT
+                } else {
+                    u64::MAX
+                };
+                VerifiedImage::external(super::inspection::open_scoped_with_limit(
+                    &self.folder,
+                    path,
+                    limit,
+                    active,
+                )?)
+            };
+            ensure!(
+                digest == hex(image.digest()),
+                "Selected artwork content changed"
+            );
+            if matches!(request.change, Change::Select { .. }) {
+                let _permit = super::DECODERS.acquire_blocking();
+                image
+                    .thumbnail(128)
+                    .context("This image cannot be rendered as a primary cover")?;
+            }
+            Some(image)
+        } else {
+            None
+        };
+        ensure!(active(), "Gallery request canceled");
+        store.apply_artwork_change(self.member, &request, image.as_ref())
+    }
+
+    fn project(&mut self, edits: Vec<Edit>, active: &dyn Fn() -> bool) -> Result<()> {
+        let embedded = self
+            .assets
+            .split_off(self.assets.partition_point(|a| a.picture.is_none()));
+        self.assets.clear();
+        let saved: HashSet<_> = edits.iter().map(|e| e.path.as_path()).collect();
+        self.assets.extend(
+            self.inventory
+                .iter()
+                .filter(|a| {
+                    self.binding.kind == OwnerKind::Release
+                        || !matches!(a.owner,Owner::Disc(n) if n!=self.disc)
+                        || saved.contains(a.path.as_path())
+                })
+                .map(|a| {
+                    let mime = external_mime(&a.path);
+                    Asset {
+                        mime: mime.into(),
+                        delivery: DeliveryKind::for_mime(mime),
+                        encoded_length: a.encoded_length,
+                        path: a.path.clone(),
+                        inferred_owner: a.owner.clone(),
+                        inferred_role: a.role.clone(),
+                        picture: None,
+                        edit: None,
+                    }
+                }),
+        );
+        self.assets.extend(embedded.into_iter().map(|mut a| {
+            a.edit = None;
+            a
+        }));
+        self.detached_edits.clear();
+        let rows: HashMap<_, _> = self
+            .assets
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.path.clone(), i))
+            .collect();
+        let mut ambiguous = HashSet::new();
+        let db = Store::open_inventory_reader(&self.database)?;
+        for edit in edits {
+            ensure!(active(), "Gallery request canceled");
+            let resolved = (|| -> Result<usize> {
+                let path = if let Some(locator) = PictureLocator::parse(&edit.path)? {
+                    let source = self.picture_file(locator.file)?;
+                    ensure!(
+                        self.enumerated_files.contains(&locator.file),
+                        PinState::PendingPictures
+                    );
+                    let image =
+                        VerifiedImage::embedded_while(source, &locator, &edit.digest, active)?;
+                    db.check_picture_source(
+                        self.member,
+                        self.binding.kind,
+                        locator.file,
+                        image.source(),
+                    )?;
+                    image
+                        .current_picture_location(locator.file)
+                        .context("Missing picture location")?
+                } else {
+                    ensure!(
+                        rows.contains_key(&edit.path),
+                        if self.issues.is_empty() {
+                            PinState::Missing
+                        } else {
+                            PinState::IncompleteInventory
+                        }
+                    );
+                    let src = super::inspection::open_scoped_with_limit(
+                        &self.folder,
+                        &edit.path,
+                        u64::MAX,
+                        active,
+                    )?;
+                    ensure!(
+                        hex(src.revision().as_bytes()) == edit.digest,
+                        PinState::Changed
+                    );
+                    edit.path.clone()
+                };
+                rows.get(&path).copied().context(PinState::Missing)
+            })();
+            match resolved {
+                Ok(i) => {
+                    if let Some(previous) = self.assets[i].edit.take() {
+                        ambiguous.insert(i);
+                        self.detached_edits.push(DetachedEdit {
+                            edit: previous,
+                            state: PinState::Ambiguous,
+                            reason: "Several saved edits resolve to one occurrence".into(),
+                        });
+                    }
+                    if ambiguous.contains(&i) {
+                        self.detached_edits.push(DetachedEdit {
+                            edit,
+                            state: PinState::Ambiguous,
+                            reason: "Several saved edits resolve to one occurrence".into(),
+                        });
+                    } else {
+                        self.assets[i].edit = Some(edit);
+                    }
+                }
+                Err(e) => self.detached_edits.push(DetachedEdit {
+                    edit,
+                    state: e.downcast_ref().copied().unwrap_or(PinState::Unavailable),
+                    reason: format!("{e:#}"),
+                }),
+            }
+        }
+        let mut pages: Vec<_> = self
+            .assets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| booklet_key(a).map(|key| (key, i)))
+            .collect();
+        pages.sort_unstable();
+        self.booklet = pages.into_iter().map(|(_, i)| i).collect();
+        ensure!(active(), "Gallery request canceled");
+        self.check_current()
+    }
+}
+
+// Explicit positions form an ordered prefix. Inferred entries follow in printed
+// order, retaining the natural order of inventory occurrences for equal spans.
+fn booklet_key(asset: &Asset) -> Option<(bool, u32, u32, u32, u32)> {
+    let (kind, first, last) = match asset.role() {
+        Role::BookletFront => (0, 0, 0),
+        Role::BookletPage { first, last } => (1, *first, *last),
+        Role::BookletBack => (2, 0, 0),
+        _ => return None,
+    };
+    let order = asset.edit.as_ref().and_then(|e| e.booklet_order);
+    Some((order.is_none(), order.unwrap_or(0), kind, first, last))
+}
+
+#[derive(Serialize)]
+pub(crate) struct Report {
+    #[serde(flatten)]
+    gallery: Gallery,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_sha256: Option<String>,
+}
+
+pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report> {
+    let mut args = args.into_iter();
+    let db = PathBuf::from(args.next().context("Expected a library database")?);
+    let member = disc_id(args.next())?;
+    let kind = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("release") => OwnerKind::Release,
+        Some("disc") => OwnerKind::Disc,
+        _ => bail!("Expected a release or disc owner"),
+    };
+    let mut gallery = Gallery::open(&db, member, kind, &|| true)?;
+    let mut args = args.peekable();
+    if args.peek().is_some_and(|s| s != "--verify") {
+        gallery = gallery.with_pictures(disc_id(args.next())?, &|| true)?;
+    }
+    let verified_sha256 = if let Some(option) = args.next() {
+        ensure!(option == "--verify", "Expected --verify LOCATION");
+        Some(gallery.edit_digest(
+            &PathBuf::from(args.next().context("Expected an occurrence location")?),
+            &|| true,
+        )?)
+    } else {
+        None
+    };
+    ensure!(args.next().is_none(), "Unexpected gallery argument");
+    Ok(Report {
+        gallery,
+        verified_sha256,
+    })
+}

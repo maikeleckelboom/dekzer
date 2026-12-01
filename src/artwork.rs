@@ -1,5 +1,7 @@
 //! Cover art: resolving a recording's artwork files and decoding them at the
 //! few sizes the interface paints.
+pub(crate) mod delivery;
+pub(crate) mod gallery;
 pub mod identity;
 mod inspection;
 mod inventory;
@@ -414,21 +416,7 @@ impl Thumbnail {
         let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
         let image = if let Some(selected) = file.selected.as_ref() {
-            let source = match picture::PictureLocator::parse(&selected.relative).ok()? {
-                Some(locator) => picture::VerifiedImage::embedded(
-                    selected.picture_source.as_ref()?,
-                    &locator,
-                    &crate::store::artwork_edits::hex(&selected.digest),
-                )
-                .ok()?,
-                None => picture::VerifiedImage::external(
-                    inspection::open_scoped(&selected.root, &selected.relative).ok()?,
-                ),
-            };
-            if source.digest() != &selected.digest {
-                return None;
-            }
-            source.thumbnail(edge)?
+            selected_thumbnail(selected, edge, &|| true)?
         } else if file.embedded {
             embedded_thumbnail(&file.path, edge)?
         } else {
@@ -446,6 +434,29 @@ impl Thumbnail {
     }
 }
 
+fn selected_thumbnail(
+    selected: &crate::store::artwork_edits::SelectedArtwork,
+    edge: u32,
+    active: &dyn Fn() -> bool,
+) -> Option<image::DynamicImage> {
+    let source = match picture::PictureLocator::parse(&selected.relative).ok()? {
+        Some(locator) => picture::VerifiedImage::embedded_while(
+            selected.picture_source.as_ref()?,
+            &locator,
+            &crate::store::artwork_edits::hex(&selected.digest),
+            active,
+        )
+        .ok()?,
+        None => picture::VerifiedImage::external(
+            inspection::open_scoped_while(&selected.root, &selected.relative, active).ok()?,
+        ),
+    };
+    if source.digest() != &selected.digest || !active() {
+        return None;
+    }
+    source.thumbnail(edge)
+}
+
 fn embedded_thumbnail(path: &Path, edge: u32) -> Option<image::DynamicImage> {
     decode(&media_core::read_tags(path, true).ok()?.cover?, edge)
 }
@@ -456,10 +467,17 @@ pub struct MediaInfo {
     pub album: Option<String>,
     pub cover: Option<Vec<u8>>,
 }
-pub async fn for_source(path: &Path) -> MediaInfo {
+pub async fn for_source(
+    path: &Path,
+    selected: Option<&crate::store::artwork_edits::SelectedArtwork>,
+    active: impl Fn() -> bool,
+) -> MediaInfo {
     let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
-    if let Ok(tags) = media_core::read_tags(path, true) {
+    if !active() {
+        return info;
+    }
+    if let Ok(tags) = media_core::read_tags(path, selected.is_none()) {
         info.title = tags.title;
         info.artist = tags.artist;
         info.album = tags.album;
@@ -467,6 +485,10 @@ pub async fn for_source(path: &Path) -> MediaInfo {
         if info.cover.is_some() {
             return info;
         }
+    }
+    if let Some(selected) = selected {
+        info.cover = selected_thumbnail(selected, 288, &active).and_then(png);
+        return info;
     }
     let Some(parent) = path.parent() else {
         return info;

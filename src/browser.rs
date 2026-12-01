@@ -425,7 +425,7 @@ impl Browser {
             &catalog,
             window,
             |b: &mut Self, _, event, window, cx| match event {
-                CatalogEvent::PlayingDisc => {
+                CatalogEvent::PlayingDisc { .. } => {
                     b.table.update(cx, |_, cx| cx.notify());
                     if b.listing_discs() {
                         b.discs.update(cx, |_, cx| cx.notify());
@@ -434,6 +434,9 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
+                CatalogEvent::ArtworkChanged if b.scope().is_some() || b.listing_tree() => {
+                    b.library_changed(cx)
+                }
                 CatalogEvent::PlaylistChanged { id, entries } => {
                     if b.location == Location::Playlists {
                         b.filter(cx);

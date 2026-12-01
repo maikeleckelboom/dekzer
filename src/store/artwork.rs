@@ -46,18 +46,34 @@ fn grouped(
     Ok(out)
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(crate) struct PictureSource {
     pub id: Option<i64>,
     pub path: PathBuf,
 }
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct PictureSources {
     pub files: Vec<PictureSource>,
     pub more: bool,
 }
 
 impl Store {
+    pub(crate) fn playing_cover(
+        &self,
+        album: super::AlbumId,
+    ) -> Result<Option<super::artwork_edits::SelectedArtwork>> {
+        let any: bool = self
+            .db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM artwork_edits WHERE chosen=1)")?
+            .query_row([], |r| r.get(0))?;
+        if !any {
+            return Ok(None);
+        }
+        Ok(self
+            .tree_album(album)?
+            .and_then(|row| row.selected_disc.or(row.selected_release)))
+    }
+
     pub(crate) fn artwork_snapshot(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(self.db.unchecked_transaction()?)
     }
@@ -122,8 +138,15 @@ impl Store {
     }
 
     pub(crate) fn picture_sources(&self, member: super::AlbumId) -> Result<PictureSources> {
-        use super::musical_owners::{CURRENT_MEMBERS, OwnerKind, current_owner};
-        let owner = current_owner(&self.db, member, OwnerKind::Release)?;
+        self.owner_picture_sources(member, super::musical_owners::OwnerKind::Release)
+    }
+    pub(crate) fn owner_picture_sources(
+        &self,
+        member: super::AlbumId,
+        kind: super::musical_owners::OwnerKind,
+    ) -> Result<PictureSources> {
+        use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+        let owner = current_owner(&self.db, member, kind)?;
         let sql=format!("SELECT DISTINCT f.id,f.path FROM ({CURRENT_MEMBERS}) m JOIN tracks t ON t.id=m.track_id
             JOIN files f ON f.id=t.source WHERE m.owner_id=?1 AND f.present=1 ORDER BY f.id LIMIT 513");
         let mut stmt = self.db.prepare_cached(&sql)?;
@@ -138,6 +161,42 @@ impl Store {
         let more = files.len() > 512;
         files.truncate(512);
         Ok(PictureSources { files, more })
+    }
+
+    pub(crate) fn artwork_disc_number(&self, member: super::AlbumId) -> Result<u32> {
+        Ok(self.db.query_row(
+            "SELECT coalesce((SELECT number FROM release_discs WHERE album_id=?1),
+            min(disc_number),1) FROM tracks WHERE album_id=?1 AND present=1",
+            [member],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(crate) fn artwork_owner_id(
+        &self,
+        member: super::AlbumId,
+        kind: super::musical_owners::OwnerKind,
+    ) -> Result<Option<i64>> {
+        super::musical_owners::current_owner(&self.db, member, kind)
+    }
+
+    pub(crate) fn picture_association(
+        &self,
+        owner: i64,
+        file: i64,
+    ) -> Result<crate::release::artwork::Owner> {
+        use crate::release::artwork::Owner;
+        let sql = format!("SELECT min(n),max(n) FROM (SELECT coalesce(d.number,t.disc_number,1) AS n
+            FROM ({}) m JOIN tracks t ON t.id=m.track_id
+            LEFT JOIN release_discs d ON d.album_id=t.album_id WHERE m.owner_id=?1 AND t.source=?2)", super::musical_owners::CURRENT_MEMBERS);
+        let numbers: (Option<u32>, Option<u32>) = self
+            .db
+            .prepare_cached(&sql)?
+            .query_row(params![owner, file], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(match numbers {
+            (Some(first), Some(last)) if first == last => Owner::Disc(first),
+            _ => Owner::Unresolved,
+        })
     }
     pub(crate) fn picture_source(
         &self,
@@ -157,6 +216,18 @@ impl Store {
                 Ok(PathBuf::from(r.get::<_, String>(0)?))
             })
             .optional()?)
+    }
+
+    /// Path membership alone survives a same-path replacement until the next
+    /// scan. Compare the bytes of the handle that supplied the descriptors.
+    pub(crate) fn check_picture_source(
+        &self,
+        member: super::AlbumId,
+        kind: super::musical_owners::OwnerKind,
+        file: i64,
+        source: &media_core::VerifiedSource,
+    ) -> Result<()> {
+        check_picture_source(&self.db, member, kind, file, source)
     }
 
     pub(crate) fn artwork_parent(
@@ -261,4 +332,33 @@ impl Store {
         })?;
         grouped(rows)
     }
+}
+
+pub(super) fn check_picture_source(
+    db: &rusqlite::Connection,
+    member: super::AlbumId,
+    kind: super::musical_owners::OwnerKind,
+    file: i64,
+    source: &media_core::VerifiedSource,
+) -> Result<()> {
+    use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+    let owner = current_owner(db, member, kind)?;
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM files f WHERE f.id=?1 AND f.present=1 AND
+        (f.verified_container=?2 OR (f.audio_scheme=?3 AND f.verified_audio=?4)) AND EXISTS(
+        SELECT 1 FROM ({CURRENT_MEMBERS}) m JOIN tracks t ON t.id=m.track_id
+        WHERE m.owner_id=?5 AND t.source=f.id))"
+    );
+    let current: bool = db.prepare_cached(&sql)?.query_row(
+        params![
+            file,
+            source.revision().as_bytes(),
+            source.audio_revision().scheme(),
+            source.audio_revision().as_bytes(),
+            owner
+        ],
+        |r| r.get(0),
+    )?;
+    anyhow::ensure!(current, super::artwork_edits::PinState::Changed);
+    Ok(())
 }

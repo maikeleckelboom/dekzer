@@ -32,7 +32,7 @@ An optional profile-local file named `artwork-conventions.json` holds a JSON arr
 
 A complete successful index scan reconciles disc and release owners with the logical recordings that were observed. One prior owner and one current candidate must match uniquely in both directions. The displayed first disc can change while the release owner and its edits retain their identity. A split or merge that makes the previous match ambiguous detaches its choices. A partial scan confirms an existing owner only when its whole membership is observed unchanged. All previous witnesses and edits survive until a complete scan can reconcile changes. Removing a collection detaches its owners. Returning to the same path alone cannot reattach them.
 
-A catalog report supplies a `binding` and saved `edits` for the release and the requested disc. An owner binding includes the catalog instance, owner ID and kind, scan generation and edit revision. Supply a relative path as the final inspection argument to verify one occurrence and obtain its SHA-256 digest. Name-only inspection reads filesystem entries. During a partial artwork inventory an explicitly named, observed occurrence can still be verified. Automatic front selection requires complete coverage.
+A catalog report supplies a `binding` and saved `edits` for the release and the requested disc. An owner binding includes the catalog instance, owner ID and kind, scan generation and edit revision. Supply a relative path as the final inspection argument to verify one occurrence and obtain its SHA-256 digest. Inventory reads directory entries and available encoded file lengths. During a partial artwork inventory an explicitly named, observed occurrence can still be verified. Automatic front selection requires complete coverage.
 
 ~~~powershell
 $report = & $player --artwork-inventory catalog $database $albumId $relativePath | ConvertFrom-Json
@@ -48,7 +48,7 @@ $request = @{
 & $player --artwork-edit $database $albumId $request | Out-String
 ~~~
 
-Supported operations are `select`, `clear_primary`, `set_role` and `clear_role`. Selection and role edits take an inventory location and verified digest. A role edit also supplies a role value from the inventory schema. Clearing the primary takes the binding alone inside the request with `{"operation":"clear_primary"}` as its change. Fetch a fresh binding after each successful edit. A competing edit, rescan, changed file or invalid binding rejects the transaction. Indexed release shelves and disc sections honor verified primary selections. Existing track-specific pictures remain available to individual track consumers.
+Supported operations are `select`, `clear_primary`, `set_role`, `clear_role`, `set_booklet_order` and `clear_booklet_order`. Selection and role edits take an inventory location and verified digest. A role edit also supplies a role value from the inventory schema. Clearing the primary takes the binding alone inside the request with `{"operation":"clear_primary"}` as its change. Fetch a fresh binding after each successful edit. A competing edit, rescan, changed file or invalid binding rejects the transaction. Indexed release shelves, release pages and disc sections honor verified primary selections. The player prefers the current disc selection, then the release selection. Clearing both restores its automatic cover. Existing track-specific pictures remain available to individual track consumers.
 
 Selections pin an occurrence and its exact bytes. Resolving a pinned thumbnail checks the opened object through Media Core, decodes its stable reader and checks the binding again before publishing. The source remains on the original medium. The stored selection survives disconnection and content replacement. A refreshed renderer cannot present replacement bytes under that selection. Cleared or unselected owners use the current automatic cover presentation.
 
@@ -65,8 +65,19 @@ Each descriptor retains its original picture type, MIME, description, declared d
 
 The locator binds the catalog file, container revision, qualified audio revision and ordinal. A replaced or reordered tag can reconnect a saved picture only when its audio evidence still matches and the complete encoded digest identifies exactly one picture in that source. Duplicates remain distinct on the original verified revision. Rescans and media access check the file's current musical owner. Enumeration and thumbnails have separate budgets. Other containers keep their current single representative picture for normal playback and table presentation.
 
-## Rendering and frontend integration
+## Gallery and booklet
 
-The `artwork-image` crate accepts a file handle or an external image path and returns a bounded thumbnail. It streams JPEG and PNG data, admits up to 64 MiB of encoded input, checks dimensions against 8,192 pixels and limits raster and codec storage estimates per job. The player, art tiles and imported identities use the application's two decode permits. Native texture caches keep their existing device-pixel sizes and eviction budgets.
+Open a gallery from a catalog member on a worker. The release view includes shared packaging and every disc. A disc view includes its own images, shared packaging, unresolved suggestions and other occurrences explicitly edited for that disc. Each view applies the edits of its selected owner. The returned disc list maps disc numbers to catalog navigation IDs and durable owners. A saved occurrence that fails verification remains observable in `detached_edits`.
 
-The `release-structure` crate exposes the folder scope, conventions, ordered manifest and inferred associations without GPUI. Catalog owners and membership are available through `store::musical_owners`. Gallery and booklet components can use the manifest order and page spans. A stored correction applies only when its relative locator and verified digest both match. Catalog picture inventory and primary selection currently support native FLAC. Authored booklet sequence editing, original-resolution tile delivery and manual reattachment of detached owners remain separate frontend and media work.
+~~~powershell
+$gallery = & $player --artwork-gallery $database $albumId release | ConvertFrom-Json
+$gallery.booklet | ForEach-Object { $gallery.assets[$_].path }
+$disc = & $player --artwork-gallery $database $albumId disc | ConvertFrom-Json
+$verified = & $player --artwork-gallery $database $albumId release --verify $relativePath | ConvertFrom-Json
+~~~
+
+`set_role` with `{"booklet_page":{"first":7,"last":8}}` associates one scan with both printed pages. Use equal positive endpoints for a single page. `set_booklet_order` takes the same occurrence and digest plus an unsigned `position`. Explicitly ranked entries form an ordered prefix, followed by entries in inferred printed order. Clearing an order leaves the role and page association intact. Equal ranks use the printed sequence and stable occurrence order. Reopening retains verified corrections. The originals stay on their medium.
+
+The owner binding changes after a committed role, primary or sequence edit. Current snapshots can refresh their edits against the retained inventory. A rescan or a change to the set of physical files requires an inventory reload. The application observes the shared catalog publication revision every two seconds and publishes `CatalogEvent::ArtworkChanged`. The catalog worker resolves the current player's selection again. The release shelf and open indexed pages refresh independently.
+
+External JPEG/PNG and native FLAC pictures have bounded image delivery. TIFF/PDF images remain inventoried attachments. Users can stream-verify an attachment to correct its role or page association. For a uniquely reattached embedded image, the original saved edit key is in `asset.edit.path`. Use that key when clearing a detached or recovered edit from the headless interface. [Frontend integration, sizes and resource limits](marker-artwork-frontend.md)

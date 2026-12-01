@@ -412,6 +412,19 @@ impl Workspace {
                     let track = s.services.player.read(cx).status.track.clone();
                     catalog.update(cx, |c, cx| c.index_playing(track, true, cx));
                 }
+                if let CatalogEvent::PlayingDisc { refresh } = e {
+                    let selected = s
+                        .services
+                        .player
+                        .read(cx)
+                        .status
+                        .track
+                        .as_deref()
+                        .and_then(|t| catalog.read(cx).playing_cover(t));
+                    s.services
+                        .player
+                        .update(cx, |p, cx| p.set_selected_cover(selected, *refresh, cx));
+                }
                 if let CatalogEvent::Notice(text) = e {
                     window.push_notification(text.clone(), cx);
                 }

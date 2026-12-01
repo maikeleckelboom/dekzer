@@ -18,7 +18,7 @@ pub(crate) struct SelectedArtwork {
     pub picture_source: Option<PathBuf>,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {
     pub catalog: String,
@@ -27,14 +27,40 @@ pub(crate) struct Binding {
     pub generation: i64,
     pub edit: i64,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Edit {
     pub path: PathBuf,
     pub digest: String,
     pub role: Option<Role>,
     pub primary: bool,
+    pub booklet_order: Option<u32>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PinState {
+    Missing,
+    IncompleteInventory,
+    PendingPictures,
+    Changed,
+    Ambiguous,
+    Unavailable,
+}
+
+impl std::fmt::Display for PinState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "Occurrence is missing from this inventory",
+            Self::IncompleteInventory => "Occurrence was not observed during a partial inventory",
+            Self::PendingPictures => "Embedded picture source has not been enumerated",
+            Self::Changed => "Edited artwork content changed",
+            Self::Ambiguous => "Several occurrences or saved edits match",
+            Self::Unavailable => "Artwork is unavailable",
+        })
+    }
+}
+impl std::error::Error for PinState {}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Change {
     Select {
@@ -51,14 +77,33 @@ pub(crate) enum Change {
         path: PathBuf,
         digest: String,
     },
+    SetBookletOrder {
+        path: PathBuf,
+        digest: String,
+        position: u32,
+    },
+    ClearBookletOrder {
+        path: PathBuf,
+        digest: String,
+    },
 }
 impl Change {
+    pub(crate) fn edit_location(&mut self) -> Option<(&mut PathBuf, &str)> {
+        match self {
+            Self::Select { path, digest }
+            | Self::SetRole { path, digest, .. }
+            | Self::ClearRole { path, digest }
+            | Self::SetBookletOrder { path, digest, .. }
+            | Self::ClearBookletOrder { path, digest } => Some((path, digest)),
+            Self::ClearPrimary => None,
+        }
+    }
     pub fn location(&self) -> Option<(&Path, &str)> {
         match self {
-            Self::Select { path, digest } | Self::SetRole { path, digest, .. } => {
-                Some((path, digest))
-            }
-            Self::ClearPrimary | Self::ClearRole { .. } => None,
+            Self::Select { path, digest }
+            | Self::SetRole { path, digest, .. }
+            | Self::SetBookletOrder { path, digest, .. } => Some((path, digest)),
+            Self::ClearPrimary | Self::ClearRole { .. } | Self::ClearBookletOrder { .. } => None,
         }
     }
 }
@@ -79,43 +124,76 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 impl Store {
-    pub(crate) fn artwork_binding(&self, member: AlbumId, kind: OwnerKind) -> Result<Binding> {
-        let owner = super::musical_owners::current_owner(&self.db, member, kind)?
-            .context("A complete collection scan is required to bind this artwork owner")?;
+    pub(crate) fn artwork_revision(&self) -> Result<i64> {
         Ok(self.db.query_row(
-            "SELECT lower(hex(c.instance)),o.generation,o.edit FROM artwork_owners o
-             JOIN roots r ON r.id=o.root_id AND r.generation=o.generation
-             CROSS JOIN catalog_identity c WHERE o.id=?1 AND o.album IS NOT NULL AND o.conflict=0",
-            [owner],
-            |r| {
-                Ok(Binding {
-                    catalog: r.get(0)?,
-                    owner,
-                    kind,
-                    generation: r.get(1)?,
-                    edit: r.get(2)?,
-                })
-            },
+            "SELECT revision FROM artwork_publication WHERE id=1",
+            [],
+            |r| r.get(0),
         )?)
     }
 
+    pub(crate) fn artwork_binding(&self, member: AlbumId, kind: OwnerKind) -> Result<Binding> {
+        self.observed_artwork_binding(member, kind)?
+            .context("A complete collection scan is required to bind this artwork owner")
+    }
+
+    pub(crate) fn observed_artwork_binding(
+        &self,
+        member: AlbumId,
+        kind: OwnerKind,
+    ) -> Result<Option<Binding>> {
+        use rusqlite::OptionalExtension;
+        let Some(owner) = super::musical_owners::current_owner(&self.db, member, kind)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .db
+            .query_row(
+                "SELECT lower(hex(c.instance)),o.generation,o.edit FROM artwork_owners o
+             JOIN roots r ON r.id=o.root_id AND r.generation=o.generation
+             CROSS JOIN catalog_identity c WHERE o.id=?1 AND o.album IS NOT NULL AND o.conflict=0",
+                [owner],
+                |r| {
+                    Ok(Binding {
+                        catalog: r.get(0)?,
+                        owner,
+                        kind,
+                        generation: r.get(1)?,
+                        edit: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     pub(crate) fn artwork_edits(&self, binding: &Binding) -> Result<Vec<Edit>> {
-        let mut stmt=self.db.prepare("SELECT path, lower(hex(digest)),role,chosen FROM artwork_edits WHERE owner=?1 ORDER BY path,digest")?;
+        let mut stmt = self.db.prepare(
+            "WITH occurrences AS (
+            SELECT path,digest FROM artwork_edits WHERE owner=?1
+            UNION SELECT path,digest FROM artwork_booklet_order WHERE owner=?1)
+            SELECT o.path,lower(hex(o.digest)),e.role,coalesce(e.chosen,0),b.position
+            FROM occurrences o
+            LEFT JOIN artwork_edits e ON e.owner=?1 AND e.path=o.path AND e.digest=o.digest
+            LEFT JOIN artwork_booklet_order b ON b.owner=?1 AND b.path=o.path AND b.digest=o.digest
+            ORDER BY o.path,o.digest",
+        )?;
         let rows = stmt.query_map([binding.owner], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get(1)?,
                 r.get::<_, Option<String>>(2)?,
                 r.get(3)?,
+                r.get(4)?,
             ))
         })?;
         rows.map(|row| {
-            let (path, digest, role, primary) = row?;
+            let (path, digest, role, primary, booklet_order) = row?;
             Ok(Edit {
                 path: path.into(),
                 digest,
                 role: role.map(|json| serde_json::from_str(&json)).transpose()?,
                 primary,
+                booklet_order,
             })
         })
         .collect()
@@ -184,7 +262,20 @@ impl Store {
             tx.execute("DELETE FROM artwork_edits WHERE owner=?1 AND path=?2 AND lower(hex(digest))=?3 AND chosen=0",args)?;
             tx.execute("UPDATE artwork_edits SET role=NULL WHERE owner=?1 AND path=?2 AND lower(hex(digest))=?3 AND chosen=1",args)?;
         }
+        if let Change::ClearBookletOrder { path, digest } = &request.change {
+            tx.execute("DELETE FROM artwork_booklet_order WHERE owner=?1 AND path=?2 AND lower(hex(digest))=?3",
+                params![b.owner,path.to_str().context("Unsupported artwork path encoding")?,digest])?;
+        }
         if let Some((path, digest)) = request.change.location() {
+            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(path)? {
+                super::artwork::check_picture_source(
+                    &tx,
+                    member,
+                    b.kind,
+                    locator.file,
+                    source.context("Missing verified picture")?.source(),
+                )?;
+            }
             let path = path.to_str().context("Unsupported artwork path encoding")?;
             let src = source.context("Missing verified artwork source")?;
             let revision = src.digest();
@@ -203,10 +294,21 @@ impl Store {
                         ON CONFLICT(owner,path,digest) DO UPDATE SET role=excluded.role",
                         params![b.owner,path,revision.as_slice(),serde_json::to_string(role)?])?;
                 }
-                Change::ClearRole { .. } | Change::ClearPrimary => unreachable!(),
+                Change::SetBookletOrder { position, .. } => {
+                    tx.execute("INSERT INTO artwork_booklet_order(owner,path,digest,position) VALUES(?1,?2,?3,?4)
+                        ON CONFLICT(owner,path,digest) DO UPDATE SET position=excluded.position",
+                        params![b.owner,path,revision.as_slice(),position])?;
+                }
+                Change::ClearRole { .. }
+                | Change::ClearBookletOrder { .. }
+                | Change::ClearPrimary => unreachable!(),
             }
             src.revalidate()?;
         }
+        tx.execute(
+            "UPDATE artwork_publication SET revision=revision+1 WHERE id=1",
+            [],
+        )?;
         tx.commit()?;
         Ok(())
     }

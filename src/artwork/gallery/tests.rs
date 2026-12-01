@@ -1,0 +1,211 @@
+use super::*;
+use crate::store::index_root;
+use std::{fs, io::Cursor};
+
+fn png(color: u8) -> Vec<u8> {
+    let mut buffer = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 16, image::Rgb([color; 3])))
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    buffer.into_inner()
+}
+
+#[test]
+fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let album = temp.path().join("Album");
+    fs::create_dir(&album)?;
+    crate::audio::tests::fixture(&album.join("disc.wav"), 44100, 44100);
+    fs::write(
+        album.join("disc.cue"),
+        "TITLE \"Volume\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n",
+    )?;
+    let scan = png(80);
+    let a = Path::new("booklet page 1.png");
+    let b = Path::new("booklet page 2 3.png");
+    fs::write(album.join(a), &scan)?;
+    fs::write(album.join(b), &scan)?;
+    let db = temp.path().join("library.sqlite3");
+    let mut store = Store::open(&db)?;
+    let root = store.add_root(&album)?;
+    index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    let member = store.albums(Some(root), "")?[0].id;
+    let open = |kind| Gallery::open(&db, member, kind, &|| true);
+    let mut gallery = open(OwnerKind::Release)?;
+    let paths = |g: &Gallery| {
+        g.booklet
+            .iter()
+            .map(|&i| g.assets[i].path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&gallery), [a, b]);
+    let digest = hex(gallery.verified_asset(b, &|| true)?.digest());
+    assert_eq!(digest, hex(gallery.verified_asset(a, &|| true)?.digest()));
+    let stale = gallery.binding.clone();
+    let commit = |g: &Gallery, change| {
+        g.commit(
+            &EditRequest {
+                binding: g.binding.clone(),
+                change,
+            },
+            &|| true,
+        )
+    };
+    commit(
+        &gallery,
+        Change::SetBookletOrder {
+            path: b.into(),
+            digest: digest.clone(),
+            position: 0,
+        },
+    )?;
+    assert_eq!(gallery.observe()?, Observation::EditsChanged);
+    assert!(gallery.check_current().is_err());
+    // A DB-only refresh does not pick up a directory mutation.
+    fs::write(album.join("booklet front.png"), &scan)?;
+    gallery = gallery.refresh_edits(&|| true)?;
+    assert_eq!(paths(&gallery), [b, a]);
+    commit(
+        &gallery,
+        Change::SetRole {
+            path: b.into(),
+            digest: digest.clone(),
+            role: Role::BookletPage { first: 7, last: 8 },
+        },
+    )?;
+    gallery = gallery.refresh_edits(&|| true)?;
+    assert_eq!(
+        gallery.assets[gallery.booklet[0]].role(),
+        &Role::BookletPage { first: 7, last: 8 }
+    );
+    assert!(
+        gallery
+            .commit(
+                &EditRequest {
+                    binding: stale,
+                    change: Change::ClearPrimary
+                },
+                &|| true
+            )
+            .is_err()
+    );
+    commit(
+        &gallery,
+        Change::Select {
+            path: b.into(),
+            digest: digest.clone(),
+        },
+    )?;
+    assert_eq!(store.artwork_revision()?, 3);
+    assert_eq!(store.playing_cover(member)?.unwrap().relative, b);
+    let disc = open(OwnerKind::Disc)?;
+    assert!(disc.assets.iter().all(|asset| asset.edit.is_none()));
+    fs::write(album.join(b), png(220))?;
+    let replaced = open(OwnerKind::Release)?;
+    assert_eq!(replaced.detached_edits.len(), 1);
+    assert_eq!(replaced.detached_edits[0].state, PinState::Changed);
+    let edition_cover = store.playing_cover(member)?.unwrap();
+    assert!(crate::artwork::selected_thumbnail(&edition_cover, 128, &|| true).is_none());
+    fs::write(album.join(b), &scan)?;
+    let recovered = open(OwnerKind::Release)?;
+    assert!(recovered.detached_edits.is_empty());
+    let recovered_page = &recovered.assets[recovered.booklet[0]];
+    assert_eq!(recovered_page.path, b);
+    assert!(recovered_page.edit.as_ref().unwrap().primary);
+    assert_eq!(
+        recovered_page.role(),
+        &Role::BookletPage { first: 7, last: 8 }
+    );
+    assert!(crate::artwork::selected_thumbnail(&edition_cover, 128, &|| true).is_some());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires DEKZER_BOOKLET_RELEASE with an indexed local edition and scanned pages"]
+fn read_only_booklet_release() -> Result<()> {
+    let edition =
+        PathBuf::from(std::env::var_os("DEKZER_BOOKLET_RELEASE").context("Missing release path")?);
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("library.sqlite3");
+    let mut store = Store::open(&db)?;
+    let root = store.add_root(&edition)?;
+    let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    let albums = store.albums(Some(root), "")?;
+    let member = albums.first().context("No indexed disc")?.id;
+    let gallery = Gallery::open(&db, member, OwnerKind::Release, &|| true)?;
+    let disc = Gallery::open(&db, member, OwnerKind::Disc, &|| true)?;
+    assert!(gallery.booklet.iter().any(
+        |&i| matches!(gallery.assets[i].role(), Role::BookletPage{ first,last } if first<last)
+    ));
+    println!(
+        "complete_scan={} discs={} release_assets={} first_disc_assets={} booklet_entries={} coverage_issues={}",
+        scan.complete,
+        gallery.discs.len(),
+        gallery.assets.len(),
+        disc.assets.len(),
+        gallery.booklet.len(),
+        gallery.issues.len()
+    );
+    for i in gallery.booklet {
+        println!(
+            "{} {:?}",
+            gallery.assets[i].path.display(),
+            gallery.assets[i].role()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let release = temp.path().join("Edition");
+    for n in 1..=2 {
+        let disc = release.join(format!("CD{n}"));
+        fs::create_dir_all(&disc)?;
+        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100 + n);
+        fs::write(
+            disc.join("disc.cue"),
+            format!(
+                "TITLE \"Volume (CD{n})\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n"
+            ),
+        )?;
+        fs::write(disc.join("back.png"), png(n as u8))?;
+    }
+    let db = temp.path().join("library.sqlite3");
+    let mut store = Store::open(&db)?;
+    let root = store.add_root(&release)?;
+    index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    let first = store.albums(Some(root), "")?[0].id;
+    let full = Gallery::open(&db, first, OwnerKind::Release, &|| true)?;
+    let disc = Gallery::open(&db, first, OwnerKind::Disc, &|| true)?;
+    let outside = full
+        .assets
+        .iter()
+        .find(|a| matches!(a.inferred_owner,Owner::Disc(n) if n!=disc.disc))
+        .context("Second disc")?;
+    let visible = |g: &Gallery| g.assets.iter().any(|a| a.path == outside.path);
+    assert!(!visible(&disc));
+    disc.commit(
+        &EditRequest {
+            binding: disc.binding.clone(),
+            change: Change::Select {
+                path: outside.path.clone(),
+                digest: full.edit_digest(&outside.path, &|| true)?,
+            },
+        },
+        &|| true,
+    )?;
+    let updated = disc.refresh_edits(&|| true)?;
+    assert!(visible(&updated));
+    assert!(updated.detached_edits.is_empty());
+    updated.commit(
+        &EditRequest {
+            binding: updated.binding.clone(),
+            change: Change::ClearPrimary,
+        },
+        &|| true,
+    )?;
+    assert!(!visible(&updated.refresh_edits(&|| true)?));
+    Ok(())
+}

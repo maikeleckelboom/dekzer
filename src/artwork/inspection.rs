@@ -1,7 +1,6 @@
 //! Worker-facing inspection and edit entry points. Enumerating an edition reads
 //! names. Verifying one occurrence opens that file and returns its exact digest.
 use super::inventory::{direct_release, indexed_scope};
-use super::picture::{PictureLocator, VerifiedImage};
 use crate::{
     release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope},
     store::{
@@ -19,7 +18,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-fn policy(path: Option<&Path>) -> Result<Conventions> {
+pub(super) fn policy(path: Option<&Path>) -> Result<Conventions> {
     let Some(path) = path else {
         return Ok(Conventions::default());
     };
@@ -48,6 +47,23 @@ fn verified(scope: &Scope, manifest: &Manifest, path: &Path) -> Result<VerifiedS
 }
 
 pub(super) fn open_scoped(root: &Path, path: &Path) -> Result<VerifiedSource> {
+    open_scoped_with_limit(root, path, u64::MAX, &|| true)
+}
+
+pub(super) fn open_scoped_while(
+    root: &Path,
+    path: &Path,
+    active: &dyn Fn() -> bool,
+) -> Result<VerifiedSource> {
+    open_scoped_with_limit(root, path, artwork_image::ENCODED_LIMIT, active)
+}
+
+pub(super) fn open_scoped_with_limit(
+    root: &Path,
+    path: &Path,
+    limit: u64,
+    active: &dyn Fn() -> bool,
+) -> Result<VerifiedSource> {
     ensure!(
         root.is_absolute() && !path.as_os_str().is_empty(),
         "Missing artwork scope"
@@ -77,12 +93,12 @@ pub(super) fn open_scoped(root: &Path, path: &Path) -> Result<VerifiedSource> {
         full.push(name);
         ordinary(&full)?;
     }
-    let source = VerifiedSource::open(&full)?;
+    let source = VerifiedSource::open_bounded_while(&full, limit, active)?;
     ensure!(
         full.canonicalize()?.starts_with(root.canonicalize()?),
         "Artwork source left the release"
     );
-    source.revalidate()?;
+    source.revalidate_while(active)?;
     Ok(source)
 }
 
@@ -182,36 +198,26 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         "Invalid artwork edit request"
     );
     let request: EditRequest = serde_json::from_str(&json)?;
-    let mut store = Store::open_artwork_writer(&db)?;
-    let source = if let Some((path, digest)) = request.change.location() {
-        let source = if let Some(locator) = PictureLocator::parse(path)? {
-            let file = store
-                .picture_source(member, request.binding.kind, locator.file)?
-                .context("Embedded picture source is outside the selected owner")?;
-            VerifiedImage::embedded(&file, &locator, digest)?
-        } else {
-            let scope = indexed_scope(&store, member)?;
-            let rules = policy(Some(&db.with_file_name("artwork-conventions.json")))?;
-            let manifest = artwork::inventory(&scope, &rules, Budget::default(), || true);
-            VerifiedImage::external(verified(&scope, &manifest, path)?)
-        };
-        if matches!(
-            request.change,
-            crate::store::artwork_edits::Change::Select { .. }
-        ) {
-            source
-                .thumbnail(128)
-                .context("This image cannot be rendered as a primary cover")?;
-        }
-        Some(source)
-    } else {
-        None
-    };
-    store.apply_artwork_change(member, &request, source.as_ref())
+    if request.change.location().is_none() {
+        return Store::open_artwork_writer(&db)?.apply_artwork_change(member, &request, None);
+    }
+    let mut gallery = super::gallery::Gallery::open(&db, member, request.binding.kind, &|| true)?;
+    if let Some((path, _)) = request.change.location()
+        && let Some(locator) = super::picture::PictureLocator::parse(path)?
+        && gallery
+            .picture_sources
+            .files
+            .iter()
+            .any(|f| f.id == Some(locator.file))
+    {
+        gallery = gallery.with_pictures(locator.file, &|| true)?;
+    }
+    gallery.commit(&request, &|| true)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artwork::picture::VerifiedImage;
     use crate::store::{
         artwork_edits::{Change, OwnerKind},
         index_root,
