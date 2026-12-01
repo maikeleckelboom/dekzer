@@ -19,6 +19,20 @@ from qualify_waveform import performance_counter, settings, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
 
 
+def saved_rows(db_path):
+    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute("SELECT id,name,color,frame,revision FROM musical_markers ORDER BY id").fetchall()
+
+
+def add_at_pointer(app, native, x):
+    y = native.client.bottom - round(14 * native.dpi)
+    position = (y << 16) | x
+    user32.SendMessageW(native.hwnd, 0x200, 0, position)
+    user32.SendMessageW(native.hwnd, 0x204, 2, position)
+    user32.SendMessageW(native.hwnd, 0x205, 0, position)
+    click(app, "Add Cue Point Here", role="MenuItem")
+
+
 def journey(exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
@@ -31,8 +45,7 @@ def journey(exe, output):
     db_path = output / "library.sqlite3"
 
     def rows():
-        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            return db.execute("SELECT id,name,color,frame,revision FROM musical_markers ORDER BY id").fetchall()
+        return saved_rows(db_path)
 
     def menu(label):
         click(app, "Now Playing actions")
@@ -81,12 +94,7 @@ def journey(exe, output):
         left, width = native.bounds()
         # Another source file, with its own frame zero and a different rate.
         x = round(left + width * 24 / 60)
-        y = native.client.bottom - round(14 * native.dpi)
-        position = (y << 16) | x
-        user32.SendMessageW(hwnd, 0x200, 0, position)
-        user32.SendMessageW(hwnd, 0x204, 2, position)
-        user32.SendMessageW(hwnd, 0x205, 0, position)
-        click(app, "Add Cue Point Here", role="MenuItem")
+        add_at_pointer(app, native, x)
         second = until(lambda: (r := rows()) and len(r) == 2 and r[1], "the explicit CD position")
         expected = math.floor(((x - left) / width * 60 - 18) * rates[1] + 1e-6)
         assert abs(second[3] - expected) <= 1, (second, expected)
@@ -185,17 +193,71 @@ def journey(exe, output):
     (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
+def partial_cd(exe, output):
+    desktop = verify_worker()
+    output.mkdir(parents=True, exist_ok=False)
+    cue, rates = fixture(output / "music", "multiple")
+    (cue.parent / "chapter-1.wav").rename(output / "offline.wav")
+    rate, duration = rates[2], 30
+    config = settings(cue, 1)
+    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    stages = output / "stages.csv"
+    os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
+    app = launch(exe, output, config)
+    try:
+        hwnd, point = wait_for(app, "Chapter Charlie")
+        click_control(hwnd, point)
+        click_control(hwnd, point)
+        click(app, "Pause")
+        wait_for(app, "Play")
+        native = NativePlayer(hwnd, stages)
+        entry, length = until(lambda: native.stage("wave_compact_paused") or None, "the paused entry")[-1][3:5]
+        left, width = native.bounds()
+        x = round(left + width * 0.4)
+        add_at_pointer(app, native, x)
+        frame = until(lambda: saved_rows(output / "library.sqlite3") or None, "the fallback marker")[0][3]
+        assert abs(frame - math.floor((x - left) / width * duration * rate)) <= 1
+        click(app, "Now Playing actions")
+        hwnd, next_point = wait_for(app, "Next Cue Point", role="MenuItem")
+        since = performance_counter()
+        click_control(hwnd, next_point)
+        _, paused = native.scene(False, False, entry, length, since,
+                                 lambda t: abs(t * rate - frame) < 2, duration)
+        wait_for(app, "Play")
+
+        # Move well away before selecting the marker again, this time in playback.
+        since = performance_counter()
+        native.click_x(round(left + width * 0.7))
+        native.scene(False, False, entry, length, since, lambda t: t > 20, duration)
+        click(app, "Play")
+        click(app, "Now Playing actions")
+        hwnd, previous = wait_for(app, "Previous Cue Point", role="MenuItem")
+        since = performance_counter()
+        click_control(hwnd, previous)
+        _, playing = native.scene(False, True, entry, length, since,
+                                  lambda t: -1 <= t * rate - frame < rate / 4, duration)
+        wait_for(app, "Pause")
+        report = dict(desktop=desktop, dpi=round(native.dpi * 96), missing="chapter-1.wav",
+                      rate=rate, frame=frame, paused_seconds=paused, playing_seconds=playing)
+        (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    finally:
+        close(app)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
+    parser.add_argument("--partial-cd", action="store_true", help="Exercise a CD with an unavailable source")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            journey(args.exe, args.output)
+            (partial_cd if args.partial_cd else journey)(args.exe, args.output)
         except Exception:
             (args.output / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
-        run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.output), "--worker"], 180)
+        flags = ["--partial-cd"] if args.partial_cd else []
+        run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.output),
+             "--worker", *flags], 180)
