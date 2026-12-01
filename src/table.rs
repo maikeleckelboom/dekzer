@@ -791,7 +791,7 @@ pub struct MusicTable {
     /// The cover edge of the saved layout, which chooses the decoded size.
     /// It holds still while a column boundary is dragged.
     settled_cover: f32,
-    pub artwork_revision: u64,
+    pub media_revision: u64,
     cover_programs: HashMap<DiscId, Arc<Disc>>,
     pub sort: Option<(Field, ColumnSort)>,
     selection: Selection,
@@ -1123,7 +1123,7 @@ impl MusicTable {
             cover: THUMBNAIL,
             row_height: ROW_HEIGHT,
             settled_cover: THUMBNAIL,
-            artwork_revision: 0,
+            media_revision: 0,
             cover_programs: HashMap::new(),
             sort: None,
             selection: Default::default(),
@@ -1493,7 +1493,7 @@ impl MusicTable {
                 };
                 let count = listing.keys.len();
                 if refresh_metadata {
-                    t.delegate_mut().artwork_revision = generation;
+                    t.delegate_mut().media_revision = generation;
                 }
                 t.delegate_mut().rows.sections = sections;
                 t.delegate_mut().page_discs = discs;
@@ -2182,11 +2182,7 @@ impl MusicTable {
     pub(crate) fn cover_revision(&self, cx: &App) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
-        (
-            self.artwork_revision,
-            self.catalog.read(cx).artwork_revision,
-        )
-            .hash(&mut hash);
+        (self.media_revision, self.catalog.read(cx).artwork_revision).hash(&mut hash);
         hash.finish()
     }
 

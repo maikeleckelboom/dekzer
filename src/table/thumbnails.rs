@@ -11,6 +11,12 @@ use waveform::thumbnail::Thumbnail;
 const WINDOW: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Restore,
+    Prepare,
+}
+
 enum RowPreview {
     Ready(Arc<Thumbnail>),
     Unanalyzed,
@@ -66,7 +72,7 @@ impl MusicTable {
         if !visible && self.thumbnails.wanted.is_empty() {
             return;
         }
-        let revision = (self.view, self.artwork_revision);
+        let revision = (self.view, self.media_revision);
         let rows = self
             .visible
             .clone()
@@ -121,44 +127,54 @@ impl MusicTable {
                 }
                 let mut batch = PreviewBatch::default();
                 let mut fresh = VecDeque::from(rows);
-                let mut retries: VecDeque<(Instant, Arc<Track>)> = VecDeque::new();
+                let mut prepare = VecDeque::new();
+                let mut retries: VecDeque<(Instant, Arc<Track>, Pass)> = VecDeque::new();
                 let mut unanalyzed = VecDeque::new();
                 let runtime = host.as_ref().and_then(|host| host.runtime().ok());
                 let mut observed = runtime.map_or(0, |(coordinator, _)| coordinator.sequence());
                 while current() {
-                    let (track, retried) =
-                        if retries.front().is_some_and(|(at, _)| *at <= Instant::now()) {
-                            (retries.pop_front().unwrap().1, true)
-                        } else if let Some(track) = fresh.pop_front() {
-                            (track, false)
-                        } else if let Some((at, _)) = retries.front() {
-                            executor
-                                .timer(at.saturating_duration_since(Instant::now()))
-                                .await;
-                            continue;
-                        } else if !unanalyzed.is_empty() {
-                            batch = PreviewBatch::default();
-                            executor.timer(RETRY_DELAY).await;
-                            if let Some((coordinator, _)) =
-                                host.as_ref().and_then(|host| host.runtime().ok())
-                            {
-                                let now = coordinator.sequence();
-                                if now != observed {
-                                    observed = now;
-                                    fresh.append(&mut unanalyzed);
-                                }
+                    // Rehydrate visible products before waiting for a cold row.
+                    // A scroll can supersede this generation while analysis is running.
+                    let (track, pass, retried) = if let Some(track) = fresh.pop_front() {
+                        (track, Pass::Restore, false)
+                    } else if retries
+                        .front()
+                        .is_some_and(|(at, _, _)| *at <= Instant::now())
+                    {
+                        let (_, track, pass) = retries.pop_front().unwrap();
+                        (track, pass, true)
+                    } else if let Some(track) = prepare.pop_front() {
+                        (track, Pass::Prepare, false)
+                    } else if let Some((at, _, _)) = retries.front() {
+                        executor
+                            .timer(at.saturating_duration_since(Instant::now()))
+                            .await;
+                        continue;
+                    } else if !unanalyzed.is_empty() {
+                        batch = PreviewBatch::default();
+                        executor.timer(RETRY_DELAY).await;
+                        if let Some((coordinator, _)) =
+                            host.as_ref().and_then(|host| host.runtime().ok())
+                        {
+                            let now = coordinator.sequence();
+                            if now != observed {
+                                observed = now;
+                                fresh.append(&mut unanalyzed);
                             }
-                            continue;
-                        } else {
-                            break;
-                        };
+                        }
+                        continue;
+                    } else {
+                        break;
+                    };
                     let key = super::key(&track);
                     let result = host
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("Analysis storage is unavailable"))
                         .and_then(|host| {
                             let (coordinator, policy) = host.runtime()?;
-                            preview(coordinator, *policy, &mut batch, &track, &fresh, &current)
+                            let ahead = (pass == Pass::Prepare).then_some(&prepare);
+                            preview(coordinator, *policy, &mut batch, &track, ahead, &current)
+                                .map(|result| (*policy, result))
                         });
                     if !current() {
                         break;
@@ -173,13 +189,17 @@ impl MusicTable {
                                 0,
                                 0,
                             );
-                            retries.push_back((Instant::now() + RETRY_DELAY, track));
+                            retries.push_back((Instant::now() + RETRY_DELAY, track, pass));
                             continue;
                         }
                     }
                     let result = match result {
-                        Ok(Some(preview)) => RowPreview::Ready(Arc::new(preview)),
-                        Ok(None) => {
+                        Ok((_, Some(preview))) => RowPreview::Ready(Arc::new(preview)),
+                        Ok((PreviewPolicy::OnDemand, None)) if pass == Pass::Restore => {
+                            prepare.push_back(track);
+                            continue;
+                        }
+                        Ok((_, None)) => {
                             unanalyzed.push_back(track);
                             RowPreview::Unanalyzed
                         }
@@ -250,12 +270,14 @@ impl WindowDemand {
     }
 }
 
+// The first pass reads committed products. The second rechecks storage
+// before admitting work that can share a decoder pass.
 fn preview(
     coordinator: &Coordinator,
     policy: PreviewPolicy,
     batch: &mut PreviewBatch,
     track: &Track,
-    ahead: &VecDeque<Arc<Track>>,
+    ahead: Option<&VecDeque<Arc<Track>>>,
     current: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<Thumbnail>> {
     if policy == PreviewPolicy::AnalyzedOnly
@@ -276,8 +298,10 @@ fn preview(
     let pending = batch.leases.remove(&super::key(track));
     let (result, stage) = match coordinator.preview(&target)? {
         Some(record) => (record, "thumbnail_cached"),
-        None if policy == PreviewPolicy::AnalyzedOnly => return Ok(None),
         None => {
+            let Some(ahead) = ahead.filter(|_| policy == PreviewPolicy::OnDemand) else {
+                return Ok(None);
+            };
             let lease = match pending {
                 Some(lease) => lease,
                 None => {
@@ -355,7 +379,7 @@ mod tests {
                 PreviewPolicy::OnDemand,
                 &mut batch,
                 &first,
-                &following,
+                Some(&following),
                 &|| true
             )
             .unwrap()
@@ -369,7 +393,7 @@ mod tests {
                     PreviewPolicy::OnDemand,
                     &mut batch,
                     &track,
-                    &VecDeque::new(),
+                    Some(&VecDeque::new()),
                     &|| true
                 )
                 .unwrap()
@@ -391,7 +415,7 @@ mod tests {
                 PreviewPolicy::AnalyzedOnly,
                 &mut batch,
                 &track,
-                &Default::default(),
+                None,
                 &|| true
             )
             .unwrap()

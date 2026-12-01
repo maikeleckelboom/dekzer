@@ -30,7 +30,7 @@ The Windows evidence archive also preserves both proposals and the CUE experimen
 
 ## Profile and presentation
 
-The player automatically prepares its active waveform. Visible table rows request compact spectral previews and share neighboring CUE work. A closed table releases its leases. Explicit requests continue and resume on restart. A preview retains color-independent powers alongside its ready-to-render thumbnail. Only an overview request pins the full reusable overview. Zoom uses a bounded cache of verified, generation-scoped detail.
+The player automatically prepares its active waveform. Each visible window first restores verified compact spectral previews from the analysis store. Rows that still need analysis can then share neighboring CUE work. Scrolling supersedes the old window, releases its leases and discards its offscreen thumbnails. Returning rows can restore their committed pixels while uncached neighbors wait for analysis. Explicit requests continue and resume on restart. A preview retains color-independent powers alongside its ready-to-render thumbnail. Only an overview request pins the full reusable overview. Zoom uses a bounded cache of verified, generation-scoped detail.
 
 The command-line executor and desktop read `analysis-settings.json` beside the profile. Absent fields use the defaults below. Changes apply when the executor next opens. Set `visible_previews` to `analyzed_only` to show existing previews and skip speculative reading of unprepared files. Both modes observe analysis published while the table is open.
 

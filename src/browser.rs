@@ -1086,7 +1086,7 @@ impl Browser {
                 };
                 MusicTable::set_context(t, context, cx);
             }
-            t.delegate_mut().artwork_revision = self.generation;
+            t.delegate_mut().media_revision = self.generation;
             t.delegate_mut()
                 .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;

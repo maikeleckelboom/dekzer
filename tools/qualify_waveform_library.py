@@ -18,10 +18,11 @@ import wave
 from array import array
 from collections import Counter
 
+from capture_interface import control_rects
 from capture_music_presentation import scenarios, seed, settings
-from capture_reference_workspaces import capture, resize
+from capture_reference_workspaces import capture, named_controls, resize
 from private_desktop import run
-from qualify_spectrum import click_control, kernel, user32
+from qualify_spectrum import click_control, kernel, print_window, user32
 from qualify_music_browser import click, close, panel, right_click, tabs, wait_for
 from qualify_waveform import counter_frequency, performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
@@ -29,13 +30,23 @@ from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as 
 THUMBNAILS = Path("analysis.sqlite3")
 
 
-def recording(path, variant):
+def recording(path, variant, seconds=2):
     rate = 16000
     with wave.open(str(path), "wb") as out:
         out.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         samples = array("h", (round(23000 * abs(math.sin(variant + 3 * i / rate)) ** 5
-                                    * math.sin(0.12 * i)) for i in range(rate * 2)))
+                                    * math.sin(0.12 * i)) for i in range(round(rate * seconds))))
         out.writeframes(samples.tobytes())
+
+
+def repeat_recording(source, destination, repeats):
+    with wave.open(str(source), "rb") as audio:
+        params, samples = audio.getparams(), audio.readframes(audio.getnframes())
+    with wave.open(str(destination), "wb") as target:
+        target.setparams(params)
+        for _ in range(repeats):
+            target.writeframesraw(samples)
+    return params.nframes * repeats
 
 
 def rows(database):
@@ -83,12 +94,8 @@ def scheduler(exe, test_exe, output):
     tracks.mkdir()
     short = tracks / "Short recording.wav"
     recording(short, 0.4)
-    with wave.open(str(short), "rb") as source:
-        params, samples = source.getparams(), source.readframes(source.getnframes())
-    with wave.open(str(mixes / "Long mix.wav"), "wb") as target:
-        target.setparams(params)
-        for _ in range(450):
-            target.writeframesraw(samples)
+    long_frames = repeat_recording(short, mixes / "Long mix.wav", 450)
+    short_frames = long_frames // 450
 
     config = with_column(settings(dict(location=dict(Folder=str(mixes)), mode="tracks"), {}))
     center = config["layout"]["center"]
@@ -105,12 +112,12 @@ def scheduler(exe, test_exe, output):
         dpi = resize(hwnd, 1440, 900)
         player = NativePlayer(hwnd, stages)
         started = until(lambda: next((row[0] for row in player.stage("thumbnail_requested")
-                                      if row[3] == params.framerate * 900), None), "long measurement start")
+                                      if row[3] == long_frames), None), "long measurement start")
         click(app, "Tracks", role="TabItem")
         finished = until(lambda: next((row[0] for row in player.stage("thumbnail_ready")
-                                       if row[3] == params.nframes), None), "independent short waveform")
+                                       if row[3] == short_frames), None), "independent short waveform")
         assert started < finished, (started, finished)
-        assert not any(row[3] == params.framerate * 900 and row[0] <= finished
+        assert not any(row[3] == long_frames and row[0] <= finished
                        for row in player.stage("thumbnail_ready"))
         until(lambda: any(os.fsdecode(r[0]).endswith(short.name) for r in rows(profile / THUMBNAILS)),
               "short waveform on disk")
@@ -228,6 +235,61 @@ def catalog(exe, test_exe, output):
                 assert not any(r["stage"].startswith("thumbnail_") for r in csv.DictReader(trace))
 
 
+def check_restoration(app, hwnd, player, folder, output):
+    title = "Piece 001"
+    wait_for(app, title)
+    wait_for(app, "Waveform ready")
+    header, row = control_rects(hwnd, ["Waveform", title])
+    frame = W.RECT()
+    if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
+        raise C.WinError()
+    x, _, width, _ = header
+    _, y, _, height = row
+    inset = round(6 * player.dpi)
+    box = (x - frame.left + inset, y - frame.top + 2,
+           x + width - frame.left - inset, y + height - frame.top - 2)
+
+    def crop():
+        return print_window(hwnd).crop(box)
+
+    def has_waveform():
+        image = crop()
+        return image if sum(count for count, color in image.getcolors(image.width * image.height)
+                            if max(color) >= 70) >= image.width else None
+
+    original = until(has_waveform, f"waveform pixels for {title}")
+    original.save(output / "preview-before-scroll.png")
+    last_build = performance_counter()
+    for _ in range(12):
+        wheel(hwnd, 0.74, 0.54, -360)
+    until(lambda: (names := {r["name"] for r in named_controls(hwnd)})
+          and title not in names and any(n.startswith("Piece ") for n in names),
+          f"{title} left the virtualized viewport")
+    # On return, one earlier row needs new analysis. The target still has
+    # its exact committed preview and can be restored while that work runs.
+    cold = output / "cold-neighbor.wav"
+    cold_frames = repeat_recording(output / "pattern-0.wav", cold, 450)
+    cold.replace(folder / "Piece 000.wav")
+    returned = performance_counter()
+    for _ in range(12):
+        wheel(hwnd, 0.74, 0.54, 360)
+    wait_for(app, title)
+    assert control_rects(hwnd, [title])[0] == row, "Returned row is displaced"
+    try:
+        until(lambda: crop().tobytes() == original.tobytes(), f"restored waveform pixels for {title}")
+    finally:
+        crop().save(output / "preview-after-scroll.png")
+    warm_frames = 40_000
+    cached = next(row[0] for row in player.stage("thumbnail_cached", returned) if row[3] == warm_frames)
+    cold_ready = [row[0] for row in player.stage("thumbnail_ready", returned) if row[3] == cold_frames]
+    assert not cold_ready or cached < cold_ready[0], "A cold neighbor blocked the persisted preview"
+    until(lambda: any(row[3] == cold_frames for row in player.stage("thumbnail_requested", returned)),
+          "cold neighbor admitted after persisted previews")
+    requests = player.stage("thumbnail_requested", last_build)
+    assert all(row[3] == cold_frames for row in requests), "The warm viewport started reanalysis"
+    return dict(pixels_restored=True, reanalysis_of_returning_row=False)
+
+
 def journey(exe, output, test_exe):
     folder = output / "Recordings"
     cue, _ = fixture(folder, "single")
@@ -235,7 +297,11 @@ def journey(exe, output, test_exe):
     for variant, path in enumerate(patterns):
         recording(path, variant * 0.4)
     for index in range(256):
-        os.link(patterns[index % len(patterns)], folder / f"Piece {index:03}.wav")
+        path = folder / f"Piece {index:03}.wav"
+        if index == 1:
+            recording(path, 3.2, seconds=2.5)
+        else:
+            os.link(patterns[index % len(patterns)], path)
     database = output / THUMBNAILS
     report = {}
     for phase in ("cold", "warm", "replacement"):
@@ -263,6 +329,7 @@ def journey(exe, output, test_exe):
             wait_for(app, "Waveform ready")
             if phase == "warm":
                 assert not player.stage("thumbnail_ready")
+                report["viewport_return"] = check_restoration(app, hwnd, player, folder, output)
             capture(hwnd, output / f"{phase}.png")
             if phase == "cold":
                 wait_for(app, "Chapter Alpha")
@@ -308,10 +375,6 @@ def journey(exe, output, test_exe):
                 capture(hwnd, output / "chapter-trace.png")
                 menu("Fit Overview")
                 report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_cd_deep=deep)
-                started = performance_counter()
-                for _ in range(12):
-                    wheel(hwnd, 0.74, 0.54, -360)
-                until(lambda: player.stage("thumbnail_cached", started), "shared content reused on scroll")
             observed = rows(database)
             report[phase] = dict(records=len(observed), largest_record=max(r[4] for r in observed),
                                  events=dict(Counter(r[2] for r in player.records() if r[2].startswith("thumbnail_"))))
