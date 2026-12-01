@@ -55,9 +55,28 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     ) UPDATE jobs SET obsolete=(id IN retired);
     UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE obsolete")?;
     tx.commit()?;
+    // Exact aggregate reads use a second connection without blocking executor
+    // writes. Only accepted analysis stores reach this journal-mode change.
+    let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+    ensure!(
+        journal == "wal",
+        "Analysis observation requires a writable WAL store"
+    );
+    db.execute_batch(include_str!("interests.sql"))?;
     db.execute_batch(include_str!("session.sql"))?;
     db.execute_batch(MEMBER_STATUS)?;
+    crate::observation::install(&db)?;
     Ok(db)
+}
+
+// Request IDs shown by the live executor must never be reassigned to another
+// request after Release. Older profiles retain their existing IDs.
+pub(crate) fn next_request_id(tx: &Transaction<'_>) -> Result<i64> {
+    Ok(tx.query_row(
+        "UPDATE request_ids SET last=last+1 RETURNING last",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 pub(crate) use crate::dependencies::{bind_computation, dependency_payload, recipe_key};
@@ -126,11 +145,11 @@ pub(crate) fn submit(
         );
         id
     } else {
+        let id = next_request_id(&tx)?;
         tx.execute(
-            "INSERT INTO requests(token,catalog,product) VALUES(?,?,?)",
-            params![token, catalog, output as i64],
+            "INSERT INTO requests(id,token,catalog,product) VALUES(?,?,?,?)",
+            params![id, token, catalog, output as i64],
         )?;
-        let id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO members(request,recording,job) SELECT ?,recording,job FROM incoming",
             [id],

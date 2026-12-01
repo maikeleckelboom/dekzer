@@ -51,10 +51,10 @@ impl Scope {
             _ => true,
         }
     }
-    fn expected(&self) -> Option<usize> {
+    pub(crate) fn explicit_tracks(&self) -> Option<&[i64]> {
         match self {
-            Self::Track(_) | Self::Region { .. } => Some(1),
-            Self::Selection(ids) => Some(ids.len()),
+            Self::Track(id) | Self::Region { recording: id, .. } => Some(std::slice::from_ref(id)),
+            Self::Selection(ids) => Some(ids),
             _ => None,
         }
     }
@@ -208,9 +208,11 @@ impl Coordinator {
                 }
             }
         } else {
-            tx.execute("INSERT INTO requests(token,catalog,product,scope,sealed,generation) VALUES(?,?,?,?,0,1)",params![token,catalog,output as i64,serde_json::to_string(&scope)?])?;
+            let id = store::next_request_id(&tx)?;
+            tx.execute("INSERT INTO requests(id,token,catalog,product,scope,sealed,generation) VALUES(?,?,?,?,?,0,1)",params![id,token,catalog,output as i64,serde_json::to_string(&scope)?])?;
+            crate::observation::declare_tracks(&tx, catalog, RequestId(id), &scope)?;
             Submission {
-                id: RequestId(tx.last_insert_rowid()),
+                id: RequestId(id),
                 generation: 1,
                 sealed: false,
             }
@@ -284,14 +286,14 @@ impl Coordinator {
             "Scope resolution was superseded"
         );
         if !r.sealed {
-            if let Some(expected) = r.scope.expected() {
+            if let Some(tracks) = r.scope.explicit_tracks() {
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM members WHERE request=?",
                     [r.id.0],
                     |row| row.get(0),
                 )?;
                 ensure!(
-                    count == expected as i64,
+                    count == tracks.len() as i64,
                     "Explicit selection has unresolved membership"
                 );
             }

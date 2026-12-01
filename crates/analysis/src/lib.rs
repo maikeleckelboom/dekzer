@@ -3,6 +3,12 @@
 mod dependencies;
 mod engine;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess};
+mod observation;
+pub use observation::{
+    GlobalObservation, MemberCount, MemberObservation, Observation, REQUEST_OBSERVATION_PAGE,
+    RequestCount, RequestObservation, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
+    TrackObservation, TrackRequest, WorkCount, WorkIdentity,
+};
 mod pcm;
 mod reader;
 mod requests;
@@ -22,7 +28,7 @@ pub use spectral_summary::SpectralSummary;
 use std::{
     fs::{self, File},
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -98,6 +104,8 @@ pub enum Control {
 
 struct Inner {
     db: Mutex<Connection>,
+    observation_db: Mutex<Option<Connection>>,
+    profile: PathBuf,
     limits: Limits,
     _profile_lock: File,
     stop: AtomicBool,
@@ -176,6 +184,8 @@ impl Coordinator {
         store::trim_cache(&mut db, limits.cache_bytes)?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
+            observation_db: Mutex::new(None),
+            profile: profile.to_owned(),
             limits,
             _profile_lock: lock,
             stop: false.into(),

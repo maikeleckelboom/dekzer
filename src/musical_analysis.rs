@@ -1,4 +1,6 @@
 //! Profile service shared by durable requests, visible track rows and the player.
+pub mod observation;
+
 use analysis_core::{BoundSource, Coordinator, CueSpan, Limits, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use gpui::{App, Global};
@@ -49,8 +51,11 @@ pub(crate) fn limits(profile: &Path) -> Result<Limits> {
 struct State {
     profile: PathBuf,
     runtime: OnceLock<(Coordinator, PreviewPolicy)>,
+    startup_error: OnceLock<String>,
     opening: Mutex<()>,
     foreground: Mutex<usize>,
+    active: AtomicBool,
+    command: Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -58,30 +63,41 @@ pub(crate) struct AnalysisHost(Arc<State>);
 impl Global for AnalysisHost {}
 
 impl AnalysisHost {
+    fn new(profile: PathBuf) -> Self {
+        Self(Arc::new(State {
+            profile,
+            runtime: OnceLock::new(),
+            startup_error: OnceLock::new(),
+            opening: Mutex::new(()),
+            foreground: Mutex::new(0),
+            active: AtomicBool::new(true),
+            command: Mutex::new(()),
+        }))
+    }
+
     pub fn install(cx: &mut App) {
         let Some(profile) = crate::profile::location().and_then(|p| p.parent().map(Path::to_owned))
         else {
             return;
         };
-        let host = Self(Arc::new(State {
-            profile,
-            runtime: OnceLock::new(),
-            opening: Mutex::new(()),
-            foreground: Mutex::new(0),
-        }));
+        let host = Self::new(profile);
         cx.set_global(host.clone());
-        let active = Arc::new(AtomicBool::new(true));
-        let quitting = active.clone();
+        let quitting = host.clone();
         cx.on_app_quit(move |_| {
-            quitting.store(false, Ordering::Release);
+            quitting.0.active.store(false, Ordering::Release);
             async {}
         })
         .detach();
         // Recover explicit work even when no waveform column or player is open.
         cx.background_executor()
             .spawn(async move {
-                let alive = || active.load(Ordering::Acquire);
-                let recovery = host.coordinator().and_then(|coordinator| {
+                let alive = || host.0.active.load(Ordering::Acquire);
+                let _command = host.0.command.lock().unwrap();
+                let startup = host.coordinator();
+                if let Err(error) = &startup {
+                    let _ = host.0.startup_error.set(format!("{error:#}"));
+                }
+                let recovery = startup.and_then(|coordinator| {
                     crate::store::analysis_requests::recover_pending(
                         &host.0.profile,
                         coordinator,
@@ -100,6 +116,16 @@ impl AnalysisHost {
     /// Opening a profile and recovering its journal require a worker.
     pub fn coordinator(&self) -> Result<&Coordinator> {
         Ok(&self.runtime()?.0)
+    }
+
+    fn observed_coordinator(&self) -> Result<Option<&Coordinator>> {
+        if let Some((coordinator, _)) = self.0.runtime.get() {
+            return Ok(Some(coordinator));
+        }
+        if let Some(error) = self.0.startup_error.get() {
+            anyhow::bail!("{error}");
+        }
+        Ok(None)
     }
 
     pub fn runtime(&self) -> Result<&(Coordinator, PreviewPolicy)> {

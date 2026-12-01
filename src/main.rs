@@ -23,6 +23,7 @@ mod location;
 #[cfg(test)]
 mod media_bench;
 mod musical_analysis;
+pub use musical_analysis::observation as analysis_observation;
 mod ordered_result;
 mod overview;
 mod panels;

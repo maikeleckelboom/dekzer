@@ -4,7 +4,8 @@ mod dependencies;
 mod regional_retention;
 
 use analysis_core::{
-    BoundSource, Control, Coordinator, CueSpan, Limits, Member, Output, RequestId, Status, Target,
+    ArtifactState, BoundSource, Control, Coordinator, CueSpan, Limits, Member, Output, RequestId,
+    Scope, Status, TRACK_OBSERVATION_WINDOW, Target,
 };
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -84,13 +85,125 @@ fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()
     let other = c.submit("selection", [2; 16], members(), Output::SpectralPreview)?;
     assert_ne!(other, batch);
     c.control(id, Control::Cancel)?;
-    let transient = c.lease(&target, Output::SpectralPreview)?;
+    let transient = c.lease(&target, Output::WaveformOverview)?;
+    let lease_only = c.lease(&target, Output::SpectralSummary)?;
+    let sequence = c.sequence();
+    let global = c.observe_global(None)?;
+    assert_eq!(global.sequence, sequence);
+    assert_eq!(global.data.presentation_leases, 2);
+    assert_eq!(global.data.requests.len(), 3);
+    assert_eq!(
+        global
+            .data
+            .member_counts
+            .iter()
+            .map(|c| c.members)
+            .sum::<u64>(),
+        5
+    );
+    assert_eq!(
+        global.data.work_counts.iter().map(|c| c.jobs).sum::<u64>(),
+        2
+    );
+    assert_eq!(
+        global
+            .data
+            .work_counts
+            .iter()
+            .map(|c| c.needed_jobs)
+            .sum::<u64>(),
+        2
+    );
+
+    let tracks = c.observe_tracks(CATALOG, &[7, 9, 99], None, 1)?.data;
+    assert_eq!(tracks[0].requests[0].request, batch);
+    assert_eq!(tracks[0].next_before, Some(batch));
+    assert_eq!(tracks[1].next_before, None);
+    assert!(tracks[2].requests.is_empty());
+    let job = |observed: &analysis_core::TrackObservation| {
+        observed.requests[0]
+            .member
+            .as_ref()
+            .unwrap()
+            .work
+            .as_ref()
+            .unwrap()
+            .job
+    };
+    assert_eq!(job(&tracks[0]), job(&tracks[1]));
+    let older = &c.observe_tracks(CATALOG, &[7], Some(batch), 1)?.data[0];
+    assert_eq!(older.requests[0].request, id);
+    assert_eq!(
+        older.requests[0].member.as_ref().unwrap().activity.state,
+        "canceled"
+    );
+    let foreign = &c.observe_tracks([2; 16], &[7], None, 1)?.data[0];
+    assert_eq!(foreign.requests[0].request, other);
+    assert_eq!(job(foreign), job(&tracks[0]));
+    assert!(c.observe_request(CATALOG, other, None).is_err());
+    assert!(
+        c.observe_tracks(CATALOG, &[7; TRACK_OBSERVATION_WINDOW + 1], None, 1)
+            .is_err()
+    );
+    assert_eq!(
+        c.sequence(),
+        sequence,
+        "metadata reads disclose no new demand"
+    );
+
     drop(transient);
+    drop(lease_only);
+    let work = c.observe_global(None)?.data;
+    assert_eq!(work.presentation_leases, 0);
+    assert_eq!(work.work_counts.iter().map(|c| c.jobs).sum::<u64>(), 1);
+    let pending = c.begin_scope(
+        "pending",
+        CATALOG,
+        Scope::Track(17),
+        Output::SpectralPreview,
+    )?;
+    c.resolution_error(pending, "The collection is unavailable")?;
+    let missing = &c.observe_tracks(CATALOG, &[17], None, 1)?.data[0].requests[0];
+    assert_eq!(missing.request, pending.id);
+    assert!(missing.member.is_none());
+    assert!(missing.resolution_error.is_some());
+    c.release(pending.id)?;
+    let replacement = c.begin_scope(
+        "replacement",
+        CATALOG,
+        Scope::Track(17),
+        Output::SpectralPreview,
+    )?;
+    assert_ne!(replacement.id, pending.id);
+    assert_eq!(
+        c.observe_tracks(CATALOG, &[17], None, 1)?.data[0].requests[0].request,
+        replacement.id
+    );
     assert_eq!(c.status(batch)?.queued, 2);
     drop(c);
     let c = Coordinator::open(&profile, Default::default())?;
     wait(&c, batch, |s| s.fulfilled == 2)?;
     assert_eq!(c.status(id)?.canceled, 1);
+    let request = c.observe_request(CATALOG, batch, None)?.data;
+    assert_eq!(request.status.fulfilled, 2);
+    assert_eq!(request.members.len(), 2);
+    assert!(
+        request
+            .members
+            .iter()
+            .all(|m| m.artifact == ArtifactState::Committed)
+    );
+    assert!(
+        request
+            .members
+            .iter()
+            .all(|m| m.work.as_ref().unwrap().progress_unit
+                == Some(Output::SpectralPreview.engine().progress_unit))
+    );
+    assert_eq!(
+        c.observe_tracks(CATALOG, &[17], None, 1)?.data[0].requests[0].request,
+        replacement.id
+    );
     let preview = c.preview(&target)?.unwrap();
     assert!(preview.columns(64)?.all(|c| c.rgb.is_some()));
     let bands = c.preview_powers(&target)?.unwrap();
@@ -203,7 +316,18 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
     db.execute("UPDATE artifacts SET data=zeroblob(length(data))", [])?;
     drop(db);
     let c = Coordinator::open(&profile, Default::default())?;
+    c.set_pressure(true);
+    assert_eq!(
+        c.observe_request(CATALOG, id, None)?.data.members[0].artifact,
+        ArtifactState::Committed,
+        "status projects committed metadata before a payload verification"
+    );
     assert!(c.preview(&target).is_err());
+    assert_eq!(
+        c.observe_request(CATALOG, id, None)?.data.members[0].artifact,
+        ArtifactState::Absent
+    );
+    c.set_pressure(false);
     wait(&c, id, |s| s.fulfilled == 1)?;
     assert!(c.preview(&target)?.is_some());
     Ok(())
@@ -227,6 +351,10 @@ fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_fai
     )?;
     let id = submit(&c, "region", 3, &target, Output::RegionalStems)?;
     wait(&c, id, |s| s.failed == 1)?;
+    let observed = c.observe_request(CATALOG, id, None)?;
+    assert_eq!(observed.data.members[0].artifact, ArtifactState::Partial);
+    assert_eq!(observed.data.members[0].activity.state, "failed");
+    assert!(!observed.data.members[0].activity.available);
     assert_eq!(c.stem_coverage(&target)?, Some(16000..16384));
     let before = c.stem_chunk(&target, 16000)?.unwrap().samples;
     assert!(c.stem_chunk(&target, 16384)?.is_none());

@@ -17,7 +17,9 @@ Use the design specification for the current interface. This handoff records the
 
 ## Accepted frontend work
 
-The design specification tracks the accepted frontend work and its implementation status. Use the cue point and artwork contracts for those surfaces. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Cue Points and release artwork](marker-artwork-frontend.md)
+The design specification tracks acceptance, implementation status, verify/refine items and deferred work. Use the linked contracts for analysis, Cue Points and artwork. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Analysis observation](analysis-observation-frontend.md) · [Cue Points and release artwork](marker-artwork-frontend.md)
+
+**Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
 
 ## Evidence
 

@@ -6,7 +6,7 @@ A profile owns its requests and the worker that fulfills them. Each catalog supp
 
 - On a worker, open a Media Core `VerifiedSource` and construct a `BoundSource` for the selected stream. Its frame count and rate describe the presentation timeline. Derive whole-stream, CUE tick or source-frame targets from this binding. Keep a verified handle while a consumer promises current path identity, and recheck the locator before publishing to that consumer.
 - A recipe key covers the verified audio revision scheme and digest, stream ID, rate, exact source length, half-open interval, engine name and versioned settings. Dependency product IDs and their versioned recipes also participate. Before execution, a concrete computation key binds the recipe to every committed input's product, computation key and payload digest. Each accepted location independently names its container digest. Another verified location can supply the same audio. A newly bound FLAC with different embedded art can reuse compatible audio work. A same-stamp replacement with different audio needs a new binding.
-- `analysis.sqlite3` stores the requests, generations, members, attempts, manifests and payloads. The executor holds an exclusive profile file lock. A separate `AnalysisReader` can observe committed state while that executor runs. The catalog and workspace files keep their own persistence contracts.
+- `analysis.sqlite3` stores the requests, generations, members, attempts, manifests and payloads. The executor holds an exclusive profile file lock. SQLite WAL lets metadata snapshots read committed state while the executor writes. Store copies use SQLite backup or a closed profile. The catalog and workspace files keep their own persistence contracts.
 - The worker checks source identity, attempt and remaining demand before committing. SQLite publishes a waveform pass's requested products together. An interrupted attempt resumes with a new attempt number. An unavailable source can be rebound or retried. Accessors verify payload digests, and a damaged artifact loses availability and can be rebuilt.
 
 ## Scope, work and controls
@@ -37,12 +37,14 @@ A missing prerequisite inherits execution interest from runnable consumers. Paus
 
 ## Frontend integration
 
+The desktop adapter adds bounded catalog-and-track observation, profile totals and scope-explicit commands. Use the observation contract for Music Browser cells, track popovers and global presentation. [Frontend integration](analysis-observation-frontend.md)
+
 Read engine descriptors and validate outputs against a bound target. Use `availability` for lightweight indexed presence. `Committed` describes an artifact for that bound revision. It records the verification at publication. Rebinding the live source and opening the typed payload supply fresh source and integrity checks.
 
 Use `requests`, `request`, `status` and paged `activity` for monitoring. Each member has an outcome independent of the shared computation's state, attempt, completed units and optional total. The stem engine reports processed windows independently of readable frames. `stem_coverage` validates chunk geometry, continuity and digests before exposing a prefix. A missing or corrupt middle chunk withdraws the suffix and its completion marker. Read role audio in bounded chunks.
 
 Capture `sequence` before reading a snapshot, then `wait_for_change` on a worker. Progress notifications coalesce. A subscriber can reread authoritative state after a sequence gap.
 
-Unattended catalog-wide policy triggers remain future work. Mounted source changes are handled through fresh catalog evidence or retry. Storage limits charge encoded payload bytes, including incomplete regional audio. SQLite page overhead, rollback journals and filesystem free space remain separate from this logical budget.
+Unattended catalog-wide policy triggers remain future work. Mounted source changes are handled through fresh catalog evidence or retry. Storage limits charge encoded payload bytes, including incomplete regional audio. SQLite page overhead, write-ahead logs and filesystem free space remain separate from this logical budget.
 
 Run `cargo test --locked -p analysis-core` for the headless lifecycle, CUE equivalence, AAC reconstruction, resource pressure, restart, source replacement, rollback and regional coverage regressions.
