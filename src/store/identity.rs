@@ -53,36 +53,6 @@ impl Revision {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_prefix_and_native_file_id_cannot_replace_payload_evidence() {
-        let revision = Revision {
-            size: 10,
-            modified: 20,
-            volume: Some(3),
-            index: Some(4),
-            digest: Some(50),
-            sample: None,
-        };
-        let current = Evidence {
-            volume: Some(3),
-            index: Some(4),
-            digest: 50,
-            sample: 60,
-            strong: true,
-        };
-        assert!(!revision.matches(10, 20, &current));
-        let verified = Revision {
-            sample: Some(current.sample),
-            ..revision
-        };
-        assert!(verified.matches(10, 20, &current));
-    }
-}
-
 fn digest(bytes: &[u8], size: u64) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in size.to_le_bytes().iter().chain(bytes) {
@@ -204,4 +174,34 @@ fn payload(file: &mut fs::File, head: &[u8], size: u64) -> Option<(u64, u64, Vec
         }
     }
     raw()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_and_native_file_id_cannot_replace_payload_evidence() {
+        let revision = Revision {
+            size: 10,
+            modified: 20,
+            volume: Some(3),
+            index: Some(4),
+            digest: Some(50),
+            sample: None,
+        };
+        let current = Evidence {
+            volume: Some(3),
+            index: Some(4),
+            digest: 50,
+            sample: 60,
+            strong: true,
+        };
+        assert!(!revision.matches(10, 20, &current));
+        let verified = Revision {
+            sample: Some(current.sample),
+            ..revision
+        };
+        assert!(verified.matches(10, 20, &current));
+    }
 }

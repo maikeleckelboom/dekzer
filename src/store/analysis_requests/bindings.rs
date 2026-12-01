@@ -28,16 +28,15 @@ impl BindingIssue {
         }
     }
     fn io(error: anyhow::Error) -> Self {
-        if let Some(io) = error.downcast_ref::<io::Error>() {
-            if matches!(
+        if let Some(io) = error.downcast_ref::<io::Error>()
+            && (matches!(
                 io.kind(),
                 io::ErrorKind::NotFound
                     | io::ErrorKind::PermissionDenied
                     | io::ErrorKind::WouldBlock
-            ) || matches!(io.raw_os_error(), Some(21 | 32 | 33))
-            {
-                return Self::Unavailable(error.to_string());
-            }
+            ) || matches!(io.raw_os_error(), Some(21 | 32 | 33)))
+        {
+            return Self::Unavailable(error.to_string());
         }
         Self::Failed(error.to_string())
     }

@@ -46,31 +46,6 @@ pub(crate) fn limits(profile: &Path) -> Result<Limits> {
     Ok(Settings::read(profile)?.limits)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {
-        let profile = tempfile::tempdir().unwrap();
-        assert!(
-            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::OnDemand
-        );
-        let file = profile.path().join("analysis-settings.json");
-        std::fs::write(
-            &file,
-            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
-        )
-        .unwrap();
-        let settings = Settings::read(profile.path()).unwrap();
-        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
-        assert_eq!(settings.limits.chapter_window, 1);
-        assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
-        std::fs::write(&file, b"{\"unknown\":true}").unwrap();
-        assert!(Settings::read(profile.path()).is_err());
-    }
-}
-
 struct State {
     profile: PathBuf,
     runtime: OnceLock<(Coordinator, PreviewPolicy)>,
@@ -210,5 +185,30 @@ impl PinnedStream {
                     end: d.end,
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {
+        let profile = tempfile::tempdir().unwrap();
+        assert!(
+            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::OnDemand
+        );
+        let file = profile.path().join("analysis-settings.json");
+        std::fs::write(
+            &file,
+            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
+        )
+        .unwrap();
+        let settings = Settings::read(profile.path()).unwrap();
+        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
+        assert_eq!(settings.limits.chapter_window, 1);
+        assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
+        std::fs::write(&file, b"{\"unknown\":true}").unwrap();
+        assert!(Settings::read(profile.path()).is_err());
     }
 }
