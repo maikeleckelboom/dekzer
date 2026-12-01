@@ -7,7 +7,10 @@ use std::{
     fs::File,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
@@ -92,11 +95,28 @@ impl AnalysisHost {
             foreground: Mutex::new(0),
         }));
         cx.set_global(host.clone());
+        let active = Arc::new(AtomicBool::new(true));
+        let quitting = active.clone();
+        cx.on_app_quit(move |_| {
+            quitting.store(false, Ordering::Release);
+            async {}
+        })
+        .detach();
         // Recover explicit work even when no waveform column or player is open.
         cx.background_executor()
             .spawn(async move {
-                if let Err(error) = host.coordinator() {
-                    eprintln!("Open musical analysis: {error:#}");
+                let alive = || active.load(Ordering::Acquire);
+                let recovery = host.coordinator().and_then(|coordinator| {
+                    crate::store::analysis_requests::recover_pending(
+                        &host.0.profile,
+                        coordinator,
+                        &alive,
+                    )
+                });
+                if let Err(error) = recovery
+                    && alive()
+                {
+                    eprintln!("Recover musical analysis: {error:#}");
                 }
             })
             .detach();
