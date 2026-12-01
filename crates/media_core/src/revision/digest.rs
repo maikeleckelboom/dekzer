@@ -13,6 +13,8 @@ pub(super) fn revisions(
     alive: &dyn Fn() -> bool,
 ) -> io::Result<(ContainerRevision, AudioRevision)> {
     let mut remaining = file.metadata()?.len();
+    #[cfg(all(test, windows))]
+    let file = super::reuse_tests::CountingReader(file);
     let mut input = BufReader::with_capacity(128 << 10, file);
     let mut raw = Sha256::new();
     let mut flac = Sha256::new();

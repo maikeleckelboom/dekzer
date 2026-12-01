@@ -5,30 +5,32 @@ use std::fs;
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NativeFile(pub i64, pub i64);
 
+#[cfg(windows)]
+pub(super) fn windows_file_id(file: &fs::File) -> Option<(u64, [u8; 16])> {
+    use std::{ffi::c_void, os::windows::io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx},
+    };
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the live file handle and sized output last through this call.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileIdInfo,
+            (&raw mut info).cast::<c_void>(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    }
+    .ok()?;
+    Some((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
 pub(super) fn same_open_object(first: &fs::File, second: &fs::File) -> std::io::Result<bool> {
     #[cfg(windows)]
     {
-        use std::{ffi::c_void, os::windows::io::AsRawHandle};
-        use windows::Win32::{
-            Foundation::HANDLE,
-            Storage::FileSystem::{FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx},
-        };
-        fn id(file: &fs::File) -> Option<(u64, [u8; 16])> {
-            let mut info = FILE_ID_INFO::default();
-            // SAFETY: the live file handle and sized output last through this call.
-            unsafe {
-                GetFileInformationByHandleEx(
-                    HANDLE(file.as_raw_handle()),
-                    FileIdInfo,
-                    (&raw mut info).cast::<c_void>(),
-                    size_of::<FILE_ID_INFO>() as u32,
-                )
-            }
-            .ok()?;
-            Some((info.VolumeSerialNumber, info.FileId.Identifier))
-        }
-        let a = id(first);
-        let b = id(second);
+        let a = windows_file_id(first);
+        let b = windows_file_id(second);
         if a.is_some() || b.is_some() {
             return Ok(a == b);
         }

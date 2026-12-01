@@ -1,10 +1,10 @@
 //! Strong content bindings for durable work. Browsing and playback retain the
 //! cheaper MediaSource::open path. Verification must run on a worker.
 mod digest;
-#[cfg(windows)]
-mod journal;
 mod mpeg;
 mod object;
+#[cfg(windows)]
+mod verification_cache;
 
 use crate::{MediaSource, check_active, invalid, unsupported};
 pub use object::NativeFile;
@@ -114,7 +114,7 @@ impl VerifiedSource {
         input.rewind()?;
         #[cfg(windows)]
         let (revision, audio) = match object {
-            Some(id) => journal::revisions(input, id, alive)?,
+            Some(_) => verification_cache::revisions(input, alive)?,
             None => digest::revisions(input, alive)?,
         };
         #[cfg(not(windows))]
@@ -193,3 +193,6 @@ impl VerifiedSource {
         Ok(())
     }
 }
+
+#[cfg(all(test, windows))]
+mod reuse_tests;
