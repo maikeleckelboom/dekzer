@@ -54,7 +54,7 @@ fn scope(words: &[String]) -> Result<Scope> {
         [kind, ids @ ..] if kind == "selection" => {
             ensure!(
                 !ids.is_empty() && ids.len() <= 4096,
-                "Select between 1 and 4096 recording IDs"
+                "Select between 1 and 4096 track IDs"
             );
             Ok(Scope::Selection(
                 ids.iter().map(|n| id(n)).collect::<Result<_>>()?,

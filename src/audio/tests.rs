@@ -1859,16 +1859,21 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
     Ok(())
 }
 
-#[test]
-fn restoring_beyond_the_catalog_estimate_preserves_the_reader_position() {
+fn headerless_mp3() -> Arc<Track> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("crates/media_core/tests/fixtures/headerless.mp3");
     let mut track = Track::file(path);
     assert!(track.read_tags());
+    Arc::new(track)
+}
+
+#[test]
+fn restoring_beyond_the_catalog_estimate_keeps_the_saved_position() {
+    let track = headerless_mp3();
     let saved = 39700. / 48000.;
     assert!(track.duration.unwrap() < saved);
     let mut queue = Queue::default();
-    queue.replace([Arc::new(track)].into_iter().collect(), 0);
+    queue.replace([track].into_iter().collect(), 0);
     let mut engine = Engine::default();
     engine
         .command(Command::Restore(Box::new(queue), saved))
@@ -1883,11 +1888,7 @@ fn restoring_beyond_the_catalog_estimate_preserves_the_reader_position() {
 #[ignore = "uses the silent Windows output endpoint"]
 fn resuming_a_saved_position_uses_the_measured_endpoint() {
     super::qualify_silently();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/media_core/tests/fixtures/headerless.mp3");
-    let mut track = Track::file(path);
-    assert!(track.read_tags());
-    let track = Arc::new(track);
+    let track = headerless_mp3();
     for (saved, expected) in [(39700., 39700.), (40320., 0.)] {
         let mut queue = Queue::default();
         queue.replace([track.clone()].into_iter().collect(), 0);

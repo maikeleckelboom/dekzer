@@ -200,6 +200,69 @@ impl VerifiedImage {
     }
 }
 
+/// An edited FLAC uses its effective front roles. Unedited files stay on the
+/// compact tag-reader path and need no container verification.
+pub(super) fn corrected_thumbnail(
+    roles: &[super::cover::PictureRole],
+    edge: u32,
+    active: &dyn Fn() -> bool,
+) -> Option<Option<image::DynamicImage>> {
+    use crate::store::artwork_edits::OwnerKind;
+    if roles.len() > 32 {
+        return Some(None);
+    }
+    let mut verified = None;
+    let mut corrections = std::collections::HashMap::new();
+    for role in roles {
+        let Ok(image) = role.pin.open(active) else {
+            continue;
+        };
+        let revision = *image.source().revision().as_bytes();
+        if verified
+            .as_ref()
+            .is_some_and(|(current, _)| *current != revision)
+        {
+            return Some(None);
+        }
+        let picture = image
+            .picture
+            .as_ref()
+            .expect("verified embedded occurrence");
+        corrections
+            .entry((role.pin.owner_kind(), picture.ordinal))
+            .and_modify(|role| *role = None)
+            .or_insert(Some(role.front));
+        verified = Some((revision, image));
+    }
+    let (_, image) = verified.filter(|_| corrections.values().any(Option::is_some))?;
+    let picture = (|| {
+        let source = image.source();
+        let pictures = source.flac_pictures(active).ok()?;
+        let mut fronts = pictures.iter().filter(|picture| {
+            (picture.mime.eq_ignore_ascii_case("image/jpeg")
+                || picture.mime.eq_ignore_ascii_case("image/png"))
+                && [OwnerKind::Disc, OwnerKind::Release]
+                    .into_iter()
+                    .find_map(|owner| {
+                        corrections
+                            .get(&(owner, picture.ordinal))
+                            .copied()
+                            .flatten()
+                    })
+                    .unwrap_or(picture.picture_type == 3)
+        });
+        let front = fronts.next()?;
+        if fronts.next().is_some() {
+            return None;
+        }
+        let (file, offset, length) = source.open_flac_picture(front).ok()?.into_range();
+        let pixels = artwork_image::from_range(file, offset, length, edge)?;
+        image.revalidate_while(active).ok()?;
+        Some(pixels)
+    })();
+    Some(picture)
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Descriptor {
     pub file: Option<i64>,
@@ -292,7 +355,7 @@ pub(super) fn enumerate(
         out.push(Descriptor {
             file: id,
             inferred_role: match p.picture_type {
-                3 => crate::release::artwork::Role::Front,
+                3 => crate::release::artwork::Role::FrontCover,
                 4 => crate::release::artwork::Role::Back,
                 6 => crate::release::artwork::Role::DiscLabel,
                 _ => crate::release::artwork::Role::Unclassified,
@@ -397,14 +460,25 @@ mod tests {
             ])
             .unwrap();
         }
-        let row = store.albums(Some(root), "").unwrap().remove(0);
-        assert_eq!(
-            row.selected_disc.as_ref().unwrap().digest,
-            row.selected_release.as_ref().unwrap().digest
-        );
-        let selected = row.selected_release.unwrap();
-        assert_eq!(selected.picture_source.as_deref(), Some(file.as_path()));
-        let loc = PictureLocator::parse(&selected.relative).unwrap().unwrap();
+        let plan = super::super::cover::album_plan(
+            &store,
+            &db,
+            album,
+            super::super::cover::View::Disc,
+            0,
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(plan.explicit.len(), 2);
+        for cover in plan.explicit {
+            let crate::artwork::ThumbnailSource::Pinned { pin, .. } = cover else {
+                panic!("Expected an embedded cover pin")
+            };
+            assert_eq!(pin.digest, *digest);
+            assert_eq!(pin.picture_source.as_deref(), Some(file.as_path()));
+            assert!(pin.thumbnail(64, &|| true).is_some());
+        }
+        let loc = PictureLocator::parse(Path::new(location)).unwrap().unwrap();
         let mut previous = loc.clone();
         previous.audio_scheme = "earlier-audio-scheme".into();
         assert!(VerifiedImage::embedded(&file, &previous, digest).is_ok());
@@ -425,7 +499,7 @@ mod tests {
             let recovered = gallery
                 .assets
                 .iter()
-                .find(|a| a.edit.as_ref().is_some_and(|e| e.primary))
+                .find(|a| a.edit.as_ref().is_some_and(|e| e.is_cover))
                 .unwrap();
             assert_ne!(recovered.path, recovered.edit.as_ref().unwrap().path);
             gallery
@@ -449,7 +523,21 @@ mod tests {
                     .edit
                     .as_ref()
                     .unwrap()
-                    .primary
+                    .is_cover
+            );
+            let plan = super::super::cover::album_plan(
+                &store,
+                &db,
+                album,
+                super::super::cover::View::Disc,
+                1,
+                &|| true,
+            )
+            .unwrap();
+            assert!(plan.explicit[0].render(64, &|| true).is_some());
+            assert!(
+                plan.embedded(&file, 1).render(64, &|| true).is_none(),
+                "The corrected booklet role must exclude the picture from automatic fronts"
             );
         }
         assert!(VerifiedImage::embedded(&file, &previous, digest).is_err());

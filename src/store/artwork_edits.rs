@@ -10,15 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub(crate) use super::musical_owners::OwnerKind;
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
-pub(crate) struct SelectedArtwork {
-    pub root: PathBuf,
-    pub relative: PathBuf,
-    pub digest: [u8; 32],
-    pub picture_source: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {
     pub catalog: String,
@@ -32,7 +24,8 @@ pub(crate) struct Edit {
     pub path: PathBuf,
     pub digest: String,
     pub role: Option<Role>,
-    pub primary: bool,
+    #[serde(rename = "primary")]
+    pub is_cover: bool,
     pub booklet_order: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -63,11 +56,13 @@ impl std::error::Error for PinState {}
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Change {
-    Select {
+    #[serde(rename = "select")]
+    SetCover {
         path: PathBuf,
         digest: String,
     },
-    ClearPrimary,
+    #[serde(rename = "clear_primary")]
+    ResetCover,
     SetRole {
         path: PathBuf,
         digest: String,
@@ -90,20 +85,20 @@ pub(crate) enum Change {
 impl Change {
     pub(crate) fn edit_location(&mut self) -> Option<(&mut PathBuf, &str)> {
         match self {
-            Self::Select { path, digest }
+            Self::SetCover { path, digest }
             | Self::SetRole { path, digest, .. }
             | Self::ClearRole { path, digest }
             | Self::SetBookletOrder { path, digest, .. }
             | Self::ClearBookletOrder { path, digest } => Some((path, digest)),
-            Self::ClearPrimary => None,
+            Self::ResetCover => None,
         }
     }
     pub fn location(&self) -> Option<(&Path, &str)> {
         match self {
-            Self::Select { path, digest }
+            Self::SetCover { path, digest }
             | Self::SetRole { path, digest, .. }
             | Self::SetBookletOrder { path, digest, .. } => Some((path, digest)),
-            Self::ClearPrimary | Self::ClearRole { .. } | Self::ClearBookletOrder { .. } => None,
+            Self::ResetCover | Self::ClearRole { .. } | Self::ClearBookletOrder { .. } => None,
         }
     }
 }
@@ -187,12 +182,12 @@ impl Store {
             ))
         })?;
         rows.map(|row| {
-            let (path, digest, role, primary, booklet_order) = row?;
+            let (path, digest, role, is_cover, booklet_order) = row?;
             Ok(Edit {
                 path: path.into(),
                 digest,
                 role: role.map(|json| serde_json::from_str(&json)).transpose()?,
-                primary,
+                is_cover,
                 booklet_order,
             })
         })
@@ -246,7 +241,7 @@ impl Store {
             changed == 1,
             "Artwork owner changed. Refresh its inventory before editing."
         );
-        if matches!(request.change, Change::Select { .. } | Change::ClearPrimary) {
+        if matches!(request.change, Change::SetCover { .. } | Change::ResetCover) {
             tx.execute(
                 "DELETE FROM artwork_edits WHERE owner=?1 AND chosen=1 AND role IS NULL",
                 [b.owner],
@@ -282,7 +277,7 @@ impl Store {
             ensure!(digest == hex(revision), "Selected artwork content changed");
             let args = params![b.owner, path, revision.as_slice()];
             match &request.change {
-                Change::Select { .. } => {
+                Change::SetCover { .. } => {
                     tx.execute(
                         "INSERT INTO artwork_edits(owner,path,digest,chosen) VALUES(?1,?2,?3,1)
                         ON CONFLICT(owner,path,digest) DO UPDATE SET chosen=1",
@@ -301,7 +296,7 @@ impl Store {
                 }
                 Change::ClearRole { .. }
                 | Change::ClearBookletOrder { .. }
-                | Change::ClearPrimary => unreachable!(),
+                | Change::ResetCover => unreachable!(),
             }
             src.revalidate()?;
         }

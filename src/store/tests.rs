@@ -530,7 +530,7 @@ fn search_and_disc_playback_share_exact_chapter_identity_across_relocation() {
         .unwrap();
     assert_eq!(image_section.len(), 1);
     assert_eq!(image_section[0].count, 1);
-    assert!(image_section[0].cover.is_none());
+
     assert_eq!(
         image_section[0].cue_image,
         Some(root.join("Album A/a.flac"))
@@ -1013,13 +1013,14 @@ fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_da
 }
 
 #[test]
-fn filtered_releases_keep_the_position_of_their_first_authored_disc() {
+fn filtered_release_surfaces_and_collection_playback_share_authored_order() {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music");
     releases(&music);
     for (folder, year) in [
         ("Vol I/CD1", 2005),
         ("Vol I/CD2", 1995),
+        ("Single/CD", 1990),
         ("Vol II/CD1", 1995),
         ("Vol II/CD2", 1995),
     ] {
@@ -1062,6 +1063,25 @@ fn filtered_releases_keep_the_position_of_their_first_authored_disc() {
     assert_eq!(
         store.collection_keys(query.scope, query.search).unwrap(),
         keys
+    );
+    let starts = store
+        .collection_keys(query.scope, "title:two".into())
+        .unwrap();
+    let titles: Vec<_> = store
+        .rows(query.scope, &starts)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.track.title.clone())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Single two",
+            "Vol II (CD1) two",
+            "Vol II (CD2) two",
+            "Vol I (CD1) two",
+            "Vol I (CD2) two",
+        ]
     );
 }
 
@@ -1245,38 +1265,6 @@ fn indexed_navigation_uses_the_unfiltered_shelf_and_excludes_removed_media() {
         .unwrap();
     assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 4);
     assert!(nodes.iter().all(|node| node.title != "Single"));
-}
-
-#[test]
-fn collection_playback_keeps_release_discs_together_even_when_their_years_differ() {
-    let dir = tempfile::tempdir().unwrap();
-    releases(dir.path());
-    let mut s = Store::memory();
-    let root = s.add_root(dir.path()).unwrap();
-    index(&mut s, root);
-    s.db.execute(
-        "UPDATE albums SET year = CASE title WHEN 'Vol I (CD1)' THEN 1980 WHEN 'Vol I (CD2)' THEN 2010 ELSE 1995 END",
-        [],
-    ).unwrap();
-    let keys = s
-        .collection_keys(Scope::Library(Some(root)), "two".into())
-        .unwrap();
-    let titles: Vec<_> = s
-        .rows(Scope::Library(Some(root)), &keys)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.track.title.clone())
-        .collect();
-    assert_eq!(
-        titles,
-        [
-            "Vol I (CD1) two",
-            "Vol I (CD2) two",
-            "Single two",
-            "Vol II (CD1) two",
-            "Vol II (CD2) two"
-        ]
-    );
 }
 
 #[test]
@@ -1754,9 +1742,9 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     index(&mut s, r);
     let rows = all(&s, Scope::Library(Some(r)));
     let track = |title: &str| titled(&rows, title).id;
-    let sheet = |folder: &str| Some(root.join(folder).join("disc.cue"));
-    // CD 2 of Vol I comes first, so it represents the release; CD 1 of the
-    // same release and a repeat of the single add nothing.
+    let member = |title: &str| titled(&rows, title).album;
+    // CD 2 puts Vol I first. Its cover still resolves from the canonical
+    // release, and another entry from that release adds no duplicate.
     let mix = s
         .create_playlist(
             "Mix",
@@ -1775,10 +1763,14 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let (id, sources) = &playlists[0];
     assert_eq!(*id, mix);
     assert_ne!(*id, empty);
-    let sheets: Vec<_> = sources.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = sources.iter().map(|c| c.album).collect();
     assert_eq!(
-        sheets,
-        [sheet("Vol I/CD2"), sheet("Single/CD"), sheet("Vol II/CD2")]
+        members,
+        [
+            member("Vol I (CD1) one"),
+            member("Single one"),
+            member("Vol II (CD1) one")
+        ]
     );
     assert_eq!(sources[0].source, root.join("Vol I/CD2/disc.flac"));
 
@@ -1795,19 +1787,27 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let only = s.playlist_artwork(Some(mix)).unwrap();
     assert_eq!(only.len(), 1);
     assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
-    let sheets: Vec<_> = only[0].1.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = only[0].1.iter().map(|c| c.album).collect();
     assert_eq!(
-        sheets,
-        [sheet("Vol II/CD2"), sheet("Vol I/CD2"), sheet("Single/CD")]
+        members,
+        [
+            member("Vol II (CD1) one"),
+            member("Vol I (CD1) one"),
+            member("Single one")
+        ]
     );
 
     // A collection offers its releases in folder order, each by its first disc.
     let collections = s.collection_artwork().unwrap();
     assert_eq!(collections.len(), 1);
-    let sheets: Vec<_> = collections[0].1.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = collections[0].1.iter().map(|c| c.album).collect();
     assert_eq!(
-        sheets,
-        [sheet("Single/CD"), sheet("Vol I/CD1"), sheet("Vol II/CD1")]
+        members,
+        [
+            member("Single one"),
+            member("Vol I (CD1) one"),
+            member("Vol II (CD1) one")
+        ]
     );
 }
 

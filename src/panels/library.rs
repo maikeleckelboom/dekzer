@@ -443,11 +443,9 @@ impl LibraryPanel {
                                 Router::open(&r, destination, false, w, cx)
                             }),
                         )
-                        .item(
-                            PopupMenuItem::new("Change Cover…").on_click(move |_, w, cx| {
-                                Editor::open(Subject::Collection(id), name.clone().into(), w, cx)
-                            }),
-                        )
+                        .item(PopupMenuItem::new("Appearance…").on_click(move |_, w, cx| {
+                            Editor::open(Subject::Collection(id), name.clone().into(), w, cx)
+                        }))
                         .item(PopupMenuItem::new("Rescan").disabled(scanning).on_click(
                             move |_, _, cx| {
                                 let _ = b.update(cx, |s, cx| {
@@ -755,7 +753,7 @@ pub(crate) fn playlist_editing(
     let name: SharedString = name.to_owned().into();
     let duplicate = catalog.clone();
     menu.item(
-        PopupMenuItem::new("Change Cover…")
+        PopupMenuItem::new("Appearance…")
             .on_click(move |_, w, cx| Editor::open(Subject::Playlist(id), name.clone(), w, cx)),
     )
     .item(

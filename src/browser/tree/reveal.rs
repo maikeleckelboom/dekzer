@@ -225,7 +225,7 @@ impl reader::Reader {
             let next = page
                 .more
                 .clone()
-                .ok_or_else(|| anyhow::anyhow!("Recording moved"))?;
+                .ok_or_else(|| anyhow::anyhow!("Track moved"))?;
             prefix.push(Slot::unloaded(cursor, page.pages[0].len));
             cursor = Some(next.clone());
             page = self.read(source.clone(), Some(next), cx).await?;
@@ -456,7 +456,7 @@ impl Browser {
                 for node in nodes {
                     let current = source
                         .take()
-                        .ok_or_else(|| anyhow::anyhow!("Invalid recording hierarchy"))?;
+                        .ok_or_else(|| anyhow::anyhow!("Invalid track hierarchy"))?;
                     source = node.source();
                     path.push(reader.locate(current, node.id, cx).await?);
                 }
@@ -501,7 +501,7 @@ impl Browser {
                             b.pump_tree(cx);
                             b.update_tree_playable(cx);
                         } else if center {
-                            w.push_notification("This recording is unavailable in the tree.", cx);
+                            w.push_notification("This track is unavailable in the tree.", cx);
                         }
                         cx.emit(ViewChanged);
                         cx.notify();

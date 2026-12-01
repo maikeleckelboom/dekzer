@@ -467,28 +467,22 @@ fn index_from_walk(
             let Some(anchor) = by_path.get(&g.anchor).and_then(|k| files.get(k)) else {
                 continue;
             };
-            let cover = g
-                .anchor
-                .parent()
-                .and_then(|dir| library::folder_cover(dir, |d| found.covers.get(d)))
-                .map(PathBuf::as_path);
             let tracks = g
                 .tracks
                 .iter()
                 .map(|t| enriched(db, t, by_path.get(&t.source).and_then(|k| files.get(k))))
                 .collect::<Result<Vec<_>>>()?;
             count += g.tracks.len();
-            prepared.push((g, tracks, anchor, cover));
+            prepared.push((g, tracks, anchor));
         }
         let tx = scan_transaction(db, root, generation, alive)?;
-        for (g, tracks, anchor, cover) in prepared {
+        for (g, tracks, anchor) in prepared {
             write_group(
                 &tx,
                 g,
                 &tracks,
                 anchor,
                 &|p| by_path.get(p).and_then(|k| files.get(k)),
-                cover,
                 generation,
             )?;
         }
@@ -551,7 +545,7 @@ fn index_from_walk(
         complete,
     };
     progress(Progress::Indexed(summary.clone()));
-    enrich(db, root, generation, &found.covers, cache, alive, progress)?;
+    enrich(db, root, generation, cache, alive, progress)?;
     let tx = Transaction::new_unchecked(&store.db, TransactionBehavior::Immediate)?;
     let current: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM roots WHERE id=?1 AND generation=?2)",
@@ -571,7 +565,6 @@ fn index_from_walk(
 struct Found {
     tracks: Vec<Arc<Track>>,
     observations: HashMap<PathBuf, FileInfo>,
-    covers: HashMap<PathBuf, PathBuf>,
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
 }
@@ -580,7 +573,6 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
     let mut found = Found {
         tracks: vec![],
         observations: HashMap::new(),
-        covers: HashMap::new(),
         incomplete: vec![],
         failed_sheets: HashSet::new(),
     };
@@ -596,9 +588,6 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
                 } else {
                     slots[i] = t;
                 }
-            }
-            for (folder, cover) in batch.covers {
-                found.covers.insert(folder, cover.path().to_owned());
             }
             found
                 .incomplete
@@ -662,7 +651,6 @@ fn write_group<'a>(
     tracks: &[Arc<Track>],
     anchor: &FileInfo,
     file: &dyn Fn(&Path) -> Option<&'a FileInfo>,
-    cover: Option<&Path>,
     generation: i64,
 ) -> Result<()> {
     let anchor_id = upsert_file(tx, anchor, generation)?;
@@ -676,7 +664,7 @@ fn write_group<'a>(
         } else {
             upsert_file(tx, source, generation)?
         };
-        let album = album_for(tx, t, group, anchor_id, anchor.owner, cover)?;
+        let album = album_for(tx, t, group, anchor_id, anchor.owner)?;
         upsert_track(
             tx,
             anchor_id,
@@ -750,7 +738,6 @@ fn album_for(
     group: &Group,
     anchor_id: i64,
     root: Option<RootId>,
-    cover: Option<&Path>,
 ) -> Result<AlbumId> {
     let folder = group.anchor.parent().unwrap_or(Path::new(""));
     let (key, title) = if group.sheet {
@@ -779,24 +766,16 @@ fn album_for(
     let sort_key = format!("{}\u{1}{}", path_key(folder), title.to_lowercase());
     Ok(tx
         .prepare_cached(
-            "INSERT INTO albums(key, root_id, title, year, folder, cover, sort_key)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO albums(key, root_id, title, year, folder, sort_key)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(key) DO UPDATE SET root_id = coalesce(excluded.root_id, root_id),
                 title = excluded.title, year = excluded.year,
-                folder = excluded.folder, cover = coalesce(excluded.cover, cover),
+                folder = excluded.folder,
                 sort_key = excluded.sort_key
              RETURNING id",
         )?
         .query_row(
-            params![
-                key,
-                root,
-                title,
-                t.year,
-                folder.to_string_lossy(),
-                cover.map(|c| c.to_string_lossy()),
-                sort_key
-            ],
+            params![key, root, title, t.year, folder.to_string_lossy(), sort_key],
             |r| r.get(0),
         )?)
 }
@@ -889,7 +868,6 @@ fn enrich(
     db: &mut Connection,
     root: RootId,
     generation: i64,
-    covers: &HashMap<PathBuf, PathBuf>,
     cache: Option<&Cache>,
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
@@ -983,12 +961,7 @@ fn enrich(
                     sheet: false,
                     tracks: vec![],
                 };
-                let cover = f
-                    .path
-                    .parent()
-                    .and_then(|d| library::folder_cover(d, |d| covers.get(d)))
-                    .map(PathBuf::as_path);
-                let album = album_for(&tx, &t, &group, f.id, Some(root), cover)?;
+                let album = album_for(&tx, &t, &group, f.id, Some(root))?;
                 let credit = super::artists::record_credits(&tx, &t)?;
                 tx.prepare_cached(
                     "UPDATE tracks SET title = ?2, artist = ?3, album = ?4, number = ?5,
@@ -1078,7 +1051,6 @@ pub(super) fn adopt(
             sources.get(path)
         }
     };
-    let cover = group.anchor.parent().and_then(library::find_cover);
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let tracks = group
         .tracks
@@ -1089,7 +1061,7 @@ pub(super) fn adopt(
         // Folder edits also reconcile chapters removed from the program.
         tx.execute("UPDATE tracks SET present = 0 WHERE anchor = (SELECT id FROM files WHERE path_key = ?1)", [&anchor.key])?;
     }
-    write_group(&tx, &group, &tracks, &anchor, &source, cover.as_deref(), 0)?;
+    write_group(&tx, &group, &tracks, &anchor, &source, 0)?;
     ensure!(alive(), super::Canceled);
     tx.commit()?;
     touched(&anchor.key);

@@ -174,7 +174,7 @@ impl PinnedStream {
     pub fn track(&self, track: &crate::library::Track) -> Result<Target> {
         ensure!(
             self.source.path() == track.source,
-            "Recording location changed"
+            "Audio source location changed"
         );
         self.stream.target(
             track

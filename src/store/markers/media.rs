@@ -24,7 +24,7 @@ struct Audio {
 
 impl Audio {
     fn open(source: &Source, alive: &dyn Fn() -> bool) -> Result<Self> {
-        ensure!(source.available, "Recording unavailable");
+        ensure!(source.available, "Audio source unavailable");
         let pin = VerifiedSource::open_while(&source.path, alive)?;
         ensure!(
             pin.object() == source.object && source.unchanged(),
@@ -137,7 +137,7 @@ impl MarkerLease {
     ) -> Result<Self> {
         ensure!(
             binding.locator == Locator::of(&segment.track),
-            "Marker recording changed"
+            "Cue point track changed"
         );
         let audio = Audio::open(&segment.source, alive)?;
         let frames = audio.frames(segment);

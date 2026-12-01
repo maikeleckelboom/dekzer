@@ -274,7 +274,7 @@ mod tests {
                 album,
                 &EditRequest {
                     binding,
-                    change: Change::Select {
+                    change: Change::SetCover {
                         path: path.into(),
                         digest: digest.clone(),
                     },
@@ -293,7 +293,7 @@ mod tests {
                     change: Change::SetRole {
                         path: path.into(),
                         digest: digest.clone(),
-                        role: artwork::Role::Front,
+                        role: artwork::Role::FrontCover,
                     },
                 },
                 Some(&source),
@@ -302,10 +302,19 @@ mod tests {
         drop(source);
         drop(store);
         let store = Store::open_inventory_reader(&db).unwrap();
-        let row = store.albums(Some(root), "").unwrap().remove(0);
-        let selected = row.selected_release.unwrap();
-        assert_eq!(selected.relative, path);
-        assert!(row.selected_disc.is_none());
+        let plan = super::super::cover::album_plan(
+            &store,
+            &db,
+            album,
+            super::super::cover::View::Release,
+            0,
+            &|| true,
+        )
+        .unwrap();
+        let [cover] = plan.explicit.as_slice() else {
+            panic!("Expected a release cover")
+        };
+        assert!(cover.render(128, &|| true).is_some());
         let original_time = file.metadata().unwrap().modified().unwrap();
         {
             let mut f = fs::OpenOptions::new()
@@ -316,12 +325,25 @@ mod tests {
             f.write_all(&image_bytes(170)).unwrap();
             f.set_modified(original_time).unwrap();
         }
-        let replacement = super::open_scoped(&selected.root, &selected.relative).unwrap();
-        assert_ne!(replacement.revision().as_bytes(), &selected.digest);
+        assert!(cover.render(128, &|| true).is_none());
+        let refreshed = super::super::cover::album_plan(
+            &store,
+            &db,
+            album,
+            super::super::cover::View::Release,
+            1,
+            &|| true,
+        )
+        .unwrap();
+        assert!(
+            refreshed
+                .candidates(None)
+                .all(|cover| cover.render(128, &|| true).is_none())
+        );
         let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
         let edits = store.artwork_edits(&binding).unwrap();
         assert_eq!(edits[0].digest, digest);
-        assert_eq!(edits[0].role, Some(artwork::Role::Front));
-        assert!(edits[0].primary);
+        assert_eq!(edits[0].role, Some(artwork::Role::FrontCover));
+        assert!(edits[0].is_cover);
     }
 }

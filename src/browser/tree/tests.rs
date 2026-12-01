@@ -1147,10 +1147,7 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     disc_number: Some(number),
                     authored: true,
                     folder: folder.join(format!("CD {number}")),
-                    cover: None,
                     cue_image: None,
-                    selected_disc: None,
-                    selected_release: None,
                     count: 0,
                     duration: 0.,
                     complete: true,
@@ -1231,12 +1228,6 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
         tree.pending.len(),
         tree.expansion().links.len()
     );
-}
-
-/// A silent mono recording of `seconds`, in the format of the other
-/// fixtures, long enough to show ordinary durations.
-fn write_quiet_wav(path: &Path, seconds: u32) {
-    write_wav(path, seconds);
 }
 
 /// Abstract generated artwork, so captures never show a real release's art.
@@ -1360,7 +1351,7 @@ fn seed_music_presentation() {
         }
         for (number, (title, artist, seconds)) in album.tracks.iter().enumerate() {
             let path = folder.join(format!("{:02} {title}.wav", number + 1));
-            write_quiet_wav(&path, *seconds);
+            write_wav(&path, *seconds);
             let mut tag = Tag::new(TagType::Id3v2);
             tag.set_title((*title).into());
             tag.set_artist((*artist).into());
@@ -1425,7 +1416,7 @@ fn seed_music_presentation() {
             ));
             at += 180 + (track as u32 * 37 + disc as u32 * 11) % 90;
         }
-        write_quiet_wav(&folder.join(format!("Live Set (CD{disc}).wav")), at);
+        write_wav(&folder.join(format!("Live Set (CD{disc}).wav")), at);
         fs::write(folder.join(format!("Live Set (CD{disc}).cue")), sheet).unwrap();
     }
     write_artwork(&live.join("cover.jpg"), 5);
@@ -1436,9 +1427,9 @@ fn seed_music_presentation() {
         ("Untitled Idea", 41),
         ("Voice Memo 3", 63),
     ] {
-        write_quiet_wav(&sketches.join(format!("{name}.wav")), seconds);
+        write_wav(&sketches.join(format!("{name}.wav")), seconds);
     }
-    write_quiet_wav(&library.join("Opening Notes.wav"), 74);
+    write_wav(&library.join("Opening Notes.wav"), 74);
     let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
     let id = store.add_root(&library).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();

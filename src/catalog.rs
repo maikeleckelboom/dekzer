@@ -11,8 +11,8 @@ use crate::{
     library::{DiscContext, Track, TrackList},
     queue::Selection,
     store::{
-        self, CoverSource, Handle, Locator, Mark, PlaylistId, Progress, RootId, Row, Scope, Store,
-        TrackId,
+        self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row,
+        Scope, Store, TrackId,
     },
 };
 use gpui_kit::{prelude::*, *};
@@ -96,7 +96,7 @@ impl PlaylistSource {
                 .map(|(_, track)| track)
                 .collect(),
         };
-        anyhow::ensure!(!ids.is_empty(), "This item has no recordings to add.");
+        anyhow::ensure!(!ids.is_empty(), "This item has no tracks to add.");
         Ok(ids)
     }
 }
@@ -160,7 +160,7 @@ impl ListeningList {
             }
         }
         let start = if chosen.is_some() {
-            start.ok_or_else(|| anyhow::anyhow!("The selected recording is unavailable."))?
+            start.ok_or_else(|| anyhow::anyhow!("The selected track is unavailable."))?
         } else {
             0
         };
@@ -311,7 +311,7 @@ pub struct Catalog {
     pub collections: Vec<Collection>,
     pub playlists: Vec<store::Playlist>,
     /// Each subject's artwork candidates, as [`store::artwork`] chooses them.
-    artwork: HashMap<Subject, Arc<[CoverSource]>>,
+    artwork: HashMap<Subject, Arc<[ReleaseCoverCandidate]>>,
     /// Advances whenever the candidates are read again, so cover files that
     /// appeared since are found.
     pub artwork_revision: u64,
@@ -329,7 +329,6 @@ pub struct Catalog {
     playing_lookup: store::Ticket,
     playing_track: Option<Arc<Track>>,
     playing_disc: Option<store::query::RegisteredDisc>,
-    playing_cover: Option<store::artwork_edits::SelectedArtwork>,
     artwork_watch: Option<Task<()>>,
 }
 
@@ -364,7 +363,6 @@ impl Catalog {
             playing_lookup: Default::default(),
             playing_track: None,
             playing_disc: None,
-            playing_cover: None,
             artwork_watch: None,
         };
         this.load(true, cx);
@@ -587,7 +585,7 @@ impl Catalog {
                     seen = revision;
                     if this
                         .update(cx, |c, cx| {
-                            c.index_playing(c.playing_track.clone(), true, cx);
+                            c.artwork_revision += 1;
                             cx.emit(CatalogEvent::ArtworkChanged);
                             cx.notify();
                         })
@@ -664,7 +662,7 @@ impl Catalog {
     fn replace_artwork(
         &mut self,
         replaced: impl Fn(Subject) -> bool,
-        artwork: Vec<(i64, Vec<CoverSource>)>,
+        artwork: Vec<(i64, Vec<ReleaseCoverCandidate>)>,
         subject: fn(i64) -> Subject,
     ) {
         self.artwork.retain(|s, _| !replaced(*s));
@@ -675,7 +673,7 @@ impl Catalog {
         );
     }
     /// The releases whose covers can stand for `subject`, in owned order.
-    pub fn artwork(&self, subject: Subject) -> Arc<[CoverSource]> {
+    pub fn artwork(&self, subject: Subject) -> Arc<[ReleaseCoverCandidate]> {
         self.artwork.get(&subject).cloned().unwrap_or_default()
     }
     fn set_marks(&mut self, marks: Vec<store::TrackMark>) {
@@ -711,25 +709,17 @@ impl Catalog {
         let revision = self.playing_lookup.next();
         self.playing_track = track.clone();
         self.playing_disc = None;
-        self.playing_cover = None;
         let (Some(store), Some(track)) = (&self.store, track) else {
             return;
         };
         let lookup = store.query(&self.playing_lookup, revision, move |s| {
-            let disc = s.registered_disc(&track)?;
-            let cover = disc
-                .as_ref()
-                .map(|d| s.playing_cover(d.album))
-                .transpose()?
-                .flatten();
-            Ok((disc, cover))
+            s.registered_disc(&track)
         });
         cx.spawn(async move |this, cx| {
-            let (disc, cover) = lookup.await.unwrap_or_default();
+            let disc = lookup.await.unwrap_or_default();
             let _ = this.update(cx, |c, cx| {
                 if c.playing_lookup.is_current(revision) {
                     c.playing_disc = disc;
-                    c.playing_cover = cover;
                     cx.emit(CatalogEvent::PlayingDisc { refresh });
                 }
             });
@@ -740,14 +730,6 @@ impl Catalog {
     pub fn playing_disc(&self, track: &Track) -> Option<&store::query::RegisteredDisc> {
         self.playing_track.as_ref().filter(|t| t.same_item(track))?;
         self.playing_disc.as_ref()
-    }
-
-    pub(crate) fn playing_cover(
-        &self,
-        track: &Track,
-    ) -> Option<store::artwork_edits::SelectedArtwork> {
-        self.playing_disc(track)?;
-        self.playing_cover.clone()
     }
 
     pub fn collection(&self, id: RootId) -> Option<&Collection> {

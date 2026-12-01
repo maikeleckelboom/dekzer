@@ -45,7 +45,7 @@ mod tests;
 mod worker;
 
 pub use artists::{ArtistId, ArtistRow};
-pub use artwork::CoverSource;
+pub use artwork::ReleaseCoverCandidate;
 pub use identity::NativeFile;
 pub use index::{Progress, Summary, index_root};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
@@ -118,6 +118,22 @@ impl Locator {
     }
 }
 
+/// A catalog ID is authoritative once assigned. A locator can discover an
+/// ID only for a track that does not already have one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum TrackLookup {
+    Id(TrackId),
+    Locator(Locator),
+}
+
+impl From<&Track> for TrackLookup {
+    fn from(track: &Track) -> Self {
+        track
+            .library_id
+            .map_or_else(|| Self::Locator(Locator::of(track)), Self::Id)
+    }
+}
+
 /// The listener's marks on a track. Rating 0 means unrated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mark {
@@ -132,7 +148,7 @@ pub struct Row {
     pub key: i64,
     pub id: TrackId,
     pub track: Arc<Track>,
-    pub cover: Option<PathBuf>,
+    pub album: Option<AlbumId>,
     /// False when the last scan could not find the track or its source.
     pub available: bool,
     pub root: Option<RootId>,

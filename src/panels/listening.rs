@@ -579,7 +579,7 @@ impl TableDelegate for HistoryTable {
     }
     fn column(&self, col: usize, _: &App) -> Column {
         let (name, width) = [
-            ("Recording", 220.),
+            ("Track", 220.),
             ("Started", 145.),
             ("Listened", 79.),
             ("Counted", 78.),
@@ -759,7 +759,7 @@ impl Stats {
         if let Some(browser) = self.router.read(cx).active() {
             browser.update(cx, |b, cx| b.reveal_recording(id, &self.router, w, cx));
         } else {
-            w.push_notification("Open a Music Browser to show this recording.", cx);
+            w.push_notification("Open a Music Browser to show this track.", cx);
         }
     }
     fn invalidate(&mut self, cx: &mut Context<Self>) {
@@ -881,7 +881,7 @@ impl Render for Stats {
                     [
                         ("Listening time", long_duration(stats.totals.credited_us)),
                         ("Qualified plays", grouped_count(stats.totals.plays)),
-                        ("Recordings", grouped_count(stats.recordings)),
+                        ("Tracks", grouped_count(stats.recordings)),
                         ("Artists", grouped_count(stats.artists)),
                         ("Releases", grouped_count(stats.releases)),
                     ]
@@ -900,7 +900,7 @@ impl Render for Stats {
                     .p_3()
                     .child(summary)
                     .child(activity(&stats.days, cx))
-                    .child(ranking("Recordings", &stats.tracks, prefs.by_time, cx))
+                    .child(ranking("Tracks", &stats.tracks, prefs.by_time, cx))
                     .child(ranking("Artists", &stats.performers, prefs.by_time, cx))
                     .child(ranking("Releases", &stats.albums, prefs.by_time, cx))
                     .into_any_element()

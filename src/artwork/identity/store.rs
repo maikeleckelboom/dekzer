@@ -30,7 +30,7 @@
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
 use super::model::{Choices, Identity, Subject};
-use crate::artwork::CoverFile;
+use crate::artwork::ThumbnailSource;
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -326,7 +326,11 @@ impl Ledger {
     /// Stores a prepared image and makes it `subject`'s identity in one
     /// transaction. A picture already stored is referred to again when its
     /// file still holds exactly that content.
-    pub fn adopt(&mut self, subject: Subject, image: &Prepared) -> Result<(String, CoverFile)> {
+    pub fn adopt(
+        &mut self,
+        subject: Subject,
+        image: &Prepared,
+    ) -> Result<(String, ThumbnailSource)> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -367,7 +371,7 @@ impl Ledger {
         };
         let identity = Identity::Image { file: file.clone() };
         let released = write(&tx, subject, Some(&identity))?;
-        let cover = CoverFile::new(self.dir.join(&file)).context("Read the stored image")?;
+        let cover = ThumbnailSource::new(self.dir.join(&file)).context("Read the stored image")?;
         commit(tx, &self.faults)?;
         self.cleanup(released);
         Ok((file, cover))
@@ -525,11 +529,11 @@ impl Ledger {
     }
 
     /// Looks up authored images by name. `None` is an image that is gone.
-    pub fn locate(&self, names: Vec<String>) -> Vec<(String, Option<CoverFile>)> {
+    pub fn locate(&self, names: Vec<String>) -> Vec<(String, Option<ThumbnailSource>)> {
         names
             .into_iter()
             .map(|name| {
-                let file = image_path(&self.dir, &name).and_then(CoverFile::new);
+                let file = image_path(&self.dir, &name).and_then(ThumbnailSource::new);
                 (name, file)
             })
             .collect()

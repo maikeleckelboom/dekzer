@@ -297,7 +297,7 @@ fn surface_at_width(
         .key_context("DataTable")
         .track_focus(&focus)
         .role(Role::Grid)
-        .aria_label("Recordings")
+        .aria_label("Track list")
         .aria_row_count(count)
         .aria_column_count(1)
         .on_action(move |_: &SelectUp, w, cx| up(w, cx))

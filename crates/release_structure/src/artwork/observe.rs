@@ -29,6 +29,28 @@ pub fn inventory(
     budget: Budget,
     active: impl Fn() -> bool,
 ) -> Manifest {
+    observe(scope, policy, budget, active, None)
+}
+
+/// Keep only raster front suggestions and locations with saved cover or role
+/// edits. Traverse the same names so ambiguity and coverage mean the same thing.
+pub fn cover_inventory(
+    scope: &Scope,
+    policy: &Conventions,
+    budget: Budget,
+    active: impl Fn() -> bool,
+    edited: &std::collections::HashSet<&Path>,
+) -> Manifest {
+    observe(scope, policy, budget, active, Some(edited))
+}
+
+fn observe(
+    scope: &Scope,
+    policy: &Conventions,
+    budget: Budget,
+    active: impl Fn() -> bool,
+    edited: Option<&std::collections::HashSet<&Path>>,
+) -> Manifest {
     let mut result = Manifest::default();
     let mut folders = BTreeMap::from([(scope.root.clone(), (Owner::Release, 0usize))]);
     for (&disc, folder) in &scope.discs {
@@ -102,11 +124,25 @@ pub fn inventory(
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or_default();
+                let relative = local.join(name);
+                if let Some(edited) = edited
+                    && !edited.contains(relative.as_path())
+                    && !(["jpg", "jpeg", "png"]
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(ext))
+                        && policy.front(&folder, stem).0)
+                {
+                    continue;
+                }
                 let (owner, role, rule_origin) =
                     classify(stem, ext, &owner, scope, policy, &folder);
                 result.assets.push(Candidate {
-                    path: local.join(name),
-                    encoded_length: entry.metadata().ok().map(|m| m.len()),
+                    path: relative,
+                    encoded_length: edited
+                        .is_none()
+                        .then(|| entry.metadata().ok())
+                        .flatten()
+                        .map(|m| m.len()),
                     owner,
                     role,
                     rule_origin,
@@ -222,7 +258,7 @@ fn classify(
         }
     } else if front {
         evidence = origin.map(Path::to_owned);
-        Role::Front
+        Role::FrontCover
     } else if words.last() == Some(&"proof") {
         Role::Proof
     } else if let Some((number, side)) = crate::disc_folder(stem) {

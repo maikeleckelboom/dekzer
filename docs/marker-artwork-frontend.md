@@ -1,8 +1,10 @@
 # Frontend integration for cue points and release artwork
 
+Use the design specification for the accepted frontend work that still awaits implementation. This handoff documents the current cue point and artwork contracts. [Frontend implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation)
+
 ## Cue points
 
-A saved cue point belongs to a logical catalog recording. Two playlist entries for that recording share its points. A standalone disc image and an authored CUE chapter over the same file have separate owners. The marker stores an integer frame in the selected, trimmed source stream. The binding includes the qualified audio revision, stream, rate, source length and half-open chapter interval. The playback device and waveform viewport supply no persistent coordinates.
+A saved cue point belongs to a catalog track. Two playlist entries for that track share its points. A standalone disc image and an authored CUE chapter over the same file have separate owners. The marker stores an integer frame in the selected, trimmed source stream. The binding includes the qualified audio revision, stream, rate, source length and half-open chapter interval. The playback device and waveform viewport supply no persistent coordinates.
 
 Use the player's captured marker actions for add, edit, move, remove and navigation. The store verifies media on a worker and checks the expected marker revision. The player supplies the queue occurrence and seek fence. The existing program seek preserves playing or paused intent. The overlay consumes the projected snapshot separately from the waveform evidence. See [the marker interaction contract](musical-markers-ui.md).
 
@@ -14,9 +16,13 @@ Use `with_pictures(file_id, active)` on a worker to expand a listed backing file
 
 Subscribe to `CatalogEvent::ArtworkChanged` and relevant catalog content or membership changes. On a worker call `observe()`. For `EditsChanged`, use `refresh_edits` on the existing inventory. For `MembershipChanged`, reopen the owner. For `Unavailable`, suspend delivery and retain the saved selection. An explicit media refresh reruns name discovery for changed external files. The catalog observes a committed revision shared with the headless editor.
 
+## Cover and role controls
+
+Use **Artwork** for the gallery and **Artwork role** for classification. Show **Set as cover** and **Reset cover** as separate actions from role editing. Render the `front` role as **Front cover**. A selection identifies the owner's cover occurrence and leaves its inferred or corrected role in place. A detached selection remains saved while representative surfaces fall through to their next candidate. Use the existing cover resolver for representative images and the gallery delivery service for explicit occurrence renditions. Playlist and collection **Appearance** uses **Release Covers** for its composition mode. [Cover precedence and scope](release-artwork.md#cover-resolution)
+
 ## Edit and navigate
 
-On a worker, use `edit_digest(path, active)` for the current row. Supply the snapshot's binding, occurrence and verified digest in an `EditRequest`, then call `Gallery::commit`. Attachment role edits can verify larger files than the raster decoder admits. Read a fresh binding after success. A stale binding or changed file requires a new observation before retrying. `select` and `clear_primary` change the owner's cover. `set_role` and `clear_role` change its role. To correct printed pages, use `BookletPage { first, last }`. Equal endpoints describe one page. A larger inclusive span describes one intact scan.
+On a worker, use `edit_digest(path, active)` for the current row. Supply the snapshot's binding, occurrence and verified digest in an `EditRequest`, then call `Gallery::commit`. Attachment role edits can verify larger files than the raster decoder admits. Read a fresh binding after success. A stale binding or changed file requires a new observation before retrying. `Change::SetCover` and `Change::ResetCover` use the existing `select` and `clear_primary` operation names. The report's `edit.primary` field identifies the stored cover choice. `set_role` and `clear_role` change its role. To correct printed pages, use `BookletPage { first, last }`. Equal endpoints describe one page. A larger inclusive span describes one intact scan.
 
 Use the `booklet` index list for previous and next. Its indexes belong to one snapshot. Restore reader position using the occurrence identity after refresh. `set_booklet_order` assigns a verified entry an explicit rank and `clear_booklet_order` restores inferred order. Ranked entries form an ordered prefix. Other entries follow in printed order, with cover/end sheets included. Show inventory issues beside usable entries. Show `detached_edits` separately when a saved occurrence is missing, changed, ambiguous or waiting on embedded enumeration.
 
@@ -41,6 +47,8 @@ For headless integration on a disposable catalog, use `--artwork-gallery DATABAS
 
 ## Representative media
 
+These observations come from the integrated gallery foundations. [Integrated revision](https://github.com/maikeleckelboom/dekzer/blob/e59877028d048ec37733a8aee7cfcce3d9238504/docs/marker-artwork-frontend.md)
+
 The Thunderdome CD Collection contained 820 JPEGs. Its largest image, Green 2003's `Covers/3-4.jpg`, is a 14,768,958-byte baseline JPEG. On this Windows machine the optimized decoder produced the following single-sample timings. They exclude catalog verification and UI texture upload.
 
 | Size | Raster | Pixel bytes | Decode and size |
@@ -50,6 +58,6 @@ The Thunderdome CD Collection contained 820 JPEGs. Its largest image, Green 2003
 | Fullscreen | 3,840 × 1,716 | 19,768,320 | 323 ms |
 | Original | 6,996 × 3,127 | 65,629,476 | 154 ms |
 
-The four sequential requests peaked at an observed 90,939,392 bytes of process working set. In a separate optimized application test, verified delivery of the original took 178 ms, including the worker-to-view handoff. A second request returned the same raster in 27 ms with fresh verification. During the first request, a playing seek to 15 seconds completed in 2.5 ms on the silent Windows transport. These figures are single observations on this machine. Panning reuses the held raster without a worker request. Larger-than-budget scans require a future delivery strategy. Gallery layout, reader gestures, slideshow behavior and cue-point shortcuts remain presentation work.
+The four sequential requests peaked at an observed 90,939,392 bytes of process working set. In a separate optimized application test, verified delivery of the original took 178 ms, including the worker-to-view handoff. A second request returned the same raster in 27 ms with fresh verification. During the first request, a playing seek to 15 seconds completed in 2.5 ms on the silent Windows transport. These figures are single observations on this machine. Panning reuses the held raster without a worker request. Larger-than-budget scans require a future delivery strategy. Gallery layout, reader gestures and slideshow behavior remain presentation work. The player already binds cue-point actions.
 
 The four-disc Final Exam inventory returned 22 release assets, 13 in the first disc view and nine booklet entries with complete coverage. Its front cover, seven printed spreads (pages 1–14) and back cover remain nine navigable images.

@@ -1011,7 +1011,7 @@ impl Browser {
         let cover = div()
             .id("playlist-identity")
             .role(Role::Button)
-            .aria_label("Change Cover…")
+            .aria_label("Appearance…")
             .focusable()
             .tab_stop(true)
             .flex_shrink_0()
@@ -1021,9 +1021,7 @@ impl Browser {
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
             .when(!compact, |d| d.shadow_md())
-            .tooltip(|w, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Change Cover…").build(w, cx)
-            })
+            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Appearance…").build(w, cx))
             .on_click(move |_, w, cx| {
                 Editor::open(Subject::Playlist(id), editor_name.clone(), w, cx)
             })
@@ -1109,7 +1107,7 @@ impl Browser {
         let delegate = table.delegate();
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
-        let revision = delegate.artwork_revision;
+        let revision = delegate.cover_revision(cx);
         let playback = discs
             .iter()
             .find_map(|disc| delegate.disc_playback(disc, cx));
@@ -1117,9 +1115,18 @@ impl Browser {
         let width = f32::from(width);
         let edge = (width * 0.21).round().clamp(60., 100.);
         let title_size = (width * 0.06).clamp(size::TITLE + 4., size::RELEASE_TITLE);
-        let art = discs
-            .iter()
-            .find_map(|disc| disc.section_cover(edge, revision, window, cx))
+        let is_member = first.release.is_some() || self.membership.is_some();
+        let view = if is_member
+            && (matches!(delegate.folder_page, Some(crate::collection::Page::Disc(_)))
+                || matches!(self.scope(), Some(crate::store::Scope::Album(_))))
+        {
+            crate::artwork::cover::View::Disc
+        } else {
+            crate::artwork::cover::View::Release
+        };
+        let art = first
+            .cover_query(view, revision)
+            .and_then(|query| query.image(None, edge, window, cx))
             .map(|(_, image)| image);
         let release = first.release.clone().or_else(|| self.membership.clone());
         let title = release
@@ -1564,7 +1571,7 @@ impl Render for Browser {
                 .child(crate::table::browser_table(
                     &self.table,
                     row_height,
-                    "Recordings",
+                    "Track list",
                 ))
                 .children(focus_outline(focused, &m)),
         )

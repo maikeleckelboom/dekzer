@@ -183,16 +183,6 @@ pub fn folder_disc_number(file: &Path) -> Option<u32> {
     crate::release::disc_folder(file.parent()?.file_name()?.to_str()?).map(|(n, _)| n)
 }
 
-/// The artwork of the folder `dir`, or, for a disc folder such as `CD 2`
-/// without its own, of the release folder that holds it. Track rows resolve
-/// their covers by the same rule.
-pub fn folder_cover<'a, T>(dir: &Path, covers: impl Fn(&Path) -> Option<&'a T>) -> Option<&'a T> {
-    covers(dir).or_else(|| {
-        crate::release::disc_folder(dir.file_name()?.to_str()?)?;
-        covers(dir.parent()?)
-    })
-}
-
 pub fn name(path: &Path) -> String {
     path.file_stem()
         .unwrap_or(path.as_os_str())
@@ -218,7 +208,6 @@ pub fn folder_name(path: &Path) -> String {
 pub struct Folder {
     pub dirs: Vec<PathBuf>,
     pub tracks: Vec<Track>,
-    pub cover: Option<PathBuf>,
     pub notices: Vec<String>,
     /// False when an entry of the folder could not be read.
     pub complete: bool,
@@ -230,7 +219,6 @@ impl Default for Folder {
         Self {
             dirs: vec![],
             tracks: vec![],
-            cover: None,
             notices: vec![],
             complete: true,
             failed_sheets: vec![],
@@ -286,14 +274,6 @@ pub(crate) fn browse_with(
             files.push(p);
         } else if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("cue")) {
             discs.push(p);
-        } else if let Some(rank) = cover_rank(&p)
-            && folder
-                .cover
-                .as_ref()
-                .and_then(|c| cover_rank(c))
-                .is_none_or(|r| rank < r)
-        {
-            folder.cover = Some(p);
         }
     }
     sort_by_name(&mut folder.dirs, folder_name);
@@ -412,30 +392,6 @@ pub(crate) fn browse_files(
     );
     folder.tracks = tracks;
     Ok(folder)
-}
-
-/// The folder's cover image, by the same preference as a folder listing.
-pub fn find_cover(dir: &Path) -> Option<PathBuf> {
-    cover_paths(dir).find(|p| p.is_file())
-}
-pub(crate) fn cover_paths(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    COVERS.iter().map(|n| dir.join(n))
-}
-
-const COVERS: [&str; 6] = [
-    "cover.jpg",
-    "folder.jpg",
-    "front.jpg",
-    "cover.png",
-    "folder.png",
-    "front.png",
-];
-
-fn cover_rank(path: &Path) -> Option<usize> {
-    let name = path.file_name()?.to_str()?;
-    COVERS
-        .iter()
-        .position(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 /// Folders that browsing and recursive discovery pass over: hidden and system
@@ -611,7 +567,6 @@ pub struct FolderListing {
     pub next_dir: Option<String>,
     /// Present once every subfolder is listed.
     pub files: Option<ListedFiles>,
-    pub cover: Option<PathBuf>,
     pub notices: Vec<String>,
     pub complete: bool,
 }
@@ -646,7 +601,6 @@ pub fn list_page(
     let mut files = Window::new(files_after, limit);
     files.inclusive = matches!(after, Some(ListingCursor::AtFile(_)));
     let mut all_files: Option<Vec<PathBuf>> = Some(Vec::new());
-    let mut cover: Option<PathBuf> = None;
     let mut notices = Vec::new();
     let mut complete = true;
     let mut visited = 0usize;
@@ -700,13 +654,6 @@ pub fn list_page(
                     all_files = None;
                 }
             }
-        } else if let Some(rank) = cover_rank(&p)
-            && cover
-                .as_ref()
-                .and_then(|c| cover_rank(c))
-                .is_none_or(|r| rank < r)
-        {
-            cover = Some(p);
         }
     }
     anyhow::ensure!(current(), crate::store::Canceled);
@@ -737,7 +684,6 @@ pub fn list_page(
         dirs: dirs.into_iter().map(|(_, p)| p).collect(),
         next_dir: next_dir.flatten(),
         files,
-        cover,
         notices,
         complete,
     })

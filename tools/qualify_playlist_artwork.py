@@ -29,7 +29,6 @@ def fixture(test_exe, output):
             path = Path(folder).resolve() / "cover.png"
             assert output in path.parents
             Image.new("RGB", (192, 192), (album * 31 % 256, 60, album * 71 % 256)).save(path)
-            db.execute("UPDATE albums SET cover=? WHERE id=?", (str(path), album))
         large = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES('Long Set',0,0)").lastrowid
         for index in range(128):
             playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES(?,0,0)",

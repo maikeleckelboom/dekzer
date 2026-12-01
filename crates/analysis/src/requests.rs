@@ -32,12 +32,12 @@ impl Scope {
                 ids.dedup();
                 ensure!(
                     !ids.is_empty() && ids.len() <= 4096,
-                    "Selection must contain 1 to 4096 distinct recordings"
+                    "Selection must contain 1 to 4096 distinct tracks"
                 );
             }
             Scope::Region { first, end, .. } => ensure!(
                 *first < *end && *end <= i64::MAX as u64,
-                "Invalid recording region"
+                "Invalid track region"
             ),
             Scope::BoundMembers => anyhow::bail!("Direct membership uses submit"),
             _ => {}
@@ -256,7 +256,7 @@ impl Coordinator {
             let item = member.binding(&tx, r.output)?;
             ensure!(
                 r.scope.admits(item.recording),
-                "Recording falls outside the explicit selection"
+                "Track falls outside the explicit selection"
             );
             let changed=tx.execute("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
                 ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
@@ -265,7 +265,7 @@ impl Coordinator {
                 params![r.id.0,item.recording,item.job,item.state,item.detail])?;
             ensure!(
                 changed == 1,
-                "Conflicting recording observations in one snapshot"
+                "Conflicting track observations in one snapshot"
             );
         }
         tx.commit()?;
@@ -333,7 +333,7 @@ impl Coordinator {
             let eligible: bool = tx.query_row(
                 "SELECT needs_reconciliation FROM member_status WHERE request=? AND recording=?",
                 params![id.0,recording], |row| row.get(0)
-            ).optional()?.context("Recording is outside sealed membership")?;
+            ).optional()?.context("Track is outside sealed membership")?;
             if !eligible {
                 continue;
             }

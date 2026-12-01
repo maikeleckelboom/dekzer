@@ -4,14 +4,14 @@ mod conventions;
 mod observe;
 
 pub use conventions::{Conventions, FolderRule};
-pub use observe::{Budget, inventory};
+pub use observe::{Budget, cover_inventory, inventory};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Scope {
     root: PathBuf,
     discs: BTreeMap<u32, PathBuf>,
@@ -61,6 +61,14 @@ impl Scope {
     pub fn root(&self) -> &Path {
         &self.root
     }
+
+    pub fn first_disc(&self) -> u32 {
+        *self
+            .discs
+            .first_key_value()
+            .expect("nonempty artwork scope")
+            .0
+    }
 }
 
 pub fn single_disc_parent(folder: &Path) -> Option<&Path> {
@@ -83,14 +91,18 @@ pub enum Owner {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    Front,
+    #[serde(rename = "front")]
+    FrontCover,
     Back,
     DiscLabel,
     DiscReverse,
     Inlay,
     BookletFront,
     BookletBack,
-    BookletPage { first: u32, last: u32 },
+    BookletPage {
+        first: u32,
+        last: u32,
+    },
     BookletDocument,
     Proof,
     Unclassified,
@@ -119,13 +131,30 @@ pub struct Manifest {
 impl Manifest {
     /// Auto selection requires complete coverage and an unambiguous owner front.
     pub fn front(&self, owner: &Owner) -> Option<&Candidate> {
+        self.front_with(owner, |a| Some(&a.role))
+    }
+
+    /// Resolve a front after applying this owner's verified role corrections.
+    pub fn front_with<'a>(
+        &'a self,
+        owner: &Owner,
+        role: impl Fn(&'a Candidate) -> Option<&'a Role>,
+    ) -> Option<&'a Candidate> {
         if !self.issues.is_empty() || owner == &Owner::Unresolved {
             return None;
         }
-        let mut fronts = self
-            .assets
-            .iter()
-            .filter(|a| &a.owner == owner && a.role == Role::Front);
+        let mut fronts = self.assets.iter().filter(|a| {
+            &a.owner == owner
+                && a.path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        ["jpg", "jpeg", "png"]
+                            .iter()
+                            .any(|e| e.eq_ignore_ascii_case(ext))
+                    })
+                && role(a) == Some(&Role::FrontCover)
+        });
         let first = fronts.next()?;
         fronts.next().is_none().then_some(first)
     }

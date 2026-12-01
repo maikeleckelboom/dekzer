@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "title={:?} artist={:?} cover_bytes={} tags_us={}",
             tags.title,
             tags.artist,
-            tags.cover.as_ref().map_or(0, Vec::len),
+            tags.embedded_picture.as_ref().map_or(0, Vec::len),
             now.elapsed().as_micros()
         );
     }

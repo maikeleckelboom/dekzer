@@ -185,7 +185,7 @@ def journey(exe, library, name, output):
         wait_for(process, "Pause")
         results["play_playlist"] = True
 
-        click_control(hwnd, wait_for(process, "Change Cover…")[1])
+        click_control(hwnd, wait_for(process, "Appearance…")[1])
         wait_for(process, "Reset to Default")
         click_control(hwnd, wait_for(process, "Image")[1])
         # Cancel changes nothing.

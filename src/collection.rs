@@ -2,7 +2,10 @@
 //! Two identically titled rips in different folders remain distinct.
 use crate::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
 use crate::{
-    artwork::{CoverFile, CoverThumbnail, TrackCover},
+    artwork::{
+        ThumbnailSource,
+        cover::{CoverQuery, FolderCover, Subject, View},
+    },
     library::{self, Track},
     store::{AlbumId, AlbumRow, Mark, PlaylistId, RootId, Term},
     table::{
@@ -156,9 +159,8 @@ pub struct Disc {
     pub title: String,
     album_artist: Option<String>,
     pub folder: PathBuf,
-    pub cover: Option<CoverFile>,
+    pub(crate) folder_cover: Option<FolderCover>,
     cue_image: Option<PathBuf>,
-    selected_release: Option<CoverFile>,
     year: Option<u32>,
     pub(crate) heading_year: Option<u32>,
     number: Option<u32>,
@@ -278,7 +280,6 @@ pub struct Release {
     pub discs: Vec<Arc<Disc>>,
     folder: PathBuf,
     album_artist: Option<String>,
-    cover: Option<crate::artwork::CoverFile>,
     year: Option<u32>,
     format: String,
     count: usize,
@@ -467,10 +468,6 @@ impl Discs {
                     .find(|dir| found.iter().all(|d| d.folder.starts_with(dir)))
                     .unwrap_or(Path::new(""))
                     .to_owned(),
-                cover: first
-                    .selected_release
-                    .clone()
-                    .or_else(|| found.iter().find_map(|d| d.cover.clone())),
                 year: first.heading_year,
                 format: if found.iter().all(|d| d.format == first.format) {
                     first.format.clone()
@@ -487,7 +484,6 @@ impl Discs {
     }
     pub fn group<'a>(
         rows: impl IntoIterator<Item = &'a Arc<Track>>,
-        covers: &HashMap<PathBuf, crate::artwork::CoverFile>,
         root: &Path,
     ) -> Vec<Arc<Disc>> {
         let mut positions = HashMap::new();
@@ -525,9 +521,8 @@ impl Discs {
                     title,
                     album_artist: None,
                     folder: folder.strip_prefix(root).unwrap_or(folder).into(),
-                    cover: library::folder_cover(folder, |d| covers.get(d)).cloned(),
+                    folder_cover: None,
                     cue_image: None,
-                    selected_release: None,
                     year: t.year,
                     heading_year: t.year,
                     number: t.disc_number,
@@ -553,10 +548,18 @@ impl Discs {
             .collect();
         let releases = crate::release::releases(&candidates);
         drop(candidates);
+        let mut folder_counts = HashMap::new();
+        for folder in &folders {
+            *folder_counts.entry(folder.as_path()).or_insert(0) += 1;
+        }
+        let mut grouped = vec![false; items.len()];
         for g in releases {
             let key = items[g.discs[0]].id.clone();
+            let release_representative = items[g.discs[0]].tracks[0].source.clone();
             let year = crate::release::agreed_year(g.discs.iter().map(|&i| items[i].year));
+            let scope = folder_artwork_scope(&g.discs, &folders, &folder_counts, &items, root);
             for (n, &i) in g.discs.iter().enumerate() {
+                grouped[i] = true;
                 items[i].heading_year = year;
                 items[i].release = Some(Arc::new(Membership {
                     key: key.clone(),
@@ -564,6 +567,29 @@ impl Discs {
                     number: n as u32 + 1,
                     subtitle: g.subtitles[n].clone(),
                 }));
+                if let Some(scope) = &scope {
+                    items[i].folder_cover = Some(FolderCover {
+                        scope: scope.clone(),
+                        number: n as u32 + 1,
+                        representative: items[i].tracks[0].source.clone(),
+                        release_representative: release_representative.clone(),
+                    });
+                }
+            }
+        }
+        for i in 0..items.len() {
+            if !grouped[i]
+                && items[i].tracks.iter().any(|t| t.has_disc_context())
+                && let Some(scope) =
+                    folder_artwork_scope(&[i], &folders, &folder_counts, &items, root)
+            {
+                let representative = items[i].tracks[0].source.clone();
+                items[i].folder_cover = Some(FolderCover {
+                    scope,
+                    number: items[i].number.unwrap_or(1),
+                    release_representative: representative.clone(),
+                    representative,
+                });
             }
         }
         // Discs keep the order their first tracks were found in, which is
@@ -589,6 +615,35 @@ impl Discs {
             .collect()
     }
 }
+fn folder_artwork_scope(
+    members: &[usize],
+    folders: &[PathBuf],
+    counts: &HashMap<&Path, usize>,
+    discs: &[Disc],
+    root: &Path,
+) -> Option<Arc<crate::release::artwork::Scope>> {
+    use crate::release::artwork::Scope;
+    let mut scope = Scope::from_discs(members.iter().enumerate().map(|(n, &i)| {
+        let number = if members.len() == 1 {
+            discs[i].number.unwrap_or(1)
+        } else {
+            n as u32 + 1
+        };
+        (number, folders[i].clone())
+    }))
+    .ok()?;
+    if discs.len() == 1 {
+        scope.include_exclusive_parent(root);
+    }
+    if members.iter().any(|&i| counts[folders[i].as_path()] != 1)
+        || (counts.contains_key(scope.root())
+            && !members.iter().any(|&i| folders[i] == scope.root()))
+    {
+        return None;
+    }
+    Some(Arc::new(scope))
+}
+
 /// Reconcile releases from indexed candidates belonging to this branch.
 pub(crate) fn tree_releases(discs: &mut [Arc<Disc>]) {
     let candidates = discs
@@ -645,7 +700,6 @@ impl Disc {
     /// A disc of a collection view. Reads the cover's file stamp, so it is
     /// built off the interface thread.
     pub fn from_album(a: AlbumRow) -> Self {
-        let selected_release = a.selected_release.map(CoverFile::selected);
         Self {
             tracks: Vec::new(),
             id: DiscId::Library(a.id),
@@ -653,12 +707,7 @@ impl Disc {
             title: a.title,
             album_artist: a.album_artist,
             folder: a.folder,
-            cover: a
-                .selected_disc
-                .map(CoverFile::selected)
-                .or_else(|| selected_release.clone())
-                .or_else(|| a.cover.and_then(CoverFile::new)),
-            selected_release,
+            folder_cover: None,
             cue_image: a.cue_image,
             year: a.year,
             heading_year: a.heading_year,
@@ -682,33 +731,30 @@ impl Disc {
         let m = self.release.as_ref()?;
         Some((format!("CD {}", m.number), m.subtitle.as_str()))
     }
-    /// Artwork owned by the group, decoded at `size`: a shared CUE image or
-    /// the group's sidecar.
+    pub(crate) fn cover_query(&self, view: View, revision: u64) -> Option<CoverQuery> {
+        let subject = match &self.id {
+            DiscId::Library(member) => Subject::CatalogAlbum(*member),
+            _ => Subject::Folder {
+                track: self.tracks.first()?.as_ref().into(),
+                cover: self.folder_cover.clone(),
+            },
+        };
+        Some(CoverQuery {
+            subject,
+            view,
+            revision,
+        })
+    }
+
     pub(crate) fn section_cover(
         &self,
         size: f32,
         listing: u64,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<(CoverFile, Arc<RenderImage>)> {
-        if let Some(source) = &self.cue_image
-            && !self.cover.as_ref().is_some_and(CoverFile::is_selected)
-        {
-            return TrackCover {
-                source: source.clone(),
-                authored_folder: match &self.id {
-                    DiscId::Cue(sheet) => sheet.parent().map(Path::to_owned),
-                    _ => None,
-                },
-                disc_cover: self.cover.as_ref().map(|file| file.path().to_owned()),
-                listing,
-            }
-            .image(size, window, cx);
-        }
-        let file = self.cover.as_ref()?;
-        CoverThumbnail::get(file, size, window, cx)
-            .flatten()
-            .map(|image| (file.clone(), image))
+    ) -> Option<(ThumbnailSource, Arc<RenderImage>)> {
+        self.cover_query(View::Disc, listing)?
+            .image(None, size, window, cx)
     }
 
     /// The name a release gives this disc, or its own title.
@@ -1196,10 +1242,11 @@ impl TableDelegate for Discs {
         let Some(row) = self.row(r) else {
             return cell;
         };
-        let (cover, artist, discs) = match row {
-            Shelf::Disc(d) => (d.cover.as_ref(), d.album_artist.clone(), 1),
+        let (first, view, artist, discs) = match row {
+            Shelf::Disc(d) => (d, View::Release, d.album_artist.clone(), 1),
             Shelf::Release(rel) => (
-                rel.cover.as_ref(),
+                &rel.discs[0],
+                View::Release,
                 rel.album_artist.clone(),
                 rel.discs.len(),
             ),
@@ -1279,9 +1326,15 @@ impl TableDelegate for Discs {
         }
         // A release reads as one: its artwork, its title and, unless a
         // column already shows it, its credit beneath.
-        let cover = cover.and_then(|file| {
-            crate::artwork::CoverThumbnail::get(file, SHELF_COVER, window, cx).flatten()
-        });
+        let revision = self
+            .tracks
+            .as_ref()
+            .and_then(|table| table.upgrade())
+            .map_or(0, |table| table.read(cx).delegate().cover_revision(cx));
+        let cover = first
+            .cover_query(view, revision)
+            .and_then(|query| query.image(None, SHELF_COVER, window, cx))
+            .map(|(_, image)| image);
         let playback = AncestorPlayback::new(self.row_playback(row, cx), true);
         let mut second = Vec::new();
         if !self.layout().has(Field::Artist)
@@ -1385,7 +1438,7 @@ impl TableDelegate for Discs {
                         playlist_editing(menu.separator(), &name, id, catalog, window, cx)
                     }
                     (_, Some((id, name)), _) => menu.separator().item(
-                        gpui_kit::component::menu::PopupMenuItem::new("Change Cover…").on_click(
+                        gpui_kit::component::menu::PopupMenuItem::new("Appearance…").on_click(
                             move |_, w, cx| {
                                 crate::artwork::identity::Editor::open(
                                     crate::artwork::identity::Subject::Collection(id),
@@ -1500,21 +1553,6 @@ mod release_tests {
         ));
     }
     #[test]
-    fn a_disc_folder_without_artwork_shows_its_release_folder_cover() {
-        use crate::library::folder_cover;
-        use std::{collections::HashMap, path::PathBuf};
-        let covers: HashMap<PathBuf, &str> = [
-            (PathBuf::from(r"M:\Long Form"), "release"),
-            (PathBuf::from(r"M:\Live\CD 2"), "own"),
-        ]
-        .into();
-        let find = |dir: &str| folder_cover(Path::new(dir), |d| covers.get(d)).copied();
-        assert_eq!(find(r"M:\Long Form\CD1"), Some("release"));
-        assert_eq!(find(r"M:\Live\CD 2"), Some("own"));
-        // Only a disc folder borrows; an album beside other music does not.
-        assert_eq!(find(r"M:\Long Form\Bonus"), None);
-    }
-    #[test]
     fn overview_keeps_release_order_and_owns_both_discs() {
         // Discovery or a year typo can put the second disc first.
         let rows = [
@@ -1522,7 +1560,7 @@ mod release_tests {
             track(r"M:\Single\a.wav", "Single"),
             track(r"M:\Live\CD1\a.wav", "Live (CD1)"),
         ];
-        let discs = Discs::group(&rows, &Default::default(), Path::new(r"M:\"));
+        let discs = Discs::group(&rows, Path::new(r"M:\"));
         assert_eq!(discs.len(), 3);
         let mut shelf = Discs::releases(discs);
         let labels: Vec<String> = shelf

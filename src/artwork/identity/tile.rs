@@ -6,7 +6,10 @@ use super::{
     model::{Identity, Subject, Symbol, Tint},
 };
 use crate::{
-    artwork::{CoverThumbnail, TrackCover},
+    artwork::{
+        CoverThumbnail, ThumbnailSource,
+        cover::{CoverQuery, Subject as CoverSubject, View},
+    },
     theme::{Materials, materials},
 };
 use gpui_kit::{
@@ -73,11 +76,11 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
                 Some(Some(image)) => frame.child(cover(image)),
             },
         },
-        Identity::Artwork => artwork(&identities, subject, frame, size, window, cx),
+        Identity::ReleaseCovers => release_covers(&identities, subject, frame, size, window, cx),
     }
 }
 
-fn artwork(
+fn release_covers(
     identities: &Entity<Identities>,
     subject: Subject,
     frame: Div,
@@ -94,9 +97,19 @@ fn artwork(
     // sizes both share one decoded edge. Covers are told apart by what
     // they show, so the same picture in two places appears once.
     let lookups = sources.iter().map(|source| {
-        TrackCover::of(source, revision)
-            .lookup(size, window, cx)
-            .map(|found| found.map(|(_, cover)| (cover.print, cover.image)))
+        let cover = if let Some(member) = source.album {
+            CoverQuery {
+                subject: CoverSubject::CatalogAlbum(member),
+                view: View::Release,
+                revision,
+            }
+            .lookup(None, size, window, cx)?
+            .map(|(_, cover)| cover)
+        } else {
+            let image = ThumbnailSource::embedded(source.source.clone(), revision, Vec::new());
+            CoverThumbnail::cover(&image, size, window, cx)?
+        };
+        Some(cover.map(|cover| (cover.print, cover.image)))
     });
     match compose(lookups, crate::artwork::Fingerprint::matches) {
         Composition::Pending => frame.bg(m.control),

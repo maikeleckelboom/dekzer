@@ -366,7 +366,7 @@ impl Player {
             (self.program.clone(), self.markers.store.as_ref(), binding)
         else {
             done(
-                Err("Refresh the recording before editing this cue point.".into()),
+                Err("Refresh the track before editing this cue point.".into()),
                 cx,
             );
             return;
@@ -476,7 +476,7 @@ impl Player {
         // A queue occurrence at this locator may still name a retired catalog
         // recording. Give transport the actual owner before it reconciles the queue.
         let destination = &mut Arc::make_mut(&mut seek.program)[segment];
-        Arc::make_mut(destination).library_id = Some(row.recording);
+        Arc::make_mut(destination).library_id = Some(row.track_id);
         let navigation = self.markers.navigation.clone();
         let request = navigation.next();
         let active = navigation.clone();

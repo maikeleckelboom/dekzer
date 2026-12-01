@@ -1,6 +1,6 @@
 # Audio session and output handoff
 
-Branch `feat/audio-session-output` starts at `5fa8c689`, the Musical Foundations closeout. The PR records the exact review revision.
+Audio session and output routing shipped in PR #70. The qualification below applies to its integrated revision. [Integrated PR](https://github.com/maikeleckelboom/dekzer/pull/70) · [Integrated handoff](https://github.com/maikeleckelboom/dekzer/blob/0ab29b0e511d8861d0063790e11732d8feaba10b/docs/audio-session-handoff.md)
 
 ## Session and device policy
 
@@ -25,4 +25,4 @@ WASAPI shared mode requests f32 at the endpoint mix rate and channel count. Unsu
 - **Native selection.** At 144 DPI, silent playback switched from Realtek headphones to speakers at 48 kHz stereo f32, with a 480-frame period and a 9.3 ms callback handoff. Paused switches preserved 7.498 seconds and one occurrence credited for exactly that duration. Both policies survived restart. A saved absent ID stayed silent until explicit recovery. [Playing](evidence/audio-output/selected-while-playing.png) · [Unavailable](evidence/audio-output/absent-on-restart.png) · [Journey](../tools/qualify_audio_output.py)
 - **Device and fault coverage.** The direct silent WASAPI run measured 10.8 ms to speakers and 22.1 ms back to headphones. Physical unplug and acoustic interruption remain unmeasured. Injected callbacks cover invalidation, refusal, competing opens, same-ID format changes, CUE history and a parked mute from the first resumed PCM sample. [Transport tests](../src/audio/routing/tests.rs) · [Renderer tests](../src/audio/output/tests.rs)
 - **Background work.** A generated five-minute CUE yielded 363 rendered scrub motions with 32 waveform pages during audition and 6,456,576 spectral-analysis frames processed. Maximum pointer-to-render was 18.61 ms. Peak working set was 147.3 MiB. This run preceded the parked-gain correction. [Scrub journey](../tools/qualify_waveform_scrub.py)
-- **Next action.** Independently review the PR. The application-menu dialog owns its controls and disclosure. New voices or subtracks can feed the existing master observation. Artwork and local analysis detail retain their existing ownership.
+- **Frontend ownership.** The application-menu dialog owns its controls and disclosure. Additional voices or subtracks can feed the existing master observation.

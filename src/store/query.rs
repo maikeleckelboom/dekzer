@@ -5,7 +5,7 @@
 //! collection costs one indexed scan and a sort per search or sort change.
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
-use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId};
+use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId, TrackLookup};
 use crate::library::{DiscTrack, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
@@ -189,9 +189,6 @@ pub struct AlbumRow {
     /// The folder, relative to its collection.
     pub authored: bool,
     pub folder: PathBuf,
-    pub cover: Option<PathBuf>,
-    pub(crate) selected_disc: Option<super::artwork_edits::SelectedArtwork>,
-    pub(crate) selected_release: Option<super::artwork_edits::SelectedArtwork>,
     /// A CUE program whose chapters all use the same audio image.
     pub cue_image: Option<PathBuf>,
     pub count: usize,
@@ -601,9 +598,16 @@ impl Store {
     }
 
     pub fn registered_disc(&self, track: &Track) -> Result<Option<RegisteredDisc>> {
-        let key = match track.library_id {
-            Some(key) => Some(key),
-            None => self.find(&super::Locator::of(track))?,
+        self.registered_disc_for(&TrackLookup::from(track))
+    }
+
+    pub(crate) fn registered_disc_for(
+        &self,
+        lookup: &TrackLookup,
+    ) -> Result<Option<RegisteredDisc>> {
+        let key = match lookup {
+            TrackLookup::Id(key) => Some(*key),
+            TrackLookup::Locator(locator) => self.find(locator)?,
         };
         let Some(key) = key else { return Ok(None) };
         let disc = self
@@ -629,8 +633,8 @@ impl Store {
             })
             .optional()?;
         anyhow::ensure!(
-            track.library_id.is_none() || disc.is_some(),
-            "The selected recording is unavailable."
+            !matches!(lookup, TrackLookup::Id(_)) || disc.is_some(),
+            "The selected track is unavailable."
         );
         Ok(disc.flatten())
     }
@@ -745,9 +749,8 @@ impl Store {
                 "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.first_tick, t.last_tick,
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
-                    s.verified_container, s.audio_scheme, s.verified_audio, al.cover, credit.name, t.format
+                    s.verified_container, s.audio_scheme, s.verified_audio, t.album_id, credit.name, t.format
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
-                 LEFT JOIN albums al ON al.id = t.album_id
                  LEFT JOIN artists credit ON credit.id = t.album_artist_id
                  WHERE {key} IN ({marks}) {scope_filter}"
             );
@@ -780,7 +783,7 @@ impl Store {
                     id: r.get(1)?,
                     track: Arc::new(track),
                     available: r.get(15)?,
-                    cover: r.get::<_, Option<String>>(21)?.map(PathBuf::from),
+                    album: r.get(21)?,
                     root: r.get(16)?,
                     source_root: r.get(17)?,
                     container: r.get(18)?,
@@ -1320,7 +1323,7 @@ impl Store {
             _ => ("", "coalesce(al.year, 4294967295), al.sort_key, al.id"),
         };
         let sql = format!(
-            "SELECT al.id, al.title, al.year, al.folder, al.cover, count(t.id),
+            "SELECT al.id, al.title, al.year, al.folder, count(t.id),
                 total(t.duration), count(t.duration) = count(t.id),
                 CASE WHEN min(t.format) = max(t.format) THEN min(t.format) ELSE 'Mixed' END,
                 ro.path, min(t.disc_number), ro.id,
@@ -1336,20 +1339,13 @@ impl Store {
                     JOIN albums member ON member.id = sibling.album_id
                     WHERE sibling.first_id = d.first_id
                     HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
-                ) END, pd.path,pd.digest,pr.path,pr.digest,
-                CASE WHEN pd.path IS NOT NULL OR pr.path IS NOT NULL THEN EXISTS(
-                    SELECT 1 FROM release_discs m JOIN albums ma ON ma.id=m.album_id
-                    WHERE m.first_id=d.first_id AND ma.folder<>al.folder) END
+                ) END
              FROM tracks t JOIN albums al ON al.id = t.album_id
              LEFT JOIN release_discs d ON d.album_id = al.id
              {family_join}
              LEFT JOIN artists credit ON credit.id = al.album_artist_id
              JOIN files s ON s.id = t.source
              LEFT JOIN roots ro ON ro.id = t.root_id
-             LEFT JOIN artwork_owners od ON od.root_id=ro.id AND od.generation=ro.generation AND od.kind='disc' AND od.album=al.id
-             LEFT JOIN artwork_edits pd ON pd.owner=od.id AND pd.chosen=1
-             LEFT JOIN artwork_owners ore ON ore.root_id=ro.id AND ore.generation=ro.generation AND ore.kind='release' AND ore.album=coalesce(d.first_id,al.id)
-             LEFT JOIN artwork_edits pr ON pr.owner=ore.id AND pr.chosen=1
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
              {} GROUP BY al.id
@@ -1362,88 +1358,35 @@ impl Store {
         let mut stmt = self.db.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
             let folder = PathBuf::from(r.get::<_, String>(3)?);
-            let nested = r.get::<_, Option<bool>>(24)?.unwrap_or(false);
-            let art_root = if nested {
-                folder.parent().unwrap_or(&folder)
-            } else {
-                &folder
-            };
-            let selected = |path_col: usize| -> rusqlite::Result<
-                    Option<super::artwork_edits::SelectedArtwork>,
-                > {
-                    Ok(match r.get::<_, Option<String>>(path_col)? {
-                        Some(relative) => Some(super::artwork_edits::SelectedArtwork {
-                            root: art_root.to_owned(),
-                            picture_source:None,
-                            relative: relative.into(),
-                            digest: r.get(path_col + 1)?,
-                        }),
-                        None => None,
-                    })
-                };
-            let selected_disc = selected(20)?;
-            let selected_release = selected(22)?;
-            let root: Option<String> = r.get(9)?;
+            let root: Option<String> = r.get(8)?;
             let folder = root
                 .filter(|_| !matches!(albums, Albums::TreeFolders(..)))
                 .and_then(|root| folder.strip_prefix(root).ok().map(PathBuf::from))
                 .unwrap_or(folder);
             Ok(AlbumRow {
                 id: r.get(0)?,
-                root: r.get(11)?,
+                root: r.get(10)?,
                 title: r.get(1)?,
-                album_artist: r.get(14)?,
+                album_artist: r.get(13)?,
                 year: r.get(2)?,
-                heading_year: r.get(19)?,
+                heading_year: r.get(18)?,
                 folder,
-                selected_disc,
-                selected_release,
-                authored: r.get(13)?,
-                disc_number: r.get(10)?,
-                cover: r.get::<_, Option<String>>(4)?.map(PathBuf::from),
-                cue_image: r.get::<_, Option<String>>(12)?.map(PathBuf::from),
-                count: r.get::<_, i64>(5)? as usize,
-                duration: r.get(6)?,
-                complete: r.get(7)?,
-                format: r.get(8)?,
+                authored: r.get(12)?,
+                disc_number: r.get(9)?,
+                cue_image: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
+                count: r.get::<_, i64>(4)? as usize,
+                duration: r.get(5)?,
+                complete: r.get(6)?,
+                format: r.get(7)?,
                 release: if matches!(albums, Albums::TreeFolders(..)) {
                     None
                 } else {
-                    joined_release(r, 15)?
+                    joined_release(r, 14)?
                 },
             })
         })?;
         for row in rows {
-            let mut row = row?;
-            let selected = row.selected_release.as_ref().or(row.selected_disc.as_ref());
-            if let Some(selected) = selected
-                && let Some(parent) = self.artwork_parent(row.id, &selected.root)?
-            {
-                for selection in [&mut row.selected_release, &mut row.selected_disc]
-                    .into_iter()
-                    .flatten()
-                {
-                    selection.root = parent.clone();
-                }
-            }
-            for (selection, kind) in [
-                (
-                    &mut row.selected_release,
-                    super::musical_owners::OwnerKind::Release,
-                ),
-                (
-                    &mut row.selected_disc,
-                    super::musical_owners::OwnerKind::Disc,
-                ),
-            ] {
-                if let Some(selected) = selection
-                    && let Some(locator) =
-                        crate::artwork::picture::PictureLocator::parse(&selected.relative)?
-                {
-                    selected.picture_source = self.picture_source(row.id, kind, locator.file)?;
-                }
-            }
-            visit(row)?;
+            visit(row?)?;
         }
         Ok(())
     }
