@@ -1,10 +1,12 @@
 //! Authored listening time. Frame zero is the decoder's trimmed source origin.
+mod file_change;
 use crate::{
     cache::{Cache, Revision, Stamp},
     library::{DiscContext, Track, TrackList},
     playback_reader::{PlaybackReader, disc_frame},
 };
 use anyhow::{Context, Result, ensure};
+pub(crate) use file_change::FileChange;
 use kira::sound::streaming::Decoder;
 use rusqlite::params;
 use std::{
@@ -133,10 +135,11 @@ impl Source {
                 .is_none_or(|known| crate::store::NativeFile::of(&file) == Some(known))
     }
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Segment {
     pub track: Arc<Track>,
     pub source: Arc<Source>,
+    pub(crate) source_change: Option<FileChange>,
     pub frames: Range<usize>,
     pub time: Range<u64>,
 }
@@ -170,7 +173,7 @@ impl Segment {
             / u128::from(SECOND)) as usize
     }
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Program {
     pub segments: Vec<Segment>,
     pub duration: u64,
@@ -181,6 +184,21 @@ pub struct Program {
     watch: Vec<(PathBuf, Option<Stamp>)>,
 }
 impl Program {
+    /// Directory and sheet discovery only know locators. Preserve the active
+    /// queue recording when a program is discovered or reused across chapters.
+    pub(crate) fn bind_queue_recording(
+        program: &mut Arc<Self>,
+        index: usize,
+        track: &Track,
+    ) -> bool {
+        if program.segments[index].track.library_id == track.library_id {
+            return false;
+        }
+        let segment = &mut Arc::make_mut(program).segments[index];
+        Arc::make_mut(&mut segment.track).library_id = track.library_id;
+        true
+    }
+
     pub fn index(&self, t: &Track) -> Option<usize> {
         self.segments
             .iter()
@@ -206,6 +224,7 @@ impl Program {
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let mut watch = Vec::new();
+        let mut fallback_sheet = None;
         let mut kind = ProgramKind::of(track, false);
         let program = (|| -> Result<Self> {
             ensure!(context.allows(track), "No program context");
@@ -213,7 +232,7 @@ impl Program {
                 let revision = Revision::read(&d.sheet);
                 watch.push((d.sheet.clone(), revision.as_ref().map(|r| r.stamp.clone())));
                 let revision = revision.context("CUE sheet unavailable")?;
-                let list = crate::cue::read(&d.sheet)?
+                let list: TrackList = crate::cue::read(&d.sheet)?
                     .into_iter()
                     .map(Arc::new)
                     .collect();
@@ -221,6 +240,9 @@ impl Program {
                     Revision::read(&d.sheet).as_ref() == Some(&revision),
                     "CUE sheet changed"
                 );
+                if list.iter().any(|t| t.same_item(track)) {
+                    fallback_sheet = Some((d.sheet.clone(), revision.clone()));
+                }
                 (list, Some((d.sheet.clone(), revision)))
             } else {
                 let local = crate::discovery::local_program(
@@ -246,11 +268,11 @@ impl Program {
                 "No larger sequence was found"
             );
             ensure!(tracks.len() <= 256, "Program exceeds the overview limit");
-            let p = Self::build(&tracks, sheet, cache, true, kind, current)?;
-            ensure!(
-                p.index(track).is_some(),
-                "Playing track differs from the current program"
-            );
+            let mut p = Self::build(&tracks, sheet, cache, true, kind, current)?;
+            let i = p
+                .index(track)
+                .context("Playing track differs from the current program")?;
+            Arc::make_mut(&mut p.segments[i].track).library_id = track.library_id;
             Ok(p)
         })();
         let failure = match program {
@@ -259,7 +281,7 @@ impl Program {
         };
         let mut p = Self::build(
             std::slice::from_ref(track),
-            None,
+            fallback_sheet,
             cache,
             false,
             kind,
@@ -279,17 +301,22 @@ impl Program {
         kind: ProgramKind,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        let mut sources = HashMap::<PathBuf, Arc<Source>>::new();
+        let mut sources = HashMap::<PathBuf, (Arc<Source>, Option<FileChange>)>::new();
         let mut segments = Vec::new();
         let mut duration = 0u64;
         for t in tracks {
             ensure!(current(), "Program preparation canceled");
-            let source = match sources.get(&t.source) {
+            let (source, source_change) = match sources.get(&t.source) {
                 Some(s) => s.clone(),
                 None => {
+                    let change = FileChange::read(&t.source);
                     let s = Arc::new(describe(&t.source, sheet.as_ref(), cache, current)?);
-                    sources.insert(t.source.clone(), s.clone());
-                    s
+                    ensure!(
+                        change == FileChange::read(&t.source),
+                        "Media source changed"
+                    );
+                    sources.insert(t.source.clone(), (s.clone(), change));
+                    (s, change)
                 }
             };
             let frames = source.playable(t).context("Invalid chapter boundary")?;
@@ -302,6 +329,7 @@ impl Program {
             segments.push(Segment {
                 track: t.clone(),
                 source,
+                source_change,
                 frames,
                 time: start..duration,
             });

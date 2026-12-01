@@ -4,6 +4,8 @@ PR #68 squash-merged the musical foundations into `main`. The merged tree `0cfe6
 
 The published investigations describe the experiments and alternatives that informed source verification, catalog ownership, analysis, and artwork. [Musical analysis proposal](https://github.com/maikeleckelboom/dekzer/blob/79ab9d9c4d51010b45e8978f3c5d14febbebcf09/docs/musical-analysis-infrastructure.md) · [Artwork proposal](https://github.com/maikeleckelboom/dekzer/blob/12e9ba86e5f6c9ae58c46a540fe8edec86180f56/docs/release-artwork-foundations.md)
 
+The Windows evidence archive also preserves both proposals and the CUE experiment in `C:\dev\dekzer-mission-evidence\markers-gallery\archival-history.bundle`. The adjacent `reference-manifest.md` lists the original annotated tags, qualification branches and recovery commands.
+
 ## Contracts and review order
 
 | Owner | Contract |
@@ -35,7 +37,7 @@ The headless commands and paged Rust interfaces are the entry points for an anal
 
 ## Profile ownership
 
-The library schema is 8 and the separate analysis schema is 3. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed recording with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
+The library schema is 9 and the separate analysis schema is 3. Persistent musical markers and authored booklet ordering use the catalog. An explicit schema-8 profile copy preserves its catalog namespace, verified revisions and schema-3 analysis journal. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed recording with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
 
 ## Acceptance evidence
 

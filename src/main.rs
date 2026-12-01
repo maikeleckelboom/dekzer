@@ -103,6 +103,26 @@ fn main() {
         }
         return;
     }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-gallery")) {
+        match artwork::gallery::inspect(args).and_then(|g| Ok(serde_json::to_string_pretty(&g)?)) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-rendition")) {
+        match artwork::delivery::inspect(args) {
+            Ok(report) => println!("{report}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-edit")) {
         if let Err(error) = artwork::edit(args) {
             eprintln!("{error:#}");

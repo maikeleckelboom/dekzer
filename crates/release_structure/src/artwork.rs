@@ -98,6 +98,8 @@ pub enum Role {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub path: PathBuf,
+    /// Directory observation only. The verified image reader measures its own payload.
+    pub encoded_length: Option<u64>,
     pub owner: Owner,
     pub role: Role,
     /// Folder that supplied a customized filename rule.

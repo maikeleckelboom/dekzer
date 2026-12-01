@@ -27,6 +27,10 @@ pub fn disc_frame(tick: u64, rate: u32) -> usize {
         .unwrap_or(usize::MAX)
 }
 impl PlaybackReader {
+    pub(crate) fn stream_id(&self) -> u32 {
+        self.reader.stream_id()
+    }
+
     #[cfg(test)]
     pub fn open(track: &Track, end: Option<u64>) -> Result<Self> {
         Self::open_while(track, end, &|| true)

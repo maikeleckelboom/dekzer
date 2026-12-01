@@ -34,6 +34,7 @@ mod artwork_owners;
 mod identity;
 mod index;
 pub mod listening;
+pub(crate) mod markers;
 pub(crate) mod musical_owners;
 mod playlists;
 pub mod query;
@@ -482,7 +483,7 @@ impl Store {
         for t in tracks {
             let locator = Locator::of(t);
             if checked.insert(locator.anchor.clone()) {
-                index::adopt(&mut self.db, t, &mut touched)?;
+                index::adopt(&mut self.db, t, &mut touched, &|| true)?;
             }
             ids.push(self.find(&locator)?.with_context(|| {
                 format!(
@@ -553,6 +554,7 @@ fn collect_garbage(tx: &Transaction) -> Result<()> {
         "DELETE FROM tracks WHERE root_id IS NULL AND id NOT IN (
              SELECT track_id FROM likes UNION SELECT track_id FROM ratings
              UNION SELECT track_id FROM playlist_entries
+             UNION SELECT track_id FROM musical_markers
              UNION SELECT track_id FROM listening_totals
              UNION SELECT track_id FROM listening_release_evidence);
          DELETE FROM files WHERE root_id IS NULL AND id NOT IN (

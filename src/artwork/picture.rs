@@ -79,6 +79,44 @@ pub(crate) struct VerifiedImage {
     digest: [u8; 32],
 }
 impl VerifiedImage {
+    pub(crate) fn source(&self) -> &VerifiedSource {
+        &self.source
+    }
+    /// An unedited, observed ordinal is meaningful only on the exact container.
+    pub(super) fn observed_picture(
+        path: &Path,
+        locator: &PictureLocator,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let source = VerifiedSource::open_while(path, active)?;
+        ensure!(
+            locator.container == hex(source.revision().as_bytes()),
+            "Embedded artwork inventory changed"
+        );
+        let picture = source
+            .flac_pictures(active)?
+            .into_iter()
+            .find(|p| p.ordinal == locator.ordinal)
+            .context("Missing embedded picture ordinal")?;
+        ensure!(
+            picture.mime != "-->",
+            "A linked FLAC picture has no embedded image payload"
+        );
+        let digest = source.open_flac_picture(&picture)?.digest(active)?;
+        source.revalidate_while(active)?;
+        Ok(Self {
+            source,
+            picture: Some(picture),
+            digest,
+        })
+    }
+
+    pub(super) fn current_picture_location(&self, file: i64) -> Option<PathBuf> {
+        self.picture
+            .as_ref()
+            .map(|p| PictureLocator::new(file, &self.source, p).encode().into())
+    }
+
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest
     }
@@ -89,16 +127,25 @@ impl VerifiedImage {
             source,
         }
     }
+    #[cfg(test)]
     pub fn embedded(path: &Path, locator: &PictureLocator, wanted: &str) -> Result<Self> {
-        let source = VerifiedSource::open(path)?;
+        Self::embedded_while(path, locator, wanted, &|| true)
+    }
+    pub fn embedded_while(
+        path: &Path,
+        locator: &PictureLocator,
+        wanted: &str,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let source = VerifiedSource::open_while(path, active)?;
         let exact = locator.container == hex(source.revision().as_bytes());
         ensure!(
             exact
                 || (locator.audio_scheme == source.audio_revision().scheme()
                     && locator.audio == hex(source.audio_revision().as_bytes())),
-            "Embedded artwork source audio changed"
+            crate::store::artwork_edits::PinState::Changed
         );
-        let pictures = source.flac_pictures(&|| true)?;
+        let pictures = source.flac_pictures(active)?;
         let mut found = None;
         let mut bytes = 0u64;
         for p in pictures {
@@ -110,11 +157,11 @@ impl VerifiedImage {
                 bytes <= 64 << 20,
                 "Picture reassociation exceeds its byte budget"
             );
-            let digest = source.open_flac_picture(&p)?.digest(&|| true)?;
+            let digest = source.open_flac_picture(&p)?.digest(active)?;
             if hex(&digest) == wanted {
                 ensure!(
                     found.is_none(),
-                    "Several embedded pictures have the selected content"
+                    crate::store::artwork_edits::PinState::Ambiguous
                 );
                 found = Some((p, digest));
             }
@@ -124,41 +171,48 @@ impl VerifiedImage {
             picture.mime != "-->",
             "A linked FLAC picture has no embedded image payload"
         );
-        source.revalidate()?;
+        source.revalidate_while(active)?;
         Ok(Self {
             source,
             picture: Some(picture),
             digest,
         })
     }
+    pub(super) fn range(&self) -> Result<(std::fs::File, u64, u64)> {
+        if let Some(picture) = &self.picture {
+            return Ok(self.source.open_flac_picture(picture)?.into_range());
+        }
+        let file = self.source.reader()?;
+        let length = file.metadata()?.len();
+        Ok((file, 0, length))
+    }
     pub fn thumbnail(&self, edge: u32) -> Option<image::DynamicImage> {
-        let image = match self.picture.as_ref() {
-            Some(p) => {
-                let (file, start, len) = self.source.open_flac_picture(p).ok()?.into_range();
-                artwork_image::from_range(file, start, len, edge)?
-            }
-            None => artwork_image::from_file(self.source.reader().ok()?, edge)?,
-        };
+        let (file, start, len) = self.range().ok()?;
+        let image = artwork_image::from_range(file, start, len, edge)?;
         self.revalidate().ok()?;
         Some(image)
     }
     pub fn revalidate(&self) -> std::io::Result<()> {
         self.source.revalidate()
     }
+    pub(super) fn revalidate_while(&self, active: &dyn Fn() -> bool) -> std::io::Result<()> {
+        self.source.revalidate_while(active)
+    }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Descriptor {
-    ordinal: u32,
-    picture_type: u32,
-    inferred_role: crate::release::artwork::Role,
-    mime: String,
-    description: String,
-    declared_width: u32,
-    declared_height: u32,
-    encoded_length: u32,
-    location: Option<String>,
-    verified_sha256: Option<String>,
+    pub file: Option<i64>,
+    pub ordinal: u32,
+    pub picture_type: u32,
+    pub inferred_role: crate::release::artwork::Role,
+    pub mime: String,
+    pub description: String,
+    pub declared_width: u32,
+    pub declared_height: u32,
+    pub encoded_length: u32,
+    pub location: Option<String>,
+    pub verified_sha256: Option<String>,
 }
 pub(crate) fn inspect(
     args: impl IntoIterator<Item = std::ffi::OsString>,
@@ -169,7 +223,7 @@ pub(crate) fn inspect(
         args.next()
             .context("Expected a native FLAC or catalog path")?,
     );
-    let (path, id) = if mode == "file" {
+    let (path, catalog) = if mode == "file" {
         (path, None)
     } else if mode == "catalog" {
         let member = super::inspection::disc_id(args.next())?;
@@ -178,7 +232,9 @@ pub(crate) fn inspect(
         let source = db
             .picture_source(member, crate::store::musical_owners::OwnerKind::Release, id)?
             .context("Audio file is outside this release")?;
-        (source, Some(id))
+        let binding =
+            db.artwork_binding(member, crate::store::musical_owners::OwnerKind::Release)?;
+        (source, Some((db, member, binding, id)))
     } else {
         bail!("Expected file or catalog")
     };
@@ -190,13 +246,37 @@ pub(crate) fn inspect(
         args.next().is_none(),
         "Unexpected picture inventory argument"
     );
+    let id = catalog.as_ref().map(|(_, _, _, id)| *id);
+    let descriptors = enumerate(&path, id, ordinal, &|| true, |source| {
+        if let Some((db, member, binding, id)) = &catalog {
+            db.check_picture_source(*member, binding.kind, *id, source)?;
+        }
+        Ok(())
+    })?;
+    if let Some((db, member, binding, _)) = catalog {
+        ensure!(
+            db.artwork_binding(member, binding.kind)? == binding,
+            "Picture owner changed"
+        );
+    }
+    Ok(descriptors)
+}
+
+pub(super) fn enumerate(
+    path: &Path,
+    id: Option<i64>,
+    ordinal: Option<u32>,
+    active: &dyn Fn() -> bool,
+    check: impl FnOnce(&VerifiedSource) -> Result<()>,
+) -> Result<Vec<Descriptor>> {
     // Reject unsupported containers cheaply, then check the verified handle again.
     use std::io::Read;
     let mut magic = [0; 4];
-    std::fs::File::open(&path)?.read_exact(&mut magic)?;
+    std::fs::File::open(path)?.read_exact(&mut magic)?;
     ensure!(magic == *b"fLaC", "Picture inventory requires native FLAC");
-    let source = VerifiedSource::open(&path)?;
-    let pics = source.flac_pictures(&|| true)?;
+    let source = VerifiedSource::open_while(path, active)?;
+    check(&source)?;
+    let pics = source.flac_pictures(active)?;
     ensure!(
         ordinal.is_none_or(|n| (n as usize) < pics.len()),
         "Missing picture ordinal"
@@ -205,11 +285,12 @@ pub(crate) fn inspect(
     for p in pics {
         let location = id.map(|id| PictureLocator::new(id, &source, &p).encode());
         let verified_sha256 = if ordinal == Some(p.ordinal) {
-            Some(hex(&source.open_flac_picture(&p)?.digest(&|| true)?))
+            Some(hex(&source.open_flac_picture(&p)?.digest(active)?))
         } else {
             None
         };
         out.push(Descriptor {
+            file: id,
             inferred_role: match p.picture_type {
                 3 => crate::release::artwork::Role::Front,
                 4 => crate::release::artwork::Role::Back,
@@ -227,7 +308,7 @@ pub(crate) fn inspect(
             verified_sha256,
         });
     }
-    source.revalidate()?;
+    source.revalidate_while(active)?;
     Ok(out)
 }
 #[cfg(test)]
@@ -334,6 +415,43 @@ mod tests {
                 .is_some()
         );
         fs::write(&file, with_pictures(&[(3, &front), (4, &back)])).unwrap();
+        {
+            use super::super::gallery::Gallery;
+            use crate::store::artwork_edits::{Change, EditRequest};
+            let gallery = Gallery::open(&db, album, OwnerKind::Release, &|| true)
+                .unwrap()
+                .with_pictures(id, &|| true)
+                .unwrap();
+            let recovered = gallery
+                .assets
+                .iter()
+                .find(|a| a.edit.as_ref().is_some_and(|e| e.primary))
+                .unwrap();
+            assert_ne!(recovered.path, recovered.edit.as_ref().unwrap().path);
+            gallery
+                .commit(
+                    &EditRequest {
+                        binding: gallery.binding.clone(),
+                        change: Change::SetRole {
+                            path: recovered.path.clone(),
+                            digest: digest.clone(),
+                            role: crate::release::artwork::Role::BookletFront,
+                        },
+                    },
+                    &|| true,
+                )
+                .unwrap();
+            let refreshed = gallery.refresh_edits(&|| true).unwrap();
+            assert!(refreshed.detached_edits.is_empty());
+            assert_eq!(refreshed.booklet.len(), 1);
+            assert!(
+                refreshed.assets[refreshed.booklet[0]]
+                    .edit
+                    .as_ref()
+                    .unwrap()
+                    .primary
+            );
+        }
         assert!(VerifiedImage::embedded(&file, &previous, digest).is_err());
         assert!(
             VerifiedImage::embedded(&file, &loc, digest)
@@ -359,6 +477,21 @@ mod tests {
         *changed_audio.last_mut().unwrap() ^= 1;
         fs::write(&file, changed_audio).unwrap();
         assert!(VerifiedImage::embedded(&file, &loc, digest).is_err());
+        assert!(
+            super::super::gallery::Gallery::open(&db, album, OwnerKind::Release, &|| true)
+                .unwrap()
+                .with_pictures(id, &|| true)
+                .is_err()
+        );
+        assert!(
+            inspect([
+                OsString::from("catalog"),
+                db.as_os_str().into(),
+                album.to_string().into(),
+                id.to_string().into()
+            ])
+            .is_err()
+        );
         fs::write(&file, with_pictures(&[(3, &front), (3, &front)])).unwrap();
         assert!(VerifiedImage::embedded(&file, &loc, digest).is_err());
     }

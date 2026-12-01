@@ -233,6 +233,7 @@ impl Player {
     }
 
     pub(super) fn request_wave(&mut self) {
+        self.markers.reset();
         if let Some(gesture) = self.waveform_scrub.take() {
             gesture.finish(ScrubEnd::Cancel);
         }
@@ -264,9 +265,10 @@ impl Player {
             Update::Program(_) | Update::Changed | Update::Failed(_)
         );
         match event {
-            Update::Program(p) => {
+            Update::Program(mut p) => {
                 self.segment = self.status.track.as_ref().and_then(|t| p.index(t));
-                if let Some(i) = self.segment {
+                if let Some((i, track)) = self.segment.zip(self.status.track.as_deref()) {
+                    Program::bind_queue_recording(&mut p, i, track);
                     if self
                         .status
                         .source_revision
@@ -289,6 +291,7 @@ impl Player {
                 }
                 self.shapes = vec![Shape::default(); p.segments.len()];
                 self.program = Some(p);
+                self.refresh_markers(cx);
             }
             Update::Wave(i, shape) => {
                 if let Some(slot) = self.shapes.get_mut(i) {
@@ -363,6 +366,7 @@ impl Player {
         }
         self.camera = Default::default();
         self.full_cd = full_cd;
+        self.markers.invalidate_actions();
         self.scrub = None;
         cx.notify();
     }
@@ -406,6 +410,17 @@ impl Player {
         let Some((p, active)) = self.program.as_ref().zip(self.segment) else {
             return Ok(Command::Seek(fraction));
         };
+        let (i, frame) =
+            Self::locate_fraction(p, active, fraction, disc).ok_or(UNAVAILABLE_POSITION)?;
+        self.target_frame(p, i, frame).map(Command::SeekProgram)
+    }
+
+    fn locate_fraction(
+        p: &Program,
+        active: usize,
+        fraction: f64,
+        disc: bool,
+    ) -> Option<(usize, usize)> {
         let seg = &p.segments[active];
         let range = if disc {
             0..p.duration
@@ -416,19 +431,27 @@ impl Player {
         // Keep the click in f64 and round once to timeline nanoseconds. A
         // boundary pixel belongs to the chapter which starts there.
         let time = range.start + ((fraction * length as f64).round() as u64).min(length - 1);
-        let (i, frame) = p.locate(time).ok_or(UNAVAILABLE_POSITION)?;
-        self.target_frame(p, i, frame)
+        p.locate(time)
     }
 
     /// A seek to `frame` of chapter `i`, anywhere in the authored program.
     /// The transport decides which queue occurrence it activates.
-    fn target_frame(&self, p: &Program, i: usize, frame: usize) -> Result<Command, &'static str> {
-        let seg = &p.segments[i];
+    pub(super) fn target_frame(
+        &self,
+        p: &Program,
+        i: usize,
+        frame: usize,
+    ) -> Result<Box<crate::audio::ProgramSeek>, &'static str> {
+        let seg = p.segments.get(i).ok_or(UNAVAILABLE_POSITION)?;
+        if !seg.frames.contains(&frame) {
+            return Err(UNAVAILABLE_POSITION);
+        }
         if !seg.source.available {
             return Err(UNAVAILABLE_RECORDING);
         }
         let origin = self.status.entry.ok_or(UNAVAILABLE_POSITION)?;
-        Ok(Command::SeekProgram(Box::new(crate::audio::ProgramSeek {
+        Ok(Box::new(crate::audio::ProgramSeek {
+            marker: None,
             origin,
             program: p.segments.iter().map(|s| s.track.clone()).collect(),
             chapter: i,
@@ -436,7 +459,7 @@ impl Player {
             sheet_revision: p.sheet.as_ref().map(|(_, s)| s.stamp.clone()),
             seconds: (frame - seg.frames.start) as f64 / f64::from(seg.source.rate),
             duration: seg.frames.len() as f64 / f64::from(seg.source.rate),
-        })))
+        }))
     }
     fn move_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(mut seek) = self.scrub.take() else {
@@ -625,6 +648,16 @@ impl Player {
                 let deep = self.camera.view.span < 1.
                     && viewport.span
                         < f64::from(s.source.rate) * waveform::analysis::DETAIL_SECONDS;
+                let surface = Surface {
+                    role: if deep {
+                        WaveRole::Detail
+                    } else {
+                        WaveRole::Overview
+                    },
+                    rate: s.source.rate,
+                    playable: s.frames.clone(),
+                    viewport,
+                };
                 if page.frame_count() > 0 || deep {
                     let image = images.entry(i).or_default();
                     if deep {
@@ -634,18 +667,8 @@ impl Player {
                     } else {
                         image.detail = None;
                     }
-                    let surface = Surface {
-                        role: if deep {
-                            WaveRole::Detail
-                        } else {
-                            WaveRole::Overview
-                        },
-                        rate: s.source.rate,
-                        playable: s.frames.clone(),
-                        viewport,
-                    };
                     part = part.child(image.paint(
-                        surface,
+                        surface.clone(),
                         page.clone(),
                         s.source.clone(),
                         self.generation,
@@ -661,6 +684,29 @@ impl Player {
                                 .bg(m.selected),
                         );
                     }
+                }
+                if let Some(markers) = self.marker_overlay(Some(i)) {
+                    part = part.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                if let Some((target, projection)) = surface.target_on(
+                                    bounds,
+                                    window.scale_factor(),
+                                    waveform::TimeAxis::Right,
+                                ) {
+                                    markers.paint(
+                                        projection,
+                                        surface.viewport.first,
+                                        target,
+                                        window,
+                                    );
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
                 }
                 if full {
                     let mut label = s.track.title.clone();
@@ -750,12 +796,37 @@ impl Player {
                     cx.listener(|p, e: &MouseUpEvent, _, cx| p.end_scrub(e.position.x, cx)),
                 )
         })
-        .context_menu(move |menu, _, _| {
+        .context_menu(move |menu, window, cx| {
             if !active {
                 return menu;
             }
             let fit = menu_player.clone();
             let follow = menu_player.clone();
+            let menu = if let Some(player) = menu_player.upgrade() {
+                let p = player.read(cx);
+                let bounds = p.seek_bounds.get();
+                let x = window.mouse_position().x - bounds.left();
+                let width = f32::from(bounds.size.width);
+                let selected = p
+                    .program
+                    .as_ref()
+                    .zip(p.segment)
+                    .and_then(|(program, active)| {
+                        let fraction = p
+                            .camera
+                            .view
+                            .frame_at(f64::from(f32::from(x)) / f64::from(width));
+                        ((0. ..=1.).contains(&fraction) && width > 0.)
+                            .then(|| {
+                                Self::locate_fraction(program, active, fraction, p.disc_view())
+                            })
+                            .flatten()
+                    })
+                    .map(|(segment, frame)| markers::Position { segment, frame });
+                Self::marker_menu(&player, menu, selected, cx).separator()
+            } else {
+                menu
+            };
             menu.item(
                 PopupMenuItem::new("Fit Overview")
                     .disabled(!zoomed)

@@ -97,6 +97,7 @@ gpui_kit::actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
+    crate::player::markers::bind_keys(cx);
     output::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-w", ToggleWaveform, Some("Dekzer && !Input")),
@@ -301,6 +302,7 @@ impl Workspace {
                 saved.full_cd,
                 transport.clone(),
                 wave_motion.clone(),
+                &catalog,
                 cx,
             )
         });
@@ -410,6 +412,19 @@ impl Workspace {
                     let track = s.services.player.read(cx).status.track.clone();
                     catalog.update(cx, |c, cx| c.index_playing(track, true, cx));
                 }
+                if let CatalogEvent::PlayingDisc { refresh } = e {
+                    let selected = s
+                        .services
+                        .player
+                        .read(cx)
+                        .status
+                        .track
+                        .as_deref()
+                        .and_then(|t| catalog.read(cx).playing_cover(t));
+                    s.services
+                        .player
+                        .update(cx, |p, cx| p.set_selected_cover(selected, *refresh, cx));
+                }
                 if let CatalogEvent::Notice(text) = e {
                     window.push_notification(text.clone(), cx);
                 }
@@ -460,6 +475,7 @@ impl Workspace {
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
+                | PlayerEvent::MarkersChanged
                 | PlayerEvent::WaveEvidence => {}
             }),
             cx.observe_window_visibility(window, |s: &mut Self, visibility, _, cx| {
@@ -1331,6 +1347,7 @@ impl Workspace {
                     .await;
                 let Ok(Some((file, revision, snapshot))) = this.update(cx, |s, cx| {
                     if s.quitting {
+                        s.save_pending = false;
                         return None;
                     }
                     s.save_dirty = false;
@@ -1427,12 +1444,19 @@ impl Workspace {
         let shutdown = commands.clone();
         let listening = self.listening.clone();
         // All personal edits issued before Quit must reach SQLite before process exit.
+        let marker_edits = self
+            .services
+            .player
+            .update(cx, |p, _| p.finish_marker_edits());
         let flushed = self.services.catalog.read(cx).handle().map(|s| s.drain());
         // Cover choices too, including an image being stored.
         let identities = crate::artwork::identity::authority(cx).and_then(|i| i.read(cx).drain());
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    // The transport snapshot advances the preparation generation
+                    // that captured cue point edits still need to verify.
+                    marker_edits.await?;
                     if let Some(flushed) = flushed {
                         flushed.await?;
                     }
@@ -1469,7 +1493,13 @@ impl Workspace {
                     return;
                 };
                 if answer.await != Ok(1) {
-                    let _ = this.update(cx, |s, _| s.quitting = false);
+                    let _ = this.update(cx, |s, cx| {
+                        s.quitting = false;
+                        s.services.player.update(cx, |p, _| p.resume_marker_edits());
+                        if s.save_dirty {
+                            s.schedule_save(cx);
+                        }
+                    });
                     return;
                 }
             }

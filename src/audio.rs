@@ -125,6 +125,7 @@ pub(crate) struct WaveSeekAnchor {
 /// reconciles the queue only when the destination is committed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProgramSeek {
+    pub marker: Option<MarkerSeek>,
     /// The queue entry that was active when the seek was requested.
     pub origin: u64,
     /// Every chapter of the program in authored order.
@@ -136,6 +137,15 @@ pub(crate) struct ProgramSeek {
     /// Destination position from the chapter's start, and its length.
     pub seconds: f64,
     pub duration: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MarkerSeek {
+    pub identity: PlaybackIdentity,
+    /// Captured before asynchronous media verification.
+    pub preparation: u64,
+    /// Keep verified media open through queue reconciliation and voice creation.
+    pub media: crate::store::markers::MarkerLease,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -333,6 +343,15 @@ struct Shutdown {
 }
 
 impl Commands {
+    pub(crate) fn preparation_revision(&self) -> u64 {
+        self.preparation.current()
+    }
+
+    pub(crate) fn position_is_current(&self, identity: PlaybackIdentity, revision: u64) -> bool {
+        self.preparation.is_current(revision)
+            && self.shared.lock().unwrap().status.playback_identity() == Some(identity)
+    }
+
     /// Called off the UI thread after the workspace save has succeeded.
     pub fn shutdown(&self) {
         self.request_shutdown();
@@ -410,6 +429,12 @@ impl Commands {
     ) -> Result<bool> {
         let mut tail = self.tail.lock().unwrap();
         if generation.is_some_and(|g| !self.play_request.is_current(g)) {
+            return Ok(false);
+        }
+        if let Command::SeekProgram(seek) = &command
+            && let Some(marker) = &seek.marker
+            && !self.position_is_current(marker.identity, marker.preparation)
+        {
             return Ok(false);
         }
         let supersedes = command.supersedes_play();
@@ -1942,6 +1967,12 @@ impl Engine {
     /// seek as one transport operation. A stale or changed destination is
     /// rejected before the queue changes.
     fn seek_program(&mut self, seek: &ProgramSeek) -> Result<()> {
+        if let Some(marker) = &seek.marker
+            && (self.status.playback_identity() != Some(marker.identity)
+                || self.queue.revision != marker.identity.queue)
+        {
+            return Ok(());
+        }
         let Some(target) = seek.program.get(seek.chapter) else {
             return Ok(());
         };

@@ -350,6 +350,7 @@ struct Waveform {
     focus: FocusHandle,
     layout: Rc<Cell<Option<Layout>>>,
     displayed: Rc<RefCell<Option<Displayed>>>,
+    marker_lines_visible: Rc<Cell<bool>>,
     position: DeckPosition,
     coverage: Option<&'static str>,
     presented: bool,
@@ -388,10 +389,12 @@ impl Waveform {
                     panel.cancel_press(window, cx);
                 }
                 if panel.presented
-                    && (matches!(event, PlayerEvent::WaveChanged)
-                        || (matches!(event, PlayerEvent::WaveEvidence)
-                            && (!player.read(cx).status.playing
-                                || panel.position.inspecting.is_some())))
+                    && (matches!(
+                        event,
+                        PlayerEvent::WaveChanged | PlayerEvent::MarkersChanged
+                    ) || (matches!(event, PlayerEvent::WaveEvidence)
+                        && (!player.read(cx).status.playing
+                            || panel.position.inspecting.is_some())))
                 {
                     if let Some(d) = crate::diagnostics::get() {
                         d.wave_invalidations.fetch_add(1, Relaxed);
@@ -409,6 +412,7 @@ impl Waveform {
             focus: cx.focus_handle(),
             layout: Rc::default(),
             displayed: Rc::default(),
+            marker_lines_visible: Rc::default(),
             position: DeckPosition::default(),
             coverage: None,
             presented: false,
@@ -632,6 +636,24 @@ impl Waveform {
             return false;
         };
         let view = projection.view;
+        // The retained waveform can move independently of the GPUI scene.
+        // Rebuild both together while a marker enters, moves in, or leaves it.
+        let marks = self.player.read(cx).marker_overlay(None);
+        let has_lines = marks.as_ref().is_some_and(|overlay| {
+            !overlay
+                .visible(projection, surface.viewport.first)
+                .is_empty()
+        });
+        if (has_lines || self.marker_lines_visible.get())
+            && self
+                .displayed
+                .borrow()
+                .as_ref()
+                .is_none_or(|d| d.viewport != self.position.viewport)
+        {
+            cx.notify();
+            return false;
+        }
         crate::diagnostics::stage(start, "wave_projection", 0, 0);
         let start = crate::diagnostics::begin_stage();
         let (evidence, coverage) = self.prepare(&track, &surface, Some(&view));
@@ -802,6 +824,8 @@ impl Render for Waveform {
         let texture = self.texture.clone();
         let settings = self.settings;
         let menu_panel = cx.weak_entity();
+        let markers = self.player.read(cx).marker_overlay(None);
+        let marker_lines_visible = self.marker_lines_visible.clone();
         let input = self.input_at.take();
         let inspecting = self.position.inspecting.is_some() && !grabbed;
         layout
@@ -882,6 +906,22 @@ impl Render for Waveform {
                                         &evidence,
                                         surface.viewport.first,
                                     );
+                                    let painted = markers.as_ref().is_some_and(|marks| {
+                                        if marks
+                                            .visible(projection, surface.viewport.first)
+                                            .is_empty()
+                                        {
+                                            return false;
+                                        }
+                                        marks.paint(
+                                            projection,
+                                            surface.viewport.first,
+                                            target,
+                                            window,
+                                        );
+                                        true
+                                    });
+                                    marker_lines_visible.set(painted);
                                     #[cfg(not(windows))]
                                     let ready = {
                                         let _ = &texture;
@@ -979,7 +1019,27 @@ impl Render for Waveform {
                     )
                     .on_scroll(cx.listener(|panel, e, window, cx| panel.wheel(e, window, cx)))
                     .on_mouse_down(MouseButton::Left, cx.listener(Waveform::mouse_down))
-                    .context_menu(move |mut menu, _, _| {
+                    .context_menu(move |mut menu, window, cx| {
+                        if let Some(panel) = menu_panel.upgrade() {
+                            let panel = panel.read(cx);
+                            let player = panel.player.clone();
+                            let p = player.read(cx);
+                            let selected = panel.displayed.borrow().as_ref().and_then(|shown| {
+                                let track = p.wave_track()?;
+                                if track.seek.as_ref() != Some(&shown.anchor) {
+                                    return None;
+                                }
+                                let frame = shown
+                                    .viewport
+                                    .frame_at(shown.layout.fraction(window.mouse_position()))
+                                    .round();
+                                if frame < 0. || !track.navigable.contains(&(frame as usize)) {
+                                    return None;
+                                }
+                                p.marker_source_position(frame as usize)
+                            });
+                            menu = Player::marker_menu(&player, menu, selected, cx).separator();
+                        }
                         for (label, vertical, checked) in [
                             ("Vertical Time Axis", true, settings.vertical),
                             ("Reverse Time Axis", false, settings.reverse_time_axis),

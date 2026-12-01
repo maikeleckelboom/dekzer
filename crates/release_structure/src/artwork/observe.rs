@@ -106,6 +106,7 @@ pub fn inventory(
                     classify(stem, ext, &owner, scope, policy, &folder);
                 result.assets.push(Candidate {
                     path: local.join(name),
+                    encoded_length: entry.metadata().ok().map(|m| m.len()),
                     owner,
                     role,
                     rule_origin,

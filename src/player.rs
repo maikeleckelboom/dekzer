@@ -31,6 +31,7 @@ use std::{
 
 mod camera;
 mod cursor;
+pub(crate) mod markers;
 mod wave;
 use crate::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
@@ -68,6 +69,8 @@ pub enum PlayerEvent {
     OutputChanged,
     WaveChanged,
     WaveEvidence,
+    /// The current program's personal marker snapshot was invalidated or published.
+    MarkersChanged,
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
 }
@@ -131,6 +134,7 @@ pub struct Player {
     /// The title bar's master output meter.
     output_meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
+    markers: markers::Markers,
     pub status: Status,
     queue: Arc<Queue>,
     pub volume: f32,
@@ -142,6 +146,9 @@ pub struct Player {
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     source_info: artwork::MediaInfo,
     cover_path: Option<PathBuf>,
+    selected_cover: Option<crate::store::artwork_edits::SelectedArtwork>,
+    cover_ticket: crate::store::Ticket,
+    cover_job: Option<Task<()>>,
     cover: Option<Arc<Image>>,
     cover_bytes: Option<Arc<Vec<u8>>>,
     pub full_cd: bool,
@@ -177,6 +184,7 @@ impl Player {
         full_cd: bool,
         transport: Rc<Transport>,
         motion: crate::panels::waveform::Motion,
+        catalog: &Entity<crate::catalog::Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
         let host = cx
@@ -207,6 +215,7 @@ impl Player {
         })
         .detach();
         let (analysis, updates) = Analysis::new(host);
+        let markers = markers::Markers::new(catalog, cx);
         cx.spawn(async move |this, cx| {
             while let Ok((generation, event)) = updates.recv().await {
                 if this
@@ -225,6 +234,7 @@ impl Player {
             transport,
             output_meter,
             wave_strip,
+            markers,
             status: Status::default(),
             queue: Arc::default(),
             volume,
@@ -236,6 +246,9 @@ impl Player {
             seek_bounds: Default::default(),
             source_info: Default::default(),
             cover_path: None,
+            selected_cover: None,
+            cover_ticket: Default::default(),
+            cover_job: None,
             cover: None,
             cover_bytes: None,
             full_cd,
@@ -345,6 +358,51 @@ impl Player {
             cover: self.cover_bytes.clone(),
         })
     }
+
+    pub(crate) fn set_selected_cover(
+        &mut self,
+        selected: Option<crate::store::artwork_edits::SelectedArtwork>,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_cover != selected || refresh && selected.is_some() {
+            self.selected_cover = selected;
+            self.load_cover(cx);
+            cx.notify();
+        }
+    }
+
+    fn load_cover(&mut self, cx: &mut Context<Self>) {
+        let generation = self.cover_ticket.next();
+        self.cover_job = None;
+        self.cover = None;
+        self.cover_bytes = None;
+        let Some(path) = self.cover_path.clone() else {
+            return;
+        };
+        let selected = self.selected_cover.clone();
+        let ticket = self.cover_ticket.clone();
+        self.cover_job = Some(cx.spawn(async move |this, cx| {
+            let mut info = cx
+                .background_spawn(async move {
+                    artwork::for_source(&path, selected.as_ref(), || ticket.is_current(generation))
+                        .await
+                })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.cover_ticket.is_current(generation) {
+                    let bytes = info.cover.take().map(Arc::new);
+                    p.cover = bytes
+                        .as_ref()
+                        .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec())));
+                    p.cover_bytes = bytes;
+                    p.source_info = info;
+                    cx.emit(PlayerEvent::TrackChanged);
+                    cx.notify();
+                }
+            });
+        }));
+    }
     fn sync(&mut self, cx: &mut Context<Self>) {
         let (status, queue) = self.transport.state();
         let closed_scrub = self
@@ -380,32 +438,22 @@ impl Player {
             cx.emit(PlayerEvent::QueueChanged);
         }
         let path = status.track.as_ref().map(|t| &t.source);
-        if path != self.cover_path.as_ref() {
+        fn sheet(track: &crate::library::Track) -> Option<&std::path::Path> {
+            track.disc.as_ref().map(|d| d.sheet.as_path())
+        }
+        let owner_changed = path != self.cover_path.as_ref()
+            || self.status.track.as_deref().and_then(sheet)
+                != status.track.as_deref().and_then(sheet);
+        if owner_changed
+            || self.status.source_object != status.source_object
+            || self.status.source_revision != status.source_revision
+        {
             self.cover_path = path.cloned();
-            self.cover = None;
-            self.cover_bytes = None;
-            self.source_info = Default::default();
-            if let Some(path) = path.cloned() {
-                cx.spawn(async move |this, cx| {
-                    let file = path.clone();
-                    let mut info = cx
-                        .background_spawn(async move { artwork::for_source(&file).await })
-                        .await;
-                    let _ = this.update(cx, |p, cx| {
-                        if p.cover_path.as_ref() == Some(&path) {
-                            let bytes = info.cover.take().map(Arc::new);
-                            p.cover = bytes
-                                .as_ref()
-                                .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec())));
-                            p.cover_bytes = bytes;
-                            p.source_info = info;
-                            cx.emit(PlayerEvent::TrackChanged);
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+            if owner_changed {
+                self.selected_cover = None;
             }
+            self.source_info = Default::default();
+            self.load_cover(cx);
         }
         let track_changed = context_changed
             || self.status.track.as_deref() != status.track.as_deref()
@@ -478,6 +526,12 @@ impl Player {
                 });
             if let Some(i) = self.segment {
                 self.analysis.focus(i);
+                if let Some((program, track)) =
+                    self.program.as_mut().zip(self.status.track.as_deref())
+                    && crate::timeline::Program::bind_queue_recording(program, i, track)
+                {
+                    self.refresh_markers(cx);
+                }
             } else {
                 self.request_wave();
             }
@@ -688,7 +742,8 @@ impl Render for Player {
                 )
                 .accessibility_label("Now Playing actions")
                 .tooltip("Now Playing actions")
-                .dropdown_menu(move |menu, _, _| {
+                .dropdown_menu(move |menu, _, cx| {
+                    let menu = Player::marker_menu(&player, menu, None, cx);
                     let menu = menu.when_some(source.as_ref(), |menu, label| {
                         menu.item(PopupMenuItem::label(format!("Started from {label}")))
                             .separator()

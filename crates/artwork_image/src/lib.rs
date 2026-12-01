@@ -1,4 +1,4 @@
-//! Streaming JPEG/PNG thumbnails. The general image JPEG adapter buffers the
+//! Streaming JPEG/PNG renditions. The general image JPEG adapter buffers the
 //! entire encoded file. Use its already-pinned zune codec directly on a file.
 mod input;
 use image::{DynamicImage, ImageDecoder, Limits, RgbImage, codecs::png::PngDecoder};
@@ -10,9 +10,44 @@ use std::{
 };
 use zune_core::{colorspace::ColorSpace, options::DecoderOptions};
 
-const ENCODED_LIMIT: u64 = 64 << 20;
+pub const ENCODED_LIMIT: u64 = 64 << 20;
 const DIMENSION: u32 = 8192;
 const PIXEL_BUDGET: u64 = 96 << 20;
+
+/// Fixed raster classes keep zoom/pan independent of decoding and cache keys.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Size {
+    Thumbnail,
+    Preview,
+    Fullscreen,
+    Original,
+}
+
+impl Size {
+    fn edge(self) -> u32 {
+        match self {
+            Self::Thumbnail => 256,
+            Self::Preview => 1600,
+            Self::Fullscreen => 3840,
+            Self::Original => DIMENSION,
+        }
+    }
+}
+
+pub struct Rendition {
+    pub original_dimensions: (u32, u32),
+    pub pixels: DynamicImage,
+}
+
+pub fn rendition(
+    file: File,
+    offset: u64,
+    length: u64,
+    size: Size,
+    active: &dyn Fn() -> bool,
+) -> Option<Rendition> {
+    decode_range(file, offset, length, size.edge(), active)
+}
 
 pub fn thumbnail_path(path: &Path, edge: u32) -> Option<DynamicImage> {
     from_file(File::open(path).ok()?, edge)
@@ -23,15 +58,28 @@ pub fn from_file(file: File, edge: u32) -> Option<DynamicImage> {
 }
 /// Decode one verified embedded payload without materializing its audio container.
 pub fn from_range(file: File, offset: u64, length: u64, edge: u32) -> Option<DynamicImage> {
+    if !(1..=512).contains(&edge) {
+        return None;
+    }
+    decode_range(file, offset, length, edge, &|| true).map(|result| result.pixels)
+}
+
+fn decode_range(
+    file: File,
+    offset: u64,
+    length: u64,
+    edge: u32,
+    active: &dyn Fn() -> bool,
+) -> Option<Rendition> {
     let metadata = file.metadata().ok()?;
     if !metadata.is_file()
         || length > ENCODED_LIMIT
         || offset.checked_add(length)? > metadata.len()
-        || !(1..=512).contains(&edge)
+        || !active()
     {
         return None;
     }
-    let mut reader = Input::new(file, offset, length).ok()?;
+    let mut reader = Input::new(file, offset, length, active).ok()?;
     let header = reader.fill_buf().ok()?;
     let image = if header.starts_with(b"\xff\xd8\xff") {
         jpeg(reader)?
@@ -57,9 +105,17 @@ pub fn from_range(file: File, offset: u64, length: u64, edge: u32) -> Option<Dyn
     } else {
         return None;
     };
-    Some(reduce(image, edge))
+    if !active() {
+        return None;
+    }
+    let original_dimensions = (image.width(), image.height());
+    let pixels = reduce(image, edge);
+    active().then_some(Rendition {
+        original_dimensions,
+        pixels,
+    })
 }
-fn jpeg(mut reader: Input) -> Option<DynamicImage> {
+fn jpeg(mut reader: Input<'_>) -> Option<DynamicImage> {
     // Bound header payloads retained by the JPEG decoder. The file admission
     // limit independently bounds bytes after the first scan.
     if !jpeg_header(&mut reader) {
@@ -157,6 +213,82 @@ pub fn reduce(image: image::DynamicImage, edge: u32) -> image::DynamicImage {
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn full_size_png_preserves_color_depth_and_detail_while_smaller_sizes_fit() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        let original = image::ImageBuffer::from_fn(1701, 200, |x, y| {
+            image::Rgba([x as u16, y as u16, 30000, 65535])
+        });
+        DynamicImage::ImageRgba16(original.clone())
+            .write_to(f.as_file_mut(), image::ImageFormat::Png)
+            .unwrap();
+        let length = f.as_file().metadata().unwrap().len();
+        let load = |size| rendition(f.reopen().unwrap(), 0, length, size, &|| true).unwrap();
+        assert_eq!(load(Size::Original).pixels.as_rgba16().unwrap(), &original);
+        let preview = load(Size::Preview);
+        assert_eq!(preview.original_dimensions, (1701, 200));
+        assert_eq!(preview.pixels.width(), 1600);
+        assert_eq!(load(Size::Thumbnail).pixels.width(), 256);
+        assert!(rendition(f.reopen().unwrap(), 0, length, Size::Original, &|| false).is_none());
+    }
+
+    #[test]
+    fn superseding_a_scan_stops_reading_its_encoded_payload() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        let mut state = 1u32;
+        let rgb = image::RgbImage::from_fn(900, 600, |_, _| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let [r, g, b, _] = state.to_ne_bytes();
+            image::Rgb([r, g, b])
+        });
+        DynamicImage::ImageRgb8(rgb)
+            .write_to(f.as_file_mut(), image::ImageFormat::Png)
+            .unwrap();
+        let length = f.as_file().metadata().unwrap().len();
+        assert!(length > 256 << 10);
+        let checkpoints = std::cell::Cell::new(0);
+        let active = || {
+            checkpoints.set(checkpoints.get() + 1);
+            checkpoints.get() < 4
+        };
+        let mut cursor = f.reopen().unwrap();
+        assert!(
+            rendition(
+                cursor.try_clone().unwrap(),
+                0,
+                length,
+                Size::Original,
+                &active
+            )
+            .is_none()
+        );
+        assert!((1..length / 2).contains(&cursor.stream_position().unwrap()));
+    }
+
+    #[test]
+    #[ignore = "requires a read-only DEKZER_ARTWORK_SCAN"]
+    fn measure_release_scan() {
+        let path = std::env::var_os("DEKZER_ARTWORK_SCAN").unwrap();
+        for size in [
+            Size::Thumbnail,
+            Size::Preview,
+            Size::Fullscreen,
+            Size::Original,
+        ] {
+            let file = File::open(&path).unwrap();
+            let length = file.metadata().unwrap().len();
+            let start = std::time::Instant::now();
+            let result = rendition(file, 0, length, size, &|| true).unwrap();
+            println!(
+                "{size:?} {:?} -> {}x{}; {} raster bytes, {:.3} s",
+                result.original_dimensions,
+                result.pixels.width(),
+                result.pixels.height(),
+                result.pixels.as_bytes().len(),
+                start.elapsed().as_secs_f64()
+            );
+        }
+    }
     #[test]
     fn large_encoded_source_keeps_dimensions_and_worker_limits() {
         let mut f = tempfile::NamedTempFile::new().unwrap();
