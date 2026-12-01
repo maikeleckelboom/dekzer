@@ -118,7 +118,7 @@ fn marker(s: &str) -> Option<(std::ops::Range<usize>, u32)> {
     None
 }
 
-/// The first bounded disc marker in a title.
+/// The first bounded disc marker in a title or source filename.
 pub fn disc_marker_number(title: &str) -> Option<u32> {
     marker(title).map(|(_, n)| n)
 }

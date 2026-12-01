@@ -503,7 +503,7 @@ fn walk(root: &Path, alive: &dyn Fn() -> bool) -> Option<Found> {
         incomplete: vec![],
         failed_sheets: HashSet::new(),
     };
-    crate::discovery::walk(root, true, None, alive, &mut |batch| {
+    crate::discovery::walk(root, true, alive, &mut |batch| {
         for (i, t) in batch.rows {
             if i == slots.len() {
                 slots.push(t);
@@ -705,11 +705,19 @@ fn upsert_track(
         )?
         .execute(params![anchor, part, source, first, last])?;
     }
+    // A rescan may discover chapters after the unchanged source was
+    // enriched as a whole recording. Reuse its observed end for the new
+    // final slice. A zero-length chapter starting beyond EOF cannot supply it.
     tx.prepare_cached(
         "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, album_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
             title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
+            (SELECT max(0.0, prior.duration + (coalesce(prior.first_tick, 0) - coalesce(?4, 0)) / 75.0)
+             FROM tracks prior JOIN files f ON f.id = prior.source
+             WHERE prior.source = ?3 AND f.tagged = (-f.modified - 2) AND ?5 IS NULL
+               AND prior.last_tick IS NULL AND (prior.duration > 0 OR prior.first_tick IS NULL)
+               AND prior.duration IS NOT NULL LIMIT 1)), coalesce(
             (SELECT prior.format FROM tracks prior JOIN files f ON f.id=prior.source
              WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
             ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
