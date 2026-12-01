@@ -491,6 +491,8 @@ pub(super) enum Arrival {
 #[derive(Default)]
 struct RecordingSite {
     row: Option<Arc<Track>>,
+    unavailable: bool,
+    source_offline: bool,
     registration: Option<crate::store::query::RegisteredDisc>,
     in_scope: Option<i64>,
     in_playlist: Option<i64>,
@@ -1099,6 +1101,64 @@ impl Browser {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        if pending.recording
+            && let Some(key) = pending.target.as_ref()
+            && let shelf = self.discs.read(cx).delegate()
+            && self.listing_shelf()
+            && shelf.position(key).is_none()
+            && let Some(index) = shelf.page_index().cloned()
+        {
+            // The ordered snapshot owns all ranks, even when the row is outside
+            // the hydrated window. A miss there is what can justify clearing a filter.
+            let request = self.intent.current();
+            let key = key.clone();
+            let snapshot = index.clone();
+            cx.spawn(async move |this, cx| {
+                let rank = cx
+                    .background_spawn(async move { snapshot.position(&key) })
+                    .await;
+                let _ = this.update(cx, |b, cx| {
+                    if !b.intent.is_current(request) {
+                        return;
+                    }
+                    if b.shelf_loading {
+                        b.pending = Some(pending);
+                        return;
+                    }
+                    if !b
+                        .discs
+                        .read(cx)
+                        .delegate()
+                        .page_index()
+                        .is_some_and(|active| Arc::ptr_eq(active, &index))
+                    {
+                        b.pending = Some(pending);
+                        b.finish_listing(cx);
+                        return;
+                    }
+                    match rank {
+                        Ok(rank) => {
+                            if let Some((key, rank)) = pending.target.as_ref().zip(rank) {
+                                b.discs.update(cx, |t, _| {
+                                    t.delegate_mut().remember_rank(key.clone(), rank)
+                                });
+                            }
+                            b.finish_arrival(pending, cx);
+                        }
+                        Err(error) => {
+                            b.notice = Some(format!("Unable to locate the recording: {error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        self.finish_arrival(pending, cx);
+    }
+
+    fn finish_arrival(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let listing_shelf = self.listing_shelf();
         let shelf_position = |discs: &Discs, key: &RowKey| discs.position(key);
         let target = pending.target.as_ref().and_then(|key| {
@@ -1365,6 +1425,7 @@ impl Browser {
             Destination::Playlist(occurrence) => Some(occurrence),
             _ => None,
         };
+        let offline = self.catalog.read(cx).offline_roots();
         let lookup = self.catalog.read(cx).handle().map(|store| {
             let track = track.clone();
             store.query(&self.intent, request, move |s| {
@@ -1375,13 +1436,17 @@ impl Browser {
                 let Some(id) = id else {
                     return Ok(RecordingSite::default());
                 };
-                let row = s
-                    .rows(Scope::Library(None), &[id])?
-                    .pop()
-                    .filter(|row| row.available);
+                let row = s.rows(Scope::Library(None), &[id])?.pop();
+                let unavailable = row.as_ref().is_none_or(|r| !r.available);
+                let source_offline = row.as_ref().is_some_and(|r| {
+                    r.root
+                        .iter()
+                        .chain(&r.source_root)
+                        .any(|id| offline.contains(id))
+                });
                 let registration = match &row {
-                    Some(row) => s.registered_disc(&row.track)?,
-                    None => None,
+                    Some(row) if row.available => s.registered_disc(&row.track)?,
+                    _ => None,
                 };
                 let in_scope = scope
                     .map(|scope| s.reveal_key(scope, id, occurrence))
@@ -1394,43 +1459,65 @@ impl Browser {
                 };
                 Ok(RecordingSite {
                     row: row.map(|r| r.track),
+                    unavailable,
+                    source_offline,
                     registration,
                     in_scope,
                     in_playlist,
                 })
             })
         });
-        if let Some(lookup) = lookup {
-            cx.spawn_in(w, async move |this, cx| {
-                let result = lookup.await;
-                let _ = this.update_in(cx, |b, w, cx| {
-                    if !b.navigation_is_current(request) {
-                        return;
+        cx.spawn_in(w, async move |this, cx| {
+            let result = match lookup {
+                Some(lookup) => lookup.await,
+                None => Ok(RecordingSite::default()),
+            };
+            let result = match result {
+                Err(error)
+                    if !crate::store::is_canceled(&error)
+                        && matches!(dest, Destination::Current(_) | Destination::Locations) =>
+                {
+                    Ok(RecordingSite::default())
+                }
+                other => other,
+            };
+            let physical = match &result {
+                Ok(site)
+                    if dest == Destination::Locations
+                        || matches!(dest, Destination::Current(_))
+                            && site.registration.is_none()
+                            && site.in_scope.is_none()
+                            && site.in_playlist.is_none() =>
+                {
+                    let source = site.row.clone().unwrap_or_else(|| track.clone());
+                    let offline = site.source_offline;
+                    !offline
+                        && cx
+                            .background_spawn(async move {
+                                source.source.is_file()
+                                    && source.disc.as_ref().is_none_or(|d| d.sheet.is_file())
+                            })
+                            .await
+                }
+                _ => true,
+            };
+            let _ = this.update_in(cx, |b, w, cx| {
+                if !b.navigation_is_current(request) {
+                    return;
+                }
+                match result {
+                    Ok(_) if !physical => {
+                        w.push_notification("The recording’s physical source is unavailable.", cx)
                     }
-                    match result {
-                        Ok(site) => b.arrive_recording(track, context, dest, site, w, cx),
-                        Err(err) if !crate::store::is_canceled(&err) => {
-                            if matches!(dest, Destination::Library | Destination::Playlist(_)) {
-                                w.push_notification(err.to_string(), cx);
-                            } else {
-                                b.arrive_recording(
-                                    track,
-                                    context,
-                                    dest,
-                                    RecordingSite::default(),
-                                    w,
-                                    cx,
-                                );
-                            }
-                        }
-                        Err(_) => {}
+                    Ok(site) => b.arrive_recording(track, context, dest, site, w, cx),
+                    Err(err) if !crate::store::is_canceled(&err) => {
+                        w.push_notification(err.to_string(), cx)
                     }
-                });
-            })
-            .detach();
-        } else {
-            self.arrive_recording(track, context, dest, RecordingSite::default(), w, cx);
-        }
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
     }
 
     fn arrive_recording(
@@ -1444,6 +1531,8 @@ impl Browser {
     ) {
         let RecordingSite {
             row,
+            unavailable,
+            source_offline: _,
             registration,
             in_scope,
             in_playlist,
@@ -1542,7 +1631,14 @@ impl Browser {
                 return;
             }
             if dest == Destination::Library {
-                w.push_notification("This recording is outside the Library.", cx);
+                w.push_notification(
+                    if unavailable {
+                        "This recording is unavailable."
+                    } else {
+                        "This recording is outside the Library."
+                    },
+                    cx,
+                );
                 return;
             }
         }

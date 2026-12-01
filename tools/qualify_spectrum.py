@@ -227,7 +227,7 @@ def profile(scenario, source):
     return dict(volume=1.0, full_cd=True, window=dict(close_to_tray=False), layout=dict(version=3, center=center))
 
 
-def control_centers(hwnd, labels, *, min_y=None, min_x=None):
+def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):
     # Query once. Every input message below targets this private HWND.
     script = r"""
 Add-Type -AssemblyName UIAutomationClient
@@ -235,6 +235,10 @@ Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
+    if ($env:DISQRO_CONTROL_ROLE) {
+        $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::($env:DISQRO_CONTROL_ROLE))
+        $match = [Windows.Automation.AndCondition]::new($match, $type)
+    }
     if ($env:DISQRO_CONTROL_MIN_Y -or $env:DISQRO_CONTROL_MIN_X) {
         $element = $null
         $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
@@ -259,7 +263,8 @@ foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
     output = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
                                      env=dict(os.environ, DISQRO_CONTROL_LABELS=json.dumps(labels),
                                               DISQRO_CONTROL_MIN_Y='' if min_y is None else str(min_y),
-                                              DISQRO_CONTROL_MIN_X='' if min_x is None else str(min_x)),
+                                              DISQRO_CONTROL_MIN_X='' if min_x is None else str(min_x),
+                                              DISQRO_CONTROL_ROLE=role or ''),
                                      creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
     coords = list(map(int, output.split()))
     return [W.POINT(x, y) for x, y in zip(coords[::2], coords[1::2], strict=True)]

@@ -38,7 +38,7 @@ def profile(root, width, mode="tracks", query=""):
     return dict(layout=dict(version=3, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
 
 
-def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None):
+def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None, role=None):
     deadline = time.monotonic() + timeout
     last_error = None
     while time.monotonic() < deadline and process.poll() is None:
@@ -47,7 +47,7 @@ def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None):
             return hwnd
         if hwnd:
             try:
-                return hwnd, control_centers(hwnd, [label], min_y=min_y, min_x=min_x)[0]
+                return hwnd, control_centers(hwnd, [label], min_y=min_y, min_x=min_x, role=role)[0]
             except subprocess.CalledProcessError as exc:
                 last_error = exc
         time.sleep(0.1)
@@ -258,6 +258,88 @@ def resize_journey(exe, output, root):
     assert browser_states(output / "workspace-v1.json")[1]["current"]["query"] == "Opening"
 
 
+def offline_reveal(exe, output, root, saved_queue, target_id):
+    workspace = output / "workspace-v1.json"
+    settings = profile(root, 1000)
+    settings["queue"] = saved_queue
+    queue = saved_queue["queue"]
+    track = queue["entries"][queue["current"]]["track"]
+    process = launch(exe, output, settings)
+    try:
+        click(process, "Now Playing actions")
+        click(process, "Show in Locations", role="MenuItem")
+        wait_for(process, Path(track["source"]).parent.name)
+    finally:
+        close(process)
+    current = browser_states(workspace)[1]["current"]
+    assert current["location"] == {"Folder": str(Path(track["source"]).parent)}, current
+    assert current["bookmark"]["selected"]["Track"][1]["number"] == track["disc"]["number"], current
+
+    # Only the real directory produced by this invocation's fixture may be moved.
+    with sqlite3.connect(output / "library.sqlite3") as db:
+        source = Path(db.execute("SELECT path FROM roots WHERE id=?", (root,)).fetchone()[0]).resolve(strict=True)
+    assert source.parent == output.resolve() and source.name == "Reference Library", source
+    unmounted = output / "temporarily-unmounted"
+    source.rename(unmounted)
+    try:
+        process = launch(exe, output, settings)
+        try:
+            click(process, "Now Playing actions")
+            click(process, "Show in Locations", role="MenuItem")
+            hwnd, _ = wait_for(process, "Close", min_y=200)
+            screenshot(hwnd, output / "offline-source-notice.png")
+            click(process, "Now Playing actions")
+            click(process, "Show in Library", role="MenuItem")
+            wait_for(process, track["title"])
+        finally:
+            close(process)
+        current = browser_states(workspace)[1]["current"]
+        assert current["location"] == {"Library": root} and current["bookmark"]["selected"] == {"Key": target_id}, current
+        after = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]
+        assert after["entries"] == queue["entries"] and after["current"] == queue["current"]
+    finally:
+        unmounted.rename(source)
+
+
+def paged_release_reveal(exe, output, root, saved_queue, expected_key):
+    # A disconnected collection keeps its indexed rows without scheduling a scan.
+    folder = str(output / "unmounted-fixture")
+    with sqlite3.connect(output / "library.sqlite3") as db:
+        collection = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES(?,?,?,1)",
+                                (folder, folder.lower(), "Offline shelf fixture")).lastrowid
+        for n in range(900):
+            name = f"000 Live Set {n:04}"
+            path = str(Path(folder) / (name + ".wav"))
+            source = db.execute("INSERT INTO files(path,path_key,name,kind,root_id,size,modified) VALUES(?,?,?,0,?,100,1)",
+                                (path, path.lower(), name, collection)).lastrowid
+            album = db.execute("INSERT INTO albums(key,root_id,title,folder,sort_key,is_release) VALUES(?,?,?,?,?,1)",
+                               (path, collection, name, folder, name.lower())).lastrowid
+            db.execute("""INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,
+                       title_key,artist_key,album_key,search,added_at)
+                       VALUES(?,0,?,?,?,?,'',?,'WAV',?,'',?,?,1)""",
+                       (source, source, collection, album, name, name, name.lower(), name.lower(), name.lower()))
+    settings = profile(root, 1000)
+    current = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]["current"]
+    current.update(location="Releases", sort=["Title", False], query="Live")
+    settings["queue"] = saved_queue
+    process = launch(exe, output, settings)
+    try:
+        hwnd, _ = wait_for(process, "000 Live Set 0000")
+        click(process, "Go to Playing Track")
+        wait_for(process, "Live Set")
+        screenshot(hwnd, output / "paged-release-reveal.png")
+    finally:
+        close(process)
+    workspace = output / "workspace-v1.json"
+    shown = browser_states(workspace)[1]["current"]
+    assert shown["location"] == "Releases" and shown["query"] == "Live", shown
+    assert shown["bookmark"]["selected"] == expected_key, shown
+    assert shown["bookmark"]["viewport"]["scroll"] > 900, shown
+    after = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]
+    before = saved_queue["queue"]
+    assert after["entries"] == before["entries"] and after["current"] == before["current"]
+
+
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
@@ -380,11 +462,14 @@ def journey(exe, test_exe, output):
         assert saved[1]["current"]["query"] == query
         assert saved[4]["current"]["location"] == "Liked"
         assert saved[4]["current"]["mode"] == "tracks"
+    offline_reveal(exe, output, root, saved_queue, target_id)
+    paged_release_reveal(exe, output, root, saved_queue, previous["bookmark"]["selected"])
     resize_journey(exe, output, root)
     favorites_journey(exe, output)
     (output / "result.json").write_text(json.dumps(dict(expanded_nodes=len(expanded),
         route_preserved=True, restart_restored=True, back_forward_restored=True, playback_continued=True,
-        reveal_release=True, reveal_tree_clears_filter_with_history=True,
+        reveal_release=True, off_page_release_with_matching_filter=900, offline_reveal=True,
+        reveal_tree_clears_filter_with_history=True,
         independent_splits=True, responsive_cases=5,
         favorites_column_suppressed=True, multi_remove_preserved_ratings=True, live_resize=True), indent=2), encoding="utf-8")
 

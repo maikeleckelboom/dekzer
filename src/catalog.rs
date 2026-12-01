@@ -971,7 +971,7 @@ impl Catalog {
         })
     }
 
-    fn offline_roots(&self) -> HashSet<RootId> {
+    pub(crate) fn offline_roots(&self) -> HashSet<RootId> {
         self.collections
             .iter()
             .filter(|c| !c.online)

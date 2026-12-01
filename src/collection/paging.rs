@@ -71,6 +71,7 @@ pub(crate) struct ShelfPage {
     pub(super) index: Arc<Snapshot>,
     offset: usize,
     known: HashMap<RowKey, usize>,
+    revealed: Option<(RowKey, usize)>,
     wanted: Range<usize>,
     task: Option<Task<()>>,
 }
@@ -104,6 +105,7 @@ impl ShelfPage {
                 index,
                 offset,
                 known,
+                revealed: None,
                 wanted: offset..end,
                 task: None,
             },
@@ -124,20 +126,41 @@ impl Discs {
     }
     pub(crate) fn key_at(&self, index: usize) -> Option<RowKey> {
         self.row(index).map(Shelf::key).or_else(|| {
-            self.page
-                .as_ref()?
-                .known
+            let page = self.page.as_ref()?;
+            if let Some((key, at)) = &page.revealed
+                && *at == index
+            {
+                return Some(key.clone());
+            }
+            page.known
                 .iter()
                 .find(|(_, rank)| **rank == index)
                 .map(|(key, _)| key.clone())
         })
     }
+    pub(crate) fn page_index(&self) -> Option<&Arc<Snapshot>> {
+        self.page.as_ref().map(|page| &page.index)
+    }
+
+    pub(crate) fn remember_rank(&mut self, key: RowKey, rank: usize) {
+        if let Some(page) = &mut self.page {
+            page.revealed = Some((key, rank));
+        }
+    }
+
     pub(crate) fn position(&self, key: &RowKey) -> Option<usize> {
         self.rows
             .iter()
             .position(|r| r.key() == *key)
             .map(|i| i + self.page.as_ref().map_or(0, |p| p.offset))
-            .or_else(|| self.page.as_ref()?.known.get(key).copied())
+            .or_else(|| {
+                let page = self.page.as_ref()?;
+                page.known.get(key).copied().or_else(|| {
+                    page.revealed
+                        .as_ref()
+                        .and_then(|(id, rank)| (id == key).then_some(*rank))
+                })
+            })
     }
     /// The row of a disc: its own, or its release's when it belongs to one.
     pub(crate) fn recording_disc(&self, id: &DiscId) -> Option<usize> {
