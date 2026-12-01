@@ -65,17 +65,29 @@ struct FileInfo {
     size: i64,
     modified: i64,
     evidence: Evidence,
+    container: media_core::ContainerRevision,
+    audio: media_core::AudioRevision,
     /// The collection whose folder contains the file.
     owner: Option<RootId>,
 }
 impl FileInfo {
-    fn read(path: &Path, kind: i64, root: Option<(&str, RootId)>) -> Option<Self> {
+    fn read(
+        path: &Path,
+        kind: i64,
+        root: Option<(&str, RootId)>,
+        alive: &dyn Fn() -> bool,
+    ) -> Option<Self> {
+        let binding = media_core::VerifiedSource::open_while(path, alive).ok()?;
         let stamp = Stamp::read(path)?;
         path.to_str()?;
         let key = path_key(path);
         let owner = root.and_then(|(prefix, id)| inside(prefix, &key).then_some(id));
+        let evidence = Evidence::read(path, kind == SHEET, &stamp)?;
+        binding.revalidate_while(alive).ok()?;
         Some(Self {
-            evidence: Evidence::read(path, kind == SHEET, &stamp)?,
+            evidence,
+            container: binding.revision(),
+            audio: binding.audio_revision(),
             name: library::folder_name(path),
             path: path.to_owned(),
             key,
@@ -228,7 +240,7 @@ pub fn index_root(
             if by_path.contains_key(p) {
                 continue;
             }
-            if let Some(info) = FileInfo::read(p, kind, owner) {
+            if let Some(info) = FileInfo::read(p, kind, owner, alive) {
                 by_path.insert(p.clone(), info.key.clone());
                 files.entry(info.key.clone()).or_insert(info);
             } else {
@@ -330,7 +342,12 @@ pub fn index_root(
             match hits.as_slice() {
                 [] => {}
                 [old] => {
-                    let verified = old.verified(info, e);
+                    let verified = old.verified(info, e)
+                        && db
+                            .prepare_cached(
+                                "SELECT 1 FROM files WHERE id=? AND verified_container=?",
+                            )?
+                            .exists(params![old.id, info.container.as_bytes()])?;
                     matches.push((key.clone(), old.id, old.path.clone(), e.clone(), verified));
                 }
                 _ => ambiguous += 1,
@@ -540,9 +557,9 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
             "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format
              FROM tracks t JOIN files f ON f.id = t.anchor
              LEFT JOIN artists credit ON credit.id = t.album_artist_id
-             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.size = ?3 AND f.sample = ?4 AND f.digest = ?5",
+             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
-        .query_row(params![source.key, source.modified, source.size, source.evidence.sample, source.evidence.digest], |r| {
+        .query_row(params![source.key, source.modified, source.container.as_bytes()], |r| {
             let mut t = (**t).clone();
             t.title = r.get(0)?;
             t.artist = r.get(1)?;
@@ -598,12 +615,25 @@ fn write_group<'a>(
 
 fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
     let e = &f.evidence;
-    let existing = tx.prepare_cached(
-        "SELECT id, size, modified, volume, file_index, digest, sample FROM files WHERE path_key = ?1"
-    )?.query_row([&f.key], |r| Ok((r.get::<_, i64>(0)?, Revision::columns(r, 1)?))).optional()?;
-    if let Some((id, old)) = existing
+    let existing = tx
+        .prepare_cached(
+            "SELECT id, size, modified, volume, file_index, digest, sample,
+            audio_scheme = ?2 AND verified_audio = ?3 FROM files WHERE path_key = ?1",
+        )?
+        .query_row(params![f.key, f.audio.scheme(), f.audio.as_bytes()], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Revision::columns(r, 1)?,
+                r.get::<_, Option<bool>>(7)?,
+            ))
+        })
+        .optional()?;
+    if let Some((id, old, equivalent)) = existing
         && f.kind == AUDIO
-        && !old.matches(f.size, f.modified, e)
+        // An explicitly converted profile has only the prior logical identity
+        // observations until its first scan. Every subsequent scan uses the
+        // full audio revision for the selected file format.
+        && !equivalent.unwrap_or_else(|| old.matches(f.size, f.modified, e))
     {
         tx.prepare_cached("UPDATE files SET present = 0, path_key = NULL WHERE id = ?1")?
             .execute([id])?;
@@ -611,16 +641,17 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             .execute([id])?;
     }
     Ok(tx.prepare_cached(
-        "INSERT INTO files(path, path_key, name, kind, root_id, size, modified, volume, file_index, digest, sample, present, seen)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12)
+        "INSERT INTO files(path, path_key, name, kind, root_id, size, modified, volume, file_index, digest, sample, present, seen, verified_container, audio_scheme, verified_audio)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?13, ?14, ?15)
          ON CONFLICT(path_key) DO UPDATE SET path = excluded.path, name = excluded.name,
             root_id = coalesce(excluded.root_id, root_id), size = excluded.size, modified = excluded.modified,
             volume = excluded.volume, file_index = excluded.file_index, digest = excluded.digest, sample = excluded.sample,
-            tagged = CASE WHEN size = excluded.size AND modified = excluded.modified AND digest = excluded.digest THEN tagged END,
+            tagged = CASE WHEN verified_container = excluded.verified_container AND modified = excluded.modified THEN tagged END,
+            verified_container=excluded.verified_container, audio_scheme=excluded.audio_scheme, verified_audio=excluded.verified_audio,
             present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END
          RETURNING id",
     )?.query_row(params![f.path.to_str(), f.key, f.name, f.kind, f.owner, f.size, f.modified,
-        e.volume, e.index, e.digest, e.sample, generation], |r| r.get(0))?)
+        e.volume, e.index, e.digest, e.sample, generation, f.container.as_bytes(), f.audio.scheme(), f.audio.as_bytes()], |r| r.get(0))?)
 }
 
 /// A CUE program is its own disc. Tagged files group by folder, album and
@@ -780,10 +811,11 @@ fn enrich(
         path: PathBuf,
         size: i64,
         modified: i64,
+        container: [u8; 32],
     }
     let todo: Vec<Todo> = db
         .prepare(
-            "SELECT id, path, size, modified
+            "SELECT id, path, size, modified, verified_container
              FROM files WHERE root_id = ?1 AND present = 1 AND seen = ?2
                AND kind = 0 AND (tagged IS NULL OR tagged != (-modified - 2))
              ORDER BY path_key",
@@ -794,6 +826,7 @@ fn enrich(
                 path: PathBuf::from(r.get::<_, String>(1)?),
                 size: r.get(2)?,
                 modified: r.get(3)?,
+                container: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -813,15 +846,14 @@ fn enrich(
                 if !alive() {
                     return None;
                 }
-                if let Some(cached) = cache.and_then(|c| c.tags(&f.path, &stamp)) {
-                    return Some(Some(cached));
+                let pin = media_core::VerifiedSource::open_while(&f.path, alive).ok()?;
+                if pin.revision().as_bytes() != &f.container {
+                    return None;
                 }
                 let revision =
                     crate::cache::Revision::read(&f.path).filter(|r| r.stamp == stamp)?;
                 let read = t.read_tags_while(alive);
-                if crate::cache::Revision::read(&f.path).as_ref() != Some(&revision) {
-                    return None;
-                }
+                pin.revalidate_while(alive).ok()?;
                 match read {
                     Ok(crate::library::TagRead::Complete) => {
                         if let Some(c) = cache {
@@ -837,8 +869,8 @@ fn enrich(
         let tx = scan_transaction(db, root, generation, alive)?;
         for (f, tags) in chunk.iter().zip(read) {
             let Some(tags) = tags else { continue };
-            let updated = tx.prepare_cached("UPDATE files SET tagged = (-?2 - 2) WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3")?
-                .execute(params![f.id, f.modified, f.size])?;
+            let updated = tx.prepare_cached("UPDATE files SET tagged = (-?2 - 2) WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3 AND verified_container = ?4")?
+                .execute(params![f.id, f.modified, f.size, f.container])?;
             if updated == 0 {
                 continue;
             }
@@ -929,13 +961,13 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
     ensure!(groups.len() == 1, "{} could not be read", t.title);
     let group = groups.remove(0);
     let anchor_kind = if group.sheet { SHEET } else { AUDIO };
-    let anchor = FileInfo::read(&group.anchor, anchor_kind, None)
+    let anchor = FileInfo::read(&group.anchor, anchor_kind, None, &|| true)
         .with_context(|| format!("{} is not available", group.anchor.display()))?;
     let mut sources: HashMap<PathBuf, FileInfo> = HashMap::new();
     for track in &group.tracks {
         if track.source != anchor.path
             && !sources.contains_key(&track.source)
-            && let Some(info) = FileInfo::read(&track.source, AUDIO, None)
+            && let Some(info) = FileInfo::read(&track.source, AUDIO, None, &|| true)
         {
             sources.insert(track.source.clone(), info);
         }

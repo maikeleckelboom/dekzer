@@ -50,7 +50,7 @@ pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Sco
                 exhausted.set(true);
                 bail!("Too many folders for one release");
             }
-            library::browse_while(folder, None, || {
+            library::browse_while(folder, || {
                 entries.set(entries.get() + 1);
                 if entries.get() > 65_536 {
                     exhausted.set(true);
