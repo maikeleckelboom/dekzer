@@ -92,9 +92,23 @@ impl VerifiedSource {
         Self::open_while(path, &|| true)
     }
     pub fn open_while(path: &Path, alive: &dyn Fn() -> bool) -> io::Result<Self> {
+        Self::open_bounded_while(path, u64::MAX, alive)
+    }
+
+    /// Check the opened object's length before hashing or snapshotting it.
+    pub fn open_bounded_while(
+        path: &Path,
+        max_bytes: u64,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
         check_active(alive)?;
         let path = std::path::absolute(path)?;
         let file = open_source(&path)?;
+        if file.metadata()?.len() > max_bytes {
+            return Err(unsupported(
+                "Source exceeds the requested verification byte limit",
+            ));
+        }
         let object = NativeFile::of(&file);
         #[cfg(not(windows))]
         let (snapshot, pin) = {
@@ -102,7 +116,7 @@ impl VerifiedSource {
             const MAX_SNAPSHOT: u64 = 8 << 30;
             let mut file = file;
             let size = file.metadata()?.len();
-            if size > MAX_SNAPSHOT {
+            if size > MAX_SNAPSHOT.min(max_bytes) {
                 return Err(unsupported("Verified snapshot exceeds its storage limit"));
             }
             let mut snapshot = tempfile::NamedTempFile::new()?;

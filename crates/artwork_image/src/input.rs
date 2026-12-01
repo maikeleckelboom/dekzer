@@ -6,26 +6,36 @@ use std::{
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
 };
 
-pub(super) struct Input {
+pub(super) struct Input<'a> {
     reader: BufReader<File>,
     position: u64,
     length: u64,
+    active: &'a dyn Fn() -> bool,
 }
-impl Input {
-    pub fn new(mut file: File, offset: u64, length: u64) -> io::Result<Self> {
+impl<'a> Input<'a> {
+    pub fn new(
+        mut file: File,
+        offset: u64,
+        length: u64,
+        active: &'a dyn Fn() -> bool,
+    ) -> io::Result<Self> {
         file.seek(SeekFrom::Start(offset))?;
         Ok(Self {
             reader: BufReader::with_capacity(64 << 10, file),
             position: 0,
             length,
+            active,
         })
     }
 }
-impl BufRead for Input {
+impl BufRead for Input<'_> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         let remaining = self.length - self.position;
         if remaining == 0 {
             return Ok(&[]);
+        }
+        if self.reader.buffer().is_empty() && !(self.active)() {
+            return Err(io::Error::other("Artwork decode canceled"));
         }
         let buffer = self.reader.fill_buf()?;
         Ok(&buffer[..buffer.len().min(remaining as usize)])
@@ -35,7 +45,7 @@ impl BufRead for Input {
         self.position += amount as u64;
     }
 }
-impl Read for Input {
+impl Read for Input<'_> {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         let available = self.fill_buf()?;
         let n = output.len().min(available.len());
@@ -44,7 +54,7 @@ impl Read for Input {
         Ok(n)
     }
 }
-impl Seek for Input {
+impl Seek for Input<'_> {
     fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
         let target = match from {
             SeekFrom::Start(n) => Some(n),
