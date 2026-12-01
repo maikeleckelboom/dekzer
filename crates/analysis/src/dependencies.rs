@@ -98,6 +98,7 @@ mod tests {
             ("failed", false),
             ("outdated", false),
             ("unavailable", false),
+            ("ready", true),
             ("queued", true),
             ("running", true),
         ] {

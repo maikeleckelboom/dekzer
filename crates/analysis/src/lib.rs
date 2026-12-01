@@ -276,9 +276,6 @@ impl Coordinator {
             }
             Control::Retry | Control::Resume => {
                 tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
-                tx.execute("UPDATE jobs SET state='queued' WHERE state='ready' AND id IN (
-                    SELECT m.job FROM members m JOIN requests r ON m.request=r.id LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product WHERE r.id=? AND a.id IS NULL
-                )", [id.0])?;
             }
             Control::Pause => {}
         }

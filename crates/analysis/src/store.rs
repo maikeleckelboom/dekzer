@@ -77,7 +77,7 @@ pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Resu
     }
     tx.execute("INSERT INTO locations(source,path,container) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET container=excluded.container",
         params![source, path_bytes(&target.path), target.container])?;
-    tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND (state IN ('unavailable','outdated') OR (state='ready' AND NOT EXISTS (SELECT 1 FROM artifacts WHERE job=jobs.id AND product=?))) AND producer=?", params![id, output as i64, producer])?;
+    tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND state IN ('unavailable','outdated') AND producer=?", params![id, producer])?;
     if let Err(reason) = output.validate(target) {
         tx.execute(
             "UPDATE jobs SET state='failed',detail=? WHERE id=?",

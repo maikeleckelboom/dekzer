@@ -9,18 +9,22 @@ CREATE TEMP VIEW owners(job,product,active) AS
     WHERE m.canceled=0 AND m.job IS NOT NULL
     UNION ALL SELECT job,product,1 FROM leases;
 
+-- A ready job has finished an attempt. A different product of that job
+-- can still require inputs when an owner activates its demand.
+CREATE TEMP VIEW eligible_consumers AS SELECT id FROM jobs WHERE state IN ('queued','running','ready');
+
 -- For one prerequisite, walk its indexed consumers up to the nearest actual
 -- owner. An already committed intermediate output cuts off that path.
 CREATE TEMP VIEW prerequisite_owners(job,product,active) AS
     SELECT d.prerequisite,d.product,interest.active FROM job_dependencies d
     CROSS JOIN (SELECT 1 AS active UNION ALL SELECT 0) interest
-    WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM jobs j WHERE j.id=d.job AND j.state IN ('queued','running')))
+    WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=d.job))
       AND EXISTS (
         WITH RECURSIVE consumers(job) AS (
             SELECT d.job
             UNION
             SELECT parent.job FROM consumers c JOIN job_dependencies parent ON parent.prerequisite=c.job
-            WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM jobs j WHERE j.id=parent.job AND j.state IN ('queued','running')))
+            WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=parent.job))
               AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=c.job AND a.product=parent.product)
         )
         SELECT 1 FROM consumers c WHERE EXISTS (
@@ -43,7 +47,7 @@ CREATE TEMP VIEW visible_runnable(job,product) AS
         SELECT l.job,l.product FROM leases l
         UNION
         SELECT d.prerequisite,d.product FROM visible v JOIN job_dependencies d ON d.job=v.job
-        WHERE EXISTS(SELECT 1 FROM jobs j WHERE j.id=v.job AND j.state IN ('queued','running'))
+        WHERE EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=v.job)
           AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
     )
     SELECT v.job,v.product FROM visible v
@@ -56,7 +60,6 @@ CREATE TEMP TABLE usage(bytes INTEGER NOT NULL);
 INSERT INTO usage SELECT coalesce((SELECT sum(length(data)) FROM artifacts),0)
                        + coalesce((SELECT sum(length(data)) FROM stem_chunks),0);
 CREATE TEMP TABLE dirty(job INTEGER PRIMARY KEY);
-INSERT INTO dirty SELECT id FROM jobs;
 CREATE TEMP TABLE reclaimable(artifact INTEGER PRIMARY KEY, job INTEGER NOT NULL, bytes INTEGER NOT NULL);
 CREATE INDEX temp.reclaimable_jobs ON reclaimable(job);
 CREATE TEMP TRIGGER artifact_installed AFTER INSERT ON artifacts BEGIN
@@ -100,14 +103,24 @@ CREATE TEMP TRIGGER binding_changed AFTER UPDATE OF job ON members BEGIN
     INSERT OR IGNORE INTO dirty SELECT new.job WHERE new.job IS NOT NULL;
 END;
 
--- Every ownership or availability change also invalidates cached eviction
--- decisions for its prerequisites (recursive_triggers is on in this session).
-CREATE TEMP TRIGGER dirty_prerequisites AFTER INSERT ON dirty BEGIN
+-- A job can finish one product while another owner is paused. Reconsider
+-- missing active products on each ownership/availability change, even when
+-- the job is already dirty for eviction. Follow only its prerequisite edges.
+CREATE TEMP TRIGGER refresh_interest BEFORE INSERT ON dirty BEGIN
+    UPDATE jobs SET state='queued' WHERE id=new.job AND state='ready'
+        AND EXISTS(SELECT 1 FROM needed WHERE job=new.job);
     INSERT OR IGNORE INTO dirty SELECT prerequisite FROM job_dependencies WHERE job=new.job;
 END;
 CREATE TEMP TRIGGER edge_removed AFTER DELETE ON job_dependencies BEGIN
     INSERT OR IGNORE INTO dirty VALUES(old.prerequisite);
 END;
-CREATE TEMP TRIGGER artifact_missing AFTER DELETE ON artifacts BEGIN
-    UPDATE jobs SET state='queued' WHERE id=old.job AND state='ready';
+CREATE TEMP TRIGGER request_sealed AFTER UPDATE OF sealed ON requests WHEN new.sealed AND NOT old.sealed BEGIN
+    INSERT OR IGNORE INTO dirty SELECT job FROM members WHERE request=new.id AND job IS NOT NULL;
 END;
+CREATE TEMP TRIGGER job_retried AFTER UPDATE OF state ON jobs
+WHEN new.state='queued' AND old.state IN ('failed','unavailable','outdated') BEGIN
+    INSERT OR IGNORE INTO dirty VALUES(new.id);
+END;
+
+-- Bootstraps eviction accounting and repairs any previously stranded demand.
+INSERT OR IGNORE INTO dirty SELECT id FROM jobs ORDER BY id;

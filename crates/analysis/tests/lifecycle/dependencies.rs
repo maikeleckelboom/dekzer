@@ -146,41 +146,66 @@ fn summary_computation_binds_both_prerequisite_identity_and_content() -> Result<
 }
 
 #[test]
-fn resuming_an_interrupted_prerequisite_can_fulfill_its_dependent() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("mix.au");
-    audio(&path, 3_000_000, 28)?;
-    let target = BoundSource::open(&path, None)?.frames(0, 3_000_000)?;
-    let c = Coordinator::open(&dir.path().join("profile"), Default::default())?;
-    let a = submit(&c, "summary", 7, &target, Output::SpectralSummary)?;
-    let observe_running = |expected: bool| -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let seq = c.sequence();
-            let evidence = c.availability(&target, Output::SpectralPreview)?;
-            ensure!(
-                evidence.artifact == ArtifactState::Absent,
-                "Prerequisite already finished"
-            );
-            if (evidence.work_state.as_deref() == Some("running")) == expected {
-                return Ok(());
+fn reactivated_summary_completes_its_missing_input_and_preserves_a_shared_output() -> Result<()> {
+    for control in [Control::Resume, Control::Retry] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mix.au");
+        let interrupt = matches!(control, Control::Resume);
+        audio(&path, if interrupt { 3_000_000 } else { 17311 }, 28)?;
+        let target = Target::bind(&path, None, CueSpan::default())?;
+        let c = Coordinator::open(&dir.path().join("profile"), Default::default())?;
+        c.set_pressure(!interrupt);
+        let summary = submit(&c, "summary", 7, &target, Output::SpectralSummary)?;
+        let input = || c.availability(&target, Output::SpectralPreview);
+        let wait_for_input_state = |state: &str| -> Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let seq = c.sequence();
+                let evidence = input()?;
+                ensure!(
+                    evidence.artifact == ArtifactState::Absent,
+                    "Prerequisite already finished"
+                );
+                if evidence.work_state.as_deref() == Some(state) {
+                    return Ok(());
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                ensure!(!remaining.is_zero(), "Expected {state}, got {evidence:?}");
+                c.wait_for_change(seq, remaining)?;
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            ensure!(!remaining.is_zero(), "Prerequisite state did not change");
-            c.wait_for_change(seq, remaining)?;
+        };
+        if interrupt {
+            wait_for_input_state("running")?;
         }
-    };
-    observe_running(true)?;
-    c.control(a, Control::Pause)?;
-    observe_running(false)?;
-    assert_eq!(c.status(a)?.paused, 1);
-    c.control(a, Control::Resume)?;
-    let input = c.availability(&target, Output::SpectralPreview)?;
-    assert!(
-        input.artifact == ArtifactState::Committed
-            || matches!(input.work_state.as_deref(), Some("queued" | "running")),
-        "Unpublished prerequisite cannot resume: {input:?}",
-    );
-    wait(&c, a, |s| s.fulfilled == 1)?;
+        c.control(summary, Control::Pause)?;
+        wait_for_input_state("queued")?;
+        assert_eq!(c.status(summary)?.paused, 1);
+
+        let overview = submit(
+            &c,
+            "independent overview",
+            7,
+            &target,
+            Output::WaveformOverview,
+        )?;
+        c.set_pressure(false);
+        wait(&c, overview, |s| s.fulfilled == 1)?;
+        let original = c.overview(&target)?.unwrap();
+        assert_eq!(input()?.artifact, ArtifactState::Absent);
+        assert_eq!(input()?.work_state.as_deref(), Some("ready"));
+        c.set_pressure(true);
+        c.control(summary, control)?;
+        assert_eq!(
+            input()?.work_state.as_deref(),
+            Some("queued"),
+            "{control:?}"
+        );
+        assert_eq!(c.status(overview)?.fulfilled, 1);
+        c.set_pressure(false);
+        wait(&c, summary, |s| s.fulfilled == 1)?;
+        assert!(c.spectral_summary(&target)?.is_some());
+        assert_eq!(c.status(overview)?.fulfilled, 1);
+        assert_eq!(c.overview(&target)?.unwrap(), original);
+    }
     Ok(())
 }
