@@ -265,6 +265,16 @@ fn short_visible_work_finishes_while_a_longer_decode_keeps_its_attempt() -> Resu
     assert_eq!(long_status.running, 1, "{long_status:?}");
     assert_eq!(c.activity(request, None, 1)?[0].attempt, 1);
     c.control(request, Control::Cancel)?;
+    let sibling = BoundSource::open(&long_path, None)?.frames(0, 8000)?;
+    let c = Coordinator::open(&dir.path().join("shared cue profile"), Default::default())?;
+    c.set_pressure(true);
+    let request = submit(&c, "whole disc", 3, &long, Output::SpectralPreview)?;
+    let lease = c.lease(&sibling, Output::SpectralPreview)?;
+    c.set_pressure(false);
+    let _ = lease.wait_preview(&|| true)?;
+    assert_eq!(c.status(request)?.running, 1);
+    c.control(request, Control::Cancel)?;
+
     Ok(())
 }
 
@@ -575,6 +585,14 @@ fn separate_readers_observe_the_executor_and_limits_have_strict_profile_defaults
     c.set_pressure(false);
     wait(&c, id, |s| s.fulfilled == 1)?;
     assert!(reader.activity(id, None, 1)?[0].available);
+    assert_eq!(
+        reader.availability(&t, Output::SpectralPreview)?.artifact,
+        analysis_core::ArtifactState::Committed
+    );
+    assert_eq!(
+        c.availability(&t, Output::WaveformOverview)?.artifact,
+        analysis_core::ArtifactState::Absent
+    );
     drop(c);
     assert_eq!(reader.status(id)?.fulfilled, 1);
     Ok(())

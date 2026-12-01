@@ -1,7 +1,51 @@
-use crate::{Activity, RequestId, RequestInfo, Status, requests, store};
+use crate::{Activity, Output, RequestId, RequestInfo, Status, Target, requests, store};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactState {
+    Absent,
+    Partial,
+    Committed,
+}
+/// Metadata for this exact bound target and producer. Opening the typed artifact
+/// verifies its payload. The current locator may have changed since binding.
+#[derive(Debug, serde::Serialize)]
+pub struct Availability {
+    pub output: Output,
+    pub artifact: ArtifactState,
+    pub producer: String,
+    pub work_state: Option<String>,
+    pub detail: Option<String>,
+}
+pub(crate) fn availability(
+    db: &Connection,
+    target: &Target,
+    output: Output,
+) -> Result<Availability> {
+    let producer = output.engine().producer();
+    let key = target.spec.job_key(&producer)?;
+    let row=db.query_row("SELECT j.state,j.detail,EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=?2),
+        ?2=3 AND EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
+        params![key,output as i64],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+    let (work_state, detail, full, partial) = row.unwrap_or((None, None, false, false));
+    let artifact = if full {
+        ArtifactState::Committed
+    } else if partial {
+        ArtifactState::Partial
+    } else {
+        ArtifactState::Absent
+    };
+    Ok(Availability {
+        output,
+        artifact,
+        producer,
+        work_state,
+        detail,
+    })
+}
 
 /// Inspect committed profile state from a separate process. Opening a reader
 /// neither creates a store nor starts, recovers or interrupts any computation.
@@ -28,6 +72,9 @@ impl AnalysisReader {
     }
     pub fn request(&self, id: RequestId) -> Result<RequestInfo> {
         requests::info(&self.0, id)
+    }
+    pub fn availability(&self, target: &Target, output: Output) -> Result<Availability> {
+        availability(&self.0, target, output)
     }
     pub fn status(&self, id: RequestId) -> Result<Status> {
         store::status(&self.0, id)

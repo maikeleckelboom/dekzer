@@ -26,11 +26,13 @@ impl Measurement {
         let analyzer = Analyzer::new(key.segment().rate(), &key.measurement())?;
         Ok(Self { spec, analyzer })
     }
-    pub fn finish(self, overview: bool) -> Result<Vec<(Output, Vec<u8>)>> {
+    pub fn finish(self, preview: bool, overview: bool) -> Result<Vec<(Output, Vec<u8>)>> {
         let key = self.spec.thumbnail_key()?;
         let page = self.analyzer.finish()?;
-        let preview = encode_preview(&self.spec, &page)?;
-        let mut products = vec![(Output::SpectralPreview, preview)];
+        let mut products = Vec::new();
+        if preview {
+            products.push((Output::SpectralPreview, encode_preview(&self.spec, &page)?));
+        }
         if overview {
             let bytes = evidence_codec::encode(&page, &key.measurement())?;
             products.push((Output::WaveformOverview, bytes));
@@ -43,35 +45,38 @@ impl Measurement {
 /// Seek over unrequested gaps; decode overlapping or adjacent ranges only once.
 pub(crate) fn measure(
     reader: &mut Cursor,
-    entries: &mut [Measurement],
+    entries: Vec<Measurement>,
     alive: &dyn Fn() -> bool,
     mut progress: impl FnMut(u64) -> Result<()>,
+    mut publish: impl FnMut(usize, Measurement) -> Result<()>,
 ) -> Result<()> {
-    let mut pos = entries
+    let mut active: Vec<_> = entries.into_iter().map(Some).collect();
+    let mut pos = active
         .iter()
+        .flatten()
         .map(|m| m.spec.first)
         .min()
         .context("No waveform work")?;
-    while let Some(first) = entries
-        .iter()
-        .filter(|m| m.spec.end > pos)
-        .map(|m| m.spec.first.max(pos))
-        .min()
-    {
-        let end = entries
+    while let Some(first) = active.iter().flatten().map(|m| m.spec.first.max(pos)).min() {
+        let end = active
             .iter()
+            .flatten()
             .filter(|m| m.spec.first <= first)
             .map(|m| m.spec.end)
             .max()
             .unwrap();
         reader.visit(first..end, alive, |origin, chunk| {
             let last = origin + chunk.len() as u64;
-            for m in entries.iter_mut() {
+            for (i, slot) in active.iter_mut().enumerate() {
+                let Some(m) = slot else { continue };
                 let from = origin.max(m.spec.first);
                 let until = last.min(m.spec.end);
                 if from < until {
                     m.analyzer
                         .push(&chunk[(from - origin) as usize..(until - origin) as usize])?;
+                }
+                if m.spec.end <= last {
+                    publish(i, slot.take().unwrap())?;
                 }
             }
             progress(last)
