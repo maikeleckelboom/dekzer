@@ -52,7 +52,10 @@ impl PictureLocator {
                 && fields.next().is_none()
                 && hash(&container)
                 && hash(&audio)
-                && ["flac-audio-sha256-v1", "container-sha256-v1"].contains(&audio_scheme.as_str()),
+                && (1..=64).contains(&audio_scheme.len())
+                && audio_scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
             "Invalid FLAC picture locator"
         );
         let locator = Self {
@@ -88,13 +91,14 @@ impl VerifiedImage {
     }
     pub fn embedded(path: &Path, locator: &PictureLocator, wanted: &str) -> Result<Self> {
         let source = VerifiedSource::open(path)?;
+        let exact = locator.container == hex(source.revision().as_bytes());
         ensure!(
-            locator.audio_scheme == source.audio_revision().scheme()
-                && locator.audio == hex(source.audio_revision().as_bytes()),
+            exact
+                || (locator.audio_scheme == source.audio_revision().scheme()
+                    && locator.audio == hex(source.audio_revision().as_bytes())),
             "Embedded artwork source audio changed"
         );
         let pictures = source.flac_pictures(&|| true)?;
-        let exact = locator.container == hex(source.revision().as_bytes());
         let mut found = None;
         let mut bytes = 0u64;
         for p in pictures {
@@ -320,6 +324,9 @@ mod tests {
         let selected = row.selected_release.unwrap();
         assert_eq!(selected.picture_source.as_deref(), Some(file.as_path()));
         let loc = PictureLocator::parse(&selected.relative).unwrap().unwrap();
+        let mut previous = loc.clone();
+        previous.audio_scheme = "earlier-audio-scheme".into();
+        assert!(VerifiedImage::embedded(&file, &previous, digest).is_ok());
         assert!(
             VerifiedImage::embedded(&file, &loc, digest)
                 .unwrap()
@@ -327,6 +334,7 @@ mod tests {
                 .is_some()
         );
         fs::write(&file, with_pictures(&[(3, &front), (4, &back)])).unwrap();
+        assert!(VerifiedImage::embedded(&file, &previous, digest).is_err());
         assert!(
             VerifiedImage::embedded(&file, &loc, digest)
                 .unwrap()
