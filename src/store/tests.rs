@@ -865,6 +865,75 @@ fn releases(root: &Path) {
 }
 
 #[test]
+fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_dates() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    releases(&music);
+    for (folder, year) in [
+        ("Vol I/CD1", 2005),
+        ("Vol I/CD2", 1995),
+        ("Single/CD", 2000),
+        ("Vol II/CD2", 2001),
+    ] {
+        let path = music.join(folder).join("disc.cue");
+        let body = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("REM DATE {year}\n{body}")).unwrap();
+    }
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index(&mut store, root);
+    let query = Query {
+        scope: Scope::Library(Some(root)),
+        search: String::new(),
+        order: None,
+    };
+    let (flat, _) = store.table_listing(&query, false, None).unwrap();
+    let (grouped, sections) = store.table_listing(&query, true, None).unwrap();
+    assert_eq!(
+        sections
+            .iter()
+            .map(|a| a.title.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Single",
+            "Vol I (CD1)",
+            "Vol I (CD2)",
+            "Vol II (CD1)",
+            "Vol II (CD2)"
+        ]
+    );
+    assert_eq!(
+        sections.iter().map(|a| a.heading_year).collect::<Vec<_>>(),
+        [Some(2000), None, None, None, None]
+    );
+    let expected: Vec<_> = sections
+        .iter()
+        .flat_map(|a| store.disc_keys(Scope::Album(a.id)).unwrap())
+        .collect();
+    assert_eq!(grouped.keys, expected);
+    let mut flat_keys = flat.keys;
+    flat_keys.sort_unstable();
+    let mut grouped_keys = grouped.keys;
+    grouped_keys.sort_unstable();
+    assert_eq!(flat_keys, grouped_keys);
+    let (filtered, sections) = store
+        .table_listing(
+            &Query {
+                search: "year:1995".into(),
+                ..query
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!((filtered.keys.len(), sections.len()), (2, 1));
+    assert_eq!(
+        (sections[0].year, sections[0].heading_year),
+        (Some(1995), None)
+    );
+}
+
+#[test]
 fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Music");

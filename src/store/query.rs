@@ -183,6 +183,8 @@ pub struct AlbumRow {
     pub title: String,
     pub album_artist: Option<String>,
     pub year: Option<u32>,
+    /// A release heading requires agreement across all members, even when filtered.
+    pub heading_year: Option<u32>,
     pub disc_number: Option<u32>,
     /// The folder, relative to its collection.
     pub authored: bool,
@@ -349,15 +351,8 @@ impl Store {
                 .iter()
                 .map(|a| a.release.as_ref().map(|m| (m.first, m.number))),
         ) {
-            match item {
-                crate::release::Ordered::Disc(i) => {
-                    ranks.insert(albums[i].id, ranks.len());
-                }
-                crate::release::Ordered::Release(discs) => {
-                    for i in discs {
-                        ranks.insert(albums[i].id, ranks.len());
-                    }
-                }
+            for &i in item.indices() {
+                ranks.insert(albums[i].id, ranks.len());
             }
         }
         let keys = self
@@ -565,14 +560,25 @@ impl Store {
     ) -> Result<(Listing, Vec<AlbumRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
         let (mut listing, sections) = match query.scope {
-            scope @ Scope::Library(_) if grouped => (
-                self.listing(query)?,
-                self.collection_albums(scope, &query.search)?,
-            ),
-            Scope::Artist(id) if grouped => (
-                self.listing(query)?,
-                self.album_rows(Albums::Performed(id), &query.search)?,
-            ),
+            Scope::Library(_) | Scope::Artist(_) if grouped => {
+                let albums = match query.scope {
+                    Scope::Library(root) => Albums::Root(root),
+                    Scope::Artist(id) => Albums::Performed(id),
+                    _ => unreachable!(),
+                };
+                let mut sections = Vec::new();
+                self.visit_albums(albums, &query.search, None, true, |album| {
+                    sections.push(album);
+                    Ok(())
+                })?;
+                let ranks = sections
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| (a.id, i))
+                    .collect();
+                let listing = self.listing_in_order(query, ListingContext::Collection(&ranks))?;
+                (listing, sections)
+            }
             Scope::Release(first) if grouped => {
                 let release = self.release_contents(first)?;
                 (
@@ -1344,7 +1350,13 @@ impl Store {
                     WHERE ch.album_id = al.id AND ch.present = 1
                 ) END,
                 al.key LIKE 'sheet:%' OR max(trim(t.album) <> '') OR max(coalesce(t.disc_number,0)) > 0,
-                credit.name, d.first_id, d.title, d.number, d.subtitle{family_keys}
+                credit.name, d.first_id, d.title, d.number, d.subtitle,
+                CASE WHEN d.first_id IS NULL THEN al.year ELSE (
+                    SELECT min(member.year) FROM release_discs sibling
+                    JOIN albums member ON member.id = sibling.album_id
+                    WHERE sibling.first_id = d.first_id
+                    HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
+                ) END{family_keys}
              FROM tracks t JOIN albums al ON al.id = t.album_id
              LEFT JOIN release_discs d ON d.album_id = al.id
              LEFT JOIN artists credit ON credit.id = al.album_artist_id
@@ -1381,6 +1393,7 @@ impl Store {
                 title: r.get(1)?,
                 album_artist: r.get(14)?,
                 year: r.get(2)?,
+                heading_year: r.get(19)?,
                 folder,
                 authored: r.get(13)?,
                 disc_number: r.get(10)?,
