@@ -30,7 +30,7 @@ mod playback_reader;
 mod player;
 mod profile;
 mod queue;
-mod release;
+extern crate release_structure as release;
 mod row_icon_button;
 mod signal;
 mod spectral_history;
@@ -69,6 +69,25 @@ fn main() {
         }
         audio::qualify_silently();
         source = args.next();
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-inventory")) {
+        match artwork::inspect(args)
+            .and_then(|manifest| Ok(serde_json::to_string_pretty(&manifest)?))
+        {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-edit")) {
+        if let Err(error) = artwork::edit(args) {
+            eprintln!("{error:#}");
+            std::process::exit(2);
+        }
+        return;
     }
     diagnostics::start();
     #[cfg(all(windows, feature = "qualification"))]

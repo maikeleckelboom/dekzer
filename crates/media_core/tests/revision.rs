@@ -125,3 +125,37 @@ fn in_place_writes_and_replacements_leave_verified_cursor_on_snapshot() -> io::R
     assert_eq!(bytes, b"original");
     Ok(())
 }
+
+#[test]
+fn pcm_wave_skips_descriptive_tags_but_keeps_format_and_every_sample() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("music.wav");
+    let make = |number: u8, value: u8, tag: &[u8; 4]| {
+        let mut bytes =
+            b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0"
+                .to_vec();
+        bytes.extend(b"LIST\x0e\0\0\0");
+        bytes.extend(tag);
+        bytes.extend(b"INAM\x02\0\0\0");
+        bytes.extend([number, 0]);
+        bytes.extend(b"data\x04\0\0\0");
+        bytes.extend([value, 0, 2, 0]);
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+        bytes
+    };
+    let read = |bytes| -> io::Result<_> {
+        fs::write(&path, bytes)?;
+        let source = VerifiedSource::open(&path)?;
+        Ok((source.revision(), source.audio_revision()))
+    };
+    let a = read(make(65, 1, b"INFO"))?;
+    assert!(matches!(a.1, AudioRevision::PcmWaveV1(_)));
+    let b = read(make(66, 1, b"INFO"))?;
+    assert_ne!(a.0, b.0);
+    assert_eq!(a.1, b.1);
+    assert_ne!(a.1, read(make(66, 2, b"INFO"))?.1);
+    let unknown = read(make(66, 1, b"wavl"))?;
+    assert_eq!(unknown.1, AudioRevision::Container(unknown.0));
+    Ok(())
+}
