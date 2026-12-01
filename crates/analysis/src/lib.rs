@@ -301,28 +301,49 @@ impl Coordinator {
         self.inner().notify();
     }
     pub fn lease(&self, target: &Target, output: Output) -> Result<Lease> {
+        self.lease_group(std::slice::from_ref(target), output)?
+            .pop()
+            .context("Empty presentation lease")
+    }
+
+    pub fn chapter_window(&self) -> usize {
+        self.inner().limits.chapter_window
+    }
+
+    /// Admit a prefix atomically so a physical decoder can see neighboring
+    /// chapter demands before choosing its pass. Each lease withdraws independently.
+    pub fn lease_group(&self, targets: &[Target], output: Output) -> Result<Vec<Lease>> {
+        ensure!(!targets.is_empty(), "Empty presentation demand");
         let mut db = self.inner().db();
         let tx = db.transaction()?;
         let count: i64 = tx.query_row("SELECT count(*) FROM leases", [], |r| r.get(0))?;
-        ensure!(
-            usize::try_from(count)? < self.inner().limits.max_leases,
-            "Presentation demand limit reached"
-        );
-        let job = store::job(&tx, target, output)?;
-        tx.execute(
-            "INSERT INTO leases(job,product) VALUES(?,?)",
-            params![job, output as i64],
-        )?;
-        let id = tx.last_insert_rowid();
+        let free = self
+            .inner()
+            .limits
+            .max_leases
+            .saturating_sub(usize::try_from(count)?);
+        ensure!(free != 0, "Presentation demand limit reached");
+        let mut inserted = Vec::new();
+        for target in targets.iter().take(free.min(self.chapter_window())) {
+            let job = store::job(&tx, target, output)?;
+            tx.execute(
+                "INSERT INTO leases(job,product) VALUES(?,?)",
+                params![job, output as i64],
+            )?;
+            inserted.push((job, tx.last_insert_rowid(), target.clone()));
+        }
         tx.commit()?;
         self.inner().notify();
-        Ok(Lease {
-            owner: self.clone(),
-            target: target.clone(),
-            job,
-            id,
-            output,
-        })
+        Ok(inserted
+            .into_iter()
+            .map(|(job, id, target)| Lease {
+                owner: self.clone(),
+                target,
+                job,
+                id,
+                output,
+            })
+            .collect())
     }
     fn read<T>(
         &self,

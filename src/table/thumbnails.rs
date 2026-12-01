@@ -1,7 +1,7 @@
 //! Lightweight evidence for the displayed portion of a track table.
 use super::*;
 use crate::musical_analysis::{AnalysisHost, PinnedStream, PreviewPolicy};
-use analysis_core::{Coordinator, Output};
+use analysis_core::{Coordinator, Lease, Output};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -15,6 +15,12 @@ enum RowPreview {
     Ready(Arc<Thumbnail>),
     Unanalyzed,
     Unavailable,
+}
+
+#[derive(Default)]
+struct PreviewBatch {
+    source: Option<PinnedStream>,
+    leases: HashMap<RowKey, Lease>,
 }
 
 #[derive(Default)]
@@ -113,7 +119,7 @@ impl MusicTable {
                 if !current() {
                     return;
                 }
-                let mut source = None;
+                let mut batch = PreviewBatch::default();
                 let mut fresh = VecDeque::from(rows);
                 let mut retries: VecDeque<(Instant, Arc<Track>)> = VecDeque::new();
                 let mut unanalyzed = VecDeque::new();
@@ -131,7 +137,7 @@ impl MusicTable {
                                 .await;
                             continue;
                         } else if !unanalyzed.is_empty() {
-                            source.take();
+                            batch = PreviewBatch::default();
                             executor.timer(RETRY_DELAY).await;
                             if let Some((coordinator, _)) =
                                 host.as_ref().and_then(|host| host.runtime().ok())
@@ -152,13 +158,13 @@ impl MusicTable {
                         .ok_or_else(|| anyhow::anyhow!("Analysis storage is unavailable"))
                         .and_then(|host| {
                             let (coordinator, policy) = host.runtime()?;
-                            preview(coordinator, *policy, &mut source, &track, &current)
+                            preview(coordinator, *policy, &mut batch, &track, &fresh, &current)
                         });
                     if !current() {
                         break;
                     }
                     if result.is_err() {
-                        source = None;
+                        batch = PreviewBatch::default();
 
                         if !retried {
                             crate::diagnostics::stage(
@@ -247,8 +253,9 @@ impl WindowDemand {
 fn preview(
     coordinator: &Coordinator,
     policy: PreviewPolicy,
-    source: &mut Option<PinnedStream>,
+    batch: &mut PreviewBatch,
     track: &Track,
+    ahead: &VecDeque<Arc<Track>>,
     current: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<Thumbnail>> {
     if policy == PreviewPolicy::AnalyzedOnly
@@ -256,14 +263,49 @@ fn preview(
     {
         return Ok(None);
     }
-    let source = PinnedStream::for_path(source, &track.source, current)?;
+    if batch
+        .source
+        .as_ref()
+        .is_some_and(|pin| pin.source.path() != track.source)
+    {
+        batch.leases.clear();
+    }
+    let source = PinnedStream::for_path(&mut batch.source, &track.source, current)?;
     let target = source.track(track)?;
     let frames = target.interval().end - target.interval().start;
+    let pending = batch.leases.remove(&super::key(track));
     let (result, stage) = match coordinator.preview(&target)? {
         Some(record) => (record, "thumbnail_cached"),
         None if policy == PreviewPolicy::AnalyzedOnly => return Ok(None),
         None => {
-            let lease = coordinator.lease(&target, Output::SpectralPreview)?;
+            let lease = match pending {
+                Some(lease) => lease,
+                None => {
+                    let mut keys = vec![super::key(track)];
+                    let mut targets = vec![target];
+                    for row in ahead
+                        .iter()
+                        .take(coordinator.chapter_window() - 1)
+                        .take_while(|r| r.source == track.source)
+                    {
+                        let key = super::key(row);
+                        if !batch.leases.contains_key(&key)
+                            && let Ok(next) = source.track(row)
+                        {
+                            targets.push(next);
+                            keys.push(key);
+                        }
+                    }
+                    let mut leases = coordinator
+                        .lease_group(&targets, Output::SpectralPreview)?
+                        .into_iter();
+                    let first = leases
+                        .next()
+                        .ok_or_else(|| anyhow::anyhow!("No presentation capacity"))?;
+                    batch.leases.extend(keys.into_iter().skip(1).zip(leases));
+                    first
+                }
+            };
             crate::diagnostics::stage(
                 crate::diagnostics::begin_stage(),
                 "thumbnail_requested",
@@ -280,25 +322,81 @@ fn preview(
 
 #[cfg(test)]
 mod tests {
-    use super::{Coordinator, PreviewPolicy, Track, preview};
+    use super::{Coordinator, PreviewBatch, PreviewPolicy, Track, preview};
+    use crate::library::DiscTrack;
+    use std::{collections::VecDeque, fs, sync::Arc};
+
+    #[test]
+    fn neighboring_chapters_enter_the_scheduler_in_one_group() {
+        let profile = tempfile::tempdir().unwrap();
+        let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
+        let media = profile.path().join("disc.mp3");
+        fs::write(
+            &media,
+            include_bytes!("../../crates/media_core/tests/fixtures/lowrate.mp3"),
+        )
+        .unwrap();
+        let chapter = |number: u8| {
+            let mut track = Track::file(media.clone());
+            track.disc = Some(DiscTrack {
+                sheet: media.with_extension("cue"),
+                number,
+                start: u64::from(number - 1) * 4,
+                end: Some(u64::from(number) * 4),
+            });
+            Arc::new(track)
+        };
+        let first = chapter(1);
+        let following = VecDeque::from([chapter(2), chapter(3)]);
+        let mut batch = PreviewBatch::default();
+        assert!(
+            preview(
+                &coordinator,
+                PreviewPolicy::OnDemand,
+                &mut batch,
+                &first,
+                &following,
+                &|| true
+            )
+            .unwrap()
+            .is_some()
+        );
+        assert_eq!(batch.leases.len(), 2);
+        for track in following {
+            assert!(
+                preview(
+                    &coordinator,
+                    PreviewPolicy::OnDemand,
+                    &mut batch,
+                    &track,
+                    &VecDeque::new(),
+                    &|| true
+                )
+                .unwrap()
+                .is_some()
+            );
+        }
+        assert!(batch.leases.is_empty());
+    }
 
     #[test]
     fn analyzed_only_browsing_skips_unprepared_media() {
         let profile = tempfile::tempdir().unwrap();
         let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
         let track = Track::file(profile.path().join("unopened.wav"));
-        let mut source = None;
+        let mut batch = PreviewBatch::default();
         assert!(
             preview(
                 &coordinator,
                 PreviewPolicy::AnalyzedOnly,
-                &mut source,
+                &mut batch,
                 &track,
+                &Default::default(),
                 &|| true
             )
             .unwrap()
             .is_none()
         );
-        assert!(source.is_none());
+        assert!(batch.source.is_none());
     }
 }
