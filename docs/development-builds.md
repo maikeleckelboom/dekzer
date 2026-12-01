@@ -4,9 +4,9 @@ Use `cargo check --locked` for compiler feedback, a focused `cargo test --locked
 
 ## Windows CI
 
-The pull request workflow checks formatting, source naming, American English, the waveform comparator, and the locked workspace tests with compiler warnings denied. It checks the merge tree into a single Windows runner and records that tree with the test result. Verify tree equality when squash-merging a qualified revision so the same source needs only one routine run.
+The pull request workflow checks formatting, source naming, American English, and the waveform comparator. It runs locked workspace tests first, then warnings-denied Clippy across all targets with the same default features and Cargo target directory. The workflow records the checked merge tree. Verify tree equality when squash-merging a qualified revision so the same source needs only one routine run.
 
-For release preparation, run the Windows workflow on main with **qualification** enabled. This adds warnings-denied Clippy across all targets and features and builds the optimized player. Use the existing private native journeys and release benchmarks when a change warrants them. Hosted registry caching shares only public crates.io downloads and index entries keyed by the lockfile. [Windows workflow](../.github/workflows/windows.yml)
+For release preparation, run the Windows workflow on main with **qualification** enabled. This extends Clippy to all features and builds the optimized player. Use the existing private native journeys and release benchmarks when a change warrants them. Hosted registry caching shares only public crates.io downloads and index entries keyed by the lockfile. [Windows workflow](../.github/workflows/windows.yml)
 
 ## Reuse one dependency build
 

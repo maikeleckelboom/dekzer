@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust tools
-        run: rustup component add rustfmt
+        run: rustup component add rustfmt clippy
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Source naming
@@ -111,12 +111,20 @@ jobs:
             exit 1
           fi
           sed -nE 's/^test result: ok\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;.*/Tests passed: \1, failed: \2, ignored: \3/p' "$log"
+          awk '/^[[:space:]]+Compiling / { compiled++ } END { printf "Cargo compiled %d crates during tests\n", compiled }' "$log"
           echo "Commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')"
-      - name: Clippy across all targets and features
-        if: inputs.qualification
+      - name: Clippy with warnings denied
+        shell: bash
         run: |
-          rustup component add clippy
-          cargo clippy --workspace --locked --all-targets --all-features -- -D warnings *> $null
+          set -eu
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if ! cargo clippy --workspace --locked --all-targets ${{ inputs.qualification && '--all-features' || '' }} -- -D warnings >"$log" 2>&1; then
+            sed -nE 's/^[[:space:]]*--> ((src|crates\/media_core\/src)\/[a-zA-Z0-9_/.]+\.rs:[0-9]+:[0-9]+)\r?$/\1/p' "$log"
+            grep -Eo 'clippy::[a-z][a-z0-9_]+|error\[E[0-9]{4}\]|LNK[0-9]{4}|os error [0-9]+|STATUS_[A-Z_]+' "$log" | sort -u
+            exit 1
+          fi
+          awk '/^[[:space:]]+Compiling / { compiled++ } /^[[:space:]]+Checking / { checked++ } END { printf "Cargo compiled %d crates and checked %d during Clippy\n", compiled, checked }' "$log"
       - name: Build production Windows player and record provenance
         if: inputs.qualification
         run: |
