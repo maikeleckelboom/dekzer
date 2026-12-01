@@ -15,7 +15,7 @@ use crate::{
     artwork::identity::{self, Editor, Subject},
     audio::Command,
     browser::{Location, ViewChanged},
-    catalog::{Catalog, CatalogEvent, Targets},
+    catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     player::Player,
     store::{PlaylistId, RootId, Scope},
     table::{playlist_target, queue_targets},
@@ -604,40 +604,22 @@ impl LibraryPanel {
                     catalog.clone(),
                     cx,
                 )
-                .context_menu(move |menu, _, _| {
+                .context_menu(move |menu, w, cx| {
                     let menu =
                         Self::open_items(menu, router.clone(), Location::Playlist(id)).separator();
-                    playlist_menu(
-                        menu,
-                        &name,
-                        id,
-                        catalog.clone(),
-                        player.clone(),
-                        this.clone(),
-                    )
+                    let this = this.clone();
+                    let menu = playlist_playback(menu, id, catalog.clone(), player.clone())
+                        .separator()
+                        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
+                            let _ = this.update(cx, |s, cx| s.rename_playlist(id, w, cx));
+                        }));
+                    playlist_editing(menu, &name, id, catalog.clone(), w, cx)
                 })
                 .into_any_element(),
             );
         }
         rows
     }
-}
-
-/// Play, queue, rename, change the cover of, duplicate or delete a playlist.
-fn playlist_menu(
-    menu: PopupMenu,
-    name: &str,
-    id: PlaylistId,
-    catalog: Entity<Catalog>,
-    player: Entity<Player>,
-    this: WeakEntity<LibraryPanel>,
-) -> PopupMenu {
-    let menu = playlist_playback(menu, id, catalog.clone(), player)
-        .separator()
-        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
-            let _ = this.update(cx, |s, cx| s.rename_playlist(id, w, cx));
-        }));
-    playlist_editing(menu, name, id, catalog)
 }
 
 /// Play the whole playlist in its own order, play it next, or queue it.
@@ -702,13 +684,74 @@ pub(crate) fn play_playlist(
     );
 }
 
+/// The same destinations serve selected recordings, complete programs and playlists.
+pub(crate) fn playlist_destinations(
+    mut menu: PopupMenu,
+    catalog: &Entity<Catalog>,
+    source: PlaylistSource,
+    suggested: String,
+    cx: &App,
+) -> PopupMenu {
+    let source = Arc::new(source);
+    if !matches!(source.as_ref(), PlaylistSource::Playlist(_)) {
+        let destination = catalog.clone();
+        let selection = source.clone();
+        menu = menu.item(
+            PopupMenuItem::new("New Playlist…").on_click(move |_, _, cx| {
+                destination.update(cx, |c, cx| {
+                    c.create_playlist((*selection).clone(), suggested.clone(), cx)
+                });
+            }),
+        );
+        if catalog
+            .read(cx)
+            .playlists
+            .iter()
+            .any(|p| source.can_append_to(p.id))
+        {
+            menu = menu.separator();
+        }
+    }
+    for playlist in &catalog.read(cx).playlists {
+        let id = playlist.id;
+        if !source.can_append_to(id) {
+            continue;
+        }
+        let (source, catalog) = (source.clone(), catalog.clone());
+        menu = menu.item(
+            PopupMenuItem::new(playlist.name.clone()).on_click(move |_, _, cx| {
+                catalog.update(cx, |c, cx| c.add_to_playlist(id, (*source).clone(), cx));
+            }),
+        );
+    }
+    menu.max_h(px(360.)).scrollable(true)
+}
+
 /// Change the cover of, duplicate or delete a playlist.
 pub(crate) fn playlist_editing(
     menu: PopupMenu,
     name: &str,
     id: PlaylistId,
     catalog: Entity<Catalog>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> PopupMenu {
+    let source = PlaylistSource::Playlist(id);
+    let can_append = catalog.read(cx).playlist(id).is_some_and(|p| p.entries > 0)
+        && catalog
+            .read(cx)
+            .playlists
+            .iter()
+            .any(|p| source.can_append_to(p.id));
+    let menu = menu.when(can_append, |menu| {
+        let destinations = PopupMenu::build(window, cx, |m, _, cx| {
+            playlist_destinations(m, &catalog, source, String::new(), cx)
+        });
+        menu.item(PopupMenuItem::submenu(
+            "Add to Another Playlist",
+            destinations,
+        ))
+    });
     let name: SharedString = name.to_owned().into();
     let duplicate = catalog.clone();
     menu.item(

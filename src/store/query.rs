@@ -313,7 +313,9 @@ impl RegisteredDisc {
 #[derive(Clone, Debug, Default)]
 pub struct Listing {
     pub keys: Vec<i64>,
-    pub duration: f64,
+    pub duration: Option<f64>,
+    /// Complete program metadata when the visible rows were filtered or sorted.
+    pub page_albums: Option<Vec<AlbumRow>>,
     /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
@@ -380,11 +382,17 @@ impl Store {
                  WHERE recent.last_played IS NOT NULL
                  ORDER BY recent.last_played DESC, recent.track_id",
             )?;
-            let mut listing = Listing::default();
+            let mut listing = Listing {
+                duration: Some(0.),
+                ..Default::default()
+            };
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 listing.keys.push(r.get(0)?);
-                listing.duration += r.get::<_, Option<f64>>(1)?.unwrap_or(0.);
+                listing.duration = listing
+                    .duration
+                    .zip(r.get::<_, Option<f64>>(1)?)
+                    .map(|(sum, d)| sum + d);
             }
             return Ok(listing);
         }
@@ -502,7 +510,10 @@ impl Store {
         );
         let mut stmt = self.db.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(args.iter()))?;
-        let mut listing = Listing::default();
+        let mut listing = Listing {
+            duration: Some(0.),
+            ..Default::default()
+        };
         let mut ranked = Vec::new();
         while let Some(r) = rows.next()? {
             let key = r.get(0)?;
@@ -533,7 +544,10 @@ impl Store {
             } else {
                 listing.keys.push(key);
             }
-            listing.duration += r.get::<_, Option<f64>>(1)?.unwrap_or(0.);
+            listing.duration = listing
+                .duration
+                .zip(r.get::<_, Option<f64>>(1)?)
+                .map(|(sum, d)| sum + d);
         }
         if matches!(context, ListingContext::Collection(_)) {
             ranked.sort_by_key(|(rank, _)| *rank);
@@ -550,7 +564,7 @@ impl Store {
         child: Option<Scope>,
     ) -> Result<(Listing, Vec<AlbumRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
-        let (listing, sections) = match query.scope {
+        let (mut listing, sections) = match query.scope {
             scope @ Scope::Library(_) if grouped => (
                 self.listing(query)?,
                 self.collection_albums(scope, &query.search)?,
@@ -588,6 +602,15 @@ impl Store {
                 )
             }
         };
+        if !grouped || !query.search.is_empty() {
+            listing.page_albums = match query.scope {
+                Scope::Album(id) => Some(self.album_rows(Albums::Disc(id), "")?),
+                Scope::Release(id) => {
+                    Some(self.album_rows(Albums::Release(&self.release_contents(id)?), "")?)
+                }
+                _ => None,
+            };
+        }
         snapshot.commit()?;
         Ok((listing, sections))
     }

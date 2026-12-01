@@ -6,6 +6,14 @@ A registered collection includes every indexed descendant in Tracks, Releases an
 
 Favorites uses the binary heart. The Favorite column is available in track tables and automatically omitted in Favorites. Favorites starts with the browser's current track columns and saves its own column edits. Use **Remove from Favorites** on one row or a selection. Star ratings stay independent.
 
+## Recording reveal and playlist actions
+
+Click the playing artwork to reveal the recording in the active browser. Tracks selects the recording, Releases selects its containing release, and Tree expands its ancestors. When the current filter matches an off-screen release, the browser resolves its rank in the ordered index and keeps the filter. Back restores a filter that had to be cleared. **Show in Library** can select a recording in a disconnected collection. **Show in Locations** checks that the physical source and its CUE sheet are accessible.
+
+**Add to Playlist** on a release or CD page saves the entire program in disc and track order. The same commands are available on release rows and grouped CD headings. A new playlist takes its suggested name from the release or CD. Choosing an existing destination appends occurrences, including intentional repeats. **Add to Another Playlist** copies the entire source playlist in its authored order. Row selections retain their own selection-based command. Page headers describe the full program. Filtered section summaries count the matching tracks and include a duration only when every contributing track has a known duration.
+
+Favorite and rating edits update the affected recordings across open browsers. Membership and sort changes can require a new listing. Ordinary heart clicks keep the displayed rows and their cached artwork in place. The library worker accepts mutations in input order and the foreground applies their results in the same order, including when several responses become ready together.
+
 ## Windows qualification
 
 | Check | Result |

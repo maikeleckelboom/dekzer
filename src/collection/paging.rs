@@ -12,7 +12,7 @@ const PAGE: usize = 256;
 pub(crate) struct ShelfIndex {
     pub snapshot: Arc<Snapshot>,
     pub count: usize,
-    pub duration: f64,
+    pub duration: Option<f64>,
 }
 
 impl ShelfIndex {
@@ -26,7 +26,7 @@ impl ShelfIndex {
     ) -> anyhow::Result<Self> {
         let writer = Writer::new()?;
         let mut count = 0;
-        let mut duration = 0.;
+        let mut duration = (!artists).then_some(0.);
         let append = |row: Shelf| -> anyhow::Result<()> {
             anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
             let order = sort.map_or_else(Default::default, |(field, _)| shelf_order(&row, field));
@@ -52,7 +52,9 @@ impl ShelfIndex {
                     group = Some(key);
                 }
                 count += album.count;
-                duration += album.duration;
+                duration = duration
+                    .filter(|_| album.complete)
+                    .map(|sum| sum + album.duration);
                 discs.push(Arc::new(Disc::from_album(album)));
                 Ok(())
             })?;

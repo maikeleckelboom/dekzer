@@ -423,7 +423,11 @@ pub(crate) struct Section {
 #[derive(Clone, Copy)]
 pub(crate) enum Heading {
     Album(Totals),
-    Divider { grouped: bool },
+    Divider {
+        grouped: bool,
+        count: usize,
+        duration: Option<f64>,
+    },
 }
 
 impl Section {
@@ -450,8 +454,14 @@ impl Section {
     }
 }
 impl Sections {
-    pub fn new(groups: impl IntoIterator<Item = (Arc<Disc>, usize)>, grouping: Grouping) -> Self {
-        let groups: Vec<_> = groups.into_iter().filter(|(_, count)| *count > 0).collect();
+    pub fn new(
+        groups: impl IntoIterator<Item = (Arc<Disc>, usize, Option<f64>)>,
+        grouping: Grouping,
+    ) -> Self {
+        let groups: Vec<_> = groups
+            .into_iter()
+            .filter(|(_, count, _)| *count > 0)
+            .collect();
         if grouping == Grouping::Discs && groups.len() < 2 {
             return Self::default();
         }
@@ -471,7 +481,7 @@ impl Sections {
             row = end;
             before += span;
         };
-        for (i, (disc, count)) in groups.iter().enumerate() {
+        for (i, (disc, count, duration)) in groups.iter().enumerate() {
             let key = release_of(i);
             let continues = key.is_some() && i > 0 && release_of(i - 1) == key;
             let release = grouping == Grouping::Releases && !continues;
@@ -491,11 +501,11 @@ impl Sections {
                     .iter()
                     .enumerate()
                     .take_while(|(j, _)| *j == 0 || key.is_some() && release_of(i + j) == key);
-                for (_, (member, count)) in members {
+                for (_, (_, count, duration)) in members {
                     totals.discs += 1;
                     totals.count += count;
-                    totals.duration += member.duration();
-                    totals.complete &= member.is_complete();
+                    totals.duration += duration.unwrap_or_default();
+                    totals.complete &= duration.is_some();
                 }
                 push(
                     disc,
@@ -509,6 +519,8 @@ impl Sections {
                     disc,
                     Heading::Divider {
                         grouped: grouping == Grouping::Releases,
+                        count: *count,
+                        duration: *duration,
                     },
                     divider_rows,
                     *count,
@@ -918,23 +930,59 @@ pub fn scroll_to_top<D: TableDelegate>(t: &mut TableState<D>) {
     scroll.base_handle.set_offset(point(px(0.), px(0.)));
 }
 
-/// The menu of a CD: open or play it, and its release when it has one.
+/// Whole-program commands capture the musical identity, independent of the table selection.
+fn program_actions(
+    menu: PopupMenu,
+    page: Page,
+    name: String,
+    browser: WeakEntity<crate::browser::Browser>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let Some(browser) = browser.upgrade() else {
+        return menu;
+    };
+    let (play, add) = match &page {
+        Page::Disc(_) => ("Play CD", "Add CD to Playlist"),
+        Page::Release(_) => ("Play Release", "Add Release to Playlist"),
+    };
+    let b = browser.read(cx);
+    let table = b.table.downgrade();
+    let source = b.playlist_source(&page);
+    let catalog = b.catalog.clone();
+    let menu = menu.item(PopupMenuItem::new(play).on_click(move |_, _, cx| {
+        let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+    }));
+    match source {
+        Some(source) => {
+            let destinations = PopupMenu::build(window, cx, |m, _, cx| {
+                crate::panels::library::playlist_destinations(m, &catalog, source, name, cx)
+            });
+            menu.item(PopupMenuItem::submenu(add, destinations))
+        }
+        None => menu.item(PopupMenuItem::new(add).disabled(true)),
+    }
+}
+
 pub fn disc_menu(
     menu: PopupMenu,
     disc: &Arc<Disc>,
     browser: WeakEntity<crate::browser::Browser>,
-    table: WeakEntity<TableState<MusicTable>>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> PopupMenu {
-    let (d, b, t) = (disc.clone(), browser.clone(), table.clone());
-    let page = Page::Disc(disc.id.clone());
-    let menu = menu
-        .item(PopupMenuItem::new("Open CD").on_click(move |_, w, cx| {
-            let _ = b.update(cx, |b, cx| b.open_disc(&d, w, cx));
-        }))
-        .item(PopupMenuItem::new("Play CD").on_click(move |_, _, cx| {
-            let _ = t.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-        }));
+    let (d, b) = (disc.clone(), browser.clone());
+    let menu = menu.item(PopupMenuItem::new("Open CD").on_click(move |_, w, cx| {
+        let _ = b.update(cx, |b, cx| b.open_disc(&d, w, cx));
+    }));
+    let menu = program_actions(
+        menu,
+        Page::Disc(disc.id.clone()),
+        disc.playlist_name(),
+        browser.clone(),
+        window,
+        cx,
+    );
     match &disc.release {
         Some(m) => release_items(
             menu.separator(),
@@ -942,40 +990,35 @@ pub fn disc_menu(
             m.title.clone(),
             disc.root,
             browser,
-            table,
+            window,
             cx,
         ),
         None => menu,
     }
 }
-/// Open Release and Play Release, for a disc that belongs to one. The
-/// release page itself offers only Play Release.
+
 pub fn release_items(
     menu: PopupMenu,
     key: DiscId,
     title: String,
     root: Option<crate::store::RootId>,
     browser: WeakEntity<crate::browser::Browser>,
-    table: WeakEntity<TableState<MusicTable>>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> PopupMenu {
     let page = Page::Release(key.clone());
     let shown = browser
         .upgrade()
         .is_some_and(|b| b.read(cx).shows_release(&key));
-    menu.when(!shown, |menu| {
+    let (b, label) = (browser.clone(), title.clone());
+    let menu = menu.when(!shown, |menu| {
         menu.item(
             PopupMenuItem::new("Open Release").on_click(move |_, w, cx| {
-                let _ =
-                    browser.update(cx, |b, cx| b.open_release(&key, title.clone(), root, w, cx));
+                let _ = b.update(cx, |b, cx| b.open_release(&key, label.clone(), root, w, cx));
             }),
         )
-    })
-    .item(
-        PopupMenuItem::new("Play Release").on_click(move |_, _, cx| {
-            let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-        }),
-    )
+    });
+    program_actions(menu, page, title, browser, window, cx)
 }
 
 /// Sends the playable tracks of `targets` to the player once they are known.
@@ -1281,15 +1324,25 @@ impl MusicTable {
                     .track_listings
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            let (listing, albums) = s.table_listing(&q, grouped, child)?;
+            let (mut listing, albums) = s.table_listing(&q, grouped, child)?;
             let groups: Vec<_> = albums
                 .into_iter()
                 .map(|a| {
                     let count = a.count;
-                    (Arc::new(Disc::from_album(a)), count)
+                    let duration = a.complete.then_some(a.duration);
+                    (Arc::new(Disc::from_album(a)), count, duration)
                 })
                 .collect();
-            let discs: Arc<[Arc<Disc>]> = groups.iter().map(|(d, _)| d.clone()).collect();
+            let discs: Arc<[Arc<Disc>]> = if let Some(albums) = listing.page_albums.take() {
+                albums
+                    .into_iter()
+                    .map(|album| Arc::new(Disc::from_album(album)))
+                    .collect()
+            } else if page {
+                groups.iter().map(|(d, _, _)| d.clone()).collect()
+            } else {
+                Arc::default()
+            };
             Ok((listing, Sections::new(groups, grouping), discs))
         });
         let browser = self.browser.clone();
@@ -1314,12 +1367,7 @@ impl MusicTable {
                     t.delegate_mut().artwork_revision = generation;
                 }
                 t.delegate_mut().rows.sections = sections;
-                // A sorted page lists no discs and keeps the ones it named.
-                if !page {
-                    t.delegate_mut().page_discs = Arc::default();
-                } else if !discs.is_empty() {
-                    t.delegate_mut().page_discs = discs;
-                }
+                t.delegate_mut().page_discs = discs;
                 if page {
                     let discs = t.delegate().page_discs.clone();
                     let credit = discs.first().and_then(|d| d.album_artist());
@@ -2219,18 +2267,21 @@ impl TableDelegate for MusicTable {
             }
             // The release rows name the release; a divider names its disc.
             let d = &section.disc;
-            let name = if let Heading::Album(t) = section.kind {
-                let extent = Disc::extent(t.discs, t.count, t.duration, t.complete);
-                match d.album_artist() {
-                    Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
-                    None => format!("{}, {extent}", d.release_title()),
+            let name = match section.kind {
+                Heading::Album(t) => {
+                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete);
+                    match d.album_artist() {
+                        Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
+                        None => format!("{}, {extent}", d.release_title()),
+                    }
                 }
-            } else {
-                format!(
+                Heading::Divider {
+                    count, duration, ..
+                } => format!(
                     "{}, {}",
                     d.disc_label(),
-                    Disc::extent(1, d.count, d.duration(), d.is_complete())
-                )
+                    Disc::extent(1, count, duration.unwrap_or_default(), duration.is_some())
+                ),
             };
             return Some(if self.heading_playing(section, cx) {
                 format!("{name} · Now playing").into()
@@ -2661,17 +2712,11 @@ impl TableDelegate for MusicTable {
                     member.title.clone(),
                     section.disc.root,
                     self.browser.clone(),
-                    cx.weak_entity(),
+                    window,
                     cx,
                 );
             }
-            return disc_menu(
-                menu,
-                &section.disc,
-                self.browser.clone(),
-                cx.weak_entity(),
-                cx,
-            );
+            return disc_menu(menu, &section.disc, self.browser.clone(), window, cx);
         }
         let Some(track) = self.rows.track(ix).cloned() else {
             return menu;
@@ -2696,12 +2741,6 @@ impl TableDelegate for MusicTable {
             catalog.read(cx).all_liked(&targets)
         };
         let rating = (count == 1).then(|| self.mark(ix, cx).rating);
-        let playlists: Vec<(PlaylistId, SharedString)> = catalog
-            .read(cx)
-            .playlists
-            .iter()
-            .map(|p| (p.id, p.name.clone().into()))
-            .collect();
         let in_playlist = match &targets {
             Targets::Keys(Scope::Playlist(p), keys) => Some((*p, keys.clone())),
             _ => None,
@@ -2742,27 +2781,15 @@ impl TableDelegate for MusicTable {
                 )
             })
         };
-        let playlist_menu = {
-            let (catalog, targets) = (catalog.clone(), targets.clone());
-            PopupMenu::build(window, cx, move |mut menu, _, _| {
-                let (c, t) = (catalog.clone(), targets.clone());
-                menu = menu.item(
-                    PopupMenuItem::new("New Playlist").on_click(move |_, _, cx| {
-                        c.update(cx, |c, cx| c.new_playlist(t.clone(), cx))
-                    }),
-                );
-                if !playlists.is_empty() {
-                    menu = menu.separator();
-                }
-                for (id, name) in &playlists {
-                    let (c, t, id) = (catalog.clone(), targets.clone(), *id);
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
-                        c.update(cx, |c, cx| c.add_to_playlist(id, t.clone(), cx))
-                    }));
-                }
-                menu.max_h(px(360.)).scrollable(true)
-            })
-        };
+        let playlist_menu = PopupMenu::build(window, cx, |menu, _, cx| {
+            crate::panels::library::playlist_destinations(
+                menu,
+                &catalog,
+                targets.clone().into(),
+                "New Playlist".into(),
+                cx,
+            )
+        });
         let browser = self.browser.clone();
         let (t1, t2, t3) = (targets.clone(), targets.clone(), targets.clone());
         let (s1, s2) = (send.clone(), send);
@@ -2873,7 +2900,12 @@ mod tests {
         let discs = Discs::group(&files, &Default::default(), std::path::Path::new(""));
         assert_eq!(discs.len(), 2);
         assert_eq!(discs[0].tracks[0], files[2]);
-        let sections = Sections::new(discs.iter().map(|d| (d.clone(), d.count)), Grouping::Discs);
+        let sections = Sections::new(
+            discs
+                .iter()
+                .map(|d| (d.clone(), d.count, d.is_complete().then(|| d.duration()))),
+            Grouping::Discs,
+        );
         // On a page, the first disc's heading is one row; later discs open
         // with a heading two rows tall.
         assert_eq!(
@@ -2931,7 +2963,9 @@ mod tests {
         let discs = Discs::group(&files, &Default::default(), std::path::Path::new(r"M:\"));
         assert!(discs[0].release.is_some() && discs[2].release.is_none());
         let sections = Sections::new(
-            discs.iter().map(|d| (d.clone(), d.count)),
+            discs
+                .iter()
+                .map(|d| (d.clone(), d.count, d.is_complete().then(|| d.duration()))),
             Grouping::Releases,
         );
         // Release identity (2 rows) and CD 1, two tracks, CD 2, a track, then
@@ -2967,7 +3001,7 @@ mod tests {
             let (divider, slot) = sections.heading(row).unwrap();
             assert!(matches!(
                 divider.kind,
-                super::Heading::Divider { grouped: true }
+                super::Heading::Divider { grouped: true, .. }
             ));
             assert_eq!((divider.span, slot), (1, 0));
         }
@@ -3028,9 +3062,22 @@ mod tests {
         let saved: RowKey =
             serde_json::from_value(serde_json::json!({"Disc": discs[0].id})).unwrap();
         assert_eq!(rows.position(&saved), Some(2));
-        let filtered = Sections::new([(discs[1].clone(), 1)], Grouping::Releases);
+        let filtered = Sections::new([(discs[1].clone(), 1, None)], Grouping::Releases);
         assert_eq!(filtered.heading(0).unwrap().0.key(), release);
         assert_eq!(filtered.heading(2).unwrap().0.key(), cd2);
+        let super::Heading::Album(total) = filtered.heading(0).unwrap().0.kind else {
+            panic!("release heading")
+        };
+        assert_eq!((total.count, total.complete), (1, false));
+        let filtered = Sections::new([(discs[1].clone(), 1, Some(12.5))], Grouping::Releases);
+        assert!(matches!(
+            filtered.heading(2).unwrap().0.kind,
+            super::Heading::Divider {
+                count: 1,
+                duration: Some(12.5),
+                ..
+            }
+        ));
     }
     #[test]
     fn filtering_preserves_chapter_keys_and_indents_only_visible_children() {
@@ -3055,7 +3102,7 @@ mod tests {
         let standalone = Arc::new(Track::file(Path::new("Unattached.wav").into()));
         let project = |tracks: Vec<Arc<Track>>| {
             // A disc of no release is headed by two rows of identity.
-            let sections = Sections::new([(disc.clone(), tracks.len())], Grouping::Releases);
+            let sections = Sections::new([(disc.clone(), tracks.len(), None)], Grouping::Releases);
             Rows {
                 sections,
                 data: Contents::Folder {
@@ -3131,7 +3178,10 @@ mod tests {
             let sections = Sections::new(
                 albums.into_iter().map(|a| {
                     let count = a.count;
-                    (Arc::new(super::Disc::from_album(a)), count)
+                    {
+                        let duration = a.complete.then_some(a.duration);
+                        (Arc::new(super::Disc::from_album(a)), count, duration)
+                    }
                 }),
                 Grouping::Releases,
             );

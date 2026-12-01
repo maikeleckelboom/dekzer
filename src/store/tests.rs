@@ -926,6 +926,52 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let (listing, sections) = s.table_listing(&query, true, None).unwrap();
     assert_eq!((listing.keys.len(), sections.len()), (2, 1));
     assert_eq!(sections[0].id, two.id);
+    // The filter narrows the table to CD 2. Header metadata and explicit
+    // release/CD commands still describe the entire authored program.
+    let full = listing.page_albums.as_ref().unwrap();
+    assert_eq!(
+        full.iter().map(|a| (a.id, a.count)).collect::<Vec<_>>(),
+        [(one.id, 2), (two.id, 2)]
+    );
+    use crate::catalog::PlaylistSource;
+    assert_eq!(
+        PlaylistSource::Release(one.id).resolve(&mut s).unwrap(),
+        keys
+    );
+    assert_eq!(
+        PlaylistSource::Album(two.id).resolve(&mut s).unwrap(),
+        keys[2..]
+    );
+    let repeated = [keys[2], keys[0], keys[2]];
+    let source = s.create_playlist("Source", &repeated).unwrap();
+    assert!(!PlaylistSource::Playlist(source).can_append_to(source));
+    assert_eq!(
+        PlaylistSource::Playlist(source).resolve(&mut s).unwrap(),
+        repeated
+    );
+    s.db.execute("UPDATE tracks SET duration = NULL WHERE id = ?1", [keys[2]])
+        .unwrap();
+    let (partial, _) = s
+        .table_listing(
+            &Query {
+                scope: Scope::Playlist(source),
+                search: String::new(),
+                order: Some((Order::Title, true)),
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    assert_eq!(partial.duration, None);
+    assert_eq!(
+        s.playlists()
+            .unwrap()
+            .iter()
+            .find(|p| p.id == source)
+            .unwrap()
+            .duration,
+        None
+    );
     let flat = Query {
         scope: Scope::Library(Some(r)),
         order: Some((Order::Title, true)),

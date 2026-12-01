@@ -17,7 +17,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        ElementExt, Icon, Sizable,
+        Disableable, ElementExt, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         input::Input,
@@ -276,7 +276,7 @@ fn browser_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    use crate::collection::{DiscId, Page};
+    use crate::collection::Page;
     let b = browser.read(cx);
     let table = b.table.read(cx).delegate();
     let empty = table.is_empty();
@@ -335,11 +335,7 @@ fn browser_menu(
     let refresh = browser.clone();
     let folder = b.path.clone();
     // The page shown: a CD, or every CD of a release.
-    let page = match &b.location {
-        Location::Album { id, .. } => Some(Page::Disc(DiscId::Library(*id))),
-        Location::Release { id, .. } => Some(Page::Release(DiscId::Library(*id))),
-        _ => b.page.clone(),
-    };
+    let page = b.program_page();
     let release = match &page {
         Some(Page::Release(_)) => None,
         _ => b.release_key().map(Page::Release),
@@ -439,9 +435,16 @@ fn browser_menu(
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
+        Location::Playlist(id) => {
+            let name = catalog
+                .read(cx)
+                .playlist(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            super::library::playlist_editing(menu, &name, id, catalog, window, cx)
+        }
         Location::Liked
         | Location::RecentlyPlayed
-        | Location::Playlist(_)
         | Location::Collections
         | Location::Playlists
         | Location::Artists
@@ -1105,7 +1108,12 @@ impl Browser {
     /// artwork, title, artist and year, and what it holds. Its play action
     /// stands apart, below that description. Its discs open sections of the
     /// track list below only when there are several.
-    fn page_header(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn page_header(
+        &self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         use crate::collection::Disc;
         if let Location::Playlist(id) = self.location {
             return self.playlist_header(id, window, cx);
@@ -1159,20 +1167,47 @@ impl Browser {
         if discs.iter().all(|d| d.format() == first.format()) {
             holds.push(first.format().to_owned());
         }
-        let page = if discs.len() > 1 {
-            crate::collection::Page::Release(
-                release
-                    .as_ref()
-                    .map_or_else(|| first.id.clone(), |m| m.key.clone()),
-            )
-        } else {
-            crate::collection::Page::Disc(first.id.clone())
-        };
-        let action = if discs.len() > 1 {
+        let page = self.program_page()?;
+        let is_release = matches!(page, crate::collection::Page::Release(_));
+        let action = if is_release {
             "Play Release"
         } else {
-            "Play"
+            "Play CD"
         };
+        let suggested = if is_release {
+            title.clone()
+        } else {
+            first.playlist_name()
+        };
+        let source_page = page.clone();
+        let browser = cx.weak_entity();
+        let add = Button::new("add-program-to-playlist")
+            .ghost()
+            .small()
+            .icon(IconName::Plus)
+            .when(
+                !compact && width >= px(PAGE_ART + 2. * PAGE_PADDING + 280.),
+                |button| button.label("Add to Playlist"),
+            )
+            .accessibility_label("Add to Playlist")
+            .tooltip("Add to Playlist")
+            .disabled(self.location.is_folder() && self.busy)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                let Some(browser) = browser.upgrade() else {
+                    return menu;
+                };
+                let browser = browser.read(cx);
+                let Some(source) = browser.playlist_source(&source_page) else {
+                    return menu;
+                };
+                super::library::playlist_destinations(
+                    menu,
+                    &browser.catalog,
+                    source,
+                    suggested.clone(),
+                    cx,
+                )
+            });
         let tracks = self.table.downgrade();
         let play = play_action(
             "play-page",
@@ -1184,6 +1219,11 @@ impl Browser {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
             })),
         );
+        let actions = h_flex()
+            .flex_shrink_0()
+            .gap(px(size::GAP))
+            .child(play)
+            .child(add);
         let quiet = |text: String, size: f32, color: Hsla| {
             div()
                 .min_w_0()
@@ -1216,7 +1256,7 @@ impl Browser {
                         .child(name.text_size(px(size::TITLE)))
                         .child(quiet(credit, size::TEXT, m.text_muted)),
                 )
-                .child(play)
+                .child(actions)
         } else {
             h_flex()
                 .h(px(page_header_height(false, false)))
@@ -1243,7 +1283,7 @@ impl Browser {
                                         .font_features(crate::theme::tabular()),
                                 ),
                         )
-                        .child(h_flex().child(play)),
+                        .child(actions),
                 )
         };
         Some(
@@ -1476,8 +1516,20 @@ impl Render for Browser {
         }
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
-        if let Some(header) = self.page_header(window, cx) {
-            view = view.child(header);
+        if let Some(height) = self.header_height() {
+            let browser = cx.weak_entity();
+            view = view.child(
+                container_query(move |size, w, cx| {
+                    browser
+                        .update(cx, |b, cx| b.page_header(size.width, w, cx))
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| div().into_any_element())
+                })
+                .w_full()
+                .h(px(height))
+                .flex_shrink_0(),
+            );
         }
         let listing = self.table.read(cx).delegate().is_listing();
         let header_height = self.header_height();
