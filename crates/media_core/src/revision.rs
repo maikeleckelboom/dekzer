@@ -28,18 +28,20 @@ impl ContainerRevision {
 pub enum AudioRevision {
     Container(ContainerRevision),
     FlacAudioV1([u8; 32]),
+    PcmWaveV1([u8; 32]),
 }
 impl AudioRevision {
     pub fn as_bytes(&self) -> &[u8; 32] {
         match self {
             Self::Container(revision) => revision.as_bytes(),
-            Self::FlacAudioV1(bytes) => bytes,
+            Self::FlacAudioV1(bytes) | Self::PcmWaveV1(bytes) => bytes,
         }
     }
     pub fn scheme(&self) -> &'static str {
         match self {
             Self::Container(_) => "container-sha256-v1",
             Self::FlacAudioV1(_) => "flac-audio-sha256-v1",
+            Self::PcmWaveV1(_) => "pcm-wave-sha256-v1",
         }
     }
 }

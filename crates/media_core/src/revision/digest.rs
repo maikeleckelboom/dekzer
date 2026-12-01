@@ -18,12 +18,15 @@ pub(super) fn revisions(
     let mut flac = Sha256::new();
     flac.update(b"Dekzer native FLAC audio v1\0");
     let mut qualified = false;
+    let mut wave = None;
     if remaining >= 4 {
         let mut marker = [0; 4];
         input.read_exact(&mut marker)?;
         remaining -= 4;
         raw.update(marker);
-        if marker == *b"fLaC" {
+        if marker == *b"RIFF" {
+            wave = wave_revision(&mut input, &mut remaining, &mut raw, alive)?;
+        } else if marker == *b"fLaC" {
             for index in 0..128 {
                 if remaining < 4 {
                     break;
@@ -79,12 +82,96 @@ pub(super) fn revisions(
     let revision = ContainerRevision(raw.finalize().into());
     Ok((
         revision,
-        if qualified {
+        if let Some(wave) = wave {
+            AudioRevision::PcmWaveV1(wave)
+        } else if qualified {
             AudioRevision::FlacAudioV1(flac.finalize().into())
         } else {
             AudioRevision::Container(revision)
         },
     ))
+}
+
+/// Qualify ordinary PCM/IEEE-float WAVE only. Keep the entire format chunk
+/// and data payload. Unknown chunks, multiple data sections, and non-INFO
+/// LISTs may affect interpretation and retain the full-container key.
+fn wave_revision(
+    input: &mut impl BufRead,
+    remaining: &mut u64,
+    raw: &mut Sha256,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<Option<[u8; 32]>> {
+    let mut wave = Sha256::new();
+    wave.update(b"Dekzer PCM WAVE audio v1\0");
+    let mut header = [0; 8];
+    if *remaining < 8 {
+        return Ok(None);
+    }
+    input.read_exact(&mut header)?;
+    raw.update(header);
+    *remaining -= 8;
+    if u64::from(u32::from_le_bytes(header[..4].try_into().unwrap())) != *remaining + 4
+        || header[4..] != *b"WAVE"
+    {
+        return Ok(None);
+    }
+    let mut format = false;
+    let mut samples = false;
+    for _ in 0..128 {
+        if *remaining == 0 {
+            return Ok((format && samples).then(|| wave.finalize().into()));
+        }
+        if *remaining < 8 {
+            break;
+        }
+        input.read_exact(&mut header)?;
+        raw.update(header);
+        *remaining -= 8;
+        let length = u64::from(u32::from_le_bytes(header[4..].try_into().unwrap()));
+        let pad = length & 1;
+        if length + pad > *remaining {
+            break;
+        }
+        let mut size = length;
+        let audio = match &header[..4] {
+            b"fmt " if !format && (16..=1024).contains(&size) => {
+                let mut encoding = [0; 2];
+                input.read_exact(&mut encoding)?;
+                raw.update(encoding);
+                *remaining -= 2;
+                size -= 2;
+                if !matches!(u16::from_le_bytes(encoding), 1 | 3) {
+                    break;
+                }
+                wave.update(header);
+                wave.update(encoding);
+                format = true;
+                Some(&mut wave)
+            }
+            b"data" if format && !samples && size != 0 => {
+                wave.update(header);
+                samples = true;
+                Some(&mut wave)
+            }
+            b"LIST" if size >= 4 => {
+                let mut kind = [0; 4];
+                input.read_exact(&mut kind)?;
+                raw.update(kind);
+                *remaining -= 4;
+                size -= 4;
+                if kind != *b"INFO" {
+                    break;
+                }
+                None
+            }
+            b"JUNK" | b"PAD " | b"id3 " | b"ID3 " => None,
+            _ => break,
+        };
+        consume(input, size, raw, audio, alive)?;
+        consume(input, pad, raw, None, alive)?;
+        *remaining -= size + pad;
+    }
+    Ok(None)
 }
 
 fn consume(
