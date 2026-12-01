@@ -22,7 +22,7 @@ from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, resize
 from private_desktop import run
 from qualify_spectrum import click_control, kernel, user32
-from qualify_music_browser import close, panel, right_click, tabs, wait_for
+from qualify_music_browser import click, close, panel, right_click, tabs, wait_for
 from qualify_waveform import counter_frequency, performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
 
@@ -106,7 +106,7 @@ def scheduler(exe, test_exe, output):
         player = NativePlayer(hwnd, stages)
         started = until(lambda: next((row[0] for row in player.stage("thumbnail_requested")
                                       if row[3] == params.framerate * 900), None), "long measurement start")
-        player.click("Tracks")
+        click(app, "Tracks", role="TabItem")
         finished = until(lambda: next((row[0] for row in player.stage("thumbnail_ready")
                                        if row[3] == params.nframes), None), "independent short waveform")
         assert started < finished, (started, finished)
@@ -144,14 +144,14 @@ def scheduler(exe, test_exe, output):
                 player = NativePlayer(hwnd, stages)
                 retry = until(lambda: player.stage("thumbnail_retry") or None, "retry after a sharing violation")
                 if cancel:
-                    player.click("Queue")
+                    click(app, "Queue", role="TabItem")
                 kernel.CloseHandle(handle)
                 handle = None
                 if cancel:
                     # The source is readable throughout the would-be retry window.
                     time.sleep(1.5)
                     assert not rows(profile / THUMBNAILS), "hidden browser persisted canceled work"
-                    player.click("Presentation Library")
+                    click(app, "Presentation Library", role="TabItem")
                 until(lambda: any(os.fsdecode(r[0]).endswith(recording_path.name) for r in rows(profile / THUMBNAILS)),
                       "recovering the preview after a sharing violation")
                 wait_for(app, "Waveform ready")
