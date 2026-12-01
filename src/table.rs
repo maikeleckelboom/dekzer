@@ -434,7 +434,6 @@ pub(crate) enum Heading {
     Album(Totals),
     Divider {
         grouped: bool,
-        continues_release: bool,
         count: usize,
         duration: Option<f64>,
     },
@@ -536,7 +535,6 @@ impl Sections {
                     disc,
                     Heading::Divider {
                         grouped: grouping == Grouping::Releases,
-                        continues_release: continues,
                         count: *count,
                         duration: *duration,
                     },
@@ -2673,22 +2671,6 @@ impl TableDelegate for MusicTable {
             .as_ref()
             .zip(key.as_ref())
             .is_some_and(|(a, b)| a == b);
-        let cursor = self
-            .selection
-            .cursor
-            .as_ref()
-            .or(self.primary.as_ref())
-            .zip(key.as_ref())
-            .is_some_and(|(a, b)| a == b);
-        let focus_indicator = || {
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(px(2.))
-                .bg(m.accent.opacity(0.70))
-        };
         if let Some((section, slot)) = self.rows.sections.heading(row) {
             let disc = section.disc.clone();
             let first = section.header;
@@ -2720,32 +2702,18 @@ impl TableDelegate for MusicTable {
             } else {
                 m.canvas
             };
-            let layout = self.layout();
-            let widths = layout.widths(self.columns.viewport);
-            let (title_x, cue_x) = if self.context == ContextKind::Release {
-                (
-                    LISTING_TITLE_X,
-                    Some(CELL_X + LISTING_NUMBER - crate::playback_indicator::SLOT / 2.),
-                )
+            let title_x = if self.context == ContextKind::Release {
+                LISTING_TITLE_X
             } else {
-                let column_x = |index: usize| widths[..index].iter().sum::<f32>();
-                let title = layout.fields().position(|field| field == Field::Title);
-                let start = title.map_or(CELL_X, |index| column_x(index) + CELL_X);
-                let number_center = layout
+                let layout = self.layout();
+                let widths = layout.widths(self.columns.viewport);
+                layout
                     .fields()
-                    .position(|field| field == Field::Number)
-                    .map(|index| column_x(index) + widths[index] / 2.);
-                (start, number_center)
+                    .position(|field| field == Field::Title)
+                    .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X)
             };
             let block = disc
-                .heading(
-                    section,
-                    height,
-                    (title_x, cue_x),
-                    art.flatten(),
-                    ancestor,
-                    cx,
-                )
+                .heading(section, height, title_x, art.flatten(), ancestor, cx)
                 .h(px(height * span as f32))
                 .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)
@@ -2767,9 +2735,6 @@ impl TableDelegate for MusicTable {
                         .bg(background)
                         .child(block),
                 )
-                .when(focused && cursor && slot == 0, |d| {
-                    d.child(focus_indicator())
-                })
                 .on_hover(cx.listener(move |t, hovered: &bool, _, cx| {
                     let d = t.delegate_mut();
                     if *hovered {
@@ -2812,7 +2777,6 @@ impl TableDelegate for MusicTable {
             .group("track-row")
             .when(marked, |d| d.bg(if focused { m.selected } else { m.canvas.blend(m.selected.opacity(0.48)) }))
             .when(primary && !focused, |d| d.child(div().absolute().size_full().bg(m.canvas.opacity(0.55))))
-            .when(focused && cursor, |d| d.child(focus_indicator()))
             .on_drag(
                 DraggedTracks::new(dragged, label),
                 |d, _, _, cx| d.start(cx),

@@ -1,6 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
-use crate::playback_indicator::{AncestorPlayback, Playback, TITLE_CUE_GAP};
+use crate::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
 use crate::{
     artwork::{CoverFile, CoverThumbnail, TrackCover},
     library::{self, Track},
@@ -742,7 +742,7 @@ impl Disc {
         &self,
         section: &crate::table::Section,
         row: f32,
-        (title_x, cue_x): (f32, Option<f32>),
+        title_x: f32,
         art: Option<Arc<RenderImage>>,
         playback: AncestorPlayback,
         cx: &App,
@@ -811,7 +811,6 @@ impl Disc {
             }
             crate::table::Heading::Divider {
                 grouped,
-                continues_release,
                 count,
                 duration,
             } => {
@@ -840,34 +839,44 @@ impl Disc {
                         .child(subtitle)
                 });
                 block.child(if grouped {
-                    let space_above = if continues_release { size::GAP } else { 0. };
-                    // Keep the number gutter empty and use the existing row
-                    // height to give later CDs some space above their names.
+                    // The compact divider keeps its disc icon until the CD
+                    // is the most specific visible playback owner.
+                    let leading = playback.marker(cx).map_or_else(
+                        || {
+                            icon_slot(
+                                Icon::new(IconName::Disc3)
+                                    .size(px(size::ICON_SMALL))
+                                    .text_color(m.text_faint),
+                            )
+                        },
+                        icon_slot,
+                    );
                     h_flex()
                         .relative()
                         .h(px(row * section.span as f32))
                         .w_full()
                         .min_w_0()
                         .items_center()
-                        .pl(px(title_x))
+                        .pl(px(title_x.max(size::INSET + size::ICON + size::GAP)))
                         .pr(px(size::INSET))
-                        .pt(px(space_above))
                         .gap(px(size::GAP))
-                        .children(
-                            cue_x.and_then(|center| playback.in_gutter(center, space_above, cx)),
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(size::INSET))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(leading),
                         )
                         .child(
-                            h_flex()
+                            div()
                                 .flex_shrink_0()
-                                .gap(px(TITLE_CUE_GAP))
-                                .when(cue_x.is_none(), |label| label.children(playback.marker(cx)))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(size::TEXT))
-                                        .text_color(playback.title_color(m.text, m.accent))
-                                        .child(self.disc_label()),
-                                ),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(size::TEXT_SMALL))
+                                .text_color(playback.title_color(m.text_muted, m.accent))
+                                .child(self.disc_label()),
                         )
                         .children(subtitle)
                         .child(div().flex_1())
@@ -894,9 +903,7 @@ impl Disc {
                                 .gap(px(size::INSET))
                                 .border_b_1()
                                 .border_color(m.line)
-                                .children(
-                                    cue_x.and_then(|center| playback.in_gutter(center, 0., cx)),
-                                )
+                                .children(playback.in_gutter(title_x - size::INSET - SLOT / 2., cx))
                                 .child(
                                     div()
                                         .flex_shrink_0()

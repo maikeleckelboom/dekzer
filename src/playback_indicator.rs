@@ -132,12 +132,12 @@ impl AncestorPlayback {
         })
     }
 
-    pub(crate) fn in_gutter(self, center: f32, top: f32, cx: &App) -> Option<Div> {
+    pub(crate) fn in_gutter(self, center: f32, cx: &App) -> Option<Div> {
         self.marker(cx).map(|marker| {
             div()
                 .absolute()
                 .left(px(center - ANCESTOR_SLOT / 2.))
-                .top(px(top))
+                .top_0()
                 .bottom_0()
                 .flex()
                 .items_center()

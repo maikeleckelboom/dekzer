@@ -107,6 +107,7 @@ def benchmark(process, trace, hwnd, output, result, sustained):
 
 # Track glyph and leading ancestor slots at 144 DPI in the grouped fixture.
 BOXES = ((335, 485, 375, 521), (338, 389, 375, 425), (418, 300, 434, 336))
+DISC_ICONS = (BOXES[1], (338, 629, 375, 673))
 
 
 def heights(image, box, dpi):
@@ -130,7 +131,7 @@ def heights(image, box, dpi):
     return tuple(bars)
 
 
-def poses(hwnd, dpi, output, name, *, pillars=False, reduced=False):
+def poses(hwnd, dpi, output, name, disc_icons, *, pillars=False, reduced=False):
     frames = []
     deadline = time.monotonic() + 6
     while len(frames) < 8 and time.monotonic() < deadline:
@@ -149,12 +150,12 @@ def poses(hwnd, dpi, output, name, *, pillars=False, reduced=False):
             continue
         if not frames:
             image.save(output / f"{name}.png")
-            for gutter in ((338, 388, 385, 428), (338, 629, 385, 673)):
-                assert not heights(image, gutter, dpi), (name, gutter)
+            assert tuple(heights(image, box, dpi) for box in DISC_ICONS) == disc_icons, name
         track, disc, release = [heights(image, box, dpi) for box in BOXES]
-        if len(track) != (2 if pillars else 5) or disc or release:
+        if len(track) != (2 if pillars else 5) or disc != disc_icons[0] or release:
             image.save(output / f"{name}-unexpected.png")
-        assert len(track) == (2 if pillars else 5) and not disc and not release, (name, track, disc, release)
+        assert len(track) == (2 if pillars else 5) and disc == disc_icons[0] and not release, (
+            name, track, disc, release)
         frames.append(track)
         time.sleep(0.06)
     assert len(frames) == 8, (name, frames)
@@ -226,27 +227,31 @@ def capture_marker(hwnd, dpi, output, name, box, strokes=None):
 def journey(process, trace, hwnd, dpi, output, result):
     reduced = result["reduced_motion"]
     _, title = wait_for(process, "Slow Build")
+    idle = capture_marker(hwnd, dpi, output, "idle-disc-icons", DISC_ICONS[1])
+    disc_icons = tuple(heights(idle, box, dpi) for box in DISC_ICONS)
+    assert all(disc_icons), disc_icons
     click_control(hwnd, title)
     click_control(hwnd, title)
     wait_for(process, "Now playing · 2")
-    result["playing"] = poses(hwnd, dpi, output, "playing", reduced=reduced)
+    result["playing"] = poses(hwnd, dpi, output, "playing", disc_icons, reduced=reduced)
     click(process, "Overture")
-    result["selected_sibling"] = poses(hwnd, dpi, output, "selected-sibling", reduced=reduced)
+    result["selected_sibling"] = poses(hwnd, dpi, output, "selected-sibling", disc_icons, reduced=reduced)
     click(process, "Pause")
     wait_for(process, "Paused · 2")
     steady(process, trace, "indicator_frames", False)
-    result["paused"] = poses(hwnd, dpi, output, "paused", pillars=True)
+    result["paused"] = poses(hwnd, dpi, output, "paused", disc_icons, pillars=True)
     click(process, "Play")
     wait_for(process, "Now playing · 2")
     user32.ShowWindow(hwnd, 6)
     steady(process, trace, "indicator_frames", False)
     user32.ShowWindow(hwnd, 9)
     steady(process, trace, "indicator_frames", not reduced)
-    result["restored"] = poses(hwnd, dpi, output, "restored", reduced=reduced)
+    result["restored"] = poses(hwnd, dpi, output, "restored", disc_icons, reduced=reduced)
 
     resize(hwnd, 1240, 440)
     steady(process, trace, "indicator_frames", False)
     image = capture_marker(hwnd, dpi, output, "track-below-viewport", BOXES[1], 1)
+    assert heights(image, BOXES[1], dpi) != disc_icons[0]
     assert not heights(image, BOXES[2], dpi)
     if not reduced:
         clipped_row(hwnd, dpi, output)
@@ -257,12 +262,13 @@ def journey(process, trace, hwnd, dpi, output, result):
     scroll(hwnd, 120, 20)
     resize(hwnd, 1240, 780)
     steady(process, trace, "indicator_frames", not reduced)
-    result["after_scroll"] = poses(hwnd, dpi, output, "after-scroll", reduced=reduced)
+    result["after_scroll"] = poses(hwnd, dpi, output, "after-scroll", disc_icons, reduced=reduced)
 
     set_filter(process, "title:Overture")
     steady(process, trace, "indicator_frames", False)
     assert int(trace_rows(trace)[-1]["callbacks"]) > 0
     image = capture_marker(hwnd, dpi, output, "grouped-disc-fallback", BOXES[1], 1)
+    assert heights(image, BOXES[1], dpi) != disc_icons[0]
     assert not heights(image, BOXES[2], dpi)
     click(process, "Pause")
     steady(process, trace, "indicator_frames", False)
@@ -284,7 +290,8 @@ def journey(process, trace, hwnd, dpi, output, result):
     steady(process, trace, "indicator_frames", False)
     image = print_window(hwnd)
     image.save(output / "finished.png")
-    assert all(not heights(image, b, dpi) for b in BOXES[1:])
+    assert heights(image, BOXES[1], dpi) == disc_icons[0]
+    assert not heights(image, BOXES[2], dpi)
     wait_for(process, "4")
     result["finished"] = True
 
