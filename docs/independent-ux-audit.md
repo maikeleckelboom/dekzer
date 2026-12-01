@@ -12,7 +12,7 @@ The audit compared the verified production baseline from PR #19 with the candida
 
 **Root cause and correction** Queue construction retained the recording after resolving the playlist row but dropped the occurrence ID. The queue now stores both the playlist and entry IDs for playlist activations and additions. Artwork activation selects the recording in the current view when it is already listed outside the source playlist. It targets the exact occurrence within the source playlist or when opening that playlist. Revealing a filtered-out row uses the browser's existing filter recovery and Back behavior. When the entry or playlist is gone, artwork activation uses the standard recording reveal. The explicit **Show in Playlist** action can report that the entry was removed.
 
-**Verification** The native playback selection and marker agreed on entry 3. After a paused restart, the artwork and menu both revealed entry 3 again. Deterministic coverage checks distinct IDs for the same recording in a sorted playlist, preservation through queue edits and serialization, and recording matching after restoration. [Production reveal](evidence/ux-audit/playlist-before.webp) · [Corrected reveal](evidence/ux-audit/playlist-after.webp) · [Restored reveal](evidence/ux-audit/playlist-restored.webp)
+**Verification** The native playback selection and marker agreed on entry 3. After a paused restart, the artwork and menu both revealed entry 3 again. Deterministic coverage checks distinct IDs for the same recording in a sorted playlist, preservation through queue edits and serialization, and recording matching after restoration. [Production reveal](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/playlist-before.webp) · [Corrected reveal](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/playlist-after.webp) · [Restored reveal](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/playlist-restored.webp)
 
 **Artwork follow-up** Silent native checks kept the existing All Music and folder views, revealed the exact filtered occurrence, and restored the filter with Back. Removing the occurrence selected a remaining copy when the playlist already showed one. With the origin missing, a paused restore revealed the source in Locations and a deletion during playback revealed the indexed recording in Library. **Show in Playlist** continued to report the missing entry.
 
@@ -34,7 +34,7 @@ The audit compared the verified production baseline from PR #19 with the candida
 
 **Root cause and correction** With no current entry, the queue treated all saved entries as upcoming. It now preserves the boundary when the current entry is removed and stores that boundary in the same snapshot.
 
-**Verification** Queue remained empty after removal and A remained in History across restart. The regression test also covers scheduling A next and then clearing its historical occurrence. [Production Queue](evidence/ux-audit/last-removal-before.webp) · [Corrected Queue](evidence/ux-audit/last-removal-after.webp)
+**Verification** Queue remained empty after removal and A remained in History across restart. The regression test also covers scheduling A next and then clearing its historical occurrence. [Production Queue](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/last-removal-before.webp) · [Corrected Queue](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/last-removal-after.webp)
 
 ### P2 · Play Next removes the source row from History
 
@@ -44,7 +44,7 @@ The audit compared the verified production baseline from PR #19 with the candida
 
 **Root cause and correction** The action called the same move operation as drag reorder. The transport now copies a History occurrence into an independent queue entry and promotes an existing upcoming entry in place. Its playlist identity and CUE context survive the copy. An explicit promotion retains priority when Shuffle is switched off.
 
-**Verification** Production changed A, B, C, D to B, A, C, D. The candidate kept A in History and queued a separate A after B. [Production History](evidence/ux-audit/history-before.webp) · [Corrected History](evidence/ux-audit/history-after.webp)
+**Verification** Production changed A, B, C, D to B, A, C, D. The candidate kept A in History and queued a separate A after B. [Production History](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/history-before.webp) · [Corrected History](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/history-after.webp)
 
 ### P2 · Listening context disappears when browsing elsewhere
 
@@ -54,7 +54,7 @@ The audit compared the verified production baseline from PR #19 with the candida
 
 **Root cause and correction** The persistent queue only stored the entries and transport state. The existing menus can now show the starting playlist, Liked Tracks, a registered collection, All Music or the global search query. The wording describes the starting list even if the listener manually adds tracks later. The search result play button's tooltip also describes starting from search results.
 
-**Verification** Starting playback from Liked Tracks and opening the collection preserved the three-entry snapshot. The source appeared in the candidate menu. [Now Playing source](evidence/ux-audit/listening-source.webp)
+**Verification** Starting playback from Liked Tracks and opening the collection preserved the three-entry snapshot. The source appeared in the candidate menu. [Now Playing source](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/ux-audit/listening-source.webp)
 
 ### P2 · Queue and History rows are hard to operate with the keyboard
 

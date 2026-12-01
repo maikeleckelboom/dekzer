@@ -12,7 +12,7 @@ The release player ran on a private Windows desktop with a fresh profile, the `q
 | Choose **Play Only This Track** on the liked CUE chapter | The queue contained that chapter alone and stopped at its end. |
 | Open the CUE sheet alongside an unrelated WAV | Its three chapters formed the queue. Chapter Two followed Chapter One on the original voice. |
 
-![The selected liked chapter, its nonconsecutive successor and a standalone recording in Queue](evidence/contextual-playback/liked-start.webp)
+[The selected liked chapter, its nonconsecutive successor and a standalone recording in Queue](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/contextual-playback/liked-start.webp)
 
 Three transitions between separate local WAVs produced **30.67, 20.00 and 9.33 ms** below the PCM observer's 0.01 amplitude threshold. The fixture alternates positive and negative constant samples at the production transport cadence. An observer epoch change can discard a partial 128-frame block. These figures describe the internal mix on this run. The contiguous CUE fixture separately checked decoder reuse and stereo signal across the chapter boundary.
 
@@ -68,9 +68,9 @@ A phase-aligned comparison of 1,102,432 frames from the two captures differed by
 - **Transport.** A real-device test observed active signal, digital silence after gain-to-zero and pause, signal after unmute/resume, four rapid seeks, silence after stop and signal on a 96 kHz replacement. A contiguous CUE join kept its original voice epoch. A separate captured-renderer test matched the source stereo samples on both sides of the join.
 - **Presentation.** At 1,240 × 780 and 720 × 460 logical pixels, Windows UI Automation found both named channel meters. Switching between Track and Full CD seven times, hiding/reopening Levels and muting/unmuting kept one decoder and one voice. The profile retained the visibility setting. An additional real-disc run exercised eight pointer seeks through the rendered waveform, cold background waveform analysis, natural playback and interactive controls. It ended when the window was closed. No device or decode errors were reported.
 
-![Native player and waveform with stereo levels](evidence/signal-monitor/stereo-levels.webp)
+[Native player and waveform with stereo levels](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/signal-monitor/stereo-levels.webp)
 
-[Compact CUE player](evidence/signal-monitor/compact.webp) · [Native meter during music playback](evidence/signal-monitor/music-levels.webp)
+[Compact CUE player](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/signal-monitor/compact.webp) · [Native meter during music playback](evidence/signal-monitor/music-levels.webp)
 
 ## Repeating the checks
 

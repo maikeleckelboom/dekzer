@@ -62,11 +62,11 @@ Native Windows UI Automation opened Spectrum from the panel picker, switched to 
 
 A generated anti-phase tone followed by ten seconds of digital silence tested settling. Across the four-second settled interval, 192,000 frames were observed with zero transforms, publications or plot paints. The two-second tone intervals before and after silence each produced 60 updates. This lets a visible panel resume automatically on new audio. A hidden panel also releases its PCM demand. [Silence and resumption](evidence/spectrum/silence.json) · [Interactive trace](evidence/spectrum/interaction-trace.csv)
 
-![A native Spectrum tab beside the playing disc in the browser](evidence/spectrum/spectrum-browser.webp)
+[A native Spectrum tab beside the playing disc in the browser](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-browser.webp)
 
-![Two independently configured Spectrum panels stacked beside the Music Browser with stereo levels active](evidence/spectrum/spectrum-stacked.webp)
+[Two independently configured Spectrum panels stacked beside the Music Browser with stereo levels active](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-stacked.webp)
 
-The compact screenshot records the restored workspace from the interactive build, before the whole-player caching experiment was removed. The two larger screenshots above use the final rendering path. [Compact restored layout](evidence/spectrum/spectrum-compact.webp)
+The compact screenshot records the restored workspace from the interactive build, before the whole-player caching experiment was removed. The two larger screenshots above use the final rendering path. [Compact restored layout](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-compact.webp)
 
 ## Sustained playback
 

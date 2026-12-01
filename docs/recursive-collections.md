@@ -6,7 +6,7 @@ Open the collection root from Locations, the address bar or the folder picker, t
 - **All Tracks** groups the customizable table by CD. Double-click a CD header to open its page. Click a column heading to sort across the collection. Ctrl+F searches titles, artists, albums and paths. Combine terms such as `artist:gizmo format:flac` or `album:thunderdome`.
 - **Queue a selection** by Ctrl-clicking tracks or Shift-clicking a range, then choosing Play Next or Add to Queue from the selection’s context menu. Entries follow the displayed order. Open Containing Folder selects the same chapter in its original folder. Browsing, searching and refreshing leave the playing queue independent.
 
-![Albums and discs at the Thunderdome collection root](evidence/thunderdome-discs.png)
+[Albums and discs at the Thunderdome collection root](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-discs.png)
 
 ## What counts as a disc
 
@@ -40,7 +40,7 @@ The optimized x64 application ran on Windows 11 Pro build 26300, Ryzen 7 8845HS,
 
 These are individual desktop runs. Windows filesystem caching remained enabled. The table and completion timers begin at the browse request. The first captured row includes process launch and capture overhead. Window-message probes measure UI-thread dispatch. Scroll samples measure changes in rendered content. Frame pacing and physical display latency need separate measurements.
 
-From the root, opening *Thunderdome IV – The Original Dreamteam (CD1)* exposed 13 numbered tracks. Playing track 7, *Boomerang (Koala mix)*, selected DJ Buzz Fuzz, the disc artwork and its own waveform. While it played, a refresh returned 2,123 rows, switching off subfolders returned zero, and turning them back on restored the collection. Searching `artist:gizmo format:flac` found 25 tracks across discs. The table sorted those results by title. The player and queue remained on *Boomerang*. [CUE playback](evidence/thunderdome-cue-playback.png) · [Filtered tracks](evidence/thunderdome-filtered-tracks.png)
+From the root, opening *Thunderdome IV – The Original Dreamteam (CD1)* exposed 13 numbered tracks. Playing track 7, *Boomerang (Koala mix)*, selected DJ Buzz Fuzz, the disc artwork and its own waveform. While it played, a refresh returned 2,123 rows, switching off subfolders returned zero, and turning them back on restored the collection. Searching `artist:gizmo format:flac` found 25 tracks across discs. The table sorted those results by title. The player and queue remained on *Boomerang*. [CUE playback](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-cue-playback.png) · [Filtered tracks](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-filtered-tracks.png)
 
 After a restart the original 13-entry queue returned paused at 7.452 seconds. Ctrl-selecting two tracks and using Add to Queue produced 15 saved entries. Open Containing Folder revealed the selected CUE chapter. A shell integration check removed only Dekzer’s icon, delivered Windows’ registered TaskbarCreated message and verified the restored icon rectangle. A real Explorer process restart remains unqualified.
 
@@ -79,7 +79,7 @@ Interaction checks, driven through window messages:
 - **During discovery:** a search narrowed the list as it grew and restored all 4,302 entries when cleared. With Title sorted and the list scrolled, the top row stayed in place while about 3,000 more entries were sorted in around it. Albums / CDs and All Tracks switched while discovery continued. Choosing the `C:` Place canceled the scan. Refresh, and Include Subfolders on Music, left the tree unchanged in 20 and 43 sampled frames.
 - **Library:** the archive added to the library showed 108 discs and 2,123 entries in its collection. A like and a three-star rating on two CUE chapters, a new playlist and playback from the album all worked. Reveal in Folder opened the chapter's `CD1` folder with the chapter selected and both marks shown, while playback continued.
 
-[Folder without recordings](evidence/folder-without-recordings.png) · [Folder as a collection](evidence/folder-as-collection.png) · [Reveal in Folder](evidence/reveal-in-folder.png) · [Unreadable recordings](evidence/unreadable-recordings.png)
+[Folder without recordings](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/folder-without-recordings.png) · [Folder as a collection](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/folder-as-collection.png) · [Reveal in Folder](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/reveal-in-folder.png) · [Unreadable recordings](evidence/unreadable-recordings.png)
 
 ## Release boundary
 

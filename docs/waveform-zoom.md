@@ -13,7 +13,7 @@ The Windows journey loads a workspace with both obsolete preferences enabled, op
 At 144 DPI, all four time axes passed 126 trace-location checks each on the
 32-frame stereo fixture. Hover and Shift produced zero changed pixels in
 the waveform and its header. The panel menu offered the two time-axis
-choices. [Captured player menu](evidence/deep-zoom-menu.png)
+choices. [Captured player menu](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/deep-zoom-menu.png)
 
 ~~~powershell
 cargo build --release --locked --features qualification

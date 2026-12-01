@@ -4,7 +4,7 @@ Open a Waveform panel's context menu and select **Vertical Time Axis** to put ti
 
 Seeking, scrubbing, pointer-anchored zoom and the editable visible duration all use the panel's time axis. Reversing that axis preserves playback direction and physical source position. At deep zoom, the panel draws continuous left and right traces from decoded samples. [Waveform zoom](waveform-zoom.md)
 
-![Continuous stereo waveform in a bottom-to-top player panel](evidence/vertical-deep-zoom.png)
+[Continuous stereo waveform in a bottom-to-top player panel](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/vertical-deep-zoom.png)
 
 ## Evidence and timing
 
