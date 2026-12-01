@@ -1013,13 +1013,14 @@ fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_da
 }
 
 #[test]
-fn filtered_releases_keep_the_position_of_their_first_authored_disc() {
+fn filtered_release_surfaces_and_collection_playback_share_authored_order() {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music");
     releases(&music);
     for (folder, year) in [
         ("Vol I/CD1", 2005),
         ("Vol I/CD2", 1995),
+        ("Single/CD", 1990),
         ("Vol II/CD1", 1995),
         ("Vol II/CD2", 1995),
     ] {
@@ -1062,6 +1063,25 @@ fn filtered_releases_keep_the_position_of_their_first_authored_disc() {
     assert_eq!(
         store.collection_keys(query.scope, query.search).unwrap(),
         keys
+    );
+    let starts = store
+        .collection_keys(query.scope, "title:two".into())
+        .unwrap();
+    let titles: Vec<_> = store
+        .rows(query.scope, &starts)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.track.title.clone())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Single two",
+            "Vol II (CD1) two",
+            "Vol II (CD2) two",
+            "Vol I (CD1) two",
+            "Vol I (CD2) two",
+        ]
     );
 }
 
@@ -1245,38 +1265,6 @@ fn indexed_navigation_uses_the_unfiltered_shelf_and_excludes_removed_media() {
         .unwrap();
     assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 4);
     assert!(nodes.iter().all(|node| node.title != "Single"));
-}
-
-#[test]
-fn collection_playback_keeps_release_discs_together_even_when_their_years_differ() {
-    let dir = tempfile::tempdir().unwrap();
-    releases(dir.path());
-    let mut s = Store::memory();
-    let root = s.add_root(dir.path()).unwrap();
-    index(&mut s, root);
-    s.db.execute(
-        "UPDATE albums SET year = CASE title WHEN 'Vol I (CD1)' THEN 1980 WHEN 'Vol I (CD2)' THEN 2010 ELSE 1995 END",
-        [],
-    ).unwrap();
-    let keys = s
-        .collection_keys(Scope::Library(Some(root)), "two".into())
-        .unwrap();
-    let titles: Vec<_> = s
-        .rows(Scope::Library(Some(root)), &keys)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.track.title.clone())
-        .collect();
-    assert_eq!(
-        titles,
-        [
-            "Vol I (CD1) two",
-            "Vol I (CD2) two",
-            "Single two",
-            "Vol II (CD1) two",
-            "Vol II (CD2) two"
-        ]
-    );
 }
 
 #[test]
