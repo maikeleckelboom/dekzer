@@ -11,6 +11,7 @@ CREATE TABLE jobs (
     total INTEGER,
     detail TEXT
 ) STRICT;
+CREATE INDEX jobs_by_state ON jobs(state,id);
 CREATE INDEX jobs_by_source ON jobs(source, engine, state);
 CREATE TABLE locations (
     source BLOB NOT NULL,

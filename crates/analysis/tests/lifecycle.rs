@@ -548,3 +548,34 @@ fn large_snapshot_pages_are_inert_until_sealed_and_counts_do_not_double_book_wor
     assert_eq!(c.activity(library.id, None, 1)?[0].attempt, 1);
     Ok(())
 }
+
+#[test]
+fn separate_readers_observe_the_executor_and_limits_have_strict_profile_defaults() -> Result<()> {
+    use analysis_core::AnalysisReader;
+    let d = tempfile::tempdir()?;
+    let profile = d.path().join("profile");
+    assert!(AnalysisReader::open(&profile).is_err());
+    assert!(!profile.exists());
+    let limits: Limits = serde_json::from_str(r#"{"chapter_window":2}"#)?;
+    assert_eq!(limits.chapter_window, 2);
+    assert_eq!(limits.cache_bytes, Limits::default().cache_bytes);
+    assert!(serde_json::from_str::<Limits>(r#"{"unknown_limit":1}"#).is_err());
+    let c = Coordinator::open(&profile, limits)?;
+    let reader = AnalysisReader::open(&profile)?;
+    assert!(reader.requests(None, 10)?.is_empty());
+    let path = d.path().join("disc.au");
+    audio(&path, 8000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    c.set_pressure(true);
+    let seq = c.sequence();
+    let id = submit(&c, "explicit", 1, &t, Output::SpectralPreview)?;
+    assert_ne!(seq, c.wait_for_change(seq, Duration::ZERO)?);
+    assert_eq!(reader.status(id)?.queued, 1);
+    assert_eq!(reader.request(id)?.token, "explicit");
+    c.set_pressure(false);
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert!(reader.activity(id, None, 1)?[0].available);
+    drop(c);
+    assert_eq!(reader.status(id)?.fulfilled, 1);
+    Ok(())
+}
