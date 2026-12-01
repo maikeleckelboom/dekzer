@@ -155,7 +155,7 @@ fn snapshot(
         "CREATE TEMP TABLE locators AS SELECT q.id AS recording,
           t.source,s.path AS source_path,s.verified_audio,s.audio_scheme,
           t.anchor,a.path AS sheet_path,a.verified_container AS sheet_revision,
-          t.part,t.first_tick,t.last_tick,
+          t.part,t.first_tick,t.last_tick,s.verified_container AS source_revision,
           coalesce(t.present AND a.present AND s.present,0) AS available
         FROM temp.selected q LEFT JOIN tracks t ON t.id=q.id
         LEFT JOIN files s ON s.id=t.source LEFT JOIN files a ON a.id=t.anchor;

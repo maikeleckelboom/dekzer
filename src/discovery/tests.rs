@@ -374,14 +374,19 @@ fn explicit_file_survives_folder_playback_projection_without_automatic_import() 
 #[ignore = "reads the four-disc reference release from DEKZER_FLAT_CUE_FIXTURE"]
 fn flat_cue_reference_release() {
     let path = PathBuf::from(std::env::var_os("DEKZER_FLAT_CUE_FIXTURE").unwrap());
-    check_flat_release(&path, 4, 24);
+    let temp = tempfile::tempdir().unwrap();
+    // The native journey can reuse exactly the catalog that this test qualifies.
+    let profile = std::env::var_os("DEKZER_FLAT_CUE_PROFILE").map(PathBuf::from);
+    if let Some(profile) = &profile {
+        fs::create_dir(profile).expect("Qualification profile must be a new directory");
+    }
+    check_flat_release(&path, 4, 24, profile.as_deref().unwrap_or(temp.path()));
 }
 
-fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize) {
+fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, profile: &Path) {
     let (rows, notices) = collect(path, false, None);
     let discs = crate::collection::Discs::group(&rows, &Default::default(), path);
-    let profile = tempfile::tempdir().unwrap();
-    let mut store = crate::store::Store::open(&profile.path().join("library.sqlite3")).unwrap();
+    let mut store = crate::store::Store::open(&profile.join("library.sqlite3")).unwrap();
     let root = store.add_root(path).unwrap();
     let summary = crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
     let indexed = store.albums(Some(root), "").unwrap();
@@ -469,7 +474,7 @@ fn flat_cue_sources_match_in_folder_and_catalog() {
         )
         .unwrap();
     }
-    check_flat_release(folder, 4, 2);
+    check_flat_release(folder, 4, 2, tempfile::tempdir().unwrap().path());
 }
 
 #[test]
