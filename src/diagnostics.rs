@@ -64,6 +64,15 @@ pub struct Counters {
     pub visual_latency_us: AtomicU64,
     pub browser_prepaints: AtomicU64,
     pub full_mark_reads: AtomicU64,
+    /// Copies of the playback indicator painted by a view draw.
+    pub indicator_paints: AtomicU64,
+    /// Poses selected on the retained indicator sprite between view draws.
+    pub indicator_frames: AtomicU64,
+    /// Presentations requested by the indicator without an already pending frame.
+    pub indicator_requests: AtomicU64,
+    pub indicator_atlases: AtomicU64,
+    pub indicator_uploads: AtomicU64,
+    pub indicator_copies: AtomicU64,
     pub track_listings: AtomicU64,
     pub track_pages: AtomicU64,
     pub track_page_rows: AtomicU64,
@@ -261,6 +270,12 @@ pub fn start() {
                 ("visual_to_paint_max_us", &d.visual_latency_us),
                 ("browser_prepaints", &d.browser_prepaints),
                 ("full_mark_reads", &d.full_mark_reads),
+                ("indicator_paints", &d.indicator_paints),
+                ("indicator_frames", &d.indicator_frames),
+                ("indicator_requests", &d.indicator_requests),
+                ("indicator_atlases", &d.indicator_atlases),
+                ("indicator_uploads", &d.indicator_uploads),
+                ("indicator_copies", &d.indicator_copies),
                 ("track_listings", &d.track_listings),
                 ("track_pages", &d.track_pages),
                 ("track_page_rows", &d.track_page_rows),

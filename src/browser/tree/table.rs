@@ -1,4 +1,5 @@
 use super::*;
+use crate::playback_indicator::Playback;
 use crate::{disclosure::Disclosure, panels::nav::INDENT};
 use crate::{
     panels::Router,
@@ -368,15 +369,21 @@ impl TreeTable {
             .item(item("Collapse All", ExpandAction::CollapseAll, anything))
     }
 
-    fn playing(&self, node: &Node, cx: &App) -> bool {
-        self.player
-            .read(cx)
+    fn playback(&self, node: &Node, cx: &App) -> Option<Playback> {
+        let player = self.player.read(cx);
+        let playback = player.playback()?;
+        let owns = player
             .playing_entry()
             .is_some_and(|entry| match &node.item {
                 Item::Track { track, .. } => entry.track.same_item(track),
-                Item::Disc { disc, .. } => disc.id.contains(&entry.track),
+                Item::Disc { disc, .. } => disc.owns_playback(&entry.track, self.catalog.read(cx)),
+                Item::Release { release, .. } => release
+                    .discs
+                    .iter()
+                    .any(|disc| disc.owns_playback(&entry.track, self.catalog.read(cx))),
                 _ => false,
-            })
+            });
+        owns.then_some(playback)
     }
 }
 
@@ -456,10 +463,9 @@ impl TableDelegate for TreeTable {
             }
         };
         let title = node.value(Field::Title);
-        Some(if self.playing(node, cx) {
-            format!("{title} · Now playing").into()
-        } else {
-            title.into()
+        Some(match self.playback(node, cx) {
+            Some(playback) => format!("{title} · {}", playback.label()).into(),
+            None => title.into(),
         })
     }
 
@@ -515,7 +521,10 @@ impl TableDelegate for TreeTable {
                     Item::Disc { .. } => IconName::Disc3,
                     Item::Track { .. } => IconName::Music,
                 };
-                let playing = self.playing(node, cx);
+                let badge = self
+                    .playback(node, cx)
+                    .map(|_| self.player.read(cx).playback_glyph());
+                let playing = badge.is_some();
                 let disclosure = if node.expandable() {
                     let browser = self.browser.clone();
                     let id = node.id.clone();
@@ -556,7 +565,7 @@ impl TableDelegate for TreeTable {
                             .when(playing, |d| d.text_color(m.accent))
                             .child(label),
                     )
-                    .when(playing, |d| d.child(crate::table::playing_icon(cx)))
+                    .children(badge)
                     // What an item holds, or how long it plays, closes its row.
                     .child(div().flex_1())
                     .children(node.extent().map(|extent| {

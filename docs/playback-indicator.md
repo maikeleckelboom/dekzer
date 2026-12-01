@@ -1,0 +1,24 @@
+# Playback indicator
+
+The active recording gets five rounded strokes in the track-number cell or beside the title. Its CD, release, and registered tree headings share the same pose. Pausing eases into two stationary pillars. Finishing restores the track number and clears the headings. A playlist occurrence owns its badge by entry identity, so repeated recordings can appear without sharing ownership. The cells and headings expose “Now playing” or “Paused” through their accessible names.
+
+## Rendering
+
+The player's existing 40 ms status pulse selects a pose in a shared 2.4-second loop. Windows creates one immutable D3D11 atlas from the authored geometry and one drawable sprite per visible set of indicators. The atlas has 60 playing poses and one paused pose. Selecting a different pose copies one tile on the GPU. The ordinary GPUI scene orders and clips all the copies. Each visible copy keeps the shared sprite alive through retained paints. The GPU resources are released when the copies leave the scene.
+
+When a waveform frame is pending, the indicator uses that presentation. Otherwise a changed pose requests one retained presentation on the transport's existing pulse. The waveform keeps its own sampling clock and frame loop. A 180 ms transition uses a reusable raster buffer for its intermediate poses. A short-lived task finishes the pause transition because transport updates can stop immediately when playback pauses. Stopped, minimized, fully clipped, and settled paused indicators have no recurring frames of their own. Reduced motion uses stationary GPUI quads and follows the Windows animation preference.
+
+The earlier implementation rasterized and uploaded a tile on every shared display frame. An ordinary element animation would also invalidate table views. GPUI exposes the finished scene read-only and the pinned Windows renderer samples dynamic textures through its existing sprite pipeline. Selecting an atlas tile directly in the shader would require extending that pipeline or patching GPUI. The shared atlas uses its existing same-device bridge. At 144 DPI the 27 × 27 tile and its 216 × 216 atlas occupy 185 KiB of unpadded BGRA storage. Driver allocation and alignment can differ. [D3D11 copy contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copysubresourceregion)
+
+## Qualification
+
+Use the integrated baseline and an optimized qualification build of the candidate. Keep a separate Cargo build and output directory for each revision and verify each executable digest. The archived live-upload comparison applies the original indicator to the same integrated baseline.
+
+```powershell
+python -B tools/qualify_playback_indicator.py $player $fixtureTests $journeyOutput
+python -B tools/qualify_playback_indicator.py $player $fixtureTests $reducedOutput --reduced-motion
+python -B tools/qualify_playback_indicator.py $player $fixtureTests $cpuOutput --benchmark --sustained
+python -B tools/qualify_playback_indicator.py $player $fixtureTests $timingOutput --benchmark --sustained --stages
+```
+
+Build qualification players with `cargo build --locked --release --features qualification` and the fixture with `cargo test --locked --features qualification --bin disqro --no-run`. Build the production executable separately with `build.ps1 -Release`. The journey verifies the private desktop and fixture containment before launching any player. Keep samples serial and interleave revisions after builds have completed. Collect CPU and GPU utilization without the presentation trace, then use separate traced samples for present cadence. The sustained run warms up for 30 active intervals and measures approximately 30 seconds. The short run samples cold analysis separately.

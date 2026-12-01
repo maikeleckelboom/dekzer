@@ -1126,7 +1126,9 @@ impl Browser {
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
         let revision = delegate.artwork_revision;
-        let playing = discs.iter().any(|disc| delegate.disc_playing(disc, cx));
+        let playing = discs.iter().any(|disc| {
+            delegate.disc_playback(disc, cx) == Some(crate::playback_indicator::Playback::Playing)
+        });
         let m = *materials(cx);
         let compact = self.compact_page_header;
         let edge = if compact { COMPACT_PAGE_ART } else { PAGE_ART };

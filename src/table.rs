@@ -6,6 +6,7 @@ mod layout;
 mod playback;
 mod thumbnails;
 mod transfer;
+use crate::playback_indicator::Playback;
 use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
@@ -88,12 +89,6 @@ pub(crate) fn cover_row_height<D: TableDelegate>(
 
 pub(crate) const fn artwork_row_height(edge: f32) -> f32 {
     (edge + 2. * COVER_Y).max(ROW_HEIGHT)
-}
-
-pub(crate) fn playing_icon(cx: &App) -> Icon {
-    Icon::new(IconName::AudioLines)
-        .size(px(14.))
-        .text_color(materials(cx).accent)
 }
 
 /// A cover thumbnail, or the one fallback every artwork slot shares: a quiet
@@ -2006,15 +2001,14 @@ impl MusicTable {
                 });
     }
 
-    fn heading_playing(&self, section: &Section, cx: &App) -> bool {
+    fn heading_playback(&self, section: &Section, cx: &App) -> Option<Playback> {
         let Some(member) = section.release() else {
-            return self.disc_playing(&section.disc, cx);
+            return self.disc_playback(&section.disc, cx);
         };
-        let status = &self.player.read(cx).status;
-        let Some(track) = status.track.as_ref().filter(|_| status.playing) else {
-            return false;
-        };
-        match &member.key {
+        let player = self.player.read(cx);
+        let playback = player.playback()?;
+        let track = player.status.track.as_ref()?;
+        let owns = match &member.key {
             DiscId::Library(id) => self
                 .catalog
                 .read(cx)
@@ -2022,33 +2016,36 @@ impl MusicTable {
                 .and_then(|d| d.release.as_ref())
                 .is_some_and(|r| r.first == *id),
             id => self.playing_folder_release.as_ref() == Some(id),
-        }
-    }
-
-    pub(crate) fn disc_playing(&self, disc: &Disc, cx: &App) -> bool {
-        let status = &self.player.read(cx).status;
-        let Some(track) = status.track.as_ref().filter(|_| status.playing) else {
-            return false;
         };
-        match disc.id {
-            DiscId::Library(id) => self
-                .catalog
-                .read(cx)
-                .playing_disc(track)
-                .is_some_and(|d| d.album == id),
-            _ => disc.id.contains(track) && disc.tracks.iter().any(|t| t.same_item(track)),
-        }
+        owns.then_some(playback)
     }
 
-    fn is_playing(&self, row: usize, t: &Track, cx: &App) -> bool {
+    /// Whether `disc` holds the recording the transport owns, and what its
+    /// badge shows.
+    pub(crate) fn disc_playback(&self, disc: &Disc, cx: &App) -> Option<Playback> {
         let player = self.player.read(cx);
-        player.status.playing
-            && player.status.track.as_ref().is_some_and(|p| p.same_item(t))
+        let playback = player.playback()?;
+        let track = player.status.track.as_ref()?;
+        disc.owns_playback(track, self.catalog.read(cx))
+            .then_some(playback)
+    }
+
+    /// What `row` shows when it holds the occurrence the transport owns.
+    fn playback(&self, row: usize, t: &Track, cx: &App) -> Option<Playback> {
+        let player = self.player.read(cx);
+        let playback = player.playback()?;
+        let owns = player.status.track.as_ref().is_some_and(|p| p.same_item(t))
             && player
                 .playing_entry()
                 .and_then(|entry| entry.playlist_occurrence)
                 .and_then(|occurrence| self.rows.playlist_row_matches(row, occurrence))
-                .unwrap_or(true)
+                .unwrap_or(true);
+        owns.then_some(playback)
+    }
+
+    /// The playback indicator in its slot.
+    fn glyph(&self, cx: &App) -> Div {
+        self.player.read(cx).playback_glyph()
     }
     /// A track of a release page as an album lists it: its number in a
     /// gutter, its title with the artist beneath on a compilation, the
@@ -2065,7 +2062,7 @@ impl MusicTable {
         use crate::theme::size;
         let m = *materials(cx);
         let number: AnyElement = if playing {
-            playing_icon(cx).into_any_element()
+            self.glyph(cx).into_any_element()
         } else if !available {
             Icon::new(IconName::TriangleAlert)
                 .size(px(size::ICON_SMALL))
@@ -2449,10 +2446,9 @@ impl TableDelegate for MusicTable {
                     Disc::extent(1, count, duration.unwrap_or_default(), duration.is_some())
                 ),
             };
-            return Some(if self.heading_playing(section, cx) {
-                format!("{name} · Now playing").into()
-            } else {
-                name.into()
+            return Some(match self.heading_playback(section, cx) {
+                Some(playback) => format!("{name} · {}", playback.label()).into(),
+                None => name.into(),
             });
         }
         let t = self.rows.track(row)?;
@@ -2469,19 +2465,25 @@ impl TableDelegate for MusicTable {
                 parts.push(clock(duration));
             }
             let label = parts.join(", ");
-            return Some(if self.is_playing(row, t, cx) {
-                format!("{label} · Now playing").into()
-            } else {
-                label.into()
+            return Some(match self.playback(row, t, cx) {
+                Some(playback) => format!("{label} · {}", playback.label()).into(),
+                None => label.into(),
             });
         }
         let field = self.layout().columns[col].field;
-        if field == Field::Number && self.is_playing(row, t, cx) {
-            return Some(format!("Now playing · {}", field.value(t, self.mark(row, cx))).into());
-        }
-        if field == Field::Title && !self.layout().has(Field::Number) && self.is_playing(row, t, cx)
+        if (field == Field::Number || (field == Field::Title && !self.layout().has(Field::Number)))
+            && let Some(playback) = self.playback(row, t, cx)
         {
-            return Some(format!("{} · Now playing", t.title).into());
+            return Some(if field == Field::Number {
+                format!(
+                    "{} · {}",
+                    playback.label(),
+                    field.value(t, self.mark(row, cx))
+                )
+                .into()
+            } else {
+                format!("{} · {}", t.title, playback.label()).into()
+            });
         }
         if field == Field::Waveform {
             let available = self.rows.row(row).is_none_or(|r| r.available)
@@ -2530,13 +2532,13 @@ impl TableDelegate for MusicTable {
             && self.unreadable.contains(&t.source);
         let available = self.rows.row(row).is_none_or(|r| r.available) && !unreadable;
         let mark = self.mark(row, cx);
-        let playing = self.is_playing(row, &t, cx);
+        let playing = self.playback(row, &t, cx).is_some();
         if self.context == ContextKind::Release {
             return self.render_listing(row, &t, playing, available, mark, cx);
         }
         let cell = cell.when(!available, |d| d.opacity(0.45));
         match f {
-            Field::Number if playing => cell.child(playing_icon(cx)).into_any_element(),
+            Field::Number if playing => cell.child(self.glyph(cx)).into_any_element(),
             Field::Number if !available => cell
                 .child(
                     div()
@@ -2570,7 +2572,7 @@ impl TableDelegate for MusicTable {
                 .into_any_element(),
             Field::Title => cell
                 .when(playing && !self.layout().has(Field::Number), |d| {
-                    d.gap(px(5.)).child(playing_icon(cx))
+                    d.gap(px(5.)).child(self.glyph(cx))
                 })
                 .text_color(if playing { m.accent } else { m.text })
                 .child(
@@ -2659,7 +2661,7 @@ impl TableDelegate for MusicTable {
                 disc.section_cover(edge, self.artwork_revision, window, cx)
                     .map(|(_, image)| image)
             });
-            let playing = self.heading_playing(section, cx);
+            let badge = self.heading_playback(section, cx).map(|_| self.glyph(cx));
             let hovered = self.hovered_heading == Some(first);
             // Kit paints hover and selection on individual physical rows.
             // Composite on the canvas so the whole logical heading owns its tint.
@@ -2685,7 +2687,7 @@ impl TableDelegate for MusicTable {
                     .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X)
             };
             let block = disc
-                .heading(section, height, title_x, art.flatten(), playing, cx)
+                .heading(section, height, title_x, art.flatten(), badge, cx)
                 .h(px(height * span as f32))
                 .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)

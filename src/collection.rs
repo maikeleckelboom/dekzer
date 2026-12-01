@@ -1,5 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
+use crate::playback_indicator::Playback;
 use crate::{
     artwork::{CoverFile, CoverThumbnail, TrackCover},
     library::{self, Track},
@@ -410,16 +411,23 @@ impl Discs {
         });
     }
 
-    fn row_playing(&self, row: &Shelf, cx: &App) -> bool {
-        let Some(table) = self.tracks.as_ref().and_then(WeakEntity::upgrade) else {
-            return false;
-        };
-        let playing = |disc: &Arc<Disc>| table.read(cx).delegate().disc_playing(disc, cx);
+    fn row_playback(&self, row: &Shelf, cx: &App) -> Option<Playback> {
+        let table = self.tracks.as_ref()?.upgrade()?;
+        let tracks = table.read(cx).delegate();
         match row {
-            Shelf::Disc(disc) => playing(disc),
-            Shelf::Release(release) => release.discs.iter().any(playing),
-            Shelf::Link(..) | Shelf::Artist(_) => false,
+            Shelf::Disc(disc) => tracks.disc_playback(disc, cx),
+            Shelf::Release(release) => release
+                .discs
+                .iter()
+                .find_map(|disc| tracks.disc_playback(disc, cx)),
+            Shelf::Link(..) | Shelf::Artist(_) => None,
         }
+    }
+
+    /// The indicator beside a disc or release that owns playback.
+    fn row_glyph(&self, cx: &App) -> Option<Div> {
+        let table = self.tracks.as_ref()?.upgrade()?;
+        Some(table.read(cx).delegate().player.read(cx).playback_glyph())
     }
     /// Top-level albums and releases. Each release owns its numbered discs.
     pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
@@ -597,6 +605,17 @@ pub(crate) fn tree_releases(discs: &mut [Arc<Disc>]) {
 }
 
 impl Disc {
+    /// Registered discs resolve the active recording through the catalog's
+    /// index. Folder discs already hold their actual track list.
+    pub(crate) fn owns_playback(&self, track: &Track, catalog: &crate::catalog::Catalog) -> bool {
+        match self.id {
+            DiscId::Library(id) => catalog
+                .playing_disc(track)
+                .is_some_and(|disc| disc.album == id),
+            _ => self.id.contains(track) && self.tracks.iter().any(|t| t.same_item(track)),
+        }
+    }
+
     fn add(&mut self, t: &Arc<Track>) {
         self.tracks.push(t.clone());
         self.count += 1;
@@ -730,11 +749,12 @@ impl Disc {
         row: f32,
         title_x: f32,
         art: Option<Arc<RenderImage>>,
-        playing: bool,
+        badge: Option<Div>,
         cx: &App,
     ) -> Div {
         use crate::theme::size;
         let m = *materials(cx);
+        let playing = badge.is_some();
         let edge = heading_art(row);
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
@@ -773,7 +793,7 @@ impl Disc {
                                                 .text_color(if playing { m.accent } else { m.text })
                                                 .child(self.release_title().to_owned()),
                                         )
-                                        .when(playing, |d| d.child(crate::table::playing_icon(cx))),
+                                        .children(badge),
                                 )
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
@@ -830,7 +850,6 @@ impl Disc {
                         .text_color(m.text_muted)
                         .child(subtitle)
                 });
-                let playing_mark = playing.then(|| crate::table::playing_icon(cx));
                 block.child(if grouped {
                     // Beneath its release's heading, a disc is a quiet divider:
                     // its glyph over the track numbers, its name over the titles.
@@ -866,7 +885,7 @@ impl Disc {
                                 .child(self.disc_label()),
                         )
                         .children(subtitle)
-                        .children(playing_mark)
+                        .children(badge)
                         .child(div().flex_1())
                         .child(extent)
                 } else {
@@ -899,7 +918,7 @@ impl Disc {
                                         .child(self.disc_label()),
                                 )
                                 .children(subtitle)
-                                .children(playing_mark)
+                                .children(badge)
                                 .child(div().flex_1())
                                 .child(extent),
                         )
@@ -1111,11 +1130,12 @@ impl TableDelegate for Discs {
         let row = self.row(r)?;
         let field = self.column_field(c);
         let label = row.label(field);
-        Some(if field == Field::Title && self.row_playing(row, cx) {
-            format!("{label} · Now playing").into()
-        } else {
-            label.into()
-        })
+        if field == Field::Title
+            && let Some(playback) = self.row_playback(row, cx)
+        {
+            return Some(format!("{label} · {}", playback.label()).into());
+        }
+        Some(label.into())
     }
     fn render_empty(
         &mut self,
@@ -1255,7 +1275,8 @@ impl TableDelegate for Discs {
         let cover = cover.and_then(|file| {
             crate::artwork::CoverThumbnail::get(file, SHELF_COVER, window, cx).flatten()
         });
-        let playing = self.row_playing(row, cx);
+        let badge = self.row_playback(row, cx).and_then(|_| self.row_glyph(cx));
+        let playing = badge.is_some();
         let mut second = Vec::new();
         if !self.layout().has(Field::Artist)
             && let Some(artist) = artist
@@ -1290,7 +1311,7 @@ impl TableDelegate for Discs {
                                             .build(w, cx)
                                     }),
                             )
-                            .when(playing, |d| d.child(crate::table::playing_icon(cx))),
+                            .children(badge),
                     )
                     .when(!second.is_empty(), |d| {
                         d.child(

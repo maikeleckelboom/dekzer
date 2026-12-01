@@ -116,7 +116,7 @@ impl Motion {
             state.panels.push(panel);
         }
         drop(state);
-        self.arm(window);
+        self.request_frame(window);
     }
 
     /// Moves the compact waveform's playhead on the next frame, together
@@ -127,13 +127,14 @@ impl Motion {
         window: &mut Window,
     ) {
         self.0.borrow_mut().strip = Some(strip);
-        self.arm(window);
+        self.request_frame(window);
     }
 
-    fn arm(&self, window: &mut Window) {
+    /// Requests a retained presentation unless one is already pending.
+    pub(crate) fn request_frame(&self, window: &mut Window) -> bool {
         let mut state = self.0.borrow_mut();
         if state.armed {
-            return;
+            return false;
         }
         state.armed = true;
         drop(state);
@@ -192,6 +193,7 @@ impl Motion {
             let lag = woke.saturating_duration_since(now).as_micros() as u64;
             crate::diagnostics::stage(start, "wave_frame", count, lag);
         });
+        true
     }
 }
 

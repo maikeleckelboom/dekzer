@@ -4,6 +4,7 @@ use crate::{
     audio::{Command, Status, Transport},
     library::{DiscContext, clock},
     location::ActivateLocationControl,
+    playback_indicator::{Playback, PlaybackIndicator},
     queue::{PlaylistOccurrence, Queue, Repeat},
     theme::materials,
     timeline::{Program, SECOND},
@@ -166,6 +167,8 @@ pub struct Player {
     /// Whether the playing recording is a Favorite. The workspace keeps it
     /// current from the catalog.
     pub favorite: bool,
+    /// The playing or paused glyph every surface that owns playback draws.
+    indicator: Entity<PlaybackIndicator>,
 }
 impl Player {
     pub fn new(
@@ -180,11 +183,21 @@ impl Player {
         let player = cx.entity();
         let cursor_retained = Rc::new(Cell::new(false));
         let retained = cursor_retained.clone();
+        let indicator = cx.new(|_| PlaybackIndicator::new(motion.clone()));
         let wave_strip = cx.new(|cx| wave::WaveStrip::new(player, motion, retained, cx));
         let events = transport.changed.clone();
         cx.spawn(async move |this, cx| {
             while events.recv().await.is_ok() {
-                if this.update(cx, |p, cx| p.sync(cx)).is_err() {
+                if this
+                    .update(cx, |p, cx| {
+                        p.sync(cx);
+                        #[cfg(windows)]
+                        if p.visible && p.playback() == Some(Playback::Playing) {
+                            PlaybackIndicator::pulse(&p.indicator, cx);
+                        }
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -236,6 +249,7 @@ impl Player {
             cursor_retained,
             navigable: Default::default(),
             favorite: false,
+            indicator,
         }
     }
     pub fn command(&mut self, c: Command, cx: &mut Context<Self>) {
@@ -256,6 +270,13 @@ impl Player {
     pub fn queue(&self) -> &Arc<Queue> {
         &self.queue
     }
+    /// What a surface that owns playback shows, if the transport owns one.
+    pub fn playback(&self) -> Option<Playback> {
+        Playback::of(&self.status)
+    }
+    pub fn playback_glyph(&self) -> Div {
+        PlaybackIndicator::glyph(&self.indicator)
+    }
     pub fn playing_entry(&self) -> Option<&crate::queue::Entry> {
         self.queue
             .current_entry()
@@ -273,6 +294,8 @@ impl Player {
         self.visible = visible;
         if !visible {
             self.wave_strip.update(cx, |strip, _| strip.clear());
+            #[cfg(windows)]
+            self.indicator.update(cx, |indicator, _| indicator.hide());
         }
         self.transport.set_quiet(!visible);
         self.sync_meter(cx);
@@ -406,7 +429,13 @@ impl Player {
                 != status.scrub.map(|position| position.id)
             || self.status.playing != status.playing
             || (!status.playing && self.status.position != status.position);
+        let shown = Playback::of(&status);
+        let shown_changed = shown != self.playback();
         self.status = status;
+        if shown_changed {
+            self.indicator
+                .update(cx, |indicator, cx| indicator.set(shown, cx));
+        }
         if self.visible {
             self.sync_meter(cx);
         }

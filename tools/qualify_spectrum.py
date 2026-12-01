@@ -38,7 +38,7 @@ def thread_seconds(handle):
     return (ticks[2].value + ticks[3].value) * 1e-7
 
 
-def worker_thread(pid):
+def worker_thread(pid, thread_name="disqro-spectrum"):
     class ThreadEntry(C.Structure):
         _fields_ = [(k, W.DWORD) for k in ("size", "usage", "tid", "pid", "base", "delta", "flags")]
     kernel.CreateToolhelp32Snapshot.restype = W.HANDLE
@@ -52,7 +52,7 @@ def worker_thread(pid):
                 handle = W.HANDLE(kernel.OpenThread(0x0800, False, entry.tid))
                 name = W.LPWSTR()
                 if handle and kernel.GetThreadDescription(handle, C.byref(name)) >= 0:
-                    match = name.value == "disqro-spectrum"
+                    match = name.value == thread_name
                     kernel.LocalFree(C.cast(name, W.HANDLE))
                     if match:
                         return handle

@@ -25,6 +25,7 @@ mod ordered_result;
 mod overview;
 mod panels;
 mod places;
+mod playback_indicator;
 mod playback_reader;
 mod player;
 mod profile;
@@ -78,6 +79,8 @@ fn main() {
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            #[cfg(windows)]
+            cx.set_reduce_motion(system::reduce_motion());
             diagnostics::observe_waveform_surfaces(cx);
             diagnostics::watch_foreground(cx);
             theme::install(theme::Appearance::Dark, cx);
