@@ -4,7 +4,8 @@ use crate::library::Track;
 use anyhow::{Result, ensure};
 use std::{
     collections::HashMap,
-    fs, io,
+    fs,
+    io::{self, Seek},
     path::{Path, PathBuf},
 };
 
@@ -31,20 +32,26 @@ impl<'a> SheetReader<'a> {
     }
 
     pub fn read(&mut self, sheet: &Path, alive: &dyn Fn() -> bool) -> Result<SheetProgram> {
-        self.read_from(sheet, fs::File::open(sheet)?, alive)
+        self.read_from(
+            sheet,
+            fs::File::open(sheet)?,
+            |candidate| fs::File::open(candidate),
+            alive,
+        )
     }
 
     pub fn read_from(
         &mut self,
         sheet: &Path,
         input: impl io::Read,
+        mut open_candidate: impl FnMut(&Path) -> io::Result<fs::File>,
         alive: &dyn Fn() -> bool,
     ) -> Result<SheetProgram> {
         let super::Declared {
             mut tracks,
             local_image,
         } = super::read_declared(sheet, input)?;
-        let notice = self.resolve(sheet, &mut tracks, local_image, alive)?;
+        let notice = self.resolve(sheet, &mut tracks, local_image, &mut open_candidate, alive)?;
         Ok(SheetProgram { tracks, notice })
     }
 
@@ -53,6 +60,7 @@ impl<'a> SheetReader<'a> {
         sheet: &Path,
         tracks: &mut [Track],
         local_image: bool,
+        open_candidate: &mut dyn FnMut(&Path) -> io::Result<fs::File>,
         alive: &dyn Fn() -> bool,
     ) -> Result<Option<String>> {
         let first = &tracks[0];
@@ -110,7 +118,15 @@ impl<'a> SheetReader<'a> {
                 "The CUE reference lacks a unique local recording and sheet".into(),
             ));
         };
-        let Ok(tags) = media_core::read_tags_while(candidate, false, alive) else {
+        let mut file = match open_candidate(candidate) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let Ok(tags) = file
+            .try_clone()
+            .and_then(|reader| media_core::read_tags_from_file_while(reader, false, alive))
+        else {
             return Ok(None);
         };
         if !confirms_recording(first, sheet, title_number, &tags) {
@@ -118,7 +134,11 @@ impl<'a> SheetReader<'a> {
                 "The filename match lacks corroborating recording tags".into(),
             ));
         }
-        if !fits_timeline(candidate, tracks, alive).unwrap_or(false) {
+        if !file
+            .rewind()
+            .and_then(|()| fits_timeline(file, tracks, alive))
+            .unwrap_or(false)
+        {
             return Ok(Some(
                 "The recording timeline could not confirm the chapter boundaries".into(),
             ));
@@ -183,8 +203,8 @@ fn confirms_recording(
 
 /// Rebinding an absent FILE warrants a stronger check than ordinary
 /// discovery. Use the selected stream's declared or already measured length.
-fn fits_timeline(path: &Path, tracks: &[Track], alive: &dyn Fn() -> bool) -> io::Result<bool> {
-    let source = media_core::MediaSource::from_file_while(fs::File::open(path)?, alive)?;
+fn fits_timeline(file: fs::File, tracks: &[Track], alive: &dyn Fn() -> bool) -> io::Result<bool> {
+    let source = media_core::MediaSource::from_file_while(file, alive)?;
     let reader = source.select_with_cache(
         None,
         Some(crate::playback_reader::preparation_cache()),

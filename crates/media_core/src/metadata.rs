@@ -46,12 +46,26 @@ pub fn read_tags_while(
     cover: bool,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<MediaTags> {
-    crate::input::run(alive, || read(path, cover))
+    crate::check_active(alive)?;
+    read_tags_from_file_while(File::open(path)?, cover, alive)
 }
-fn read(path: &Path, cover: bool) -> io::Result<MediaTags> {
+
+/// Read descriptive tags from the caller's opened source or verified snapshot.
+pub fn read_tags_from_file_while(
+    mut file: File,
+    cover: bool,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<MediaTags> {
+    crate::input::run(alive, || {
+        file.rewind()?;
+        read(file, cover)
+    })
+}
+
+fn read(file: File, cover: bool) -> io::Result<MediaTags> {
     const COVER_LIMIT: usize = 12 * 1024 * 1024;
     let reader = Budget {
-        file: crate::input::Input(File::open(path)?),
+        file: crate::input::Input(file),
         remaining: COVER_LIMIT + 256 * 1024,
     };
     let probe = Probe::new(BufReader::new(reader)).guess_file_type()?;
