@@ -160,6 +160,7 @@ pub struct Browser {
     pub subfolders: bool,
     pub folders: Entity<Folders>,
     pub table: Entity<TableState<MusicTable>>,
+    pub(crate) release_scroll: gpui_kit::component::VirtualListScrollHandle,
     pub filter_open: bool,
     pub search: Entity<InputState>,
     pub catalog: Entity<Catalog>,
@@ -188,8 +189,8 @@ pub struct Browser {
     pub page: Option<Page>,
     /// The release of the CD page shown, folder or indexed.
     pub membership: Option<Arc<Membership>>,
-    /// A short pane shows a release page's header in a single line.
-    pub(crate) compact_page_header: bool,
+    /// A short pane shows a playlist's header in a single line.
+    pub(crate) compact_playlist_header: bool,
     membership_pending: bool,
     pub count: usize,
     pub duration: Option<f64>,
@@ -261,6 +262,20 @@ impl Browser {
             MusicTable::bind_focus(&mut table, window, cx);
             table
         });
+        let release_scroll = table
+            .read(cx)
+            .vertical_scroll_handle
+            .0
+            .borrow()
+            .base_handle
+            .clone()
+            .into();
+        cx.observe(&table, |_, table, cx| {
+            if table.read(cx).delegate().is_listing() {
+                cx.notify();
+            }
+        })
+        .detach();
         let discs = cx.new(|cx| {
             let discs = Discs::new(this.clone(), table.downgrade(), shelf_layout, artist_layout);
             crate::table::managed_table(discs, window, cx)
@@ -504,6 +519,7 @@ impl Browser {
             location: Location::Folder(PathBuf::new()),
             folders,
             table,
+            release_scroll,
             filter_open: false,
             search,
             catalog,
@@ -518,7 +534,7 @@ impl Browser {
             tree,
             page: None,
             membership: None,
-            compact_page_header: false,
+            compact_playlist_header: false,
             membership_pending: false,
             count: 0,
             duration: None,
@@ -773,6 +789,15 @@ impl Browser {
             None => {}
         }
     }
+    pub(crate) fn cancel_track_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().clear_marks();
+            t.clear_selection(cx);
+            cx.notify();
+        });
+    }
+
     pub fn activate(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
         let table = self.table.read(cx).delegate();
         if let Some(section) = table.header(ix) {
@@ -843,6 +868,7 @@ impl Browser {
             t.delegate_mut().clear_marks();
             t.delegate_mut().set_primary(None);
             t.delegate_mut().sort = None;
+            t.delegate_mut().reset_release_layout();
             t.clear_selection(cx);
             scroll_to_top(t);
         });

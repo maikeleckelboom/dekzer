@@ -895,40 +895,27 @@ impl Disc {
                         .child(div().flex_1())
                         .child(extent)
                 } else {
-                    // On a release page each disc opens a section of the album:
-                    // space above it, its name at a heading size over the titles
-                    // with what it holds beside it, and a rule beneath.
                     h_flex()
-                        .h(px(row * section.span as f32))
-                        .w_full()
-                        .min_w_0()
-                        .items_end()
+                        .relative()
+                        .size_full()
+                        .items_center()
+                        .pl(px(title_x))
+                        .pr(px(size::INSET))
+                        .gap(px(size::GAP))
+                        .border_b_1()
+                        .border_color(m.line)
+                        .children(playback.in_gutter(title_x - size::INSET - SLOT / 2., cx))
                         .child(
-                            h_flex()
-                                .relative()
-                                .w_full()
-                                .max_w(px(crate::table::LISTING_WIDTH + 2. * size::INSET))
-                                .min_w_0()
-                                .h(px(row))
-                                .items_center()
-                                .pl(px(title_x))
-                                .pr(px(size::INSET))
-                                .gap(px(size::INSET))
-                                .border_b_1()
-                                .border_color(m.line)
-                                .children(playback.in_gutter(title_x - size::INSET - SLOT / 2., cx))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(DISC_HEADING))
-                                        .text_color(playback.title_color(m.text, m.accent))
-                                        .child(self.disc_label()),
-                                )
-                                .children(subtitle)
-                                .child(div().flex_1())
-                                .child(extent),
+                            div()
+                                .flex_shrink_0()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(size::TITLE))
+                                .text_color(playback.title_color(m.text, m.accent))
+                                .child(self.disc_label()),
                         )
+                        .children(subtitle)
+                        .child(div().flex_1())
+                        .child(extent)
                 })
             }
         }
@@ -1402,9 +1389,6 @@ impl TableDelegate for Discs {
         }
     }
 }
-
-/// A disc's name where it opens a section of a release page.
-const DISC_HEADING: f32 = 18.;
 
 /// The artwork edge of a release heading in a table of `row` high rows.
 pub(crate) fn heading_art(row: f32) -> f32 {

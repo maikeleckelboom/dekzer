@@ -29,9 +29,21 @@ In the default collection order, each release occupies the position of its first
 
 **Releases** lists each release once: its cover, its title with the album artist and number of CDs beneath, and its year, tracks and time. Single CDs keep their own row. Double-click a release to open its page, where its CDs are divided as `CD 1`, `CD 2` and so on. Tree offers expandable branches in applicable destinations. [Musical hierarchy](musical-hierarchy.md)
 
-A release page names the release above its tracks, with its artwork, credit, extent and **Play Release**, and lists every CD under its own divider in the shared track table, with search, sorting and selection as everywhere else. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
+The release introduction scrolls with the tracks beneath the navigation toolbar. Click **Play** or the artwork to play the complete release. The playlist-add icon opens the playlist destinations. Each CD in a multi-disc release has a compact divider. Hover over a track or focus its Favorite control to see its current state. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
 
 ![A collection's releases with their CDs](evidence/release-overview.png)
+
+## Release page comparisons
+
+Windows captures at 144 DPI (150% scaling) show the same seeded single-disc compilation and two-CD CUE release before and after the refinement. Each image includes the full browser width at its captured scale. The widths below are the measured track viewport in logical pixels, rounded to the nearest pixel.
+
+| Track viewport | Night Transmissions · single disc | Live Set · two CDs |
+| --- | --- | --- |
+| 317 px | [Before](evidence/release-page/before-album-compilation-narrow.webp) · [After](evidence/release-page/after-album-compilation-narrow.webp) | [Before](evidence/release-page/before-release-cue-narrow.webp) · [After](evidence/release-page/after-release-cue-narrow.webp) |
+| 633 px | [Before](evidence/release-page/before-album-compilation-medium.webp) · [After](evidence/release-page/after-album-compilation-medium.webp) | [Before](evidence/release-page/before-release-cue-medium.webp) · [After](evidence/release-page/after-release-cue-medium.webp) |
+| 1160 px | [Before](evidence/release-page/before-album-compilation-wide.webp) · [After](evidence/release-page/after-album-compilation-wide.webp) | [Before](evidence/release-page/before-release-cue-wide.webp) · [After](evidence/release-page/after-release-cue-wide.webp) |
+
+At the minimum 294-pixel browser width, the title, artist credit and CD subtitle wrap above the actions. The native keyboard and pointer checks also cover noncontiguous selection and artwork playback. [Minimum-width CD](evidence/release-page/minimum-disc.webp) · [Additive selection](evidence/release-page/additive-selection.webp) · [Paused artwork](evidence/release-page/paused-artwork.webp) · [Playing artwork with keyboard focus](evidence/release-page/keyboard-artwork.webp)
 
 ## Listening
 
@@ -43,7 +55,7 @@ A release page names the release above its tracks, with its artwork, credit, ext
 | **Play Collection** | Play the whole collection as displayed: several releases and loose recordings. Liked Tracks, playlists and single folders call it **Play All**. |
 | **Continue This CD** | Unchanged: the rest of the playing CD follows the current occurrence. A release page offers it while one of its CDs plays. |
 
-Play CD and Play Release replace the queue, turn shuffle off and repeat-one off, and give every chapter its own queue occurrence. Repeat All still repeats the whole queue. Opening a release, a CD, the collection or a folder, clicking artwork, Back, Forward and expanding folders never change the queue or what plays.
+Play CD and Play Release replace the queue, turn shuffle off and repeat-one off, and give every chapter its own queue occurrence. Repeat All still repeats the whole queue. Opening a release, a CD, the collection or a folder, Back, Forward and expanding folders never change the queue or what plays.
 
 ![Play Release on the release page: CD 2 follows CD 1 in the table and the queue](evidence/release-playback.png)
 

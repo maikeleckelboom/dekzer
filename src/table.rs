@@ -4,6 +4,7 @@
 mod columns;
 mod layout;
 mod playback;
+pub(crate) mod release_list;
 mod thumbnails;
 mod transfer;
 use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
@@ -395,16 +396,11 @@ pub(crate) const RELEASE_ROWS: usize = 2;
 /// each track's artist beneath its title.
 pub(crate) const LISTING_ROW: f32 = 40.;
 pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
-/// The gutter for track numbers, the time at the end of a row, and the
-/// width a release page's rows and headings keep to.
+/// Fixed number and duration gutters keep release rows aligned.
 pub(crate) const LISTING_NUMBER: f32 = 28.;
 const LISTING_TIME: f32 = 52.;
-pub(crate) const LISTING_WIDTH: f32 = 880.;
 /// Where a release page's titles start, past the number gutter.
 pub(crate) const LISTING_TITLE_X: f32 = CELL_X + LISTING_NUMBER + crate::theme::size::INSET;
-/// The rows a disc heading spans on a release page, where it opens its
-/// part of the listing with space above it.
-pub(crate) const PAGE_DIVIDER_ROWS: usize = 2;
 
 /// What a release heading sums up: its discs shown, their tracks and time.
 #[derive(Clone, Copy, Debug, Default)]
@@ -502,12 +498,6 @@ impl Sections {
             let continues = key.is_some() && i > 0 && release_of(i - 1) == key;
             let release = grouping == Grouping::Releases && !continues;
             let divider = grouping == Grouping::Discs || key.is_some();
-            // A page's first disc sits right under the column headings and
-            // needs no space above it.
-            let divider_rows = match grouping {
-                Grouping::Discs if i > 0 => PAGE_DIVIDER_ROWS,
-                _ => 1,
-            };
             if release {
                 let mut totals = Totals {
                     complete: true,
@@ -538,7 +528,7 @@ impl Sections {
                         count: *count,
                         duration: *duration,
                     },
-                    divider_rows,
+                    1,
                     *count,
                 );
             }
@@ -822,6 +812,7 @@ pub struct MusicTable {
     page_ticket: Ticket,
     visible: Range<usize>,
     thumbnails: thumbnails::WindowDemand,
+    release_layout: release_list::ReleaseLayout,
     /// Bumps when the table switches views; late results are dropped.
     view: u64,
 }
@@ -917,6 +908,9 @@ impl Viewport {
     }
 }
 pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
+    if t.delegate().is_listing() {
+        return release_list::bookmark(t);
+    }
     let rows = &t.delegate().rows;
     let mut slot = 0;
     let mut view = Viewport::capture(t, t.delegate().row_height, |row| {
@@ -926,7 +920,11 @@ pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
     view.heading_slot = slot;
     view
 }
-pub(crate) fn restore_anchor(t: &TableState<MusicTable>, viewport: &Viewport) {
+pub(crate) fn restore_anchor(t: &mut TableState<MusicTable>, viewport: &Viewport) {
+    if t.delegate().is_listing() {
+        release_list::restore(t, viewport);
+        return;
+    }
     let rows = &t.delegate().rows;
     viewport.restore(t, t.delegate().row_height, |key| {
         let first = rows.position(key)?;
@@ -1139,6 +1137,7 @@ impl MusicTable {
             page_ticket: Ticket::default(),
             visible: 0..0,
             thumbnails: Default::default(),
+            release_layout: Default::default(),
             view: 0,
         }
     }
@@ -1161,6 +1160,7 @@ impl MusicTable {
             let delegate = table.delegate_mut();
             delegate.layouts.initialize(context);
             delegate.context = context;
+            delegate.release_layout = Default::default();
             table
                 .horizontal_scroll_handle
                 .set_offset(point(px(0.), px(0.)));
@@ -2069,18 +2069,19 @@ impl MusicTable {
     }
     /// A track of a release page as an album lists it: its number in a
     /// gutter, its title with the artist beneath on a compilation, the
-    /// heart and its time. The row stays within a readable width.
+    /// heart and its time.
     fn render_listing(
         &self,
         row: usize,
         t: &Arc<Track>,
         playing: bool,
         available: bool,
-        mark: Mark,
+        window: &Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
         use crate::theme::size;
         let m = *materials(cx);
+        let lead_in = t.disc.as_ref().is_some_and(|disc| disc.number == 0);
         let number: AnyElement = if playing {
             self.glyph(cx).into_any_element()
         } else if !available {
@@ -2090,6 +2091,7 @@ impl MusicTable {
                 .into_any_element()
         } else {
             div()
+                .text_size(px(size::TEXT_SMALL))
                 .text_color(m.text_faint)
                 .font_features(crate::theme::tabular())
                 .child(
@@ -2106,7 +2108,7 @@ impl MusicTable {
         h_flex()
             .size_full()
             .min_w_0()
-            .max_w(px(LISTING_WIDTH))
+            .px(px(CELL_X))
             .items_center()
             .gap(px(size::INSET))
             .child(
@@ -2120,6 +2122,7 @@ impl MusicTable {
                 gpui_kit::component::v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(2.))
                     .when(!available, |d| d.opacity(0.45))
                     .child(
                         div()
@@ -2127,7 +2130,15 @@ impl MusicTable {
                             .min_w_0()
                             .truncate()
                             .text_size(px(size::TEXT))
-                            .text_color(if playing { m.accent } else { m.text })
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(m.text)
+                            .when(lead_in, |d| {
+                                d.italic()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(m.text_muted)
+                            })
+                            .when(playing, |d| d.text_color(m.accent))
                             .child(t.title.clone()),
                     )
                     .children(artist.map(|artist| {
@@ -2135,16 +2146,17 @@ impl MusicTable {
                             .min_w_0()
                             .truncate()
                             .text_size(px(size::TEXT_SMALL))
+                            .line_height(px(17.))
                             .text_color(m.text_muted)
                             .child(artist)
                     })),
             )
-            .child(
-                div()
-                    .size(px(28.))
-                    .flex_shrink_0()
-                    .child(self.render_like(row, mark, cx)),
-            )
+            .child(div().size(px(28.)).flex_shrink_0().child(self.render_like(
+                row,
+                self.mark(row, cx),
+                window,
+                cx,
+            )))
             .child(
                 div()
                     .w(px(LISTING_TIME))
@@ -2152,7 +2164,8 @@ impl MusicTable {
                     .flex()
                     .justify_end()
                     .font_features(crate::theme::tabular())
-                    .text_color(m.text_muted)
+                    .text_size(px(size::TEXT_SMALL))
+                    .text_color(m.text_faint)
                     .child(t.duration.map(clock).unwrap_or_default()),
             )
             .into_any_element()
@@ -2220,12 +2233,22 @@ impl MusicTable {
         &self,
         row: usize,
         mark: Mark,
+        window: &Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
         let m = *materials(cx);
         let catalog = self.catalog.clone();
         let target = self.single_target(row);
         let liked = mark.liked;
+        let show_at_rest = if self.is_listing() {
+            window.last_input_was_keyboard()
+                && self.focus.as_ref().is_some_and(|f| f.is_focused(window))
+                && self.rows.key(row).as_ref().is_some_and(|k| {
+                    self.selection.cursor.as_ref().or(self.primary.as_ref()) == Some(k)
+                })
+        } else {
+            liked
+        };
         let toggle = move |cx: &mut App| {
             catalog.update(cx, |c, cx| c.toggle_like(target.clone(), cx));
         };
@@ -2255,7 +2278,7 @@ impl MusicTable {
             .justify_center()
             .rounded(px(4.))
             .cursor_pointer()
-            .when(!liked, |d| {
+            .when(!show_at_rest, |d| {
                 d.opacity(0.).group_hover("track-row", |s| s.opacity(1.))
             })
             .border_1()
@@ -2426,23 +2449,12 @@ impl TableDelegate for MusicTable {
         cx: &mut Context<TableState<Self>>,
     ) {
         if self.visible != range {
-            let page_is_playing = self
-                .page_discs
-                .iter()
-                .any(|disc| self.disc_playback(disc, cx).is_some());
-            let had_owner =
-                page_is_playing && self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.visible = range;
-            let update_header = page_is_playing
-                && had_owner != self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.request_rows(self.visible.clone(), false, cx);
             self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
                 let _ = browser.update(cx, |_, cx| {
-                    if update_header {
-                        cx.notify();
-                    }
                     cx.emit(crate::browser::ViewChanged);
                 });
             });
@@ -2564,11 +2576,11 @@ impl TableDelegate for MusicTable {
             && !self.unreadable.is_empty()
             && self.unreadable.contains(&t.source);
         let available = self.rows.row(row).is_none_or(|r| r.available) && !unreadable;
-        let mark = self.mark(row, cx);
         let playing = self.playback(row, &t, cx).is_some();
         if self.context == ContextKind::Release {
-            return self.render_listing(row, &t, playing, available, mark, cx);
+            return self.render_listing(row, &t, playing, available, window, cx);
         }
+        let mark = self.mark(row, cx);
         let cell = cell.when(!available, |d| d.opacity(0.45));
         match f {
             Field::Number if playing => cell.child(self.glyph(cx)).into_any_element(),
@@ -2601,7 +2613,7 @@ impl TableDelegate for MusicTable {
                 .into_any_element(),
             Field::Favorite => cell
                 .justify_center()
-                .child(self.render_like(row, mark, cx))
+                .child(self.render_like(row, mark, window, cx))
                 .into_any_element(),
             Field::Title => {
                 let inline = playing && !self.layout().has(Field::Number);
@@ -2675,7 +2687,11 @@ impl TableDelegate for MusicTable {
             let disc = section.disc.clone();
             let first = section.header;
             let span = section.span;
-            let height = self.row_height;
+            let height = if self.is_listing() {
+                crate::theme::size::HEADING
+            } else {
+                self.row_height
+            };
             let album_heading = matches!(section.kind, Heading::Album(_));
             let art = album_heading.then(|| {
                 let edge = crate::collection::heading_art(height);
@@ -3096,17 +3112,16 @@ mod tests {
                 .map(|d| (d.clone(), d.count, d.is_complete().then(|| d.duration()))),
             Grouping::Discs,
         );
-        // On a page, the first disc's heading is one row; later discs open
-        // with a heading two rows tall.
+        // Each CD divider occupies one selectable row.
         assert_eq!(
-            (0..6).map(|i| sections.data_index(i)).collect::<Vec<_>>(),
-            [None, Some(0), Some(1), None, None, Some(2)]
+            (0..5).map(|i| sections.data_index(i)).collect::<Vec<_>>(),
+            [None, Some(0), Some(1), None, Some(2)]
         );
         assert_eq!(
             (0..3)
                 .map(|i| sections.display_index(i))
                 .collect::<Vec<_>>(),
-            [1, 2, 5]
+            [1, 2, 4]
         );
         let rows = Rows {
             sections,
@@ -3120,9 +3135,9 @@ mod tests {
         };
         assert_eq!(rows.adjacent_track(None, 1), Some(1));
         assert_eq!(rows.adjacent_track(Some(1), -1), Some(1));
-        assert_eq!(rows.adjacent_track(Some(2), 1), Some(5));
-        assert_eq!(rows.adjacent_track(Some(5), -1), Some(2));
-        for (row, disc) in [(1, &discs[0]), (2, &discs[0]), (5, &discs[1])] {
+        assert_eq!(rows.adjacent_track(Some(2), 1), Some(4));
+        assert_eq!(rows.adjacent_track(Some(4), -1), Some(2));
+        for (row, disc) in [(1, &discs[0]), (2, &discs[0]), (4, &discs[1])] {
             assert_eq!(rows.sections.parent(row).unwrap().id, disc.id);
         }
         for (row, disc) in [(0, &discs[0]), (3, &discs[1])] {
