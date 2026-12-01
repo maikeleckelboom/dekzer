@@ -24,6 +24,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(crate) mod analysis_requests;
 pub mod artists;
 pub mod artwork;
 pub(crate) mod artwork_edits;

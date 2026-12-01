@@ -1,0 +1,264 @@
+//! Verify each distinct physical source and derive member intervals on its selected stream.
+use super::PAGE;
+use analysis_core::{BoundSource, CueSpan, Member, Output, ResolvedMember, Scope};
+use anyhow::{Result, ensure};
+use media_core::VerifiedSource;
+use rusqlite::Connection;
+use std::{collections::HashSet, io, path::Path};
+
+#[derive(Clone, Debug)]
+enum BindingIssue {
+    Unavailable(String),
+    Outdated(String),
+    Failed(String),
+}
+
+impl BindingIssue {
+    fn member(&self, recording: i64) -> ResolvedMember {
+        // A filesystem diagnostic can include a very long path.
+        let detail = match self {
+            Self::Unavailable(s) | Self::Outdated(s) | Self::Failed(s) => {
+                s[..s.floor_char_boundary(s.len().min(4096))].to_owned()
+            }
+        };
+        match self {
+            Self::Unavailable(_) => ResolvedMember::Unavailable { recording, detail },
+            Self::Outdated(_) => ResolvedMember::Outdated { recording, detail },
+            Self::Failed(_) => ResolvedMember::Failed { recording, detail },
+        }
+    }
+    fn io(error: anyhow::Error) -> Self {
+        if let Some(io) = error.downcast_ref::<io::Error>() {
+            if matches!(
+                io.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::WouldBlock
+            ) || matches!(io.raw_os_error(), Some(21 | 32 | 33))
+            {
+                return Self::Unavailable(error.to_string());
+            }
+        }
+        Self::Failed(error.to_string())
+    }
+}
+
+type Binding<T> = std::result::Result<T, BindingIssue>;
+type Chapter = (String, i64, u64, Option<u64>);
+
+struct Locator {
+    recording: i64,
+    source: Option<i64>,
+    path: Option<String>,
+    audio: Option<[u8; 32]>,
+    scheme: Option<String>,
+    anchor: Option<i64>,
+    sheet: Option<String>,
+    sheet_revision: Option<[u8; 32]>,
+    part: Option<i64>,
+    start: Option<u64>,
+    end: Option<u64>,
+    available: bool,
+}
+impl Locator {
+    fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let tick = |index| -> rusqlite::Result<Option<u64>> {
+            r.get::<_, Option<i64>>(index)?
+                .map(|n| {
+                    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, n))
+                })
+                .transpose()
+        };
+        Ok(Self {
+            recording: r.get(0)?,
+            source: r.get(1)?,
+            path: r.get(2)?,
+            audio: r.get(3)?,
+            scheme: r.get(4)?,
+            anchor: r.get(5)?,
+            sheet: r.get(6)?,
+            sheet_revision: r.get(7)?,
+            part: r.get(8)?,
+            start: tick(9)?,
+            end: tick(10)?,
+            available: r.get(11)?,
+        })
+    }
+
+    fn bind_source(&self, alive: &dyn Fn() -> bool) -> Binding<BoundSource> {
+        let Some(expected_audio) = self.audio.as_ref() else {
+            return Err(BindingIssue::Outdated(
+                "The catalog has no verified audio revision. Rescan the collection.".into(),
+            ));
+        };
+        let path = Path::new(self.path.as_deref().unwrap());
+        let source =
+            VerifiedSource::open_while(path, alive).map_err(|e| BindingIssue::io(e.into()))?;
+        let audio = source.audio_revision();
+        if self.scheme.as_deref() != Some(audio.scheme()) || expected_audio != audio.as_bytes() {
+            return Err(BindingIssue::Outdated(
+                "Recording differs from its indexed audio revision. Rescan the collection.".into(),
+            ));
+        }
+        BoundSource::from_verified(&source, None, alive).map_err(BindingIssue::io)
+    }
+
+    fn bind_sheet(&self, alive: &dyn Fn() -> bool) -> Binding<HashSet<Chapter>> {
+        let sheet = Path::new(self.sheet.as_deref().unwrap());
+        let verified =
+            VerifiedSource::open_while(sheet, alive).map_err(|e| BindingIssue::io(e.into()))?;
+        if self.sheet_revision.as_ref() != Some(verified.revision().as_bytes()) {
+            return Err(BindingIssue::Outdated(
+                "CUE sheet differs from its indexed revision. Rescan the collection.".into(),
+            ));
+        }
+        let program = crate::cue::SheetReader::new(sheet.parent().unwrap_or(Path::new("")))
+            .read_from(
+                sheet,
+                verified.reader().map_err(|e| BindingIssue::io(e.into()))?,
+                alive,
+            )
+            .map_err(BindingIssue::io)?;
+        let mut next = 0;
+        let mut chapters = HashSet::new();
+        for row in program.tracks.into_iter().rev() {
+            let d = row.disc.expect("parsed CUE track");
+            let part = if d.number == 0 {
+                -next
+            } else {
+                next = i64::from(d.number);
+                next
+            };
+            chapters.insert((crate::store::path_key(&row.source), part, d.start, d.end));
+        }
+        verified
+            .revalidate_while(alive)
+            .map_err(|e| BindingIssue::io(e.into()))?;
+        Ok(chapters)
+    }
+}
+
+#[derive(Default)]
+struct Bindings {
+    source: Option<(i64, Binding<BoundSource>)>,
+    sheet: Option<(i64, Binding<HashSet<Chapter>>)>,
+}
+
+impl Bindings {
+    fn target(
+        &mut self,
+        row: &Locator,
+        scope: &Scope,
+        output: Output,
+        alive: &dyn Fn() -> bool,
+    ) -> Binding<analysis_core::Target> {
+        let Some(id) = row.source else {
+            return Err(BindingIssue::Failed(
+                "No such recording in this catalog".into(),
+            ));
+        };
+        if !row.available {
+            return Err(BindingIssue::Unavailable(
+                "Recording or source is unavailable in the catalog".into(),
+            ));
+        }
+        if self
+            .source
+            .as_ref()
+            .is_none_or(|(current, _)| *current != id)
+        {
+            self.source = Some((id, row.bind_source(alive)));
+        }
+        let source = self
+            .source
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if let Some(start) = row.start {
+            let anchor = row.anchor.unwrap();
+            if self
+                .sheet
+                .as_ref()
+                .is_none_or(|(current, _)| *current != anchor)
+            {
+                self.sheet = Some((anchor, row.bind_sheet(alive)));
+            }
+            let chapters = self
+                .sheet
+                .as_ref()
+                .unwrap()
+                .1
+                .as_ref()
+                .map_err(Clone::clone)?;
+            if !chapters.contains(&(
+                crate::store::path_key(Path::new(row.path.as_deref().unwrap())),
+                row.part.unwrap(),
+                start,
+                row.end,
+            )) {
+                return Err(BindingIssue::Outdated(
+                    "Recording boundaries or source no longer match the CUE sheet".into(),
+                ));
+            }
+        }
+        let mut target = source
+            .target(CueSpan {
+                start: row.start.unwrap_or(0),
+                end: row.end,
+            })
+            .map_err(BindingIssue::io)?;
+        if let Scope::Region { first, end, .. } = scope {
+            let chapter = target.interval();
+            if first >= end || *end > chapter.end - chapter.start {
+                return Err(BindingIssue::Failed(
+                    "Region exceeds the recording's timeline".into(),
+                ));
+            }
+            // Both sums are now bounded by chapter.end.
+            target = source
+                .frames(chapter.start + first, chapter.start + end)
+                .map_err(BindingIssue::io)?;
+        }
+        output.validate(&target).map_err(BindingIssue::io)?;
+        Ok(target)
+    }
+}
+
+pub(super) fn resolve(
+    db: &Connection,
+    scope: &Scope,
+    output: Output,
+    alive: &dyn Fn() -> bool,
+    mut publish: impl FnMut(&[ResolvedMember]) -> Result<()>,
+) -> Result<()> {
+    let mut stmt = db.prepare(
+        "SELECT recording,source,source_path,verified_audio,audio_scheme,
+        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available FROM temp.locators
+        ORDER BY source,anchor,recording",
+    )?;
+    let mut bindings = Bindings::default();
+    let mut page = Vec::with_capacity(PAGE);
+    for row in stmt.query_map([], Locator::row)? {
+        ensure!(alive(), "Analysis resolution interrupted");
+        let row = row?;
+        let member = match bindings.target(&row, scope, output, alive) {
+            Ok(target) => ResolvedMember::Bound(Member {
+                recording: row.recording,
+                target,
+            }),
+            Err(issue) => issue.member(row.recording),
+        };
+        page.push(member);
+        if page.len() == PAGE {
+            publish(&page)?;
+            page.clear();
+        }
+    }
+    ensure!(alive(), "Analysis resolution interrupted");
+    if !page.is_empty() {
+        publish(&page)?;
+    }
+    Ok(())
+}

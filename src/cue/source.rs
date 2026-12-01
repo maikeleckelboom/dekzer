@@ -31,10 +31,19 @@ impl<'a> SheetReader<'a> {
     }
 
     pub fn read(&mut self, sheet: &Path, alive: &dyn Fn() -> bool) -> Result<SheetProgram> {
+        self.read_from(sheet, fs::File::open(sheet)?, alive)
+    }
+
+    pub fn read_from(
+        &mut self,
+        sheet: &Path,
+        input: impl io::Read,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<SheetProgram> {
         let super::Declared {
             mut tracks,
             local_image,
-        } = super::read_declared(sheet)?;
+        } = super::read_declared(sheet, input)?;
         let notice = self.resolve(sheet, &mut tracks, local_image, alive)?;
         Ok(SheetProgram { tracks, notice })
     }

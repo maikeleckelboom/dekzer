@@ -4,7 +4,6 @@ pub(crate) use source::SheetReader;
 use crate::library::{DiscTrack, Track};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -45,9 +44,9 @@ struct Declared {
     // True only for exactly one FILE naming a bare sibling.
     local_image: bool,
 }
-fn read_declared(sheet: &Path) -> Result<Declared> {
+fn read_declared(sheet: &Path, input: impl Read) -> Result<Declared> {
     let mut bytes = Vec::new();
-    File::open(sheet)?.take(1_048_577).read_to_end(&mut bytes)?;
+    input.take(1_048_577).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 1_048_576, "Sheet exceeds 1 MiB");
     let text = match std::str::from_utf8(&bytes) {
         Ok(s) => std::borrow::Cow::Borrowed(s),
