@@ -31,6 +31,7 @@ mod artwork_owners;
 mod identity;
 mod index;
 pub mod listening;
+pub(crate) mod musical_owners;
 mod playlists;
 pub mod query;
 mod schema;
