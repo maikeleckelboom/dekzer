@@ -17,7 +17,7 @@ Use the design specification for the current interface. This handoff records the
 
 ## Accepted frontend work
 
-The status table in the design specification tracks Files naming, collection display names, empty-section actions, semantic Tree presentation, playhead design, the default seek slider and optional waveform. These decisions are accepted and await frontend implementation. Carry forward the current playback, selection and persistence contracts when implementing them. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation)
+The design specification tracks the accepted frontend work and its implementation status. Use the cue point and artwork contracts for those surfaces. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Cue Points and release artwork](marker-artwork-frontend.md)
 
 ## Evidence
 

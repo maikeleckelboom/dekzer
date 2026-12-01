@@ -106,7 +106,7 @@ impl Locator {
             && self.audio.as_ref() == Some(audio.as_bytes());
         if self.container.as_ref() != Some(source.revision().as_bytes()) && !equivalent_audio {
             return Err(BindingIssue::Outdated(
-                "Recording differs from its indexed audio revision. Rescan the collection.".into(),
+                "Audio source differs from its indexed revision. Rescan the collection.".into(),
             ));
         }
         let binding = BoundSource::from_verified(&source, None, alive).map_err(BindingIssue::io)?;
@@ -183,7 +183,7 @@ impl Bindings {
         };
         if !row.available {
             return Err(BindingIssue::Unavailable(
-                "Recording or source is unavailable in the catalog".into(),
+                "Track or audio source is unavailable in the catalog".into(),
             ));
         }
         if self
@@ -223,7 +223,7 @@ impl Bindings {
                 row.end,
             )) {
                 return Err(BindingIssue::Outdated(
-                    "Recording boundaries or source no longer match the CUE sheet".into(),
+                    "Track boundaries or audio source no longer match the CUE sheet".into(),
                 ));
             }
         }

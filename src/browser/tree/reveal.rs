@@ -225,7 +225,7 @@ impl reader::Reader {
             let next = page
                 .more
                 .clone()
-                .ok_or_else(|| anyhow::anyhow!("Recording moved"))?;
+                .ok_or_else(|| anyhow::anyhow!("Track moved"))?;
             prefix.push(Slot::unloaded(cursor, page.pages[0].len));
             cursor = Some(next.clone());
             page = self.read(source.clone(), Some(next), cx).await?;

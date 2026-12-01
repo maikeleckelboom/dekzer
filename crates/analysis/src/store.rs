@@ -105,7 +105,7 @@ pub(crate) fn submit(
         let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(recording) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.recording, job])?;
         ensure!(
             changed == 1,
-            "Recording has conflicting bindings in the request"
+            "Track has conflicting bindings in the request"
         );
     }
     let existing: Option<(i64, i64, String)> = tx

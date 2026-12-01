@@ -579,7 +579,7 @@ impl TableDelegate for HistoryTable {
     }
     fn column(&self, col: usize, _: &App) -> Column {
         let (name, width) = [
-            ("Recording", 220.),
+            ("Track", 220.),
             ("Started", 145.),
             ("Listened", 79.),
             ("Counted", 78.),

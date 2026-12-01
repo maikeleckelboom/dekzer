@@ -167,7 +167,7 @@ impl Store {
         for (index, segment) in program.segments.iter().enumerate() {
             ensure!(alive(), super::Canceled);
             let bind = (|| -> Result<MarkerBinding> {
-                ensure!(segment.source.available, "Recording unavailable");
+                ensure!(segment.source.available, "Audio source unavailable");
                 let locator = Locator::of(&segment.track);
                 let row = self.find(&locator)?;
                 check_queue_owner(segment.track.library_id, row)?;
