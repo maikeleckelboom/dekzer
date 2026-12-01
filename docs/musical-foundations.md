@@ -1,6 +1,8 @@
 # Musical foundations
 
-The review branch is `integrate/musical-foundations`. Its checkpoints connect source verification, catalog ownership, analysis and artwork. The published investigations contain the experiments and the alternatives that informed these decisions. [Musical analysis proposal](https://github.com/maikeleckelboom/dekzer/blob/research/musical-analysis-infrastructure/docs/musical-analysis-infrastructure.md) · [Artwork proposal](https://github.com/maikeleckelboom/dekzer/blob/docs/release-artwork-foundations/docs/release-artwork-foundations.md)
+PR #68 squash-merged the musical foundations into `main`. The merged tree `0cfe620c747582ad3e89869a68d62de32fe885ae` matches the accepted implementation and the tree checked by Windows CI. [Merged PR](https://github.com/maikeleckelboom/dekzer/pull/68) · [Squash commit](https://github.com/maikeleckelboom/dekzer/commit/5e493156fcc5eef8b0ca7487342017ec00de676e) · [Windows CI](https://github.com/maikeleckelboom/dekzer/actions/runs/46668720766)
+
+The published investigations describe the experiments and alternatives that informed source verification, catalog ownership, analysis, and artwork. [Musical analysis proposal](https://github.com/maikeleckelboom/dekzer/blob/79ab9d9c4d51010b45e8978f3c5d14febbebcf09/docs/musical-analysis-infrastructure.md) · [Artwork proposal](https://github.com/maikeleckelboom/dekzer/blob/12e9ba86e5f6c9ae58c46a540fe8edec86180f56/docs/release-artwork-foundations.md)
 
 ## Contracts and review order
 
@@ -33,7 +35,7 @@ The headless commands and paged Rust interfaces are the entry points for an anal
 
 ## Profile ownership
 
-The library schema is 8 and the separate analysis schema is 3. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed recording with current evidence. Opening an incompatible database fails before changing it. The isolated schema-6 copy tool is for an owner-approved conversion to a new directory. Its first explicit scan establishes verified revisions for sources matching the earlier catalog observations. Schema 6 contains no digest that can retrospectively verify those original bytes. Review the copied profile against the intended media before adopting it. Keep the original profile closed and intact.
+The library schema is 8 and the separate analysis schema is 3. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed recording with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
 
 ## Acceptance evidence
 
@@ -45,4 +47,4 @@ The corrected regional lifecycle tests retain paused and leased audio, remove un
 
 On local NTFS the 1 MiB verification probe measured zero digest bytes when another thread opened the same source during a verified lease, including a handoff after the first owner dropped. An unchanged disjoint reopen read all 1,048,576 bytes. Both same-size, same-timestamp rewrites with an unrelated reader open, replacement, overlapping named streams and index eviction also required a full digest. A separate phase completed concurrent renames and unrelated verifications under pressure. [Verification conditions](media-core.md)
 
-The previous private waveform journey exercised cold, warm and replaced inputs, playback, zoom, pan, follow and full-CD detail. The [integration PR](https://github.com/maikeleckelboom/dekzer/pull/68) records exact-tree qualification and remaining owner decisions. Merge and personal-profile conversion each require owner approval.
+The previous private waveform journey exercised cold, warm and replaced inputs, playback, zoom, pan, follow and full-CD detail. The final Windows suite and Clippy covered the merged tree. The PR records the revision and scope of each earlier production build and native journey. [Qualification record](https://github.com/maikeleckelboom/dekzer/pull/68)

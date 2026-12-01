@@ -27,7 +27,52 @@ Each index pass uses a separate connection and a root generation. Each batch che
 
 The Artists destination indexes explicit performer and album-artist credits. An artist's Tracks view contains the recordings they perform. Releases includes both those recordings' releases and releases explicitly credited to the artist, with multi-disc releases counted once. Album-artist credits come from audio tags and the sheet-level CUE performer. Missing or conflicting release credits stay blank. Names are trimmed and compared case-insensitively without splitting credits.
 
-To prepare a schema 6 profile for this build, close Dekzer and get approval to convert the owner's real data. Run `python tools/copy_library_to_current_schema.py <source-profile> <new-profile>` against a copy or the closed profile. The tool writes a separate directory, checks the copied library, and preserves the workspace file, catalog identities, and personal data. It also copies the identity ledger and its owned artwork. Launch the new profile with `DEKZER_PROFILE_DIR` set to the new directory. Scan online collections to establish artwork owners. Keep the original profile until the copied data and workspace have been accepted.
+## Personal-profile conversion
+
+Conversion of personal data and activation of the converted profile each require explicit owner approval. Use PowerShell and distinct absolute paths for the original profile, full backup, working copy, and trial destination.
+
+### Prepare rollback and back up the closed profile
+
+1. Save the schema-6 Windows production executable outside all Cargo output directories. Verify its SHA-256 with `Get-FileHash -LiteralPath $schema6Exe -Algorithm SHA256`. The qualified PR #66 executable has digest `B85A7C9CA3D9BB678D1490F073EA653B2A6E2E9B3F1A9C5F678F5599F3637E65`. Prepare a separate schema-8 production executable from the accepted PR #68 implementation with `.\build.ps1 -Release` and record its digest before opening the trial. [Schema-6 build record](https://github.com/maikeleckelboom/dekzer/pull/66) · [Accepted schema-8 implementation](https://github.com/maikeleckelboom/dekzer/commit/5e493156fcc5eef8b0ca7487342017ec00de676e)
+2. Record the path used by the current launcher. The default is `%LOCALAPPDATA%\Dekzer`. A launcher that sets `DEKZER_PROFILE_DIR` uses that directory. Quit Dekzer from its menu or tray and wait for every Dekzer process using the profile to exit. Keep the original closed through validation. If normal use resumes in schema 6, take a fresh backup and repeat the trial before cutover. Choose fresh sibling destinations under a private backup parent outside the original profile. Use storage with enough room for both full copies and the trial.
+3. Set `$legacyProfile`, `$fullBackup`, and `$workingCopy` to those paths. Copy the full directory, including SQLite sidecars, custom configuration, owned artwork, and caches. Verify relative paths, file SHA-256 hashes, and link targets against the source for each copy. Keep the full backup closed as the rollback snapshot. Give the working copy its own copies of any writable profile files reached through links. Keep the original and backup links intact.
+
+~~~powershell
+robocopy $legacyProfile $fullBackup /E /COPY:DAT /DCOPY:DAT /SL /SJ /R:2 /W:2
+if ($LASTEXITCODE -notin 0, 1) { throw "Verify the full profile backup before proceeding." }
+robocopy $fullBackup $workingCopy /E /COPY:DAT /DCOPY:DAT /SL /SJ /R:2 /W:2
+if ($LASTEXITCODE -notin 0, 1) { throw "Verify the working copy before proceeding." }
+~~~
+
+### Convert the copy and validate before rescan
+
+1. Open `library.sqlite3` from the closed working copy with SQLite `mode=ro`. Require `PRAGMA user_version` to return `6`, `PRAGMA integrity_check` to return `ok`, and `PRAGMA foreign_key_check` to return no rows. Pause for a compatible export or conversion plan if the schema differs.
+2. Set `$repo` to the checkout of the accepted implementation and `$trialProfile` to a new path with an existing parent outside the original, backup, and working copy. Run the copy tool from that checkout so it uses the matching schema.
+
+~~~powershell
+python "$repo\tools\copy_library_to_current_schema.py" $workingCopy $trialProfile
+if ($LASTEXITCODE -ne 0) { throw "Profile conversion failed." }
+~~~
+
+3. Compare the closed trial with the working copy before the first launch. Apply the same SQLite checks and require schema `8` in the trial. Compare rows and IDs for `likes`, `ratings`, `playlists`, `playlist_entries`, and `listening_occurrences`. Compare playlist entries in `playlist_id, position, id` order to detect changed order or lost duplicates. Compare `id, path, path_key, name, added_at` in `roots`, and `id, anchor, source, part, first_tick, last_tick` in `tracks` for the combined `track_id` values referenced by Favorites, ratings, playlist entries, and listening occurrences.
+4. Verify the copied `workspace-v1.json`, `artwork-conventions.json`, and files under `Artwork` by hash wherever present. Check the copied identity ledger with `integrity_check` and compare its `identities`, `images`, and `adopted` rows. If the working copy contains `analysis-settings.json`, review it against the current settings contract and copy the compatible file separately. Record any owner-approved settings adjustments. The trial starts with a fresh schema-3 analysis store. Retain the old analysis database and any other custom files in the full backup. [Analysis settings](musical-foundations.md#profile-and-presentation)
+
+### Run the first rescan and decide whether to activate
+
+1. Set `$schema8Exe` to the separate schema-8 executable and launch it against the trial. Use a session-scoped profile override. Confirm that the workspace layout, queue, custom views, and artwork restore in the trial. Keep playback stopped and leave personal collections unedited while comparing the two profiles.
+
+~~~powershell
+$previousProfileDir = $env:DEKZER_PROFILE_DIR
+try {
+    $env:DEKZER_PROFILE_DIR = $trialProfile
+    Start-Process -FilePath $schema8Exe -Wait
+} finally {
+    $env:DEKZER_PROFILE_DIR = $previousProfileDir
+}
+~~~
+
+2. In Library, open the context menu of one known online collection and choose **Rescan**. Wait for completion, then quit Dekzer and repeat the integrity and personal-row comparisons on the closed trial. Check that the selected root's scan time advanced and that expected online sources acquired `verified_container` and `verified_audio`. Inspect representative standalone and CUE playlist entries for the intended source and chapter boundaries. Check Favorites, ratings, playlist order, listening history, and custom artwork and settings again. Use the same checks for each subsequent online collection and leave offline roots registered. The first scan establishes strong revision evidence from the intended media, so review unexpected missing, changed, or ambiguous sources before adoption.
+3. After the owner accepts the results and explicitly approves activation, point the normal launcher to the schema-8 executable and the verified trial directory. Retain the original and the verified full backup. For rollback, close the schema-8 process, verify the archived executable's digest again, and use the same launch block with the schema-6 executable and the original profile or a separate verified restoration of the full backup. Keep the trial available for investigating discrepancies.
 
 ## Paging and ownership
 
