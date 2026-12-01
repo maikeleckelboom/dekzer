@@ -29,7 +29,10 @@ CREATE TABLE files(
     tagged INTEGER,
     present INTEGER NOT NULL DEFAULT 1,
     seen INTEGER NOT NULL DEFAULT 0,
-    sample INTEGER
+    sample INTEGER,
+    verified_container BLOB CHECK(length(verified_container)=32),
+    audio_scheme TEXT,
+    verified_audio BLOB CHECK(length(verified_audio)=32)
 );
 CREATE INDEX files_root ON files(root_id, present);
 CREATE INDEX files_missing ON files(kind, size) WHERE present = 0;

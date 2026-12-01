@@ -1,0 +1,15 @@
+[package]
+name = "artwork-image"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The image JPEG wrapper buffers the entire encoded file. Drive its existing
+# locked codec directly when decoding external scans.
+zune-core = "=0.5.3"
+zune-jpeg = "=0.5.15"
+
+[dev-dependencies]
+tempfile = "3"

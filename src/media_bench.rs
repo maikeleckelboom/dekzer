@@ -209,7 +209,7 @@ fn preparation_responsiveness() {
                 );
             });
         }
-        let player = Transport::new(0., None);
+        let player = Transport::new(0., None, None);
         let control = player.sender();
         let play = || {
             Command::Play(

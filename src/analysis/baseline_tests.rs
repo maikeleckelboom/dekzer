@@ -54,6 +54,8 @@ fn timeline_waveform_baseline() {
     };
     let track = Arc::new(track);
     let temp = tempfile::tempdir().unwrap();
+    let coordinator = analysis_core::Coordinator::open(temp.path(), Default::default()).unwrap();
+    let artifacts = rusqlite::Connection::open(temp.path().join("analysis.sqlite3")).unwrap();
     let mut cold_geometry = None;
     println!(
         "cache,segments,source_seconds,first_geometry_ms,full_overview_ms,exact_visible_ms,complete_ms,retained_bins_bytes,sqlite_pages,sqlite_bytes,geometry_digest"
@@ -94,7 +96,7 @@ fn timeline_waveform_baseline() {
         let load_visible = |session: &mut DecoderSession<'_>| {
             let mut pending = detail.borrow_mut();
             if let Some(key) = pending.pop_front() {
-                key.load(session.cache, session.reader, &|| true).unwrap();
+                key.load(session.reader, &|| true).unwrap();
                 if pending.is_empty() {
                     detail_time.set(Some(began.elapsed()));
                 }
@@ -106,7 +108,7 @@ fn timeline_waveform_baseline() {
             active,
             &focus,
             DecoderSession {
-                cache: Some(&cache),
+                coordinator: Some(&coordinator),
                 reader: &mut reader,
             },
             || true,
@@ -134,7 +136,7 @@ fn timeline_waveform_baseline() {
         // The live worker drains remaining detail requests during its idle pass.
         // A cached single-source overview can finish after loading just one tile.
         let mut session = DecoderSession {
-            cache: Some(&cache),
+            coordinator: Some(&coordinator),
             reader: &mut reader,
         };
         while !detail.borrow().is_empty() {
@@ -150,9 +152,8 @@ fn timeline_waveform_baseline() {
                     && s.track.frame_count() == segment.frames.len())
         );
         let geometry = geometry(&shapes);
-        let pages: i64 = cache
-            .0
-            .query_row("SELECT count(*) FROM wave_evidence", [], |row| row.get(0))
+        let pages: i64 = artifacts
+            .query_row("SELECT count(*) FROM artifacts", [], |row| row.get(0))
             .unwrap();
         let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         println!(
@@ -168,10 +169,12 @@ fn timeline_waveform_baseline() {
             ms(finished),
             geometry.bytes,
             pages,
-            cache
-                .0
-                .query_row("SELECT sum(length(data)) FROM wave_evidence", [], |row| row
-                    .get::<_, i64>(0))
+            artifacts
+                .query_row(
+                    "SELECT coalesce(sum(length(data)),0) FROM artifacts",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
                 .unwrap(),
             geometry.digest,
         );

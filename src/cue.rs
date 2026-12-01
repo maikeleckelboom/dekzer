@@ -1,7 +1,11 @@
+mod source;
+pub(crate) use source::{SheetProgram, SheetReader};
+
+pub(crate) const MAX_SHEET_BYTES: u64 = 1 << 20;
+
 use crate::library::{DiscTrack, Track};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -33,9 +37,19 @@ fn title(s: &str) -> Result<String> {
     .to_owned())
 }
 pub fn read(sheet: &Path) -> Result<Vec<Track>> {
+    Ok(SheetReader::new(sheet.parent().unwrap_or(Path::new("")))
+        .read(sheet, &|| true)?
+        .tracks)
+}
+struct Declared {
+    tracks: Vec<Track>,
+    // True only for exactly one FILE naming a bare sibling.
+    local_image: bool,
+}
+fn read_declared(sheet: &Path, input: impl Read) -> Result<Declared> {
     let mut bytes = Vec::new();
-    File::open(sheet)?.take(1_048_577).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1_048_576, "Sheet exceeds 1 MiB");
+    input.take(MAX_SHEET_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_SHEET_BYTES, "Sheet exceeds 1 MiB");
     let text = match std::str::from_utf8(&bytes) {
         Ok(s) => std::borrow::Cow::Borrowed(s),
         Err(_) => {
@@ -46,7 +60,8 @@ pub fn read(sheet: &Path) -> Result<Vec<Track>> {
     };
     parse(sheet, &text)
 }
-fn parse(sheet: &Path, text: &str) -> Result<Vec<Track>> {
+fn parse(sheet: &Path, text: &str) -> Result<Declared> {
+    let mut local_image = false;
     let mut source: Option<PathBuf> = None;
     let (mut album, mut artist) = (String::new(), String::new());
     let mut tracks: Vec<Track> = Vec::new();
@@ -69,6 +84,9 @@ fn parse(sheet: &Path, text: &str) -> Result<Vec<Track>> {
             }
             "FILE" => {
                 let (file, _) = value(args)?;
+                local_image = source.is_none()
+                    && Path::new(file).file_name().is_some_and(|s| s == file)
+                    && !file.contains(['/', '\\', ':']);
                 let p = sheet.parent().unwrap_or(Path::new("")).join(file);
                 // FILE explicitly identifies the asset. Probe when resolving the track.
                 source = Some(p);
@@ -162,7 +180,10 @@ fn parse(sheet: &Path, text: &str) -> Result<Vec<Track>> {
         previous = Some(t.source.clone());
         result.push(t);
     }
-    Ok(result)
+    Ok(Declared {
+        tracks: result,
+        local_image,
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -170,7 +191,7 @@ mod tests {
     #[test]
     fn file_boundaries_and_recorded_pregaps() {
         let text = "TITLE Set\nFILE a.flac WAVE\nTRACK 01 AUDIO\nINDEX 01 00:01:00\nTRACK 02 AUDIO\nINDEX 00 00:02:00\nINDEX 01 00:02:01\nFILE b.wav WAVE\nTRACK 03 AUDIO\nINDEX 01 00:00:00";
-        let p = parse(Path::new("album.cue"), text).unwrap();
+        let p = parse(Path::new("album.cue"), text).unwrap().tracks;
         assert_eq!(p.len(), 4);
         assert_eq!(p[0].disc.as_ref().unwrap().end, Some(75));
         assert_eq!(p[1].disc.as_ref().unwrap().end, Some(151));

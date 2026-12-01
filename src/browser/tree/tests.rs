@@ -862,7 +862,6 @@ fn every_sheet_of_a_paged_folder_owns_its_recordings() {
     let claimed = crate::library::claimed_sources(
         root,
         &[root.join("Z Source 002.wav"), root.join("M Take 0001.wav")],
-        None,
         || true,
     )
     .unwrap();
@@ -1150,6 +1149,8 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     folder: folder.join(format!("CD {number}")),
                     cover: None,
                     cue_image: None,
+                    selected_disc: None,
+                    selected_release: None,
                     count: 0,
                     duration: 0.,
                     complete: true,

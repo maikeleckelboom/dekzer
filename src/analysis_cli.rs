@@ -1,0 +1,241 @@
+//! Headless analysis controls. This path runs before GPUI or the audio device starts.
+use crate::store::analysis_requests;
+use analysis_core::{AnalysisReader, Control, Coordinator, ENGINES, Output, RequestId, Scope};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    path::Path,
+    time::Duration,
+};
+
+const USAGE: &str = "dekzer --analysis <command>
+
+  engines
+  owner <disc|release> <navigation-album-id>
+  submit <token> <preview|overview|stems|summary> <scope> [ids...]
+  list [after-request-id]
+  recover
+  status <request-id>
+  activity <request-id> [after-recording-id]
+  run|pause|resume|cancel|retry|release <request-id>
+
+Scopes: track, region <track> <first-frame> <end-frame>, selection (up to 4096 ids),
+disc, release, playlist, collection, library.
+Disc and release scopes use the durable ID returned by owner. Set DEKZER_PROFILE_DIR to select a profile.";
+
+fn id(word: &str) -> Result<i64> {
+    let n = word
+        .parse()
+        .context("Expected a numeric catalog or request ID")?;
+    ensure!(n > 0, "Expected a positive ID");
+    Ok(n)
+}
+
+fn scope(words: &[String]) -> Result<Scope> {
+    match words {
+        [kind] if kind == "library" => Ok(Scope::Library),
+        [kind, n, first, end] if kind == "region" => {
+            let first = first
+                .parse()
+                .context("Expected a nonnegative first frame")?;
+            let end = end.parse().context("Expected an exclusive end frame")?;
+            ensure!(
+                first < end && end <= i64::MAX as u64,
+                "Invalid frame region"
+            );
+            Ok(Scope::Region {
+                recording: id(n)?,
+                first,
+                end,
+            })
+        }
+        [kind, ids @ ..] if kind == "selection" => {
+            ensure!(
+                !ids.is_empty() && ids.len() <= 4096,
+                "Select between 1 and 4096 recording IDs"
+            );
+            Ok(Scope::Selection(
+                ids.iter().map(|n| id(n)).collect::<Result<_>>()?,
+            ))
+        }
+        [kind, n] => {
+            let n = id(n)?;
+            Ok(match kind.as_str() {
+                "track" => Scope::Track(n),
+                "disc" => Scope::Disc(n),
+                "release" => Scope::Release(n),
+                "playlist" => Scope::Playlist(n),
+                "collection" => Scope::Collection(n),
+                _ => bail!("Unknown scope {kind}"),
+            })
+        }
+        _ => bail!("Invalid analysis scope"),
+    }
+}
+
+fn output(label: &str) -> Result<Output> {
+    Ok(match label {
+        "preview" => Output::SpectralPreview,
+        "overview" => Output::WaveformOverview,
+        "stems" => Output::RegionalStems,
+        "summary" => Output::SpectralSummary,
+        _ => bail!("Unknown analysis output {label}"),
+    })
+}
+
+fn json(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
+    serde_json::to_writer(&mut *out, value)?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}
+
+pub(crate) fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
+    let args = args
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| anyhow::anyhow!("Analysis arguments must be text"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let profile = crate::profile::location().context("No profile location")?;
+    execute(
+        profile.parent().context("Invalid profile location")?,
+        &args,
+        &mut io::stdout().lock(),
+    )
+}
+
+pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> Result<()> {
+    let Some((command, args)) = args.split_first() else {
+        writeln!(out, "{USAGE}")?;
+        return Ok(());
+    };
+    if command == "help" || command == "--help" {
+        writeln!(out, "{USAGE}")?;
+        return Ok(());
+    }
+    if command == "engines" && args.is_empty() {
+        let engines: Vec<_> = ENGINES
+            .iter()
+            .map(|engine| serde_json::json!({"engine":engine,"producer":engine.producer()}))
+            .collect();
+        return json(out, &engines);
+    }
+    if let ("owner", [kind, n]) = (command.as_str(), args) {
+        let release = match kind.as_str() {
+            "release" => true,
+            "disc" => false,
+            _ => bail!("Expected disc or release"),
+        };
+        return json(out, &analysis_requests::owner(profile, id(n)?, release)?);
+    }
+    if matches!(command.as_str(), "status" | "list" | "activity") {
+        let reader = AnalysisReader::open(profile)?;
+        return match (command.as_str(), args) {
+            ("list", args) if args.len() <= 1 => {
+                let after = args.first().map(|s| id(s).map(RequestId)).transpose()?;
+                json(out, &reader.requests(after, 128)?)
+            }
+            ("activity", [n, rest @ ..]) if rest.len() <= 1 => {
+                let request = RequestId(id(n)?);
+                reader.request(request)?;
+                let after = rest.first().map(|s| id(s)).transpose()?;
+                json(out, &reader.activity(request, after, 128)?)
+            }
+            ("status", [n]) => {
+                let id = RequestId(id(n)?);
+                json(
+                    out,
+                    &serde_json::json!({"request":reader.request(id)?,"status":reader.status(id)?}),
+                )
+            }
+            _ => bail!("Invalid analysis command\n{USAGE}"),
+        };
+    }
+    ensure!(
+        matches!(
+            (command.as_str(), args),
+            ("submit", [_, _, _, ..])
+                | ("recover", [])
+                | (
+                    "run" | "release" | "retry" | "pause" | "resume" | "cancel",
+                    [_]
+                )
+        ),
+        "Invalid analysis command\n{USAGE}"
+    );
+    let catalog = analysis_requests::catalog_instance(profile)?;
+    let coordinator = Coordinator::open(profile, crate::musical_analysis::limits(profile)?)?;
+    let current = |id| {
+        let info = coordinator.request(id)?;
+        ensure!(
+            info.catalog == catalog,
+            "Request belongs to a different catalog"
+        );
+        Ok::<_, anyhow::Error>(info)
+    };
+    match (command.as_str(), args) {
+        ("submit", [token, product, rest @ ..]) => {
+            let submission =
+                coordinator.begin_scope(token, catalog, scope(rest)?, output(product)?)?;
+            json(out, &submission)?;
+            analysis_requests::complete(profile, &coordinator, submission, &|| true)?;
+            json(out, &coordinator.request(submission.id)?)
+        }
+        ("recover", []) => {
+            analysis_requests::recover_pending(profile, &coordinator, &|| true)?;
+            json(out, &serde_json::json!({"recovered":true}))
+        }
+        (command, [n]) => {
+            let request = RequestId(id(n)?);
+            let info = current(request)?;
+            match command {
+                "run" => {
+                    if !info.sealed && info.control == "active" {
+                        analysis_requests::submit(
+                            profile,
+                            &coordinator,
+                            &info.token,
+                            info.scope,
+                            info.output,
+                            &|| true,
+                        )?;
+                    }
+                    loop {
+                        let sequence = coordinator.sequence();
+                        let status = coordinator.status(request)?;
+                        if status.queued == 0 && status.running == 0 {
+                            break;
+                        }
+                        coordinator.wait_for_change(sequence, Duration::from_secs(2))?;
+                    }
+                }
+                "release" => {
+                    coordinator.release(request)?;
+                    return json(out, &serde_json::json!({"released":request.0}));
+                }
+                "retry" => analysis_requests::retry(profile, &coordinator, request, &|| true)?,
+                "cancel" => coordinator.control(request, Control::Cancel)?,
+                "pause" => coordinator.control(request, Control::Pause)?,
+                "resume" => {
+                    coordinator.control(request, Control::Resume)?;
+                    if !info.sealed {
+                        analysis_requests::submit(
+                            profile,
+                            &coordinator,
+                            &info.token,
+                            info.scope,
+                            info.output,
+                            &|| true,
+                        )?;
+                    }
+                }
+                _ => bail!("Unknown analysis command {command}\n{USAGE}"),
+            }
+            json(out, &coordinator.status(request)?)
+        }
+        _ => bail!("Invalid analysis command\n{USAGE}"),
+    }
+}

@@ -185,23 +185,7 @@ impl Sources {
 /// enrichment needs, or `None` once `publish` refuses a batch or `alive`
 /// turns false. The listening browser and the library indexer share it, so
 /// both agree on what counts as a track.
-pub(crate) fn walk(
-    root: &Path,
-    recursive: bool,
-    cache: Option<&Cache>,
-    alive: &dyn Fn() -> bool,
-    publish: &mut dyn FnMut(Batch) -> bool,
-) -> Option<Sources> {
-    walk_bounded(root, recursive, None, alive, publish, &mut |path| {
-        library::browse_while(path, cache, alive)
-    })
-}
-
-/// Keep the interactive scan bounded even when a drive root was explicitly
-/// set to include subfolders. Indexing uses its own full walk.
-const BROWSER_FOLDER_LIMIT: usize = 16_384;
-
-fn walk_bounded(
+pub(crate) fn walk_bounded(
     root: &Path,
     recursive: bool,
     limit: Option<usize>,
@@ -272,6 +256,9 @@ fn walk_bounded(
     Some(sources)
 }
 
+/// Limit an interactive walk even when a drive root explicitly includes subfolders.
+const BROWSER_FOLDER_LIMIT: usize = 16_384;
+
 fn scan(
     root: &Path,
     recursive: bool,
@@ -297,7 +284,7 @@ fn scan_into(
     publish: &mut dyn FnMut(Batch) -> bool,
 ) {
     scan_with(root, recursive, cache, alive, publish, &mut |path| {
-        let mut folder = library::browse_while(path, cache, alive)?;
+        let mut folder = library::browse_while(path, alive)?;
         if let Some(file) = explicit
             && file
                 .parent()
@@ -319,7 +306,7 @@ fn scan_into(
 }
 
 /// Discovers folders listed by `browse`, then reads tags from the media files it returned.
-fn scan_with(
+pub(crate) fn scan_with(
     root: &Path,
     recursive: bool,
     cache: Option<&Cache>,
@@ -449,11 +436,13 @@ pub(crate) fn tree_folder(
         } => {
             next = resume.map(library::ListingCursor::Files);
             // A sheet on any page claims its referenced media files.
-            let claimed = library::claimed_sources(folder, &audio, cache.as_ref(), alive)?;
+            let claimed = library::claimed_sources(folder, &audio, alive)?;
             (audio, sheets, claimed, true)
         }
     };
+    let mut reader = crate::cue::SheetReader::new(folder);
     let mut page = Some(library::browse_files(
+        |sheet| reader.read(sheet, alive),
         library::Folder {
             cover: listing.cover,
             notices: listing.notices,
@@ -464,7 +453,6 @@ pub(crate) fn tree_folder(
         &sheets,
         &sheets,
         claimed,
-        cache.as_ref(),
         alive,
     )?);
     let mut rows = Vec::new();

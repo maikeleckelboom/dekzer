@@ -65,17 +65,34 @@ struct FileInfo {
     size: i64,
     modified: i64,
     evidence: Evidence,
+    container: media_core::ContainerRevision,
+    audio: media_core::AudioRevision,
     /// The collection whose folder contains the file.
     owner: Option<RootId>,
 }
 impl FileInfo {
-    fn read(path: &Path, kind: i64, root: Option<(&str, RootId)>) -> Option<Self> {
+    fn audio(path: &Path, root: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Self> {
+        let binding = media_core::VerifiedSource::open_while(path, alive).ok()?;
+        Self::from_verified(path, &binding, AUDIO, root, alive)
+    }
+
+    fn from_verified(
+        path: &Path,
+        binding: &media_core::VerifiedSource,
+        kind: i64,
+        root: Option<(&str, RootId)>,
+        alive: &dyn Fn() -> bool,
+    ) -> Option<Self> {
         let stamp = Stamp::read(path)?;
         path.to_str()?;
         let key = path_key(path);
         let owner = root.and_then(|(prefix, id)| inside(prefix, &key).then_some(id));
+        let evidence = Evidence::read(path, kind == SHEET, &stamp)?;
+        binding.revalidate_while(alive).ok()?;
         Some(Self {
-            evidence: Evidence::read(path, kind == SHEET, &stamp)?,
+            evidence,
+            container: binding.revision(),
+            audio: binding.audio_revision(),
             name: library::folder_name(path),
             path: path.to_owned(),
             key,
@@ -85,6 +102,50 @@ impl FileInfo {
             owner,
         })
     }
+}
+
+fn read_sheet(
+    reader: &mut crate::cue::SheetReader<'_>,
+    path: &Path,
+    owner: Option<(&str, RootId)>,
+    files: &mut HashMap<PathBuf, FileInfo>,
+    alive: &dyn Fn() -> bool,
+) -> Result<(crate::cue::SheetProgram, FileInfo)> {
+    ensure!(
+        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
+        "Sheet exceeds 1 MiB"
+    );
+    let source = media_core::VerifiedSource::open_while(path, alive)?;
+    // Keep an exceptional filename recovery tied to the exact audio whose
+    // recording tags and selected timeline corroborated the association.
+    let mut candidate = None;
+    let program = reader.read_from(
+        path,
+        source.reader()?,
+        |path| {
+            let pin = media_core::VerifiedSource::open_while(path, alive)?;
+            let input = pin.reader()?;
+            candidate = Some((path.to_owned(), pin));
+            Ok(input)
+        },
+        alive,
+    )?;
+    if let Some((path, pin)) = candidate
+        && program.tracks.first().is_some_and(|t| t.source == path)
+    {
+        let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
+            .context("The recovered CUE recording changed during verification")?;
+        ensure!(
+            files
+                .get(&path)
+                .is_none_or(|old| old.container == info.container),
+            "The recovered CUE recording changed during this scan"
+        );
+        files.insert(path, info);
+    }
+    let info = FileInfo::from_verified(path, &source, SHEET, owner, alive)
+        .with_context(|| format!("CUE observation changed at {}", path.display()))?;
+    Ok((program, info))
 }
 
 fn inside(folder: &str, key: &str) -> bool {
@@ -194,6 +255,17 @@ pub fn index_root(
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Summary> {
+    index_from_walk(store, root, cache, alive, progress, walk)
+}
+
+fn index_from_walk(
+    store: &mut Store,
+    root: RootId,
+    cache: Option<&Cache>,
+    alive: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+    discover: impl FnOnce(&Path, Option<(&str, RootId)>, &dyn Fn() -> bool) -> Option<Found>,
+) -> Result<Summary> {
     let db = &mut store.db;
     let (path, root_key): (String, String) = db
         .query_row(
@@ -210,11 +282,11 @@ pub fn index_root(
         |r| r.get(0),
     )?;
     progress(Progress::Walking);
-    let found = walk(&path, alive).ok_or(super::worker::Canceled)?;
+    let owner = Some((root_key.as_str(), root));
+    let mut found = discover(&path, owner, alive).ok_or(super::worker::Canceled)?;
     let mut uncertain = found.failed_sheets;
     // Every file the walk found, with its size and time.
     let groups = groups(found.tracks);
-    let owner = Some((root_key.as_str(), root));
     let mut files: HashMap<String, FileInfo> = HashMap::new();
     let mut by_path: HashMap<PathBuf, String> = HashMap::new();
     for g in &groups {
@@ -228,7 +300,11 @@ pub fn index_root(
             if by_path.contains_key(p) {
                 continue;
             }
-            if let Some(info) = FileInfo::read(p, kind, owner) {
+            let observation = match found.observations.remove(p) {
+                None if kind == AUDIO => FileInfo::audio(p, owner, alive),
+                known => known,
+            };
+            if let Some(info) = observation {
                 by_path.insert(p.clone(), info.key.clone());
                 files.entry(info.key.clone()).or_insert(info);
             } else {
@@ -330,7 +406,12 @@ pub fn index_root(
             match hits.as_slice() {
                 [] => {}
                 [old] => {
-                    let verified = old.verified(info, e);
+                    let verified = old.verified(info, e)
+                        && db
+                            .prepare_cached(
+                                "SELECT 1 FROM files WHERE id=? AND verified_container=?",
+                            )?
+                            .exists(params![old.id, info.container.as_bytes()])?;
                     matches.push((key.clone(), old.id, old.path.clone(), e.clone(), verified));
                 }
                 _ => ambiguous += 1,
@@ -481,6 +562,7 @@ pub fn index_root(
         return Err(super::worker::Canceled.into());
     }
     Store::refresh_release_index(&tx, root)?;
+    super::artwork_owners::reconcile(&tx, root, generation, complete)?;
     store.remember_listening_releases(&tx, root)?;
     tx.commit()?;
     Ok(summary)
@@ -488,37 +570,54 @@ pub fn index_root(
 
 struct Found {
     tracks: Vec<Arc<Track>>,
+    observations: HashMap<PathBuf, FileInfo>,
     covers: HashMap<PathBuf, PathBuf>,
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
 }
-fn walk(root: &Path, alive: &dyn Fn() -> bool) -> Option<Found> {
+fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Found> {
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
+        observations: HashMap::new(),
         covers: HashMap::new(),
         incomplete: vec![],
         failed_sheets: HashSet::new(),
     };
-    crate::discovery::walk(root, true, None, alive, &mut |batch| {
-        for (i, t) in batch.rows {
-            if i == slots.len() {
-                slots.push(t);
-            } else {
-                slots[i] = t;
+    crate::discovery::walk_bounded(
+        root,
+        true,
+        None,
+        alive,
+        &mut |batch| {
+            for (i, t) in batch.rows {
+                if i == slots.len() {
+                    slots.push(t);
+                } else {
+                    slots[i] = t;
+                }
             }
-        }
-        for (folder, cover) in batch.covers {
-            found.covers.insert(folder, cover.path().to_owned());
-        }
-        found
-            .incomplete
-            .extend(batch.incomplete.iter().map(|p| path_key(p)));
-        found
-            .failed_sheets
-            .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
-        true
-    })?;
+            for (folder, cover) in batch.covers {
+                found.covers.insert(folder, cover.path().to_owned());
+            }
+            found
+                .incomplete
+                .extend(batch.incomplete.iter().map(|p| path_key(p)));
+            found
+                .failed_sheets
+                .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
+            true
+        },
+        &mut |dir| {
+            let mut reader = crate::cue::SheetReader::new(dir);
+            library::browse_with(dir, alive, |sheet| {
+                let (program, info) =
+                    read_sheet(&mut reader, sheet, owner, &mut found.observations, alive)?;
+                found.observations.insert(sheet.to_owned(), info);
+                Ok(program)
+            })
+        },
+    )?;
     found.tracks = slots.into_iter().flatten().collect();
     Some(found)
 }
@@ -537,9 +636,9 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
             "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format
              FROM tracks t JOIN files f ON f.id = t.anchor
              LEFT JOIN artists credit ON credit.id = t.album_artist_id
-             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.size = ?3 AND f.sample = ?4 AND f.digest = ?5",
+             WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
-        .query_row(params![source.key, source.modified, source.size, source.evidence.sample, source.evidence.digest], |r| {
+        .query_row(params![source.key, source.modified, source.container.as_bytes()], |r| {
             let mut t = (**t).clone();
             t.title = r.get(0)?;
             t.artist = r.get(1)?;
@@ -595,12 +694,34 @@ fn write_group<'a>(
 
 fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
     let e = &f.evidence;
-    let existing = tx.prepare_cached(
-        "SELECT id, size, modified, volume, file_index, digest, sample FROM files WHERE path_key = ?1"
-    )?.query_row([&f.key], |r| Ok((r.get::<_, i64>(0)?, Revision::columns(r, 1)?))).optional()?;
-    if let Some((id, old)) = existing
+    let existing = tx
+        .prepare_cached(
+            "SELECT id, size, modified, volume, file_index, digest, sample,
+            verified_container = ?4 OR (audio_scheme = ?2 AND verified_audio = ?3)
+            FROM files WHERE path_key = ?1",
+        )?
+        .query_row(
+            params![
+                f.key,
+                f.audio.scheme(),
+                f.audio.as_bytes(),
+                f.container.as_bytes()
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    Revision::columns(r, 1)?,
+                    r.get::<_, Option<bool>>(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((id, old, equivalent)) = existing
         && f.kind == AUDIO
-        && !old.matches(f.size, f.modified, e)
+        // An explicitly converted profile has only the prior logical identity
+        // observations until its first scan. Every subsequent scan uses the
+        // full audio revision for the selected file format.
+        && !equivalent.unwrap_or_else(|| old.matches(f.size, f.modified, e))
     {
         tx.prepare_cached("UPDATE files SET present = 0, path_key = NULL WHERE id = ?1")?
             .execute([id])?;
@@ -608,16 +729,17 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             .execute([id])?;
     }
     Ok(tx.prepare_cached(
-        "INSERT INTO files(path, path_key, name, kind, root_id, size, modified, volume, file_index, digest, sample, present, seen)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12)
+        "INSERT INTO files(path, path_key, name, kind, root_id, size, modified, volume, file_index, digest, sample, present, seen, verified_container, audio_scheme, verified_audio)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?13, ?14, ?15)
          ON CONFLICT(path_key) DO UPDATE SET path = excluded.path, name = excluded.name,
             root_id = coalesce(excluded.root_id, root_id), size = excluded.size, modified = excluded.modified,
             volume = excluded.volume, file_index = excluded.file_index, digest = excluded.digest, sample = excluded.sample,
-            tagged = CASE WHEN size = excluded.size AND modified = excluded.modified AND digest = excluded.digest THEN tagged END,
+            tagged = CASE WHEN verified_container = excluded.verified_container AND modified = excluded.modified THEN tagged END,
+            verified_container=excluded.verified_container, audio_scheme=excluded.audio_scheme, verified_audio=excluded.verified_audio,
             present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END
          RETURNING id",
     )?.query_row(params![f.path.to_str(), f.key, f.name, f.kind, f.owner, f.size, f.modified,
-        e.volume, e.index, e.digest, e.sample, generation], |r| r.get(0))?)
+        e.volume, e.index, e.digest, e.sample, generation, f.container.as_bytes(), f.audio.scheme(), f.audio.as_bytes()], |r| r.get(0))?)
 }
 
 /// A CUE program is its own disc. Tagged files group by folder, album and
@@ -702,11 +824,19 @@ fn upsert_track(
         )?
         .execute(params![anchor, part, source, first, last])?;
     }
+    // A rescan may discover chapters after the unchanged source was
+    // enriched as a whole recording. Reuse its observed end for the new
+    // final slice. A zero-length chapter starting beyond EOF cannot supply it.
     tx.prepare_cached(
         "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, album_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
             title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
+            (SELECT max(0.0, prior.duration + (coalesce(prior.first_tick, 0) - coalesce(?4, 0)) / 75.0)
+             FROM tracks prior JOIN files f ON f.id = prior.source
+             WHERE prior.source = ?3 AND f.tagged = (-f.modified - 2) AND ?5 IS NULL
+               AND prior.last_tick IS NULL AND (prior.duration > 0 OR prior.first_tick IS NULL)
+               AND prior.duration IS NOT NULL LIMIT 1)), coalesce(
             (SELECT prior.format FROM tracks prior JOIN files f ON f.id=prior.source
              WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
             ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
@@ -769,10 +899,11 @@ fn enrich(
         path: PathBuf,
         size: i64,
         modified: i64,
+        container: [u8; 32],
     }
     let todo: Vec<Todo> = db
         .prepare(
-            "SELECT id, path, size, modified
+            "SELECT id, path, size, modified, verified_container
              FROM files WHERE root_id = ?1 AND present = 1 AND seen = ?2
                AND kind = 0 AND (tagged IS NULL OR tagged != (-modified - 2))
              ORDER BY path_key",
@@ -783,6 +914,7 @@ fn enrich(
                 path: PathBuf::from(r.get::<_, String>(1)?),
                 size: r.get(2)?,
                 modified: r.get(3)?,
+                container: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -802,15 +934,14 @@ fn enrich(
                 if !alive() {
                     return None;
                 }
-                if let Some(cached) = cache.and_then(|c| c.tags(&f.path, &stamp)) {
-                    return Some(Some(cached));
+                let pin = media_core::VerifiedSource::open_while(&f.path, alive).ok()?;
+                if pin.revision().as_bytes() != &f.container {
+                    return None;
                 }
                 let revision =
                     crate::cache::Revision::read(&f.path).filter(|r| r.stamp == stamp)?;
                 let read = t.read_tags_while(alive);
-                if crate::cache::Revision::read(&f.path).as_ref() != Some(&revision) {
-                    return None;
-                }
+                pin.revalidate_while(alive).ok()?;
                 match read {
                     Ok(crate::library::TagRead::Complete) => {
                         if let Some(c) = cache {
@@ -826,8 +957,8 @@ fn enrich(
         let tx = scan_transaction(db, root, generation, alive)?;
         for (f, tags) in chunk.iter().zip(read) {
             let Some(tags) = tags else { continue };
-            let updated = tx.prepare_cached("UPDATE files SET tagged = (-?2 - 2) WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3")?
-                .execute(params![f.id, f.modified, f.size])?;
+            let updated = tx.prepare_cached("UPDATE files SET tagged = (-?2 - 2) WHERE id = ?1 AND modified = ?2 AND present = 1 AND size = ?3 AND verified_container = ?4")?
+                .execute(params![f.id, f.modified, f.size, f.container])?;
             if updated == 0 {
                 continue;
             }
@@ -903,28 +1034,34 @@ fn enrich(
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
 pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str)) -> Result<()> {
-    let program: Vec<Arc<Track>> = match &t.disc {
-        None => vec![Arc::new(t.clone())],
+    let mut sources = HashMap::new();
+    let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.disc {
+        None => (
+            vec![Arc::new(t.clone())],
+            FileInfo::audio(&t.source, None, &|| true)
+                .with_context(|| format!("{} is not available", t.source.display()))?,
+        ),
         Some(d) => {
-            let program = crate::cue::read(&d.sheet)?;
-            program
+            let mut reader =
+                crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
+            let (program, anchor) =
+                read_sheet(&mut reader, &d.sheet, None, &mut sources, &|| true)?;
+            let tracks = program
+                .tracks
                 .into_iter()
                 .filter(|c| c.source.is_file())
                 .map(Arc::new)
-                .collect()
+                .collect();
+            (tracks, anchor)
         }
     };
     let mut groups = groups(program);
     ensure!(groups.len() == 1, "{} could not be read", t.title);
     let group = groups.remove(0);
-    let anchor_kind = if group.sheet { SHEET } else { AUDIO };
-    let anchor = FileInfo::read(&group.anchor, anchor_kind, None)
-        .with_context(|| format!("{} is not available", group.anchor.display()))?;
-    let mut sources: HashMap<PathBuf, FileInfo> = HashMap::new();
     for track in &group.tracks {
         if track.source != anchor.path
             && !sources.contains_key(&track.source)
-            && let Some(info) = FileInfo::read(&track.source, AUDIO, None)
+            && let Some(info) = FileInfo::audio(&track.source, None, &|| true)
         {
             sources.insert(track.source.clone(), info);
         }
@@ -954,4 +1091,91 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
         touched(&source.key);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_reference_records_the_audio_that_corroborated_the_sheet() -> Result<()> {
+        use lofty::{
+            config::WriteOptions,
+            prelude::*,
+            tag::{Tag, TagType},
+        };
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        let audio = folder.join("harbor_mix.wav");
+        crate::audio::tests::fixture(&audio, 32000, 64000);
+        let mut tags = Tag::new(TagType::Id3v2);
+        tags.set_title("Harbor Mix".into());
+        tags.save_to_path(&audio, WriteOptions::default())?;
+        let original = media_core::VerifiedSource::open(&audio)?.revision();
+        let sheet = folder.join("harbor_mix.cue");
+        std::fs::write(
+            &sheet,
+            "TITLE \"Harbor Mix\"\nFILE \"Harbor - Mix.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+        )?;
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_from_walk(
+            &mut store,
+            root,
+            None,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive| {
+                let found = walk(dir, owner, alive)?;
+                // Same path, different timeline and no corroborating title.
+                crate::audio::tests::fixture(&audio, 32000, 32000);
+                Some(found)
+            },
+        )?;
+        let actual:[u8;32]=store.db.query_row("SELECT s.verified_container FROM tracks t JOIN files s ON s.id=t.source WHERE t.present AND t.part=1",[],|r|r.get(0))?;
+        assert_eq!(&actual, original.as_bytes());
+        assert_ne!(
+            original,
+            media_core::VerifiedSource::open(&audio)?.revision()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_sheet_between_walk_and_reconciliation_preserves_the_observed_program() -> Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        crate::audio::tests::fixture(&folder.join("image.wav"), 32000, 64000);
+        let sheet = folder.join("disc.cue");
+        let first = "FILE image.wav WAVE\nTRACK 01 AUDIO\nTITLE one\nINDEX 01 00:00:00\n";
+        let second = first.replace("one", "two").replace("00:00:00", "00:00:01");
+        std::fs::write(&sheet, first)?;
+        let original = media_core::VerifiedSource::open(&sheet)?.revision();
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_from_walk(
+            &mut store,
+            root,
+            None,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive| {
+                let found = walk(dir, owner, alive)?;
+                std::fs::write(&sheet, &second).unwrap();
+                Some(found)
+            },
+        )?;
+        let stored = |db: &Connection| -> Result<(String, i64, [u8; 32])> {
+            Ok(db.query_row("SELECT t.title,t.first_tick,a.verified_container FROM tracks t JOIN files a ON a.id=t.anchor WHERE t.present AND t.part=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
+        };
+        assert_eq!(stored(&store.db)?, ("one".into(), 0, *original.as_bytes()));
+        let current = media_core::VerifiedSource::open(&sheet)?.revision();
+        assert_ne!(original, current);
+        index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        assert_eq!(stored(&store.db)?, ("two".into(), 1, *current.as_bytes()));
+        Ok(())
+    }
 }

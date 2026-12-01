@@ -1,18 +1,31 @@
 //! File-backed audio for workers, analysis tools and playback adapters.
 //! Probe once, inspect the audio streams, then transfer ownership to one reader.
 //! All offsets on an AudioReader are frames on the selected presentation timeline.
+mod picture;
+pub use picture::{FlacPicture, PictureInput};
 mod preparation;
 pub use preparation::PreparationCache;
+mod revision;
+pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedSource};
+
+/// Nearest source frame on the selected stream for a 75 Hz CD timecode.
+pub fn frame_at_cd_tick(tick: u64, sample_rate: u32) -> Option<u64> {
+    let frame = (u128::from(tick) * u128::from(sample_rate) + 37) / 75;
+    (sample_rate != 0)
+        .then(|| u64::try_from(frame).ok())
+        .flatten()
+}
+
 mod flac;
 mod input;
 mod linear;
 mod metadata;
 mod wavpack;
 mod webm;
-pub use metadata::{MediaTags, read_tags, read_tags_while};
+pub use metadata::{MediaTags, read_tags, read_tags_from_file_while, read_tags_while};
 mod movie;
 mod reader;
-pub use reader::{ChannelLayout, FrameLength, PcmBlock};
+pub use reader::{ChannelLayout, FrameLength, PcmBlock, StereoMix};
 use std::{fs::File, io, path::Path, sync::OnceLock};
 use symphonia::core::{
     codecs::registry::CodecRegistry,
@@ -220,8 +233,8 @@ enum Source {
     WavPack(wavpack::WavPackReader),
 }
 
-/// Revision evidence taken from the opened object. Products can combine this
-/// with a native file ID or a content digest for persistent cache identity.
+/// Cheap lookup hints for an opened object. Durable consumers bind a
+/// `VerifiedSource` to obtain a content revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceRevision {
     pub bytes: u64,

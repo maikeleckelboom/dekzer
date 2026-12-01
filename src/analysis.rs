@@ -3,6 +3,7 @@
 use crate::{
     cache::Cache,
     library::{DiscContext, Track},
+    musical_analysis::{AnalysisHost, PinnedStream},
     timeline::Program,
     waveform_detail::{Store, View},
     waveform_source::{self, Evidence, Reader},
@@ -43,7 +44,7 @@ pub struct Analysis {
     next_view: AtomicU64,
 }
 impl Analysis {
-    pub fn new() -> (Self, async_channel::Receiver<(u64, Update)>) {
+    pub fn new(host: Option<AnalysisHost>) -> (Self, async_channel::Receiver<(u64, Update)>) {
         let (wake, rx) = mpsc::sync_channel(1);
         let (tx, updates) = async_channel::bounded(4);
         let next = Arc::new(Mutex::new(None::<Request>));
@@ -62,12 +63,12 @@ impl Analysis {
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
+                            detail_reader = None;
                             if let Some((id, p)) = &watching
                                 && !p.unchanged()
                             {
                                 let _ = tx.send_blocking((*id, Update::Changed));
                                 watching = None;
-                                detail_reader = None;
                             }
                             continue;
                         }
@@ -84,14 +85,7 @@ impl Analysis {
                         }
                         if let Some((id, _)) = &watching {
                             let current = || version.load(Relaxed) == *id;
-                            while load_detail(
-                                *id,
-                                &tiles,
-                                cache.as_ref(),
-                                &mut detail_reader,
-                                &current,
-                                &tx,
-                            ) {}
+                            while load_detail(*id, &tiles, &mut detail_reader, &current, &tx) {}
                         }
                         continue;
                     };
@@ -121,16 +115,17 @@ impl Analysis {
                                     start,
                                     &active,
                                     DecoderSession {
-                                        cache: cache.as_ref(),
                                         reader: &mut overview_reader,
+                                        coordinator: host
+                                            .as_ref()
+                                            .and_then(|host| host.coordinator().ok()),
                                     },
                                     current,
                                     &send,
-                                    |session| {
+                                    |_| {
                                         load_detail(
                                             job.id,
                                             &tiles,
-                                            session.cache,
                                             &mut detail_reader,
                                             &current,
                                             &tx,
@@ -186,14 +181,13 @@ impl Analysis {
 }
 
 struct DecoderSession<'a> {
-    cache: Option<&'a Cache>,
     reader: &'a mut Option<Reader>,
+    coordinator: Option<&'a analysis_core::Coordinator>,
 }
 
 fn load_detail(
     revision: u64,
     detail: &Mutex<Store>,
-    cache: Option<&Cache>,
     reader: &mut Option<Reader>,
     current: &impl Fn() -> bool,
     updates: &async_channel::Sender<(u64, Update)>,
@@ -223,7 +217,8 @@ fn load_detail(
         }
         !canceled.get()
     };
-    let tile = key.load(cache, reader, &still_wanted).ok();
+    let tile = key.load(reader, &still_wanted).ok();
+    let changed = key.source_changed();
     if tile.is_none() {
         *reader = None;
     }
@@ -247,6 +242,10 @@ fn load_detail(
                 | (u64::from(canceled.get()) << 3),
         );
     }
+    if changed && current() {
+        let _ = updates.send_blocking((revision, Update::Changed));
+        return false;
+    }
     if published {
         let _ = updates.try_send((revision, Update::Detail));
     }
@@ -267,6 +266,7 @@ fn analyze(
     mut before_chunk: impl FnMut(&mut DecoderSession<'_>),
 ) {
     let mut held = vec![None::<Arc<Page>>; program.segments.len()];
+    let mut pinned = None;
     for preview in [true, false] {
         let mut done = vec![false; held.len()];
         let mut active = if preview {
@@ -293,15 +293,37 @@ fn analyze(
             };
             let publish = |page| send(Update::Wave(i, Shape { track: page }));
             before_chunk(&mut session);
-            if preview
-                && let Some(page) = waveform_source::cached(&segment.source, &exact, session.cache)
+            if let Some(coordinator) = session.coordinator
+                && (!preview
+                    || coordinator
+                        .has_candidate(
+                            &segment.source.path,
+                            analysis_core::Output::WaveformOverview,
+                        )
+                        .unwrap_or(false))
             {
-                let page = Arc::new(page);
-                held[i] = Some(page.clone());
-                if !publish(page) {
-                    return;
+                let result =
+                    shared_overview(coordinator, &mut pinned, segment, preview, &current, || {
+                        before_chunk(&mut session)
+                    });
+                match result {
+                    Ok(Some(page)) => {
+                        let page = Arc::new(page);
+                        held[i] = Some(page.clone());
+                        if !publish(page) {
+                            return;
+                        }
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(_) if !current() => return,
+                    // A read-only/full analysis store must still allow listening
+                    // and an in-memory waveform. Never publish that fallback as
+                    // a durable artifact.
+                    Err(_) => {
+                        pinned = None;
+                    }
                 }
-                continue;
             }
             let request = if preview {
                 Evidence {
@@ -336,6 +358,48 @@ fn analyze(
             }
         }
     }
+}
+
+fn shared_overview(
+    coordinator: &analysis_core::Coordinator,
+    pinned: &mut Option<PinnedStream>,
+    segment: &crate::timeline::Segment,
+    cached_only: bool,
+    current: &dyn Fn() -> bool,
+    mut service_detail: impl FnMut(),
+) -> anyhow::Result<Option<Page>> {
+    let input = PinnedStream::for_path(pinned, &segment.source.path, current)?;
+    let target = input.track(&segment.track)?;
+    anyhow::ensure!(
+        segment
+            .source
+            .object
+            .is_none_or(|id| Some(id) == input.source.object())
+            && input.stream.sample_rate() == segment.source.rate
+            && input.stream.frame_count() == segment.source.frames as u64
+            && target.interval() == (segment.frames.start as u64..segment.frames.end as u64),
+        "Playback timeline changed"
+    );
+    let mut page = coordinator.overview(&target)?;
+    if page.is_some()
+        && let Some(trace) = crate::diagnostics::get()
+    {
+        trace.page_hits.fetch_add(1, Relaxed);
+    }
+    if page.is_none() && !cached_only {
+        let lease = coordinator.lease(&target, analysis_core::Output::WaveformOverview)?;
+        loop {
+            anyhow::ensure!(current(), "Waveform superseded");
+            service_detail();
+            page = lease.poll_overview()?;
+            if page.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+    input.source.revalidate_while(current)?;
+    Ok(page)
 }
 
 fn measure_overview(
@@ -388,9 +452,6 @@ fn measure_overview(
     let page = Arc::new(analyzer.finish()?);
     if !current() {
         return Ok(None);
-    }
-    if !request.plan.preview {
-        waveform_source::store(source, request, session.cache, &page);
     }
     Ok(publish(page.clone()).then_some(page))
 }

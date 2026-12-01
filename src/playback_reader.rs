@@ -13,7 +13,7 @@ pub(crate) fn preparation_cache() -> &'static media_core::PreparationCache {
 pub struct PlaybackReader {
     reader: AudioReader,
     pub(crate) stream_key: Option<u32>,
-    mix: Option<(media_core::ChannelLayout, Vec<[f32; 2]>)>,
+    mix: media_core::StereoMix,
     start: usize,
     length: usize,
     cursor: usize,
@@ -22,7 +22,9 @@ pub struct PlaybackReader {
     pub(crate) playback_probe: Option<std::time::Instant>,
 }
 pub fn disc_frame(tick: u64, rate: u32) -> usize {
-    ((u128::from(tick) * u128::from(rate) + 37) / 75) as usize
+    media_core::frame_at_cd_tick(tick, rate)
+        .and_then(|frame| usize::try_from(frame).ok())
+        .unwrap_or(usize::MAX)
 }
 impl PlaybackReader {
     #[cfg(test)]
@@ -33,7 +35,22 @@ impl PlaybackReader {
         if !current() {
             return Err(io::Error::from(io::ErrorKind::Interrupted).into());
         }
-        let file = File::open(&track.source)?;
+        Self::from_file_while(
+            track,
+            end,
+            File::open(&track.source)?,
+            Some(preparation_cache()),
+            current,
+        )
+    }
+
+    pub(crate) fn from_file_while(
+        track: &Track,
+        end: Option<u64>,
+        file: File,
+        cache: Option<&media_core::PreparationCache>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let object = crate::store::NativeFile::of(&file);
         let source = MediaSource::from_file_while(file, current)?;
         let revision = source.revision();
@@ -54,7 +71,7 @@ impl PlaybackReader {
                 _ => false,
             };
         let stream_key = if original { None } else { id };
-        let mut reader = source.select_with_cache(id, Some(preparation_cache()), current)?;
+        let mut reader = source.select_with_cache(id, cache, current)?;
         let rate = reader.sample_rate();
         let total = usize::try_from(reader.require_length_while(current)?)?;
         let start = track.disc.as_ref().map_or(0, |d| disc_frame(d.start, rate));
@@ -69,7 +86,7 @@ impl PlaybackReader {
         Ok(Self {
             reader,
             stream_key,
-            mix: None,
+            mix: Default::default(),
             start,
             length: end - start,
             cursor: 0,
@@ -131,40 +148,10 @@ impl PlaybackReader {
         })?;
         let count = block.frames().min(self.length - self.cursor);
         let samples = &block.samples[..count * block.layout.count()];
-        let frames = match block.layout {
-            media_core::ChannelLayout::Discrete(1) | media_core::ChannelLayout::Speakers(4) => {
-                samples.iter().map(|&v| Frame::new(v, v)).collect()
-            }
-            media_core::ChannelLayout::Discrete(2) | media_core::ChannelLayout::Speakers(3) => {
-                samples
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|s| Frame::new(s[0], s[1]))
-                    .collect()
-            }
-            _ => {
-                if self
-                    .mix
-                    .as_ref()
-                    .is_none_or(|(layout, _)| *layout != block.layout)
-                {
-                    self.mix = Some((block.layout, block.layout.stereo_mix()?));
-                }
-                let mix = &self.mix.as_ref().unwrap().1;
-                samples
-                    .chunks_exact(mix.len())
-                    .map(|s| {
-                        let mut frame = Frame::ZERO;
-                        for (&v, &[l, r]) in s.iter().zip(mix) {
-                            frame.left += l * v;
-                            frame.right += r * v;
-                        }
-                        frame
-                    })
-                    .collect()
-            }
-        };
+        let mut frames = Vec::with_capacity(count);
+        self.mix.visit(block.layout, samples, |[left, right]| {
+            frames.push(Frame::new(left, right));
+        })?;
         self.cursor += count;
         Ok(frames)
     }

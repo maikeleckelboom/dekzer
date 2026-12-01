@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 extern crate gpui_kit as gpui;
 mod analysis;
+mod analysis_cli;
 mod artwork;
 mod assets;
 mod audio;
@@ -21,6 +22,7 @@ mod listening;
 mod location;
 #[cfg(test)]
 mod media_bench;
+mod musical_analysis;
 mod ordered_result;
 mod overview;
 mod panels;
@@ -30,7 +32,7 @@ mod playback_reader;
 mod player;
 mod profile;
 mod queue;
-mod release;
+extern crate release_structure as release;
 mod row_icon_button;
 mod signal;
 mod spectral_history;
@@ -57,6 +59,13 @@ const APP_ID: &str = "Dekzer.Player";
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let mut source = args.next();
+    if source.as_deref() == Some(std::ffi::OsStr::new("--analysis")) {
+        if let Err(error) = analysis_cli::run(args) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if source.as_deref() == Some(std::ffi::OsStr::new("--render-waveform-cases")) {
         #[cfg(all(windows, feature = "qualification"))]
         std::process::exit(waveform_qualification::run(args));
@@ -69,6 +78,37 @@ fn main() {
         }
         audio::qualify_silently();
         source = args.next();
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-inventory")) {
+        match artwork::inspect(args)
+            .and_then(|manifest| Ok(serde_json::to_string_pretty(&manifest)?))
+        {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-pictures")) {
+        match artwork::picture::inspect(args)
+            .and_then(|report| Ok(serde_json::to_string_pretty(&report)?))
+        {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-edit")) {
+        if let Err(error) = artwork::edit(args) {
+            eprintln!("{error:#}");
+            std::process::exit(2);
+        }
+        return;
     }
     diagnostics::start();
     #[cfg(all(windows, feature = "qualification"))]
@@ -84,6 +124,7 @@ fn main() {
         .run(move |cx| {
             cx.set_app_identity(APP_ID, APP_NAME);
             gpui_kit::init(cx);
+            musical_analysis::AnalysisHost::install(cx);
             #[cfg(windows)]
             cx.set_reduce_motion(system::reduce_motion());
             diagnostics::observe_waveform_surfaces(cx);

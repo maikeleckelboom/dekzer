@@ -53,36 +53,6 @@ impl Revision {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_prefix_and_native_file_id_cannot_replace_payload_evidence() {
-        let revision = Revision {
-            size: 10,
-            modified: 20,
-            volume: Some(3),
-            index: Some(4),
-            digest: Some(50),
-            sample: None,
-        };
-        let current = Evidence {
-            volume: Some(3),
-            index: Some(4),
-            digest: 50,
-            sample: 60,
-            strong: true,
-        };
-        assert!(!revision.matches(10, 20, &current));
-        let verified = Revision {
-            sample: Some(current.sample),
-            ..revision
-        };
-        assert!(verified.matches(10, 20, &current));
-    }
-}
-
 fn digest(bytes: &[u8], size: u64) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in size.to_le_bytes().iter().chain(bytes) {
@@ -92,20 +62,12 @@ fn digest(bytes: &[u8], size: u64) -> i64 {
     hash as i64
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct NativeFile(pub i64, pub i64);
-
-impl NativeFile {
-    pub fn of(file: &fs::File) -> Option<Self> {
-        let (volume, index) = file_identity(file);
-        Some(Self(volume?, index.filter(|&id| id != 0)?))
-    }
-}
+pub use media_core::NativeFile;
 
 impl Evidence {
     pub fn read(path: &Path, sheet: bool, stamp: &Stamp) -> Option<Self> {
         let mut file = fs::File::open(path).ok()?;
-        let (volume, index) = file_identity(&file);
+        let (volume, index) = NativeFile::of(&file).map(|id| (id.0, id.1)).unzip();
         let size = stamp.bytes as u64;
         let mut head = vec![0; size.min(if sheet { 1 << 20 } else { 64 << 10 }) as usize];
         file.read_exact(&mut head).ok()?;
@@ -214,27 +176,32 @@ fn payload(file: &mut fs::File, head: &[u8], size: u64) -> Option<(u64, u64, Vec
     raw()
 }
 
-#[cfg(windows)]
-fn file_identity(file: &fs::File) -> (Option<i64>, Option<i64>) {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::{
-        Foundation::HANDLE,
-        Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
-    };
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the handle belongs to `file`, which outlives the call.
-    match unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) } {
-        Ok(()) => (
-            Some(i64::from(info.dwVolumeSerialNumber)),
-            Some(((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)) as i64),
-        ),
-        Err(_) => (None, None),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_and_native_file_id_cannot_replace_payload_evidence() {
+        let revision = Revision {
+            size: 10,
+            modified: 20,
+            volume: Some(3),
+            index: Some(4),
+            digest: Some(50),
+            sample: None,
+        };
+        let current = Evidence {
+            volume: Some(3),
+            index: Some(4),
+            digest: 50,
+            sample: 60,
+            strong: true,
+        };
+        assert!(!revision.matches(10, 20, &current));
+        let verified = Revision {
+            sample: Some(current.sample),
+            ..revision
+        };
+        assert!(verified.matches(10, 20, &current));
     }
-}
-#[cfg(unix)]
-fn file_identity(file: &fs::File) -> (Option<i64>, Option<i64>) {
-    use std::os::unix::fs::MetadataExt;
-    file.metadata().map_or((None, None), |m| {
-        (Some(m.dev() as i64), Some(m.ino() as i64))
-    })
 }

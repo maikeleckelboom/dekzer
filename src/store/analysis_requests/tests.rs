@@ -1,0 +1,532 @@
+use super::*;
+use crate::{
+    audio,
+    store::{Store, index_root},
+};
+use analysis_core::ResolvedMember;
+use std::{fs, path::PathBuf};
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    profile: PathBuf,
+    media: PathBuf,
+    store: Store,
+    root: i64,
+    tracks: Vec<i64>,
+    albums: Vec<i64>,
+}
+
+fn fixture(count: usize) -> Result<Fixture> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    let media = temp.path().join("set");
+    for n in 1..=2 {
+        let dir = media.join(format!("CD{n}"));
+        fs::create_dir_all(&dir)?;
+        let mut sheet = format!("TITLE \"Program (CD{n})\"\nFILE image.wav WAVE\n");
+        audio::tests::fixture(&dir.join("image.wav"), 32000, 64000);
+        for at in 0..count {
+            use std::fmt::Write;
+            writeln!(
+                &mut sheet,
+                "TRACK {:02} AUDIO\nINDEX 01 00:00:{at:02}",
+                at + 1
+            )?;
+        }
+        fs::write(dir.join("disc.cue"), sheet)?;
+    }
+    let mut store = Store::open(&profile.join("library.sqlite3"))?;
+    let root = store.add_root(&media)?;
+    let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    assert_eq!(scan.tracks, 2 * count);
+    let tracks = store
+        .db
+        .prepare("SELECT id FROM tracks WHERE present ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let albums = store
+        .albums(Some(root), "")?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    Ok(Fixture {
+        _temp: temp,
+        profile,
+        media,
+        store,
+        root,
+        tracks,
+        albums,
+    })
+}
+
+#[test]
+fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()> {
+    let mut f = fixture(65)?;
+    // An interpretation upgrade can retain the existing strong container authority.
+    f.store.db.execute(
+        "UPDATE files SET audio_scheme='previous-scheme',verified_audio=zeroblob(32) WHERE kind=0",
+        [],
+    )?;
+    let profile = &f.profile;
+    let c = Coordinator::open(profile, Default::default())?;
+    c.set_pressure(true);
+    let disc = owner(profile, f.albums[0], false)?;
+    let release = owner(profile, f.albums[1], true)?;
+    assert_eq!(release, owner(profile, f.albums[0], true)?);
+    let one = f.tracks[0];
+    let last = *f.tracks.last().unwrap();
+    let mix = f.store.create_playlist("Order", &[one, last, one])?;
+    for (name, scope, count) in [
+        ("track", Scope::Track(one), 1),
+        ("select", Scope::Selection(vec![one, last, one]), 2),
+        ("cd", Scope::Disc(disc), 65),
+        ("release", Scope::Release(release), 130),
+        ("mix", Scope::Playlist(mix), 2),
+        ("set", Scope::Collection(f.root), 130),
+        ("everything", Scope::Library, 130),
+    ] {
+        let id = submit(profile, &c, name, scope, Output::SpectralPreview, &|| true)?;
+        let status = c.status(id)?;
+        assert_eq!(
+            (status.total, status.queued),
+            (count, count),
+            "{name}: {status:?}"
+        );
+        assert!(c.request(id)?.sealed);
+    }
+    // A numeric ID in the other owner namespace is not a different release.
+    assert!(
+        submit(
+            profile,
+            &c,
+            "bad-owner",
+            Scope::Release(disc),
+            Output::SpectralPreview,
+            &|| true
+        )
+        .is_err()
+    );
+    let info = c
+        .requests(None, 32)?
+        .into_iter()
+        .find(|r| r.token == "bad-owner")
+        .unwrap();
+    assert!(!info.sealed);
+    assert!(info.resolution_error.is_some());
+    Ok(())
+}
+
+#[test]
+fn retry_uses_sealed_membership_and_rejects_replaced_media_and_sheets() -> Result<()> {
+    let mut f = fixture(2)?;
+    let source = f.media.join("CD1/image.wav");
+    let sheet = f.media.join("CD1/disc.cue");
+    let hidden = source.with_extension("offline");
+    let media_key = super::super::path_key(&source);
+    let one: i64 = f.store.db.query_row(
+        "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source WHERE f.path_key=? AND t.part=1",
+        [media_key],
+        |r| r.get(0),
+    )?;
+    let mix = f.store.create_playlist("Working set", &[one, one])?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    c.set_pressure(true);
+    fs::rename(&source, &hidden)?;
+    let id = submit(
+        &f.profile,
+        &c,
+        "offline",
+        Scope::Playlist(mix),
+        Output::SpectralPreview,
+        &|| true,
+    )?;
+    assert_eq!(c.status(id)?.unavailable, 1);
+    f.store
+        .db
+        .execute("DELETE FROM playlists WHERE id=?", [mix])?;
+    assert_eq!(
+        submit(
+            &f.profile,
+            &c,
+            "offline",
+            Scope::Playlist(mix),
+            Output::SpectralPreview,
+            &|| true
+        )?,
+        id
+    );
+    fs::rename(&hidden, &source)?;
+    let previous = fs::read(&source)?;
+    let mut changed = previous.clone();
+    *changed.last_mut().unwrap() ^= 0x40;
+    let stamp = fs::metadata(&source)?.modified()?;
+    fs::write(&source, changed)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&source)?
+        .set_modified(stamp)?;
+    retry(&f.profile, &c, id, &|| true)?;
+    assert_eq!(c.status(id)?.outdated, 1);
+    fs::write(&source, previous)?;
+    let text = fs::read_to_string(&sheet)?;
+    let modified = fs::metadata(&sheet)?.modified()?;
+    fs::write(&sheet, text.replace("CD1", "CD2"))?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&sheet)?
+        .set_modified(modified)?;
+    retry(&f.profile, &c, id, &|| true)?;
+    assert_eq!(c.status(id)?.outdated, 1);
+    fs::write(&sheet, text)?;
+    retry(&f.profile, &c, id, &|| true)?;
+    assert_eq!(c.status(id)?.queued, 1);
+    Ok(())
+}
+
+#[test]
+fn membership_snapshot_releases_catalog_before_opening_sources() -> Result<()> {
+    let mut f = fixture(2)?;
+    let one = f.tracks[0];
+    let mix = f.store.create_playlist("Working", &[one, one])?;
+    let (mut db, _) = catalog(&f.profile)?;
+    snapshot(&mut db, Membership::Scope(&Scope::Playlist(mix)), &|| true)?;
+    f.store
+        .db
+        .execute("DELETE FROM playlists WHERE id=?", [mix])?;
+    // The catalog writer can checkpoint its WAL before the snapshot does any media I/O.
+    let busy: i64 = f
+        .store
+        .db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    assert_eq!(busy, 0);
+    let mut seen = Vec::new();
+    resolve(
+        &db,
+        &Scope::Playlist(mix),
+        Output::SpectralPreview,
+        &|| true,
+        |page| {
+            for m in page {
+                let ResolvedMember::Bound(m) = m else {
+                    anyhow::bail!("Expected a bound snapshot member")
+                };
+                seen.push(m.recording);
+            }
+            Ok(())
+        },
+    )?;
+    assert_eq!(seen, [one]);
+    Ok(())
+}
+
+#[test]
+fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Result<()> {
+    let mut f = fixture(2)?;
+    let chapter = f
+        .store
+        .db
+        .query_row("SELECT id FROM tracks WHERE part=2 LIMIT 1", [], |r| {
+            r.get(0)
+        })?;
+    let scope = Scope::Region {
+        recording: chapter,
+        first: 3,
+        end: 1003,
+    };
+    let (mut db, _) = catalog(&f.profile)?;
+    snapshot(&mut db, Membership::Scope(&scope), &|| true)?;
+    resolve(&db, &scope, Output::RegionalStems, &|| true, |members| {
+        let [ResolvedMember::Bound(m)] = members else {
+            anyhow::bail!("Expected the second chapter")
+        };
+        // INDEX 01 at 1/75 s maps to frame 427 at 32 kHz.
+        assert_eq!(m.target.interval(), 430..1430);
+        Ok(())
+    })?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    c.set_pressure(true);
+    let outside = Scope::Region {
+        recording: chapter,
+        first: 0,
+        end: 64_000,
+    };
+    let id = submit(
+        &f.profile,
+        &c,
+        "outside",
+        outside,
+        Output::RegionalStems,
+        &|| true,
+    )?;
+    assert_eq!(c.status(id)?.failed, 1);
+    let path = f.media.join("long.wav");
+    audio::tests::fixture(
+        &path,
+        32000,
+        analysis_core::MAX_REGIONAL_FRAMES as usize + 8,
+    );
+    index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
+    let long = f.store.db.query_row(
+        "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source WHERE f.path_key=?",
+        [super::super::path_key(&path)],
+        |r| r.get(0),
+    )?;
+    let mixed = submit(
+        &f.profile,
+        &c,
+        "mixed-regions",
+        Scope::Selection(vec![long, chapter]),
+        Output::RegionalStems,
+        &|| true,
+    )?;
+    let status = c.status(mixed)?;
+    assert_eq!((status.queued, status.failed), (1, 1));
+    let short = Scope::Region {
+        recording: long,
+        first: 12_000,
+        end: 44_000,
+    };
+    let id = submit(
+        &f.profile,
+        &c,
+        "window",
+        short,
+        Output::RegionalStems,
+        &|| true,
+    )?;
+    assert_eq!(c.status(id)?.queued, 1);
+    Ok(())
+}
+
+#[test]
+fn headless_commands_submit_drain_and_observe_the_active_profile() -> Result<()> {
+    let f = fixture(2)?;
+    let invoke = |command: &str| -> Result<Vec<serde_json::Value>> {
+        let args = command
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut bytes = Vec::new();
+        crate::analysis_cli::execute(&f.profile, &args, &mut bytes)?;
+        String::from_utf8(bytes)?
+            .lines()
+            .map(|line| Ok(serde_json::from_str(line)?))
+            .collect()
+    };
+    let command = format!("submit inspect stems region {} 10 100", f.tracks[0]);
+    let submitted = invoke(&command)?;
+    assert_eq!(submitted.len(), 2);
+    let id = submitted[0]["id"].as_i64().unwrap();
+    assert_eq!(submitted[1]["sealed"], true);
+    assert_eq!(invoke(&command)?[0]["id"], id);
+    let executor = Coordinator::open(&f.profile, Default::default())?;
+    assert_eq!(
+        invoke(&format!("status {id}"))?[0]["request"]["token"],
+        "inspect"
+    );
+    assert_eq!(
+        invoke(&format!("activity {id}"))?[0][0]["recording"],
+        f.tracks[0]
+    );
+    assert_eq!(invoke("list")?[0][0]["id"], id);
+    assert!(invoke(&format!("pause {id}")).is_err());
+    drop(executor);
+    let drained = invoke(&format!("run {id}"))?;
+    assert_eq!(drained[0]["fulfilled"], 1, "{drained:?}");
+    assert!(invoke("submit invalid stems region 1 4 4").is_err());
+    Ok(())
+}
+
+#[test]
+fn incompatible_catalog_preserves_profile_on_headless_submit() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let db = Connection::open(&path)?;
+    db.execute_batch("PRAGMA user_version=1; CREATE TABLE marker(value TEXT)")?;
+    drop(db);
+    let before = fs::read(&path)?;
+    let args = ["submit", "guard", "preview", "library"].map(str::to_owned);
+    assert!(crate::analysis_cli::execute(dir.path(), &args, &mut Vec::new()).is_err());
+    assert_eq!(fs::read(&path)?, before);
+    assert!(!dir.path().join("analysis.sqlite3").exists());
+    Ok(())
+}
+
+#[test]
+fn interrupted_resolution_recovers_other_scopes_after_a_playlist_is_deleted() -> Result<()> {
+    let empty = tempfile::tempdir()?;
+    let idle = Coordinator::open(empty.path(), Default::default())?;
+    recover_pending(empty.path(), &idle, &|| true)?;
+    assert!(!empty.path().join("library.sqlite3").exists());
+    let mut f = fixture(2)?;
+    let mix = f.store.create_playlist("Working", &f.tracks)?;
+    let catalog = catalog_instance(&f.profile)?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    let deleted = c.begin_scope(
+        "gone",
+        catalog,
+        Scope::Playlist(mix),
+        Output::SpectralPreview,
+    )?;
+    let good = c.begin_scope("library", catalog, Scope::Library, Output::SpectralPreview)?;
+    let cancel = c.begin_scope(
+        "unsealed",
+        catalog,
+        Scope::Track(f.tracks[0]),
+        Output::SpectralPreview,
+    )?;
+    c.control(cancel.id, Control::Cancel)?;
+    drop(c);
+    f.store
+        .db
+        .execute("DELETE FROM playlists WHERE id=?", [mix])?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    c.set_pressure(true);
+    assert!(recover_pending(&f.profile, &c, &|| true).is_err());
+    assert!(c.request(deleted.id)?.resolution_error.is_some());
+    assert!(c.request(good.id)?.sealed);
+    assert_eq!(c.status(good.id)?.queued, 4);
+    assert!(!c.request(cancel.id)?.sealed);
+    retry(&f.profile, &c, cancel.id, &|| true)?;
+    assert!(c.request(cancel.id)?.sealed);
+    Ok(())
+}
+
+#[test]
+fn retry_completed_member_under_current_producer_preserves_the_other_owner() -> Result<()> {
+    verify_upgrade(Output::SpectralPreview)
+}
+
+#[test]
+fn retry_completed_summary_after_its_prerequisite_producer_changes() -> Result<()> {
+    verify_upgrade(Output::SpectralSummary)
+}
+
+fn verify_upgrade(output: Output) -> Result<()> {
+    let f = fixture(2)?;
+    let recording = f.tracks[0];
+    let limits = analysis_core::Limits {
+        cache_bytes: 0,
+        ..Default::default()
+    };
+    let c = Coordinator::open(&f.profile, limits)?;
+    let request = |token| {
+        submit(
+            &f.profile,
+            &c,
+            token,
+            Scope::Track(recording),
+            output,
+            &|| true,
+        )
+    };
+    let first = request("update this request")?;
+    let other = request("keep this historical result")?;
+    fn fulfilled(c: &Coordinator, id: RequestId) -> Result<()> {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let seq = c.sequence();
+            let status = c.status(id)?;
+            if status.fulfilled == 1 {
+                return Ok(());
+            }
+            ensure!(
+                status.outdated == 0 && status.failed == 0 && std::time::Instant::now() < until,
+                "Retry did not fulfill the sealed member: {status:?}"
+            );
+            c.wait_for_change(seq, Duration::from_millis(100))?;
+        }
+    }
+    fulfilled(&c, first)?;
+    drop(c);
+
+    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    // Model a database written by a retired binary using a real completed payload.
+    db.execute(
+        "UPDATE jobs SET producer=CASE WHEN engine='spectral' THEN 'retired-spectral' ELSE producer END,
+            key=randomblob(32), computation=randomblob(32)",
+        [],
+    )?;
+    let old = || -> Result<(i64, String, Vec<u8>, Vec<u8>)> {
+        Ok(db.query_row(
+            "SELECT j.id,j.producer,a.digest,a.data FROM members m JOIN jobs j ON m.job=j.id
+            JOIN artifacts a ON a.job=j.id WHERE m.request=? AND a.product=?",
+            params![other.0, output as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
+    };
+    let historical = old()?;
+    let c = Coordinator::open(&f.profile, limits)?;
+    assert_eq!(c.status(first)?.outdated, 1);
+    assert!(c.control(other, Control::Retry).is_err());
+    retry(&f.profile, &c, first, &|| true)?;
+    fulfilled(&c, first)?;
+    let current = c.activity(first, None, 2)?;
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].recording, recording);
+    assert_eq!(old()?, historical);
+    assert_eq!(c.status(other)?.outdated, 1);
+    assert!(c.activity(other, None, 1)?[0].available);
+    c.release(other)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM artifacts WHERE job=?",
+            [historical.0],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    assert_eq!(c.status(first)?.fulfilled, 1);
+    Ok(())
+}
+
+#[test]
+fn retry_of_paused_dependent_finds_relocated_prerequisite_in_one_catalog_pass() -> Result<()> {
+    let mut f = fixture(2)?;
+    let dir = f.media.join("CD1");
+    let source = dir.join("image.wav");
+    let track = f.store.db.query_row(
+        "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source WHERE f.path_key=? AND t.part=1",
+        [super::super::path_key(&source)],
+        |r| r.get(0),
+    )?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    c.set_pressure(true);
+    let id = submit(
+        &f.profile,
+        &c,
+        "summary",
+        Scope::Track(track),
+        Output::SpectralSummary,
+        &|| true,
+    )?;
+    let moved = f.media.join("Relocated CD1");
+    fs::rename(&dir, &moved)?;
+    c.set_pressure(false);
+    let wait = |done: &dyn Fn(&analysis_core::Status) -> bool| -> Result<()> {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let seq = c.sequence();
+            let status = c.status(id)?;
+            if done(&status) {
+                return Ok(());
+            }
+            ensure!(
+                std::time::Instant::now() < until,
+                "Unexpected summary status {status:?}"
+            );
+            c.wait_for_change(seq, Duration::from_millis(100))?;
+        }
+    };
+    wait(&|s| s.unavailable == 1)?;
+    c.control(id, Control::Pause)?;
+    let member = c.activity(id, None, 1)?.remove(0);
+    assert_eq!(member.state, "paused");
+    assert!(member.needs_reconciliation);
+    index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
+    retry(&f.profile, &c, id, &|| true)?;
+    wait(&|s| s.fulfilled == 1)?;
+    assert_eq!(c.activity(id, None, 1)?[0].recording, track);
+    Ok(())
+}

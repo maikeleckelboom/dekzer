@@ -1,0 +1,225 @@
+//! Explicit release inspection for direct and indexed browsing. Automatic UI
+//! browsing never starts an inventory or hashes a collection.
+use crate::{
+    collection::{Discs, Shelf},
+    discovery, library,
+    release::artwork::Scope,
+    store::{AlbumId, Store},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{cell::Cell, collections::HashMap, path::Path};
+
+/// Use the same enriched tracks, program deduplication and release grouping as
+/// direct browsing. Reject a partial musical scope before interpreting its artwork.
+pub(crate) struct DirectRelease {
+    pub scope: Scope,
+    pub notices: Vec<String>,
+    pub picture_sources: crate::store::PictureSources,
+}
+
+pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<DirectRelease> {
+    let root = std::path::absolute(root)?;
+    let mut tracks = Vec::new();
+    let mut issue = None;
+    let mut notices = Vec::new();
+    let folders = Cell::new(0);
+    let entries = Cell::new(0);
+    let exhausted = Cell::new(false);
+    let alive = || active() && !exhausted.get();
+    discovery::scan_with(
+        &root,
+        true,
+        None,
+        &alive,
+        &mut |batch| {
+            if let Some(path) = batch.incomplete.first().or(batch.failed_sheets.first()) {
+                issue.get_or_insert_with(|| {
+                    format!("Incomplete musical structure at {}", path.display())
+                });
+            }
+            for (index, track) in batch.rows {
+                if index >= library::GROUPED_FILES {
+                    exhausted.set(true);
+                    return false;
+                }
+                if index == tracks.len() {
+                    tracks.push(track)
+                } else {
+                    tracks[index] = track
+                }
+            }
+            true
+        },
+        &mut |folder| {
+            folders.set(folders.get() + 1);
+            if folders.get() > 256 {
+                exhausted.set(true);
+                bail!("Too many folders for one release");
+            }
+            let listing = library::browse_while(folder, || {
+                entries.set(entries.get() + 1);
+                if entries.get() > 65_536 {
+                    exhausted.set(true);
+                }
+                alive()
+            })?;
+            notices.extend(listing.notices.iter().take(256 - notices.len()).cloned());
+            Ok(listing)
+        },
+    );
+    ensure!(alive(), "Release discovery canceled or over budget");
+    if let Some(issue) = issue {
+        bail!(issue)
+    }
+    let discs = Discs::group(tracks.iter().flatten(), &HashMap::new(), &root);
+    let exclusive = discs.len() == 1;
+    let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
+        Shelf::Release(r) => Some(r.discs.clone()),
+        Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
+        _ => None,
+    });
+    let members = releases
+        .next()
+        .context("No authored release in this folder")?;
+    ensure!(
+        releases.next().is_none(),
+        "Several editions share this scope. Inspect a single disc folder or a catalog member."
+    );
+    let folders = members.iter().map(|d| {
+        let number = d
+            .release
+            .as_ref()
+            .map(|r| r.number)
+            .or_else(|| d.tracks.first().and_then(|t| t.disc_number))
+            .unwrap_or(1);
+        (number, d.id.folder().expect("direct disc").to_owned())
+    });
+    let mut scope = Scope::from_discs(folders).map_err(anyhow::Error::msg)?;
+    if exclusive {
+        scope.include_exclusive_parent(&root);
+    }
+    let source_paths = members
+        .iter()
+        .flat_map(|d| d.tracks.iter().map(|t| t.source.clone()))
+        .collect::<std::collections::BTreeSet<_>>();
+    let more = source_paths.len() > 512;
+    let files = source_paths
+        .into_iter()
+        .take(512)
+        .map(|path| crate::store::PictureSource { id: None, path })
+        .collect();
+    Ok(DirectRelease {
+        scope,
+        notices,
+        picture_sources: crate::store::PictureSources { files, more },
+    })
+}
+#[cfg(test)]
+fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {
+    Ok(direct_release(root, active)?.scope)
+}
+pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
+    let mut scope =
+        Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)?;
+    if let Some(parent) = store.artwork_parent(member, scope.root())? {
+        scope.include_exclusive_parent(&parent);
+    }
+    Ok(scope)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        release::artwork::{self, Budget, Conventions, Role},
+        store::index_root,
+    };
+    use std::fs;
+
+    #[test]
+    fn recovered_sheet_keeps_its_notice_and_release_artwork_scope() -> Result<()> {
+        use lofty::{
+            config::WriteOptions,
+            prelude::*,
+            tag::{Tag, TagType},
+        };
+        let music = tempfile::tempdir()?;
+        let audio = music.path().join("harbor_mix.wav");
+        crate::audio::tests::fixture(&audio, 32000, 64000);
+        let mut tags = Tag::new(TagType::Id3v2);
+        tags.set_title("Harbor Mix".into());
+        tags.save_to_path(&audio, WriteOptions::default())?;
+        let sheet = music.path().join("harbor_mix.cue");
+        fs::write(
+            &sheet,
+            "TITLE \"Harbor Mix\"\nFILE \"Harbor - Mix.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+        )?;
+        let release = direct_release(music.path(), &|| true)?;
+        assert_eq!(release.scope.root(), music.path());
+        assert!(
+            release
+                .notices
+                .iter()
+                .any(|message| message.contains("Matched missing FILE"))
+        );
+        fs::remove_file(audio)?;
+        assert!(direct_release(music.path(), &|| true).is_err());
+        Ok(())
+    }
+    #[test]
+    fn direct_and_indexed_release_inventory_match_for_nonlocal_cue_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let music = temp.path().join("release");
+        let audio = temp.path().join("audio");
+        fs::create_dir(&audio).unwrap();
+        for n in 1..=2 {
+            let folder = music.join(format!("CD{n}"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(audio.join(format!("disc{n}.flac")), format!("fixture {n}")).unwrap();
+            fs::write(folder.join("disc.cue"),format!("TITLE \"Volume (CD{n})\"\nFILE \"../../audio/disc{n}.flac\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n")).unwrap();
+        }
+        fs::write(audio.join("front.jpg"), []).unwrap();
+        fs::create_dir(music.join("Covers")).unwrap();
+        fs::write(music.join("Covers/CD2 Back.jpg"), []).unwrap();
+        fs::write(music.join("collection-proof.jpg"), []).unwrap();
+        let mut store = Store::memory();
+        let root = store.add_root(&music).unwrap();
+        index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        let album = store.albums(Some(root), "").unwrap().remove(0).id;
+        let observe =
+            |scope| artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
+        let direct = observe(direct_scope(&music, &|| true).unwrap());
+        assert_eq!(direct, observe(indexed_scope(&store, album).unwrap()));
+        assert!(direct.issues.is_empty());
+        assert_eq!(direct.assets.len(), 2);
+        assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
+    }
+    /// Explicit Windows acceptance against a supplied release. All generated
+    /// catalog state belongs to this test and media are only opened for reading.
+    #[test]
+    #[ignore = "requires DEKZER_ARTWORK_RELEASE to identify a local release"]
+    fn read_only_release_inventory_matches_disposable_catalog() {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("DEKZER_ARTWORK_RELEASE").expect("release folder"),
+        );
+        let direct = direct_scope(&path, &|| true).unwrap();
+        let mut store = Store::memory();
+        let root = store.add_root(&path).unwrap();
+        let result = index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        assert!(result.complete);
+        let albums = store.albums(Some(root), "").unwrap();
+        let indexed = indexed_scope(&store, albums[0].id).unwrap();
+        let scan = |scope: &Scope| {
+            artwork::inventory(scope, &Conventions::default(), Budget::default(), || true)
+        };
+        let a = scan(&direct);
+        let b = scan(&indexed);
+        assert!(a.issues.is_empty());
+        assert_eq!(a, b);
+        println!(
+            "{} members, {} candidates, {} proof images",
+            albums.len(),
+            a.assets.len(),
+            a.assets.iter().filter(|a| a.role == Role::Proof).count()
+        );
+    }
+}

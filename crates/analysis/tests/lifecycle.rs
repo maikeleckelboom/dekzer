@@ -1,0 +1,604 @@
+#[path = "lifecycle/dependencies.rs"]
+mod dependencies;
+#[path = "lifecycle/regional_retention.rs"]
+mod regional_retention;
+
+use analysis_core::{
+    BoundSource, Control, Coordinator, CueSpan, Limits, Member, Output, RequestId, Status, Target,
+};
+use anyhow::{Result, ensure};
+use rusqlite::Connection;
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+const CATALOG: [u8; 16] = [1; 16];
+fn audio(path: &Path, frames: u32, seed: u32) -> Result<()> {
+    let mut f = std::io::BufWriter::new(File::create(path)?);
+    f.write_all(b".snd")?;
+    for field in [24, frames * 4, 3, 32000, 2] {
+        f.write_all(&field.to_be_bytes())?;
+    }
+    for n in 0..frames {
+        for stride in [23, 317] {
+            let v = ((n.wrapping_mul(stride) + seed) % 32767) as i16;
+            f.write_all(&v.to_be_bytes())?;
+        }
+    }
+    f.flush()?;
+    Ok(())
+}
+fn submit(c: &Coordinator, token: &str, r: i64, t: &Target, o: Output) -> Result<RequestId> {
+    c.submit(
+        token,
+        CATALOG,
+        [Member {
+            recording: r,
+            target: t.clone(),
+        }],
+        o,
+    )
+}
+fn wait(c: &Coordinator, id: RequestId, test: impl Fn(&Status) -> bool) -> Result<Status> {
+    let start = Instant::now();
+    loop {
+        let s = c.status(id)?;
+        if test(&s) {
+            return Ok(s);
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(30),
+            "Timed out: {s:?}, {:?}",
+            c.activity(id, None, 8)?
+        );
+        thread::sleep(Duration::from_millis(8));
+    }
+}
+#[test]
+fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let media = d.path().join("disc.au");
+    audio(&media, 96000, 1)?;
+    let target = Target::bind(&media, None, CueSpan::default())?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    assert!(Coordinator::open(&profile, Default::default()).is_err());
+    c.set_pressure(true);
+    let id = submit(&c, "playlist-1", 7, &target, Output::SpectralPreview)?;
+    let members = || {
+        [7, 7, 9].map(|recording| Member {
+            recording,
+            target: target.clone(),
+        })
+    };
+    let batch = c.submit("selection", CATALOG, members(), Output::SpectralPreview)?;
+    assert_eq!(
+        batch,
+        c.submit("selection", CATALOG, members(), Output::SpectralPreview)?
+    );
+    assert!(submit(&c, "selection", 11, &target, Output::SpectralPreview).is_err());
+    let other = c.submit("selection", [2; 16], members(), Output::SpectralPreview)?;
+    assert_ne!(other, batch);
+    c.control(id, Control::Cancel)?;
+    let transient = c.lease(&target, Output::SpectralPreview)?;
+    drop(transient);
+    assert_eq!(c.status(batch)?.queued, 2);
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    wait(&c, batch, |s| s.fulfilled == 2)?;
+    assert_eq!(c.status(id)?.canceled, 1);
+    let preview = c.preview(&target)?.unwrap();
+    assert!(preview.columns(64)?.all(|c| c.rgb.is_some()));
+    let bands = c.preview_powers(&target)?.unwrap();
+    assert!(!bands.powers.is_empty());
+    assert!(bands.powers.iter().all(|v| v.is_finite() && *v >= 0.));
+    assert!(c.overview(&target)?.is_none());
+    assert_eq!(c.activity(batch, None, 1)?[0].attempt, 1);
+    c.release(batch)?;
+    fs::remove_file(&media)?;
+    let warm = submit(&c, "offline retained", 20, &target, Output::SpectralPreview)?;
+    assert_eq!(c.status(warm)?.fulfilled, 1);
+    assert_eq!(c.status(other)?.fulfilled, 2);
+    assert_eq!(c.activity(warm, None, 1)?[0].attempt, 1);
+    Ok(())
+}
+
+#[test]
+fn same_stamp_replacement_is_outdated_and_unavailable_can_retry() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("disc.au");
+    audio(&path, 8000, 1)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let modified = fs::metadata(&path)?.modified()?;
+    let c = Coordinator::open(&d.path().join("profile"), Default::default())?;
+    c.set_pressure(true);
+    let old = submit(&c, "before edit", 1, &t, Output::SpectralPreview)?;
+    audio(&path, 8000, 19)?;
+    File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(modified)?;
+    c.set_pressure(false);
+    wait(&c, old, |s| s.outdated == 1)?;
+    assert!(c.preview(&t)?.is_none());
+    let fresh = Target::bind(&path, None, CueSpan::default())?;
+    c.set_pressure(true);
+    let id = submit(&c, "after edit", 1, &fresh, Output::SpectralPreview)?;
+    let moved = d.path().join("moved.au");
+    fs::rename(&path, &moved)?;
+    c.set_pressure(false);
+    wait(&c, id, |s| s.unavailable == 1)?;
+    let relocated = Target::bind(&moved, None, CueSpan::default())?;
+    let lease = c.lease(&relocated, Output::SpectralPreview)?;
+    let _ = lease.wait_preview(&|| true)?;
+    assert_eq!(wait(&c, id, |s| s.fulfilled == 1)?.failed, 0);
+    Ok(())
+}
+
+#[test]
+fn chapter_shared_decode_matches_independent_stereo_measurement() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("cue.au");
+    audio(&path, 96000, 122)?;
+    let bound = BoundSource::open(&path, None)?;
+    let intervals = [(0, 79), (79, 171), (171, 225)];
+    let targets = intervals.map(|(start, end)| {
+        bound
+            .target(CueSpan {
+                start,
+                end: Some(end),
+            })
+            .unwrap()
+    });
+    let c = Coordinator::open(&d.path().join("profile"), Limits::default())?;
+    c.set_pressure(true);
+    let members = targets.iter().enumerate().map(|(i, target)| Member {
+        recording: i as i64,
+        target: target.clone(),
+    });
+    let id = c.submit("release", CATALOG, members, Output::WaveformOverview)?;
+    c.set_pressure(false);
+    wait(&c, id, |s| s.fulfilled == 3)?;
+    for (i, t) in targets.iter().enumerate() {
+        let a = c.overview(t)?.unwrap();
+        let other = Coordinator::open(&d.path().join(i.to_string()), Default::default())?;
+        let one = submit(&other, "chapter", 1, t, Output::WaveformOverview)?;
+        wait(&other, one, |s| s.fulfilled == 1)?;
+        assert_eq!(a, other.overview(t)?.unwrap());
+    }
+    fs::remove_file(path)?;
+    let lease = c.lease(&targets[1], Output::SpectralPreview)?;
+    let _ = lease.wait_preview(&|| true)?; // Derive from the full measurement while offline.
+    Ok(())
+}
+
+#[test]
+fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("short.au");
+    audio(&path, 14000, 1)?;
+    let target = Target::bind(&path, None, CueSpan::default())?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(
+        &profile,
+        Limits {
+            storage_bytes: 2,
+            cache_bytes: 0,
+            ..Limits::default()
+        },
+    )?;
+    let id = submit(&c, "retained", 1, &target, Output::SpectralPreview)?;
+    wait(&c, id, |s| s.failed == 1)?;
+    assert!(c.preview(&target)?.is_none());
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    c.control(id, Control::Retry)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    drop(c);
+    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    db.execute("UPDATE artifacts SET data=zeroblob(length(data))", [])?;
+    drop(db);
+    let c = Coordinator::open(&profile, Default::default())?;
+    assert!(c.preview(&target).is_err());
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert!(c.preview(&target)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
+{
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("stems.au");
+    audio(&path, 65000, 1)?;
+    let target = BoundSource::open(&path, None)?.frames(16000, 38221)?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(
+        &profile,
+        Limits {
+            storage_bytes: 20000,
+            cache_bytes: 0,
+            ..Limits::default()
+        },
+    )?;
+    let id = submit(&c, "region", 3, &target, Output::RegionalStems)?;
+    wait(&c, id, |s| s.failed == 1)?;
+    assert_eq!(c.stem_coverage(&target)?, Some(16000..16384));
+    let before = c.stem_chunk(&target, 16000)?.unwrap().samples;
+    assert!(c.stem_chunk(&target, 16384)?.is_none());
+    assert!(c.activity(id, None, 1)?[0].completed > 1);
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    c.control(id, Control::Retry)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
+    assert_eq!(before, c.stem_chunk(&target, 16000)?.unwrap().samples);
+    let mut at = 16000;
+    while let Some(chunk) = c.stem_chunk(&target, at)? {
+        assert_eq!(chunk.frames.start, at);
+        for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
+            for (stride, residual) in [(23, l), (317, r)] {
+                let input = (((frame * stride + 1) % 32767) as f32) / 32768.;
+                assert!((center + residual - input).abs() < 2e-6);
+            }
+        }
+        at = chunk.frames.end;
+    }
+    assert_eq!(at, target.interval().end);
+    Ok(())
+}
+
+#[test]
+fn short_visible_work_finishes_while_a_longer_decode_keeps_its_attempt() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let long_path = dir.path().join("mix.au");
+    let short_path = dir.path().join("single.au");
+    audio(&long_path, 3_000_000, 1)?;
+    audio(&short_path, 8000, 3)?;
+    let long = Target::bind(&long_path, None, CueSpan::default())?;
+    let short = Target::bind(&short_path, None, CueSpan::default())?;
+    let c = Coordinator::open(&dir.path().join("profile"), Default::default())?;
+    let request = submit(&c, "long mix", 3, &long, Output::SpectralPreview)?;
+    wait(&c, request, |s| s.running == 1)?;
+    let lease = c.lease(&short, Output::SpectralPreview)?;
+    let _ = lease.wait_preview(&|| true)?;
+    let long_status = c.status(request)?;
+    assert_eq!(long_status.running, 1, "{long_status:?}");
+    assert_eq!(c.activity(request, None, 1)?[0].attempt, 1);
+    c.control(request, Control::Cancel)?;
+    let sibling = BoundSource::open(&long_path, None)?.frames(0, 8000)?;
+    let c = Coordinator::open(&dir.path().join("shared cue profile"), Default::default())?;
+    c.set_pressure(true);
+    let request = submit(&c, "whole disc", 3, &long, Output::SpectralPreview)?;
+    let lease = c.lease(&sibling, Output::SpectralPreview)?;
+    c.set_pressure(false);
+    let _ = lease.wait_preview(&|| true)?;
+    assert_eq!(c.status(request)?.running, 1);
+    c.control(request, Control::Cancel)?;
+
+    Ok(())
+}
+
+#[test]
+fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("single.au");
+    audio(&path, 8000, 55)?;
+    let target = Target::bind(&path, None, CueSpan::default())?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    c.set_pressure(true);
+    let compact = submit(&c, "compact", 1, &target, Output::SpectralPreview)?;
+    let full = submit(&c, "full", 1, &target, Output::WaveformOverview)?;
+    drop(c);
+    // Simulate process death after claiming and a fault in the second insert.
+    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    db.execute(
+        "UPDATE jobs SET state='running',attempt=4,completed=177",
+        [],
+    )?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON artifacts WHEN new.product=2
+        BEGIN SELECT RAISE(ABORT,'Injected disk failure'); END;",
+    )?;
+    drop(db);
+    let c = Coordinator::open(&profile, Default::default())?;
+    wait(&c, full, |s| s.failed == 1)?;
+    assert_eq!(c.activity(full, None, 1)?[0].attempt, 5);
+    assert_eq!(c.status(compact)?.failed, 1);
+    assert!(c.preview(&target)?.is_none() && c.overview(&target)?.is_none());
+    drop(c);
+    Connection::open(profile.join("analysis.sqlite3"))?
+        .execute_batch("DROP TRIGGER fail_second")?;
+    let c = Coordinator::open(&profile, Default::default())?;
+    c.control(full, Control::Retry)?;
+    wait(&c, full, |s| s.fulfilled == 1)?;
+    assert_eq!(c.status(compact)?.fulfilled, 1);
+    Ok(())
+}
+
+#[test]
+fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -> Result<()> {
+    use media_core::{MediaSource, StereoMix};
+    use waveform_core::{
+        Analyzer, FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
+        analysis::ChannelPower,
+        thumbnail::{Appearance, ThumbnailKey},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../media_core/tests/fixtures/edit.m4a")
+        .canonicalize()?;
+    let source = BoundSource::open(&path, None)?;
+    let intervals = [1701..5932, 15667..20101, 19117..33000];
+    let targets = intervals
+        .clone()
+        .map(|r| source.frames(r.start, r.end).unwrap());
+    let mut reference = MediaSource::open(&path)?.reconstruct_while(None, 0, &|| true)?;
+    let mut pcm = Vec::new();
+    let mut mix = StereoMix::default();
+    while let Some(block) = reference.next_block()? {
+        mix.visit(block.layout, block.samples, |pair| pcm.push(pair))?;
+    }
+    let c = Coordinator::open(&dir.path().join("joined"), Default::default())?;
+    c.set_pressure(true);
+    let id = c.submit(
+        "cue",
+        CATALOG,
+        targets.iter().enumerate().map(|(i, target)| Member {
+            recording: i as i64,
+            target: target.clone(),
+        }),
+        Output::WaveformOverview,
+    )?;
+    c.set_pressure(false);
+    wait(&c, id, |s| s.fulfilled == 3)?;
+    for (range, target) in intervals.into_iter().zip(&targets) {
+        let rate = SampleRate::new(source.sample_rate())?;
+        let segment = Segment::new(
+            SourceKey::new(1, 1),
+            SourceInfo::new(rate, pcm.len() as u64)?,
+            FrameRange::new(range.start, range.end)?,
+        )?;
+        let key = ThumbnailKey::new(segment, Appearance::Spectral(ChannelPower::Stereo))?;
+        let mut analyzer = Analyzer::new(rate, &key.measurement())?;
+        analyzer.push(&pcm[range.start as usize..range.end as usize])?;
+        assert_eq!(c.overview(target)?.unwrap(), analyzer.finish()?);
+        let one = Coordinator::open(
+            &dir.path().join(range.start.to_string()),
+            Default::default(),
+        )?;
+        let r = submit(&one, "solo", 1, target, Output::WaveformOverview)?;
+        wait(&one, r, |s| s.fulfilled == 1)?;
+        assert_eq!(one.overview(target)?.unwrap(), c.overview(target)?.unwrap());
+    }
+    let regional = source.frames(16000, 35000)?;
+    let profile = dir.path().join("stem region");
+    let limited = Coordinator::open(
+        &profile,
+        Limits {
+            storage_bytes: 20000,
+            cache_bytes: 0,
+            ..Default::default()
+        },
+    )?;
+    let id = submit(&limited, "stem", 1, &regional, Output::RegionalStems)?;
+    wait(&limited, id, |s| s.failed == 1)?;
+    drop(limited);
+    let resumed = Coordinator::open(&profile, Limits::default())?;
+    resumed.control(id, Control::Retry)?;
+    wait(&resumed, id, |s| s.fulfilled == 1)?;
+    let mut pos = regional.interval().start;
+    while let Some(chunk) = resumed.stem_chunk(&regional, pos)? {
+        for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
+            let expected = pcm[frame as usize];
+            assert!(
+                (center + l - expected[0]).abs() < 2e-6 && (center + r - expected[1]).abs() < 2e-6
+            );
+        }
+        pos = chunk.frames.end;
+    }
+    assert_eq!(pos, regional.interval().end);
+    Ok(())
+}
+
+#[test]
+fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("disc.au");
+    audio(&path, 40000, 5)?;
+    let target = BoundSource::open(&path, None)?.frames(16000, 34000)?;
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    let id = submit(&c, "stems", 1, &target, Output::RegionalStems)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    drop(c);
+    for fault in [
+        "DELETE FROM stem_chunks WHERE first=20480",
+        "UPDATE stem_chunks SET data=zeroblob(length(data)) WHERE first=20480",
+    ] {
+        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        db.execute(fault, [])?;
+        drop(db);
+        let c = Coordinator::open(&profile, Default::default())?;
+        c.set_pressure(true);
+        assert_eq!(c.stem_coverage(&target)?, Some(16000..20480));
+        assert!(c.stem_chunk(&target, 24576)?.is_none());
+        assert_eq!(c.status(id)?.fulfilled, 0);
+        c.set_pressure(false);
+        wait(&c, id, |s| s.fulfilled == 1)?;
+        assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable() -> Result<()> {
+    use analysis_core::{ResolvedMember as M, Scope};
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("song.au");
+    audio(&path, 8000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    let scope = Scope::Selection(vec![3, 1, 1, 2]);
+    let first = c.begin_scope(
+        "my selection",
+        CATALOG,
+        scope.clone(),
+        Output::SpectralPreview,
+    )?;
+    let member = |recording| {
+        M::Bound(Member {
+            recording,
+            target: t.clone(),
+        })
+    };
+    c.append_page(first, &[member(1)])?;
+    assert_eq!(c.status(first.id)?.resolving, 1);
+    assert_eq!(c.activity(first.id, None, 1)?[0].attempt, 0);
+    assert!(c.seal(first).is_err());
+    c.resolution_error(first, "Catalog snapshot expired")?;
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    let known = c.requests(None, 10)?;
+    assert_eq!(known.len(), 1);
+    assert!(!known[0].sealed);
+    assert_eq!(
+        known[0].resolution_error.as_deref(),
+        Some("Catalog snapshot expired")
+    );
+    assert_eq!(c.status(first.id)?.total, 0);
+    assert!(c.append_page(first, &[member(1)]).is_err());
+    let fresh = c.begin_scope(
+        "my selection",
+        CATALOG,
+        scope.clone(),
+        Output::SpectralPreview,
+    )?;
+    c.append_page(
+        fresh,
+        &[
+            member(1),
+            M::Unavailable {
+                recording: 2,
+                detail: "Disconnected volume".into(),
+            },
+            M::Outdated {
+                recording: 3,
+                detail: "Sheet changed".into(),
+            },
+        ],
+    )?;
+    assert!(c.append_page(fresh, &[member(4)]).is_err());
+    c.seal(fresh)?;
+    let s = wait(&c, fresh.id, |s| s.fulfilled == 1)?;
+    assert!(s.sealed);
+    assert_eq!((s.total, s.unavailable, s.outdated), (3, 1, 1));
+    let missing = c.activity(fresh.id, Some(1), 1)?;
+    assert!(!missing[0].bound && missing[0].work_state.is_none());
+    assert_eq!(missing[0].state, "unavailable");
+    assert!(
+        c.begin_scope("my selection", CATALOG, scope, Output::SpectralPreview)?
+            .sealed
+    );
+    assert!(c.append_page(fresh, &[member(4)]).is_err());
+    assert!(c.reconcile_page(fresh.id, [5; 16], &[member(2)]).is_err());
+    assert!(
+        c.reconcile_page(fresh.id, CATALOG, &[member(2), member(4)])
+            .is_err()
+    );
+    assert_eq!(c.status(fresh.id)?.unavailable, 1);
+    c.reconcile_page(fresh.id, CATALOG, &[member(2), member(3)])?;
+    assert_eq!(c.status(fresh.id)?.fulfilled, 3);
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    assert_eq!(c.status(fresh.id)?.fulfilled, 3);
+    assert_eq!(c.request(fresh.id)?.scope, Scope::Selection(vec![1, 2, 3]));
+    Ok(())
+}
+
+#[test]
+fn large_snapshot_pages_are_inert_until_sealed_and_counts_do_not_double_book_work() -> Result<()> {
+    use analysis_core::{MEMBER_PAGE, ResolvedMember as M, Scope};
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("disc.au");
+    audio(&path, 9000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let c = Coordinator::open(&d.path().join("profile"), Default::default())?;
+    let library = c.begin_scope(
+        "whole library",
+        CATALOG,
+        Scope::Library,
+        Output::SpectralPreview,
+    )?;
+    for page in 0..8 {
+        let entries = (0..MEMBER_PAGE)
+            .map(|row| {
+                let recording = (page * MEMBER_PAGE + row) as i64;
+                if row % 2 == 0 {
+                    M::Bound(Member {
+                        recording,
+                        target: t.clone(),
+                    })
+                } else {
+                    M::Unavailable {
+                        recording,
+                        detail: "Offline".into(),
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        c.append_page(library, &entries)?;
+    }
+    assert_eq!(c.status(library.id)?.resolving, (8 * MEMBER_PAGE) as u64);
+    assert!(c.preview(&t)?.is_none());
+    c.seal(library)?;
+    let s = wait(&c, library.id, |s| s.fulfilled == (4 * MEMBER_PAGE) as u64)?;
+    assert_eq!(s.unavailable, s.fulfilled);
+    assert_eq!(c.activity(library.id, None, 1)?[0].attempt, 1);
+    Ok(())
+}
+
+#[test]
+fn separate_readers_observe_the_executor_and_limits_have_strict_profile_defaults() -> Result<()> {
+    use analysis_core::AnalysisReader;
+    let d = tempfile::tempdir()?;
+    let profile = d.path().join("profile");
+    assert!(AnalysisReader::open(&profile).is_err());
+    assert!(!profile.exists());
+    let limits: Limits = serde_json::from_str(r#"{"chapter_window":2}"#)?;
+    assert_eq!(limits.chapter_window, 2);
+    assert_eq!(limits.cache_bytes, Limits::default().cache_bytes);
+    assert!(serde_json::from_str::<Limits>(r#"{"unknown_limit":1}"#).is_err());
+    let c = Coordinator::open(&profile, limits)?;
+    let reader = AnalysisReader::open(&profile)?;
+    assert!(reader.requests(None, 10)?.is_empty());
+    let path = d.path().join("disc.au");
+    audio(&path, 8000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    c.set_pressure(true);
+    let seq = c.sequence();
+    let id = submit(&c, "explicit", 1, &t, Output::SpectralPreview)?;
+    assert_ne!(seq, c.wait_for_change(seq, Duration::ZERO)?);
+    assert_eq!(reader.status(id)?.queued, 1);
+    assert_eq!(reader.request(id)?.token, "explicit");
+    c.set_pressure(false);
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert!(reader.activity(id, None, 1)?[0].available);
+    assert_eq!(
+        reader.availability(&t, Output::SpectralPreview)?.artifact,
+        analysis_core::ArtifactState::Committed
+    );
+    assert_eq!(
+        c.availability(&t, Output::WaveformOverview)?.artifact,
+        analysis_core::ArtifactState::Absent
+    );
+    drop(c);
+    assert_eq!(reader.status(id)?.fulfilled, 1);
+    Ok(())
+}

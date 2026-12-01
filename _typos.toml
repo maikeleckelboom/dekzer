@@ -8,6 +8,7 @@ extend-ignore-re = [
     '\b(?:caf|CAF|TAK)\b',                    # format names and extensions
     'NIN_(KEY)?SELECT',                    # Win32 notification constants
     'b"trak"',                             # ISO media box
+    'b"(?:TPE[12]|TPOS)"',                  # ID3v2 frame identifiers
     "Controllin' The Universe|Dominatin",   # published recording titles
     '\bPNGs\b',
 ]
