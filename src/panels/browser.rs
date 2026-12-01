@@ -1180,9 +1180,16 @@ impl Browser {
             }
             label
         });
+        let page = self.program_page()?;
+        let is_release = matches!(page, crate::collection::Page::Release(_));
+        let year = if is_release {
+            first.heading_year
+        } else {
+            first.year()
+        };
         let credit = [
             first.album_artist().map(str::to_owned),
-            first.year().map(|year| year.to_string()),
+            year.map(|year| year.to_string()),
         ]
         .into_iter()
         .flatten()
@@ -1197,8 +1204,6 @@ impl Browser {
         if discs.iter().all(|d| d.format() == first.format()) {
             holds.push(first.format().to_owned());
         }
-        let page = self.program_page()?;
-        let is_release = matches!(page, crate::collection::Page::Release(_));
         let action = if is_release {
             "Play Release"
         } else {

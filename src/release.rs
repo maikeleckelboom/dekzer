@@ -23,6 +23,20 @@ pub enum Ordered {
     Release(Vec<usize>),
 }
 
+impl Ordered {
+    pub fn indices(&self) -> &[usize] {
+        match self {
+            Self::Disc(index) => std::slice::from_ref(index),
+            Self::Release(indices) => indices,
+        }
+    }
+}
+
+pub fn agreed_year(mut years: impl Iterator<Item = Option<u32>>) -> Option<u32> {
+    let first = years.next()??;
+    years.all(|year| year == Some(first)).then_some(first)
+}
+
 pub fn ordered<K: Eq + Hash>(
     membership: impl IntoIterator<Item = Option<(K, u32)>>,
 ) -> Vec<Ordered> {
