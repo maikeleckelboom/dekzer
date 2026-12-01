@@ -185,22 +185,7 @@ impl Sources {
 /// enrichment needs, or `None` once `publish` refuses a batch or `alive`
 /// turns false. The listening browser and the library indexer share it, so
 /// both agree on what counts as a track.
-pub(crate) fn walk(
-    root: &Path,
-    recursive: bool,
-    alive: &dyn Fn() -> bool,
-    publish: &mut dyn FnMut(Batch) -> bool,
-) -> Option<Sources> {
-    walk_bounded(root, recursive, None, alive, publish, &mut |path| {
-        library::browse_while(path, alive)
-    })
-}
-
-/// Keep the interactive scan bounded even when a drive root was explicitly
-/// set to include subfolders. Indexing uses its own full walk.
-const BROWSER_FOLDER_LIMIT: usize = 16_384;
-
-fn walk_bounded(
+pub(crate) fn walk_bounded(
     root: &Path,
     recursive: bool,
     limit: Option<usize>,
@@ -270,6 +255,9 @@ fn walk_bounded(
     }
     Some(sources)
 }
+
+/// Limit an interactive walk even when a drive root explicitly includes subfolders.
+const BROWSER_FOLDER_LIMIT: usize = 16_384;
 
 fn scan(
     root: &Path,
@@ -452,8 +440,9 @@ pub(crate) fn tree_folder(
             (audio, sheets, claimed, true)
         }
     };
+    let mut reader = crate::cue::SheetReader::new(folder);
     let mut page = Some(library::browse_files(
-        folder,
+        |sheet| reader.read(sheet, alive),
         library::Folder {
             cover: listing.cover,
             notices: listing.notices,

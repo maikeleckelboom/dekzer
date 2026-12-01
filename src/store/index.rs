@@ -71,13 +71,18 @@ struct FileInfo {
     owner: Option<RootId>,
 }
 impl FileInfo {
-    fn read(
+    fn audio(path: &Path, root: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Self> {
+        let binding = media_core::VerifiedSource::open_while(path, alive).ok()?;
+        Self::from_verified(path, &binding, AUDIO, root, alive)
+    }
+
+    fn from_verified(
         path: &Path,
+        binding: &media_core::VerifiedSource,
         kind: i64,
         root: Option<(&str, RootId)>,
         alive: &dyn Fn() -> bool,
     ) -> Option<Self> {
-        let binding = media_core::VerifiedSource::open_while(path, alive).ok()?;
         let stamp = Stamp::read(path)?;
         path.to_str()?;
         let key = path_key(path);
@@ -97,6 +102,23 @@ impl FileInfo {
             owner,
         })
     }
+}
+
+fn read_sheet(
+    reader: &mut crate::cue::SheetReader<'_>,
+    path: &Path,
+    owner: Option<(&str, RootId)>,
+    alive: &dyn Fn() -> bool,
+) -> Result<(crate::cue::SheetProgram, FileInfo)> {
+    ensure!(
+        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
+        "Sheet exceeds 1 MiB"
+    );
+    let source = media_core::VerifiedSource::open_while(path, alive)?;
+    let program = reader.read_from(path, source.reader()?, alive)?;
+    let info = FileInfo::from_verified(path, &source, SHEET, owner, alive)
+        .with_context(|| format!("CUE observation changed at {}", path.display()))?;
+    Ok((program, info))
 }
 
 fn inside(folder: &str, key: &str) -> bool {
@@ -206,6 +228,17 @@ pub fn index_root(
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Summary> {
+    index_from_walk(store, root, cache, alive, progress, walk)
+}
+
+fn index_from_walk(
+    store: &mut Store,
+    root: RootId,
+    cache: Option<&Cache>,
+    alive: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+    discover: impl FnOnce(&Path, Option<(&str, RootId)>, &dyn Fn() -> bool) -> Option<Found>,
+) -> Result<Summary> {
     let db = &mut store.db;
     let (path, root_key): (String, String) = db
         .query_row(
@@ -222,11 +255,11 @@ pub fn index_root(
         |r| r.get(0),
     )?;
     progress(Progress::Walking);
-    let found = walk(&path, alive).ok_or(super::worker::Canceled)?;
+    let owner = Some((root_key.as_str(), root));
+    let mut found = discover(&path, owner, alive).ok_or(super::worker::Canceled)?;
     let mut uncertain = found.failed_sheets;
     // Every file the walk found, with its size and time.
     let groups = groups(found.tracks);
-    let owner = Some((root_key.as_str(), root));
     let mut files: HashMap<String, FileInfo> = HashMap::new();
     let mut by_path: HashMap<PathBuf, String> = HashMap::new();
     for g in &groups {
@@ -240,7 +273,12 @@ pub fn index_root(
             if by_path.contains_key(p) {
                 continue;
             }
-            if let Some(info) = FileInfo::read(p, kind, owner, alive) {
+            let observation = if kind == SHEET {
+                found.sheets.remove(p)
+            } else {
+                FileInfo::audio(p, owner, alive)
+            };
+            if let Some(info) = observation {
                 by_path.insert(p.clone(), info.key.clone());
                 files.entry(info.key.clone()).or_insert(info);
             } else {
@@ -508,37 +546,53 @@ pub fn index_root(
 
 struct Found {
     tracks: Vec<Arc<Track>>,
+    sheets: HashMap<PathBuf, FileInfo>,
     covers: HashMap<PathBuf, PathBuf>,
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
 }
-fn walk(root: &Path, alive: &dyn Fn() -> bool) -> Option<Found> {
+fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Found> {
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
+        sheets: HashMap::new(),
         covers: HashMap::new(),
         incomplete: vec![],
         failed_sheets: HashSet::new(),
     };
-    crate::discovery::walk(root, true, alive, &mut |batch| {
-        for (i, t) in batch.rows {
-            if i == slots.len() {
-                slots.push(t);
-            } else {
-                slots[i] = t;
+    crate::discovery::walk_bounded(
+        root,
+        true,
+        None,
+        alive,
+        &mut |batch| {
+            for (i, t) in batch.rows {
+                if i == slots.len() {
+                    slots.push(t);
+                } else {
+                    slots[i] = t;
+                }
             }
-        }
-        for (folder, cover) in batch.covers {
-            found.covers.insert(folder, cover.path().to_owned());
-        }
-        found
-            .incomplete
-            .extend(batch.incomplete.iter().map(|p| path_key(p)));
-        found
-            .failed_sheets
-            .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
-        true
-    })?;
+            for (folder, cover) in batch.covers {
+                found.covers.insert(folder, cover.path().to_owned());
+            }
+            found
+                .incomplete
+                .extend(batch.incomplete.iter().map(|p| path_key(p)));
+            found
+                .failed_sheets
+                .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
+            true
+        },
+        &mut |dir| {
+            let mut reader = crate::cue::SheetReader::new(dir);
+            library::browse_with(dir, alive, |sheet| {
+                let (program, info) = read_sheet(&mut reader, sheet, owner, alive)?;
+                found.sheets.insert(sheet.to_owned(), info);
+                Ok(program)
+            })
+        },
+    )?;
     found.tracks = slots.into_iter().flatten().collect();
     Some(found)
 }
@@ -955,28 +1009,33 @@ fn enrich(
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
 pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str)) -> Result<()> {
-    let program: Vec<Arc<Track>> = match &t.disc {
-        None => vec![Arc::new(t.clone())],
+    let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.disc {
+        None => (
+            vec![Arc::new(t.clone())],
+            FileInfo::audio(&t.source, None, &|| true)
+                .with_context(|| format!("{} is not available", t.source.display()))?,
+        ),
         Some(d) => {
-            let program = crate::cue::read(&d.sheet)?;
-            program
+            let mut reader =
+                crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
+            let (program, anchor) = read_sheet(&mut reader, &d.sheet, None, &|| true)?;
+            let tracks = program
+                .tracks
                 .into_iter()
                 .filter(|c| c.source.is_file())
                 .map(Arc::new)
-                .collect()
+                .collect();
+            (tracks, anchor)
         }
     };
     let mut groups = groups(program);
     ensure!(groups.len() == 1, "{} could not be read", t.title);
     let group = groups.remove(0);
-    let anchor_kind = if group.sheet { SHEET } else { AUDIO };
-    let anchor = FileInfo::read(&group.anchor, anchor_kind, None, &|| true)
-        .with_context(|| format!("{} is not available", group.anchor.display()))?;
     let mut sources: HashMap<PathBuf, FileInfo> = HashMap::new();
     for track in &group.tracks {
         if track.source != anchor.path
             && !sources.contains_key(&track.source)
-            && let Some(info) = FileInfo::read(&track.source, AUDIO, None, &|| true)
+            && let Some(info) = FileInfo::audio(&track.source, None, &|| true)
         {
             sources.insert(track.source.clone(), info);
         }
@@ -1006,4 +1065,46 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
         touched(&source.key);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_sheet_between_walk_and_reconciliation_preserves_the_observed_program() -> Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        crate::audio::tests::fixture(&folder.join("image.wav"), 32000, 64000);
+        let sheet = folder.join("disc.cue");
+        let first = "FILE image.wav WAVE\nTRACK 01 AUDIO\nTITLE one\nINDEX 01 00:00:00\n";
+        let second = first.replace("one", "two").replace("00:00:00", "00:00:01");
+        std::fs::write(&sheet, first)?;
+        let original = media_core::VerifiedSource::open(&sheet)?.revision();
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_from_walk(
+            &mut store,
+            root,
+            None,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive| {
+                let found = walk(dir, owner, alive)?;
+                std::fs::write(&sheet, &second).unwrap();
+                Some(found)
+            },
+        )?;
+        let stored = |db: &Connection| -> Result<(String, i64, [u8; 32])> {
+            Ok(db.query_row("SELECT t.title,t.first_tick,a.verified_container FROM tracks t JOIN files a ON a.id=t.anchor WHERE t.present AND t.part=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
+        };
+        assert_eq!(stored(&store.db)?, ("one".into(), 0, *original.as_bytes()));
+        let current = media_core::VerifiedSource::open(&sheet)?.revision();
+        assert_ne!(original, current);
+        index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        assert_eq!(stored(&store.db)?, ("two".into(), 1, *current.as_bytes()));
+        Ok(())
+    }
 }

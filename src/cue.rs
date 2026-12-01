@@ -1,5 +1,7 @@
 mod source;
-pub(crate) use source::SheetReader;
+pub(crate) use source::{SheetProgram, SheetReader};
+
+pub(crate) const MAX_SHEET_BYTES: u64 = 1 << 20;
 
 use crate::library::{DiscTrack, Track};
 use anyhow::{Context, Result, bail, ensure};
@@ -46,8 +48,8 @@ struct Declared {
 }
 fn read_declared(sheet: &Path, input: impl Read) -> Result<Declared> {
     let mut bytes = Vec::new();
-    input.take(1_048_577).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1_048_576, "Sheet exceeds 1 MiB");
+    input.take(MAX_SHEET_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_SHEET_BYTES, "Sheet exceeds 1 MiB");
     let text = match std::str::from_utf8(&bytes) {
         Ok(s) => std::borrow::Cow::Borrowed(s),
         Err(_) => {

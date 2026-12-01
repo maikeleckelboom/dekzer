@@ -242,6 +242,15 @@ pub fn browse(path: &Path) -> Result<Folder> {
     browse_while(path, || true)
 }
 pub fn browse_while(path: &Path, current: impl Fn() -> bool) -> Result<Folder> {
+    let mut reader = crate::cue::SheetReader::new(path);
+    browse_with(path, &current, |sheet| reader.read(sheet, &current))
+}
+
+pub(crate) fn browse_with(
+    path: &Path,
+    current: &dyn Fn() -> bool,
+    read_sheet: impl FnMut(&Path) -> Result<crate::cue::SheetProgram>,
+) -> Result<Folder> {
     let mut folder = Folder::default();
     let mut files = Vec::new();
     let mut discs: Vec<PathBuf> = Vec::new();
@@ -289,14 +298,22 @@ pub fn browse_while(path: &Path, current: impl Fn() -> bool) -> Result<Folder> {
     }
     sort_by_name(&mut folder.dirs, folder_name);
     discs.sort();
-    browse_files(path, folder, files, &discs, &discs, HashSet::new(), current)
+    browse_files(
+        read_sheet,
+        folder,
+        files,
+        &discs,
+        &discs,
+        HashSet::new(),
+        current,
+    )
 }
 
 /// Builds a folder’s track listing from its media files. Only `sheets`
 /// contribute CUE programs, while every sheet in `claims` and every file in
 /// `claimed` (canonical paths) is omitted from the standalone files.
-pub fn browse_files(
-    path: &Path,
+pub(crate) fn browse_files(
+    mut read_sheet: impl FnMut(&Path) -> Result<crate::cue::SheetProgram>,
     mut folder: Folder,
     mut files: Vec<PathBuf>,
     sheets: &[PathBuf],
@@ -307,12 +324,11 @@ pub fn browse_files(
     let mut covered = claimed;
     let mut tracks: Vec<Track> = Vec::new();
     let mut absent = Vec::new();
-    let mut reader = crate::cue::SheetReader::new(path);
     for sheet in claims {
         anyhow::ensure!(current(), "Folder changed");
         let shown = sheets.contains(sheet);
 
-        match reader.read(sheet, &current) {
+        match read_sheet(sheet) {
             Ok(result) => {
                 if shown && let Some(notice) = result.notice {
                     folder
