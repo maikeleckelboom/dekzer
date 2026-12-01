@@ -124,6 +124,10 @@ impl VerifiedSource {
         source.revalidate_while(alive)?;
         Ok(source)
     }
+    /// Absolute locator checked against the pinned object at publication.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
     pub fn revision(&self) -> ContainerRevision {
         self.revision
     }
