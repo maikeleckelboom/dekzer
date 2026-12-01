@@ -341,7 +341,7 @@ mod tests {
         gallery.commit(
             &crate::store::artwork_edits::EditRequest {
                 binding: gallery.binding.clone(),
-                change: crate::store::artwork_edits::Change::ClearPrimary,
+                change: crate::store::artwork_edits::Change::ResetCover,
             },
             &|| true,
         )?;

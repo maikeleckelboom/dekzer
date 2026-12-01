@@ -792,7 +792,7 @@ pub struct MusicTable {
     /// It holds still while a column boundary is dragged.
     settled_cover: f32,
     pub artwork_revision: u64,
-    pub folder_covers: Arc<HashMap<PathBuf, crate::artwork::CoverFile>>,
+    cover_programs: HashMap<DiscId, Arc<Disc>>,
     pub sort: Option<(Field, ColumnSort)>,
     selection: Selection,
     primary: Option<RowKey>,
@@ -1124,7 +1124,7 @@ impl MusicTable {
             row_height: ROW_HEIGHT,
             settled_cover: THUMBNAIL,
             artwork_revision: 0,
-            folder_covers: Default::default(),
+            cover_programs: HashMap::new(),
             sort: None,
             selection: Default::default(),
             primary: None,
@@ -1985,6 +1985,11 @@ impl MusicTable {
     }
     pub fn set_folder_programs(&mut self, programs: Arc<[Arc<Disc>]>, cx: &App) {
         if !Arc::ptr_eq(&self.programs, &programs) {
+            self.cover_programs = programs
+                .iter()
+                .filter(|disc| disc.tracks.iter().any(|t| t.has_disc_context()))
+                .map(|disc| (disc.id.clone(), disc.clone()))
+                .collect();
             self.programs = programs;
             self.update_playing_folder_release(cx);
         }
@@ -2174,6 +2179,17 @@ impl MusicTable {
     fn cell_id(&self, ix: usize) -> u64 {
         stable_element_key(self.rows.key(ix))
     }
+    pub(crate) fn cover_revision(&self, cx: &App) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        (
+            self.artwork_revision,
+            self.catalog.read(cx).artwork_revision,
+        )
+            .hash(&mut hash);
+        hash.finish()
+    }
+
     /// Flat rows use the regular placeholder. In a section, only a track
     /// image that adds to the header's artwork needs a tile of its own.
     fn render_cover(
@@ -2183,45 +2199,48 @@ impl MusicTable {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Div> {
-        let folder = t.disc.as_ref().and_then(|d| d.sheet.parent());
-        let fallback = match &self.rows.data {
-            Contents::Library(_) => self.rows.row(row).and_then(|r| r.cover.as_ref()).cloned(),
-            Contents::Folder { .. } => self
-                .folder_covers
-                .get(
-                    folder
-                        .or_else(|| t.source.parent())
-                        .unwrap_or(std::path::Path::new("")),
-                )
-                .map(|cover| cover.path().to_owned()),
+        use crate::artwork::{
+            CoverThumbnail, ThumbnailSource,
+            cover::{CoverQuery, Subject, View},
         };
-        let listing = if matches!(&self.rows.data, Contents::Library(p) if p.scope.keys_are_entries())
-        {
-            self.rows.row(row).map_or(self.artwork_revision, |r| {
-                r.cover_revision(self.artwork_revision)
-            })
+        let listing = self.cover_revision(cx);
+        let row_data = self.rows.row(row);
+        let embedded_revision = row_data.map_or(listing, |row| row.cover_revision(listing));
+        let query = match &self.rows.data {
+            Contents::Library(_) => row_data.and_then(|row| row.album).map(|member| CoverQuery {
+                subject: Subject::Indexed(member),
+                view: View::Disc,
+                revision: listing,
+            }),
+            Contents::Folder { .. } if t.has_disc_context() => self
+                .cover_programs
+                .get(&DiscId::of(t))
+                .and_then(|disc| disc.cover_query(View::Disc, listing)),
+            Contents::Folder { .. } => None,
+        };
+        let cover = if let Some(query) = query {
+            query.image(
+                Some((&t.source, embedded_revision)),
+                self.settled_cover,
+                window,
+                cx,
+            )
         } else {
-            self.artwork_revision
+            let source = ThumbnailSource::embedded(t.source.clone(), embedded_revision, Vec::new());
+            CoverThumbnail::get(&source, self.settled_cover, window, cx)
+                .flatten()
+                .map(|image| (source, image))
         };
-        let cover = crate::artwork::TrackCover {
-            source: t.source.clone(),
-            authored_folder: folder
-                .filter(|f| Some(*f) != t.source.parent())
-                .map(ToOwned::to_owned),
-            disc_cover: fallback,
-            listing,
-        }
-        .image(self.settled_cover, window, cx);
         if let Some(disc) = self.rows.sections.parent(row) {
             let (file, image) = cover?;
             if disc
                 .section_cover(
                     crate::collection::heading_art(self.row_height),
-                    self.artwork_revision,
+                    listing,
                     window,
                     cx,
                 )
-                .is_some_and(|(shared, _)| shared == file)
+                .is_some_and(|(shared, _)| shared.same_occurrence(&file))
             {
                 return None;
             }
@@ -2695,7 +2714,7 @@ impl TableDelegate for MusicTable {
             let album_heading = matches!(section.kind, Heading::Album(_));
             let art = album_heading.then(|| {
                 let edge = crate::collection::heading_art(height);
-                disc.section_cover(edge, self.artwork_revision, window, cx)
+                disc.section_cover(edge, self.cover_revision(cx), window, cx)
                     .map(|(_, image)| image)
             });
             let playback = self.heading_playback(section, cx);
@@ -3103,7 +3122,7 @@ mod tests {
             t.number = Some(number);
             files.push(Arc::new(t));
         }
-        let discs = Discs::group(&files, &Default::default(), std::path::Path::new(""));
+        let discs = Discs::group(&files, std::path::Path::new(""));
         assert_eq!(discs.len(), 2);
         assert_eq!(discs[0].tracks[0], files[2]);
         let sections = Sections::new(
@@ -3165,7 +3184,7 @@ mod tests {
                 files.push(Arc::new(t));
             }
         }
-        let discs = Discs::group(&files, &Default::default(), std::path::Path::new(r"M:\"));
+        let discs = Discs::group(&files, std::path::Path::new(r"M:\"));
         assert!(discs[0].release.is_some() && discs[2].release.is_none());
         let sections = Sections::new(
             discs
@@ -3301,9 +3320,9 @@ mod tests {
             .into_iter()
             .map(Arc::new)
             .collect();
-        let discs = Discs::group(&chapters, &Default::default(), dir.path());
+        let discs = Discs::group(&chapters, dir.path());
         let disc = &discs[0];
-        assert!(disc.cover.is_none());
+        assert!(disc.folder_cover.is_some());
         let standalone = Arc::new(Track::file(Path::new("Unattached.wav").into()));
         let project = |tracks: Vec<Arc<Track>>| {
             // A disc of no release is headed by two rows of identity.
@@ -3421,7 +3440,7 @@ mod tests {
         assert_eq!(filtered.len(), 3);
         assert_eq!(filtered.key(0), grouped.key(0));
         assert_eq!(filtered.key(2), grouped.key(3));
-        assert!(filtered.sections.parent(2).unwrap().cover.is_none());
+        assert!(filtered.sections.parent(2).unwrap().folder_cover.is_none());
         let sorted = project("", Some((Order::Title, false)));
         assert_eq!(sorted.key(1), grouped.key(3));
         assert!(sorted.sections.parent(1).is_none());

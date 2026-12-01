@@ -1,5 +1,5 @@
-//! Cover art: resolving a recording's artwork files and decoding them at the
-//! few sizes the interface paints.
+//! Artwork inspection, cover presentation, and bounded image delivery.
+pub(crate) mod cover;
 pub(crate) mod delivery;
 pub(crate) mod gallery;
 pub mod identity;
@@ -18,6 +18,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+use cover::{CoverPin, CoverQuery, PictureRole};
 
 const MAX_BYTES: usize = 12 * 1024 * 1024;
 /// Every decode of an original, for thumbnails and for images the listener
@@ -38,9 +40,6 @@ pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     let image = reader.decode().ok()?;
     Some(rendition::reduce(image, edge))
 }
-fn thumbnail(data: &[u8], edge: u32) -> Option<Vec<u8>> {
-    png(decode(data, edge)?)
-}
 fn png(image: image::DynamicImage) -> Option<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, ImageFormat::Png).ok()?;
@@ -56,119 +55,105 @@ pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// A rescan sees a new asset when the cover changes. GPUI requests thumbnails
-/// for visible cells; the full-resolution original never enters a table texture.
-#[derive(Clone, Debug, Hash, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CoverFile {
-    path: PathBuf,
-    embedded: bool,
-    selected: Option<crate::store::artwork_edits::SelectedArtwork>,
-    stamp: crate::cache::Stamp,
+/// Image input for a cached UI thumbnail. Pinned owner choices use a
+/// verified occurrence. Listener-supplied identity images have their own store.
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
+pub enum ThumbnailSource {
+    File {
+        path: PathBuf,
+        stamp: crate::cache::Stamp,
+    },
+    External {
+        root: PathBuf,
+        location: PathBuf,
+        stamp: crate::cache::Stamp,
+    },
+    Pinned {
+        pin: Box<CoverPin>,
+        revision: u64,
+    },
+    Embedded {
+        path: PathBuf,
+        revision: u64,
+        roles: Vec<PictureRole>,
+    },
 }
-impl CoverFile {
+
+impl ThumbnailSource {
     pub fn new(path: PathBuf) -> Option<Self> {
         let stamp = crate::cache::Stamp::read(&path)?;
-        Some(Self {
-            path,
+        Some(Self::File { path, stamp })
+    }
+
+    pub(crate) fn same_occurrence(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Embedded { path, roles, .. },
+                Self::Embedded {
+                    path: other_path,
+                    roles: other_roles,
+                    ..
+                },
+            ) => path == other_path && roles == other_roles,
+            _ => self == other,
+        }
+    }
+
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        let Self::File { path, .. } = self else {
+            panic!("Expected an identity image file")
+        };
+        path
+    }
+
+    fn scoped(root: &Path, location: &Path) -> Option<Self> {
+        let stamp = crate::cache::Stamp::read(&root.join(location))?;
+        Some(Self::External {
+            root: root.into(),
+            location: location.into(),
             stamp,
-            embedded: false,
-            selected: None,
         })
     }
-    pub(crate) fn selected(selection: crate::store::artwork_edits::SelectedArtwork) -> Self {
-        let path = selection.picture_source.clone().or_else(|| {
-            let path = &selection.relative;
-            (matches!(picture::PictureLocator::parse(path), Ok(None))
-                && !path.as_os_str().is_empty()
-                && path
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_))))
-            .then(|| selection.root.join(path))
-        });
-        let stamp = path
-            .as_deref()
-            .and_then(crate::cache::Stamp::read)
-            .unwrap_or(crate::cache::Stamp {
-                bytes: 0,
-                modified: 0,
-            });
-        let path = path.unwrap_or_default();
-        Self {
+
+    fn pinned(pin: CoverPin, revision: u64) -> Self {
+        Self::Pinned {
+            pin: Box::new(pin),
+            revision,
+        }
+    }
+
+    pub(crate) fn embedded(path: PathBuf, revision: u64, roles: Vec<PictureRole>) -> Self {
+        Self::Embedded {
             path,
-            stamp,
-            embedded: false,
-            selected: Some(selection),
+            revision,
+            roles,
         }
     }
-    pub(crate) fn is_selected(&self) -> bool {
-        self.selected.is_some()
-    }
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-/// Resolve paths only for painted Cover cells. A fresh folder scan or library
-/// listing rechecks revisions, while unchanged images retain their texture.
-#[derive(Clone, Eq, PartialEq, Hash)]
-pub struct TrackCover {
-    pub source: PathBuf,
-    pub authored_folder: Option<PathBuf>,
-    pub disc_cover: Option<PathBuf>,
-    pub listing: u64,
-}
-impl Asset for TrackCover {
-    type Source = Self;
-    type Output = Arc<[CoverFile]>;
-    fn load(key: Self, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        key.resolve()
-    }
-}
-impl TrackCover {
-    /// The artwork of one release that a playlist or collection shows.
-    pub fn of(release: &crate::store::CoverSource, listing: u64) -> Self {
-        let source = release.source.clone();
-        let authored_folder = release
-            .sheet
-            .as_deref()
-            .and_then(Path::parent)
-            .filter(|folder| Some(*folder) != source.parent())
-            .map(ToOwned::to_owned);
-        Self {
-            source,
-            authored_folder,
-            disc_cover: release.cover.clone(),
-            listing,
+
+    fn render(&self, edge: u32, active: &dyn Fn() -> bool) -> Option<image::DynamicImage> {
+        if !active() {
+            return None;
         }
-    }
-    async fn resolve(self) -> Arc<[CoverFile]> {
-        let mut files = Vec::new();
-        if let Some(mut audio) = CoverFile::new(self.source.clone()) {
-            audio.embedded = true;
-            files.push(audio);
-        }
-        let folder = self.source.parent();
-        for path in [
-            folder.and_then(crate::library::find_cover),
-            self.authored_folder
-                .as_deref()
-                .filter(|dir| Some(*dir) != folder)
-                .and_then(crate::library::find_cover),
-            self.disc_cover,
-            folder
-                .filter(|_| crate::library::folder_disc_number(&self.source).is_some())
-                .and_then(Path::parent)
-                .and_then(crate::library::find_cover),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !files.iter().any(|f| f.path == path)
-                && let Some(file) = CoverFile::new(path)
-            {
-                files.push(file);
+        match self {
+            Self::File { path, .. } => rendition::thumbnail_path(path, edge),
+            Self::External { root, location, .. } => {
+                let source = inspection::open_scoped_while(root, location, active).ok()?;
+                picture::VerifiedImage::external(source).thumbnail(edge)
+            }
+            Self::Pinned { pin, .. } => pin.thumbnail(edge, active),
+            Self::Embedded { path, roles, .. } => {
+                if let Some(result) = picture::corrected_thumbnail(roles, edge, active) {
+                    return result;
+                }
+                decode(
+                    &media_core::read_tags_while(path, true, active)
+                        .ok()?
+                        .embedded_picture?,
+                    edge,
+                )
             }
         }
-        files.into()
     }
 }
 
@@ -191,8 +176,8 @@ type Requested = u8;
 
 #[derive(Default)]
 struct Covers {
-    locations: LinkedHashMap<TrackCover, ()>,
-    images: LinkedHashMap<CoverFile, Requested>,
+    locations: LinkedHashMap<CoverQuery, ()>,
+    images: LinkedHashMap<ThumbnailSource, Requested>,
     pixels: u64,
 }
 impl Global for Covers {}
@@ -219,7 +204,11 @@ fn edge_index(size: f32, scale: f32) -> usize {
 impl Covers {
     /// Records a newly requested edge and returns the least recently used
     /// covers that no longer fit, with every edge they hold.
-    fn request(&mut self, file: &CoverFile, edge: usize) -> Vec<(CoverFile, Requested)> {
+    fn request(
+        &mut self,
+        file: &ThumbnailSource,
+        edge: usize,
+    ) -> Vec<(ThumbnailSource, Requested)> {
         let bit = 1 << edge;
         match self.images.to_back(file) {
             Some(requested) if *requested & bit != 0 => return Vec::new(),
@@ -238,44 +227,51 @@ impl Covers {
         evicted
     }
 }
-impl TrackCover {
-    /// Return the chosen source with its image so a section can share artwork
-    /// without suppressing a different, track-specific cover.
+impl CoverQuery {
     pub fn image(
         self,
+        recording: Option<(&Path, u64)>,
         size: f32,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<(CoverFile, Arc<RenderImage>)> {
-        self.lookup(size, window, cx)
+    ) -> Option<(ThumbnailSource, Arc<RenderImage>)> {
+        self.lookup(recording, size, window, cx)
             .flatten()
             .map(|(file, cover)| (file, cover.image))
     }
-    /// Like [`Self::image`], but tells a cover that is still loading
-    /// (`None`) from one the recording does not have (`Some(None)`).
+
+    /// The outer option distinguishes pending candidates from an absent cover.
     pub fn lookup(
         self,
+        recording: Option<(&Path, u64)>,
         size: f32,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Option<(CoverFile, Cover)>> {
+    ) -> Option<Option<(ThumbnailSource, Cover)>> {
         if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
             cx.remove_asset::<Self>(&old);
         }
-        let sources = window.use_asset::<Self>(&self, cx)?;
-        for file in sources.iter() {
-            // Wait for the preferred source before requesting its fallback.
-            if let Some(cover) = CoverThumbnail::cover(file, size, window, cx)? {
-                return Some(Some((file.clone(), cover)));
+        let plan = window.use_asset::<Self>(&self, cx)?;
+        let recording = recording.map(|(path, revision)| plan.embedded(path, revision));
+        let representative = recording
+            .is_none()
+            .then(|| plan.representative.as_deref())
+            .flatten()
+            .map(|path| plan.embedded(path, self.revision));
+        for file in plan.candidates(recording).chain(representative) {
+            // Wait for the preferred candidate before requesting its fallback.
+            if let Some(cover) = CoverThumbnail::cover(&file, size, window, cx)? {
+                return Some(Some((file, cover)));
             }
         }
         Some(None)
     }
 }
+
 /// One cover decoded to fit an edge from [`EDGES`].
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub struct Thumbnail {
-    file: CoverFile,
+    file: ThumbnailSource,
     edge: u32,
 }
 
@@ -345,7 +341,7 @@ impl CoverThumbnail {
     /// loads, `Some(None)` when the file has no usable image. A loaded larger
     /// edge is reused, and a loaded smaller one stands in while it decodes.
     pub fn get(
-        file: &CoverFile,
+        file: &ThumbnailSource,
         size: f32,
         window: &mut Window,
         cx: &mut App,
@@ -354,7 +350,7 @@ impl CoverThumbnail {
     }
     /// Like [`Self::get`], with the cover's fingerprint.
     pub fn cover(
-        file: &CoverFile,
+        file: &ThumbnailSource,
         size: f32,
         window: &mut Window,
         cx: &mut App,
@@ -415,13 +411,7 @@ impl Thumbnail {
         }
         let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
-        let image = if let Some(selected) = file.selected.as_ref() {
-            selected_thumbnail(selected, edge, &|| true)?
-        } else if file.embedded {
-            embedded_thumbnail(&file.path, edge)?
-        } else {
-            rendition::thumbnail_path(&file.path, edge)?
-        };
+        let image = file.render(edge, &|| true)?;
         let print = Fingerprint::of(&image);
         let mut bgra = image.into_rgba8();
         for pixel in bgra.as_chunks_mut::<4>().0 {
@@ -434,32 +424,6 @@ impl Thumbnail {
     }
 }
 
-fn selected_thumbnail(
-    selected: &crate::store::artwork_edits::SelectedArtwork,
-    edge: u32,
-    active: &dyn Fn() -> bool,
-) -> Option<image::DynamicImage> {
-    let source = match picture::PictureLocator::parse(&selected.relative).ok()? {
-        Some(locator) => picture::VerifiedImage::embedded_while(
-            selected.picture_source.as_ref()?,
-            &locator,
-            &crate::store::artwork_edits::hex(&selected.digest),
-            active,
-        )
-        .ok()?,
-        None => picture::VerifiedImage::external(
-            inspection::open_scoped_while(&selected.root, &selected.relative, active).ok()?,
-        ),
-    };
-    if source.digest() != &selected.digest || !active() {
-        return None;
-    }
-    source.thumbnail(edge)
-}
-
-fn embedded_thumbnail(path: &Path, edge: u32) -> Option<image::DynamicImage> {
-    decode(&media_core::read_tags(path, true).ok()?.cover?, edge)
-}
 #[derive(Default)]
 pub struct MediaInfo {
     pub title: Option<String>,
@@ -467,34 +431,22 @@ pub struct MediaInfo {
     pub album: Option<String>,
     pub cover: Option<Vec<u8>>,
 }
-pub async fn for_source(
-    path: &Path,
-    selected: Option<&crate::store::artwork_edits::SelectedArtwork>,
-    active: impl Fn() -> bool,
-) -> MediaInfo {
+
+pub async fn for_recording(track: &crate::library::Track, active: impl Fn() -> bool) -> MediaInfo {
     let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
     if !active() {
         return info;
     }
-    if let Ok(tags) = media_core::read_tags(path, selected.is_none()) {
+    let plan = cover::playing_plan(track, &active);
+    if let Ok(tags) = media_core::read_tags_while(&track.source, false, &active) {
         info.title = tags.title;
         info.artist = tags.artist;
         info.album = tags.album;
-        info.cover = tags.cover.and_then(|data| thumbnail(&data, 288));
-        if info.cover.is_some() {
-            return info;
-        }
     }
-    if let Some(selected) = selected {
-        info.cover = selected_thumbnail(selected, 288, &active).and_then(png);
-        return info;
-    }
-    let Some(parent) = path.parent() else {
-        return info;
-    };
-    info.cover =
-        crate::library::cover_paths(parent).find_map(|p| png(rendition::thumbnail_path(&p, 288)?));
+    info.cover = plan
+        .candidates(Some(plan.embedded(&track.source, 0)))
+        .find_map(|source| source.render(288, &active).and_then(png));
     info
 }
 
@@ -526,10 +478,8 @@ mod tests {
             (25..=42).map(|s| edge_index(s as f32, 1.5)).collect();
         assert_eq!(during.len(), 1);
 
-        let file = |n: usize| CoverFile {
+        let file = |n: usize| ThumbnailSource::File {
             path: PathBuf::from(format!("{n}.jpg")),
-            embedded: false,
-            selected: None,
             stamp: crate::cache::Stamp {
                 bytes: 1,
                 modified: 1,

@@ -15,7 +15,7 @@ impl Subject {
     /// The identity a subject has until the listener chooses another.
     pub fn default_identity(self) -> Identity {
         match self {
-            Self::Playlist(_) => Identity::Artwork,
+            Self::Playlist(_) => Identity::ReleaseCovers,
             Self::Collection(_) => Identity::Symbol {
                 symbol: Symbol::Folder,
                 tint: None,
@@ -140,7 +140,8 @@ impl Tint {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Identity {
     /// Covers of the subject's own releases.
-    Artwork,
+    #[serde(rename = "artwork")]
+    ReleaseCovers,
     Symbol {
         symbol: Symbol,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,7 +225,7 @@ mod tests {
                 .is_none()
         );
         // Choosing the default removes the entry.
-        choices.set(Subject::Playlist(5), Some(Identity::Artwork));
+        choices.set(Subject::Playlist(5), Some(Identity::ReleaseCovers));
         choices.set(
             Subject::Collection(2),
             Some(Identity::Symbol {
@@ -238,11 +239,15 @@ mod tests {
                 file: "0123456789abcdef.png".into(),
             }),
         );
+        choices.set(Subject::Collection(5), Some(Identity::ReleaseCovers));
         let json = serde_json::to_value(&choices).unwrap();
         let expected: serde_json::Value = serde_json::from_str(
             r#"{
                 "playlists": {"4": {"kind": "symbol", "symbol": "star", "tint": "red"}},
-                "collections": {"3": {"kind": "image", "file": "0123456789abcdef.png"}}
+                "collections": {
+                    "3": {"kind": "image", "file": "0123456789abcdef.png"},
+                    "5": {"kind": "artwork"}
+                }
             }"#,
         )
         .unwrap();

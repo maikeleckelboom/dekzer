@@ -24,7 +24,6 @@ use gpui_kit::{
 };
 use std::{
     cell::Cell,
-    path::PathBuf,
     rc::Rc,
     sync::{Arc, atomic::Ordering},
 };
@@ -145,8 +144,6 @@ pub struct Player {
     scrub: Option<wave::StripSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     source_info: artwork::MediaInfo,
-    cover_path: Option<PathBuf>,
-    selected_cover: Option<crate::store::artwork_edits::SelectedArtwork>,
     cover_ticket: crate::store::Ticket,
     cover_job: Option<Task<()>>,
     cover: Option<Arc<Image>>,
@@ -245,8 +242,6 @@ impl Player {
             scrub: None,
             seek_bounds: Default::default(),
             source_info: Default::default(),
-            cover_path: None,
-            selected_cover: None,
             cover_ticket: Default::default(),
             cover_job: None,
             cover: None,
@@ -359,34 +354,23 @@ impl Player {
         })
     }
 
-    pub(crate) fn set_selected_cover(
-        &mut self,
-        selected: Option<crate::store::artwork_edits::SelectedArtwork>,
-        refresh: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.selected_cover != selected || refresh && selected.is_some() {
-            self.selected_cover = selected;
-            self.load_cover(cx);
-            cx.notify();
-        }
+    pub(crate) fn refresh_cover(&mut self, cx: &mut Context<Self>) {
+        self.load_cover(self.status.track.clone(), cx);
     }
 
-    fn load_cover(&mut self, cx: &mut Context<Self>) {
+    fn load_cover(&mut self, track: Option<Arc<crate::library::Track>>, cx: &mut Context<Self>) {
         let generation = self.cover_ticket.next();
         self.cover_job = None;
         self.cover = None;
         self.cover_bytes = None;
-        let Some(path) = self.cover_path.clone() else {
+        let Some(track) = track else {
             return;
         };
-        let selected = self.selected_cover.clone();
         let ticket = self.cover_ticket.clone();
         self.cover_job = Some(cx.spawn(async move |this, cx| {
             let mut info = cx
                 .background_spawn(async move {
-                    artwork::for_source(&path, selected.as_ref(), || ticket.is_current(generation))
-                        .await
+                    artwork::for_recording(&track, || ticket.is_current(generation)).await
                 })
                 .await;
             let _ = this.update(cx, |p, cx| {
@@ -441,19 +425,15 @@ impl Player {
         fn sheet(track: &crate::library::Track) -> Option<&std::path::Path> {
             track.disc.as_ref().map(|d| d.sheet.as_path())
         }
-        let owner_changed = path != self.cover_path.as_ref()
+        let owner_changed = path != self.status.track.as_ref().map(|t| &t.source)
             || self.status.track.as_deref().and_then(sheet)
                 != status.track.as_deref().and_then(sheet);
         if owner_changed
             || self.status.source_object != status.source_object
             || self.status.source_revision != status.source_revision
         {
-            self.cover_path = path.cloned();
-            if owner_changed {
-                self.selected_cover = None;
-            }
             self.source_info = Default::default();
-            self.load_cover(cx);
+            self.load_cover(status.track.clone(), cx);
         }
         let track_changed = context_changed
             || self.status.track.as_deref() != status.track.as_deref()

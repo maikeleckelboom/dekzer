@@ -367,7 +367,7 @@ impl Gallery {
                     self.inventory.iter().any(|a| a.path == path),
                     "Artwork location is outside this inventory"
                 );
-                let limit = if matches!(request.change, Change::Select { .. }) {
+                let limit = if matches!(request.change, Change::SetCover { .. }) {
                     artwork_image::ENCODED_LIMIT
                 } else {
                     u64::MAX
@@ -383,7 +383,7 @@ impl Gallery {
                 digest == hex(image.digest()),
                 "Selected artwork content changed"
             );
-            if matches!(request.change, Change::Select { .. }) {
+            if matches!(request.change, Change::SetCover { .. }) {
                 let _permit = super::DECODERS.acquire_blocking();
                 image
                     .thumbnail(128)

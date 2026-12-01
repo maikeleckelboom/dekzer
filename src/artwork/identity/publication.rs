@@ -218,7 +218,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(visible.get(subject), Some(&star));
-        let (bad, change) = writes.begin(subject, Edit::Choose(Identity::Artwork));
+        let (bad, change) = writes.begin(subject, Edit::Choose(Identity::ReleaseCovers));
         assert!(
             writes
                 .acknowledge(subject, bad, change(&mut ledger), &mut visible)

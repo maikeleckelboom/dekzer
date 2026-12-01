@@ -138,7 +138,7 @@ mod tests {
             crate::artwork::picture::VerifiedImage::external(VerifiedSource::open(&path).unwrap());
         let req = EditRequest {
             binding: release,
-            change: Change::Select {
+            change: Change::SetCover {
                 path: "custom.jpg".into(),
                 digest: hex(source.digest()),
             },
@@ -146,7 +146,7 @@ mod tests {
         store.apply_artwork_change(1, &req, Some(&source)).unwrap();
         assert!(store.apply_artwork_change(1, &req, Some(&source)).is_err());
         let release = store.artwork_binding(1, OwnerKind::Release).unwrap();
-        assert!(store.artwork_edits(&release).unwrap()[0].primary);
+        assert!(store.artwork_edits(&release).unwrap()[0].is_cover);
         assert!(store.artwork_edits(&disc).unwrap().is_empty());
         // CD 1 was observed, CD 2 was unavailable. The release choice survives,
         // but only the first disc has sufficient evidence for a new binding.
@@ -161,7 +161,7 @@ mod tests {
         );
         assert!(store.artwork_binding(2, OwnerKind::Disc).is_err());
         assert!(store.artwork_binding(1, OwnerKind::Release).is_err());
-        assert!(store.artwork_edits(&release).unwrap()[0].primary);
+        assert!(store.artwork_edits(&release).unwrap()[0].is_cover);
         store
             .db
             .execute("UPDATE release_discs SET first_id=2,number=3-number", [])
@@ -169,7 +169,7 @@ mod tests {
         reconcile_scan(&mut store, 3, true);
         let next = store.artwork_binding(2, OwnerKind::Release).unwrap();
         assert_eq!((original, 1), (next.owner, next.edit));
-        assert!(store.artwork_edits(&next).unwrap()[0].primary);
+        assert!(store.artwork_edits(&next).unwrap()[0].is_cover);
         store.db.execute("DELETE FROM release_discs", []).unwrap();
         reconcile_scan(&mut store, 4, true);
         assert_ne!(
@@ -180,7 +180,7 @@ mod tests {
             original,
             store.artwork_binding(2, OwnerKind::Release).unwrap().owner
         );
-        assert!(store.artwork_edits(&next).unwrap()[0].primary);
+        assert!(store.artwork_edits(&next).unwrap()[0].is_cover);
         assert!(
             store
                 .db

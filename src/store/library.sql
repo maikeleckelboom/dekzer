@@ -57,7 +57,7 @@ CREATE TABLE albums(
     is_release INTEGER NOT NULL DEFAULT 0,
     year INTEGER,
     folder TEXT NOT NULL,
-    cover TEXT,
+    cover TEXT, -- Unused on the current reader; retained in the existing schema.
     sort_key TEXT NOT NULL
 );
 CREATE INDEX albums_root ON albums(root_id);

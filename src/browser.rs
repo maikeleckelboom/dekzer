@@ -194,7 +194,6 @@ pub struct Browser {
     membership_pending: bool,
     pub count: usize,
     pub duration: Option<f64>,
-    covers: Arc<std::collections::HashMap<PathBuf, crate::artwork::CoverFile>>,
     unreadable: Arc<std::collections::HashSet<PathBuf>>,
     equivalent_sheets: std::collections::HashMap<PathBuf, PathBuf>,
     scanner: Scanner,
@@ -434,8 +433,10 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
-                CatalogEvent::ArtworkChanged if b.scope().is_some() || b.listing_tree() => {
-                    b.library_changed(cx)
+                CatalogEvent::ArtworkChanged => {
+                    b.table.update(cx, |_, cx| cx.notify());
+                    b.discs.update(cx, |_, cx| cx.notify());
+                    cx.notify();
                 }
                 CatalogEvent::PlaylistChanged { id, entries } => {
                     if b.location == Location::Playlists {
@@ -541,7 +542,6 @@ impl Browser {
             membership_pending: false,
             count: 0,
             duration: None,
-            covers: Default::default(),
             unreadable: Default::default(),
             equivalent_sheets: Default::default(),
             scanner: Scanner::new(),
@@ -689,7 +689,7 @@ impl Browser {
         self.listing_discs() || self.location.is_directory()
     }
     /// The library view the table shows, if any.
-    fn scope(&self) -> Option<Scope> {
+    pub(crate) fn scope(&self) -> Option<Scope> {
         Some(match &self.location {
             Location::Folder(_)
             | Location::Collections
@@ -1087,7 +1087,6 @@ impl Browser {
                 MusicTable::set_context(t, context, cx);
             }
             t.delegate_mut().artwork_revision = self.generation;
-            t.delegate_mut().folder_covers = self.covers.clone();
             t.delegate_mut()
                 .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;
@@ -1624,7 +1623,6 @@ impl Browser {
         self.programs = Arc::default();
         self.folder_sequence = Default::default();
         self.folder_traversal = Default::default();
-        self.covers = Default::default();
         self.unreadable = Default::default();
         self.equivalent_sheets.clear();
         self.notice = None;
@@ -1668,7 +1666,6 @@ impl Browser {
                             b.folders
                                 .update(cx, |f, cx| f.listed(&path, &root.dirs, cx));
                         }
-                        if !batch.covers.is_empty() { Arc::make_mut(&mut b.covers).extend(batch.covers); }
                         if !batch.unreadable.is_empty() {
                             Arc::make_mut(&mut b.unreadable).extend(batch.unreadable);
                         }
@@ -1688,7 +1685,7 @@ impl Browser {
                                 b.raw[i] = track;
                             }
                         }
-                        b.programs = Discs::group(b.raw.iter().flatten(), &b.covers, &b.path).into();
+                        b.programs = Discs::group(b.raw.iter().flatten(), &b.path).into();
                         b.albums.next();
                         b.filter_folder(true, cx);
                         if first && b.count > 0 {

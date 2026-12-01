@@ -530,7 +530,7 @@ fn search_and_disc_playback_share_exact_chapter_identity_across_relocation() {
         .unwrap();
     assert_eq!(image_section.len(), 1);
     assert_eq!(image_section[0].count, 1);
-    assert!(image_section[0].cover.is_none());
+
     assert_eq!(
         image_section[0].cue_image,
         Some(root.join("Album A/a.flac"))
@@ -1754,9 +1754,9 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     index(&mut s, r);
     let rows = all(&s, Scope::Library(Some(r)));
     let track = |title: &str| titled(&rows, title).id;
-    let sheet = |folder: &str| Some(root.join(folder).join("disc.cue"));
-    // CD 2 of Vol I comes first, so it represents the release; CD 1 of the
-    // same release and a repeat of the single add nothing.
+    let member = |title: &str| titled(&rows, title).album;
+    // CD 2 puts Vol I first. Its cover still resolves from the canonical
+    // release, and another entry from that release adds no duplicate.
     let mix = s
         .create_playlist(
             "Mix",
@@ -1775,12 +1775,16 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let (id, sources) = &playlists[0];
     assert_eq!(*id, mix);
     assert_ne!(*id, empty);
-    let sheets: Vec<_> = sources.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = sources.iter().map(|c| c.member).collect();
     assert_eq!(
-        sheets,
-        [sheet("Vol I/CD2"), sheet("Single/CD"), sheet("Vol II/CD2")]
+        members,
+        [
+            member("Vol I (CD1) one"),
+            member("Single one"),
+            member("Vol II (CD1) one")
+        ]
     );
-    assert_eq!(sources[0].source, root.join("Vol I/CD2/disc.flac"));
+    assert_eq!(sources[0].recording, root.join("Vol I/CD2/disc.flac"));
 
     // Reordering the playlist is what changes its artwork; a browser's
     // sorting never reaches this order.
@@ -1795,19 +1799,27 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let only = s.playlist_artwork(Some(mix)).unwrap();
     assert_eq!(only.len(), 1);
     assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
-    let sheets: Vec<_> = only[0].1.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = only[0].1.iter().map(|c| c.member).collect();
     assert_eq!(
-        sheets,
-        [sheet("Vol II/CD2"), sheet("Vol I/CD2"), sheet("Single/CD")]
+        members,
+        [
+            member("Vol II (CD1) one"),
+            member("Vol I (CD1) one"),
+            member("Single one")
+        ]
     );
 
     // A collection offers its releases in folder order, each by its first disc.
     let collections = s.collection_artwork().unwrap();
     assert_eq!(collections.len(), 1);
-    let sheets: Vec<_> = collections[0].1.iter().map(|c| c.sheet.clone()).collect();
+    let members: Vec<_> = collections[0].1.iter().map(|c| c.member).collect();
     assert_eq!(
-        sheets,
-        [sheet("Single/CD"), sheet("Vol I/CD1"), sheet("Vol II/CD1")]
+        members,
+        [
+            member("Single one"),
+            member("Vol I (CD1) one"),
+            member("Vol II (CD1) one")
+        ]
     );
 }
 

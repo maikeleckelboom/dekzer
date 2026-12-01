@@ -277,11 +277,7 @@ impl MusicTable {
                     if !work.is_current(generation) {
                         return None;
                     }
-                    let programs = crate::collection::Discs::group(
-                        raw.iter().flatten(),
-                        &HashMap::new(),
-                        &path,
-                    );
+                    let programs = crate::collection::Discs::group(raw.iter().flatten(), &path);
                     if matches!(action, FolderAction::Program(..)) {
                         return action.command(&Arc::default(), &programs);
                     }
@@ -343,7 +339,7 @@ impl MusicTable {
 mod tests {
     use super::{Command, FolderAction, Page, Track, TrackList};
     use crate::collection::Discs;
-    use std::{collections::HashMap, path::Path, sync::Arc};
+    use std::{path::Path, sync::Arc};
 
     #[test]
     fn folder_activation_distinguishes_the_list_cd_and_release() {
@@ -359,7 +355,7 @@ mod tests {
                 })
             })
             .collect();
-        let discs = Discs::group(all.iter(), &HashMap::new(), root);
+        let discs = Discs::group(all.iter(), root);
         let chosen = all[1].clone();
         let filtered: TrackList = [all[3].clone(), chosen.clone(), all[2].clone()].into();
         let Some(Command::Play(tracks, start)) =

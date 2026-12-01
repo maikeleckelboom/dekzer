@@ -23,7 +23,6 @@ pub struct Root {
 pub struct Batch {
     pub root: Option<Root>,
     pub rows: Vec<(usize, Option<Arc<Track>>)>,
-    pub covers: Vec<(PathBuf, crate::artwork::CoverFile)>,
     pub equivalent_sheets: Vec<(PathBuf, PathBuf)>,
     pub notice: Option<String>,
     /// Folders that could not be listed completely. Their contents are
@@ -220,9 +219,6 @@ pub(crate) fn walk_bounded(
                 }
                 if recursive {
                     todo.extend(folder.dirs.into_iter().rev());
-                }
-                if let Some(cover) = folder.cover.and_then(crate::artwork::CoverFile::new) {
-                    batch.covers.push((path.clone(), cover));
                 }
                 if batch.notice.is_none() {
                     batch.notice = folder.notices.into_iter().next();
@@ -444,7 +440,6 @@ pub(crate) fn tree_folder(
     let mut page = Some(library::browse_files(
         |sheet| reader.read(sheet, alive),
         library::Folder {
-            cover: listing.cover,
             notices: listing.notices,
             complete: listing.complete,
             ..Default::default()
@@ -456,7 +451,6 @@ pub(crate) fn tree_folder(
         alive,
     )?);
     let mut rows = Vec::new();
-    let mut covers = HashMap::new();
     let mut unreadable = HashSet::new();
     let mut listed = false;
     let mut notice = None;
@@ -468,7 +462,6 @@ pub(crate) fn tree_folder(
         &mut |batch| {
             listed |= batch.root.is_some();
             notice = notice.take().or(batch.notice);
-            covers.extend(batch.covers);
             unreadable.extend(batch.unreadable);
             for (index, track) in batch.rows {
                 if index == rows.len() {
@@ -486,7 +479,7 @@ pub(crate) fn tree_folder(
     );
     anyhow::ensure!(alive(), crate::store::Canceled);
     anyhow::ensure!(listed, "The folder is unavailable.");
-    let programs = crate::collection::Discs::group(rows.iter().flatten(), &covers, folder);
+    let programs = crate::collection::Discs::group(rows.iter().flatten(), folder);
     Ok(FolderBranch {
         dirs: listing.dirs,
         programs,

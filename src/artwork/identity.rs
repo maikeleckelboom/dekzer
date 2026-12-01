@@ -26,7 +26,7 @@ pub use model::{Choices, Identity, Subject, Symbol, Tint};
 pub use tile::{placeholder, radius, tile, unavailable};
 
 use crate::{
-    artwork::CoverFile,
+    artwork::ThumbnailSource,
     catalog::{Catalog, CatalogEvent},
 };
 use gpui_kit::{prelude::*, *};
@@ -63,7 +63,7 @@ pub struct Identities {
     state: StoreState,
     /// Authored images, looked up off the interface thread. A name that is
     /// absent is still being looked up; `None` is an image that is gone.
-    images: HashMap<String, Option<CoverFile>>,
+    images: HashMap<String, Option<ThumbnailSource>>,
     publications: publication::Publications,
     /// One foreground receiver preserves the order of the worker's replies.
     updates: async_channel::Sender<Update>,
@@ -163,7 +163,7 @@ impl Identities {
     }
     /// An authored image's file: `None` while it is looked up, `Some(None)`
     /// when it is gone.
-    pub(super) fn image(&self, name: &str) -> Option<Option<CoverFile>> {
+    pub(super) fn image(&self, name: &str) -> Option<Option<ThumbnailSource>> {
         self.images.get(name).cloned()
     }
     /// Whether an image chosen for `subject` is still being prepared.

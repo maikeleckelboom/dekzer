@@ -147,7 +147,7 @@ fn six_figure_collection_projection() {
     assert!(notices.is_empty());
     assert_eq!(rows.len(), 100089);
     let start = Instant::now();
-    let groups = crate::collection::Discs::group(&rows, &Default::default(), &media);
+    let groups = crate::collection::Discs::group(&rows, &media);
     let grouping = start.elapsed();
     assert_eq!(groups.len(), 1011);
     let start = Instant::now();
@@ -385,7 +385,7 @@ fn flat_cue_reference_release() {
 
 fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, profile: &Path) {
     let (rows, notices) = collect(path, false, None);
-    let discs = crate::collection::Discs::group(&rows, &Default::default(), path);
+    let discs = crate::collection::Discs::group(&rows, path);
     let mut store = crate::store::Store::open(&profile.join("library.sqlite3")).unwrap();
     let root = store.add_root(path).unwrap();
     let summary = crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();

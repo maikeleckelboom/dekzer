@@ -7,7 +7,7 @@ use crate::{
     store::{AlbumId, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{cell::Cell, collections::HashMap, path::Path};
+use std::{cell::Cell, path::Path};
 
 /// Use the same enriched tracks, program deduplication and release grouping as
 /// direct browsing. Reject a partial musical scope before interpreting its artwork.
@@ -18,6 +18,27 @@ pub(crate) struct DirectRelease {
 }
 
 pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<DirectRelease> {
+    observe_release(root, true, active).map(|(release, _)| release)
+}
+
+pub(crate) fn direct_disc_cover(
+    root: &Path,
+    track: &library::Track,
+    active: &dyn Fn() -> bool,
+) -> Result<super::cover::FolderCover> {
+    let (_, discs) = observe_release(root, false, active)?;
+    discs
+        .iter()
+        .find(|disc| disc.id.contains(track))
+        .and_then(|disc| disc.folder_cover.clone())
+        .context("No unambiguous artwork owner for the recording")
+}
+
+fn observe_release(
+    root: &Path,
+    recursive: bool,
+    active: &dyn Fn() -> bool,
+) -> Result<(DirectRelease, Vec<std::sync::Arc<crate::collection::Disc>>)> {
     let root = std::path::absolute(root)?;
     let mut tracks = Vec::new();
     let mut issue = None;
@@ -28,7 +49,7 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
     let alive = || active() && !exhausted.get();
     discovery::scan_with(
         &root,
-        true,
+        recursive,
         None,
         &alive,
         &mut |batch| {
@@ -71,8 +92,7 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
     if let Some(issue) = issue {
         bail!(issue)
     }
-    let discs = Discs::group(tracks.iter().flatten(), &HashMap::new(), &root);
-    let exclusive = discs.len() == 1;
+    let discs = Discs::group(tracks.iter().flatten(), &root);
     let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
         Shelf::Release(r) => Some(r.discs.clone()),
         Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
@@ -85,19 +105,13 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
         releases.next().is_none(),
         "Several editions share this scope. Inspect a single disc folder or a catalog member."
     );
-    let folders = members.iter().map(|d| {
-        let number = d
-            .release
-            .as_ref()
-            .map(|r| r.number)
-            .or_else(|| d.tracks.first().and_then(|t| t.disc_number))
-            .unwrap_or(1);
-        (number, d.id.folder().expect("direct disc").to_owned())
-    });
-    let mut scope = Scope::from_discs(folders).map_err(anyhow::Error::msg)?;
-    if exclusive {
-        scope.include_exclusive_parent(&root);
-    }
+    let scope = members[0]
+        .folder_cover
+        .as_ref()
+        .context("Several editions share this artwork directory")?
+        .scope
+        .as_ref()
+        .clone();
     let source_paths = members
         .iter()
         .flat_map(|d| d.tracks.iter().map(|t| t.source.clone()))
@@ -108,11 +122,14 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
         .take(512)
         .map(|path| crate::store::PictureSource { id: None, path })
         .collect();
-    Ok(DirectRelease {
-        scope,
-        notices,
-        picture_sources: crate::store::PictureSources { files, more },
-    })
+    Ok((
+        DirectRelease {
+            scope,
+            notices,
+            picture_sources: crate::store::PictureSources { files, more },
+        },
+        members,
+    ))
 }
 #[cfg(test)]
 fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {

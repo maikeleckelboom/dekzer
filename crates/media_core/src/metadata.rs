@@ -16,7 +16,7 @@ pub struct MediaTags {
     pub number: Option<u32>,
     pub disc: Option<u32>,
     pub year: Option<u32>,
-    pub cover: Option<Vec<u8>>,
+    pub embedded_picture: Option<Vec<u8>>,
 }
 struct Budget {
     file: crate::input::Input,
@@ -38,35 +38,35 @@ impl Seek for Budget {
         self.file.seek(pos)
     }
 }
-pub fn read_tags(path: &Path, cover: bool) -> io::Result<MediaTags> {
-    read_tags_while(path, cover, &|| true)
+pub fn read_tags(path: &Path, pictures: bool) -> io::Result<MediaTags> {
+    read_tags_while(path, pictures, &|| true)
 }
 pub fn read_tags_while(
     path: &Path,
-    cover: bool,
+    pictures: bool,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<MediaTags> {
     crate::check_active(alive)?;
-    read_tags_from_file_while(File::open(path)?, cover, alive)
+    read_tags_from_file_while(File::open(path)?, pictures, alive)
 }
 
 /// Read descriptive tags from the caller's opened source or verified snapshot.
 pub fn read_tags_from_file_while(
     mut file: File,
-    cover: bool,
+    pictures: bool,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<MediaTags> {
     crate::input::run(alive, || {
         file.rewind()?;
-        read(file, cover)
+        read(file, pictures)
     })
 }
 
-fn read(file: File, cover: bool) -> io::Result<MediaTags> {
-    const COVER_LIMIT: usize = 12 * 1024 * 1024;
+fn read(file: File, pictures: bool) -> io::Result<MediaTags> {
+    const PICTURE_LIMIT: usize = 12 * 1024 * 1024;
     let reader = Budget {
         file: crate::input::Input(file),
-        remaining: COVER_LIMIT + 256 * 1024,
+        remaining: PICTURE_LIMIT + 256 * 1024,
     };
     let probe = Probe::new(BufReader::new(reader)).guess_file_type()?;
     if probe.file_type().is_none() {
@@ -76,7 +76,7 @@ fn read(file: File, cover: bool) -> io::Result<MediaTags> {
         .options(
             ParseOptions::new()
                 .read_properties(false)
-                .read_cover_art(cover),
+                .read_cover_art(pictures),
         )
         .read()
         .map_err(|e| crate::invalid(e.to_string()))?;
@@ -94,13 +94,13 @@ fn read(file: File, cover: bool) -> io::Result<MediaTags> {
         tags.number = tag.track();
         tags.disc = tag.disk();
     }
-    if cover {
+    if pictures {
         let mut pictures = file.tags().iter().flat_map(|t| t.pictures());
-        tags.cover = pictures
+        tags.embedded_picture = pictures
             .clone()
             .find(|p| p.pic_type() == PictureType::CoverFront)
             .or_else(|| pictures.next())
-            .filter(|p| p.data().len() <= COVER_LIMIT)
+            .filter(|p| p.data().len() <= PICTURE_LIMIT)
             .map(|p| p.data().to_vec());
     }
     Ok(tags)

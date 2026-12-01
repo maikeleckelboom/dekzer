@@ -38,14 +38,14 @@ fn on_enter(
 /// How the editor's choices are grouped.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Artwork,
+    ReleaseCovers,
     Symbol,
     Image,
 }
 impl Kind {
     fn of(identity: &Identity) -> Self {
         match identity {
-            Identity::Artwork => Self::Artwork,
+            Identity::ReleaseCovers => Self::ReleaseCovers,
             Identity::Symbol { .. } => Self::Symbol,
             Identity::Image { .. } => Self::Image,
         }
@@ -81,7 +81,7 @@ impl Editor {
             let reset = editor.clone();
             dialog
                 .w(px(424.))
-                .title("Cover")
+                .title("Appearance")
                 .child(editor.clone())
                 .footer(
                     h_flex()
@@ -127,7 +127,7 @@ impl Editor {
         let current = self.identities.read(cx).identity(subject);
         self.kind = kind;
         match kind {
-            Kind::Artwork => self.set(Identity::Artwork, cx),
+            Kind::ReleaseCovers => self.set(Identity::ReleaseCovers, cx),
             Kind::Symbol if Kind::of(&current) != Kind::Symbol => self.set(
                 Identity::Symbol {
                     symbol: subject.fallback(),
@@ -141,7 +141,7 @@ impl Editor {
     fn describe(&self, identity: &Identity, cx: &App) -> String {
         let noun = self.subject.noun();
         match identity {
-            Identity::Artwork => {
+            Identity::ReleaseCovers => {
                 let found = self
                     .identities
                     .read(cx)
@@ -150,7 +150,7 @@ impl Editor {
                     .artwork(self.subject)
                     .len();
                 if found == 0 {
-                    format!("Artwork appears once this {noun} has releases with covers.")
+                    format!("This {noun} has no release covers yet.")
                 } else {
                     match self.subject {
                         Subject::Playlist(_) => "Covers of the first releases, in playlist order. \
@@ -186,11 +186,16 @@ impl Render for Editor {
         };
         let choices = h_flex()
             .gap(px(4.))
-            .child(choice("identity-artwork", "Artwork", Kind::Artwork, cx))
+            .child(choice(
+                "identity-artwork",
+                "Release Covers",
+                Kind::ReleaseCovers,
+                cx,
+            ))
             .child(choice("identity-symbol", "Symbol", Kind::Symbol, cx))
             .child(choice("identity-image", "Image", Kind::Image, cx));
         let body = match self.kind {
-            Kind::Artwork => div(),
+            Kind::ReleaseCovers => div(),
             Kind::Symbol => {
                 let (current, tint) = match identity {
                     Identity::Symbol { symbol, tint } => (Some(symbol), tint),
