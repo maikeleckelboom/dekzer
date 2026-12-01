@@ -1,26 +1,26 @@
 //! Dekzer's view of Waveform Native's shared evidence store.
 //!
-//! The engine keys evidence by source identity and revision. Dekzer maps
-//! each validated `Source` (path, file stamp, native object, rate, frames)
-//! to an exact engine `SourceKey` and keeps its playback generation fence for
-//! in-flight work: a result computed for an older generation is abandoned.
+//! Each active program source receives an engine `SourceKey`. Verified audio
+//! revisions guard detail across worker bursts. Generation changes retire old
+//! evidence and fence in-flight reads.
 use crate::{
     timeline::Source,
     waveform_source::{self, Evidence as RequestEvidence, Reader},
 };
 #[cfg(test)]
 use std::ops::Range;
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, mpsc},
+};
 #[cfg(feature = "qualification")]
 use std::{
     cell::RefCell,
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     sync::OnceLock,
-};
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
 };
 use waveform::{
     FrameRange, SampleBlock, SourceKey, planning,
@@ -38,6 +38,9 @@ pub struct Key {
 pub struct Work {
     reservation: Reservation,
     key: Key,
+    expected: Option<media_core::AudioRevision>,
+    observed: Cell<Option<media_core::AudioRevision>>,
+    invalidated: Cell<bool>,
 }
 
 pub enum Tile {
@@ -136,18 +139,46 @@ impl Work {
         reader: &mut Option<Reader>,
         current: &impl Fn() -> bool,
     ) -> anyhow::Result<Tile> {
-        self.key.load(reader, current)
+        let revision =
+            Reader::bind_detail(reader, &self.key.source, current).inspect_err(|_| {
+                self.invalidated.set(self.expected.is_some() && current());
+            })?;
+        self.observed.set(Some(revision));
+        anyhow::ensure!(!self.source_changed(), "Detail audio revision changed");
+        let tile = self.key.load(reader, current);
+        reader
+            .as_ref()
+            .unwrap()
+            .validate_detail(current)
+            .inspect_err(|_| {
+                self.invalidated.set(current());
+            })?;
+        tile
+    }
+
+    pub fn source_changed(&self) -> bool {
+        self.invalidated.get()
+            || self
+                .expected
+                .zip(self.observed.get())
+                .is_some_and(|(a, b)| a != b)
     }
 }
 
 /// Evidence for one view, in the engine's representation.
 pub type Evidence = store::Evidence;
 
+struct Registered {
+    key: SourceKey,
+    source: Arc<Source>,
+    audio: Option<media_core::AudioRevision>,
+}
+
 /// The engine store plus Dekzer's playback generation fence.
 pub struct Store {
     revision: u64,
     evidence: EvidenceStore,
-    sources: HashMap<PathBuf, (SourceKey, Arc<Source>)>,
+    sources: HashMap<PathBuf, Registered>,
     next_source: u64,
     validated: HashMap<PathBuf, Arc<Source>>,
 }
@@ -165,13 +196,13 @@ impl Default for Store {
 }
 
 impl Store {
-    /// Starts a new playback generation. Evidence of still-current sources
-    /// stays resident; in-flight work of the old generation is abandoned.
+    /// A newly resolved program has no verified audio binding yet, even if its
+    /// locator, object, stamp and timeline look identical. Retain the same budget.
     pub fn reset(&mut self, revision: u64) {
         self.revision = revision;
         self.validated.clear();
-        self.evidence.clear_views();
-        self.collect_sources();
+        self.evidence = EvidenceStore::new(self.evidence.budget());
+        self.sources.clear();
     }
 
     /// Publish identities resolved by the background program reader. View
@@ -195,14 +226,17 @@ impl Store {
         }
         let reservation = self.evidence.schedule()?;
         let key = reservation.key();
-        let (_, source) = self
+        let source = self
             .sources
             .values()
-            .find(|(id, _)| *id == key.source)
+            .find(|registered| registered.key == key.source)
             .expect("demand retains its source registration");
         Some(Work {
             reservation,
-            key: Key::new(source, key.request),
+            key: Key::new(&source.source, key.request),
+            expected: source.audio,
+            observed: Cell::new(None),
+            invalidated: Cell::new(false),
         })
     }
 
@@ -220,6 +254,18 @@ impl Store {
             self.abandon(work);
             return false;
         }
+        if work.source_changed() {
+            self.evidence.retire(work.reservation.key().source);
+            self.validated.remove(&work.key.source.path);
+            self.collect_sources();
+            return false;
+        }
+        if value.is_some()
+            && let Some(audio) = work.observed.get()
+            && let Some(entry) = self.sources.get_mut(&work.key.source.path)
+        {
+            entry.audio = Some(audio);
+        }
         let tile = value.map(|tile| match tile {
             Tile::Evidence(page) => store::Tile::Evidence(page),
             Tile::Samples(block) => store::Tile::Samples(block),
@@ -231,23 +277,24 @@ impl Store {
 
     fn register(&mut self, source: &Arc<Source>) -> Option<SourceKey> {
         let current = self.validated.get(&source.path)?;
-        if !Arc::ptr_eq(current, source) && current != source {
+        if !Arc::ptr_eq(current, source) {
             return None;
         }
         let previous = self.sources.get(&source.path);
-        if let Some((key, held)) = previous
-            && (Arc::ptr_eq(held, source) || held == source)
+        if let Some(registered) = previous
+            && Arc::ptr_eq(&registered.source, source)
         {
-            return Some(*key);
+            return Some(registered.key);
         }
-        let key = if let Some((previous, _)) = previous {
+        let key = if let Some(entry) = previous {
+            let previous = entry.key;
             let next = previous
                 .revision
                 .0
                 .checked_add(1)
                 .expect("source revision exhausted");
             let key = SourceKey::new(previous.id.0, next);
-            self.evidence.retire(*previous);
+            self.evidence.retire(previous);
             key
         } else {
             self.next_source = self
@@ -256,8 +303,14 @@ impl Store {
                 .expect("source identity exhausted");
             SourceKey::new(self.next_source, 1)
         };
-        self.sources
-            .insert(source.path.clone(), (key, source.clone()));
+        self.sources.insert(
+            source.path.clone(),
+            Registered {
+                key,
+                source: source.clone(),
+                audio: None,
+            },
+        );
         Some(key)
     }
 
@@ -303,7 +356,7 @@ impl Store {
 
     fn collect_sources(&mut self) {
         self.sources
-            .retain(|_, (key, _)| self.evidence.retains_source(*key));
+            .retain(|_, entry| self.evidence.retains_source(entry.key));
     }
 }
 
@@ -517,6 +570,84 @@ mod tests {
         Some(Tile::Samples(Arc::new(
             SampleBlock::new(first, vec![[0.0; 2]; 8192]).unwrap(),
         )))
+    }
+
+    #[test]
+    fn equal_stamp_rewrites_never_mix_detail_or_reuse_idle_tiles_in_a_new_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disc.au");
+        let write = |sample: i16| {
+            let mut data = b".snd".to_vec();
+            for value in [24u32, 32768, 3, 48000, 1] {
+                data.extend(value.to_be_bytes());
+            }
+            for _ in 0..16384 {
+                data.extend(sample.to_be_bytes());
+            }
+            std::fs::write(&path, data).unwrap();
+        };
+        write(100);
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let rewrite = |sample| {
+            write(sample);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        };
+        let describe = || Arc::new(crate::timeline::describe(&path, None, None, &|| true).unwrap());
+        let original = describe();
+        let shared = Arc::new(Mutex::new(Store::default()));
+        let (wake, _) = mpsc::sync_channel(1);
+        let view = View::new(1, shared.clone(), wake);
+        let mut reader = None;
+        let load = |revision, source: &Arc<Source>, first, sample, reader: &mut Option<Reader>| {
+            let keys = Key::samples(source, first..first + 8192);
+            assert_eq!(view.tiles(revision, keys, None).coverage.pending, 1);
+            let work = shared.lock().unwrap().next(revision).unwrap();
+            let tile = work.load(reader, &|| true).unwrap();
+            let Tile::Samples(block) = &tile else {
+                panic!("Expected a PCM tile")
+            };
+            assert_eq!(
+                block.sample(first as u64).unwrap(),
+                [f32::from(sample) / 32768.; 2]
+            );
+            assert!(shared.lock().unwrap().publish(revision, work, Some(tile)));
+        };
+        shared.lock().unwrap().set_sources(0, [&original]);
+        load(0, &original, 0, 100i16, &mut reader);
+        #[cfg(windows)]
+        assert!(std::fs::File::options().write(true).open(&path).is_err());
+        drop(reader.take());
+        rewrite(200);
+        assert_eq!(original, describe());
+        view.tiles(0, Key::samples(&original, 8192..16384), None);
+        let work = shared.lock().unwrap().next(0).unwrap();
+        assert!(work.load(&mut reader, &|| true).is_err());
+        assert!(work.source_changed());
+        assert!(!shared.lock().unwrap().publish(0, work, None));
+        drop(reader.take());
+        let current = describe();
+        shared.lock().unwrap().reset(1);
+        shared.lock().unwrap().set_sources(1, [&current]);
+        load(1, &current, 0, 200, &mut reader);
+        drop(reader.take());
+        view.clear();
+        rewrite(300);
+        let fresh = describe();
+        assert_eq!(current, fresh);
+        shared.lock().unwrap().reset(2);
+        shared.lock().unwrap().set_sources(2, [&fresh]);
+        assert_eq!(
+            view.tiles(2, Key::samples(&current, 0..8192), None)
+                .coverage
+                .unavailable,
+            1
+        );
+        load(2, &fresh, 0, 300, &mut reader);
     }
 
     #[test]
