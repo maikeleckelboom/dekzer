@@ -108,6 +108,7 @@ fn read_sheet(
     reader: &mut crate::cue::SheetReader<'_>,
     path: &Path,
     owner: Option<(&str, RootId)>,
+    files: &mut HashMap<PathBuf, FileInfo>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(crate::cue::SheetProgram, FileInfo)> {
     ensure!(
@@ -115,7 +116,33 @@ fn read_sheet(
         "Sheet exceeds 1 MiB"
     );
     let source = media_core::VerifiedSource::open_while(path, alive)?;
-    let program = reader.read_from(path, source.reader()?, alive)?;
+    // Keep an exceptional filename recovery tied to the exact audio whose
+    // recording tags and selected timeline corroborated the association.
+    let mut candidate = None;
+    let program = reader.read_from(
+        path,
+        source.reader()?,
+        |path| {
+            let pin = media_core::VerifiedSource::open_while(path, alive)?;
+            let input = pin.reader()?;
+            candidate = Some((path.to_owned(), pin));
+            Ok(input)
+        },
+        alive,
+    )?;
+    if let Some((path, pin)) = candidate
+        && program.tracks.first().is_some_and(|t| t.source == path)
+    {
+        let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
+            .context("The recovered CUE recording changed during verification")?;
+        ensure!(
+            files
+                .get(&path)
+                .is_none_or(|old| old.container == info.container),
+            "The recovered CUE recording changed during this scan"
+        );
+        files.insert(path, info);
+    }
     let info = FileInfo::from_verified(path, &source, SHEET, owner, alive)
         .with_context(|| format!("CUE observation changed at {}", path.display()))?;
     Ok((program, info))
@@ -273,10 +300,9 @@ fn index_from_walk(
             if by_path.contains_key(p) {
                 continue;
             }
-            let observation = if kind == SHEET {
-                found.sheets.remove(p)
-            } else {
-                FileInfo::audio(p, owner, alive)
+            let observation = match found.observations.remove(p) {
+                None if kind == AUDIO => FileInfo::audio(p, owner, alive),
+                known => known,
             };
             if let Some(info) = observation {
                 by_path.insert(p.clone(), info.key.clone());
@@ -544,7 +570,7 @@ fn index_from_walk(
 
 struct Found {
     tracks: Vec<Arc<Track>>,
-    sheets: HashMap<PathBuf, FileInfo>,
+    observations: HashMap<PathBuf, FileInfo>,
     covers: HashMap<PathBuf, PathBuf>,
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
@@ -553,7 +579,7 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
-        sheets: HashMap::new(),
+        observations: HashMap::new(),
         covers: HashMap::new(),
         incomplete: vec![],
         failed_sheets: HashSet::new(),
@@ -585,8 +611,9 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
         &mut |dir| {
             let mut reader = crate::cue::SheetReader::new(dir);
             library::browse_with(dir, alive, |sheet| {
-                let (program, info) = read_sheet(&mut reader, sheet, owner, alive)?;
-                found.sheets.insert(sheet.to_owned(), info);
+                let (program, info) =
+                    read_sheet(&mut reader, sheet, owner, &mut found.observations, alive)?;
+                found.observations.insert(sheet.to_owned(), info);
                 Ok(program)
             })
         },
@@ -1007,6 +1034,7 @@ fn enrich(
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
 pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str)) -> Result<()> {
+    let mut sources = HashMap::new();
     let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.disc {
         None => (
             vec![Arc::new(t.clone())],
@@ -1016,7 +1044,8 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) = read_sheet(&mut reader, &d.sheet, None, &|| true)?;
+            let (program, anchor) =
+                read_sheet(&mut reader, &d.sheet, None, &mut sources, &|| true)?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1029,7 +1058,6 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
     let mut groups = groups(program);
     ensure!(groups.len() == 1, "{} could not be read", t.title);
     let group = groups.remove(0);
-    let mut sources: HashMap<PathBuf, FileInfo> = HashMap::new();
     for track in &group.tracks {
         if track.source != anchor.path
             && !sources.contains_key(&track.source)
@@ -1068,6 +1096,51 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_reference_records_the_audio_that_corroborated_the_sheet() -> Result<()> {
+        use lofty::{
+            config::WriteOptions,
+            prelude::*,
+            tag::{Tag, TagType},
+        };
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        let audio = folder.join("harbor_mix.wav");
+        crate::audio::tests::fixture(&audio, 32000, 64000);
+        let mut tags = Tag::new(TagType::Id3v2);
+        tags.set_title("Harbor Mix".into());
+        tags.save_to_path(&audio, WriteOptions::default())?;
+        let original = media_core::VerifiedSource::open(&audio)?.revision();
+        let sheet = folder.join("harbor_mix.cue");
+        std::fs::write(
+            &sheet,
+            "TITLE \"Harbor Mix\"\nFILE \"Harbor - Mix.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+        )?;
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_from_walk(
+            &mut store,
+            root,
+            None,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive| {
+                let found = walk(dir, owner, alive)?;
+                // Same path, different timeline and no corroborating title.
+                crate::audio::tests::fixture(&audio, 32000, 32000);
+                Some(found)
+            },
+        )?;
+        let actual:[u8;32]=store.db.query_row("SELECT s.verified_container FROM tracks t JOIN files s ON s.id=t.source WHERE t.present AND t.part=1",[],|r|r.get(0))?;
+        assert_eq!(&actual, original.as_bytes());
+        assert_ne!(
+            original,
+            media_core::VerifiedSource::open(&audio)?.revision()
+        );
+        Ok(())
+    }
 
     #[test]
     fn replacing_sheet_between_walk_and_reconciliation_preserves_the_observed_program() -> Result<()>

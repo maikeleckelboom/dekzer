@@ -22,7 +22,7 @@ mod linear;
 mod metadata;
 mod wavpack;
 mod webm;
-pub use metadata::{MediaTags, read_tags, read_tags_while};
+pub use metadata::{MediaTags, read_tags, read_tags_from_file_while, read_tags_while};
 mod movie;
 mod reader;
 pub use reader::{ChannelLayout, FrameLength, PcmBlock, StereoMix};

@@ -46,6 +46,11 @@ impl BindingIssue {
 type Binding<T> = std::result::Result<T, BindingIssue>;
 type Chapter = (String, i64, u64, Option<u64>);
 
+struct Stream {
+    verified: VerifiedSource,
+    binding: BoundSource,
+}
+
 struct Locator {
     recording: i64,
     source: Option<i64>,
@@ -87,7 +92,7 @@ impl Locator {
         })
     }
 
-    fn bind_source(&self, alive: &dyn Fn() -> bool) -> Binding<BoundSource> {
+    fn bind_source(&self, alive: &dyn Fn() -> bool) -> Binding<Stream> {
         if self.container.is_none() && self.audio.is_none() {
             return Err(BindingIssue::Outdated(
                 "The catalog has no verified recording revision. Rescan the collection.".into(),
@@ -104,10 +109,18 @@ impl Locator {
                 "Recording differs from its indexed audio revision. Rescan the collection.".into(),
             ));
         }
-        BoundSource::from_verified(&source, None, alive).map_err(BindingIssue::io)
+        let binding = BoundSource::from_verified(&source, None, alive).map_err(BindingIssue::io)?;
+        Ok(Stream {
+            verified: source,
+            binding,
+        })
     }
 
-    fn bind_sheet(&self, alive: &dyn Fn() -> bool) -> Binding<HashSet<Chapter>> {
+    fn bind_sheet(
+        &self,
+        audio: &VerifiedSource,
+        alive: &dyn Fn() -> bool,
+    ) -> Binding<HashSet<Chapter>> {
         let sheet = Path::new(self.sheet.as_deref().unwrap());
         let verified =
             VerifiedSource::open_while(sheet, alive).map_err(|e| BindingIssue::io(e.into()))?;
@@ -120,6 +133,15 @@ impl Locator {
             .read_from(
                 sheet,
                 verified.reader().map_err(|e| BindingIssue::io(e.into()))?,
+                |candidate| {
+                    if crate::store::path_key(candidate) != crate::store::path_key(audio.path()) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::NotFound,
+                            "CUE candidate differs from the indexed recording",
+                        ));
+                    }
+                    audio.reader()
+                },
                 alive,
             )
             .map_err(BindingIssue::io)?;
@@ -144,7 +166,7 @@ impl Locator {
 
 #[derive(Default)]
 struct Bindings {
-    source: Option<(i64, Binding<BoundSource>)>,
+    source: Option<(i64, Binding<Stream>)>,
     sheet: Option<(i64, Binding<HashSet<Chapter>>)>,
 }
 
@@ -187,7 +209,7 @@ impl Bindings {
                 .as_ref()
                 .is_none_or(|(current, _)| *current != anchor)
             {
-                self.sheet = Some((anchor, row.bind_sheet(alive)));
+                self.sheet = Some((anchor, row.bind_sheet(&source.verified, alive)));
             }
             let chapters = self
                 .sheet
@@ -208,6 +230,7 @@ impl Bindings {
             }
         }
         let mut target = source
+            .binding
             .target(CueSpan {
                 start: row.start.unwrap_or(0),
                 end: row.end,
@@ -222,6 +245,7 @@ impl Bindings {
             }
             // Both sums are now bounded by chapter.end.
             target = source
+                .binding
                 .frames(chapter.start + first, chapter.start + end)
                 .map_err(BindingIssue::io)?;
         }
