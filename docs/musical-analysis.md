@@ -17,7 +17,7 @@ The worker admits sealed generations. An interrupted resolution discards its par
 
 `lease` expresses temporary display demand. Dropping it releases that owner's interest. `pause`, `resume`, `cancel` and `retry` operate on a durable request. Canceling unfinished members preserves their canceled outcome even if another owner finishes the same job. Releasing a request relinquishes its durable retention pins. A configurable byte budget bounds reclaimable outputs.
 
-One background CPU lane services both engines. Compatible CUE jobs can share a physical read within the configured chapter window and keep their own accumulators and FFT boundaries. PCM and native FLAC may seek directly. Other streams reconstruct the decoder from the origin, then read forward across gaps. A long spectral pass can park its decoder and accumulators for one shorter visible job before resuming. Foreground pressure suspends discretionary work at a checked media boundary.
+One background CPU lane services both engines. Compatible CUE jobs can share a physical read within the configured chapter window and keep their own accumulators and FFT boundaries. A completed chapter publishes immediately while its longer siblings continue. PCM and native FLAC may seek directly. Other streams reconstruct the decoder from the origin, then read forward across gaps. A long spectral pass can park its decoder and accumulators for one shorter visible job before resuming. Foreground pressure suspends discretionary work at a checked media boundary.
 
 ## Products
 

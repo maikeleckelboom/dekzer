@@ -45,6 +45,7 @@ fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
          ORDER BY json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first'),j.id LIMIT 1",
         [shorter_than.map(|n|n as i64)],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional()?;
+    let visible = first.is_some();
     if first.is_none() && shorter_than.is_none() {
         first = tx
             .query_row(
@@ -67,8 +68,9 @@ fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
     let mut jobs = Vec::new();
     {
         let mut stmt=tx.prepare("SELECT j.id,j.attempt,j.spec FROM jobs j WHERE j.source=?1 AND j.engine=?2 AND j.state='queued' AND EXISTS(SELECT 1 FROM needed n WHERE n.job=j.id)
+            AND (NOT ?5 OR json_extract(j.spec,'$.first')>= (SELECT json_extract(spec,'$.first') FROM jobs WHERE id=?3))
             ORDER BY (j.id=?3) DESC,j.id LIMIT ?4")?;
-        let mut rows = stmt.query(params![source, engine, id, limit as i64])?;
+        let mut rows = stmt.query(params![source, engine, id, limit as i64, visible])?;
         while let Some(row) = rows.next()? {
             jobs.push(Job {
                 id: row.get(0)?,
@@ -161,7 +163,7 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     let tx = db.transaction()?;
     for job in &batch.jobs {
         tx.execute(
-                "UPDATE jobs SET state=CASE WHEN ?1='queued' AND NOT EXISTS(SELECT 1 FROM needed WHERE job=jobs.id) THEN 'ready' ELSE ?1 END, detail=?2 WHERE id=?3 AND attempt=?4",
+                "UPDATE jobs SET state=CASE WHEN ?1='queued' AND NOT EXISTS(SELECT 1 FROM needed WHERE job=jobs.id) THEN 'ready' ELSE ?1 END, detail=?2 WHERE id=?3 AND attempt=?4 AND state='running'",
                 params![state, message, job.id, job.attempt],
             )?;
     }
@@ -267,6 +269,11 @@ fn install(inner: &Inner, job: &Job, products: Vec<(Output, Vec<u8>)>) -> Result
             params![job.id, product as i64, digest, data],
         )?;
     }
+    tx.execute(
+        "UPDATE jobs SET state=CASE WHEN EXISTS(SELECT 1 FROM needed WHERE job=jobs.id)
+        THEN 'queued' ELSE 'ready' END WHERE id=? AND attempt=?",
+        params![job.id, job.attempt],
+    )?;
     tx.commit()?;
     inner.notify();
     Ok(())
@@ -336,55 +343,68 @@ fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: boo
             )],
         )?;
     } else {
-        let mut entries = missing
+        let entries = missing
             .iter()
             .map(|j| Measurement::new(j.spec.clone()))
             .collect::<Result<Vec<_>>>()?;
         let mut clock = Instant::now();
         let start = entries.iter().map(|m| m.spec.first).min().unwrap();
         let mut cursor = crate::pcm::Cursor::new(&source, reader, seek_exact, start, alive)?;
-        spectral::measure(&mut cursor, &mut entries, alive, |pos| {
-            if clock.elapsed() >= Duration::from_millis(150) {
-                let db = inner.db();
-                for job in &missing {
-                    let total = job.spec.end - job.spec.first;
-                    db.execute(
-                        "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
-                        params![
-                            pos.saturating_sub(job.spec.first).min(total) as i64,
-                            total as i64,
-                            job.id,
-                            job.attempt
-                        ],
-                    )?;
+        spectral::measure(
+            &mut cursor,
+            entries,
+            alive,
+            |pos| {
+                if clock.elapsed() >= Duration::from_millis(150) {
+                    let db = inner.db();
+                    for job in &missing {
+                        let total = job.spec.end - job.spec.first;
+                        db.execute(
+                            "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
+                            params![
+                                pos.saturating_sub(job.spec.first).min(total) as i64,
+                                total as i64,
+                                job.id,
+                                job.attempt
+                            ],
+                        )?;
+                    }
+                    drop(db);
+                    inner.notify();
+                    let remaining = missing
+                        .iter()
+                        .map(|j| j.spec.end.saturating_sub(pos.max(j.spec.first)))
+                        .max()
+                        .unwrap_or(0);
+                    if may_yield && let Some(short) = claim(inner, Some(remaining))? {
+                        // Park this decoder and its accumulators. One nested short job
+                        // runs synchronously on the same lane, then this pass resumes.
+                        drive(inner, short, false)?;
+                    }
+                    clock = Instant::now();
                 }
-                drop(db);
-                inner.notify();
-                let remaining = missing
-                    .iter()
-                    .map(|j| j.spec.end.saturating_sub(pos.max(j.spec.first)))
-                    .max()
-                    .unwrap_or(0);
-                if may_yield && let Some(short) = claim(inner, Some(remaining))? {
-                    // Park this decoder and its accumulators. One nested short job
-                    // runs synchronously on the same lane, then this pass resumes.
-                    drive(inner, short, false)?;
-                }
-                clock = Instant::now();
-            }
-            Ok(())
-        })?;
-        for (job, entry) in missing.into_iter().zip(entries) {
-            let overview = wants(&inner.db(), job.id, Output::WaveformOverview)?;
-            let products = entry.finish(overview)?;
-            source.revalidate_while(alive)?;
-            install(inner, job, products)?;
-            let total = job.spec.end - job.spec.first;
-            inner.db().execute(
-                "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
-                params![total as i64, total as i64, job.id, job.attempt],
-            )?;
-        }
+                Ok(())
+            },
+            |i, entry| {
+                let job = missing[i];
+                let (preview, overview) = {
+                    let db = inner.db();
+                    (
+                        wants(&db, job.id, Output::SpectralPreview)?,
+                        wants(&db, job.id, Output::WaveformOverview)?,
+                    )
+                };
+                let products = entry.finish(preview, overview)?;
+                source.revalidate_while(alive)?;
+                install(inner, job, products)?;
+                let total = job.spec.end - job.spec.first;
+                inner.db().execute(
+                    "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
+                    params![total as i64, total as i64, job.id, job.attempt],
+                )?;
+                Ok(())
+            },
+        )?;
     }
     Ok(())
 }
