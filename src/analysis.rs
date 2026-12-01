@@ -63,12 +63,12 @@ impl Analysis {
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
+                            detail_reader = None;
                             if let Some((id, p)) = &watching
                                 && !p.unchanged()
                             {
                                 let _ = tx.send_blocking((*id, Update::Changed));
                                 watching = None;
-                                detail_reader = None;
                             }
                             continue;
                         }
@@ -218,6 +218,7 @@ fn load_detail(
         !canceled.get()
     };
     let tile = key.load(reader, &still_wanted).ok();
+    let changed = key.source_changed();
     if tile.is_none() {
         *reader = None;
     }
@@ -240,6 +241,10 @@ fn load_detail(
                 | (u64::from(published) << 2)
                 | (u64::from(canceled.get()) << 3),
         );
+    }
+    if changed && current() {
+        let _ = updates.send_blocking((revision, Update::Changed));
+        return false;
     }
     if published {
         let _ = updates.try_send((revision, Update::Detail));
