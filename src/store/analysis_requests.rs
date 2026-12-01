@@ -28,11 +28,7 @@ fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
         "Library schema {version} cannot be analyzed by this build (schema {})",
         schema::VERSION
     );
-    let id = db.query_row(
-        "SELECT instance FROM catalog_identity WHERE id=1",
-        [],
-        |row| row.get(0),
-    )?;
+    let id = schema::catalog_instance(&db)?;
     Ok((db, id))
 }
 
@@ -197,9 +193,51 @@ pub(crate) fn submit(
     alive: &dyn Fn() -> bool,
 ) -> Result<RequestId> {
     let catalog_id = catalog_instance(profile)?;
+    submit_in_catalog(
+        profile,
+        coordinator,
+        (catalog_id, token),
+        scope,
+        output,
+        alive,
+    )
+}
+
+pub(crate) fn submit_in_catalog(
+    profile: &Path,
+    coordinator: &Coordinator,
+    (catalog_id, token): ([u8; 16], &str),
+    scope: Scope,
+    output: Output,
+    alive: &dyn Fn() -> bool,
+) -> Result<RequestId> {
+    ensure!(
+        catalog_instance(profile)? == catalog_id,
+        "The Library changed"
+    );
     let submission = coordinator.begin_scope(token, catalog_id, scope, output)?;
     complete(profile, coordinator, submission, alive)?;
     Ok(submission.id)
+}
+
+pub(crate) fn resume(
+    profile: &Path,
+    coordinator: &Coordinator,
+    info: &analysis_core::RequestInfo,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    coordinator.control(info.id, Control::Resume)?;
+    if !info.sealed {
+        submit_in_catalog(
+            profile,
+            coordinator,
+            (info.catalog, &info.token),
+            info.scope.clone(),
+            info.output,
+            alive,
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn complete(
@@ -239,10 +277,10 @@ pub(crate) fn retry(
     );
     if !info.sealed {
         coordinator.control(id, Control::Retry)?;
-        submit(
+        submit_in_catalog(
             profile,
             coordinator,
-            &info.token,
+            (info.catalog, &info.token),
             info.scope,
             info.output,
             alive,
@@ -285,10 +323,10 @@ pub(crate) fn recover_pending(
                 catalog_id = Some(catalog_instance(profile)?);
             }
             if Some(info.catalog) == catalog_id
-                && let Err(error) = submit(
+                && let Err(error) = submit_in_catalog(
                     profile,
                     coordinator,
-                    &info.token,
+                    (info.catalog, &info.token),
                     info.scope,
                     info.output,
                     alive,

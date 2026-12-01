@@ -1334,12 +1334,29 @@ impl Browser {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal_track(id, None, router, w, cx);
+    }
+
+    pub(crate) fn reveal_track(
+        &mut self,
+        id: crate::store::TrackId,
+        expected_catalog: Option<[u8; 16]>,
+        router: &Entity<Router>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let request = self.begin_navigation(cx);
         let Some(store) = self.catalog.read(cx).handle() else {
             w.push_notification("The Library is unavailable.", cx);
             return;
         };
         let lookup = store.query(&self.intent, request, move |s| {
+            if let Some(expected) = expected_catalog {
+                anyhow::ensure!(
+                    s.catalog_instance()? == expected,
+                    "The track belongs to a different Library"
+                );
+            }
             let mut files = crate::store::DetachedFiles::default();
             Ok(s.rows(Scope::Library(None), &[id])?
                 .pop()

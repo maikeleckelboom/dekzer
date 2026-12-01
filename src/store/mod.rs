@@ -267,6 +267,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn catalog_instance(&self) -> Result<[u8; 16]> {
+        schema::catalog_instance(&self.db)
+    }
+
     pub fn location() -> Option<PathBuf> {
         crate::profile::location().map(|p| p.with_file_name("library.sqlite3"))
     }

@@ -146,11 +146,19 @@ The accepted analysis experience puts per-track details in a popover anchored to
 | Collection display names | The catalog stores a collection name and initializes it from the registered folder. The Library has no collection rename control. | Let listeners edit the collection's display name independently of its folder name and path. Use the same display name across Library and Music Browser. |
 | Empty sections | Library section actions appear on hover or keyboard focus. | Keep an actionable empty section visible and offer its relevant create or add action in context. |
 | Semantic Tree | The current Tree uses virtualized rows and a configurable table layout. The indexed tree already groups verified releases and discs. | Present a name-first hierarchy with disclosures and contextual metadata. Keep physical folders in Files and verified release, disc and track relationships in Library. Preserve keyboard navigation, selection and reveal. |
-| Playhead | The player waveform has a moving playhead. A following docked waveform holds its playhead centered. | Use a clearly identifiable playhead treatment in the seek slider and optional waveform. Keep the actual playback position distinct from cue points and temporary seek previews, with position driven by the shared playback clock. |
+| Playhead | The player waveform has a moving playhead. A following docked waveform holds its playhead centered. | Use a clearly identifiable playhead treatment in the seek slider and optional waveform. Keep the actual playback position distinct from cue points and temporary seek previews, with position driven by the shared playback clock. Preserve the centered playhead during docked waveform follow. |
 | Seek slider and waveform | The player shows a waveform lane. Dedicated Waveform panels are available in the workspace. | Make the seek slider the default transport surface and the player waveform optional. Both presentations share the same position, scope and seek behavior. |
 | Release artwork, gallery and booklet | Cover selection, artwork inventory and gallery contracts are available. | Complete the release gallery and booklet reading experience. [Frontend contract](marker-artwork-frontend.md#open-an-edition-or-disc) |
 | Cue Points | Track-owned cue points and waveform marker actions are available. | Complete the Cue Points presentation using the existing marker actions and seek contract. [Frontend contract](marker-artwork-frontend.md#cue-points) |
-| Analysis | The coordinator runs and tracks analysis requests. | Add the Music Browser status cell and its track popover, with aggregate and request-level presentation globally. |
+| Analysis | The coordinator and desktop adapter expose track, request and aggregate observations and explicit request controls. The analysis cell, popover and global presentation await frontend implementation. | Add the Music Browser status cell and its track popover, with aggregate and request-level presentation globally. [Frontend contract](analysis-observation-frontend.md) |
+
+### Verify/refine
+
+Inspect the earlier Tracks and Releases presentation refinements and the player and analyzer layouts in the running app as those surfaces are revised. [Interface foundations review](design-foundations-review.md)
+
+### Deferred work
+
+Unattended analysis policy and additional engine resource capabilities remain future research. Personal-profile conversion and release each require separate approval. [Analysis capabilities](musical-analysis.md#static-adapters)
 
 ## Qualification
 

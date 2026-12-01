@@ -16,6 +16,14 @@ pub fn version(db: &Connection) -> Result<usize> {
     Ok(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize)
 }
 
+pub(super) fn catalog_instance(db: &Connection) -> Result<[u8; 16]> {
+    Ok(db.query_row(
+        "SELECT instance FROM catalog_identity WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn initialize(db: &mut Connection) -> Result<()> {
     let check = |db: &Connection| {
         let current = version(db)?;

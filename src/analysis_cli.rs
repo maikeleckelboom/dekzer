@@ -219,19 +219,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
                 "retry" => analysis_requests::retry(profile, &coordinator, request, &|| true)?,
                 "cancel" => coordinator.control(request, Control::Cancel)?,
                 "pause" => coordinator.control(request, Control::Pause)?,
-                "resume" => {
-                    coordinator.control(request, Control::Resume)?;
-                    if !info.sealed {
-                        analysis_requests::submit(
-                            profile,
-                            &coordinator,
-                            &info.token,
-                            info.scope,
-                            info.output,
-                            &|| true,
-                        )?;
-                    }
-                }
+                "resume" => analysis_requests::resume(profile, &coordinator, &info, &|| true)?,
                 _ => bail!("Unknown analysis command {command}\n{USAGE}"),
             }
             json(out, &coordinator.status(request)?)
