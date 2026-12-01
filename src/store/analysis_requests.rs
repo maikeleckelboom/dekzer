@@ -73,12 +73,7 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
                 };
                 cursor = Some(last.recording);
                 for member in page {
-                    if !member.bound
-                        || matches!(
-                            member.work_state.as_deref(),
-                            Some("outdated" | "unavailable")
-                        )
-                    {
+                    if member.needs_reconciliation {
                         add.execute([member.recording])?;
                     }
                 }

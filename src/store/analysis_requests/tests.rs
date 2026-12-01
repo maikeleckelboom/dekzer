@@ -392,3 +392,141 @@ fn interrupted_resolution_recovers_other_scopes_after_a_playlist_is_deleted() ->
     assert!(c.request(cancel.id)?.sealed);
     Ok(())
 }
+
+#[test]
+fn retry_completed_member_under_current_producer_preserves_the_other_owner() -> Result<()> {
+    verify_upgrade(Output::SpectralPreview)
+}
+
+#[test]
+fn retry_completed_summary_after_its_prerequisite_producer_changes() -> Result<()> {
+    verify_upgrade(Output::SpectralSummary)
+}
+
+fn verify_upgrade(output: Output) -> Result<()> {
+    let f = fixture(2)?;
+    let recording = f.tracks[0];
+    let limits = analysis_core::Limits {
+        cache_bytes: 0,
+        ..Default::default()
+    };
+    let c = Coordinator::open(&f.profile, limits)?;
+    let request = |token| {
+        submit(
+            &f.profile,
+            &c,
+            token,
+            Scope::Track(recording),
+            output,
+            &|| true,
+        )
+    };
+    let first = request("update this request")?;
+    let other = request("keep this historical result")?;
+    fn fulfilled(c: &Coordinator, id: RequestId) -> Result<()> {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let seq = c.sequence();
+            let status = c.status(id)?;
+            if status.fulfilled == 1 {
+                return Ok(());
+            }
+            ensure!(
+                status.outdated == 0 && status.failed == 0 && std::time::Instant::now() < until,
+                "Retry did not fulfill the sealed member: {status:?}"
+            );
+            c.wait_for_change(seq, Duration::from_millis(100))?;
+        }
+    }
+    fulfilled(&c, first)?;
+    drop(c);
+
+    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    // Model a database written by a retired binary using a real completed payload.
+    db.execute(
+        "UPDATE jobs SET producer=CASE WHEN engine='spectral' THEN 'retired-spectral' ELSE producer END,
+            key=randomblob(32), computation=randomblob(32)",
+        [],
+    )?;
+    let old = || -> Result<(i64, String, Vec<u8>, Vec<u8>)> {
+        Ok(db.query_row(
+            "SELECT j.id,j.producer,a.digest,a.data FROM members m JOIN jobs j ON m.job=j.id
+            JOIN artifacts a ON a.job=j.id WHERE m.request=? AND a.product=?",
+            params![other.0, output as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
+    };
+    let historical = old()?;
+    let c = Coordinator::open(&f.profile, limits)?;
+    assert_eq!(c.status(first)?.outdated, 1);
+    assert!(c.control(other, Control::Retry).is_err());
+    retry(&f.profile, &c, first, &|| true)?;
+    fulfilled(&c, first)?;
+    let current = c.activity(first, None, 2)?;
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].recording, recording);
+    assert_eq!(old()?, historical);
+    assert_eq!(c.status(other)?.outdated, 1);
+    assert!(c.activity(other, None, 1)?[0].available);
+    c.release(other)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM artifacts WHERE job=?",
+            [historical.0],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    assert_eq!(c.status(first)?.fulfilled, 1);
+    Ok(())
+}
+
+#[test]
+fn retry_of_paused_dependent_finds_relocated_prerequisite_in_one_catalog_pass() -> Result<()> {
+    let mut f = fixture(2)?;
+    let dir = f.media.join("CD1");
+    let source = dir.join("image.wav");
+    let track = f.store.db.query_row(
+        "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source WHERE f.path_key=? AND t.part=1",
+        [super::super::path_key(&source)],
+        |r| r.get(0),
+    )?;
+    let c = Coordinator::open(&f.profile, Default::default())?;
+    c.set_pressure(true);
+    let id = submit(
+        &f.profile,
+        &c,
+        "summary",
+        Scope::Track(track),
+        Output::SpectralSummary,
+        &|| true,
+    )?;
+    let moved = f.media.join("Relocated CD1");
+    fs::rename(&dir, &moved)?;
+    c.set_pressure(false);
+    let wait = |done: &dyn Fn(&analysis_core::Status) -> bool| -> Result<()> {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let seq = c.sequence();
+            let status = c.status(id)?;
+            if done(&status) {
+                return Ok(());
+            }
+            ensure!(
+                std::time::Instant::now() < until,
+                "Unexpected summary status {status:?}"
+            );
+            c.wait_for_change(seq, Duration::from_millis(100))?;
+        }
+    };
+    wait(&|s| s.unavailable == 1)?;
+    c.control(id, Control::Pause)?;
+    let member = c.activity(id, None, 1)?.remove(0);
+    assert_eq!(member.state, "paused");
+    assert!(member.needs_reconciliation);
+    index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
+    retry(&f.profile, &c, id, &|| true)?;
+    wait(&|s| s.fulfilled == 1)?;
+    assert_eq!(c.activity(id, None, 1)?[0].recording, track);
+    Ok(())
+}

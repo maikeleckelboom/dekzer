@@ -1,10 +1,106 @@
 use crate::pcm::Cursor;
-use crate::{Output, target::Spec};
+use crate::{
+    Engine, EngineId, Output,
+    target::Spec,
+    worker::{Execution, Job},
+};
 use anyhow::{Context, Result, ensure};
+use std::time::{Duration, Instant};
 use waveform_core::{
     Analyzer, EvidencePage, evidence_codec,
     thumbnail::{MAX_BINS, Thumbnail},
 };
+
+pub(crate) const ENGINE: Engine = Engine {
+    id: EngineId::WaveformNative,
+    name: "spectral",
+    outputs: &[Output::SpectralPreview, Output::WaveformOverview],
+    progress_unit: "source frames",
+    interruption: "decoder block",
+    checkpointed: false,
+    inputs: "selected source-rate stereo stream interval",
+    dependencies: &[],
+    cpu_lanes: 1,
+    model_bytes: 0,
+    gpu_bytes: 0,
+    pcm: crate::PcmAccess::SharedIntervals,
+    version: || {
+        format!(
+            "wf-native-{}-{}-{}-compact1-mix1-timeline2",
+            waveform_core::ANALYSIS_REVISION,
+            waveform_core::thumbnail::THUMBNAIL_REVISION,
+            evidence_codec::FORMAT_VERSION
+        )
+    },
+    validate_target: |target| Ok(target.spec.thumbnail_key()?.measurement().validate()?),
+    validate_payload: |spec, product, bytes| {
+        match product {
+            Output::SpectralPreview => {
+                preview(spec, bytes)?;
+                powers(spec, bytes)?;
+            }
+            Output::WaveformOverview => {
+                evidence_codec::decode(bytes, &spec.thumbnail_key()?.measurement())?;
+            }
+            _ => anyhow::bail!("Unknown spectral output"),
+        }
+        Ok(())
+    },
+    run,
+};
+
+fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
+    let mut missing = Vec::new();
+    for job in jobs {
+        if let Some(input) = ctx.cached(job, Output::WaveformOverview)? {
+            let page =
+                evidence_codec::decode(input.bytes(), &job.spec.thumbnail_key()?.measurement())?;
+            let compact = encode_preview(&job.spec, &page)?;
+            ctx.publish_from_artifact(job, &input, vec![(Output::SpectralPreview, compact)])?;
+        } else {
+            missing.push(job);
+        }
+    }
+    let Some(first) = missing.first() else {
+        return Ok(());
+    };
+    let entries = missing
+        .iter()
+        .map(|job| Measurement::new(job.spec.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    let start = entries.iter().map(|m| m.spec.first).min().unwrap();
+    let (source, mut cursor) = ctx.pcm(&first.spec, start)?;
+    let mut clock = Instant::now();
+    measure(
+        &mut cursor,
+        entries,
+        ctx.alive,
+        |pos| {
+            if clock.elapsed() >= Duration::from_millis(150) {
+                let mut remaining = 0;
+                for job in &missing {
+                    let total = job.spec.end - job.spec.first;
+                    let done = pos.saturating_sub(job.spec.first).min(total);
+                    ctx.progress(job, done, total)?;
+                    remaining = remaining.max(total - done);
+                }
+                ctx.yield_shorter(remaining)?;
+                clock = Instant::now();
+            }
+            Ok(())
+        },
+        |i, entry| {
+            let job = missing[i];
+            let products = entry.finish(
+                ctx.wants(job, Output::SpectralPreview)?,
+                ctx.wants(job, Output::WaveformOverview)?,
+            )?;
+            ctx.publish_from_source(job, &source, products)?;
+            let total = job.spec.end - job.spec.first;
+            ctx.progress(job, total, total)
+        },
+    )
+}
 
 /// Compact, appearance-independent source powers in chronological bins. Eight bands
 /// use Waveform Native's octave grid. Fallback rates use its three RMS bands,

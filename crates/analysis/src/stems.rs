@@ -1,7 +1,84 @@
 use crate::pcm::Cursor;
-use crate::target::Spec;
+use crate::{
+    Engine, EngineId, Inner, Output, Target, store,
+    target::Spec,
+    worker::{Execution, Job},
+};
 use anyhow::{Context, Result, ensure};
-use std::ops::Range;
+use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+
+const COMPLETE: &[u8] = b"source-rate-center-residual-v1";
+pub(crate) const ENGINE: Engine = Engine {
+    id: EngineId::RegionalSeparator,
+    name: "regional-stems",
+    outputs: &[Output::RegionalStems],
+    progress_unit: "model windows",
+    interruption: "window or decoder block",
+    checkpointed: true,
+    inputs: "source-rate stereo windows on the global overlap grid",
+    dependencies: &[],
+    cpu_lanes: 1,
+    model_bytes: 0,
+    gpu_bytes: 0,
+    pcm: crate::PcmAccess::SingleInterval,
+    version: || "mid-residual-overlap1-mix1-timeline2".into(),
+    validate_target: |target| {
+        ensure!(
+            target.spec.end - target.spec.first <= MAX_REGIONAL_FRAMES,
+            "Stem request exceeds the regional frame limit"
+        );
+        Ok(())
+    },
+    validate_payload: |_, _, bytes| {
+        ensure!(bytes == COMPLETE, "Invalid regional completion marker");
+        Ok(())
+    },
+    run,
+};
+
+fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
+    let [job] = jobs else {
+        anyhow::bail!("Expected one regional job")
+    };
+    let resume = prefix(ctx.inner, job.id, &job.spec)?;
+    let first_window = (resume / HOP).saturating_sub(1) * HOP;
+    let (source, mut cursor) = ctx.pcm(&job.spec, first_window)?;
+    let mut clock = Instant::now();
+    separate(
+        &mut cursor,
+        &job.spec,
+        resume,
+        ctx.alive,
+        |done, total| {
+            ctx.progress(job, done, total)?;
+            if clock.elapsed() >= Duration::from_millis(150) {
+                ctx.yield_shorter((total - done) * HOP)?;
+                clock = Instant::now();
+            }
+            Ok(())
+        },
+        |range, data| {
+            let digest: [u8; 32] = Sha256::digest(&data).into();
+            ctx.checkpoint(job, &source, data.len(), |tx| {
+                tx.execute(
+                    "INSERT INTO stem_chunks VALUES(?,?,?,?,?)",
+                    params![job.id, range.start as i64, range.end as i64, digest, data],
+                )?;
+                Ok(())
+            })
+        },
+    )?;
+    ctx.publish_from_source(
+        job,
+        &source,
+        vec![(Output::RegionalStems, COMPLETE.to_vec())],
+    )
+}
 
 // The deterministic model runs on the source-rate global grid. A middle hop
 // depends on both overlapping windows. At file edges only real contributors count.
@@ -121,4 +198,79 @@ pub(crate) fn decode(first: u64, end: u64, data: Vec<u8>) -> Result<StemChunk> {
         frames: first..end,
         samples,
     })
+}
+
+/// Verify committed bytes and contiguous hop geometry before exposing coverage
+/// or accepting a restart checkpoint. A missing suffix invalidates a full marker.
+pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
+    let mut db = inner.db();
+    let tx = db.transaction()?;
+    let mut cursor = spec.first;
+    let mut damaged = false;
+    {
+        let mut stmt =
+            tx.prepare("SELECT first,end,data,digest FROM stem_chunks WHERE job=? ORDER BY first")?;
+        let mut rows = stmt.query([job])?;
+        while let Some(row) = rows.next()? {
+            let from = u64::try_from(row.get::<_, i64>(0)?)?;
+            let end = u64::try_from(row.get::<_, i64>(1)?)?;
+            let data = row.get_ref(2)?.as_blob()?;
+            let expected: [u8; 32] = row.get(3)?;
+            let hop_end = (cursor / HOP + 1) * HOP;
+            if from != cursor
+                || end != hop_end.min(spec.end)
+                || cursor >= spec.end
+                || data.len() != (end - cursor) as usize * 12
+                || <[u8; 32]>::from(Sha256::digest(data)) != expected
+            {
+                if from < cursor {
+                    cursor = spec.first;
+                }
+                damaged = true;
+                break;
+            }
+            cursor = end;
+        }
+    }
+    let full: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM artifacts WHERE job=? AND product=3)",
+        [job],
+        |r| r.get(0),
+    )?;
+    if damaged || (full && cursor != spec.end) {
+        tx.execute("DELETE FROM artifacts WHERE job=? AND product=3", [job])?;
+        tx.execute(
+            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
+            params![job, cursor as i64],
+        )?;
+        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Regional coverage failed validation' WHERE id=?",[job])?;
+        tx.commit()?;
+        inner.notify();
+    }
+    Ok(cursor)
+}
+
+pub(crate) fn stem_chunk(inner: &Inner, target: &Target, at: u64) -> Result<Option<StemChunk>> {
+    let key = store::recipe_key(&target.spec, Output::RegionalStems)?;
+    let mut db = inner.db();
+    let row=db.query_row("SELECT c.job,c.first,c.end,c.data,c.digest FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?1 AND c.first<=?2 AND c.end>?2 ORDER BY c.first DESC LIMIT 1",params![key,i64::try_from(at)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,[u8;32]>(4)?))).optional()?;
+    let Some((job, first, end, data, digest)) = row else {
+        return Ok(None);
+    };
+    if <[u8; 32]>::from(Sha256::digest(&data)) != digest {
+        let tx = db.transaction()?;
+        tx.execute(
+            "DELETE FROM artifacts WHERE job=? AND product=? ",
+            params![job, Output::RegionalStems as i64],
+        )?;
+        tx.execute(
+            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
+            params![job, first],
+        )?;
+        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Corrupt role chunk' WHERE id=?",[job])?;
+        tx.commit()?;
+        inner.notify();
+        anyhow::bail!("Role chunk checksum failed");
+    }
+    Ok(Some(decode(first.try_into()?, end.try_into()?, data)?))
 }

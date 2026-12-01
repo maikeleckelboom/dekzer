@@ -1,26 +1,22 @@
 use crate::{
-    ENGINES, Inner, Output, Target,
-    spectral::{self, Measurement},
-    stems, store,
+    ENGINES, Engine, Inner, Output,
+    pcm::Cursor,
+    store,
     target::{Spec, decode_path},
 };
 use anyhow::{Result, ensure};
 use media_core::{AudioReader, MediaSource, VerifiedSource};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::{
-    io,
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::{io, sync::atomic::Ordering, time::Duration};
 
-struct Job {
-    id: i64,
+pub(crate) struct Job {
+    pub id: i64,
     attempt: i64,
-    spec: Spec,
-    stems: bool,
+    pub spec: Spec,
 }
 struct Batch {
+    engine: &'static Engine,
     jobs: Vec<Job>,
     generation: u64,
 }
@@ -33,66 +29,132 @@ impl std::fmt::Display for Outdated {
 }
 impl std::error::Error for Outdated {}
 
-fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
-    let mut db = inner.db();
-    let tx = db.transaction()?;
-    // The presentation set is bounded independently of library size. Prefer
-    // short visible work, and page explicit work by stable job ID.
-    let mut first: Option<(i64,[u8;32],String)> = tx.query_row(
-        "SELECT j.id,j.source,j.engine FROM leases l JOIN jobs j ON j.id=l.job
-         WHERE j.state='queued' AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=l.job AND a.product=l.product)
-         AND (?1 IS NULL OR (json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first')) < ?1)
-         ORDER BY json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first'),j.id LIMIT 1",
-        [shorter_than.map(|n|n as i64)],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
-    ).optional()?;
-    let visible = first.is_some();
-    if first.is_none() && shorter_than.is_none() {
-        first = tx
-            .query_row(
-                "SELECT j.id,j.source,j.engine FROM jobs j WHERE j.state='queued'
-            AND EXISTS(SELECT 1 FROM needed n WHERE n.job=j.id) ORDER BY j.id LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
+type Candidate = (i64, [u8; 32], String);
+
+// A canceled or paused request can leave many jobs queued without active
+// demand. Release the database between pages and reconsider foreground work.
+fn explicit_page(db: &Connection, after: &mut i64) -> Result<Option<Candidate>> {
+    let mut statement = db.prepare(
+        "SELECT j.id,j.source,j.engine,EXISTS(SELECT 1 FROM runnable r WHERE r.job=j.id)
+         FROM jobs j WHERE j.state='queued' AND j.id>? ORDER BY j.id LIMIT 128",
+    )?;
+    let mut rows = statement.query([*after])?;
+    while let Some(row) = rows.next()? {
+        *after = row.get(0)?;
+        if row.get::<_, bool>(3)? {
+            return Ok(Some((*after, row.get(1)?, row.get(2)?)));
+        }
     }
-    let Some((id, source, engine)) = first else {
-        return Ok(None);
-    };
-    let stem = engine == ENGINES[1].name;
-    let limit = if stem || shorter_than.is_some() {
+    Ok(None)
+}
+
+fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
+    let mut after = 0;
+    loop {
+        if inner.stop.load(Ordering::Acquire) || inner.pressure.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut db = inner.db();
+        let tx = db.transaction()?;
+        let first = tx.query_row(
+            "SELECT j.id,j.source,j.engine FROM visible_runnable r CROSS JOIN jobs j ON j.id=r.job
+             WHERE j.state='queued'
+             AND (?1 IS NULL OR (json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first')) < ?1)
+             ORDER BY json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first'),j.id LIMIT 1",
+            [shorter_than.map(|n| n as i64)],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional()?;
+        let visible = first.is_some();
+        let candidate = if let Some(first) = first {
+            first
+        } else if shorter_than.is_some() {
+            return Ok(None);
+        } else {
+            let previous = after;
+            match explicit_page(&tx, &mut after)? {
+                Some(first) => first,
+                None if after > previous => continue,
+                None => return Ok(None),
+            }
+        };
+        return Ok(Some(claim_batch(
+            inner,
+            tx,
+            candidate,
+            visible,
+            shorter_than.is_some(),
+        )?));
+    }
+}
+
+fn claim_batch(
+    inner: &Inner,
+    tx: rusqlite::Transaction<'_>,
+    (id, source, engine): Candidate,
+    visible: bool,
+    nested: bool,
+) -> Result<Batch> {
+    let engine = ENGINES
+        .iter()
+        .find(|e| e.name == engine)
+        .ok_or_else(|| anyhow::anyhow!("Unregistered engine {engine}"))?;
+    let limit = if engine.pcm != crate::PcmAccess::SharedIntervals || nested {
         1
     } else {
         inner.limits.chapter_window
     };
     let mut jobs = Vec::new();
     {
-        let mut stmt=tx.prepare("SELECT j.id,j.attempt,j.spec FROM jobs j WHERE j.source=?1 AND j.engine=?2 AND j.state='queued' AND EXISTS(SELECT 1 FROM needed n WHERE n.job=j.id)
+        let mut stmt=tx.prepare("SELECT j.id,j.attempt,j.spec,j.producer FROM jobs j WHERE j.source=?1 AND j.engine=?2 AND j.state='queued' AND EXISTS(SELECT 1 FROM runnable n WHERE n.job=j.id)
             AND (NOT ?5 OR json_extract(j.spec,'$.first')>= (SELECT json_extract(spec,'$.first') FROM jobs WHERE id=?3))
             ORDER BY (j.id=?3) DESC,j.id LIMIT ?4")?;
-        let mut rows = stmt.query(params![source, engine, id, limit as i64, visible])?;
+        let mut rows = stmt.query(params![source, engine.name, id, limit as i64, visible])?;
         while let Some(row) = rows.next()? {
-            jobs.push(Job {
-                id: row.get(0)?,
-                attempt: row.get::<_, i64>(1)? + 1,
-                spec: serde_json::from_str(&row.get::<_, String>(2)?)?,
-                stems: stem,
-            });
+            jobs.push((
+                Job {
+                    id: row.get(0)?,
+                    attempt: row.get::<_, i64>(1)? + 1,
+                    spec: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                },
+                row.get::<_, String>(3)?,
+            ));
         }
     }
-    for job in &jobs {
+    let mut admitted = Vec::with_capacity(jobs.len());
+    let current_producer = engine.producer();
+    for (job, producer) in jobs {
+        if producer != current_producer {
+            tx.execute(
+                "UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE id=?",
+                [job.id],
+            )?;
+            continue;
+        }
+        // Freeze committed prerequisite provenance before this attempt can execute.
+        if let Err(error) = store::bind_computation(&tx, job.id) {
+            tx.execute(
+                "UPDATE jobs SET state='failed',detail=? WHERE id=?",
+                params![format!("{error:#}"), job.id],
+            )?;
+            continue;
+        }
         tx.execute("UPDATE jobs SET state='running',attempt=?,completed=0,total=NULL,detail=NULL WHERE id=?",params![job.attempt,job.id])?;
+        admitted.push(job);
     }
     tx.commit()?;
-    Ok(Some(Batch {
-        jobs,
+    Ok(Batch {
+        engine,
+        jobs: admitted,
         generation: inner.generation.load(Ordering::Acquire),
-    }))
+    })
 }
 
 pub(crate) fn run(inner: &Inner) -> Result<()> {
-    while !inner.stop.load(Ordering::Acquire) {
+    loop {
         let seq = inner.sequence();
+        if inner.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         if inner.pressure.load(Ordering::Acquire) {
             inner.wait(seq, Duration::from_secs(60));
             continue;
@@ -103,11 +165,13 @@ pub(crate) fn run(inner: &Inner) -> Result<()> {
         };
         drive(inner, batch, true)?;
     }
-    Ok(())
 }
 
 fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     inner.notify();
+    if batch.jobs.is_empty() {
+        return Ok(());
+    }
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
     let current = || {
@@ -136,7 +200,13 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
         }
         current()
     };
-    let result = execute(inner, &batch.jobs, &alive, may_yield);
+    let execution = Execution {
+        inner,
+        engine: batch.engine,
+        alive: &alive,
+        may_yield,
+    };
+    let result = batch.engine.execute(&execution, &batch.jobs);
     let (state, message) = if !current() {
         ("queued", None)
     } else if let Err(e) = result {
@@ -163,9 +233,9 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     let tx = db.transaction()?;
     for job in &batch.jobs {
         tx.execute(
-                "UPDATE jobs SET state=CASE WHEN ?1='queued' AND NOT EXISTS(SELECT 1 FROM needed WHERE job=jobs.id) THEN 'ready' ELSE ?1 END, detail=?2 WHERE id=?3 AND attempt=?4 AND state='running'",
-                params![state, message, job.id, job.attempt],
-            )?;
+            "UPDATE jobs SET state=?1, detail=?2 WHERE id=?3 AND attempt=?4 AND state='running'",
+            params![state, message, job.id, job.attempt],
+        )?;
     }
     for job in &batch.jobs {
         tx.execute("INSERT OR IGNORE INTO dirty VALUES(?)", [job.id])?;
@@ -252,244 +322,197 @@ fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: usize) -> Resul
     }
     Ok(())
 }
-fn install(inner: &Inner, job: &Job, products: Vec<(Output, Vec<u8>)>) -> Result<()> {
-    let mut db = inner.db();
-    let tx = db.transaction()?;
-    if !permitted(&tx, job)? {
-        return Ok(());
-    }
-    for (product, data) in products {
-        if !wants(&tx, job.id, product)? {
-            continue;
-        }
-        reserve(inner, &tx, data.len())?;
-        let digest: [u8; 32] = Sha256::digest(&data).into();
-        tx.execute(
-            "INSERT INTO artifacts(job,product,digest,data) VALUES(?,?,?,?)",
-            params![job.id, product as i64, digest, data],
-        )?;
-    }
-    tx.execute(
-        "UPDATE jobs SET state=CASE WHEN EXISTS(SELECT 1 FROM needed WHERE job=jobs.id)
-        THEN 'queued' ELSE 'ready' END WHERE id=? AND attempt=?",
-        params![job.id, job.attempt],
-    )?;
-    tx.commit()?;
-    inner.notify();
-    Ok(())
+/// Scoped authority for one admitted batch. The coordinator owns demand checks,
+/// storage reservation, attempt fencing, source validation and atomic publication.
+pub(crate) struct Execution<'a> {
+    pub(crate) inner: &'a Inner,
+    engine: &'a Engine,
+    pub(crate) alive: &'a dyn Fn() -> bool,
+    may_yield: bool,
 }
 
-fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: bool) -> Result<()> {
-    let mut missing = Vec::new();
-    for job in jobs {
-        if !job.stems {
-            let overview = store::payload(&inner.db(), job.id, Output::WaveformOverview)?;
-            if let Some(data) = overview {
-                let page = waveform_core::evidence_codec::decode(
-                    &data,
-                    &job.spec.thumbnail_key()?.measurement(),
-                )?;
-                let compact = spectral::encode_preview(&job.spec, &page)?;
-                install(inner, job, vec![(Output::SpectralPreview, compact)])?;
+/// Digest-verified database input, scoped to the job that requested it.
+pub(crate) struct ArtifactInput {
+    job: i64,
+    bytes: Vec<u8>,
+}
+
+impl ArtifactInput {
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Execution<'_> {
+    pub fn pcm(&self, spec: &Spec, first: u64) -> Result<(VerifiedSource, Cursor)> {
+        ensure!(
+            self.engine.pcm != crate::PcmAccess::None,
+            "Adapter did not declare PCM input"
+        );
+        let (source, reader, seek_exact) = open(self.inner, spec, self.alive)?;
+        let cursor = Cursor::new(&source, reader, seek_exact, first, self.alive)?;
+        Ok((source, cursor))
+    }
+
+    pub fn wants(&self, job: &Job, product: Output) -> Result<bool> {
+        wants(&self.inner.db(), job.id, product)
+    }
+
+    pub fn cached(&self, job: &Job, product: Output) -> Result<Option<ArtifactInput>> {
+        ensure!(
+            self.engine.outputs.contains(&product),
+            "Unrelated cached output"
+        );
+        Ok(store::payload(&self.inner.db(), job.id, product)?
+            .map(|bytes| ArtifactInput { job: job.id, bytes }))
+    }
+
+    pub fn dependency(&self, job: &Job, product: Output) -> Result<ArtifactInput> {
+        ensure!(
+            self.engine.dependencies.contains(&product),
+            "Undeclared artifact dependency"
+        );
+        let bytes = store::dependency_payload(&self.inner.db(), job.id, product)?;
+        Ok(ArtifactInput { job: job.id, bytes })
+    }
+
+    pub fn progress(&self, job: &Job, completed: u64, total: u64) -> Result<()> {
+        self.inner.db().execute(
+            "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
+            params![
+                i64::try_from(completed)?,
+                i64::try_from(total)?,
+                job.id,
+                job.attempt
+            ],
+        )?;
+        self.inner.notify();
+        Ok(())
+    }
+
+    pub fn yield_shorter(&self, remaining_frames: u64) -> Result<()> {
+        if self.may_yield
+            && let Some(short) = claim(self.inner, Some(remaining_frames))?
+        {
+            // Park the decoder and accumulators. Only one nested pass uses the lane.
+            drive(self.inner, short, false)?;
+        }
+        Ok(())
+    }
+
+    pub fn checkpoint(
+        &self,
+        job: &Job,
+        source: &VerifiedSource,
+        bytes: usize,
+        write: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
+        source.revalidate_while(self.alive)?;
+        let mut db = self.inner.db();
+        let tx = db.transaction()?;
+        ensure!(permitted(&tx, job)?, "Checkpoint demand withdrawn");
+        reserve(self.inner, &tx, bytes)?;
+        write(&tx)?;
+        tx.commit()?;
+        self.inner.notify();
+        Ok(())
+    }
+
+    pub fn publish_from_source(
+        &self,
+        job: &Job,
+        source: &VerifiedSource,
+        products: Vec<(Output, Vec<u8>)>,
+    ) -> Result<()> {
+        self.publish(job, Some(source), products)
+    }
+
+    pub fn publish_from_artifact(
+        &self,
+        job: &Job,
+        input: &ArtifactInput,
+        products: Vec<(Output, Vec<u8>)>,
+    ) -> Result<()> {
+        ensure!(
+            input.job == job.id,
+            "Artifact input belongs to a different job"
+        );
+        self.publish(job, None, products)
+    }
+
+    fn publish(
+        &self,
+        job: &Job,
+        source: Option<&VerifiedSource>,
+        products: Vec<(Output, Vec<u8>)>,
+    ) -> Result<()> {
+        ensure!((self.alive)(), "Analysis interrupted");
+        for (product, data) in &products {
+            ensure!(
+                self.engine.outputs.contains(product),
+                "Engine produced an undeclared output"
+            );
+            (self.engine.validate_payload)(&job.spec, *product, data)?;
+        }
+        if let Some(source) = source {
+            source.revalidate_while(self.alive)?;
+        }
+        let mut db = self.inner.db();
+        let tx = db.transaction()?;
+        if !permitted(&tx, job)? {
+            return Ok(());
+        }
+        for (product, data) in products {
+            if !wants(&tx, job.id, product)? {
                 continue;
             }
+            reserve(self.inner, &tx, data.len())?;
+            let digest: [u8; 32] = Sha256::digest(&data).into();
+            tx.execute(
+                "INSERT INTO artifacts(job,product,digest,data) VALUES(?,?,?,?)",
+                params![job.id, product as i64, digest, data],
+            )?;
         }
-        missing.push(job);
+        tx.execute(
+            "UPDATE jobs SET state=CASE WHEN EXISTS(SELECT 1 FROM needed WHERE job=jobs.id)
+            THEN 'queued' ELSE 'ready' END WHERE id=? AND attempt=?",
+            params![job.id, job.attempt],
+        )?;
+        tx.commit()?;
+        self.inner.notify();
+        Ok(())
     }
-    let Some(first) = missing.first() else {
-        return Ok(());
-    };
-    let (source, reader, seek_exact) = open(inner, &first.spec, alive)?;
-    if first.stems {
-        let resume = prefix(inner, first.id, &first.spec)?;
-        let first_window = (resume / stems::HOP).saturating_sub(1) * stems::HOP;
-        let mut cursor = crate::pcm::Cursor::new(&source, reader, seek_exact, first_window, alive)?;
-        stems::separate(
-            &mut cursor,
-            &first.spec,
-            resume,
-            alive,
-            |n, total| {
-                inner.db().execute(
-                    "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
-                    params![n as i64, total as i64, first.id, first.attempt],
-                )?;
-                inner.notify();
-                Ok(())
-            },
-            |range, data| {
-                source.revalidate_while(alive)?;
-                let mut db = inner.db();
-                let tx = db.transaction()?;
-                ensure!(permitted(&tx, first)?, "Regional demand withdrawn");
-                reserve(inner, &tx, data.len())?;
-                let digest: [u8; 32] = Sha256::digest(&data).into();
-                tx.execute(
-                    "INSERT INTO stem_chunks VALUES(?,?,?,?,?)",
-                    params![first.id, range.start as i64, range.end as i64, digest, data],
-                )?;
-                tx.commit()?;
-                inner.notify();
-                Ok(())
-            },
-        )?;
-        source.revalidate_while(alive)?;
-        install(
-            inner,
-            first,
-            vec![(
-                Output::RegionalStems,
-                b"source-rate-center-residual-v1".to_vec(),
-            )],
-        )?;
-    } else {
-        let entries = missing
-            .iter()
-            .map(|j| Measurement::new(j.spec.clone()))
-            .collect::<Result<Vec<_>>>()?;
-        let mut clock = Instant::now();
-        let start = entries.iter().map(|m| m.spec.first).min().unwrap();
-        let mut cursor = crate::pcm::Cursor::new(&source, reader, seek_exact, start, alive)?;
-        spectral::measure(
-            &mut cursor,
-            entries,
-            alive,
-            |pos| {
-                if clock.elapsed() >= Duration::from_millis(150) {
-                    let db = inner.db();
-                    for job in &missing {
-                        let total = job.spec.end - job.spec.first;
-                        db.execute(
-                            "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
-                            params![
-                                pos.saturating_sub(job.spec.first).min(total) as i64,
-                                total as i64,
-                                job.id,
-                                job.attempt
-                            ],
-                        )?;
-                    }
-                    drop(db);
-                    inner.notify();
-                    let remaining = missing
-                        .iter()
-                        .map(|j| j.spec.end.saturating_sub(pos.max(j.spec.first)))
-                        .max()
-                        .unwrap_or(0);
-                    if may_yield && let Some(short) = claim(inner, Some(remaining))? {
-                        // Park this decoder and its accumulators. One nested short job
-                        // runs synchronously on the same lane, then this pass resumes.
-                        drive(inner, short, false)?;
-                    }
-                    clock = Instant::now();
-                }
-                Ok(())
-            },
-            |i, entry| {
-                let job = missing[i];
-                let (preview, overview) = {
-                    let db = inner.db();
-                    (
-                        wants(&db, job.id, Output::SpectralPreview)?,
-                        wants(&db, job.id, Output::WaveformOverview)?,
-                    )
-                };
-                let products = entry.finish(preview, overview)?;
-                source.revalidate_while(alive)?;
-                install(inner, job, products)?;
-                let total = job.spec.end - job.spec.first;
-                inner.db().execute(
-                    "UPDATE jobs SET completed=?,total=? WHERE id=? AND attempt=?",
-                    params![total as i64, total as i64, job.id, job.attempt],
-                )?;
-                Ok(())
-            },
-        )?;
-    }
-    Ok(())
 }
 
-/// Verify committed bytes and contiguous hop geometry before exposing coverage
-/// or accepting a restart checkpoint. A missing suffix invalidates a full marker.
-pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
-    let mut db = inner.db();
-    let tx = db.transaction()?;
-    let mut cursor = spec.first;
-    let mut damaged = false;
-    {
-        let mut stmt =
-            tx.prepare("SELECT first,end,data,digest FROM stem_chunks WHERE job=? ORDER BY first")?;
-        let mut rows = stmt.query([job])?;
-        while let Some(row) = rows.next()? {
-            let from = u64::try_from(row.get::<_, i64>(0)?)?;
-            let end = u64::try_from(row.get::<_, i64>(1)?)?;
-            let data = row.get_ref(2)?.as_blob()?;
-            let expected: [u8; 32] = row.get(3)?;
-            let hop_end = (cursor / stems::HOP + 1) * stems::HOP;
-            if from != cursor
-                || end != hop_end.min(spec.end)
-                || cursor >= spec.end
-                || data.len() != (end - cursor) as usize * 12
-                || <[u8; 32]>::from(Sha256::digest(data)) != expected
-            {
-                if from < cursor {
-                    cursor = spec.first;
-                }
-                damaged = true;
-                break;
-            }
-            cursor = end;
-        }
-    }
-    let full: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM artifacts WHERE job=? AND product=3)",
-        [job],
-        |r| r.get(0),
-    )?;
-    if damaged || (full && cursor != spec.end) {
-        tx.execute("DELETE FROM artifacts WHERE job=? AND product=3", [job])?;
-        tx.execute(
-            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
-            params![job, cursor as i64],
-        )?;
-        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Regional coverage failed validation' WHERE id=?",[job])?;
-        tx.commit()?;
-        inner.notify();
-    }
-    Ok(cursor)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Coordinator, spectral_summary};
 
-pub(crate) fn stem_chunk(
-    inner: &Inner,
-    target: &Target,
-    at: u64,
-) -> Result<Option<stems::StemChunk>> {
-    let key = target
-        .spec
-        .job_key(&Output::RegionalStems.engine().producer())?;
-    let mut db = inner.db();
-    let row=db.query_row("SELECT c.job,c.first,c.end,c.data,c.digest FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?1 AND c.first<=?2 AND c.end>?2 ORDER BY c.first DESC LIMIT 1",params![key,i64::try_from(at)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,[u8;32]>(4)?))).optional()?;
-    let Some((job, first, end, data, digest)) = row else {
-        return Ok(None);
-    };
-    if <[u8; 32]>::from(Sha256::digest(&data)) != digest {
-        let tx = db.transaction()?;
-        tx.execute(
-            "DELETE FROM artifacts WHERE job=? AND product=? ",
-            params![job, Output::RegionalStems as i64],
-        )?;
-        tx.execute(
-            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
-            params![job, first],
-        )?;
-        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Corrupt role chunk' WHERE id=?",[job])?;
-        tx.commit()?;
-        inner.notify();
-        anyhow::bail!("Role chunk checksum failed");
+    #[test]
+    fn unsupported_resources_reject_the_attempt_before_adapter_execution() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let coordinator = Coordinator::open(dir.path(), Default::default())?;
+        for (cpu_lanes, model_bytes, gpu_bytes) in [(0, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1)] {
+            let engine = Engine {
+                cpu_lanes,
+                model_bytes,
+                gpu_bytes,
+                run: |_, _| panic!("Unadmitted adapter executed"),
+                ..spectral_summary::ENGINE
+            };
+            let execution = Execution {
+                inner: coordinator.inner(),
+                engine: &engine,
+                alive: &|| true,
+                may_yield: false,
+            };
+            let err = engine.execute(&execution, &[]).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("Unsupported resource requirements")
+            );
+        }
+        Ok(())
     }
-    Ok(Some(stems::decode(
-        first.try_into()?,
-        end.try_into()?,
-        data,
-    )?))
 }

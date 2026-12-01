@@ -14,7 +14,7 @@ const USAGE: &str = "dekzer --analysis <command>
 
   engines
   owner <disc|release> <navigation-album-id>
-  submit <token> <preview|overview|stems> <scope> [ids...]
+  submit <token> <preview|overview|stems|summary> <scope> [ids...]
   list [after-request-id]
   recover
   status <request-id>
@@ -80,6 +80,7 @@ fn output(label: &str) -> Result<Output> {
         "preview" => Output::SpectralPreview,
         "overview" => Output::WaveformOverview,
         "stems" => Output::RegionalStems,
+        "summary" => Output::SpectralSummary,
         _ => bail!("Unknown analysis output {label}"),
     })
 }

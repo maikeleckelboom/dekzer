@@ -1,13 +1,15 @@
 //! Durable, profile-scoped musical analysis. Catalog IDs belong to request members;
 //! computations and artifacts are shared by verified stream interpretation and interval.
+mod dependencies;
 mod engine;
-pub use engine::{ENGINES, Engine, EngineId, Output};
+pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess};
 mod pcm;
 mod reader;
 mod requests;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
 mod spectral;
+mod spectral_summary;
 mod stems;
 mod store;
 mod target;
@@ -16,6 +18,7 @@ mod worker;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use spectral::PreviewPowers;
+pub use spectral_summary::SpectralSummary;
 use std::{
     fs::{self, File},
     ops::Range,
@@ -74,6 +77,7 @@ pub struct Status {
 }
 #[derive(Debug, serde::Serialize)]
 pub struct Activity {
+    pub needs_reconciliation: bool,
     pub bound: bool,
     pub work_state: Option<String>,
     pub recording: i64,
@@ -279,7 +283,22 @@ impl Coordinator {
             Control::Pause => {}
         }
         if matches!(control, Control::Retry) {
-            tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id IN (SELECT job FROM members WHERE request=?) AND state IN ('failed','unavailable','outdated') AND producer IN (?2,?3)",params![id.0,ENGINES[0].producer(),ENGINES[1].producer()])?;
+            ensure!(
+                !tx.prepare(
+                    "SELECT 1 FROM members m JOIN jobs j ON m.job=j.id
+                WHERE m.request=? AND j.obsolete=1"
+                )?
+                .exists([id.0])?,
+                "Reconcile obsolete members with current verified targets before retry"
+            );
+            tx.execute(
+                "WITH RECURSIVE targets(id) AS (
+                SELECT job FROM members WHERE request=?1
+                UNION SELECT d.prerequisite FROM job_dependencies d JOIN targets t ON t.id=d.job
+            ) UPDATE jobs SET state='queued',detail=NULL WHERE id IN targets AND obsolete=0
+            AND state IN ('failed','unavailable','outdated')",
+                [id.0],
+            )?;
         }
         tx.commit()?;
         self.inner().update_interest(&db)
@@ -352,7 +371,7 @@ impl Coordinator {
         output: Output,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<Option<T>> {
-        let key = target.spec.job_key(&output.engine().producer())?;
+        let key = store::recipe_key(&target.spec, output)?;
         let db = self.inner().db();
         let id = db
             .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
@@ -374,12 +393,16 @@ impl Coordinator {
             spectral::powers(&target.spec, data)
         })
     }
+    /// Duration-weighted mean powers derived from this recording interval's compact preview.
+    pub fn spectral_summary(&self, target: &Target) -> Result<Option<SpectralSummary>> {
+        self.read(target, Output::SpectralSummary, spectral_summary::decode)
+    }
     /// A cheap location hint. Read the product with a verified target before presentation.
     pub fn has_candidate(&self, path: &Path, product: Output) -> Result<bool> {
         Ok(self.inner().db().query_row(
             "SELECT EXISTS(SELECT 1 FROM locations l
             JOIN jobs j ON j.source=l.source JOIN artifacts a ON a.job=j.id
-            WHERE l.path=? AND a.product=? AND j.producer=?)",
+            WHERE l.path=? AND a.product=? AND j.producer=? AND j.obsolete=0)",
             params![
                 target::path_bytes(path),
                 product as i64,
@@ -398,20 +421,18 @@ impl Coordinator {
     }
     /// This source-rate adapter publishes a contiguous prefix of the requested region.
     pub fn stem_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
-        let key = target
-            .spec
-            .job_key(&Output::RegionalStems.engine().producer())?;
+        let key = store::recipe_key(&target.spec, Output::RegionalStems)?;
         let job: Option<i64> = self
             .inner()
             .db()
             .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
             .optional()?;
         let Some(job) = job else { return Ok(None) };
-        let end = worker::prefix(self.inner(), job, &target.spec)?;
+        let end = stems::prefix(self.inner(), job, &target.spec)?;
         Ok((end > target.spec.first).then_some(target.spec.first..end))
     }
     pub fn stem_chunk(&self, target: &Target, at: u64) -> Result<Option<StemChunk>> {
-        worker::stem_chunk(self.inner(), target, at)
+        stems::stem_chunk(self.inner(), target, at)
     }
 }
 
@@ -435,7 +456,9 @@ impl Lease {
     fn check(&self) -> Result<()> {
         self.owner.inner().healthy()?;
         let reason: Option<String> = self.owner.inner().db().query_row(
-            "SELECT detail FROM jobs WHERE id=? AND state IN ('failed','unavailable','outdated')",
+            "SELECT coalesce(j.detail,'Prerequisite ' || c.engine || ': ' || coalesce(c.detail,c.state))
+            FROM jobs j LEFT JOIN dependency_blocks b ON b.job=j.id LEFT JOIN jobs c ON c.id=b.cause
+            WHERE j.id=? AND (j.state IN ('failed','unavailable','outdated') OR c.id IS NOT NULL)",
             [self.job], |r|r.get(0)
         ).optional()?.flatten();
         if let Some(reason) = reason {

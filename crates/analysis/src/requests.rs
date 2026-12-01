@@ -129,12 +129,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<RequestInfo> {
     let scope = serde_json::from_str(&stored).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
     })?;
-    let output = match r.get::<_, i64>(4)? {
-        1 => Output::SpectralPreview,
-        2 => Output::WaveformOverview,
-        3 => Output::RegionalStems,
-        n => return Err(rusqlite::Error::IntegralValueOutOfRange(4, n)),
-    };
+    let product = r.get(4)?;
+    let output =
+        Output::from_stored(product).ok_or(rusqlite::Error::IntegralValueOutOfRange(4, product))?;
     Ok(RequestInfo {
         id: RequestId(r.get(0)?),
         token: r.get(1)?,
@@ -305,7 +302,7 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Apply a current catalog snapshot only to previously unresolved members.
+    /// Refresh unresolved members and replace an obsolete binding on explicit retry.
     /// The catalog adapter rechecks the recording identity and chapter binding.
     pub fn reconcile_page(
         &self,
@@ -333,10 +330,10 @@ impl Coordinator {
                 | ResolvedMember::Unavailable { recording, .. }
                 | ResolvedMember::Outdated { recording, .. } => *recording,
             };
-            let eligible:bool=tx.query_row("SELECT m.job IS NULL OR (a.id IS NULL AND j.state IN ('outdated','unavailable'))
-                FROM members m LEFT JOIN jobs j ON m.job=j.id
-                LEFT JOIN artifacts a ON a.job=m.job AND a.product=? WHERE m.request=? AND m.recording=?",
-                params![r.output as i64,id.0,recording], |row|row.get(0)).optional()?.context("Recording is outside sealed membership")?;
+            let eligible: bool = tx.query_row(
+                "SELECT needs_reconciliation FROM member_status WHERE request=? AND recording=?",
+                params![id.0,recording], |row| row.get(0)
+            ).optional()?.context("Recording is outside sealed membership")?;
             if !eligible {
                 continue;
             }
@@ -344,9 +341,9 @@ impl Coordinator {
             tx.execute("UPDATE members SET job=?,binding_state=?,binding_detail=? WHERE request=? AND recording=?",
                 params![item.job,item.state,item.detail,id.0,recording])?;
         }
+        store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         tx.commit()?;
-        self.inner().notify();
-        Ok(())
+        self.inner().update_interest(&db)
     }
 }
 

@@ -1,3 +1,5 @@
+#[path = "lifecycle/dependencies.rs"]
+mod dependencies;
 #[path = "lifecycle/regional_retention.rs"]
 mod regional_retention;
 

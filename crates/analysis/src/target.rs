@@ -144,13 +144,6 @@ impl Spec {
         Ok(Sha256::digest(serde_json::to_vec(&self.stream)?).into())
     }
 
-    pub fn job_key(&self, producer: &str) -> Result<[u8; 32]> {
-        let mut digest = Sha256::new();
-        digest.update(producer);
-        digest.update(serde_json::to_vec(self)?);
-        Ok(digest.finalize().into())
-    }
-
     pub fn thumbnail_key(&self) -> Result<ThumbnailKey> {
         let hash = self.source_key()?;
         // Waveform Native uses two 64-bit labels inside its payload. The surrounding

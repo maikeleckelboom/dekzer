@@ -26,7 +26,7 @@ pub(crate) fn availability(
     output: Output,
 ) -> Result<Availability> {
     let producer = output.engine().producer();
-    let key = target.spec.job_key(&producer)?;
+    let key = store::recipe_key(&target.spec, output)?;
     let row=db.query_row("SELECT j.state,j.detail,EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=?2),
         ?2=3 AND EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
         params![key,output as i64],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
@@ -96,11 +96,12 @@ pub(crate) fn activity(
     limit: usize,
 ) -> Result<Vec<Activity>> {
     ensure!((1..=1024).contains(&limit), "Invalid activity page size");
-    let mut stmt = db.prepare("SELECT recording,state,attempt,completed,total,available,detail,bound,work_state
+    let mut stmt = db.prepare("SELECT recording,state,attempt,completed,total,available,detail,bound,work_state,needs_reconciliation
             FROM member_status WHERE request=?1 AND (?2 IS NULL OR recording>?2) ORDER BY recording LIMIT ?3")?;
     Ok(stmt
         .query_map(params![id.0, after_recording, limit as i64], |r| {
             Ok(Activity {
+                needs_reconciliation: r.get(9)?,
                 bound: r.get(7)?,
                 work_state: r.get(8)?,
                 recording: r.get(0)?,

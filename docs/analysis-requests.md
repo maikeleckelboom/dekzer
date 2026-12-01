@@ -27,13 +27,13 @@ Use the request ID printed by `submit`. PowerShell's pipeline waits for the Wind
 
 Use `owner disc ALBUM` or `owner release ALBUM` to translate a current catalog album navigation ID. A detached owner or unregistered collection produces a visible scope resolution error.
 
-Outputs are `preview`, `overview` and `stems`. A regional separator request such as `submit audition stems region 17 48000 96000` analyzes source frames 48,000 through 95,999 of recording 17. On a CUE chapter the clock starts at its own first frame. Unsupported regional lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
+Outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the mean power per spectral band from the committed preview and schedules that prerequisite when needed. A regional separator request such as `submit audition stems region 17 48000 96000` analyzes source frames 48,000 through 95,999 of recording 17. On a CUE chapter the clock starts at its own first frame. Unsupported regional lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
 
 ## Observing and controlling work
 
 - `list [AFTER_REQUEST]`, `status ID`, and `activity ID [AFTER_RECORDING]` open a read-only analysis connection, including while the desktop owns the worker. List and activity pages contain up to 128 rows.
 - `run ID` keeps the headless executor alive while the request has queued or running work. Inspect the returned aggregate for fulfilled, unavailable, outdated, failed, paused or canceled members. A successful command can report a failed recording.
-- `pause ID`, `resume ID` and `cancel ID` change durable request state. `retry ID` rechecks unresolved members of the sealed snapshot against the same catalog. `recover` resolves interrupted active scopes. `release ID` removes the request and its retention pins.
+- `pause ID`, `resume ID` and `cancel ID` change durable request state. `retry ID` rechecks unresolved and obsolete members of the sealed snapshot against the same catalog and binds them to current producers. `recover` resolves interrupted active scopes. `release ID` removes the request and its retention pins.
 - Mutation and execution require the profile's exclusive analysis worker. Close a desktop session using that profile before running a mutating command. The CLI leaves workspace settings and the library database alone.
 
 ## Catalog boundary

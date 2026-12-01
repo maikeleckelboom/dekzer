@@ -2,14 +2,50 @@
 CREATE TEMP TABLE leases(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, product INTEGER NOT NULL);
 CREATE INDEX temp.lease_jobs ON leases(job,product);
 CREATE TEMP TABLE incoming(recording INTEGER PRIMARY KEY, job INTEGER NOT NULL);
-CREATE TEMP VIEW demands AS
-    SELECT m.job,r.product,0 AS visible FROM members m JOIN requests r ON r.id=m.request
-    WHERE r.control='active' AND r.sealed=1 AND m.canceled=0 AND m.job IS NOT NULL
+-- Only roots with an unfinished product need their prerequisite bytes. A
+-- paused request keeps a retention interest, but supplies no execution demand.
+CREATE TEMP VIEW owners(job,product,active) AS
+    SELECT m.job,r.product,r.control='active' AND r.sealed FROM members m JOIN requests r ON r.id=m.request
+    WHERE m.canceled=0 AND m.job IS NOT NULL
     UNION ALL SELECT job,product,1 FROM leases;
-CREATE TEMP VIEW needed AS SELECT d.* FROM demands d
-    WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=d.job AND a.product=d.product);
-CREATE TEMP VIEW pinned AS SELECT m.job,r.product FROM members m JOIN requests r ON r.id=m.request
-    WHERE m.canceled=0;
+
+-- For one prerequisite, walk its indexed consumers up to the nearest actual
+-- owner. An already committed intermediate output cuts off that path.
+CREATE TEMP VIEW prerequisite_owners(job,product,active) AS
+    SELECT d.prerequisite,d.product,interest.active FROM job_dependencies d
+    CROSS JOIN (SELECT 1 AS active UNION ALL SELECT 0) interest
+    WHERE EXISTS (
+        WITH RECURSIVE consumers(job) AS (
+            SELECT d.job
+            UNION
+            SELECT parent.job FROM consumers c JOIN job_dependencies parent ON parent.prerequisite=c.job
+            WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=c.job AND a.product=parent.product)
+        )
+        SELECT 1 FROM consumers c WHERE EXISTS (
+            SELECT 1 FROM owners o WHERE o.job=c.job AND o.active=interest.active
+            AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=o.job AND a.product=o.product))
+    );
+CREATE TEMP VIEW interests AS SELECT * FROM owners UNION ALL SELECT * FROM prerequisite_owners;
+CREATE TEMP VIEW pinned AS SELECT job,product FROM interests;
+CREATE TEMP VIEW needed AS SELECT job,product FROM interests i WHERE active
+    AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=i.job AND a.product=i.product);
+CREATE TEMP VIEW missing_inputs AS SELECT d.job FROM job_dependencies d WHERE NOT EXISTS(
+    SELECT 1 FROM artifacts a WHERE a.job=d.prerequisite AND a.product=d.product);
+CREATE TEMP VIEW runnable AS SELECT n.* FROM needed n
+    WHERE NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=n.job);
+
+-- The foreground queue starts only at the bounded set of actual view leases.
+-- A full-library background submission cannot enlarge this traversal.
+CREATE TEMP VIEW visible_runnable(job,product) AS
+    WITH RECURSIVE visible(job,product) AS (
+        SELECT l.job,l.product FROM leases l
+        UNION
+        SELECT d.prerequisite,d.product FROM visible v JOIN job_dependencies d ON d.job=v.job
+        WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
+    )
+    SELECT v.job,v.product FROM visible v
+    WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
+        AND NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=v.job);
 
 -- Rebuild executor accounting once on open. Mutations refresh only the affected
 -- jobs. Installing the next track never scans every retained artifact or member.
@@ -59,4 +95,16 @@ END;
 CREATE TEMP TRIGGER binding_changed AFTER UPDATE OF job ON members BEGIN
     INSERT OR IGNORE INTO dirty SELECT old.job WHERE old.job IS NOT NULL;
     INSERT OR IGNORE INTO dirty SELECT new.job WHERE new.job IS NOT NULL;
+END;
+
+-- Every ownership or availability change also invalidates cached eviction
+-- decisions for its prerequisites (recursive_triggers is on in this session).
+CREATE TEMP TRIGGER dirty_prerequisites AFTER INSERT ON dirty BEGIN
+    INSERT OR IGNORE INTO dirty SELECT prerequisite FROM job_dependencies WHERE job=new.job;
+END;
+CREATE TEMP TRIGGER edge_removed AFTER DELETE ON job_dependencies BEGIN
+    INSERT OR IGNORE INTO dirty VALUES(old.prerequisite);
+END;
+CREATE TEMP TRIGGER artifact_missing AFTER DELETE ON artifacts BEGIN
+    UPDATE jobs SET state='queued' WHERE id=old.job AND state='ready';
 END;

@@ -1,11 +1,13 @@
 CREATE TABLE jobs (
     id INTEGER PRIMARY KEY,
     key BLOB NOT NULL UNIQUE,
+    computation BLOB CHECK(length(computation)=32),
     source BLOB NOT NULL,
     spec TEXT NOT NULL,
     engine TEXT NOT NULL,
     producer TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'queued',
+    obsolete INTEGER NOT NULL DEFAULT 0,
     attempt INTEGER NOT NULL DEFAULT 0,
     completed INTEGER NOT NULL DEFAULT 0,
     total INTEGER,
@@ -13,6 +15,17 @@ CREATE TABLE jobs (
 ) STRICT;
 CREATE INDEX jobs_by_state ON jobs(state,id);
 CREATE INDEX jobs_by_source ON jobs(source, engine, state);
+-- The job key names a recipe before its prerequisites exist. The computation
+-- binds that recipe to the exact committed inputs before an adapter runs.
+CREATE TABLE job_dependencies (
+    job INTEGER NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    product INTEGER NOT NULL,
+    prerequisite INTEGER NOT NULL REFERENCES jobs,
+    digest BLOB CHECK(length(digest)=32),
+    PRIMARY KEY (job, product),
+    CHECK (job <> prerequisite)
+) STRICT;
+CREATE INDEX consumers_by_prerequisite ON job_dependencies(prerequisite,product);
 CREATE TABLE locations (
     source BLOB NOT NULL,
     path BLOB NOT NULL,
@@ -60,3 +73,12 @@ CREATE TABLE stem_chunks (
     data BLOB NOT NULL,
     PRIMARY KEY (job, first)
 ) STRICT;
+
+-- An evicted prerequisite can be rebuilt under its original producer. Every
+-- frozen consumer manifest must still identify the bytes about to be installed.
+CREATE TRIGGER validate_rebuilt_input BEFORE INSERT ON artifacts
+WHEN EXISTS(SELECT 1 FROM job_dependencies d WHERE d.prerequisite=new.job
+    AND d.product=new.product AND d.digest<>new.digest)
+BEGIN
+    SELECT RAISE(ABORT,'Rebuilt prerequisite differs from the bound artifact');
+END;
