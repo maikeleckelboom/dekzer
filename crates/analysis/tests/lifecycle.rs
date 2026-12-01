@@ -305,3 +305,118 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
     assert_eq!(c.status(compact)?.fulfilled, 1);
     Ok(())
 }
+
+#[test]
+fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -> Result<()> {
+    use media_core::{MediaSource, StereoMix};
+    use waveform_core::{
+        Analyzer, FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
+        analysis::ChannelPower,
+        thumbnail::{Appearance, ThumbnailKey},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../media_core/tests/fixtures/edit.m4a")
+        .canonicalize()?;
+    let source = BoundSource::open(&path, None)?;
+    let intervals = [1701..5932, 15667..20101, 19117..33000];
+    let targets = intervals
+        .clone()
+        .map(|r| source.frames(r.start, r.end).unwrap());
+    let mut reference = MediaSource::open(&path)?.reconstruct_while(None, 0, &|| true)?;
+    let mut pcm = Vec::new();
+    let mut mix = StereoMix::default();
+    while let Some(block) = reference.next_block()? {
+        mix.visit(block.layout, block.samples, |pair| pcm.push(pair))?;
+    }
+    let c = Coordinator::open(&dir.path().join("joined"), Default::default())?;
+    c.set_pressure(true);
+    let id = c.submit(
+        "cue",
+        CATALOG,
+        targets.iter().enumerate().map(|(i, target)| Member {
+            recording: i as i64,
+            target: target.clone(),
+        }),
+        Output::WaveformOverview,
+    )?;
+    c.set_pressure(false);
+    wait(&c, id, |s| s.fulfilled == 3)?;
+    for (range, target) in intervals.into_iter().zip(&targets) {
+        let rate = SampleRate::new(source.sample_rate())?;
+        let segment = Segment::new(
+            SourceKey::new(1, 1),
+            SourceInfo::new(rate, pcm.len() as u64)?,
+            FrameRange::new(range.start, range.end)?,
+        )?;
+        let key = ThumbnailKey::new(segment, Appearance::Spectral(ChannelPower::Stereo))?;
+        let mut analyzer = Analyzer::new(rate, &key.measurement())?;
+        analyzer.push(&pcm[range.start as usize..range.end as usize])?;
+        assert_eq!(c.overview(target)?.unwrap(), analyzer.finish()?);
+        let one = Coordinator::open(
+            &dir.path().join(range.start.to_string()),
+            Default::default(),
+        )?;
+        let r = submit(&one, "solo", 1, target, Output::WaveformOverview)?;
+        wait(&one, r, |s| s.fulfilled == 1)?;
+        assert_eq!(one.overview(target)?.unwrap(), c.overview(target)?.unwrap());
+    }
+    let regional = source.frames(16000, 35000)?;
+    let profile = dir.path().join("stem region");
+    let limited = Coordinator::open(
+        &profile,
+        Limits {
+            storage_bytes: 20000,
+            cache_bytes: 0,
+            ..Default::default()
+        },
+    )?;
+    let id = submit(&limited, "stem", 1, &regional, Output::RegionalStems)?;
+    wait(&limited, id, |s| s.failed == 1)?;
+    drop(limited);
+    let resumed = Coordinator::open(&profile, Limits::default())?;
+    resumed.control(id, Control::Retry)?;
+    wait(&resumed, id, |s| s.fulfilled == 1)?;
+    let mut pos = regional.interval().start;
+    while let Some(chunk) = resumed.stem_chunk(&regional, pos)? {
+        for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
+            let expected = pcm[frame as usize];
+            assert!(
+                (center + l - expected[0]).abs() < 2e-6 && (center + r - expected[1]).abs() < 2e-6
+            );
+        }
+        pos = chunk.frames.end;
+    }
+    assert_eq!(pos, regional.interval().end);
+    Ok(())
+}
+
+#[test]
+fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("disc.au");
+    audio(&path, 40000, 5)?;
+    let target = BoundSource::open(&path, None)?.frames(16000, 34000)?;
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    let id = submit(&c, "stems", 1, &target, Output::RegionalStems)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    drop(c);
+    for fault in [
+        "DELETE FROM stem_chunks WHERE first=20480",
+        "UPDATE stem_chunks SET data=zeroblob(length(data)) WHERE first=20480",
+    ] {
+        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        db.execute(fault, [])?;
+        drop(db);
+        let c = Coordinator::open(&profile, Default::default())?;
+        c.set_pressure(true);
+        assert_eq!(c.stem_coverage(&target)?, Some(16000..20480));
+        assert!(c.stem_chunk(&target, 24576)?.is_none());
+        assert_eq!(c.status(id)?.fulfilled, 0);
+        c.set_pressure(false);
+        wait(&c, id, |s| s.fulfilled == 1)?;
+        assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
+    }
+    Ok(())
+}

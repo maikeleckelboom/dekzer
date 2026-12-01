@@ -1,6 +1,6 @@
+use crate::pcm::Cursor;
 use crate::target::Spec;
 use anyhow::{Context, Result, ensure};
-use media_core::{AudioReader, StereoMix};
 use std::ops::Range;
 
 // The deterministic model runs on the source-rate global grid. A middle hop
@@ -15,37 +15,11 @@ pub struct StemChunk {
     pub samples: Vec<[f32; 3]>,
 }
 
-fn window(
-    reader: &mut AudioReader,
-    start: u64,
-    total: u64,
-    alive: &dyn Fn() -> bool,
-) -> Result<Vec<[f32; 3]>> {
-    reader.seek_while(start, alive)?;
-    let end = (start + WINDOW).min(total);
-    let mut pos = start;
-    let mut stereo = Vec::with_capacity((end - start) as usize);
-    let mut mix = StereoMix::default();
-    while pos < end {
-        let block = reader
-            .next_block_while(alive)?
-            .context("Unexpected stem source end")?;
-        ensure!(
-            block.first_frame == pos && block.frames() > 0,
-            "Discontinuous stem source"
-        );
-        let n = block.frames().min((end - pos) as usize);
-        mix.visit(
-            block.layout,
-            &block.samples[..n * block.layout.count()],
-            |pair| stereo.push(pair),
-        )?;
-        pos += n as u64;
-    }
+fn window(stereo: &[[f32; 2]]) -> Vec<[f32; 3]> {
     // A window-dependent center extractor exercises the same overlap boundary as
     // a regional model. The two roles add back to the original stereo frames.
     let (mut center_energy, mut total_energy) = (0f64, 0f64);
-    for &[l, r] in &stereo {
+    for &[l, r] in stereo {
         center_energy += f64::from(l + r).powi(2) * 0.5;
         total_energy += f64::from(l).powi(2) + f64::from(r).powi(2);
     }
@@ -54,17 +28,18 @@ fn window(
     } else {
         0.
     };
-    Ok(stereo
-        .into_iter()
+    stereo
+        .iter()
+        .copied()
         .map(|[l, r]| {
             let center = (l + r) * 0.5 * gain;
             [center, l - center, r - center]
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn separate(
-    reader: &mut AudioReader,
+    reader: &mut Cursor,
     spec: &Spec,
     resume: u64,
     alive: &dyn Fn() -> bool,
@@ -86,9 +61,22 @@ pub(crate) fn separate(
     let last = (spec.end - 1) / HOP;
     let total = last - first + 1;
     let mut prior = None::<Vec<[f32; 3]>>;
+    let mut raw = Vec::with_capacity(WINDOW as usize);
     for index in first..=last {
         let start = index * HOP;
-        let current = window(reader, start, spec.stream.frames, alive)?;
+        if index > first {
+            raw.drain(..HOP as usize);
+        }
+        let from = start + raw.len() as u64;
+        reader.visit(
+            from..(start + WINDOW).min(spec.stream.frames),
+            alive,
+            |_, block| {
+                raw.extend_from_slice(block);
+                Ok(())
+            },
+        )?;
+        let current = window(&raw);
         progress(index - first + 1, total)?;
         let from = start.max(resume);
         let until = (start + HOP).min(spec.end);

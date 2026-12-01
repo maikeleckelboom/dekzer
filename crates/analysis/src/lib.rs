@@ -1,5 +1,6 @@
 //! Durable, profile-scoped musical analysis. Catalog IDs belong to request members;
 //! computations and artifacts are shared by verified stream interpretation and interval.
+mod pcm;
 mod spectral;
 mod stems;
 mod store;
@@ -49,12 +50,12 @@ impl Engine {
     pub fn producer(&self) -> String {
         match self.name {
             "spectral" => format!(
-                "wf-native-{}-{}-{}-compact1-mix1-timeline1",
+                "wf-native-{}-{}-{}-compact1-mix1-timeline2",
                 waveform_core::ANALYSIS_REVISION,
                 waveform_core::thumbnail::THUMBNAIL_REVISION,
                 evidence_codec::FORMAT_VERSION
             ),
-            _ => "mid-residual-overlap1-mix1-timeline1".into(),
+            _ => "mid-residual-overlap1-mix1-timeline2".into(),
         }
     }
 }
@@ -440,12 +441,14 @@ impl Coordinator {
         let key = target
             .spec
             .job_key(&Output::RegionalStems.engine().producer())?;
-        let end: Option<i64> = self.inner().db().query_row(
-            "SELECT max(c.end) FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?",
-            [key],
-            |r| r.get(0),
-        )?;
-        Ok(end.map(|n| target.spec.first..n as u64))
+        let job: Option<i64> = self
+            .inner()
+            .db()
+            .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
+            .optional()?;
+        let Some(job) = job else { return Ok(None) };
+        let end = worker::prefix(self.inner(), job, &target.spec)?;
+        Ok((end > target.spec.first).then_some(target.spec.first..end))
     }
     pub fn stem_chunk(&self, target: &Target, at: u64) -> Result<Option<StemChunk>> {
         worker::stem_chunk(self.inner(), target, at)

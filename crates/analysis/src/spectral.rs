@@ -1,6 +1,6 @@
+use crate::pcm::Cursor;
 use crate::{Output, target::Spec};
 use anyhow::{Context, Result, ensure};
-use media_core::{AudioReader, StereoMix};
 use waveform_core::{
     Analyzer, EvidencePage, evidence_codec,
     thumbnail::{MAX_BINS, Thumbnail},
@@ -42,7 +42,7 @@ impl Measurement {
 /// Each intersecting chapter has its own accumulator, origin and FFT history.
 /// Seek over unrequested gaps; decode overlapping or adjacent ranges only once.
 pub(crate) fn measure(
-    reader: &mut AudioReader,
+    reader: &mut Cursor,
     entries: &mut [Measurement],
     alive: &dyn Fn() -> bool,
     mut progress: impl FnMut(u64) -> Result<()>,
@@ -52,41 +52,31 @@ pub(crate) fn measure(
         .map(|m| m.spec.first)
         .min()
         .context("No waveform work")?;
-    if pos != 0 {
-        reader.seek_while(pos, alive)?;
-    }
-    let mut mix = StereoMix::default();
-    let mut stereo = Vec::new();
-    while let Some(next) = entries
+    while let Some(first) = entries
         .iter()
         .filter(|m| m.spec.end > pos)
         .map(|m| m.spec.first.max(pos))
         .min()
     {
-        if next > pos {
-            reader.seek_while(next, alive)?;
-            pos = next;
-        }
-        let block = reader
-            .next_block_while(alive)?
-            .context("Unexpected source end")?;
-        ensure!(
-            block.first_frame == pos && block.frames() > 0,
-            "Discontinuous source frames"
-        );
-        let end = pos + block.frames() as u64;
-        stereo.clear();
-        mix.visit(block.layout, block.samples, |pair| stereo.push(pair))?;
-        for m in entries.iter_mut() {
-            let first = pos.max(m.spec.first);
-            let last = end.min(m.spec.end);
-            if first < last {
-                m.analyzer
-                    .push(&stereo[(first - pos) as usize..(last - pos) as usize])?;
+        let end = entries
+            .iter()
+            .filter(|m| m.spec.first <= first)
+            .map(|m| m.spec.end)
+            .max()
+            .unwrap();
+        reader.visit(first..end, alive, |origin, chunk| {
+            let last = origin + chunk.len() as u64;
+            for m in entries.iter_mut() {
+                let from = origin.max(m.spec.first);
+                let until = last.min(m.spec.end);
+                if from < until {
+                    m.analyzer
+                        .push(&chunk[(from - origin) as usize..(until - origin) as usize])?;
+                }
             }
-        }
+            progress(last)
+        })?;
         pos = end;
-        progress(pos)?;
     }
     Ok(())
 }
