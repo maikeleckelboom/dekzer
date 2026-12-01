@@ -541,6 +541,24 @@ struct BrowserViews {
     choices: &'static [ViewMode],
 }
 
+#[derive(Clone, Copy)]
+struct ViewSelection {
+    label: &'static str,
+    option: &'static str,
+    icon: IconName,
+}
+
+impl ViewSelection {
+    fn width(self, window: &Window) -> Pixels {
+        // The medium Kit button uses 1-rem icon and caret slots and two
+        // half-rem gaps. Allow for the button border and layout rounding
+        // on both sides of the measured label.
+        crate::theme::label_width(self.label.into(), px(size::TEXT_SMALL), window)
+            + window.rem_size() * 3.
+            + px(2. * (PICKER_PADDING + 2.))
+    }
+}
+
 impl BrowserViews {
     /// The views the destination offers, in their usual order.
     fn offered(self) -> impl Iterator<Item = (usize, (ViewMode, &'static str, IconName))> {
@@ -550,9 +568,24 @@ impl BrowserViews {
             .filter(move |(_, (mode, _, _))| self.choices.contains(mode))
     }
 
-    /// Whether the destination has a view or folder scope to choose.
-    fn has_picker(self) -> bool {
-        self.mode.is_some() || self.subfolders.is_some()
+    fn selection(self) -> Option<ViewSelection> {
+        if let Some(mode) = self.mode {
+            let (_, label, icon) = VIEW_CHOICES
+                .into_iter()
+                .find(|(view, _, _)| *view == mode)?;
+            Some(ViewSelection {
+                label,
+                option: label,
+                icon,
+            })
+        } else {
+            let (_, option, icon) = SCOPE_CHOICES[usize::from(self.subfolders?)];
+            Some(ViewSelection {
+                label: "Scope",
+                option,
+                icon,
+            })
+        }
     }
 
     fn menu(self, mut menu: PopupMenu, browser: &Entity<Browser>) -> PopupMenu {
@@ -667,21 +700,6 @@ struct ViewFocus {
 }
 
 impl Browser {
-    /// The view picker's width, the same for every view, so choosing one
-    /// never moves the controls beside it.
-    fn picker_width(window: &Window) -> Pixels {
-        VIEW_CHOICES
-            .iter()
-            .map(|(_, name, _)| {
-                crate::theme::label_width((*name).into(), px(size::TEXT_SMALL), window)
-            })
-            .fold(px(0.), Pixels::max)
-            // Kit's medium button places a 1-rem icon and caret around two
-            // half-rem gaps. Leave two logical pixels past each label edge.
-            + window.rem_size() * 3.
-            + px(2. * (PICKER_PADDING + 2.))
-    }
-
     /// The shared toolbar for standalone and tabbed browsers.
     fn bar(&self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let m = *materials(cx);
@@ -694,8 +712,8 @@ impl Browser {
             .read(cx)
             .clone();
         let views = self.header_views();
-        let picker = views.has_picker().then(|| Self::picker_width(window));
-        let layout = ToolbarLayout::new(width, picker);
+        let selection = views.selection();
+        let layout = ToolbarLayout::new(width, selection.map(|selected| selected.width(window)));
         if let Some(address) = self.address.as_ref().and_then(WeakEntity::upgrade) {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
@@ -756,8 +774,15 @@ impl Browser {
                             })
                             .on_click(cx.listener(|b, _, w, cx| b.set_filter_open(true, w, cx))),
                     )
-                    .when_some(layout.picker, |row, picker| {
-                        row.child(view_picker(&browser, views, picker, &focus.view, m))
+                    .when_some(layout.picker.zip(selection), |row, (picker, selected)| {
+                        row.child(view_picker(
+                            &browser,
+                            views,
+                            selected,
+                            picker,
+                            &focus.view,
+                            m,
+                        ))
                     })
                     .child(
                         super::header::icon_button("browser-menu")
@@ -910,7 +935,6 @@ fn play_action(
     id: &'static str,
     label: &'static str,
     compact: bool,
-    playing: bool,
     m: &crate::theme::Materials,
     on_play: Option<Play>,
 ) -> Stateful<Div> {
@@ -942,7 +966,7 @@ fn play_action(
             Icon::default()
                 .path(crate::assets::PLAY_FILL)
                 .size(px(size::ICON_SMALL))
-                .text_color(if playing { m.accent } else { m.text }),
+                .text_color(m.text),
         )
         .child(
             div()
@@ -1007,7 +1031,6 @@ impl Browser {
             "play-playlist",
             "Play Playlist",
             compact,
-            false,
             &m,
             (playlist.entries > 0).then(|| -> Play {
                 Box::new(move |cx| super::library::play_playlist(&catalog, &player, id, cx))
@@ -1115,6 +1138,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use crate::collection::Disc;
+        use crate::playback_indicator::{AncestorPlayback, PlaybackOwner};
         if let Location::Playlist(id) = self.location {
             return self.playlist_header(id, window, cx);
         }
@@ -1126,7 +1150,13 @@ impl Browser {
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
         let revision = delegate.artwork_revision;
-        let playing = discs.iter().any(|disc| delegate.disc_playing(disc, cx));
+        let playback = discs
+            .iter()
+            .find_map(|disc| delegate.disc_playback(disc, cx));
+        let playback_cue = AncestorPlayback::new(
+            playback,
+            playback.is_some() && !delegate.has_visible_playback_below(PlaybackOwner::Release, cx),
+        );
         let m = *materials(cx);
         let compact = self.compact_page_header;
         let edge = if compact { COMPACT_PAGE_ART } else { PAGE_ART };
@@ -1213,7 +1243,6 @@ impl Browser {
             "play-page",
             action,
             compact,
-            playing,
             &m,
             Some(Box::new(move |cx| {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
@@ -1233,16 +1262,21 @@ impl Browser {
                 .child(text)
         };
         let name = div()
+            .id("release-page-title")
+            .role(Role::Heading)
+            .when_some(playback, |label, state| {
+                label.aria_label(format!("{title} · {}", state.label()))
+            })
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(m.text)
+            .text_color(playback_cue.title_color(m.text, m.accent))
             .child(title);
         let artwork = div()
             .flex_shrink_0()
             .rounded(px(if compact { 4. } else { 6. }))
             .when(!compact, |d| d.shadow_md())
-            .child(crate::table::cover_tile(edge, art, cx));
+            .child(playback_cue.on_artwork(crate::table::cover_tile(edge, art, cx), cx));
         let header = if compact {
             h_flex()
                 .h(px(page_header_height(false, true)))
@@ -1300,31 +1334,25 @@ impl Browser {
     }
 }
 
-/// The view picker: the current view's name, and a menu of the views and
-/// folder scope this destination offers. Its width never changes.
+/// The current view and a menu of the views and folder scope this destination offers.
 fn view_picker(
     browser: &Entity<Browser>,
     views: BrowserViews,
+    selected: ViewSelection,
     width: Pixels,
     focus: &FocusHandle,
     m: crate::theme::Materials,
 ) -> AnyElement {
     let browser = browser.clone();
-    let (name, icon) = match views.mode {
-        Some(mode) => VIEW_CHOICES
-            .into_iter()
-            .find(|(choice, _, _)| *choice == mode)
-            .map(|(_, name, icon)| (name, icon))
-            .unwrap_or(("Tracks", IconName::ListMusic)),
-        None => {
-            let (_, name, icon) = SCOPE_CHOICES[usize::from(views.subfolders.unwrap_or_default())];
-            (name, icon)
-        }
-    };
+    let ViewSelection {
+        label,
+        option,
+        icon,
+    } = selected;
     let description = if views.mode.is_some() {
-        format!("View · {name}")
+        format!("View · {option}")
     } else {
-        format!("Folder scope · {name}")
+        format!("Folder scope · {option}")
     };
     Button::new("browser-view")
         .ghost()
@@ -1344,7 +1372,7 @@ fn view_picker(
                 .truncate()
                 .text_size(px(size::TEXT_SMALL))
                 .text_color(m.text)
-                .child(if views.mode.is_some() { name } else { "Scope" }),
+                .child(label),
         )
         .dropdown_caret(true)
         .track_focus(focus)

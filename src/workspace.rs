@@ -1357,6 +1357,10 @@ impl Workspace {
             s.services.player.update(cx, |p, cx| p.command(c, cx))
         };
         match e {
+            #[cfg(windows)]
+            SystemEvent::AnimationPreferenceChanged => {
+                cx.set_reduce_motion(crate::system::reduce_motion())
+            }
             SystemEvent::TrayUnavailable => {
                 if self.hidden_to_tray {
                     self.show_window(window, cx);

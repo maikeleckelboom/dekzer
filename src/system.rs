@@ -10,6 +10,8 @@ use crate::{audio::Status, player::NowPlaying};
 pub enum SystemEvent {
     ShowWindow,
     TrayUnavailable,
+    #[cfg(windows)]
+    AnimationPreferenceChanged,
     PlayPause,
     Previous,
     Next,
@@ -71,10 +73,11 @@ mod imp {
                     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
                     DestroyMenu, DestroyWindow, GetCursorPos, HICON, IsIconic, MF_GRAYED,
                     MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW,
-                    RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-                    SetMenuDefaultItem, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-                    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
-                    WM_LBUTTONUP, WM_NULL, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+                    RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE,
+                    SW_SHOW, SetForegroundWindow, SetMenuDefaultItem, ShowWindow,
+                    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                    TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+                    WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
                 },
             },
         },
@@ -84,6 +87,27 @@ mod imp {
     const CALLBACK: u32 = WM_APP + 1;
     const NIN_SELECT: u32 = 0x400;
     const NIN_KEYSELECT: u32 = 0x401;
+
+    pub fn reduce_motion() -> bool {
+        #[cfg(feature = "qualification")]
+        if crate::audio::silent_qualification()
+            && std::env::var_os("DISQRO_QUALIFY_REDUCED_MOTION").is_some()
+        {
+            return true;
+        }
+        let mut enabled = windows::core::BOOL(1);
+        // SAFETY: this getter writes one Win32 BOOL into the supplied storage.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(std::ptr::from_mut(&mut enabled).cast()),
+                Default::default(),
+            )
+        }
+        .is_ok()
+            && !enabled.as_bool()
+    }
 
     struct TrayState {
         events: async_channel::Sender<SystemEvent>,
@@ -211,6 +235,9 @@ mod imp {
     }
 
     unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_SETTINGCHANGE {
+            send(SystemEvent::AnimationPreferenceChanged);
+        }
         if msg == CALLBACK {
             match (l.0 as u32) & 0xffff {
                 NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | WM_LBUTTONDBLCLK => {

@@ -101,7 +101,7 @@ The toolbar has one composition at every width:
 Breadcrumb ……………………………  Filter  View ▾  More
 ```
 
-History has no permanent buttons. The mouse's Back and Forward buttons, Alt+Left, Alt+Right and Backspace, and the panel menu's **Go** submenu reach it, with each destination named. Give available width to the breadcrumb. Fold its earliest ancestors into Earlier locations, then truncate the current location at its end. The picker reserves the same width across view choices. As space tightens it can shorten its label to protect the current location. Preserve the control order and access to navigation, filtering and views. Folder scope belongs in the view picker wherever a folder offers one. Up and CD and release stepping are in the Go submenu and keep their shortcuts. Reserve 132 logical pixels for the location and at least 78 for the picker. Together with the two icon buttons, insets and gaps, the browser needs 294 logical pixels across. Removing the history buttons gave back 70 pixels; the location's own reserve is unchanged. A tab that shares its group keeps that space when selected.
+History has no permanent buttons. The mouse's Back and Forward buttons, Alt+Left, Alt+Right and Backspace, and the panel menu's **Go** submenu reach it, with each destination named. Give available width to the breadcrumb. Fold its earliest ancestors into Earlier locations, then truncate the current location at its end. Size the view picker to its current label with consistent icon, caret and padding. Keep the panel menu anchored on the right. The filter can shift when the selected view changes. As space tightens, shorten the picker label only once the breadcrumb reaches its reserve. Preserve the control order and access to navigation, filtering and views. Folder scope belongs in the view picker wherever a folder offers one. Up and CD and release stepping are in the Go submenu and keep their shortcuts. Reserve 132 logical pixels for the location and at least 78 for the picker. Together with the two icon buttons, insets and gaps, the browser needs 294 logical pixels across. A tab that shares its group keeps that space when selected.
 
 Filter opens a row below the toolbar, so the field never takes space from the breadcrumb or moves a control. The row stays while a filter hides rows, and Escape or its close button clears and closes it.
 
@@ -122,6 +122,10 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 - **Tracks** provides a flat track table by default, with optional grouping. Preserve configured column order, widths, pinning, sorting, filtering, selection, contextual playback order and each browser’s saved choices.
 - **Playlists** and **Collections** list each identity at the Releases list's artwork size beside its name and contents, without a column heading. A playlist page leads with its identity, name, contents and Play Playlist, and compacts with a release page's rule; collections keep their toolbar and breadcrumb. [Identities](library-identities.md)
 - **Releases** centers artwork, release and artist identity, contextual playback actions and a clear disc-to-track hierarchy. Multi-disc releases and CUE chapters keep stable navigation and playback identities. [Browser contracts](unified-music-browser.md) · [Releases](releases.md)
+- **Grouped CDs** use a compact divider with a disc icon and a muted label.
+- **Playback indicator.** The playing track shows five strokes that ease into two pillars on pause. Its CD and release titles take a quiet tint. When the track is out of view, the closest visible ancestor shows a small stationary play or pause symbol. Track numbers return when playback ends. Saved playlist entry identity determines which occurrence owns the indicator. [Playback indicator](playback-indicator.md)
+
+Throughout the Music Browser, use a restrained background fill for selection and the viewport outline for keyboard focus.
 
 ## Workspace and player direction
 
