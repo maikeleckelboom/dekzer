@@ -492,7 +492,6 @@ pub(super) enum Arrival {
 struct RecordingSite {
     row: Option<Arc<Track>>,
     unavailable: bool,
-    source_offline: bool,
     registration: Option<crate::store::query::RegisteredDisc>,
     in_scope: Option<i64>,
     in_playlist: Option<i64>,
@@ -1425,7 +1424,6 @@ impl Browser {
             Destination::Playlist(occurrence) => Some(occurrence),
             _ => None,
         };
-        let offline = self.catalog.read(cx).offline_roots();
         let lookup = self.catalog.read(cx).handle().map(|store| {
             let track = track.clone();
             store.query(&self.intent, request, move |s| {
@@ -1438,12 +1436,6 @@ impl Browser {
                 };
                 let row = s.rows(Scope::Library(None), &[id])?.pop();
                 let unavailable = row.as_ref().is_none_or(|r| !r.available);
-                let source_offline = row.as_ref().is_some_and(|r| {
-                    r.root
-                        .iter()
-                        .chain(&r.source_root)
-                        .any(|id| offline.contains(id))
-                });
                 let registration = match &row {
                     Some(row) if row.available => s.registered_disc(&row.track)?,
                     _ => None,
@@ -1460,13 +1452,13 @@ impl Browser {
                 Ok(RecordingSite {
                     row: row.map(|r| r.track),
                     unavailable,
-                    source_offline,
                     registration,
                     in_scope,
                     in_playlist,
                 })
             })
         });
+        let intent = self.intent.clone();
         cx.spawn_in(w, async move |this, cx| {
             let result = match lookup {
                 Some(lookup) => lookup.await,
@@ -1490,14 +1482,14 @@ impl Browser {
                             && site.in_playlist.is_none() =>
                 {
                     let source = site.row.clone().unwrap_or_else(|| track.clone());
-                    let offline = site.source_offline;
-                    !offline
-                        && cx
-                            .background_spawn(async move {
-                                source.source.is_file()
-                                    && source.disc.as_ref().is_none_or(|d| d.sheet.is_file())
-                            })
-                            .await
+                    let intent = intent.clone();
+                    cx.background_spawn(async move {
+                        intent.is_current(request)
+                            && source.source.is_file()
+                            && intent.is_current(request)
+                            && source.disc.as_ref().is_none_or(|d| d.sheet.is_file())
+                    })
+                    .await
                 }
                 _ => true,
             };
@@ -1532,7 +1524,6 @@ impl Browser {
         let RecordingSite {
             row,
             unavailable,
-            source_offline: _,
             registration,
             in_scope,
             in_playlist,

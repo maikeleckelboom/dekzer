@@ -258,7 +258,7 @@ def resize_journey(exe, output, root):
     assert browser_states(output / "workspace-v1.json")[1]["current"]["query"] == "Opening"
 
 
-def offline_reveal(exe, output, root, saved_queue, target_id):
+def offline_reveal(exe, output, root, saved_queue):
     workspace = output / "workspace-v1.json"
     settings = profile(root, 1000)
     settings["queue"] = saved_queue
@@ -281,24 +281,59 @@ def offline_reveal(exe, output, root, saved_queue, target_id):
     assert source.parent == output.resolve() and source.name == "Reference Library", source
     unmounted = output / "temporarily-unmounted"
     source.rename(unmounted)
-    try:
-        process = launch(exe, output, settings)
+    sheet = Path(track["disc"]["sheet"])
+    hidden_sheet = sheet.with_suffix(".cue.offline")
+    audio = Path(track["source"])
+    hidden_audio = audio.with_suffix(".audio.offline")
+    assert source in sheet.parents and source in audio.parents
+    with sqlite3.connect(output / "library.sqlite3") as db:
+        generation, = db.execute("SELECT generation FROM roots WHERE id=?", (root,)).fetchone()
         try:
-            click(process, "Now Playing actions")
-            click(process, "Show in Locations", role="MenuItem")
-            hwnd, _ = wait_for(process, "Close", min_y=200)
-            screenshot(hwnd, output / "offline-source-notice.png")
-            click(process, "Now Playing actions")
-            click(process, "Show in Library", role="MenuItem")
-            wait_for(process, track["title"])
+            process = launch(exe, output, settings)
+            try:
+                def show_locations():
+                    click(process, "Now Playing actions")
+                    click(process, "Show in Locations", role="MenuItem")
+
+                def unavailable(name):
+                    show_locations()
+                    hwnd, dismiss = wait_for(process, "Close", min_y=200)
+                    screenshot(hwnd, output / name)
+                    click_control(hwnd, dismiss)
+
+                unavailable("offline-source-notice.png")
+                click(process, "Now Playing actions")
+                click(process, "Show in Library", role="MenuItem")
+                wait_for(process, track["title"])
+
+                # Keep the same process and its cached offline status throughout.
+                unmounted.rename(source)
+                sheet.rename(hidden_sheet)
+                try:
+                    assert audio.is_file()
+                    unavailable("offline-cue-notice.png")
+                finally:
+                    hidden_sheet.rename(sheet)
+                audio.rename(hidden_audio)
+                try:
+                    assert sheet.is_file()
+                    unavailable("offline-audio-notice.png")
+                finally:
+                    hidden_audio.rename(audio)
+                show_locations()
+                hwnd, _ = wait_for(process, Path(track["source"]).parent.name)
+                screenshot(hwnd, output / "reconnected-source.png")
+            finally:
+                close(process)
+            current = browser_states(workspace)[1]["current"]
+            assert current["location"] == {"Folder": str(audio.parent)}, current
+            assert current["bookmark"]["selected"]["Track"][1]["number"] == track["disc"]["number"], current
+            after = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]
+            assert after["entries"] == queue["entries"] and after["current"] == queue["current"]
+            assert db.execute("SELECT generation FROM roots WHERE id=?", (root,)).fetchone() == (generation,)
         finally:
-            close(process)
-        current = browser_states(workspace)[1]["current"]
-        assert current["location"] == {"Library": root} and current["bookmark"]["selected"] == {"Key": target_id}, current
-        after = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]
-        assert after["entries"] == queue["entries"] and after["current"] == queue["current"]
-    finally:
-        unmounted.rename(source)
+            if unmounted.exists():
+                unmounted.rename(source)
 
 
 def paged_release_reveal(exe, output, root, saved_queue, expected_key):
@@ -462,13 +497,14 @@ def journey(exe, test_exe, output):
         assert saved[1]["current"]["query"] == query
         assert saved[4]["current"]["location"] == "Liked"
         assert saved[4]["current"]["mode"] == "tracks"
-    offline_reveal(exe, output, root, saved_queue, target_id)
+    offline_reveal(exe, output, root, saved_queue)
     paged_release_reveal(exe, output, root, saved_queue, previous["bookmark"]["selected"])
     resize_journey(exe, output, root)
     favorites_journey(exe, output)
     (output / "result.json").write_text(json.dumps(dict(expanded_nodes=len(expanded),
         route_preserved=True, restart_restored=True, back_forward_restored=True, playback_continued=True,
         reveal_release=True, off_page_release_with_matching_filter=900, offline_reveal=True,
+        reconnect_without_rescan=True, audio_and_cue_required=True,
         reveal_tree_clears_filter_with_history=True,
         independent_splits=True, responsive_cases=5,
         favorites_column_suppressed=True, multi_remove_preserved_ratings=True, live_resize=True), indent=2), encoding="utf-8")
