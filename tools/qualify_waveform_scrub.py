@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import traceback
 import wave
 
 from private_desktop import run
-from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
+from qualify_spectrum import Memory, W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import counter_frequency, drive, percentiles, performance_counter, settings, wheel
 
 
@@ -299,7 +300,17 @@ def measure(args):
             mouse(0x202, 0.67, 0.61)
             lost_origin, lost_end = finish(capture_loss)
             assert abs(lost_origin - lost_end) <= 0.5, (lost_origin, lost_end)
-            report.update(buttonless_move_committed=[capture_origin, capture_end],
+            memory = Memory()
+            memory.cb = C.sizeof(memory)
+            if not C.windll.psapi.GetProcessMemoryInfo(W.HANDLE(int(app._handle)), C.byref(memory), memory.cb):
+                raise C.WinError()
+            # This private profile starts empty. Read the scheduler's own progress
+            # for verified inputs in addition to the waveform page counters above.
+            with sqlite3.connect((output / "analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+                work = db.execute("SELECT engine, completed, total FROM jobs ORDER BY id").fetchall()
+            report.update(dpi=user32.GetDpiForWindow(hwnd), peak_working_set_bytes=memory.peak_working,
+                          analysis_jobs=[dict(engine=engine, completed=done, total=total) for engine, done, total in work],
+                          buttonless_move_committed=[capture_origin, capture_end],
                           capture_loss_restored=[lost_origin, lost_end])
             (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         finally:

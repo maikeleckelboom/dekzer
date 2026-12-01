@@ -79,7 +79,7 @@ def close(process):
         raise RuntimeError("Dekzer did not close and save the fixture workspace")
 
 
-def launch(exe, output, settings=None):
+def launch(exe, output, settings=None, *, source=None):
     desktop = verify_worker()
     output = output.resolve(strict=True)
     personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
@@ -90,7 +90,10 @@ def launch(exe, output, settings=None):
     with (output / "native.log").open("ab") as log:
         log.write(f"Private desktop {desktop}, silent profile {output.name}\n".encode())
         log.flush()
-        return subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
+        args = [exe, "--qualify-silent"]
+        if source is not None:
+            args.append(source)
+        return subprocess.Popen(args, env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 
 
