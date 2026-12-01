@@ -459,7 +459,7 @@ def exercise(args):
         close(process)
         if args.benchmark and args.stages and "qpc" in result:
             first, last = result["qpc"]
-            rows = [row for row in records(output / "stages.csv") if first <= row.qpc <= last]
+            rows = [row for row in records(args.output / "stages.csv") if first <= row.qpc <= last]
             frequency = result["qpc_frequency"]
             presented = [row.qpc for row in rows if row.stage == "present" and row.detail == 0]
             result["stages_summary"] = dict(
