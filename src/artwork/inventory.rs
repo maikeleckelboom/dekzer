@@ -13,6 +13,7 @@ use std::{cell::Cell, collections::HashMap, path::Path};
 /// direct browsing. Reject a partial musical scope before interpreting its artwork.
 pub(crate) struct DirectRelease {
     pub scope: Scope,
+    pub notices: Vec<String>,
     pub picture_sources: crate::store::PictureSources,
 }
 
@@ -20,6 +21,7 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
     let root = std::path::absolute(root)?;
     let mut tracks = Vec::new();
     let mut issue = None;
+    let mut notices = Vec::new();
     let folders = Cell::new(0);
     let entries = Cell::new(0);
     let exhausted = Cell::new(false);
@@ -30,11 +32,10 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
         None,
         &alive,
         &mut |batch| {
-            if let Some(notice) = batch.notice {
-                issue.get_or_insert(notice);
-            }
-            if !batch.incomplete.is_empty() || !batch.failed_sheets.is_empty() {
-                issue.get_or_insert("Incomplete musical structure".into());
+            if let Some(path) = batch.incomplete.first().or(batch.failed_sheets.first()) {
+                issue.get_or_insert_with(|| {
+                    format!("Incomplete musical structure at {}", path.display())
+                });
             }
             for (index, track) in batch.rows {
                 if index >= library::GROUPED_FILES {
@@ -55,13 +56,15 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
                 exhausted.set(true);
                 bail!("Too many folders for one release");
             }
-            library::browse_while(folder, || {
+            let listing = library::browse_while(folder, || {
                 entries.set(entries.get() + 1);
                 if entries.get() > 65_536 {
                     exhausted.set(true);
                 }
                 alive()
-            })
+            })?;
+            notices.extend(listing.notices.iter().take(256 - notices.len()).cloned());
+            Ok(listing)
         },
     );
     ensure!(alive(), "Release discovery canceled or over budget");
@@ -107,6 +110,7 @@ pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<D
         .collect();
     Ok(DirectRelease {
         scope,
+        notices,
         picture_sources: crate::store::PictureSources { files, more },
     })
 }
@@ -130,6 +134,37 @@ mod tests {
         store::index_root,
     };
     use std::fs;
+
+    #[test]
+    fn recovered_sheet_keeps_its_notice_and_release_artwork_scope() -> Result<()> {
+        use lofty::{
+            config::WriteOptions,
+            prelude::*,
+            tag::{Tag, TagType},
+        };
+        let music = tempfile::tempdir()?;
+        let audio = music.path().join("harbor_mix.wav");
+        crate::audio::tests::fixture(&audio, 32000, 64000);
+        let mut tags = Tag::new(TagType::Id3v2);
+        tags.set_title("Harbor Mix".into());
+        tags.save_to_path(&audio, WriteOptions::default())?;
+        let sheet = music.path().join("harbor_mix.cue");
+        fs::write(
+            &sheet,
+            "TITLE \"Harbor Mix\"\nFILE \"Harbor - Mix.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+        )?;
+        let release = direct_release(music.path(), &|| true)?;
+        assert_eq!(release.scope.root(), music.path());
+        assert!(
+            release
+                .notices
+                .iter()
+                .any(|message| message.contains("Matched missing FILE"))
+        );
+        fs::remove_file(audio)?;
+        assert!(direct_release(music.path(), &|| true).is_err());
+        Ok(())
+    }
     #[test]
     fn direct_and_indexed_release_inventory_match_for_nonlocal_cue_sources() {
         let temp = tempfile::tempdir().unwrap();

@@ -94,6 +94,8 @@ pub(crate) struct OwnerEdits {
 #[derive(Serialize)]
 pub(crate) struct Report {
     pub folder: PathBuf,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub discovery_notices: Vec<String>,
     pub manifest: Manifest,
     pub owners: Vec<OwnerEdits>,
     pub picture_sources: crate::store::PictureSources,
@@ -107,9 +109,11 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
             .context("Expected a release folder or library database")?,
     );
     let mut owners = Vec::new();
+    let mut discovery_notices = Vec::new();
     let picture_sources;
     let (scope, rule_path) = if mode == "folder" {
         let direct = direct_release(&path, &|| true)?;
+        discovery_notices = direct.notices;
         picture_sources = direct.picture_sources;
         (
             direct.scope,
@@ -149,6 +153,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
         folder: scope.root().into(),
         manifest,
         owners,
+        discovery_notices,
         picture_sources,
         verified_sha256,
     })
