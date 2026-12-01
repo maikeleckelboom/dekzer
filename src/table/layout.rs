@@ -52,10 +52,13 @@ pub struct Layout {
     pub(super) columns: Vec<LayoutColumn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden: Vec<LayoutColumn>,
-    /// An untouched layout gives spare room to its text columns. The first
-    /// column the listener resizes fixes every width as shown.
+    /// Untouched default text widths share spare room by field weight.
+    /// After a resize, the saved text widths set the proportions.
     #[serde(default = "adaptive")]
-    pub(super) adaptive: bool,
+    adaptive: bool,
+    /// Horizontal overflow accepted when the listener released a divider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resize_overflow: Option<f32>,
     /// The column whose boundary is being dragged. It keeps its width while
     /// the other text columns absorb the change.
     #[serde(skip)]
@@ -96,6 +99,7 @@ impl Layout {
             columns: fields.iter().copied().map(LayoutColumn::new).collect(),
             adaptive: true,
             hidden: Vec::new(),
+            resize_overflow: None,
             holding: None,
         }
     }
@@ -104,16 +108,18 @@ impl Layout {
         self.columns.iter().map(|c| c.field)
     }
 
-    /// Keeps every column at the width it is shown at, so resizing one
-    /// column moves nothing but its own boundary.
-    pub(super) fn freeze(&mut self, shown: &[f32]) {
-        if !self.adaptive || shown.len() != self.columns.len() {
+    /// Start the drag from the current projection, including any overflow
+    /// that already exists in this pane.
+    pub(super) fn freeze(&mut self, shown: &[f32], viewport: f32) {
+        if shown.len() != self.columns.len() {
             return;
         }
         for (column, width) in self.columns.iter_mut().zip(shown) {
             column.width = width.round();
         }
         self.adaptive = false;
+        let overflow = self.columns.iter().map(|column| column.width).sum::<f32>() - viewport;
+        self.resize_overflow = (viewport > 0. && overflow > 0.).then_some(overflow);
     }
 
     pub(crate) fn has(&self, field: Field) -> bool {
@@ -253,11 +259,9 @@ impl Layout {
                 return widths;
             }
         }
-        // The text columns are the table's elastic part: they share the
-        // pane in the proportions the listener gave them, growing into spare
-        // room and giving way before the table scrolls. Fixed columns such
-        // as Time, Rating and Favorite keep their width. The column being
-        // resized holds still, so only its own boundary follows the pointer.
+        // Text columns grow into actual spare room. When narrowing the pane,
+        // they give way down to their minimums after accounting for overflow
+        // the listener accepted on release. The active divider is protected.
         let elastic: Vec<(usize, f32)> = self
             .columns
             .iter()
@@ -277,23 +281,17 @@ impl Layout {
                 .filter(|(_, give)| *give > 0.)
                 .collect();
             let capacity: f32 = give.iter().map(|(_, g)| g).sum();
-            let cut = (total - budget).min(capacity);
+            let cut =
+                (total - budget - self.resize_overflow.unwrap_or_default()).clamp(0., capacity);
             distribute(&mut widths, &give, -cut);
         }
         widths
     }
 
-    /// Fixes every column at the width it is shown at once a resize ends, so
-    /// the boundary stays where it was released.
-    pub(super) fn settle(&mut self, shown: &[f32]) {
+    /// Use the released projection as the basis for future pane resizing.
+    pub(super) fn settle(&mut self, shown: &[f32], viewport: f32) {
         self.holding = None;
-        if self.adaptive || shown.len() != self.columns.len() {
-            return;
-        }
-        for (column, width) in self.columns.iter_mut().zip(shown) {
-            column.width = width.round();
-        }
-        self.adaptive = false;
+        self.freeze(shown, viewport);
     }
 }
 
@@ -745,13 +743,13 @@ mod tests {
     }
 
     #[test]
-    fn resizing_one_column_moves_only_its_own_boundary() {
+    fn resizing_preserves_the_released_projection_and_remains_responsive() {
         // An untouched layout fills a wide table.
         let mut layout = Layout::new(ContextKind::Mixed);
         let shown = layout.widths(1200.);
         assert_eq!(shown.iter().sum::<f32>(), 1200.);
         // The first resize keeps every column as shown.
-        layout.freeze(&shown);
+        layout.freeze(&shown, 1200.);
         assert!(!layout.adaptive);
         assert_eq!(layout.widths(1200.), shown);
         // While Artist is dragged wider it holds its width, and the other
@@ -766,7 +764,7 @@ mod tests {
         }
         assert!(during[1] < shown[1] && during[3] < shown[3]);
         // Releasing keeps the boundary where it was let go.
-        layout.settle(&during);
+        layout.settle(&during, 1200.);
         assert_eq!(layout.holding, None);
         assert_eq!(layout.widths(1200.), during);
         // A wider pane is shared by the text columns, never left empty.
@@ -780,6 +778,30 @@ mod tests {
         let saved: Layout =
             serde_json::from_str(r#"{"columns":[{"field":"Title","width":200}]}"#).unwrap();
         assert!(saved.adaptive);
+
+        // A saved playlist can already overflow at the text minimums.
+        let mut layout: Layout = serde_json::from_str(
+            r#"{"columns":[{"field":"Title","width":146},{"field":"Artist","width":72},
+                          {"field":"Waveform","width":320}],"adaptive":false}"#,
+        )
+        .unwrap();
+        let shown = layout.widths(400.);
+        layout.freeze(&shown, 400.);
+        layout.holding = Some(1);
+        layout.columns[1].width = 192.;
+        let during = layout.widths(400.);
+        assert_eq!(during, [146., 192., 320.]);
+        layout.settle(&during, 400.);
+        let restored: Layout =
+            serde_json::from_value(serde_json::to_value(&layout).unwrap()).unwrap();
+        for layout in [layout, restored] {
+            assert_eq!(layout.widths(400.), during);
+            assert_eq!(layout.widths(399.), [146., 191., 320.]);
+            assert_eq!(layout.widths(401.), during);
+            assert_eq!(layout.widths(300.), [146., 92., 320.]);
+            assert_eq!(layout.widths(800.).iter().sum::<f32>(), 800.);
+            assert_eq!(layout.widths(400.), during);
+        }
     }
     #[test]
     fn cover_keeps_its_width_and_leaves_title_room() {

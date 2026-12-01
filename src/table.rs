@@ -2445,6 +2445,13 @@ impl TableDelegate for MusicTable {
     fn columns_count(&self, _: &App) -> usize {
         self.layout().columns.len()
     }
+    fn render_header(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        self.resize_header(cx)
+    }
     fn column(&self, ix: usize, _: &App) -> Column {
         self.table_column(ix)
     }

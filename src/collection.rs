@@ -1147,6 +1147,13 @@ impl TableDelegate for Discs {
     fn columns_count(&self, _: &App) -> usize {
         self.layout().fields().len()
     }
+    fn render_header(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        self.resize_header(cx)
+    }
     fn rows_count(&self, _: &App) -> usize {
         self.page
             .as_ref()
