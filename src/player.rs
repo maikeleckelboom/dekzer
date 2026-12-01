@@ -389,7 +389,7 @@ impl Player {
                 cx.spawn(async move |this, cx| {
                     let file = path.clone();
                     let mut info = cx
-                        .background_spawn(async move { artwork::for_source(&file) })
+                        .background_spawn(async move { artwork::for_source(&file).await })
                         .await;
                     let _ = this.update(cx, |p, cx| {
                         if p.cover_path.as_ref() == Some(&path) {

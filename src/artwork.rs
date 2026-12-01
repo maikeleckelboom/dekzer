@@ -3,6 +3,7 @@
 pub mod identity;
 mod inspection;
 mod inventory;
+use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 
 use gpui_kit::{App, Asset, Global, RenderImage, Window};
@@ -32,15 +33,12 @@ pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     limits.max_image_height = Some(8192);
     reader.limits(limits);
     let image = reader.decode().ok()?;
-    // A small original stays as it is: enlarging it adds memory, not detail.
-    Some(if image.width() > edge || image.height() > edge {
-        image.thumbnail(edge, edge)
-    } else {
-        image
-    })
+    Some(rendition::reduce(image, edge))
 }
 fn thumbnail(data: &[u8], edge: u32) -> Option<Vec<u8>> {
-    let image = decode(data, edge)?;
+    png(decode(data, edge)?)
+}
+fn png(image: image::DynamicImage) -> Option<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, ImageFormat::Png).ok()?;
     Some(out.into_inner())
@@ -61,6 +59,7 @@ pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
 pub struct CoverFile {
     path: PathBuf,
     embedded: bool,
+    selected: Option<crate::store::artwork_edits::SelectedArtwork>,
     stamp: crate::cache::Stamp,
 }
 impl CoverFile {
@@ -70,7 +69,24 @@ impl CoverFile {
             path,
             stamp,
             embedded: false,
+            selected: None,
         })
+    }
+    pub(crate) fn selected(selection: crate::store::artwork_edits::SelectedArtwork) -> Self {
+        let path = selection.root.join(&selection.relative);
+        let stamp = crate::cache::Stamp::read(&path).unwrap_or(crate::cache::Stamp {
+            bytes: 0,
+            modified: 0,
+        });
+        Self {
+            path,
+            stamp,
+            embedded: false,
+            selected: Some(selection),
+        }
+    }
+    pub(crate) fn is_selected(&self) -> bool {
+        self.selected.is_some()
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -384,10 +400,18 @@ impl Thumbnail {
         }
         let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
-        let image = if file.embedded {
+        let image = if let Some(selected) = file.selected.as_ref() {
+            let source = inspection::open_scoped(&selected.root, &selected.relative).ok()?;
+            if *source.revision().as_bytes() != selected.digest {
+                return None;
+            }
+            let image = rendition::from_file(source.reader().ok()?, edge)?;
+            source.revalidate().ok()?;
+            image
+        } else if file.embedded {
             embedded_thumbnail(&file.path, edge)?
         } else {
-            decode(&file_bytes(&file.path)?, edge)?
+            rendition::thumbnail_path(&file.path, edge)?
         };
         let print = Fingerprint::of(&image);
         let mut bgra = image.into_rgba8();
@@ -411,7 +435,8 @@ pub struct MediaInfo {
     pub album: Option<String>,
     pub cover: Option<Vec<u8>>,
 }
-pub fn for_source(path: &Path) -> MediaInfo {
+pub async fn for_source(path: &Path) -> MediaInfo {
+    let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
     if let Ok(tags) = media_core::read_tags(path, true) {
         info.title = tags.title;
@@ -425,19 +450,8 @@ pub fn for_source(path: &Path) -> MediaInfo {
     let Some(parent) = path.parent() else {
         return info;
     };
-    for name in [
-        "cover.jpg",
-        "folder.jpg",
-        "front.jpg",
-        "cover.png",
-        "folder.png",
-    ] {
-        if let Some(image) = file_bytes(&parent.join(name)).and_then(|bytes| thumbnail(&bytes, 288))
-        {
-            info.cover = Some(image);
-            return info;
-        }
-    }
+    info.cover =
+        crate::library::cover_paths(parent).find_map(|p| png(rendition::thumbnail_path(&p, 288)?));
     info
 }
 
@@ -472,6 +486,7 @@ mod tests {
         let file = |n: usize| CoverFile {
             path: PathBuf::from(format!("{n}.jpg")),
             embedded: false,
+            selected: None,
             stamp: crate::cache::Stamp {
                 bytes: 1,
                 modified: 1,

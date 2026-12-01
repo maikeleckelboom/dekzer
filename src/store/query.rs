@@ -190,6 +190,8 @@ pub struct AlbumRow {
     pub authored: bool,
     pub folder: PathBuf,
     pub cover: Option<PathBuf>,
+    pub(crate) selected_disc: Option<super::artwork_edits::SelectedArtwork>,
+    pub(crate) selected_release: Option<super::artwork_edits::SelectedArtwork>,
     /// A CUE program whose chapters all use the same audio image.
     pub cue_image: Option<PathBuf>,
     pub count: usize,
@@ -1332,13 +1334,20 @@ impl Store {
                     JOIN albums member ON member.id = sibling.album_id
                     WHERE sibling.first_id = d.first_id
                     HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
-                ) END
+                ) END, pd.path,pd.digest,pr.path,pr.digest,
+                CASE WHEN pd.path IS NOT NULL OR pr.path IS NOT NULL THEN EXISTS(
+                    SELECT 1 FROM release_discs m JOIN albums ma ON ma.id=m.album_id
+                    WHERE m.first_id=d.first_id AND ma.folder<>al.folder) END
              FROM tracks t JOIN albums al ON al.id = t.album_id
              LEFT JOIN release_discs d ON d.album_id = al.id
              {family_join}
              LEFT JOIN artists credit ON credit.id = al.album_artist_id
              JOIN files s ON s.id = t.source
              LEFT JOIN roots ro ON ro.id = t.root_id
+             LEFT JOIN artwork_owners od ON od.root_id=ro.id AND od.generation=ro.generation AND od.kind='disc' AND od.album=al.id
+             LEFT JOIN artwork_edits pd ON pd.owner=od.id AND pd.chosen=1
+             LEFT JOIN artwork_owners ore ON ore.root_id=ro.id AND ore.generation=ro.generation AND ore.kind='release' AND ore.album=coalesce(d.first_id,al.id)
+             LEFT JOIN artwork_edits pr ON pr.owner=ore.id AND pr.chosen=1
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
              {} GROUP BY al.id
@@ -1351,6 +1360,26 @@ impl Store {
         let mut stmt = self.db.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
             let folder = PathBuf::from(r.get::<_, String>(3)?);
+            let nested = r.get::<_, Option<bool>>(24)?.unwrap_or(false);
+            let art_root = if nested {
+                folder.parent().unwrap_or(&folder)
+            } else {
+                &folder
+            };
+            let selected = |path_col: usize| -> rusqlite::Result<
+                    Option<super::artwork_edits::SelectedArtwork>,
+                > {
+                    Ok(match r.get::<_, Option<String>>(path_col)? {
+                        Some(relative) => Some(super::artwork_edits::SelectedArtwork {
+                            root: art_root.to_owned(),
+                            relative: relative.into(),
+                            digest: r.get(path_col + 1)?,
+                        }),
+                        None => None,
+                    })
+                };
+            let selected_disc = selected(20)?;
+            let selected_release = selected(22)?;
             let root: Option<String> = r.get(9)?;
             let folder = root
                 .filter(|_| !matches!(albums, Albums::TreeFolders(..)))
@@ -1364,6 +1393,8 @@ impl Store {
                 year: r.get(2)?,
                 heading_year: r.get(19)?,
                 folder,
+                selected_disc,
+                selected_release,
                 authored: r.get(13)?,
                 disc_number: r.get(10)?,
                 cover: r.get::<_, Option<String>>(4)?.map(PathBuf::from),
@@ -1380,7 +1411,19 @@ impl Store {
             })
         })?;
         for row in rows {
-            visit(row?)?;
+            let mut row = row?;
+            let selected = row.selected_release.as_ref().or(row.selected_disc.as_ref());
+            if let Some(selected) = selected
+                && let Some(parent) = self.artwork_parent(row.id, &selected.root)?
+            {
+                for selection in [&mut row.selected_release, &mut row.selected_disc]
+                    .into_iter()
+                    .flatten()
+                {
+                    selection.root = parent.clone();
+                }
+            }
+            visit(row)?;
         }
         Ok(())
     }

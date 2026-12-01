@@ -5,23 +5,16 @@ use super::{AlbumId, Store};
 use crate::release::artwork::Role;
 use anyhow::{Context, Result, ensure};
 use media_core::VerifiedSource;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum OwnerKind {
-    Disc,
-    Release,
-}
-impl OwnerKind {
-    fn sql(self) -> &'static str {
-        match self {
-            Self::Disc => "disc",
-            Self::Release => "release",
-        }
-    }
+pub(crate) use super::musical_owners::OwnerKind;
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub(crate) struct SelectedArtwork {
+    pub root: PathBuf,
+    pub relative: PathBuf,
+    pub digest: [u8; 32],
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -86,13 +79,23 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 impl Store {
     pub(crate) fn artwork_binding(&self, member: AlbumId, kind: OwnerKind) -> Result<Binding> {
-        self.db.query_row("SELECT lower(hex(c.instance)), o.id,o.generation,o.edit
-            FROM artwork_owners o JOIN roots r ON r.id=o.root_id AND r.generation=o.generation
-            CROSS JOIN catalog_identity c JOIN albums a ON a.id=?1 AND a.root_id=r.id
-            LEFT JOIN release_discs d ON d.album_id=a.id
-            WHERE o.kind=?2 AND o.album=CASE WHEN ?2='release' THEN coalesce(d.first_id,a.id) ELSE a.id END",
-            params![member,kind.sql()],|r|Ok(Binding{catalog:r.get(0)?,owner:r.get(1)?,kind,generation:r.get(2)?,edit:r.get(3)?}))
-            .optional()?.context("A complete collection scan is required to bind this artwork owner")
+        let owner = super::musical_owners::current_owner(&self.db, member, kind)?
+            .context("A complete collection scan is required to bind this artwork owner")?;
+        Ok(self.db.query_row(
+            "SELECT lower(hex(c.instance)),o.generation,o.edit FROM artwork_owners o
+             JOIN roots r ON r.id=o.root_id AND r.generation=o.generation
+             CROSS JOIN catalog_identity c WHERE o.id=?1 AND o.album IS NOT NULL AND o.conflict=0",
+            [owner],
+            |r| {
+                Ok(Binding {
+                    catalog: r.get(0)?,
+                    owner,
+                    kind,
+                    generation: r.get(1)?,
+                    edit: r.get(2)?,
+                })
+            },
+        )?)
     }
 
     pub(crate) fn artwork_edits(&self, binding: &Binding) -> Result<Vec<Edit>> {
@@ -129,6 +132,10 @@ impl Store {
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let b = &request.binding;
+        ensure!(
+            super::musical_owners::current_album(&tx, b.owner, b.kind)?.is_some(),
+            "Artwork owner is unavailable"
+        );
         let changed = tx.execute(
             "UPDATE artwork_owners SET edit=edit+1
              WHERE id=?1 AND kind=?2 AND edit=?3 AND generation=?4 AND root_id=(

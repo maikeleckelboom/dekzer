@@ -51,9 +51,25 @@ impl Scope {
             discs: members,
         })
     }
+    /// Admit shared packaging beside a single literal CD or Disc folder only
+    /// after the caller establishes exclusive music and authority for this parent.
+    pub fn include_exclusive_parent(&mut self, parent: &Path) {
+        if self.discs.len() == 1 && single_disc_parent(&self.root) == Some(parent) {
+            self.root = parent.to_owned();
+        }
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+pub fn single_disc_parent(folder: &Path) -> Option<&Path> {
+    let name = folder.file_name()?.to_str()?;
+    ["cd", "disc", "disk"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+        .then(|| folder.parent())
+        .flatten()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

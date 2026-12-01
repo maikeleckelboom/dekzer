@@ -47,7 +47,12 @@ fn verified(scope: &Scope, manifest: &Manifest, path: &Path) -> Result<VerifiedS
         manifest.assets.iter().any(|a| a.path == path),
         "Artwork location is outside this inventory"
     );
-    let mut full = scope.root().to_path_buf();
+    open_scoped(scope.root(), path)
+}
+
+pub(super) fn open_scoped(root: &Path, path: &Path) -> Result<VerifiedSource> {
+    let mut full = root.to_path_buf();
+
     for component in path.components() {
         let Component::Normal(name) = component else {
             bail!("Expected a release-relative artwork path")
@@ -69,8 +74,7 @@ fn verified(scope: &Scope, manifest: &Manifest, path: &Path) -> Result<VerifiedS
     }
     let source = VerifiedSource::open(&full)?;
     ensure!(
-        full.canonicalize()?
-            .starts_with(scope.root().canonicalize()?),
+        full.canonicalize()?.starts_with(root.canonicalize()?),
         "Artwork source left the release"
     );
     source.revalidate()?;
@@ -167,9 +171,113 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         let scope = indexed_scope(&store, member)?;
         let rules = policy(Some(&db.with_file_name("artwork-conventions.json")))?;
         let manifest = artwork::inventory(&scope, &rules, Budget::default(), || true);
-        Some(verified(&scope, &manifest, path)?)
+        let source = verified(&scope, &manifest, path)?;
+        if matches!(
+            request.change,
+            crate::store::artwork_edits::Change::Select { .. }
+        ) {
+            artwork_image::from_file(source.reader()?, 128)
+                .context("This image cannot be rendered as a primary cover")?;
+        }
+        Some(source)
     } else {
         None
     };
     store.apply_artwork_change(member, &request, source.as_ref())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{
+        artwork_edits::{Change, OwnerKind},
+        index_root,
+    };
+    use std::{fs, io::Write};
+
+    fn image_bytes(v: u8) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 16, image::Rgb([v; 3])))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let mut bytes = bytes.into_inner();
+        bytes.resize(512, 0);
+        bytes
+    }
+    #[test]
+    fn chosen_proof_round_trips_as_a_verified_release_cover_and_same_stamp_replacement_is_outdated()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Album");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("disc.cue"),"TITLE \"Disc\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n").unwrap();
+        fs::write(folder.join("disc.wav"), "fixture").unwrap();
+        let file = folder.join("album-proof.png");
+        fs::write(&file, image_bytes(20)).unwrap();
+        let db = temp.path().join("library.sqlite3");
+        let mut store = Store::open(&db).unwrap();
+        let root = store.add_root(&folder).unwrap();
+        index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        let album = store.albums(Some(root), "").unwrap().remove(0).id;
+        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let scope = indexed_scope(&store, album).unwrap();
+        let manifest =
+            artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
+        let path = Path::new("album-proof.png");
+        let source = verified(&scope, &manifest, path).unwrap();
+        let digest = hex(source.revision().as_bytes());
+        store
+            .apply_artwork_change(
+                album,
+                &EditRequest {
+                    binding,
+                    change: Change::Select {
+                        path: path.into(),
+                        digest: digest.clone(),
+                    },
+                },
+                Some(&source),
+            )
+            .unwrap();
+        drop(source);
+        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let source = verified(&scope, &manifest, path).unwrap();
+        store
+            .apply_artwork_change(
+                album,
+                &EditRequest {
+                    binding,
+                    change: Change::SetRole {
+                        path: path.into(),
+                        digest: digest.clone(),
+                        role: artwork::Role::Front,
+                    },
+                },
+                Some(&source),
+            )
+            .unwrap();
+        drop(source);
+        drop(store);
+        let store = Store::open_inventory_reader(&db).unwrap();
+        let row = store.albums(Some(root), "").unwrap().remove(0);
+        let selected = row.selected_release.unwrap();
+        assert_eq!(selected.relative, path);
+        assert!(row.selected_disc.is_none());
+        let original_time = file.metadata().unwrap().modified().unwrap();
+        {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&file)
+                .unwrap();
+            f.write_all(&image_bytes(170)).unwrap();
+            f.set_modified(original_time).unwrap();
+        }
+        let replacement = super::open_scoped(&selected.root, &selected.relative).unwrap();
+        assert_ne!(replacement.revision().as_bytes(), &selected.digest);
+        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let edits = store.artwork_edits(&binding).unwrap();
+        assert_eq!(edits[0].digest, digest);
+        assert_eq!(edits[0].role, Some(artwork::Role::Front));
+        assert!(edits[0].primary);
+    }
 }
