@@ -81,6 +81,56 @@ impl ChannelLayout {
         Ok(weights)
     }
 }
+/// Playback and waveform engines use the same normalized stereo interpretation.
+/// A worker can reuse this mixer across blocks and channel layout changes.
+#[derive(Default)]
+pub struct StereoMix {
+    matrix: Option<(ChannelLayout, Vec<[f32; 2]>)>,
+}
+impl StereoMix {
+    pub fn visit(
+        &mut self,
+        layout: ChannelLayout,
+        samples: &[f32],
+        mut push: impl FnMut([f32; 2]),
+    ) -> io::Result<()> {
+        let channels = layout.count();
+        if channels == 0 || !samples.len().is_multiple_of(channels) {
+            return Err(invalid("Incomplete audio frame"));
+        }
+        match layout {
+            ChannelLayout::Discrete(1) | ChannelLayout::Speakers(4) => {
+                for &sample in samples {
+                    push([sample, sample]);
+                }
+            }
+            ChannelLayout::Discrete(2) | ChannelLayout::Speakers(3) => {
+                for &pair in samples.as_chunks::<2>().0 {
+                    push(pair);
+                }
+            }
+            _ => {
+                if self
+                    .matrix
+                    .as_ref()
+                    .is_none_or(|(prior, _)| *prior != layout)
+                {
+                    self.matrix = Some((layout, layout.stereo_mix()?));
+                }
+                let matrix = &self.matrix.as_ref().unwrap().1;
+                for frame in samples.chunks_exact(channels) {
+                    let mut stereo = [0.; 2];
+                    for (&sample, &[left, right]) in frame.iter().zip(matrix) {
+                        stereo[0] += sample * left;
+                        stereo[1] += sample * right;
+                    }
+                    push(stereo);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 pub struct PcmBlock<'a> {
     pub first_frame: u64,
     pub layout: ChannelLayout,

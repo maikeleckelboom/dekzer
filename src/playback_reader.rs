@@ -13,7 +13,7 @@ pub(crate) fn preparation_cache() -> &'static media_core::PreparationCache {
 pub struct PlaybackReader {
     reader: AudioReader,
     pub(crate) stream_key: Option<u32>,
-    mix: Option<(media_core::ChannelLayout, Vec<[f32; 2]>)>,
+    mix: media_core::StereoMix,
     start: usize,
     length: usize,
     cursor: usize,
@@ -69,7 +69,7 @@ impl PlaybackReader {
         Ok(Self {
             reader,
             stream_key,
-            mix: None,
+            mix: Default::default(),
             start,
             length: end - start,
             cursor: 0,
@@ -131,40 +131,10 @@ impl PlaybackReader {
         })?;
         let count = block.frames().min(self.length - self.cursor);
         let samples = &block.samples[..count * block.layout.count()];
-        let frames = match block.layout {
-            media_core::ChannelLayout::Discrete(1) | media_core::ChannelLayout::Speakers(4) => {
-                samples.iter().map(|&v| Frame::new(v, v)).collect()
-            }
-            media_core::ChannelLayout::Discrete(2) | media_core::ChannelLayout::Speakers(3) => {
-                samples
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|s| Frame::new(s[0], s[1]))
-                    .collect()
-            }
-            _ => {
-                if self
-                    .mix
-                    .as_ref()
-                    .is_none_or(|(layout, _)| *layout != block.layout)
-                {
-                    self.mix = Some((block.layout, block.layout.stereo_mix()?));
-                }
-                let mix = &self.mix.as_ref().unwrap().1;
-                samples
-                    .chunks_exact(mix.len())
-                    .map(|s| {
-                        let mut frame = Frame::ZERO;
-                        for (&v, &[l, r]) in s.iter().zip(mix) {
-                            frame.left += l * v;
-                            frame.right += r * v;
-                        }
-                        frame
-                    })
-                    .collect()
-            }
-        };
+        let mut frames = Vec::with_capacity(count);
+        self.mix.visit(block.layout, samples, |[left, right]| {
+            frames.push(Frame::new(left, right));
+        })?;
         self.cursor += count;
         Ok(frames)
     }

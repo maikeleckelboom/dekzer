@@ -12,7 +12,7 @@ mod webm;
 pub use metadata::{MediaTags, read_tags, read_tags_while};
 mod movie;
 mod reader;
-pub use reader::{ChannelLayout, FrameLength, PcmBlock};
+pub use reader::{ChannelLayout, FrameLength, PcmBlock, StereoMix};
 use std::{fs::File, io, path::Path, sync::OnceLock};
 use symphonia::core::{
     codecs::registry::CodecRegistry,
