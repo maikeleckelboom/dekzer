@@ -117,7 +117,7 @@ pub fn bind_keys(cx: &mut App) {
             PlayPause,
             Some("Disqro && !Input && !NavigationRow && !TransportControl && !PanelIconButton"),
         ),
-        KeyBinding::new("enter", PlaySelected, Some("DataTable")),
+        KeyBinding::new("enter", PlaySelected, Some("DataTable && !PanelIconButton")),
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("space", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("enter", OpenDirectory, Some("Tree")),

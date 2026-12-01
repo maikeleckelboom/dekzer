@@ -897,32 +897,17 @@ impl Browser {
     }
 }
 
-/// The artwork edge of a release page header, and of its compact form.
-const PAGE_ART: f32 = 136.;
-const COMPACT_PAGE_ART: f32 = 40.;
-/// The space above and below a release page header's artwork.
-const PAGE_PADDING: f32 = 20.;
-/// A release page's content edge, where its rows' number gutter starts.
-const PAGE_EDGE: f32 = 4. + size::INSET;
-/// The title of a release page, a display size above the panel title.
-const PAGE_TITLE: f32 = 28.;
-/// The release's artist, between body text and the panel title.
-const PAGE_ARTIST: f32 = 15.;
-/// Below this height for header and tracks together, the header compacts.
-const PAGE_HEADER_ROOM: f32 = 460.;
-/// A playlist's identity in its header. A playlist page is first a table to
-/// work in, so its header stays lower than a release's.
 const PLAYLIST_ART: f32 = 104.;
-/// The space above and below a playlist header's identity.
+const COMPACT_PLAYLIST_ART: f32 = 40.;
 const PLAYLIST_PADDING: f32 = 16.;
+const PLAYLIST_HEADER_ROOM: f32 = 460.;
+const PAGE_EDGE: f32 = 4. + size::INSET;
 
-/// The height of a page header: a release's, a playlist's, or either
-/// compacted.
-fn page_header_height(playlist: bool, compact: bool) -> f32 {
-    match (compact, playlist) {
-        (true, _) => COMPACT_PAGE_ART + 2. * size::GAP,
-        (false, false) => PAGE_ART + 2. * PAGE_PADDING,
-        (false, true) => PLAYLIST_ART + 2. * PLAYLIST_PADDING,
+fn playlist_header_height(compact: bool) -> f32 {
+    if compact {
+        COMPACT_PLAYLIST_ART + 2. * size::GAP
+    } else {
+        PLAYLIST_ART + 2. * PLAYLIST_PADDING
     }
 }
 
@@ -979,21 +964,6 @@ fn play_action(
 }
 
 impl Browser {
-    /// Whether the destination is one release or CD.
-    fn shows_page(&self) -> bool {
-        self.is_page()
-            || matches!(
-                self.location,
-                Location::Album { .. } | Location::Release { .. }
-            )
-    }
-    /// The height of the page header the destination shows, if any.
-    fn header_height(&self) -> Option<f32> {
-        let playlist = matches!(self.location, Location::Playlist(_));
-        (playlist || self.shows_page())
-            .then(|| page_header_height(playlist, self.compact_page_header))
-    }
-
     /// A playlist page leads with the playlist's identity, name and
     /// contents, and an action that plays the whole playlist in its own
     /// order from its first entry. Activating a row instead plays from that
@@ -1007,9 +977,9 @@ impl Browser {
         use crate::artwork::identity::{self, Editor, Subject};
         let playlist = self.catalog.read(cx).playlist(id)?.clone();
         let m = *materials(cx);
-        let compact = self.compact_page_header;
+        let compact = self.compact_playlist_header;
         let edge = if compact {
-            COMPACT_PAGE_ART
+            COMPACT_PLAYLIST_ART
         } else {
             PLAYLIST_ART
         };
@@ -1077,7 +1047,7 @@ impl Browser {
             .child(holds);
         let header = if compact {
             h_flex()
-                .h(px(page_header_height(true, true)))
+                .h(px(playlist_header_height(true)))
                 .gap(px(size::INSET))
                 .child(cover)
                 .child(
@@ -1091,7 +1061,7 @@ impl Browser {
                 .child(play)
         } else {
             h_flex()
-                .h(px(page_header_height(true, false)))
+                .h(px(playlist_header_height(false)))
                 .gap(px(PLAYLIST_PADDING + 4.))
                 .child(cover)
                 .child(
@@ -1104,11 +1074,7 @@ impl Browser {
                             v_flex()
                                 .min_w_0()
                                 .gap(px(3.))
-                                .child(
-                                    title
-                                        .text_size(px(PAGE_TITLE))
-                                        .line_height(px(PAGE_TITLE + 6.)),
-                                )
+                                .child(title.text_size(px(28.)).line_height(px(34.)))
                                 .child(detail),
                         )
                         .child(h_flex().child(play)),
@@ -1121,7 +1087,7 @@ impl Browser {
                 .flex_shrink_0()
                 .items_center()
                 .pl(px(PAGE_EDGE))
-                .pr(px(PAGE_PADDING))
+                .pr(px(20.))
                 .bg(m.canvas)
                 .into_any_element(),
         )
@@ -1131,7 +1097,7 @@ impl Browser {
     /// artwork, title, artist and year, and what it holds. Its play action
     /// stands apart, below that description. Its discs open sections of the
     /// track list below only when there are several.
-    fn page_header(
+    pub(crate) fn release_introduction(
         &self,
         width: Pixels,
         window: &mut Window,
@@ -1139,12 +1105,6 @@ impl Browser {
     ) -> Option<AnyElement> {
         use crate::collection::Disc;
         use crate::playback_indicator::{AncestorPlayback, PlaybackOwner};
-        if let Location::Playlist(id) = self.location {
-            return self.playlist_header(id, window, cx);
-        }
-        if !self.shows_page() {
-            return None;
-        }
         let table = self.table.read(cx);
         let delegate = table.delegate();
         let discs = delegate.page_discs.clone();
@@ -1158,8 +1118,9 @@ impl Browser {
             playback.is_some() && !delegate.has_visible_playback_below(PlaybackOwner::Release, cx),
         );
         let m = *materials(cx);
-        let compact = self.compact_page_header;
-        let edge = if compact { COMPACT_PAGE_ART } else { PAGE_ART };
+        let width = f32::from(width);
+        let edge = (width * 0.21).round().clamp(60., 100.);
+        let title_size = (width * 0.06).clamp(size::TITLE + 4., size::RELEASE_TITLE);
         let art = discs
             .iter()
             .find_map(|disc| disc.section_cover(edge, revision, window, cx))
@@ -1180,14 +1141,6 @@ impl Browser {
             }
             label
         });
-        let credit = [
-            first.album_artist().map(str::to_owned),
-            first.year().map(|year| year.to_string()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("  \u{b7}  ");
         let mut holds = vec![Disc::extent(
             discs.len(),
             discs.iter().map(|d| d.count).sum(),
@@ -1199,11 +1152,7 @@ impl Browser {
         }
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));
-        let action = if is_release {
-            "Play Release"
-        } else {
-            "Play CD"
-        };
+        let action = if is_release { "Play" } else { "Play CD" };
         let suggested = if is_release {
             title.clone()
         } else {
@@ -1211,14 +1160,8 @@ impl Browser {
         };
         let source_page = page.clone();
         let browser = cx.weak_entity();
-        let add = Button::new("add-program-to-playlist")
-            .ghost()
-            .small()
-            .icon(IconName::Plus)
-            .when(
-                !compact && width >= px(PAGE_ART + 2. * PAGE_PADDING + 280.),
-                |button| button.label("Add to Playlist"),
-            )
+        let add = super::header::icon_button("add-program-to-playlist")
+            .icon(IconName::ListPlus)
             .accessibility_label("Add to Playlist")
             .tooltip("Add to Playlist")
             .disabled(self.location.is_folder() && self.busy)
@@ -1239,19 +1182,23 @@ impl Browser {
                 )
             });
         let tracks = self.table.downgrade();
-        let play = play_action(
-            "play-page",
-            action,
-            compact,
-            &m,
-            Some(Box::new(move |cx| {
-                let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
-            })),
-        );
+        let play = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
+        };
         let actions = h_flex()
-            .flex_shrink_0()
+            .items_center()
             .gap(px(size::GAP))
-            .child(play)
+            .child(
+                Button::new("play-page")
+                    .small()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(size::TEXT))
+                    .h(px(size::ICON_BUTTON))
+                    .key_context("PanelIconButton")
+                    .icon(Icon::default().path(crate::assets::PLAY_FILL))
+                    .label(action)
+                    .on_click(play.clone()),
+            )
             .child(add);
         let quiet = |text: String, size: f32, color: Hsla| {
             div()
@@ -1261,74 +1208,88 @@ impl Browser {
                 .text_color(color)
                 .child(text)
         };
+        let full_title = title.clone();
         let name = div()
             .id("release-page-title")
+            .aria_label(title.clone())
+            .tooltip(move |w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(full_title.clone()).build(w, cx)
+            })
             .role(Role::Heading)
             .when_some(playback, |label, state| {
                 label.aria_label(format!("{title} · {}", state.label()))
             })
             .min_w_0()
-            .truncate()
+            .line_clamp(2)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(playback_cue.title_color(m.text, m.accent))
             .child(title);
         let artwork = div()
+            .id("release-artwork")
+            .role(Role::Button)
+            .aria_label(format!("Play {}", first.release_title()))
+            .key_context("PanelIconButton")
+            .focusable()
+            .tab_stop(true)
             .flex_shrink_0()
-            .rounded(px(if compact { 4. } else { 6. }))
-            .when(!compact, |d| d.shadow_md())
+            .rounded(px(size::RADIUS))
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|d| d.border_color(m.focus_line()))
+            .cursor_pointer()
+            .on_click(play)
             .child(playback_cue.on_artwork(crate::table::cover_tile(edge, art, cx), cx));
-        let header = if compact {
-            h_flex()
-                .h(px(page_header_height(false, true)))
-                .gap(px(size::INSET))
-                .child(artwork)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(size::INSET))
-                        .child(name.text_size(px(size::TITLE)))
-                        .child(quiet(credit, size::TEXT, m.text_muted)),
-                )
-                .child(actions)
-        } else {
-            h_flex()
-                .h(px(page_header_height(false, false)))
-                .gap(px(PAGE_PADDING + 4.))
-                .child(artwork)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(PAGE_ART))
-                        .justify_between()
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .gap(px(3.))
-                                .child(
-                                    name.text_size(px(PAGE_TITLE))
-                                        .line_height(px(PAGE_TITLE + 6.)),
-                                )
-                                .children(disc_line.map(|line| quiet(line, PAGE_ARTIST, m.text)))
-                                .child(quiet(credit, PAGE_ARTIST, m.text_muted))
-                                .child(
-                                    quiet(holds.join("  \u{b7}  "), size::TEXT_SMALL, m.text_faint)
-                                        .font_features(crate::theme::tabular()),
-                                ),
-                        )
-                        .child(actions),
-                )
-        };
+        let credit = [
+            first.album_artist().map(str::to_owned),
+            first.year().map(|y| y.to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        if let Some(disc) = disc_line {
+            holds.insert(0, disc);
+        }
+        let metadata = holds.join(" · ");
+        let info = v_flex()
+            .min_w_0()
+            .gap(px(2.))
+            .child(
+                name.text_size(px(title_size))
+                    .line_height(px(title_size + 2.)),
+            )
+            .when(!credit.is_empty(), |d| {
+                d.child(quiet(credit, size::TEXT, m.text_muted).line_height(px(20.)))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .text_size(px(size::LABEL))
+                    .line_height(px(16.))
+                    .text_color(m.text_faint)
+                    .font_features(crate::theme::tabular())
+                    .child(metadata),
+            );
+        let content = h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(size::INSET + size::GAP / 2.))
+            .child(artwork)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(size::GAP))
+                    .child(info)
+                    .child(actions),
+            );
         Some(
-            header
-                .id("page-header")
-                .w_full()
-                .flex_shrink_0()
-                .items_center()
-                .pl(px(PAGE_EDGE))
-                .pr(px(PAGE_PADDING))
-                .bg(m.canvas)
+            v_flex()
+                .size_full()
+                .justify_center()
+                .px(px(size::INSET))
+                .child(content)
                 .into_any_element(),
         )
     }
@@ -1544,23 +1505,15 @@ impl Render for Browser {
         }
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
-        if let Some(height) = self.header_height() {
-            let browser = cx.weak_entity();
-            view = view.child(
-                container_query(move |size, w, cx| {
-                    browser
-                        .update(cx, |b, cx| b.page_header(size.width, w, cx))
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| div().into_any_element())
-                })
-                .w_full()
-                .h(px(height))
-                .flex_shrink_0(),
-            );
+        if self.table.read(cx).delegate().is_listing() {
+            return view.child(crate::table::release_list::surface(self, window, cx));
         }
-        let listing = self.table.read(cx).delegate().is_listing();
-        let header_height = self.header_height();
+        let header_height = if let Location::Playlist(id) = self.location {
+            view = view.children(self.playlist_header(id, window, cx));
+            Some(playlist_header_height(self.compact_playlist_header))
+        } else {
+            None
+        };
         let this = cx.entity().downgrade();
         view.child(
             div()
@@ -1596,12 +1549,12 @@ impl Render for Browser {
                     // A short pane gives the tracks the room a full header
                     // would take.
                     if let Some(header) = header_height {
-                        let compact = f32::from(bounds.size.height) + header < PAGE_HEADER_ROOM;
+                        let compact = f32::from(bounds.size.height) + header < PLAYLIST_HEADER_ROOM;
                         let this = this.clone();
                         w.on_next_frame(move |_, cx| {
                             let _ = this.update(cx, |b, cx| {
-                                if b.compact_page_header != compact {
-                                    b.compact_page_header = compact;
+                                if b.compact_playlist_header != compact {
+                                    b.compact_playlist_header = compact;
                                     cx.notify();
                                 }
                             });
@@ -1612,11 +1565,11 @@ impl Render for Browser {
                 .flex_1()
                 .min_h_0()
                 .text_size(px(crate::theme::size::TEXT))
-                .child(
-                    crate::table::browser_table(&self.table, row_height, "Recordings")
-                        // A release page is a track list: no column headings.
-                        .when(listing, |table| table.header_row_height(px(0.))),
-                )
+                .child(crate::table::browser_table(
+                    &self.table,
+                    row_height,
+                    "Recordings",
+                ))
                 .children(focus_outline(focused, &m)),
         )
     }

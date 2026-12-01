@@ -47,9 +47,10 @@ def journey(exe, test_exe, output):
         disc = {"Album": dict(root=root, id=members[1][0], title="Live Set (CD2)")}
         process = launch(exe, output, view(root, release, "title:Chapter 01"))
         try:
-            hwnd, _ = wait_for(process, "Play Release")
+            hwnd, _ = wait_for(process, "Add to Playlist")
+            action_top = control_rects(hwnd, ["Add to Playlist"])[0][1]
             screenshot(hwnd, output / "release-filtered.png")
-            control_rects(hwnd, ["Play Release"], focus=True)
+            control_rects(hwnd, ["Play"], min_y=action_top, focus=True)
             press(hwnd, 0x20)
             wait_for(process, "Pause")
             control_rects(hwnd, ["Add to Playlist"], focus=True)

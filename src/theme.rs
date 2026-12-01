@@ -176,6 +176,8 @@ pub mod size {
     pub const LABEL: f32 = 12.;
     /// The recording that is playing, and other single prominent titles.
     pub const TITLE: f32 = 16.;
+    /// Display title for the release introduction.
+    pub const RELEASE_TITLE: f32 = 24.;
 
     // Heights.
     /// The window's title bar.

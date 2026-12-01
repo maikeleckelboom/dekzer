@@ -125,7 +125,7 @@ def journey(exe, test_exe, output):
         click_control(hwnd, centers(controls, "CD 1,")[0])
         press(hwnd, 0x26)
         press(hwnd, 0x0D)
-        wait_for(app, "Play Release")
+        wait_for(app, "Add to Playlist")
     finally:
         close(app)
     state = browser_states(workspace)[1]["current"]

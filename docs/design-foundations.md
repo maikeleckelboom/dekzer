@@ -14,6 +14,7 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 | Secondary text: artists, durations, status | `TEXT_SMALL` | 13 |
 | Column headings, section and axis labels | `LABEL` | 12 |
 | Prominent single titles, such as Now Playing | `TITLE` | 16 |
+| Release title | `RELEASE_TITLE` | Up to 24 |
 | Title bar | `TITLE_BAR` | 46 |
 | Tab strips and panel headers | `HEADER` | 36 |
 | Content toolbars, such as the Music Browser's | `BAR` | 42 |
@@ -120,7 +121,7 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 - The current implementation of this direction is described in [Musical hierarchy](musical-hierarchy.md).
 - **Tree** gives the available width to the item name in a minimal hierarchical list. Use a disclosure for expandable rows, restrained indentation and contextual counts or durations. Remove permanent column headers and repetitive metadata. Keep lazy loading, virtualization, keyboard and range selection, drag and drop, expansion, exact reveal, scroll restoration and independent browser history. In Library, simplify verified musical relationships. In Locations, show the physical hierarchy. Matching titles alone cannot establish identity.
 - **Tracks** provides a flat track table by default, with optional grouping. Preserve configured column order, widths, pinning, sorting, filtering, selection, contextual playback order and each browser’s saved choices.
-- **Playlists** and **Collections** list each identity at the Releases list's artwork size beside its name and contents, without a column heading. A playlist page leads with its identity, name, contents and Play Playlist, and compacts with a release page's rule; collections keep their toolbar and breadcrumb. [Identities](library-identities.md)
+- **Playlists** and **Collections** list each identity at the Releases list's artwork size beside its name and contents, without a column heading. A playlist page leads with its identity, name, contents and Play Playlist, and compacts in a short pane; collections keep their toolbar and breadcrumb. [Identities](library-identities.md)
 - **Releases** centers artwork, release and artist identity, contextual playback actions and a clear disc-to-track hierarchy. Multi-disc releases and CUE chapters keep stable navigation and playback identities. [Browser contracts](unified-music-browser.md) · [Releases](releases.md)
 - **Grouped CDs** use a compact divider with a disc icon and a muted label.
 - **Playback indicator.** The playing track shows five strokes that ease into two pillars on pause. Its CD and release titles take a quiet tint. When the track is out of view, the closest visible ancestor shows a small stationary play or pause symbol. Track numbers return when playback ends. Saved playlist entry identity determines which occurrence owns the indicator. [Playback indicator](playback-indicator.md)
