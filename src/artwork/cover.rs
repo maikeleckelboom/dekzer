@@ -139,10 +139,14 @@ impl Asset for CoverQuery {
 impl CoverQuery {
     async fn load_plan(self) -> Arc<Plan> {
         let _permit = DECODERS.acquire().await;
-        Arc::new(self.resolve(&|| true))
+        Arc::new(self.resolve(&|| true, || None))
     }
 
-    fn resolve(&self, active: &dyn Fn() -> bool) -> Plan {
+    fn resolve(
+        &self,
+        active: &dyn Fn() -> bool,
+        detached_cover: impl FnOnce() -> Option<FolderCover>,
+    ) -> Plan {
         let database = Store::location();
         let store = database
             .as_deref()
@@ -159,6 +163,7 @@ impl CoverQuery {
                     return indexed_plan(store, database, member, self.view, self.revision, active)
                         .unwrap_or_default();
                 }
+                let cover = cover.clone().or_else(detached_cover);
                 cover.as_ref().map_or_else(Plan::default, |cover| {
                     folder_plan(cover, database.as_deref(), self.view, active)
                 })
@@ -456,25 +461,23 @@ fn folder_plan(
 }
 
 pub(super) fn playing_plan(track: &Track, active: &dyn Fn() -> bool) -> Plan {
-    let database = Store::location();
-    let locator = Locator::of(track);
-    if let Some(path) = database.as_deref()
-        && let Ok(store) = Store::open_inventory_reader(path)
-        && let Ok(Some(member)) = store.cover_member(&locator)
-    {
-        return indexed_plan(&store, path, member, View::Recording, 0, active).unwrap_or_default();
+    CoverQuery {
+        subject: Subject::Folder {
+            locator: Locator::of(track),
+            cover: None,
+        },
+        view: View::Recording,
+        revision: 0,
     }
-    let anchor = track
-        .disc
-        .as_ref()
-        .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
-    if !track.has_disc_context() {
-        return Plan::default();
-    }
-    anchor
-        .parent()
-        .and_then(|folder| inventory::direct_disc_cover(folder, track, active).ok())
-        .map_or_else(Plan::default, |cover| {
-            folder_plan(&cover, database.as_deref(), View::Recording, active)
-        })
+    .resolve(active, || {
+        let anchor = track
+            .disc
+            .as_ref()
+            .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
+        if !track.has_disc_context() {
+            return None;
+        }
+        let folder = anchor.parent()?;
+        inventory::direct_disc_cover(folder, track, active).ok()
+    })
 }
