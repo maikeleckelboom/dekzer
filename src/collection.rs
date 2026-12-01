@@ -1,6 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
-use crate::playback_indicator::{AncestorPlayback, Playback};
+use crate::playback_indicator::{AncestorPlayback, Playback, TITLE_CUE_GAP};
 use crate::{
     artwork::{CoverFile, CoverThumbnail, TrackCover},
     library::{self, Track},
@@ -742,7 +742,7 @@ impl Disc {
         &self,
         section: &crate::table::Section,
         row: f32,
-        (title_x, cue_x): (f32, f32),
+        (title_x, cue_x): (f32, Option<f32>),
         art: Option<Arc<RenderImage>>,
         playback: AncestorPlayback,
         cx: &App,
@@ -853,14 +853,21 @@ impl Disc {
                         .pr(px(size::INSET))
                         .pt(px(space_above))
                         .gap(px(size::GAP))
-                        .children(playback.in_gutter(cue_x, space_above, cx))
+                        .children(
+                            cue_x.and_then(|center| playback.in_gutter(center, space_above, cx)),
+                        )
                         .child(
-                            div()
+                            h_flex()
                                 .flex_shrink_0()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(size::TEXT))
-                                .text_color(playback.title_color(m.text, m.accent))
-                                .child(self.disc_label()),
+                                .gap(px(TITLE_CUE_GAP))
+                                .when(cue_x.is_none(), |label| label.children(playback.marker(cx)))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(size::TEXT))
+                                        .text_color(playback.title_color(m.text, m.accent))
+                                        .child(self.disc_label()),
+                                ),
                         )
                         .children(subtitle)
                         .child(div().flex_1())
@@ -887,7 +894,9 @@ impl Disc {
                                 .gap(px(size::INSET))
                                 .border_b_1()
                                 .border_color(m.line)
-                                .children(playback.in_gutter(cue_x, 0., cx))
+                                .children(
+                                    cue_x.and_then(|center| playback.in_gutter(center, 0., cx)),
+                                )
                                 .child(
                                     div()
                                         .flex_shrink_0()

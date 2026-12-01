@@ -6,9 +6,7 @@ mod layout;
 mod playback;
 mod thumbnails;
 mod transfer;
-use crate::playback_indicator::{
-    AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, TITLE_CUE_GAP, icon_slot,
-};
+use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
 use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
@@ -2608,14 +2606,11 @@ impl TableDelegate for MusicTable {
                 .child(self.render_like(row, mark, cx))
                 .into_any_element(),
             Field::Title => {
-                let leading = !self.layout().has(Field::Number);
+                let inline = playing && !self.layout().has(Field::Number);
                 cell.text_color(if playing { m.accent } else { m.text })
-                    .when(leading, |cell| {
-                        cell.gap(px(TITLE_CUE_GAP)).child(if playing {
-                            self.player.read(cx).playback_icon()
-                        } else {
-                            icon_slot(div())
-                        })
+                    .when(inline, |cell| {
+                        cell.gap(px(TITLE_CUE_GAP))
+                            .child(self.player.read(cx).playback_icon())
                     })
                     .child(
                         div()
@@ -2730,16 +2725,17 @@ impl TableDelegate for MusicTable {
             let (title_x, cue_x) = if self.context == ContextKind::Release {
                 (
                     LISTING_TITLE_X,
-                    CELL_X + LISTING_NUMBER - crate::playback_indicator::SLOT / 2.,
+                    Some(CELL_X + LISTING_NUMBER - crate::playback_indicator::SLOT / 2.),
                 )
             } else {
                 let column_x = |index: usize| widths[..index].iter().sum::<f32>();
                 let title = layout.fields().position(|field| field == Field::Title);
                 let start = title.map_or(CELL_X, |index| column_x(index) + CELL_X);
-                match layout.fields().position(|field| field == Field::Number) {
-                    Some(index) => (start, column_x(index) + widths[index] / 2.),
-                    None => (start + ICON_SLOT + TITLE_CUE_GAP, start + ICON_SLOT / 2.),
-                }
+                let number_center = layout
+                    .fields()
+                    .position(|field| field == Field::Number)
+                    .map(|index| column_x(index) + widths[index] / 2.);
+                (start, number_center)
             };
             let block = disc
                 .heading(
