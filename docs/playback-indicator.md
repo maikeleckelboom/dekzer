@@ -4,6 +4,8 @@ The active recording gets five rounded strokes in its leading number or icon slo
 
 ## Rendering
 
+Text-adjacent glyphs use the current interface font’s capital-letter center within the row’s centered line box. The cover cue centers within its backing. Inline cues leave a small gap before the title.
+
 The player's existing 40 ms status pulse selects a pose in a shared 2.4-second loop. Windows creates one immutable D3D11 atlas from the authored geometry and one drawable sprite for all visible track indicators. The atlas has 60 playing poses and one paused pose. Selecting a different pose copies one tile on the GPU. The ordinary GPUI scene orders and clips the sprite in each pane. Visible track rows keep the shared sprite alive through retained paints. The GPU resources are released when the rows leave the scene. The ancestor cue is derived from the table's existing render range and resident rows during ordinary view draws.
 
 When a waveform frame is pending, the indicator uses that presentation. Otherwise a changed pose requests one retained presentation on the transport's existing pulse. The waveform keeps its own sampling clock and frame loop. A 180 ms transition uses a reusable raster buffer for its intermediate poses. A short-lived task finishes the pause transition because transport updates can stop immediately when playback pauses. Stopped, minimized, fully clipped, and settled paused indicators have no recurring frames of their own. Reduced motion uses stationary GPUI quads and follows the Windows animation preference.

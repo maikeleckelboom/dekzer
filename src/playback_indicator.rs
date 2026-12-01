@@ -29,8 +29,23 @@ pub(crate) const GLYPH: f32 = 18.;
 /// The slot that keeps rows from moving between the glyph and a number.
 pub(crate) const SLOT: f32 = 20.;
 pub(crate) const ICON_SLOT: f32 = 14.;
-pub(crate) const TITLE_CUE_GAP: f32 = 3.;
+pub(crate) const TITLE_CUE_GAP: f32 = 5.;
 const ANCESTOR_SLOT: f32 = 12.;
+
+/// A centered line box balances ascent and descent. Center a neighboring
+/// glyph on the capital letters instead, using the current font's metrics.
+fn title_glyph_bounds(mut bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let text = window.text_system();
+    let font = text.resolve_font(&style.font());
+    let capital_band = text.cap_height(font, size);
+    if capital_band > px(0.) {
+        bounds.origin.y +=
+            (text.ascent(font, size) - text.descent(font, size).abs() - capital_band) / 2.;
+    }
+    bounds
+}
 
 /// The artwork's own coordinate box.
 const UNITS: f32 = 20.;
@@ -100,7 +115,7 @@ impl AncestorPlayback {
     /// Marks an owning cover without changing the tile or its hit target.
     pub(crate) fn on_artwork(self, artwork: Div, cx: &App) -> Div {
         let m = materials(cx);
-        artwork.when_some(self.colored_marker(m.text), |artwork, marker| {
+        artwork.when_some(self.colored_marker(m.text, false), |artwork, marker| {
             artwork.relative().child(
                 div()
                     .absolute()
@@ -131,10 +146,10 @@ impl AncestorPlayback {
     }
 
     pub(crate) fn marker(self, cx: &App) -> Option<Div> {
-        self.colored_marker(materials(cx).text_muted)
+        self.colored_marker(materials(cx).text_muted, true)
     }
 
-    fn colored_marker(self, color: Hsla) -> Option<Div> {
+    fn colored_marker(self, color: Hsla, along_title: bool) -> Option<Div> {
         let state = self.state.filter(|_| self.nearest)?;
         let path: SharedString = match state {
             Playback::Playing => crate::assets::PLAYBACK_PLAY,
@@ -144,7 +159,12 @@ impl AncestorPlayback {
         let marker = canvas(
             |_, _, _| (),
             move |slot, _, window, cx| {
-                // Snap the icon as one square around the slot's center.
+                let slot = if along_title {
+                    title_glyph_bounds(slot, window)
+                } else {
+                    slot
+                };
+                // Snap the icon as one square around its alignment center.
                 // Independent layout and SVG rounding can bias its ink
                 // upward by a device pixel at fractional scale factors.
                 let scale = window.scale_factor();
@@ -425,6 +445,7 @@ impl PlaybackIndicator {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
+                        let bounds = title_glyph_bounds(bounds, window);
                         if bounds.intersects(&window.content_mask().bounds) {
                             let _ = indicator
                                 .update(cx, |indicator, cx| indicator.paint(bounds, window, cx));
