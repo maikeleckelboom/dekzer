@@ -2,6 +2,12 @@
 
 Use `cargo check --locked` for compiler feedback, a focused `cargo test --locked <name>` for behavior, and `.\build.ps1` when you need the development executable. Both the development and test profiles reuse incremental compiler state for workspace code.
 
+## Windows CI
+
+The pull request workflow checks formatting, source naming, American English, the waveform comparator, and the locked workspace tests with compiler warnings denied. It checks the merge tree into a single Windows runner and records that tree with the test result. Verify tree equality when squash-merging a qualified revision so the same source needs only one routine run.
+
+For release preparation, run the Windows workflow on main with **qualification** enabled. This adds warnings-denied Clippy across all targets and features and builds the optimized player. Use the existing private native journeys and release benchmarks when a change warrants them. Hosted registry caching shares only public crates.io downloads and index entries keyed by the lockfile. [Windows workflow](../.github/workflows/windows.yml)
+
 ## Reuse one dependency build
 
 For sequential worktrees, point Cargo's intermediate build directory at an already warm target. Cargo can then reuse dependencies while each worktree keeps its own output directory. In a normal Git repository with linked worktrees, the following PowerShell session uses intermediates from the main checkout. If an existing campaign has a different warm directory, use its absolute path here.

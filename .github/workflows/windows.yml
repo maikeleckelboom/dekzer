@@ -1,21 +1,27 @@
 name: Windows
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      qualification:
+        description: Run all-feature Clippy and build the optimized Windows player
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.event.pull_request.number || github.ref }}
+  group: windows-${{ github.event.pull_request.number || github.ref }}-${{ inputs.qualification && 'qualification' || 'checks' }}
   cancel-in-progress: true
 
 jobs:
-  source:
+  verify:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.qualification && 60 || 15 }}
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-D warnings'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,34 +44,32 @@ jobs:
       - name: Native output comparator
         run: python -B -m unittest discover -s tools -p test_waveform_parity.py
 
-  verify:
-    needs: source
-    runs-on: windows-latest
-    timeout-minutes: 120
-    env:
-      TRUSTED_REVISION: >-
-        ${{ github.repository == 'maikeleckelboom/disqro' &&
-            github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-            ((github.event_name == 'pull_request' &&
-              github.event.pull_request.head.repo.full_name == github.repository &&
-              github.event.pull_request.user.login == github.repository_owner &&
-              github.base_ref == 'main' && startsWith(github.head_ref, 'integrate/')) ||
-             ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-              github.ref == 'refs/heads/main')) }}
-    steps:
       - name: Require an owner-controlled revision
-        if: env.TRUSTED_REVISION != 'true'
+        if: >-
+          ${{ !(github.repository == 'maikeleckelboom/disqro' &&
+                github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+                ((github.event_name == 'pull_request' &&
+                  github.event.pull_request.head.repo.full_name == github.repository &&
+                  github.event.pull_request.user.login == github.repository_owner &&
+                  github.base_ref == 'main' && startsWith(github.head_ref, 'integrate/')) ||
+                 (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))) }}
         run: throw 'Private dependency checks require owner review and promotion to an integration branch.'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare a clean Windows build
+      - name: Isolate Cargo downloads
         run: |
           $cargoHome = Join-Path $env:RUNNER_TEMP 'disqro-cargo'
           if (Test-Path -LiteralPath $cargoHome) { throw 'Expected an empty Cargo home' }
           "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
           'CARGO_NET_OFFLINE=true' >> $env:GITHUB_ENV
-          rustup component add clippy
+      # Only public crates.io downloads are shared. Save them before any
+      # dependency build scripts run. Git checkouts and build output stay local.
+      - name: Restore public Cargo downloads
+        id: registry
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          key: windows-msvc-crates-v1-${{ hashFiles('Cargo.lock') }}
+          path: &public_registry |
+            ${{ env.CARGO_HOME }}/registry/cache/index.crates.io-*
+            ${{ env.CARGO_HOME }}/registry/index/index.crates.io-*
       - name: Fetch locked dependencies with the read-only engine key
         shell: bash
         env:
@@ -86,12 +90,15 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0='url.ssh://git@github.com/maikeleckelboom/waveform-native.insteadOf'
           export GIT_CONFIG_VALUE_0='https://github.com/maikeleckelboom/waveform-native'
-          git ls-remote --exit-code "$GIT_CONFIG_VALUE_0" HEAD >/dev/null
           cargo fetch --locked --target x86_64-pc-windows-msvc >/dev/null 2>&1
+      - name: Save public Cargo downloads
+        if: steps.registry.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          key: ${{ steps.registry.outputs.cache-primary-key }}
+          path: *public_registry
       # Compiler and test diagnostics can contain private dependency source.
-      - name: Clippy
-        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings *> $null
-      - name: Tests
+      - name: Locked tests with warnings denied
         shell: bash
         run: |
           set -eu
@@ -104,9 +111,14 @@ jobs:
             exit 1
           fi
           sed -nE 's/^test result: ok\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;.*/Tests passed: \1, failed: \2, ignored: \3/p' "$log"
-      - name: Build Windows player
-        run: .\build.ps1 *> $null
+          echo "Commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')"
+      - name: Clippy across all targets and features
+        if: inputs.qualification
+        run: |
+          rustup component add clippy
+          cargo clippy --workspace --locked --all-targets --all-features -- -D warnings *> $null
       - name: Build production Windows player and record provenance
+        if: inputs.qualification
         run: |
           .\build.ps1 -Release *> $null
           $sha = (Get-FileHash -Algorithm SHA256 target/release/disqro.exe).Hash
