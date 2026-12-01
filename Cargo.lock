@@ -4219,9 +4219,12 @@ dependencies = [
  "oxideav-wavpack",
  "same-file",
  "scoped-tls-hkt",
+ "serde",
+ "sha2 0.10.9",
  "symphonia",
  "symphonia-adapter-libopus",
  "tempfile",
+ "windows 0.62.2",
 ]
 
 [[package]]
