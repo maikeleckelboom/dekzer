@@ -618,15 +618,24 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
     let existing = tx
         .prepare_cached(
             "SELECT id, size, modified, volume, file_index, digest, sample,
-            audio_scheme = ?2 AND verified_audio = ?3 FROM files WHERE path_key = ?1",
+            verified_container = ?4 OR (audio_scheme = ?2 AND verified_audio = ?3)
+            FROM files WHERE path_key = ?1",
         )?
-        .query_row(params![f.key, f.audio.scheme(), f.audio.as_bytes()], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                Revision::columns(r, 1)?,
-                r.get::<_, Option<bool>>(7)?,
-            ))
-        })
+        .query_row(
+            params![
+                f.key,
+                f.audio.scheme(),
+                f.audio.as_bytes(),
+                f.container.as_bytes()
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    Revision::columns(r, 1)?,
+                    r.get::<_, Option<bool>>(7)?,
+                ))
+            },
+        )
         .optional()?;
     if let Some((id, old, equivalent)) = existing
         && f.kind == AUDIO
