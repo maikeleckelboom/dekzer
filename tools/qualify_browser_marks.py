@@ -59,6 +59,53 @@ def rating_membership(exe, output, database, root, track):
     assert panels[1]["current"]["query"] == "title:Opening" and panels[4]["current"]["query"] == "rating:5"
 
 
+def rapid_physical_marks(exe, output, database, root, track):
+    settings = profile(root, 1000)
+    with sqlite3.connect(database) as db:
+        source, = db.execute("SELECT f.path FROM tracks t JOIN files f ON f.id=t.source WHERE t.id=?", (track,)).fetchone()
+        initially_liked = bool(db.execute("SELECT 1 FROM likes WHERE track_id=?", (track,)).fetchone())
+    current = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]["current"]
+    current.update(location={"Folder": str(Path(source).parent)}, query="title:Opening")
+    trace = output / "physical-marks.csv"
+    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    process = launch(exe, output, settings)
+    try:
+        hwnd, title = wait_for(process, "Opening Notes")
+        click_control(hwnd, title)
+        click_control(hwnd, title)
+        _, pause = wait_for(process, "Pause")
+        label = "Remove from Favorites" if initially_liked else "Add to Favorites"
+        bottom = pause.y - round(30 * ctypes.windll.user32.GetDpiForWindow(hwnd) / 96)
+        _, heart = wait_for(process, label, min_y=bottom)
+        time.sleep(2)
+        start = len(samples(trace))
+        # Queue several intents before the first transaction can acknowledge.
+        with sqlite3.connect(database) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            for _ in range(5):
+                click_control(hwnd, heart)
+            click_control(hwnd, title)
+            for rating in ("2", "5", "1"):
+                modified_key(hwnd, 0x12, ord(rating))
+        final = "Add to Favorites" if initially_liked else "Remove from Favorites"
+        wait_for(process, final, min_y=bottom)
+        until = time.monotonic() + 5
+        with sqlite3.connect(database) as db:
+            while time.monotonic() < until:
+                if db.execute("SELECT stars FROM ratings WHERE track_id=?", (track,)).fetchone() == (1,):
+                    break
+                time.sleep(0.05)
+            assert db.execute("SELECT stars FROM ratings WHERE track_id=?", (track,)).fetchone() == (1,)
+            assert bool(db.execute("SELECT 1 FROM likes WHERE track_id=?", (track,)).fetchone()) != initially_liked
+        time.sleep(2)
+        totals = {key: sum(int(row[key]) for row in samples(trace)[start:])
+                  for key in ("full_mark_reads", "track_listings", "decode_errors", "device_errors")}
+        assert not any(totals.values()), totals
+        return totals
+    finally:
+        close(process)
+
+
 def exercise(exe, test_exe, output, baseline):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
@@ -115,6 +162,7 @@ def exercise(exe, test_exe, output, baseline):
         assert all(results[key] == 0 for key in ("track_listings", "track_pages", "missing_title_cells")), results
         rating_membership(exe, output, database, root, track)
         results["keyboard_rating_membership"] = True
+        results["rapid_physical_marks"] = rapid_physical_marks(exe, output, database, root, track)
         (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 

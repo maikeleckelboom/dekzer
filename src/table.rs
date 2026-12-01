@@ -1996,7 +1996,7 @@ impl MusicTable {
         let target = self.single_target(row);
         let liked = mark.liked;
         let toggle = move |cx: &mut App| {
-            catalog.update(cx, |c, cx| c.set_liked(target.clone(), !liked, cx));
+            catalog.update(cx, |c, cx| c.toggle_like(target.clone(), cx));
         };
         let toggle_from_key = toggle.clone();
         let label = if liked {

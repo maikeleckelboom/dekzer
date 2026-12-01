@@ -417,6 +417,13 @@ fn playlists_order_duplicates_and_queries() {
     s.remove_entries(p, &[added[1]]).unwrap();
     assert_eq!(order(&s), [one, two, x]);
     assert_eq!(s.unique_playlist_name("Set").unwrap(), "Set 2");
+    let title = "é".repeat(220);
+    let name = s.unique_playlist_name(&title).unwrap();
+    s.create_playlist(&name, &[]).unwrap();
+    assert_eq!(
+        s.unique_playlist_name(&title).unwrap(),
+        format!("{} 2", "é".repeat(198))
+    );
     let copy = s.duplicate_playlist(p, "Set 2").unwrap();
     s.rename_playlist(p, "Renamed").unwrap();
     assert_eq!(

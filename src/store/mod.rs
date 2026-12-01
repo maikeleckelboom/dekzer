@@ -343,6 +343,11 @@ impl Store {
     // Likes and ratings
 
     pub fn marks(&self) -> Result<Vec<TrackMark>> {
+        if let Some(trace) = crate::diagnostics::get() {
+            trace
+                .full_mark_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let mut stmt = self.db.prepare_cached(&format!("{MARK_SQL} WHERE t.id IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings)"))?;
         Ok(stmt
             .query_map([], read_mark)?

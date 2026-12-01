@@ -161,22 +161,33 @@ impl Store {
         Ok(())
     }
     pub fn unique_playlist_name(&self, base: &str) -> Result<String> {
-        let taken: Vec<String> = self.playlists()?.into_iter().map(|p| p.name).collect();
-        let free = |n: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
-        if free(base) {
-            return Ok(base.into());
+        let base = clean_name(base)?;
+        let mut names = self.db.prepare_cached("SELECT name FROM playlists")?;
+        let taken = names
+            .query_map([], |r| Ok(r.get::<_, String>(0)?.to_ascii_lowercase()))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        if !taken.contains(&base.to_ascii_lowercase()) {
+            return Ok(base);
         }
         Ok((2..)
-            .map(|i| format!("{base} {i}"))
-            .find(|n| free(n))
+            .map(|i| {
+                let suffix = format!(" {i}");
+                let mut candidate: String =
+                    base.chars().take(MAX_NAME_LENGTH - suffix.len()).collect();
+                candidate.push_str(&suffix);
+                candidate
+            })
+            .find(|name| !taken.contains(&name.to_ascii_lowercase()))
             .unwrap())
     }
 }
 
+const MAX_NAME_LENGTH: usize = 200;
+
 fn clean_name(name: &str) -> Result<String> {
     let name = name.trim();
     ensure!(!name.is_empty(), "A playlist needs a name");
-    Ok(name.chars().take(200).collect())
+    Ok(name.chars().take(MAX_NAME_LENGTH).collect())
 }
 
 fn ordered_entries(tx: &Transaction, id: PlaylistId) -> Result<Vec<EntryId>> {

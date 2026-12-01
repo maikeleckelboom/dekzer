@@ -419,6 +419,19 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
+                CatalogEvent::PlaylistChanged { id, entries } => {
+                    if b.location == Location::Playlists {
+                        b.filter(cx);
+                    } else if b.location == Location::Playlist(*id) {
+                        if let Some(notice) = b.location.unavailable(b.catalog.read(cx)) {
+                            b.notice = Some(notice.into());
+                            b.library_changed(cx);
+                        } else if *entries {
+                            b.library_changed(cx);
+                        }
+                        cx.notify();
+                    }
+                }
                 CatalogEvent::Marks(changes) => b.marks_changed(changes, cx),
                 CatalogEvent::Listening(changes) => {
                     let order = changes.is_empty() || changes.iter().any(|change| change.order);
