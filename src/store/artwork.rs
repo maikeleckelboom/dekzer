@@ -4,7 +4,7 @@
 //! Order follows what the listener owns, never a browser's sorting or
 //! filter: a playlist's own entry order, and a collection's folder order.
 //! The discs of one release count once, so a box set fills one tile, not four.
-use super::{AlbumId, Locator, PlaylistId, RootId, Store};
+use super::{AlbumId, PlaylistId, RootId, Store, TrackId};
 use anyhow::Result;
 use rusqlite::params;
 use std::path::PathBuf;
@@ -17,8 +17,8 @@ pub const CANDIDATES: usize = 8;
 /// A release that can contribute a cover to an identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReleaseCoverCandidate {
-    pub member: Option<AlbumId>,
-    pub recording: PathBuf,
+    pub album: Option<AlbumId>,
+    pub source: PathBuf,
 }
 
 fn grouped(
@@ -46,31 +46,34 @@ pub(crate) struct PictureSources {
     pub more: bool,
 }
 
-impl Store {
-    pub(crate) fn cover_member(&self, locator: &Locator) -> Result<Option<AlbumId>> {
-        use rusqlite::OptionalExtension;
-        let Some(track) = self.find(locator)? else {
-            return Ok(None);
-        };
-        Ok(self
-            .db
-            .prepare_cached(
-                "SELECT album_id FROM tracks WHERE id=?1 AND present=1 AND root_id IS NOT NULL",
-            )?
-            .query_row([track], |r| r.get(0))
-            .optional()?
-            .flatten())
-    }
+pub(crate) struct RepresentativeTrack {
+    pub id: TrackId,
+    pub source: PathBuf,
+    pub album_root: Option<RootId>,
+}
 
-    pub(crate) fn representative_recording(&self, member: AlbumId) -> Result<Option<PathBuf>> {
+impl Store {
+    pub(crate) fn representative_track(
+        &self,
+        member: AlbumId,
+    ) -> Result<Option<RepresentativeTrack>> {
         use rusqlite::OptionalExtension;
         Ok(self
             .db
             .prepare_cached(
-                "SELECT s.path FROM tracks t JOIN files s ON s.id=t.source
-             WHERE t.album_id=?1 AND t.present=1 AND s.present=1 ORDER BY t.ordinal,t.id LIMIT 1",
+                "SELECT t.id, s.path, a.root_id FROM tracks t
+             JOIN files s ON s.id=t.source JOIN files anchor ON anchor.id=t.anchor
+             JOIN albums a ON a.id=t.album_id
+             WHERE t.album_id=?1 AND t.present=1 AND s.present=1 AND anchor.present=1
+             ORDER BY t.ordinal,t.id LIMIT 1",
             )?
-            .query_row([member], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))
+            .query_row([member], |r| {
+                Ok(RepresentativeTrack {
+                    id: r.get(0)?,
+                    source: r.get::<_, String>(1)?.into(),
+                    album_root: r.get(2)?,
+                })
+            })
             .optional()?)
     }
 
@@ -269,7 +272,7 @@ impl Store {
 
     /// Each playlist's candidates, or only `only`'s, in entry order. A
     /// release is represented by its first present entry; entries whose
-    /// recording is missing are passed over until they return.
+    /// track is missing are passed over until they return.
     pub fn playlist_artwork(
         &self,
         only: Option<PlaylistId>,
@@ -303,8 +306,8 @@ impl Store {
             Ok((
                 r.get(0)?,
                 ReleaseCoverCandidate {
-                    member: r.get(1)?,
-                    recording: r.get::<_, String>(2)?.into(),
+                    album: r.get(1)?,
+                    source: r.get::<_, String>(2)?.into(),
                 },
             ))
         })?;
@@ -312,7 +315,7 @@ impl Store {
     }
 
     /// Every collection's candidates, in folder order: the first disc of
-    /// each release, represented by its first present recording.
+    /// each release, represented by its first available track.
     pub fn collection_artwork(&self) -> Result<Vec<(RootId, Vec<ReleaseCoverCandidate>)>> {
         let mut stmt = self.db.prepare_cached(
             "WITH discs AS (
@@ -338,8 +341,8 @@ impl Store {
             Ok((
                 r.get(0)?,
                 ReleaseCoverCandidate {
-                    member: r.get(1)?,
-                    recording: r.get::<_, String>(2)?.into(),
+                    album: r.get(1)?,
+                    source: r.get::<_, String>(2)?.into(),
                 },
             ))
         })?;

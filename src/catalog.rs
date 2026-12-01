@@ -96,7 +96,7 @@ impl PlaylistSource {
                 .map(|(_, track)| track)
                 .collect(),
         };
-        anyhow::ensure!(!ids.is_empty(), "This item has no recordings to add.");
+        anyhow::ensure!(!ids.is_empty(), "This item has no tracks to add.");
         Ok(ids)
     }
 }
@@ -160,7 +160,7 @@ impl ListeningList {
             }
         }
         let start = if chosen.is_some() {
-            start.ok_or_else(|| anyhow::anyhow!("The selected recording is unavailable."))?
+            start.ok_or_else(|| anyhow::anyhow!("The selected track is unavailable."))?
         } else {
             0
         };

@@ -94,7 +94,8 @@ impl Locator {
     fn bind_source(&self, alive: &dyn Fn() -> bool) -> Binding<Stream> {
         if self.container.is_none() && self.audio.is_none() {
             return Err(BindingIssue::Outdated(
-                "The catalog has no verified recording revision. Rescan the collection.".into(),
+                "The catalog has no verified media revision for the track. Rescan the collection."
+                    .into(),
             ));
         }
         let path = Path::new(self.path.as_deref().unwrap());
@@ -136,7 +137,7 @@ impl Locator {
                     if crate::store::path_key(candidate) != crate::store::path_key(audio.path()) {
                         return Err(io::Error::new(
                             io::ErrorKind::NotFound,
-                            "CUE candidate differs from the indexed recording",
+                            "CUE candidate differs from the indexed track",
                         ));
                     }
                     audio.reader()
@@ -178,9 +179,7 @@ impl Bindings {
         alive: &dyn Fn() -> bool,
     ) -> Binding<analysis_core::Target> {
         let Some(id) = row.source else {
-            return Err(BindingIssue::Failed(
-                "No such recording in this catalog".into(),
-            ));
+            return Err(BindingIssue::Failed("No such track in this catalog".into()));
         };
         if !row.available {
             return Err(BindingIssue::Unavailable(
@@ -239,7 +238,7 @@ impl Bindings {
             let chapter = target.interval();
             if first >= end || *end > chapter.end - chapter.start {
                 return Err(BindingIssue::Failed(
-                    "Region exceeds the recording's timeline".into(),
+                    "Region exceeds the track's timeline".into(),
                 ));
             }
             // Both sums are now bounded by chapter.end.

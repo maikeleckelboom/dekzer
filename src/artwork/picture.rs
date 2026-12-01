@@ -460,7 +460,7 @@ mod tests {
             ])
             .unwrap();
         }
-        let plan = super::super::cover::indexed_plan(
+        let plan = super::super::cover::album_plan(
             &store,
             &db,
             album,
@@ -525,7 +525,7 @@ mod tests {
                     .unwrap()
                     .is_cover
             );
-            let plan = super::super::cover::indexed_plan(
+            let plan = super::super::cover::album_plan(
                 &store,
                 &db,
                 album,

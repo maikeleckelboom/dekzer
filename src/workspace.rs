@@ -428,7 +428,7 @@ impl Workspace {
                         s.reveal_active_browser(w, cx);
                         browser.update(cx, |b, cx| b.locate(track.clone(), *context, *dest, w, cx));
                     } else {
-                        w.push_notification("Open a Music Browser to show this recording.", cx);
+                        w.push_notification("Open a Music Browser to show this track.", cx);
                     }
                 }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {

@@ -300,7 +300,7 @@ impl MusicTable {
                 .await;
             if ticket.is_current(generation) {
                 let result = command
-                    .ok_or_else(|| anyhow::anyhow!("The selected recording is unavailable."))
+                    .ok_or_else(|| anyhow::anyhow!("The selected track is unavailable."))
                     .and_then(|c| sender.play_if_current(c, generation));
                 if let Err(e) = result {
                     catalog.update(cx, |_, cx| {
@@ -311,8 +311,8 @@ impl MusicTable {
         })
         .detach();
     }
-    pub(crate) fn recording_key(&self, track: &Track, library_id: Option<i64>) -> Option<RowKey> {
-        self.rows.recording_key(track, library_id)
+    pub(crate) fn track_key(&self, track: &Track, library_id: Option<i64>) -> Option<RowKey> {
+        self.rows.track_key(track, library_id)
     }
 
     /// Whether the rows in memory include `track`, as the rows of a short

@@ -370,7 +370,7 @@ impl Player {
         self.cover_job = Some(cx.spawn(async move |this, cx| {
             let mut info = cx
                 .background_spawn(async move {
-                    artwork::for_recording(&track, || ticket.is_current(generation)).await
+                    artwork::for_track(&track, || ticket.is_current(generation)).await
                 })
                 .await;
             let _ = this.update(cx, |p, cx| {

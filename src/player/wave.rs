@@ -12,7 +12,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 use waveform::{EvidencePage as Page, Role as WaveRole};
 
 const UNAVAILABLE_POSITION: &str = "This waveform position is unavailable.";
-const UNAVAILABLE_RECORDING: &str = "This recording is unavailable.";
+const UNAVAILABLE_TRACK: &str = "This track is unavailable.";
 
 #[derive(Clone, Copy)]
 pub(super) struct StripSeek {
@@ -447,7 +447,7 @@ impl Player {
             return Err(UNAVAILABLE_POSITION);
         }
         if !seg.source.available {
-            return Err(UNAVAILABLE_RECORDING);
+            return Err(UNAVAILABLE_TRACK);
         }
         let origin = self.status.entry.ok_or(UNAVAILABLE_POSITION)?;
         Ok(Box::new(crate::audio::ProgramSeek {
@@ -487,7 +487,7 @@ impl Player {
                     crate::diagnostics::stage(
                         crate::diagnostics::begin_stage(),
                         "wave_compact_blocked",
-                        u64::from(reason == UNAVAILABLE_RECORDING),
+                        u64::from(reason == UNAVAILABLE_TRACK),
                         0,
                     );
                     cx.emit(PlayerEvent::Notice(reason.into()));

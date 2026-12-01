@@ -137,7 +137,7 @@ impl MarkerLease {
     ) -> Result<Self> {
         ensure!(
             binding.locator == Locator::of(&segment.track),
-            "Marker recording changed"
+            "Cue point track changed"
         );
         let audio = Audio::open(&segment.source, alive)?;
         let frames = audio.frames(segment);

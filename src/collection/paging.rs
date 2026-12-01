@@ -165,7 +165,7 @@ impl Discs {
             })
     }
     /// The row of a disc: its own, or its release's when it belongs to one.
-    pub(crate) fn recording_disc(&self, id: &DiscId) -> Option<usize> {
+    pub(crate) fn track_disc(&self, id: &DiscId) -> Option<usize> {
         self.position(&RowKey::Disc(id.clone())).or_else(|| {
             let release = self.rows.iter().find_map(|row| match row {
                 Shelf::Release(release) if release.discs.iter().any(|d| d.id.same(id)) => {

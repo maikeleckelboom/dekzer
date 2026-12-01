@@ -141,7 +141,7 @@ def long_credits(exe, profile, root, albums, output):
         dpi = resize(hwnd, 970, 820)
         wait_for(app, "Play CD")
         wait_for(app, "Play " + title)
-        grid, = control_rects(hwnd, ["Recordings"])
+        grid, = control_rects(hwnd, ["Track list"])
         heading, play, add = control_rects(hwnd, [title, "Play CD", "Add to Playlist"], min_y=grid[1])
         assert abs(grid[2] * 96 / dpi - 286) <= 1, grid
         rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem"]

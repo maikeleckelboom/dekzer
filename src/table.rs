@@ -633,7 +633,7 @@ impl Rows {
         }?;
         Some(self.sections.display_index(ix))
     }
-    fn recording_key(&self, track: &Track, library_id: Option<i64>) -> Option<RowKey> {
+    fn track_key(&self, track: &Track, library_id: Option<i64>) -> Option<RowKey> {
         match &self.data {
             Contents::Folder { sorted, .. } => {
                 sorted.iter().find(|t| t.same_item(track)).map(|t| key(t))
@@ -2204,7 +2204,7 @@ impl MusicTable {
         let embedded_revision = row_data.map_or(listing, |row| row.cover_revision(listing));
         let query = match &self.rows.data {
             Contents::Library(_) => row_data.and_then(|row| row.album).map(|member| CoverQuery {
-                subject: Subject::Indexed(member),
+                subject: Subject::CatalogAlbum(member),
                 view: View::Disc,
                 revision: listing,
             }),
@@ -2612,7 +2612,7 @@ impl TableDelegate for MusicTable {
                             gpui_kit::component::tooltip::Tooltip::new(if unreadable {
                                 "This file could not be read as audio"
                             } else {
-                                "This recording is unavailable"
+                                "This track is unavailable"
                             })
                             .build(w, cx)
                         }),
@@ -3332,13 +3332,10 @@ mod tests {
             }
         };
         let all = project(chapters.clone());
-        assert_eq!(
-            all.recording_key(&chapters[1], None),
-            Some(key(&chapters[1]))
-        );
+        assert_eq!(all.track_key(&chapters[1], None), Some(key(&chapters[1])));
         let mut shifted = (*chapters[1]).clone();
         shifted.disc.as_mut().unwrap().start += 1;
-        assert_eq!(all.recording_key(&shifted, None), None);
+        assert_eq!(all.track_key(&shifted, None), None);
         assert_eq!(all.key(1), all.key(0));
         assert_eq!(all.sections.parent(3).unwrap().id, disc.id);
         assert!(all.sections.parent(4).is_none());
@@ -3460,9 +3457,9 @@ mod tests {
             }),
         };
         let track = Track::file("recording.wav".into());
-        assert_eq!(rows.recording_key(&track, Some(41)), Some(RowKey::Key(12)));
-        assert_eq!(rows.recording_key(&track, Some(12)), Some(RowKey::Key(11)));
-        assert_eq!(rows.recording_key(&track, Some(13)), None);
+        assert_eq!(rows.track_key(&track, Some(41)), Some(RowKey::Key(12)));
+        assert_eq!(rows.track_key(&track, Some(12)), Some(RowKey::Key(11)));
+        assert_eq!(rows.track_key(&track, Some(13)), None);
         let occurrence = crate::queue::PlaylistOccurrence {
             playlist: 3,
             entry: 13,

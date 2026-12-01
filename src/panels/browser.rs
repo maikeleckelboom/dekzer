@@ -1571,7 +1571,7 @@ impl Render for Browser {
                 .child(crate::table::browser_table(
                     &self.table,
                     row_height,
-                    "Recordings",
+                    "Track list",
                 ))
                 .children(focus_outline(focused, &m)),
         )

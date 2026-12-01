@@ -251,7 +251,9 @@ impl CoverQuery {
         if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
             cx.remove_asset::<Self>(&old);
         }
-        let plan = window.use_asset::<Self>(&self, cx)?;
+        let Some(plan) = window.use_asset::<Self>(&self, cx)? else {
+            return Some(None);
+        };
         let recording = recording.map(|(path, revision)| plan.embedded(path, revision));
         let representative = recording
             .is_none()
@@ -432,20 +434,23 @@ pub struct MediaInfo {
     pub cover: Option<Vec<u8>>,
 }
 
-pub async fn for_recording(track: &crate::library::Track, active: impl Fn() -> bool) -> MediaInfo {
+pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool) -> MediaInfo {
     let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
     if !active() {
         return info;
     }
-    let plan = cover::playing_plan(track, &active);
-    if let Ok(tags) = media_core::read_tags_while(&track.source, false, &active) {
+    let database = crate::store::Store::location();
+    let Some((plan, source)) = cover::playing_plan(track, database.as_deref(), &active) else {
+        return info;
+    };
+    if let Ok(tags) = media_core::read_tags_while(&source, false, &active) {
         info.title = tags.title;
         info.artist = tags.artist;
         info.album = tags.album;
     }
     info.cover = plan
-        .candidates(Some(plan.embedded(&track.source, 0)))
+        .candidates(Some(plan.embedded(&source, 0)))
         .find_map(|source| source.render(288, &active).and_then(png));
     info
 }

@@ -49,6 +49,7 @@ impl End {
     }
 }
 
+/// Evidence of the audio heard during a listening occurrence.
 #[derive(Clone)]
 pub struct Recording {
     pub track: Arc<Track>,

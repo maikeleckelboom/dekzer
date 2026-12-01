@@ -1738,7 +1738,7 @@ impl Browser {
                         && reveal.is_some()
                         && b.notice.is_none()
                     {
-                        b.notice = Some("This recording is unavailable.".into());
+                        b.notice = Some("This track is unavailable.".into());
                     }
                     if b.page.is_some() && !b.page_available() && b.notice.is_none() {
                         b.notice = Some("This CD or release is unavailable.".into());

@@ -12,7 +12,7 @@ fn png(color: u8) -> Vec<u8> {
 
 #[test]
 fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()> {
-    use crate::artwork::cover::{View, indexed_plan};
+    use crate::artwork::cover::{Plan, View, album_plan, playing_plan};
 
     let temp = tempfile::tempdir()?;
     let edition = temp.path().join("Edition");
@@ -42,15 +42,56 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     )?;
     let db = temp.path().join("library.sqlite3");
     let mut store = Store::open(&db)?;
+    let color = |plan: Plan| {
+        plan.candidates(None)
+            .find_map(|source| Some(source.render(128, &|| true)?.to_rgb8().get_pixel(0, 0)[0]))
+    };
+    let direct = std::sync::Arc::new(crate::cue::read(&edition.join("CD1/disc.cue"))?.remove(0));
+    let (plan, _) =
+        playing_plan(&direct, Some(&db), &|| true).context("Direct track cover plan")?;
+    assert_eq!(color(plan), Some(60));
+
+    // Adding a file through a playlist gives it a track and album ID without
+    // registering it. The album, playlist and player still use its CUE folder.
+    let ids = store.resolve(std::slice::from_ref(&direct))?;
+    let playlist = store.create_playlist("Set", &ids)?;
+    let entry = store.entries(playlist)?[0].0;
+    let row = store
+        .rows(crate::store::Scope::Playlist(playlist), &[entry])?
+        .remove(0);
+    assert_eq!(row.track.library_id, Some(ids[0]));
+    assert!(row.root.is_none());
+    let member = row.album.context("Detached album ID")?;
+    assert_eq!(
+        color(album_plan(&store, &db, member, View::Disc, 0, &|| true)?),
+        Some(60)
+    );
+    let candidate = store
+        .playlist_artwork(Some(playlist))?
+        .remove(0)
+        .1
+        .remove(0);
+    assert_eq!(candidate.album, Some(member));
+    assert_eq!(
+        color(album_plan(
+            &store,
+            &db,
+            candidate.album.unwrap(),
+            View::Release,
+            0,
+            &|| true
+        )?),
+        Some(60)
+    );
+    let (plan, _) =
+        playing_plan(&row.track, Some(&db), &|| true).context("Adopted track cover plan")?;
+    assert_eq!(color(plan), Some(60));
+
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
     let first = store.albums(Some(root), "")?[0].id;
     let second = store.release_discs(first)?[1];
-    let cover = |member, view| {
-        let plan = indexed_plan(&store, &db, member, view, 0, &|| true).unwrap();
-        plan.candidates(None)
-            .find_map(|source| Some(source.render(128, &|| true)?.to_rgb8().get_pixel(0, 0)[0]))
-    };
+    let cover = |member, view| color(album_plan(&store, &db, member, view, 0, &|| true).unwrap());
     assert_eq!(cover(second, View::Release), Some(30));
     assert_eq!(cover(first, View::Disc), Some(60));
     assert_eq!(cover(second, View::Disc), Some(30));
@@ -93,6 +134,28 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     assert_eq!(cover(second, View::Release), Some(120));
     assert_eq!(cover(first, View::Disc), Some(90));
     assert_eq!(cover(second, View::Disc), Some(120));
+
+    let first_track = store.disc_keys(crate::store::Scope::Album(first))?[0];
+    let second_track = store.disc_keys(crate::store::Scope::Album(second))?[0];
+    let mut stale = store
+        .rows(crate::store::Scope::Album(second), &[second_track])?
+        .remove(0)
+        .track
+        .as_ref()
+        .clone();
+    assert_eq!(
+        store.find(&crate::store::Locator::of(&stale))?,
+        Some(second_track)
+    );
+    // The physical locator has another valid track. It cannot redirect an
+    // already assigned ID or supply embedded art for a missing ID.
+    stale.library_id = Some(first_track);
+    let (plan, source) =
+        playing_plan(&stale, Some(&db), &|| true).context("Current track by ID")?;
+    assert_eq!(source, edition.join("CD1/disc.wav"));
+    assert_eq!(color(plan), Some(90));
+    stale.library_id = Some(i64::MAX);
+    assert!(playing_plan(&stale, Some(&db), &|| true).is_none());
     fs::write(edition.join(&disc_label), png(180))?;
     assert_eq!(cover(first, View::Disc), Some(120));
     fs::write(edition.join(competing_front), png(210))?;
@@ -188,7 +251,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
         },
     )?;
     assert_eq!(store.artwork_revision()?, 3);
-    let plan = super::super::cover::indexed_plan(
+    let plan = super::super::cover::album_plan(
         &store,
         &db,
         member,

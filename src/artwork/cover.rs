@@ -1,12 +1,12 @@
 //! Representative cover policy. Owner lookup and name discovery run once per
-//! visible group and listing. Recording pictures use the same plan, with their
+//! visible group and listing. Embedded pictures use the same plan, with their
 //! own bounded thumbnail request only if the owner choices do not resolve.
 use super::{DECODERS, ThumbnailSource, inspection, inventory, picture};
 use crate::{
     library::Track,
     release::artwork::{self, Budget, Owner, Role, Scope},
     store::{
-        AlbumId, Locator, Store,
+        AlbumId, Store, TrackLookup,
         artwork_edits::{Binding, Edit, OwnerKind, hex},
     },
 };
@@ -28,16 +28,16 @@ pub(crate) struct FolderCover {
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) enum Subject {
-    Indexed(AlbumId),
+    CatalogAlbum(AlbumId),
     Folder {
-        locator: Locator,
+        track: TrackLookup,
         cover: Option<FolderCover>,
     },
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) enum View {
-    Recording,
+    Track,
     Disc,
     Release,
 }
@@ -126,7 +126,7 @@ impl CoverPin {
 
 impl Asset for CoverQuery {
     type Source = Self;
-    type Output = Arc<Plan>;
+    type Output = Option<Arc<Plan>>;
 
     fn load(
         key: Self,
@@ -137,38 +137,42 @@ impl Asset for CoverQuery {
 }
 
 impl CoverQuery {
-    async fn load_plan(self) -> Arc<Plan> {
+    async fn load_plan(self) -> Option<Arc<Plan>> {
         let _permit = DECODERS.acquire().await;
-        Arc::new(self.resolve(&|| true, || None))
-    }
-
-    fn resolve(
-        &self,
-        active: &dyn Fn() -> bool,
-        detached_cover: impl FnOnce() -> Option<FolderCover>,
-    ) -> Plan {
         let database = Store::location();
         let store = database
             .as_deref()
             .and_then(|path| Store::open_inventory_reader(path).ok());
-        match (&self.subject, store.as_ref().zip(database.as_deref())) {
-            (Subject::Indexed(member), Some((store, database))) => {
-                indexed_plan(store, database, *member, self.view, self.revision, active)
-                    .unwrap_or_default()
+        self.resolve(database.as_deref(), store.as_ref(), &|| true, Plan::default)
+            .map(Arc::new)
+    }
+
+    fn resolve(
+        &self,
+        database: Option<&Path>,
+        store: Option<&Store>,
+        active: &dyn Fn() -> bool,
+        detached: impl FnOnce() -> Plan,
+    ) -> Option<Plan> {
+        let indexed = store.zip(database);
+        let album = |store, database, member| {
+            album_plan(store, database, member, self.view, self.revision, active)
+                .unwrap_or_default()
+        };
+        match &self.subject {
+            Subject::CatalogAlbum(member) => {
+                indexed.map(|(store, database)| album(store, database, *member))
             }
-            (Subject::Folder { locator, cover }, indexed) => {
+            Subject::Folder { track, cover } => {
                 if let Some((store, database)) = indexed
-                    && let Ok(Some(member)) = store.cover_member(locator)
+                    && let Some(disc) = store.registered_disc_for(track).ok()?
                 {
-                    return indexed_plan(store, database, member, self.view, self.revision, active)
-                        .unwrap_or_default();
+                    return Some(album(store, database, disc.album));
                 }
-                let cover = cover.clone().or_else(detached_cover);
-                cover.as_ref().map_or_else(Plan::default, |cover| {
-                    folder_plan(cover, database.as_deref(), self.view, active)
-                })
+                Some(cover.as_ref().map_or_else(detached, |cover| {
+                    folder_plan(cover, database, self.view, active)
+                }))
             }
-            _ => Plan::default(),
         }
     }
 }
@@ -196,16 +200,16 @@ impl Plan {
         }
     }
 
-    /// Explicit disc and release choices lead for a recording or disc. A
+    /// Explicit disc and release choices lead for a track or disc. A
     /// release view tries its own front before the canonical first disc.
     pub fn candidates<'a>(
         &'a self,
-        recording: Option<ThumbnailSource>,
+        embedded: Option<ThumbnailSource>,
     ) -> impl Iterator<Item = ThumbnailSource> + 'a {
         self.explicit
             .iter()
             .cloned()
-            .chain(recording)
+            .chain(embedded)
             .chain(self.automatic.iter().cloned())
     }
 
@@ -358,7 +362,7 @@ impl IndexedCovers<'_> {
     }
 }
 
-pub(super) fn indexed_plan(
+pub(super) fn album_plan(
     store: &Store,
     database: &Path,
     member: AlbumId,
@@ -372,10 +376,23 @@ pub(super) fn indexed_plan(
     } else {
         member
     };
-    let representative = if view == View::Recording {
+    let representative = store.representative_track(member)?;
+    if let Some(track) = representative
+        .as_ref()
+        .filter(|track| track.album_root.is_none())
+    {
+        let row = store
+            .rows(crate::store::Scope::Library(None), &[track.id])?
+            .pop();
+        snapshot.commit()?;
+        return Ok(row.map_or_else(Plan::default, |row| {
+            detached_plan(&row.track, Some(database), view, active)
+        }));
+    }
+    let representative = if view == View::Track {
         None
     } else {
-        store.representative_recording(member)?
+        representative.map(|track| track.source)
     };
     let Ok(scope) = inventory::indexed_scope(store, member) else {
         return Ok(Plan {
@@ -450,7 +467,7 @@ fn folder_plan(
         ..OwnerCover::default()
     };
     let mut plan = Plan::for_view(view, front(Owner::Release), front(Owner::Disc(number)));
-    if view != View::Recording {
+    if view != View::Track {
         plan.representative = Some(if view == View::Release {
             cover.release_representative.clone()
         } else {
@@ -460,24 +477,62 @@ fn folder_plan(
     plan
 }
 
-pub(super) fn playing_plan(track: &Track, active: &dyn Fn() -> bool) -> Plan {
-    CoverQuery {
-        subject: Subject::Folder {
-            locator: Locator::of(track),
-            cover: None,
-        },
-        view: View::Recording,
+fn detached_plan(
+    track: &Track,
+    database: Option<&Path>,
+    view: View,
+    active: &dyn Fn() -> bool,
+) -> Plan {
+    let anchor = track
+        .disc
+        .as_ref()
+        .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
+    if track.has_disc_context()
+        && let Some(folder) = anchor.parent()
+        && let Ok(cover) = inventory::direct_disc_cover(folder, track, active)
+    {
+        return folder_plan(&cover, database, view, active);
+    }
+    Plan {
+        representative: (view != View::Track).then(|| track.source.clone()),
+        ..Plan::default()
+    }
+}
+
+pub(super) fn playing_plan(
+    track: &Track,
+    database: Option<&Path>,
+    active: &dyn Fn() -> bool,
+) -> Option<(Plan, PathBuf)> {
+    let store = database.and_then(|path| Store::open_inventory_reader(path).ok());
+    // Resolve the current track by ID before using its media or disc context.
+    // A former locator may now belong to another track.
+    let known = match track.library_id {
+        Some(id) => {
+            let row = store
+                .as_ref()?
+                .rows(crate::store::Scope::Library(None), &[id])
+                .ok()?
+                .pop()?;
+            if !row.available {
+                return None;
+            }
+            Some(row.track)
+        }
+        None => None,
+    };
+    let track = known.as_deref().unwrap_or(track);
+    let subject = Subject::Folder {
+        track: track.into(),
+        cover: None,
+    };
+    let plan = CoverQuery {
+        subject,
+        view: View::Track,
         revision: 0,
     }
-    .resolve(active, || {
-        let anchor = track
-            .disc
-            .as_ref()
-            .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
-        if !track.has_disc_context() {
-            return None;
-        }
-        let folder = anchor.parent()?;
-        inventory::direct_disc_cover(folder, track, active).ok()
-    })
+    .resolve(database, store.as_ref(), active, || {
+        detached_plan(track, database, View::Track, active)
+    })?;
+    Some((plan, track.source.clone()))
 }

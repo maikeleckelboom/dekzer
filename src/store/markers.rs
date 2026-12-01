@@ -1,4 +1,4 @@
-//! Personal cue points on the verified, trimmed source timeline of a logical recording.
+//! Personal cue points on the verified, trimmed source timeline of a track.
 //! All public operations that bind media run on a worker. Listing a program never adopts it.
 mod media;
 pub(crate) use media::MarkerLease;
@@ -10,12 +10,12 @@ use anyhow::{Context, Result, ensure};
 use media_core::AudioRevision;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
-const PER_RECORDING: usize = 256;
+const PER_TRACK: usize = 256;
 
 fn check_queue_owner(expected: Option<TrackId>, current: Option<TrackId>) -> Result<()> {
     ensure!(
         expected.is_none_or(|id| Some(id) == current),
-        "The queued recording no longer matches this catalog source"
+        "The queued track no longer matches this catalog source"
     );
     Ok(())
 }
@@ -34,9 +34,9 @@ struct FrameBinding {
 #[derive(Clone, Debug)]
 pub(crate) struct MarkerBinding {
     catalog: [u8; 16],
-    pub recording: Option<TrackId>,
+    pub track_id: Option<TrackId>,
     locator: Locator,
-    // An unmarked recording on a filesystem with a change token binds lazily
+    // An unmarked track on a filesystem with a change token binds lazily
     // on its first edit. Reading an ordinary album thus requires no audio scan.
     frames: Option<FrameBinding>,
     source_change: Option<FileChange>,
@@ -45,7 +45,7 @@ pub(crate) struct MarkerBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SavedMarker {
     catalog: [u8; 16],
-    pub recording: TrackId,
+    pub track_id: TrackId,
     pub id: i64,
     pub revision: i64,
     pub frame: usize,
@@ -97,7 +97,7 @@ impl Store {
     }
 
     /// The catalog resolves the logical owner. Equivalent audio alone cannot
-    /// attach a marker to another recording sharing that media.
+    /// attach a marker to another track sharing that media.
     fn marker_owner(
         &self,
         locator: &Locator,
@@ -120,9 +120,9 @@ impl Store {
         Ok(current)
     }
 
-    /// Includes offline recordings. Raw saved positions require a fresh binding
-    /// before presentation or seeking. The per-recording limit bounds this result.
-    pub(crate) fn markers_for_recording(&self, recording: TrackId) -> Result<Vec<SavedMarker>> {
+    /// Includes offline tracks. Raw saved positions require a fresh binding
+    /// before presentation or seeking. The per-track limit bounds this result.
+    pub(crate) fn markers_for_track(&self, track_id: TrackId) -> Result<Vec<SavedMarker>> {
         let catalog = self.marker_catalog()?;
         Ok(self
             .db
@@ -131,10 +131,10 @@ impl Store {
                     sample_rate, source_frames, first_frame, end_frame
              FROM musical_markers WHERE track_id=?1 ORDER BY frame,id",
             )?
-            .query_map([recording], |r| {
+            .query_map([track_id], |r| {
                 Ok(SavedMarker {
                     catalog,
-                    recording,
+                    track_id,
                     id: r.get(0)?,
                     revision: r.get(1)?,
                     frame: r.get::<_, i64>(2)? as usize,
@@ -172,32 +172,32 @@ impl Store {
                 let row = self.find(&locator)?;
                 check_queue_owner(segment.track.library_id, row)?;
                 let saved = row
-                    .map(|id| self.markers_for_recording(id))
+                    .map(|id| self.markers_for_track(id))
                     .transpose()?
                     .unwrap_or_default();
                 if saved.is_empty() && segment.source_change.is_some() {
                     return Ok(MarkerBinding {
                         catalog,
-                        recording: row,
+                        track_id: row,
                         locator,
                         frames: None,
                         source_change: segment.source_change,
                     });
                 }
                 let (revision, frames) = media.bind(segment, &locator, alive)?;
-                let recording = self.marker_owner(&locator, revision, segment.track.library_id)?;
+                let track_id = self.marker_owner(&locator, revision, segment.track.library_id)?;
                 if saved
                     .iter()
-                    .any(|marker| Some(marker.recording) != recording || marker.frames != frames)
+                    .any(|marker| Some(marker.track_id) != track_id || marker.frames != frames)
                 {
                     result.unavailable.push((
                         index,
                         "Saved cue points refer to a different source or interval".into(),
                     ));
                 }
-                if let Some(id) = recording {
+                if let Some(id) = track_id {
                     for marker in saved {
-                        if marker.recording == id && marker.frames == frames {
+                        if marker.track_id == id && marker.frames == frames {
                             result.markers.push(ProjectedMarker {
                                 time: segment.at(marker.frame),
                                 segment: index,
@@ -208,7 +208,7 @@ impl Store {
                 }
                 Ok(MarkerBinding {
                     catalog,
-                    recording,
+                    track_id,
                     locator,
                     frames: Some(frames),
                     source_change: segment.source_change,
@@ -239,19 +239,19 @@ impl Store {
             self.marker_catalog()? == binding.catalog,
             "Marker catalog changed"
         );
-        let recording = self
+        let track_id = self
             .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
-            .context("Marker recording is unavailable")?;
+            .context("Cue point track is unavailable")?;
         ensure!(
-            binding.recording == Some(recording)
-                && marker.recording == recording
+            binding.track_id == Some(track_id)
+                && marker.track_id == track_id
                 && marker.catalog == binding.catalog
                 && marker.frames == *lease.frames(),
             "Marker binding changed"
         );
         let current = tx.prepare_cached(
             "SELECT 1 FROM musical_markers WHERE id=?1 AND track_id=?2 AND revision=?3 AND frame=?4"
-        )?.exists(params![marker.id, recording, marker.revision, marker.frame as i64])?;
+        )?.exists(params![marker.id, track_id, marker.revision, marker.frame as i64])?;
         ensure!(current, "Marker changed");
         lease.validate(alive)?;
         tx.commit()?;
@@ -272,7 +272,7 @@ impl Store {
         {
             ensure!(
                 segment.frames.contains(frame),
-                "Marker lies outside its recording"
+                "Marker lies outside its track"
             );
             ensure!(
                 !name.trim().is_empty()
@@ -293,22 +293,22 @@ impl Store {
         {
             ensure!(
                 matches!(edit, MarkerEdit::Create { .. }),
-                "Marker has no current recording"
+                "Marker has no current track"
             );
             super::index::adopt(&mut self.db, &segment.track, |_| {}, alive)?;
         }
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        let recording = self
+        let track_id = self
             .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
-            .context("Marker recording is unavailable")?;
+            .context("Cue point track is unavailable")?;
         ensure!(
-            binding.recording.is_none_or(|old| old == recording),
-            "Marker recording changed"
+            binding.track_id.is_none_or(|old| old == track_id),
+            "Cue point track changed"
         );
         if let MarkerEdit::Update { expected, .. } | MarkerEdit::Remove { expected } = &edit {
             ensure!(
                 expected.catalog == binding.catalog
-                    && expected.recording == recording
+                    && expected.track_id == track_id
                     && expected.frames == *lease.frames(),
                 "Marker binding changed"
             );
@@ -317,18 +317,18 @@ impl Store {
             MarkerEdit::Create { frame, name, color } => {
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM musical_markers WHERE track_id=?1",
-                    [recording],
+                    [track_id],
                     |r| r.get(0),
                 )?;
                 ensure!(
-                    count < PER_RECORDING as i64,
-                    "This recording already has {PER_RECORDING} cue points"
+                    count < PER_TRACK as i64,
+                    "This track already has {PER_TRACK} cue points"
                 );
                 let b = lease.frames();
                 tx.execute(
                     "INSERT INTO musical_markers(track_id,audio_scheme,audio_digest,stream_id,sample_rate,source_frames,first_frame,end_frame,frame,name,color)
                      VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                    params![recording, b.scheme, b.audio, b.stream, b.rate, b.length as i64, b.first as i64, b.end as i64, frame as i64, name.trim(), color])?;
+                    params![track_id, b.scheme, b.audio, b.stream, b.rate, b.length as i64, b.first as i64, b.end as i64, frame as i64, name.trim(), color])?;
             }
             MarkerEdit::Update {
                 expected,
@@ -344,7 +344,7 @@ impl Store {
                         name.trim(),
                         color,
                         expected.id,
-                        recording,
+                        track_id,
                         expected.revision
                     ],
                 )?;
@@ -353,7 +353,7 @@ impl Store {
             MarkerEdit::Remove { expected } => {
                 let changed = tx.execute(
                     "DELETE FROM musical_markers WHERE id=?1 AND track_id=?2 AND revision=?3",
-                    params![expected.id, recording, expected.revision],
+                    params![expected.id, track_id, expected.revision],
                 )?;
                 ensure!(changed == 1, "Marker changed");
             }

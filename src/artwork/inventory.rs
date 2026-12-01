@@ -31,7 +31,7 @@ pub(crate) fn direct_disc_cover(
         .iter()
         .find(|disc| disc.id.contains(track))
         .and_then(|disc| disc.folder_cover.clone())
-        .context("No unambiguous artwork owner for the recording")
+        .context("No unambiguous artwork owner for the track")
 }
 
 fn observe_release(

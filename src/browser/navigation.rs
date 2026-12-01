@@ -456,7 +456,7 @@ impl History {
 pub(super) struct Pending {
     bookmark: Bookmark,
     target: Option<RowKey>,
-    recording: bool,
+    reveal_track: bool,
 }
 
 impl Pending {
@@ -483,13 +483,13 @@ pub(super) enum Arrival {
     Place(PathBuf),
     File(Reveal),
     Row(RowKey),
-    Recording(RowKey, ViewMode),
+    Track(RowKey, ViewMode),
     FolderChild(PathBuf),
     Sequence(bool),
 }
 
 #[derive(Default)]
-struct RecordingSite {
+struct TrackSite {
     row: Option<Arc<Track>>,
     unavailable: bool,
     registration: Option<crate::store::query::RegisteredDisc>,
@@ -625,7 +625,7 @@ impl Browser {
         let revision = self.intent.next();
         if self.cancel_tree_reveal(cx)
             || self.pending.as_ref().is_some_and(|p| {
-                p.recording || matches!(p.target, Some(RowKey::Key(_) | RowKey::Track(..)))
+                p.reveal_track || matches!(p.target, Some(RowKey::Key(_) | RowKey::Track(..)))
             })
         {
             self.navigation += 1;
@@ -646,7 +646,8 @@ impl Browser {
 
     pub(crate) fn waiting_for_context(&self) -> bool {
         self.pending.as_ref().is_some_and(|p| {
-            p.recording || !self.listing_tree() && (p.target.is_some() || p.bookmark.has_context())
+            p.reveal_track
+                || !self.listing_tree() && (p.target.is_some() || p.bookmark.has_context())
         })
     }
 
@@ -666,7 +667,7 @@ impl Browser {
         if (!same
             || matches!(
                 arrival,
-                Arrival::Row(_) | Arrival::Recording(..) | Arrival::File(_)
+                Arrival::Row(_) | Arrival::Track(..) | Arrival::File(_)
             ))
             && !matches!(&current.route.location, Location::Folder(p) if p.as_os_str().is_empty())
         {
@@ -697,7 +698,7 @@ impl Browser {
         {
             visit.route.admit(&previous);
         }
-        let recording = matches!(arrival, Arrival::Recording(..));
+        let reveal_track = matches!(arrival, Arrival::Track(..));
         let (file, target) = match arrival {
             Arrival::Place(root) => {
                 visit.root = Some(root);
@@ -722,7 +723,7 @@ impl Browser {
                 }
                 (None, Some(key))
             }
-            Arrival::Recording(key, mode) => {
+            Arrival::Track(key, mode) => {
                 visit.mode = mode;
                 (None, Some(key))
             }
@@ -731,7 +732,7 @@ impl Browser {
         self.apply_visit(
             visit,
             TreeReveal::Ancestors,
-            (file, target, recording),
+            (file, target, reveal_track),
             window,
             cx,
         );
@@ -788,7 +789,7 @@ impl Browser {
         &mut self,
         mut visit: SavedVisit,
         tree_reveal: TreeReveal,
-        (file, target, recording): (Option<Reveal>, Option<RowKey>, bool),
+        (file, target, reveal_track): (Option<Reveal>, Option<RowKey>, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -866,7 +867,7 @@ impl Browser {
                 visit.bookmark
             },
             target,
-            recording,
+            reveal_track,
         });
         let location = visit.route.location;
         self.membership = None;
@@ -1100,7 +1101,7 @@ impl Browser {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        if pending.recording
+        if pending.reveal_track
             && let Some(key) = pending.target.as_ref()
             && let shelf = self.discs.read(cx).delegate()
             && self.listing_shelf()
@@ -1145,7 +1146,7 @@ impl Browser {
                             b.finish_arrival(pending, cx);
                         }
                         Err(error) => {
-                            b.notice = Some(format!("Unable to locate the recording: {error}"));
+                            b.notice = Some(format!("Unable to locate the track: {error}"));
                             cx.notify();
                         }
                     }
@@ -1163,10 +1164,10 @@ impl Browser {
         let target = pending.target.as_ref().and_then(|key| {
             if listing_shelf {
                 let shelf = self.discs.read(cx).delegate();
-                if pending.recording
+                if pending.reveal_track
                     && let RowKey::Disc(id) = key
                 {
-                    shelf.recording_disc(id)
+                    shelf.track_disc(id)
                 } else {
                     shelf_position(shelf, key)
                 }
@@ -1283,7 +1284,7 @@ impl Browser {
         {
             self.notice = Some(
                 match key {
-                    RowKey::Key(_) | RowKey::Track(..) => "This recording is unavailable.",
+                    RowKey::Key(_) | RowKey::Track(..) => "This track is unavailable.",
                     _ => "This item is no longer in the collection.",
                 }
                 .into(),
@@ -1385,7 +1386,7 @@ impl Browser {
                         );
                         router.update(cx, |_, cx| cx.emit(RouterEvent::Reveal(target)));
                     }
-                    Ok(None) => w.push_notification("This recording is unavailable.", cx),
+                    Ok(None) => w.push_notification("This track is unavailable.", cx),
                     Err(error) => w.push_notification(error.to_string(), cx),
                 }
             });
@@ -1414,7 +1415,7 @@ impl Browser {
                 .table
                 .read(cx)
                 .delegate()
-                .recording_key(&track, track.library_id)
+                .track_key(&track, track.library_id)
         {
             self.reveal_row(self.route(), key, ViewMode::Tracks, w, cx);
             return;
@@ -1432,7 +1433,7 @@ impl Browser {
                     None => s.find(&crate::store::Locator::of(&track))?,
                 };
                 let Some(id) = id else {
-                    return Ok(RecordingSite::default());
+                    return Ok(TrackSite::default());
                 };
                 let row = s.rows(Scope::Library(None), &[id])?.pop();
                 let unavailable = row.as_ref().is_none_or(|r| !r.available);
@@ -1449,7 +1450,7 @@ impl Browser {
                 } else {
                     None
                 };
-                Ok(RecordingSite {
+                Ok(TrackSite {
                     row: row.map(|r| r.track),
                     unavailable,
                     registration,
@@ -1462,14 +1463,14 @@ impl Browser {
         cx.spawn_in(w, async move |this, cx| {
             let result = match lookup {
                 Some(lookup) => lookup.await,
-                None => Ok(RecordingSite::default()),
+                None => Ok(TrackSite::default()),
             };
             let result = match result {
                 Err(error)
                     if !crate::store::is_canceled(&error)
                         && matches!(dest, Destination::Current(_) | Destination::Locations) =>
                 {
-                    Ok(RecordingSite::default())
+                    Ok(TrackSite::default())
                 }
                 other => other,
             };
@@ -1499,7 +1500,7 @@ impl Browser {
                 }
                 match result {
                     Ok(_) if !physical => {
-                        w.push_notification("The recording’s physical source is unavailable.", cx)
+                        w.push_notification("The track’s media source is unavailable.", cx)
                     }
                     Ok(site) => b.arrive_recording(track, context, dest, site, w, cx),
                     Err(err) if !crate::store::is_canceled(&err) => {
@@ -1517,11 +1518,11 @@ impl Browser {
         original: Arc<Track>,
         context: library::DiscContext,
         dest: Destination,
-        site: RecordingSite,
+        site: TrackSite,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let RecordingSite {
+        let TrackSite {
             row,
             unavailable,
             registration,
@@ -1624,9 +1625,9 @@ impl Browser {
             if dest == Destination::Library {
                 w.push_notification(
                     if unavailable {
-                        "This recording is unavailable."
+                        "This track is unavailable."
                     } else {
-                        "This recording is outside the Library."
+                        "This track is outside the Library."
                     },
                     cx,
                 );
@@ -1663,7 +1664,7 @@ impl Browser {
             self.pending = Some(Pending {
                 bookmark: Bookmark::default(),
                 target: Some(key),
-                recording: true,
+                reveal_track: true,
             });
             if !self.busy
                 && !self.shelf_loading
@@ -1674,7 +1675,7 @@ impl Browser {
                 self.finish_listing(cx);
             }
         } else {
-            self.move_to(route, Arrival::Recording(key, mode), w, cx);
+            self.move_to(route, Arrival::Track(key, mode), w, cx);
         }
     }
 

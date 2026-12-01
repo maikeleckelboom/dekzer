@@ -1763,7 +1763,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let (id, sources) = &playlists[0];
     assert_eq!(*id, mix);
     assert_ne!(*id, empty);
-    let members: Vec<_> = sources.iter().map(|c| c.member).collect();
+    let members: Vec<_> = sources.iter().map(|c| c.album).collect();
     assert_eq!(
         members,
         [
@@ -1772,7 +1772,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
             member("Vol II (CD1) one")
         ]
     );
-    assert_eq!(sources[0].recording, root.join("Vol I/CD2/disc.flac"));
+    assert_eq!(sources[0].source, root.join("Vol I/CD2/disc.flac"));
 
     // Reordering the playlist is what changes its artwork; a browser's
     // sorting never reaches this order.
@@ -1787,7 +1787,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let only = s.playlist_artwork(Some(mix)).unwrap();
     assert_eq!(only.len(), 1);
     assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
-    let members: Vec<_> = only[0].1.iter().map(|c| c.member).collect();
+    let members: Vec<_> = only[0].1.iter().map(|c| c.album).collect();
     assert_eq!(
         members,
         [
@@ -1800,7 +1800,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     // A collection offers its releases in folder order, each by its first disc.
     let collections = s.collection_artwork().unwrap();
     assert_eq!(collections.len(), 1);
-    let members: Vec<_> = collections[0].1.iter().map(|c| c.member).collect();
+    let members: Vec<_> = collections[0].1.iter().map(|c| c.album).collect();
     assert_eq!(
         members,
         [

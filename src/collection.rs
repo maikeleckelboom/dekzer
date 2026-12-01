@@ -733,9 +733,9 @@ impl Disc {
     }
     pub(crate) fn cover_query(&self, view: View, revision: u64) -> Option<CoverQuery> {
         let subject = match &self.id {
-            DiscId::Library(member) => Subject::Indexed(*member),
+            DiscId::Library(member) => Subject::CatalogAlbum(*member),
             _ => Subject::Folder {
-                locator: crate::store::Locator::of(self.tracks.first()?),
+                track: self.tracks.first()?.as_ref().into(),
                 cover: self.folder_cover.clone(),
             },
         };

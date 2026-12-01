@@ -302,7 +302,7 @@ mod tests {
         drop(source);
         drop(store);
         let store = Store::open_inventory_reader(&db).unwrap();
-        let plan = super::super::cover::indexed_plan(
+        let plan = super::super::cover::album_plan(
             &store,
             &db,
             album,
@@ -326,7 +326,7 @@ mod tests {
             f.set_modified(original_time).unwrap();
         }
         assert!(cover.render(128, &|| true).is_none());
-        let refreshed = super::super::cover::indexed_plan(
+        let refreshed = super::super::cover::album_plan(
             &store,
             &db,
             album,

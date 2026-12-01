@@ -88,7 +88,7 @@ impl Render for List {
             .is_some_and(|program| Arc::ptr_eq(program, &self.program))
             || self.segment.is_some_and(|i| p.segment != Some(i))
         {
-            return div().child("The playing recording changed.");
+            return div().child("The playing track changed.");
         }
         let Some(at) = p.marker_context() else {
             return div().child("Cue points unavailable.");
@@ -240,7 +240,7 @@ impl Form {
         }
         if !self.at.current() {
             self.feedback =
-                Some("The recording or playback position changed. Reopen this cue point.".into());
+                Some("The track or playback position changed. Reopen this cue point.".into());
             cx.notify();
             return;
         }

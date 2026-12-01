@@ -97,16 +97,16 @@ fn release_covers(
     // sizes both share one decoded edge. Covers are told apart by what
     // they show, so the same picture in two places appears once.
     let lookups = sources.iter().map(|source| {
-        let cover = if let Some(member) = source.member {
+        let cover = if let Some(member) = source.album {
             CoverQuery {
-                subject: CoverSubject::Indexed(member),
+                subject: CoverSubject::CatalogAlbum(member),
                 view: View::Release,
                 revision,
             }
             .lookup(None, size, window, cx)?
             .map(|(_, cover)| cover)
         } else {
-            let image = ThumbnailSource::embedded(source.recording.clone(), revision, Vec::new());
+            let image = ThumbnailSource::embedded(source.source.clone(), revision, Vec::new());
             CoverThumbnail::cover(&image, size, window, cx)?
         };
         Some(cover.map(|cover| (cover.print, cover.image)))

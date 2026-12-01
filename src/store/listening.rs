@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 #[cfg(test)]
 mod tests;
 
-struct RecordingIdentity {
+struct ListeningIdentity {
     track: TrackId,
     release: Option<String>,
     album: String,
@@ -136,7 +136,7 @@ impl Store {
     fn listening_identity(
         &mut self,
         recording: &crate::listening::Recording,
-    ) -> Result<Option<RecordingIdentity>> {
+    ) -> Result<Option<ListeningIdentity>> {
         use super::Locator;
         use crate::cache::Stamp;
         let track = &recording.track;
@@ -215,7 +215,7 @@ impl Store {
         let (key, name) = release.map_or((None, track.album.clone()), |(id, label)| {
             (Some(format!("album:{id}")), label)
         });
-        Ok(Some(RecordingIdentity {
+        Ok(Some(ListeningIdentity {
             track: id,
             release: key,
             album: name,

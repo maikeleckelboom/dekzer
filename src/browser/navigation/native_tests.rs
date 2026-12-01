@@ -198,7 +198,7 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
                             browser.pending = Some(Pending {
                                 bookmark: Bookmark::default(),
                                 target: Some(RowKey::Key(7)),
-                                recording: true,
+                                reveal_track: true,
                             });
                             tree::tests::finish_filtered_arrival(browser, cx);
                         });

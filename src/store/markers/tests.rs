@@ -44,7 +44,7 @@ fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner()
         baseline
             .segments
             .iter()
-            .all(|b| b.as_ref().unwrap().recording.is_none())
+            .all(|b| b.as_ref().unwrap().track_id.is_none())
     );
     assert_eq!(
         store
@@ -139,7 +139,7 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     let list = store.program_markers(&p, &|| true)?;
     let bound = list.segments[0].as_ref().unwrap();
     let marker = &list.markers[0].marker;
-    let owner = bound.recording.unwrap();
+    let owner = bound.track_id.unwrap();
     let moved = folder.join("renamed.wav");
     fs::rename(&original, &moved)?;
     assert_eq!(scan(&mut store)?.relocated, 1);
@@ -152,7 +152,7 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     fs::rename(&moved, &offline)?;
     scan(&mut store)?;
     assert_eq!(
-        store.markers_for_recording(owner)?,
+        store.markers_for_track(owner)?,
         std::slice::from_ref(marker)
     );
     fs::rename(&offline, &moved)?;
@@ -197,7 +197,7 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     assert!(store.program_markers(&p, &|| true)?.markers.is_empty());
     store.remove_root(root)?;
     assert_eq!(
-        store.markers_for_recording(owner)?,
+        store.markers_for_track(owner)?,
         std::slice::from_ref(marker)
     );
     Ok(())
@@ -309,7 +309,7 @@ fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_marke
                 .is_err()
         );
         assert_eq!(
-            store.markers_for_recording(b.library_id.unwrap())?,
+            store.markers_for_track(b.library_id.unwrap())?,
             std::slice::from_ref(marker)
         );
     }

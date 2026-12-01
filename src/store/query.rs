@@ -5,7 +5,7 @@
 //! collection costs one indexed scan and a sort per search or sort change.
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
-use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId};
+use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId, TrackLookup};
 use crate::library::{DiscTrack, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
@@ -598,9 +598,16 @@ impl Store {
     }
 
     pub fn registered_disc(&self, track: &Track) -> Result<Option<RegisteredDisc>> {
-        let key = match track.library_id {
-            Some(key) => Some(key),
-            None => self.find(&super::Locator::of(track))?,
+        self.registered_disc_for(&TrackLookup::from(track))
+    }
+
+    pub(crate) fn registered_disc_for(
+        &self,
+        lookup: &TrackLookup,
+    ) -> Result<Option<RegisteredDisc>> {
+        let key = match lookup {
+            TrackLookup::Id(key) => Some(*key),
+            TrackLookup::Locator(locator) => self.find(locator)?,
         };
         let Some(key) = key else { return Ok(None) };
         let disc = self
@@ -626,8 +633,8 @@ impl Store {
             })
             .optional()?;
         anyhow::ensure!(
-            track.library_id.is_none() || disc.is_some(),
-            "The selected recording is unavailable."
+            !matches!(lookup, TrackLookup::Id(_)) || disc.is_some(),
+            "The selected track is unavailable."
         );
         Ok(disc.flatten())
     }
