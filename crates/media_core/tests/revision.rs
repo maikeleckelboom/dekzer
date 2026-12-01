@@ -46,7 +46,7 @@ fn container_revision_reads_the_middle_and_resists_competing_writers() -> io::Re
 
 // Small synthetic FLAC from the legacy deterministic stem fixture. Append
 // a standard picture block while retaining all existing metadata and frames.
-fn attach_picture(mut flac: Vec<u8>, picture: &[u8]) -> Vec<u8> {
+fn attach_block(mut flac: Vec<u8>, kind: u8, body: Vec<u8>) -> Vec<u8> {
     let mut pos = 4;
     loop {
         let last = flac[pos] & 128 != 0;
@@ -56,6 +56,13 @@ fn attach_picture(mut flac: Vec<u8>, picture: &[u8]) -> Vec<u8> {
             break;
         }
     }
+    let mut header = (body.len() as u32).to_be_bytes();
+    header[0] = 128 | kind;
+    flac.splice(pos..pos, header.into_iter().chain(body));
+    flac
+}
+
+fn attach_picture(flac: Vec<u8>, picture: &[u8]) -> Vec<u8> {
     let mut body = 3u32.to_be_bytes().to_vec();
     body.extend(9u32.to_be_bytes());
     body.extend(b"image/png");
@@ -63,10 +70,7 @@ fn attach_picture(mut flac: Vec<u8>, picture: &[u8]) -> Vec<u8> {
         body.extend(field.to_be_bytes());
     }
     body.extend(picture);
-    let mut header = (body.len() as u32).to_be_bytes();
-    header[0] = 128 | 6;
-    flac.splice(pos..pos, header.into_iter().chain(body));
-    flac
+    attach_block(flac, 6, body)
 }
 
 #[test]
@@ -90,7 +94,19 @@ fn picture_edits_preserve_flac_audio_and_its_decoded_timeline() -> io::Result<()
         ))
     };
     let (container, audio, pcm) = measure(flac)?;
-    assert!(matches!(audio, AudioRevision::FlacAudioV1(_)));
+    let comment = |field: &[u8]| {
+        let mut bytes = vec![0; 4]; // empty vendor
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend((field.len() as u32).to_le_bytes());
+        bytes.extend(field);
+        attach_block(flac.to_vec(), 4, bytes)
+    };
+    assert_eq!(measure(&comment(b"ARTIST=Corrected credit"))?.1, audio);
+    assert_ne!(
+        measure(&comment(b"WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x3"))?.1,
+        audio
+    );
+    assert!(matches!(audio, AudioRevision::FlacAudioV2(_)));
     let edited = attach_picture(flac.to_vec(), b"picture payload");
     let (changed, equivalent, decoded) = measure(&edited)?;
     assert_ne!(container, changed);

@@ -16,7 +16,7 @@ pub(super) fn revisions(
     let mut input = BufReader::with_capacity(128 << 10, file);
     let mut raw = Sha256::new();
     let mut flac = Sha256::new();
-    flac.update(b"Dekzer native FLAC audio v1\0");
+    flac.update(b"Dekzer native FLAC audio v2\0");
     let mut qualified = false;
     let mut wave = None;
     if remaining >= 4 {
@@ -44,15 +44,26 @@ pub(super) fn revisions(
                 {
                     break;
                 }
-                // Preserve all interpretation-bearing blocks verbatim. Ignore
-                // only PADDING and PICTURE. Normalize the final-block bit.
-                let audio = if matches!(kind, 1 | 6) {
-                    None
+                // Normalize only metadata with a known presentation-neutral
+                // meaning. Unknown comments can describe channel layout or
+                // decoder conventions, so retain their entire block.
+                if kind == 4 && size <= 256 * 1024 {
+                    let mut comment = vec![0; size as usize];
+                    input.read_exact(&mut comment)?;
+                    raw.update(&comment);
+                    if descriptive_comments(&comment) != Some(true) {
+                        flac.update([kind, header[1], header[2], header[3]]);
+                        flac.update(&comment);
+                    }
                 } else {
-                    flac.update([kind, header[1], header[2], header[3]]);
-                    Some(&mut flac)
-                };
-                consume(&mut input, size, &mut raw, audio, alive)?;
+                    let audio = if matches!(kind, 1 | 6) {
+                        None
+                    } else {
+                        flac.update([kind, header[1], header[2], header[3]]);
+                        Some(&mut flac)
+                    };
+                    consume(&mut input, size, &mut raw, audio, alive)?;
+                }
                 remaining -= size;
                 if header[0] & 128 != 0 {
                     if remaining >= 2 {
@@ -85,11 +96,47 @@ pub(super) fn revisions(
         if let Some(wave) = wave {
             AudioRevision::PcmWaveV1(wave)
         } else if qualified {
-            AudioRevision::FlacAudioV1(flac.finalize().into())
+            AudioRevision::FlacAudioV2(flac.finalize().into())
         } else {
             AudioRevision::Container(revision)
         },
     ))
+}
+
+fn descriptive_comments(mut body: &[u8]) -> Option<bool> {
+    fn count(input: &mut &[u8]) -> Option<usize> {
+        Some(u32::from_le_bytes(*input.split_off(..4)?.first_chunk()?) as usize)
+    }
+    let vendor = count(&mut body)?;
+    body.split_off(..vendor)?;
+    let fields = count(&mut body)?;
+    for _ in 0..fields {
+        let length = count(&mut body)?;
+        let field = body.split_off(..length)?;
+        let eq = field.iter().position(|&b| b == b'=')?;
+        if ![
+            "TITLE",
+            "ARTIST",
+            "ALBUM",
+            "ALBUMARTIST",
+            "TRACKNUMBER",
+            "DISCNUMBER",
+            "DATE",
+            "GENRE",
+            "COMMENT",
+            "ENCODER",
+            "COPYRIGHT",
+            "COMPOSER",
+            "TRACKTOTAL",
+            "DISCTOTAL",
+        ]
+        .iter()
+        .any(|key| field[..eq].eq_ignore_ascii_case(key.as_bytes()))
+        {
+            return Some(false);
+        }
+    }
+    Some(body.is_empty())
 }
 
 /// Qualify ordinary PCM/IEEE-float WAVE only. Keep the entire format chunk
