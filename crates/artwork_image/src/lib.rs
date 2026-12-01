@@ -18,11 +18,20 @@ pub fn thumbnail_path(path: &Path, edge: u32) -> Option<DynamicImage> {
     from_file(File::open(path).ok()?, edge)
 }
 pub fn from_file(file: File, edge: u32) -> Option<DynamicImage> {
+    let length = file.metadata().ok()?.len();
+    from_range(file, 0, length, edge)
+}
+/// Decode one verified embedded payload without materializing its audio container.
+pub fn from_range(file: File, offset: u64, length: u64, edge: u32) -> Option<DynamicImage> {
     let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > ENCODED_LIMIT || !(1..=512).contains(&edge) {
+    if !metadata.is_file()
+        || length > ENCODED_LIMIT
+        || offset.checked_add(length)? > metadata.len()
+        || !(1..=512).contains(&edge)
+    {
         return None;
     }
-    let mut reader = Input::new(file, metadata.len()).ok()?;
+    let mut reader = Input::new(file, offset, length).ok()?;
     let header = reader.fill_buf().ok()?;
     let image = if header.starts_with(b"\xff\xd8\xff") {
         jpeg(reader)?

@@ -82,6 +82,18 @@ fn main() {
         }
         return;
     }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-pictures")) {
+        match artwork::picture::inspect(args)
+            .and_then(|report| Ok(serde_json::to_string_pretty(&report)?))
+        {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-edit")) {
         if let Err(error) = artwork::edit(args) {
             eprintln!("{error:#}");

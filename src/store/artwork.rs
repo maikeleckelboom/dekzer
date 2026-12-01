@@ -46,6 +46,17 @@ fn grouped(
     Ok(out)
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct PictureSource {
+    pub id: Option<i64>,
+    pub path: PathBuf,
+}
+#[derive(Default, serde::Serialize)]
+pub(crate) struct PictureSources {
+    pub files: Vec<PictureSource>,
+    pub more: bool,
+}
+
 impl Store {
     pub(crate) fn artwork_snapshot(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(self.db.unchecked_transaction()?)
@@ -108,6 +119,44 @@ impl Store {
             folders.push((n, path));
         }
         Ok(folders)
+    }
+
+    pub(crate) fn picture_sources(&self, member: super::AlbumId) -> Result<PictureSources> {
+        use super::musical_owners::{CURRENT_MEMBERS, OwnerKind, current_owner};
+        let owner = current_owner(&self.db, member, OwnerKind::Release)?;
+        let sql=format!("SELECT DISTINCT f.id,f.path FROM ({CURRENT_MEMBERS}) m JOIN tracks t ON t.id=m.track_id
+            JOIN files f ON f.id=t.source WHERE m.owner_id=?1 AND f.present=1 ORDER BY f.id LIMIT 513");
+        let mut stmt = self.db.prepare_cached(&sql)?;
+        let mut files = stmt
+            .query_map([owner], |r| {
+                Ok(PictureSource {
+                    id: r.get(0)?,
+                    path: PathBuf::from(r.get::<_, String>(1)?),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = files.len() > 512;
+        files.truncate(512);
+        Ok(PictureSources { files, more })
+    }
+    pub(crate) fn picture_source(
+        &self,
+        member: super::AlbumId,
+        kind: super::musical_owners::OwnerKind,
+        file: i64,
+    ) -> Result<Option<PathBuf>> {
+        use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+        use rusqlite::OptionalExtension;
+        let owner = current_owner(&self.db, member, kind)?;
+        let sql=format!("SELECT f.path FROM files f WHERE f.id=?1 AND f.present=1 AND EXISTS(
+             SELECT 1 FROM ({CURRENT_MEMBERS}) m JOIN tracks t ON t.id=m.track_id WHERE m.owner_id=?2 AND t.source=f.id)");
+        Ok(self
+            .db
+            .prepare_cached(&sql)?
+            .query_row(params![file, owner], |r| {
+                Ok(PathBuf::from(r.get::<_, String>(0)?))
+            })
+            .optional()?)
     }
 
     pub(crate) fn artwork_parent(

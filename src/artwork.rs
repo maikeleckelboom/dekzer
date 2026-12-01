@@ -3,6 +3,7 @@
 pub mod identity;
 mod inspection;
 mod inventory;
+pub(crate) mod picture;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 
@@ -73,11 +74,23 @@ impl CoverFile {
         })
     }
     pub(crate) fn selected(selection: crate::store::artwork_edits::SelectedArtwork) -> Self {
-        let path = selection.root.join(&selection.relative);
-        let stamp = crate::cache::Stamp::read(&path).unwrap_or(crate::cache::Stamp {
-            bytes: 0,
-            modified: 0,
+        let path = selection.picture_source.clone().or_else(|| {
+            let path = &selection.relative;
+            (matches!(picture::PictureLocator::parse(path), Ok(None))
+                && !path.as_os_str().is_empty()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))))
+            .then(|| selection.root.join(path))
         });
+        let stamp = path
+            .as_deref()
+            .and_then(crate::cache::Stamp::read)
+            .unwrap_or(crate::cache::Stamp {
+                bytes: 0,
+                modified: 0,
+            });
+        let path = path.unwrap_or_default();
         Self {
             path,
             stamp,
@@ -401,13 +414,21 @@ impl Thumbnail {
         let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
         let image = if let Some(selected) = file.selected.as_ref() {
-            let source = inspection::open_scoped(&selected.root, &selected.relative).ok()?;
-            if *source.revision().as_bytes() != selected.digest {
+            let source = match picture::PictureLocator::parse(&selected.relative).ok()? {
+                Some(locator) => picture::VerifiedImage::embedded(
+                    selected.picture_source.as_ref()?,
+                    &locator,
+                    &crate::store::artwork_edits::hex(&selected.digest),
+                )
+                .ok()?,
+                None => picture::VerifiedImage::external(
+                    inspection::open_scoped(&selected.root, &selected.relative).ok()?,
+                ),
+            };
+            if source.digest() != &selected.digest {
                 return None;
             }
-            let image = rendition::from_file(source.reader().ok()?, edge)?;
-            source.revalidate().ok()?;
-            image
+            source.thumbnail(edge)?
         } else if file.embedded {
             embedded_thumbnail(&file.path, edge)?
         } else {

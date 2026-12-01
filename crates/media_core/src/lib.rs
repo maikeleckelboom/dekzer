@@ -1,6 +1,8 @@
 //! File-backed audio for workers, analysis tools and playback adapters.
 //! Probe once, inspect the audio streams, then transfer ownership to one reader.
 //! All offsets on an AudioReader are frames on the selected presentation timeline.
+mod picture;
+pub use picture::{FlacPicture, PictureInput};
 mod preparation;
 pub use preparation::PreparationCache;
 mod revision;
