@@ -7,6 +7,15 @@ mod preparation;
 pub use preparation::PreparationCache;
 mod revision;
 pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedSource};
+
+/// Nearest source frame on the selected stream for a 75 Hz CD timecode.
+pub fn frame_at_cd_tick(tick: u64, sample_rate: u32) -> Option<u64> {
+    let frame = (u128::from(tick) * u128::from(sample_rate) + 37) / 75;
+    (sample_rate != 0)
+        .then(|| u64::try_from(frame).ok())
+        .flatten()
+}
+
 mod flac;
 mod input;
 mod linear;

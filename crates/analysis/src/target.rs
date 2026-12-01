@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use media_core::VerifiedSource;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -86,9 +86,8 @@ impl BoundSource {
 
     pub fn target(&self, span: CueSpan) -> Result<Target> {
         let frame = |tick| -> Result<u64> {
-            Ok(u64::try_from(
-                (u128::from(tick) * u128::from(self.stream.rate) + 37) / 75,
-            )?)
+            media_core::frame_at_cd_tick(tick, self.stream.rate)
+                .context("CD timecode exceeds the stream timeline")
         };
         self.frames(
             frame(span.start)?,

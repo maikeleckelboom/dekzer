@@ -22,7 +22,9 @@ pub struct PlaybackReader {
     pub(crate) playback_probe: Option<std::time::Instant>,
 }
 pub fn disc_frame(tick: u64, rate: u32) -> usize {
-    ((u128::from(tick) * u128::from(rate) + 37) / 75) as usize
+    media_core::frame_at_cd_tick(tick, rate)
+        .and_then(|frame| usize::try_from(frame).ok())
+        .unwrap_or(usize::MAX)
 }
 impl PlaybackReader {
     #[cfg(test)]
