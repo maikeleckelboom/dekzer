@@ -31,6 +31,7 @@ use std::{
 
 mod camera;
 mod cursor;
+pub(crate) mod markers;
 mod wave;
 use crate::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
@@ -68,6 +69,8 @@ pub enum PlayerEvent {
     OutputChanged,
     WaveChanged,
     WaveEvidence,
+    /// The current program's personal marker snapshot was invalidated or published.
+    MarkersChanged,
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
 }
@@ -131,6 +134,7 @@ pub struct Player {
     /// The title bar's master output meter.
     output_meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
+    markers: markers::Markers,
     pub status: Status,
     queue: Arc<Queue>,
     pub volume: f32,
@@ -177,6 +181,7 @@ impl Player {
         full_cd: bool,
         transport: Rc<Transport>,
         motion: crate::panels::waveform::Motion,
+        catalog: &Entity<crate::catalog::Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
         let host = cx
@@ -207,6 +212,7 @@ impl Player {
         })
         .detach();
         let (analysis, updates) = Analysis::new(host);
+        let markers = markers::Markers::new(catalog, cx);
         cx.spawn(async move |this, cx| {
             while let Ok((generation, event)) = updates.recv().await {
                 if this
@@ -225,6 +231,7 @@ impl Player {
             transport,
             output_meter,
             wave_strip,
+            markers,
             status: Status::default(),
             queue: Arc::default(),
             volume,
@@ -688,7 +695,8 @@ impl Render for Player {
                 )
                 .accessibility_label("Now Playing actions")
                 .tooltip("Now Playing actions")
-                .dropdown_menu(move |menu, _, _| {
+                .dropdown_menu(move |menu, _, cx| {
+                    let menu = Player::marker_menu(&player, menu, None, cx);
                     let menu = menu.when_some(source.as_ref(), |menu, label| {
                         menu.item(PopupMenuItem::label(format!("Started from {label}")))
                             .separator()

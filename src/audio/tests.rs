@@ -1717,6 +1717,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     let stamp = crate::cache::Stamp::read(&path).unwrap();
     let seek = |origin, seconds| {
         Command::SeekProgram(Box::new(ProgramSeek {
+            marker: None,
             origin,
             program: tracks.clone(),
             chapter: 1,
@@ -1779,6 +1780,83 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     e.command(fresh).unwrap();
     assert_eq!((e.status.entry, e.queue.revision), (Some(origin), revision));
     assert_eq!(e.queue.entries.len(), 1);
+}
+
+#[test]
+fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> anyhow::Result<()> {
+    use crate::store::{Store, markers::MarkerEdit};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("cue.wav");
+    fixture(&path, 32000, 32000);
+    let track = Arc::new(Track::file(path));
+    let program = crate::timeline::Program::resolve(&track, DiscContext::default(), None)?;
+    let segment = &program.segments[0];
+    let mut store = Store::memory();
+    let snapshot = store.program_markers(&program, &|| true)?;
+    store.edit_marker(
+        segment,
+        snapshot.segments[0].as_ref().unwrap(),
+        MarkerEdit::Create {
+            name: "Break".into(),
+            frame: 8000,
+            color: 0,
+        },
+        &|| true,
+    )?;
+    let snapshot = store.program_markers(&program, &|| true)?;
+    let lease = store.verify_marker(
+        segment,
+        snapshot.segments[0].as_ref().unwrap(),
+        &snapshot.markers[0].marker,
+        &|| true,
+    )?;
+
+    let mut engine = Engine::default();
+    engine
+        .queue
+        .replace([track.clone()].into_iter().collect(), 0);
+    engine.select(Some(0), 0.);
+    engine.refresh_flags();
+    let origin = engine.status.entry.unwrap();
+    let identity = engine.status.playback_identity().unwrap();
+    let shared = Shared {
+        status: engine.status.clone(),
+        queue: Arc::new(engine.queue.clone()),
+    };
+    let (commands, rx) = Commands::channel(Arc::new(Mutex::new(shared)), 3);
+    let verified = ProgramSeek {
+        marker: Some(MarkerSeek {
+            identity,
+            preparation: commands.preparation_revision(),
+            media: lease,
+        }),
+        origin,
+        program: vec![track].into(),
+        chapter: 0,
+        source_revision: segment.source.stamp.clone(),
+        sheet_revision: None,
+        seconds: 0.25,
+        duration: 1.,
+    };
+    // The superseding seek has a FIFO slot, but no updated status has reached the UI.
+    commands.send(Command::SeekTo(0.5))?;
+    commands.send(Command::SeekProgram(Box::new(verified.clone())))?;
+    assert!(matches!(
+        rx.try_recv()?
+            .pending
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .command,
+        Command::SeekTo(0.5)
+    ));
+    assert!(rx.try_recv().is_err());
+    // Check again on the transport if the queue/musical position changed after enqueue.
+    engine.status.seek_revision += 1;
+    engine.seek_program(&verified)?;
+    assert_eq!(engine.status.position, 0.);
+    Ok(())
 }
 
 #[test]

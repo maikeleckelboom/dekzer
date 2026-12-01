@@ -97,6 +97,7 @@ gpui_kit::actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
+    crate::player::markers::bind_keys(cx);
     output::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-w", ToggleWaveform, Some("Dekzer && !Input")),
@@ -301,6 +302,7 @@ impl Workspace {
                 saved.full_cd,
                 transport.clone(),
                 wave_motion.clone(),
+                &catalog,
                 cx,
             )
         });
@@ -460,6 +462,7 @@ impl Workspace {
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
+                | PlayerEvent::MarkersChanged
                 | PlayerEvent::WaveEvidence => {}
             }),
             cx.observe_window_visibility(window, |s: &mut Self, visibility, _, cx| {
