@@ -133,7 +133,7 @@ pub struct Prepared {
 /// Reads and bounds an image the listener chose. The original is only read.
 /// The caller holds a permit of the shared decoder budget.
 pub fn prepare(path: &Path) -> Option<Prepared> {
-    let image = crate::artwork::decode(&crate::artwork::file_bytes(path)?, STORED_EDGE)?;
+    let image = crate::artwork::rendition::thumbnail_path(path, STORED_EDGE)?;
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     let png = png.into_inner();

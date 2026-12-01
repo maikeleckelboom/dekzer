@@ -1150,6 +1150,8 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     folder: folder.join(format!("CD {number}")),
                     cover: None,
                     cue_image: None,
+                    selected_disc: None,
+                    selected_release: None,
                     count: 0,
                     duration: 0.,
                     complete: true,

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/media_core", "crates/release_structure"]
+members = ["crates/media_core", "crates/release_structure", "crates/artwork_image"]
 resolver = "3"
 
 [package]
@@ -40,6 +40,7 @@ media-core = { path = "crates/media_core" }
 release-structure = { path = "crates/release_structure" }
 encoding_rs = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+artwork-image = { path = "crates/artwork_image" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "hooks"] }
 chrono = "=0.4.45"
 

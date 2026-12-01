@@ -110,6 +110,42 @@ impl Store {
         Ok(folders)
     }
 
+    pub(crate) fn artwork_parent(
+        &self,
+        album: super::AlbumId,
+        folder: &std::path::Path,
+    ) -> Result<Option<PathBuf>> {
+        let Some(parent) = crate::release::artwork::single_disc_parent(folder) else {
+            return Ok(None);
+        };
+        let (root, registered): (i64, String) = self.db.query_row(
+            "SELECT r.id,r.path FROM albums a JOIN roots r ON r.id=a.root_id WHERE a.id=?1",
+            [album],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if !crate::library::within(parent, std::path::Path::new(&registered)) {
+            return Ok(None);
+        }
+        let base = super::path_key(parent);
+        let sep = std::path::MAIN_SEPARATOR;
+        let prefix = format!("{}{sep}", base.trim_end_matches(sep));
+        let end = format!(
+            "{}{}",
+            base.trim_end_matches(sep),
+            char::from(sep as u8 + 1)
+        );
+        let other: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM albums a WHERE a.root_id=?1 AND a.id<>?2 AND
+            ((substr(a.sort_key,1,instr(a.sort_key,char(1))-1) >= ?3
+              AND substr(a.sort_key,1,instr(a.sort_key,char(1))-1) < ?4)
+             OR substr(a.sort_key,1,instr(a.sort_key,char(1))-1)=?5)
+            AND EXISTS(SELECT 1 FROM tracks t WHERE t.album_id=a.id AND t.present=1))",
+            params![root, album, prefix, end, base],
+            |r| r.get(0),
+        )?;
+        Ok((!other).then(|| parent.to_owned()))
+    }
+
     /// Each playlist's candidates, or only `only`'s, in entry order. A
     /// release is represented by its first present entry; entries whose
     /// recording is missing are passed over until they return.

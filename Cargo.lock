@@ -254,6 +254,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
+name = "artwork-image"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "tempfile",
+ "zune-core 0.5.3",
+ "zune-jpeg 0.5.15",
+]
+
+[[package]]
 name = "as-raw-xcb-connection"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1273,6 +1283,7 @@ name = "dekzer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "artwork-image",
  "async-channel",
  "async-lock",
  "chrono",

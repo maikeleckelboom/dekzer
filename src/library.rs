@@ -405,7 +405,10 @@ pub fn browse_files(
 
 /// The folder's cover image, by the same preference as a folder listing.
 pub fn find_cover(dir: &Path) -> Option<PathBuf> {
-    COVERS.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    cover_paths(dir).find(|p| p.is_file())
+}
+pub(crate) fn cover_paths(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    COVERS.iter().map(|n| dir.join(n))
 }
 
 const COVERS: [&str; 6] = [
