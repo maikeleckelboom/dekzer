@@ -3,6 +3,7 @@
 mod digest;
 #[cfg(windows)]
 mod journal;
+mod mpeg;
 mod object;
 
 use crate::{MediaSource, check_active, invalid, unsupported};
@@ -29,12 +30,13 @@ pub enum AudioRevision {
     Container(ContainerRevision),
     FlacAudioV2([u8; 32]),
     PcmWaveV1([u8; 32]),
+    Mp3AudioV1([u8; 32]),
 }
 impl AudioRevision {
     pub fn as_bytes(&self) -> &[u8; 32] {
         match self {
             Self::Container(revision) => revision.as_bytes(),
-            Self::FlacAudioV2(bytes) | Self::PcmWaveV1(bytes) => bytes,
+            Self::FlacAudioV2(bytes) | Self::PcmWaveV1(bytes) | Self::Mp3AudioV1(bytes) => bytes,
         }
     }
     pub fn scheme(&self) -> &'static str {
@@ -42,6 +44,7 @@ impl AudioRevision {
             Self::Container(_) => "container-sha256-v1",
             Self::FlacAudioV2(_) => "flac-audio-sha256-v2",
             Self::PcmWaveV1(_) => "pcm-wave-sha256-v1",
+            Self::Mp3AudioV1(_) => "mp3-audio-sha256-v1",
         }
     }
 }

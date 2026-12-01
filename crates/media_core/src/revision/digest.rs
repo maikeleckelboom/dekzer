@@ -19,6 +19,7 @@ pub(super) fn revisions(
     flac.update(b"Dekzer native FLAC audio v2\0");
     let mut qualified = false;
     let mut wave = None;
+    let mut mpeg = None;
     if remaining >= 4 {
         let mut marker = [0; 4];
         input.read_exact(&mut marker)?;
@@ -26,6 +27,8 @@ pub(super) fn revisions(
         raw.update(marker);
         if marker == *b"RIFF" {
             wave = wave_revision(&mut input, &mut remaining, &mut raw, alive)?;
+        } else if marker.starts_with(b"ID3") || super::mpeg::frame_bytes(marker).is_some() {
+            mpeg = super::mpeg::revision(marker, &mut input, &mut remaining, &mut raw, alive)?;
         } else if marker == *b"fLaC" {
             for index in 0..128 {
                 if remaining < 4 {
@@ -93,7 +96,9 @@ pub(super) fn revisions(
     let revision = ContainerRevision(raw.finalize().into());
     Ok((
         revision,
-        if let Some(wave) = wave {
+        if let Some(mpeg) = mpeg {
+            AudioRevision::Mp3AudioV1(mpeg)
+        } else if let Some(wave) = wave {
             AudioRevision::PcmWaveV1(wave)
         } else if qualified {
             AudioRevision::FlacAudioV2(flac.finalize().into())
