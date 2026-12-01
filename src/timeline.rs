@@ -1,10 +1,12 @@
 //! Authored listening time. Frame zero is the decoder's trimmed source origin.
+mod file_change;
 use crate::{
     cache::{Cache, Revision, Stamp},
     library::{DiscContext, Track, TrackList},
     playback_reader::{PlaybackReader, disc_frame},
 };
 use anyhow::{Context, Result, ensure};
+pub(crate) use file_change::FileChange;
 use kira::sound::streaming::Decoder;
 use rusqlite::params;
 use std::{
@@ -137,6 +139,7 @@ impl Source {
 pub struct Segment {
     pub track: Arc<Track>,
     pub source: Arc<Source>,
+    pub(crate) source_change: Option<FileChange>,
     pub frames: Range<usize>,
     pub time: Range<u64>,
 }
@@ -279,17 +282,22 @@ impl Program {
         kind: ProgramKind,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        let mut sources = HashMap::<PathBuf, Arc<Source>>::new();
+        let mut sources = HashMap::<PathBuf, (Arc<Source>, Option<FileChange>)>::new();
         let mut segments = Vec::new();
         let mut duration = 0u64;
         for t in tracks {
             ensure!(current(), "Program preparation canceled");
-            let source = match sources.get(&t.source) {
+            let (source, source_change) = match sources.get(&t.source) {
                 Some(s) => s.clone(),
                 None => {
+                    let change = FileChange::read(&t.source);
                     let s = Arc::new(describe(&t.source, sheet.as_ref(), cache, current)?);
-                    sources.insert(t.source.clone(), s.clone());
-                    s
+                    ensure!(
+                        change == FileChange::read(&t.source),
+                        "Media source changed"
+                    );
+                    sources.insert(t.source.clone(), (s.clone(), change));
+                    (s, change)
                 }
             };
             let frames = source.playable(t).context("Invalid chapter boundary")?;
@@ -302,6 +310,7 @@ impl Program {
             segments.push(Segment {
                 track: t.clone(),
                 source,
+                source_change,
                 frames,
                 time: start..duration,
             });

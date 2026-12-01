@@ -1033,19 +1033,23 @@ fn enrich(
 
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
-pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str)) -> Result<()> {
+pub(super) fn adopt(
+    db: &mut Connection,
+    t: &Track,
+    mut touched: impl FnMut(&str),
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
     let mut sources = HashMap::new();
     let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.disc {
         None => (
             vec![Arc::new(t.clone())],
-            FileInfo::audio(&t.source, None, &|| true)
+            FileInfo::audio(&t.source, None, alive)
                 .with_context(|| format!("{} is not available", t.source.display()))?,
         ),
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) =
-                read_sheet(&mut reader, &d.sheet, None, &mut sources, &|| true)?;
+            let (program, anchor) = read_sheet(&mut reader, &d.sheet, None, &mut sources, alive)?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1059,9 +1063,10 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
     ensure!(groups.len() == 1, "{} could not be read", t.title);
     let group = groups.remove(0);
     for track in &group.tracks {
+        ensure!(alive(), super::Canceled);
         if track.source != anchor.path
             && !sources.contains_key(&track.source)
-            && let Some(info) = FileInfo::audio(&track.source, None, &|| true)
+            && let Some(info) = FileInfo::audio(&track.source, None, alive)
         {
             sources.insert(track.source.clone(), info);
         }
@@ -1085,6 +1090,7 @@ pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str
         tx.execute("UPDATE tracks SET present = 0 WHERE anchor = (SELECT id FROM files WHERE path_key = ?1)", [&anchor.key])?;
     }
     write_group(&tx, &group, &tracks, &anchor, &source, cover.as_deref(), 0)?;
+    ensure!(alive(), super::Canceled);
     tx.commit()?;
     touched(&anchor.key);
     for source in sources.values() {
