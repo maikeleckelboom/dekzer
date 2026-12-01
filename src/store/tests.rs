@@ -934,6 +934,59 @@ fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_da
 }
 
 #[test]
+fn filtered_releases_keep_the_position_of_their_first_authored_disc() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    releases(&music);
+    for (folder, year) in [
+        ("Vol I/CD1", 2005),
+        ("Vol I/CD2", 1995),
+        ("Vol II/CD1", 1995),
+        ("Vol II/CD2", 1995),
+    ] {
+        let path = music.join(folder).join("disc.cue");
+        let body = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("REM DATE {year}\n{body}")).unwrap();
+    }
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index(&mut store, root);
+    let query = Query {
+        scope: Scope::Library(Some(root)),
+        search: "year:1995".into(),
+        order: None,
+    };
+    let (listing, groups) = store.table_listing(&query, true, None).unwrap();
+    let expected = ["Vol II (CD1)", "Vol II (CD2)", "Vol I (CD2)"];
+    assert_eq!(
+        groups.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    let shelf = store.collection_albums(query.scope, &query.search).unwrap();
+    assert_eq!(
+        shelf.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    let mut catalog = Vec::new();
+    store
+        .visit_releases(&query.search, |album| {
+            catalog.push(album.title);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(catalog, expected);
+    let keys: Vec<_> = groups
+        .iter()
+        .flat_map(|a| store.disc_keys(Scope::Album(a.id)).unwrap())
+        .collect();
+    assert_eq!(listing.keys, keys);
+    assert_eq!(
+        store.collection_keys(query.scope, query.search).unwrap(),
+        keys
+    );
+}
+
+#[test]
 fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Music");

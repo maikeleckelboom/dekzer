@@ -283,6 +283,13 @@ struct ReleaseContents {
     discs: Vec<AlbumId>,
 }
 
+// A release keeps the sort position of its first authored disc even when
+// the track filter excludes every recording on that disc.
+const FAMILY_JOIN: &str = "LEFT JOIN albums family ON family.id = coalesce(d.first_id, al.id)";
+const FAMILY_ORDER: &str = "family.id IS NULL, coalesce(family.year, 4294967295),
+    family.sort_key, family.id, d.number";
+const TRACK_ORDER: &str = "t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id";
+
 enum ListingContext<'a> {
     FlatTable {
         child: Option<Scope>,
@@ -290,7 +297,7 @@ enum ListingContext<'a> {
     },
     Default,
     Release(&'a [AlbumId]),
-    Collection(&'a HashMap<AlbumId, usize>),
+    Collection,
 }
 
 pub struct RegisteredDisc {
@@ -339,34 +346,20 @@ impl Store {
     /// Follow the same structural order as the collection shelf, retaining
     /// its search and including loose recordings in authored collection play.
     pub fn collection_keys(&self, scope: Scope, search: String) -> Result<Vec<i64>> {
-        let root = match scope {
-            Scope::Library(root) => root,
-            _ => anyhow::bail!("Expected a collection scope"),
-        };
-        let snapshot = self.db.unchecked_transaction()?;
-        let albums = self.album_structure(root)?;
-        let mut ranks = HashMap::with_capacity(albums.len());
-        for item in crate::release::ordered(
-            albums
-                .iter()
-                .map(|a| a.release.as_ref().map(|m| (m.first, m.number))),
-        ) {
-            for &i in item.indices() {
-                ranks.insert(albums[i].id, ranks.len());
-            }
-        }
-        let keys = self
+        anyhow::ensure!(
+            matches!(scope, Scope::Library(_)),
+            "Expected a collection scope"
+        );
+        Ok(self
             .listing_in_order(
                 &Query {
                     scope,
                     search,
                     order: None,
                 },
-                ListingContext::Collection(&ranks),
+                ListingContext::Collection,
             )?
-            .keys;
-        snapshot.commit()?;
-        Ok(keys)
+            .keys)
     }
 
     fn listing_in_order(&self, q: &Query, context: ListingContext<'_>) -> Result<Listing> {
@@ -484,18 +477,26 @@ impl Store {
             }
         };
         filter.extend(Term::parse(&q.search).iter().map(|t| t.sql(&mut args)));
+        let (family_join, default) = if matches!(context, ListingContext::Collection) {
+            (
+                format!("LEFT JOIN release_discs d ON d.album_id = al.id {FAMILY_JOIN}"),
+                format!("{FAMILY_ORDER}, {TRACK_ORDER}"),
+            )
+        } else {
+            (String::new(), default.to_owned())
+        };
         let order = match q.order {
             Some((o, desc)) => format!(
                 "{} {}, {default}",
                 order_sql(o),
                 if desc { "DESC" } else { "ASC" }
             ),
-            None => default.into(),
+            None => default,
         };
         let page = matches!(q.scope, Scope::Album(_) | Scope::Release(_));
         let artist = if page { ", t.artist_key" } else { "" };
         let sql = format!(
-            "SELECT {key}, t.duration, t.album_id, t.id{artist} FROM {from}
+            "SELECT {key}, t.duration, t.album_id, t.id{artist} FROM {from} {family_join}
              JOIN files s ON s.id = t.source
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
@@ -509,7 +510,6 @@ impl Store {
             duration: Some(0.),
             ..Default::default()
         };
-        let mut ranked = Vec::new();
         while let Some(r) = rows.next()? {
             let key = r.get(0)?;
             if page && listing.page_artists.len() < 2 {
@@ -530,23 +530,11 @@ impl Store {
                     listing.child_row = Some((child, key));
                 }
             }
-            if let ListingContext::Collection(ranks) = context {
-                let album: Option<AlbumId> = r.get(2)?;
-                let rank = album
-                    .and_then(|id| ranks.get(&id).copied())
-                    .unwrap_or(usize::MAX);
-                ranked.push((rank, key));
-            } else {
-                listing.keys.push(key);
-            }
+            listing.keys.push(key);
             listing.duration = listing
                 .duration
                 .zip(r.get::<_, Option<f64>>(1)?)
                 .map(|(sum, d)| sum + d);
-        }
-        if matches!(context, ListingContext::Collection(_)) {
-            ranked.sort_by_key(|(rank, _)| *rank);
-            listing.keys = ranked.into_iter().map(|(_, key)| key).collect();
         }
         Ok(listing)
     }
@@ -560,25 +548,14 @@ impl Store {
     ) -> Result<(Listing, Vec<AlbumRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
         let (mut listing, sections) = match query.scope {
-            Scope::Library(_) | Scope::Artist(_) if grouped => {
-                let albums = match query.scope {
-                    Scope::Library(root) => Albums::Root(root),
-                    Scope::Artist(id) => Albums::Performed(id),
-                    _ => unreachable!(),
-                };
-                let mut sections = Vec::new();
-                self.visit_albums(albums, &query.search, None, true, |album| {
-                    sections.push(album);
-                    Ok(())
-                })?;
-                let ranks = sections
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| (a.id, i))
-                    .collect();
-                let listing = self.listing_in_order(query, ListingContext::Collection(&ranks))?;
-                (listing, sections)
-            }
+            Scope::Library(root) if grouped => (
+                self.listing_in_order(query, ListingContext::Collection)?,
+                self.album_rows(Albums::Root(root), &query.search)?,
+            ),
+            Scope::Artist(id) if grouped => (
+                self.listing_in_order(query, ListingContext::Collection)?,
+                self.album_rows(Albums::Performed(id), &query.search)?,
+            ),
             Scope::Release(first) if grouped => {
                 let release = self.release_contents(first)?;
                 (
@@ -1256,7 +1233,7 @@ impl Store {
         page: Option<(usize, usize)>,
     ) -> Result<Vec<AlbumRow>> {
         let mut rows = Vec::new();
-        self.visit_albums(albums.clone(), search, page, false, |row| {
+        self.visit_albums(albums.clone(), search, page, |row| {
             rows.push(row);
             Ok(())
         })?;
@@ -1271,7 +1248,7 @@ impl Store {
         search: &str,
         visit: impl FnMut(AlbumRow) -> Result<()>,
     ) -> Result<()> {
-        self.visit_albums(Albums::Catalog, search, None, true, visit)
+        self.visit_albums(Albums::Catalog, search, None, visit)
     }
 
     fn visit_albums(
@@ -1279,7 +1256,6 @@ impl Store {
         albums: Albums,
         search: &str,
         page: Option<(usize, usize)>,
-        families: bool,
         mut visit: impl FnMut(AlbumRow) -> Result<()>,
     ) -> Result<()> {
         let mut args: Vec<Box<dyn ToSql>> = vec![];
@@ -1333,11 +1309,11 @@ impl Store {
         filter.extend(Term::parse(search).iter().map(|t| t.sql(&mut args)));
         // Section artwork belongs to the complete CUE, independent of
         // which chapters pass the outer query's filter.
-        let family_keys = if families {
-            ", coalesce(d.first_id, al.id) AS family, coalesce(d.number, 0) AS member,
-            row_number() OVER (ORDER BY coalesce(al.year, 4294967295), al.sort_key, al.id) AS ordinal"
-        } else {
-            ""
+        let (family_join, order) = match albums {
+            Albums::Root(_) | Albums::Catalog | Albums::Artist(_) | Albums::Performed(_) => {
+                (FAMILY_JOIN, FAMILY_ORDER)
+            }
+            _ => ("", "coalesce(al.year, 4294967295), al.sort_key, al.id"),
         };
         let sql = format!(
             "SELECT al.id, al.title, al.year, al.folder, al.cover, count(t.id),
@@ -1356,29 +1332,22 @@ impl Store {
                     JOIN albums member ON member.id = sibling.album_id
                     WHERE sibling.first_id = d.first_id
                     HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
-                ) END{family_keys}
+                ) END
              FROM tracks t JOIN albums al ON al.id = t.album_id
              LEFT JOIN release_discs d ON d.album_id = al.id
+             {family_join}
              LEFT JOIN artists credit ON credit.id = al.album_artist_id
              JOIN files s ON s.id = t.source
              LEFT JOIN roots ro ON ro.id = t.root_id
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
              {} GROUP BY al.id
-             ORDER BY coalesce(al.year, 4294967295), al.sort_key, al.id{}",
+             ORDER BY {order}{}",
             where_clause(&filter),
             page.map_or_else(String::new, |(limit, offset)| format!(
                 " LIMIT {limit} OFFSET {offset}"
             )),
         );
-        // Visit complete families in the position of their first numbered
-        // member, matching the shelf's default order even for filtered CDs.
-        let sql = if families {
-            format!("WITH discs AS ({sql}) SELECT * FROM discs ORDER BY
-                first_value(ordinal) OVER (PARTITION BY family ORDER BY member, ordinal), member, ordinal")
-        } else {
-            sql
-        };
         let mut stmt = self.db.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
             let folder = PathBuf::from(r.get::<_, String>(3)?);
