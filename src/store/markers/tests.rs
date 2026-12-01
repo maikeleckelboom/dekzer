@@ -151,7 +151,10 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     let offline = dir.path().join("retained.wav");
     fs::rename(&moved, &offline)?;
     scan(&mut store)?;
-    assert_eq!(store.markers_for_recording(owner)?, [marker.clone()]);
+    assert_eq!(
+        store.markers_for_recording(owner)?,
+        std::slice::from_ref(marker)
+    );
     fs::rename(&offline, &moved)?;
     scan(&mut store)?;
     // An ordinary PCM WAVE can change metadata independently of sample content.
@@ -193,7 +196,10 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     scan(&mut store)?;
     assert!(store.program_markers(&p, &|| true)?.markers.is_empty());
     store.remove_root(root)?;
-    assert_eq!(store.markers_for_recording(owner)?, [marker.clone()]);
+    assert_eq!(
+        store.markers_for_recording(owner)?,
+        std::slice::from_ref(marker)
+    );
     Ok(())
 }
 
@@ -233,5 +239,79 @@ fn first_marker_rechecks_the_file_captured_before_the_action() -> Result<()> {
             .query_row("SELECT count(*) FROM tracks", [], |r| r.get::<_, i64>(0))?,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_markers() -> Result<()> {
+    for cue in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("music");
+        fs::create_dir(&folder)?;
+        let audio = folder.join("disc.wav");
+        fixture(&audio, 32000, 64000);
+        fixture(&folder.join("second.wav"), 44100, 44100);
+        let track = if cue {
+            let sheet = folder.join("disc.cue");
+            fs::write(
+                &sheet,
+                "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE second.wav WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00",
+            )?;
+            crate::cue::read(&sheet)?.remove(0)
+        } else {
+            Track::file(audio.clone())
+        };
+        let mut store = Store::memory();
+        let root = store.add_root(&folder)?;
+        let scan = |s: &mut Store| index_root(s, root, None, &|| true, &mut |_| {});
+        scan(&mut store)?;
+        let locator = Locator::of(&track);
+        let current = |s: &Store| -> Result<_> {
+            let id = s.find(&locator)?.context("missing catalog recording")?;
+            Ok(s.rows(crate::store::Scope::Library(Some(root)), &[id])?
+                .remove(0)
+                .track)
+        };
+        let a = current(&store)?;
+        let mut bytes = fs::read(&audio)?;
+        bytes[80001] ^= 0x7e;
+        fs::write(&audio, bytes)?;
+        scan(&mut store)?;
+        let b = current(&store)?;
+        assert_ne!(a.library_id, b.library_id);
+        let stale = Program::resolve(&a, DiscContext::Selected, None)?;
+        let i = stale.index(&a).unwrap();
+        assert!(stale.full_cd);
+        assert_eq!(stale.segments[i].track.library_id, a.library_id);
+        assert!(store.program_markers(&stale, &|| true)?.segments[i].is_none());
+        let live = Program::resolve(&b, DiscContext::Selected, None)?;
+        create(&mut store, &live, i, 101)?;
+        let saved = store.program_markers(&live, &|| true)?;
+        let marker = &saved.markers[0].marker;
+        let binding = saved.segments[i].as_ref().unwrap();
+        assert!(store.program_markers(&stale, &|| true)?.markers.is_empty());
+        // Even accidentally passing a fresh B binding to A cannot authorize an edit.
+        assert!(
+            store
+                .verify_marker(&stale.segments[i], binding, marker, &|| true)
+                .is_err()
+        );
+        assert!(
+            store
+                .edit_marker(
+                    &stale.segments[i],
+                    binding,
+                    MarkerEdit::Remove {
+                        expected: marker.clone()
+                    },
+                    &|| true
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store.markers_for_recording(b.library_id.unwrap())?,
+            std::slice::from_ref(marker)
+        );
+    }
     Ok(())
 }

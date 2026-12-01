@@ -135,7 +135,7 @@ impl Source {
                 .is_none_or(|known| crate::store::NativeFile::of(&file) == Some(known))
     }
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Segment {
     pub track: Arc<Track>,
     pub source: Arc<Source>,
@@ -173,7 +173,7 @@ impl Segment {
             / u128::from(SECOND)) as usize
     }
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Program {
     pub segments: Vec<Segment>,
     pub duration: u64,
@@ -184,6 +184,21 @@ pub struct Program {
     watch: Vec<(PathBuf, Option<Stamp>)>,
 }
 impl Program {
+    /// Directory and sheet discovery only know locators. Preserve the active
+    /// queue recording when a program is discovered or reused across chapters.
+    pub(crate) fn bind_queue_recording(
+        program: &mut Arc<Self>,
+        index: usize,
+        track: &Track,
+    ) -> bool {
+        if program.segments[index].track.library_id == track.library_id {
+            return false;
+        }
+        let segment = &mut Arc::make_mut(program).segments[index];
+        Arc::make_mut(&mut segment.track).library_id = track.library_id;
+        true
+    }
+
     pub fn index(&self, t: &Track) -> Option<usize> {
         self.segments
             .iter()
@@ -209,6 +224,7 @@ impl Program {
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let mut watch = Vec::new();
+        let mut fallback_sheet = None;
         let mut kind = ProgramKind::of(track, false);
         let program = (|| -> Result<Self> {
             ensure!(context.allows(track), "No program context");
@@ -216,7 +232,7 @@ impl Program {
                 let revision = Revision::read(&d.sheet);
                 watch.push((d.sheet.clone(), revision.as_ref().map(|r| r.stamp.clone())));
                 let revision = revision.context("CUE sheet unavailable")?;
-                let list = crate::cue::read(&d.sheet)?
+                let list: TrackList = crate::cue::read(&d.sheet)?
                     .into_iter()
                     .map(Arc::new)
                     .collect();
@@ -224,6 +240,9 @@ impl Program {
                     Revision::read(&d.sheet).as_ref() == Some(&revision),
                     "CUE sheet changed"
                 );
+                if list.iter().any(|t| t.same_item(track)) {
+                    fallback_sheet = Some((d.sheet.clone(), revision.clone()));
+                }
                 (list, Some((d.sheet.clone(), revision)))
             } else {
                 let local = crate::discovery::local_program(
@@ -249,11 +268,11 @@ impl Program {
                 "No larger sequence was found"
             );
             ensure!(tracks.len() <= 256, "Program exceeds the overview limit");
-            let p = Self::build(&tracks, sheet, cache, true, kind, current)?;
-            ensure!(
-                p.index(track).is_some(),
-                "Playing track differs from the current program"
-            );
+            let mut p = Self::build(&tracks, sheet, cache, true, kind, current)?;
+            let i = p
+                .index(track)
+                .context("Playing track differs from the current program")?;
+            Arc::make_mut(&mut p.segments[i].track).library_id = track.library_id;
             Ok(p)
         })();
         let failure = match program {
@@ -262,7 +281,7 @@ impl Program {
         };
         let mut p = Self::build(
             std::slice::from_ref(track),
-            None,
+            fallback_sheet,
             cache,
             false,
             kind,

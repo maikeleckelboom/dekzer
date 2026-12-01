@@ -190,6 +190,10 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     let incomplete = resolve();
     assert!(!incomplete.full_cd);
     assert_eq!(
+        incomplete.sheet.as_ref(),
+        Some(&(cue.clone(), Revision::read(&cue).unwrap()))
+    );
+    assert_eq!(
         overview(&track, Some(&incomplete)),
         Some(("Full Recording", false))
     );
@@ -207,6 +211,10 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     assert!(!offline.segments[0].source.available);
     fs::write(&cue, format!("REM changed\n{text}")).unwrap();
     assert!(!resolve().full_cd);
+    fs::write(&cue, text.replace("00:00:01", "00:00:02")).unwrap();
+    let stale = resolve();
+    assert!(!stale.full_cd);
+    assert!(stale.sheet.is_none());
 }
 #[test]
 fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {

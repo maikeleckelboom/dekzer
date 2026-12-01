@@ -265,9 +265,10 @@ impl Player {
             Update::Program(_) | Update::Changed | Update::Failed(_)
         );
         match event {
-            Update::Program(p) => {
+            Update::Program(mut p) => {
                 self.segment = self.status.track.as_ref().and_then(|t| p.index(t));
-                if let Some(i) = self.segment {
+                if let Some((i, track)) = self.segment.zip(self.status.track.as_deref()) {
+                    Program::bind_queue_recording(&mut p, i, track);
                     if self
                         .status
                         .source_revision

@@ -403,6 +403,10 @@ impl Player {
             cx.emit(PlayerEvent::Notice("This cue point is unavailable.".into()));
             return;
         };
+        // A queue occurrence at this locator may still name a retired catalog
+        // recording. Give transport the actual owner before it reconciles the queue.
+        let destination = &mut Arc::make_mut(&mut seek.program)[segment];
+        Arc::make_mut(destination).library_id = Some(row.recording);
         let navigation = self.markers.navigation.clone();
         let request = navigation.next();
         let active = navigation.clone();

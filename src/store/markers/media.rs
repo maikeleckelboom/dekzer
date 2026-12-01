@@ -74,11 +74,7 @@ struct Sheet {
 
 impl Sheet {
     fn open(path: &Path, audio: &VerifiedSource, alive: &dyn Fn() -> bool) -> Result<Self> {
-        ensure!(
-            std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
-            "CUE sheet exceeds 1 MiB"
-        );
-        let pin = VerifiedSource::open_while(path, alive)?;
+        let pin = VerifiedSource::open_bounded_while(path, crate::cue::MAX_SHEET_BYTES, alive)?;
         let program = crate::cue::SheetReader::new(path.parent().unwrap_or(Path::new("")))
             .read_from(
                 path,

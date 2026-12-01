@@ -342,7 +342,8 @@ impl Queue {
     pub fn program_destination(&mut self, program: &[Arc<Track>], chapter: usize) -> Option<usize> {
         let current = self.current?;
         let target = program.get(chapter)?;
-        let same = |a: &Track, b: &Track| a.source == b.source && a.disc == b.disc;
+        let same =
+            |a: &Track, b: &Track| a.source == b.source && a.disc == b.disc && a.same_item(b);
         let at = program
             .iter()
             .position(|t| same(t, &self.entries[current].track))?;
@@ -587,6 +588,25 @@ mod tests {
         assert_eq!(q.program_destination(&program, 2), Some(1));
         assert_eq!(q.revision, revision, "reuse changes nothing");
         assert_eq!(q.entries.iter().map(|e| e.id).collect::<Vec<_>>(), ids);
+    }
+
+    #[test]
+    fn a_verified_destination_keeps_the_retired_occurrence_separate() {
+        let mut program = disc(2);
+        Arc::make_mut(&mut program[1]).library_id = Some(22);
+        let mut retired = (*program[1]).clone();
+        retired.library_id = Some(17);
+        let mut queue = Queue::default();
+        queue.replace(
+            [program[0].clone(), Arc::new(retired)]
+                .into_iter()
+                .collect(),
+            0,
+        );
+        let previous = queue.entries[1].clone();
+        let at = queue.program_destination(&program, 1).unwrap();
+        assert_eq!(queue.entries[at].track.library_id, Some(22));
+        assert_eq!(queue.entries[2], previous);
     }
 
     #[test]

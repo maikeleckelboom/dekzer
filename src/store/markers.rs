@@ -12,6 +12,14 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 const PER_RECORDING: usize = 256;
 
+fn check_queue_owner(expected: Option<TrackId>, current: Option<TrackId>) -> Result<()> {
+    ensure!(
+        expected.is_none_or(|id| Some(id) == current),
+        "The queued recording no longer matches this catalog source"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FrameBinding {
     scheme: String,
@@ -90,19 +98,26 @@ impl Store {
 
     /// The catalog resolves the logical owner. Equivalent audio alone cannot
     /// attach a marker to another recording sharing that media.
-    fn marker_owner(&self, locator: &Locator, audio: AudioRevision) -> Result<Option<TrackId>> {
-        let Some(id) = self.find(locator)? else {
-            return Ok(None);
-        };
-        Ok(self
-            .db
-            .query_row(
-                "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source
+    fn marker_owner(
+        &self,
+        locator: &Locator,
+        audio: AudioRevision,
+        expected: Option<TrackId>,
+    ) -> Result<Option<TrackId>> {
+        let current = if let Some(id) = self.find(locator)? {
+            self.db
+                .query_row(
+                    "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source
              WHERE t.id=?1 AND f.audio_scheme=?2 AND f.verified_audio=?3",
-                params![id, audio.scheme(), audio.as_bytes()],
-                |r| r.get(0),
-            )
-            .optional()?)
+                    params![id, audio.scheme(), audio.as_bytes()],
+                    |r| r.get(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        check_queue_owner(expected, current)?;
+        Ok(current)
     }
 
     /// Includes offline recordings. Raw saved positions require a fresh binding
@@ -155,6 +170,7 @@ impl Store {
                 ensure!(segment.source.available, "Recording unavailable");
                 let locator = Locator::of(&segment.track);
                 let row = self.find(&locator)?;
+                check_queue_owner(segment.track.library_id, row)?;
                 let saved = row
                     .map(|id| self.markers_for_recording(id))
                     .transpose()?
@@ -169,7 +185,16 @@ impl Store {
                     });
                 }
                 let (revision, frames) = media.bind(segment, &locator, alive)?;
-                let recording = self.marker_owner(&locator, revision)?;
+                let recording = self.marker_owner(&locator, revision, segment.track.library_id)?;
+                if saved
+                    .iter()
+                    .any(|marker| Some(marker.recording) != recording || marker.frames != frames)
+                {
+                    result.unavailable.push((
+                        index,
+                        "Saved cue points refer to a different source or interval".into(),
+                    ));
+                }
                 if let Some(id) = recording {
                     for marker in saved {
                         if marker.recording == id && marker.frames == frames {
@@ -215,7 +240,7 @@ impl Store {
             "Marker catalog changed"
         );
         let recording = self
-            .marker_owner(&binding.locator, lease.audio())?
+            .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
             .context("Marker recording is unavailable")?;
         ensure!(
             binding.recording == Some(recording)
@@ -263,7 +288,7 @@ impl Store {
             "Marker catalog changed"
         );
         if self
-            .marker_owner(&binding.locator, lease.audio())?
+            .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
             .is_none()
         {
             ensure!(
@@ -274,7 +299,7 @@ impl Store {
         }
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let recording = self
-            .marker_owner(&binding.locator, lease.audio())?
+            .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
             .context("Marker recording is unavailable")?;
         ensure!(
             binding.recording.is_none_or(|old| old == recording),

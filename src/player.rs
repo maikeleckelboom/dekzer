@@ -526,6 +526,12 @@ impl Player {
                 });
             if let Some(i) = self.segment {
                 self.analysis.focus(i);
+                if let Some((program, track)) =
+                    self.program.as_mut().zip(self.status.track.as_deref())
+                    && crate::timeline::Program::bind_queue_recording(program, i, track)
+                {
+                    self.refresh_markers(cx);
+                }
             } else {
                 self.request_wave();
             }

@@ -10,6 +10,8 @@ Convert a CD timecode with `media_core::frame_at_cd_tick`, which rounds to the n
 
 In `library.sqlite3`, an immutable integer marker ID and track ID are local to the catalog instance. A marker also carries an edit revision, printable UTF-8 name (1–128 characters) and opaque sRGB color (`0xRRGGBB`). The store accepts up to 256 cue points per recording, ordered by frame and then ID. It permits several named points at the same frame.
 
+An indexed queue occurrence retains its logical recording when the player reconstructs a program from files or a CUE sheet. If another recording takes its place at the same locator, the old occurrence reports its cue points as unavailable. Navigating to a verified cue point in another chapter reuses a matching queue occurrence only when its explicit recording identity also agrees.
+
 ## Application interfaces
 
 - On the marker worker, call `Store::program_markers(&program, alive)`. The returned `ProgramMarkers` has one binding slot per program segment, a time-ordered list of projected points, and per-segment unavailability reasons. `markers_for_recording(track_id)` also reads the personal rows when the source is offline. Project only rows from a verified program snapshot.
