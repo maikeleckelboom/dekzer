@@ -910,7 +910,6 @@ fn play_action(
     id: &'static str,
     label: &'static str,
     compact: bool,
-    playing: bool,
     m: &crate::theme::Materials,
     on_play: Option<Play>,
 ) -> Stateful<Div> {
@@ -942,7 +941,7 @@ fn play_action(
             Icon::default()
                 .path(crate::assets::PLAY_FILL)
                 .size(px(size::ICON_SMALL))
-                .text_color(if playing { m.accent } else { m.text }),
+                .text_color(m.text),
         )
         .child(
             div()
@@ -1007,7 +1006,6 @@ impl Browser {
             "play-playlist",
             "Play Playlist",
             compact,
-            false,
             &m,
             (playlist.entries > 0).then(|| -> Play {
                 Box::new(move |cx| super::library::play_playlist(&catalog, &player, id, cx))
@@ -1115,6 +1113,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use crate::collection::Disc;
+        use crate::playback_indicator::{AncestorPlayback, PlaybackOwner};
         if let Location::Playlist(id) = self.location {
             return self.playlist_header(id, window, cx);
         }
@@ -1126,9 +1125,13 @@ impl Browser {
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
         let revision = delegate.artwork_revision;
-        let playing = discs.iter().any(|disc| {
-            delegate.disc_playback(disc, cx) == Some(crate::playback_indicator::Playback::Playing)
-        });
+        let playback = discs
+            .iter()
+            .find_map(|disc| delegate.disc_playback(disc, cx));
+        let playback_cue = AncestorPlayback::new(
+            playback,
+            playback.is_some() && !delegate.has_visible_playback_below(PlaybackOwner::Release, cx),
+        );
         let m = *materials(cx);
         let compact = self.compact_page_header;
         let edge = if compact { COMPACT_PAGE_ART } else { PAGE_ART };
@@ -1215,7 +1218,6 @@ impl Browser {
             "play-page",
             action,
             compact,
-            playing,
             &m,
             Some(Box::new(move |cx| {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
@@ -1234,12 +1236,23 @@ impl Browser {
                 .text_color(color)
                 .child(text)
         };
-        let name = div()
+        let name = h_flex()
             .min_w_0()
-            .truncate()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(m.text)
-            .child(title);
+            .gap(px(6.))
+            .child(
+                div()
+                    .id("release-page-title")
+                    .role(Role::Heading)
+                    .when_some(playback, |label, state| {
+                        label.aria_label(format!("{title} · {}", state.label()))
+                    })
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(playback_cue.title_color(m.text, m.accent))
+                    .child(title),
+            )
+            .child(playback_cue.slot(cx));
         let artwork = div()
             .flex_shrink_0()
             .rounded(px(if compact { 4. } else { 6. }))

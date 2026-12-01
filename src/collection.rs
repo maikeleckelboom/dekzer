@@ -1,6 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
-use crate::playback_indicator::Playback;
+use crate::playback_indicator::{AncestorPlayback, Playback};
 use crate::{
     artwork::{CoverFile, CoverThumbnail, TrackCover},
     library::{self, Track},
@@ -424,11 +424,6 @@ impl Discs {
         }
     }
 
-    /// The indicator beside a disc or release that owns playback.
-    fn row_glyph(&self, cx: &App) -> Option<Div> {
-        let table = self.tracks.as_ref()?.upgrade()?;
-        Some(table.read(cx).delegate().player.read(cx).playback_glyph())
-    }
     /// Top-level albums and releases. Each release owns its numbered discs.
     pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
         let order = crate::release::ordered(
@@ -749,12 +744,11 @@ impl Disc {
         row: f32,
         title_x: f32,
         art: Option<Arc<RenderImage>>,
-        badge: Option<Div>,
+        playback: AncestorPlayback,
         cx: &App,
     ) -> Div {
         use crate::theme::size;
         let m = *materials(cx);
-        let playing = badge.is_some();
         let edge = heading_art(row);
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
@@ -790,10 +784,10 @@ impl Disc {
                                                 .truncate()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_size(px(size::TEXT))
-                                                .text_color(if playing { m.accent } else { m.text })
+                                                .text_color(playback.title_color(m.text, m.accent))
                                                 .child(self.release_title().to_owned()),
                                         )
-                                        .children(badge),
+                                        .child(playback.slot(cx)),
                                 )
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
@@ -873,7 +867,7 @@ impl Disc {
                                 .child(
                                     gpui_kit::component::Icon::new(IconName::Disc3)
                                         .size(px(size::ICON_SMALL))
-                                        .text_color(if playing { m.accent } else { m.text_faint }),
+                                        .text_color(m.text_faint),
                                 ),
                         )
                         .child(
@@ -881,11 +875,11 @@ impl Disc {
                                 .flex_shrink_0()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(size::TEXT_SMALL))
-                                .text_color(m.text_muted)
+                                .text_color(playback.title_color(m.text_muted, m.accent))
                                 .child(self.disc_label()),
                         )
                         .children(subtitle)
-                        .children(badge)
+                        .child(playback.slot(cx))
                         .child(div().flex_1())
                         .child(extent)
                 } else {
@@ -914,11 +908,11 @@ impl Disc {
                                         .flex_shrink_0()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_size(px(DISC_HEADING))
-                                        .text_color(if playing { m.accent } else { m.text })
+                                        .text_color(playback.title_color(m.text, m.accent))
                                         .child(self.disc_label()),
                                 )
                                 .children(subtitle)
-                                .children(badge)
+                                .child(playback.slot(cx))
                                 .child(div().flex_1())
                                 .child(extent),
                         )
@@ -1275,8 +1269,7 @@ impl TableDelegate for Discs {
         let cover = cover.and_then(|file| {
             crate::artwork::CoverThumbnail::get(file, SHELF_COVER, window, cx).flatten()
         });
-        let badge = self.row_playback(row, cx).and_then(|_| self.row_glyph(cx));
-        let playing = badge.is_some();
+        let playback = AncestorPlayback::new(self.row_playback(row, cx), true);
         let mut second = Vec::new();
         if !self.layout().has(Field::Artist)
             && let Some(artist) = artist
@@ -1304,14 +1297,14 @@ impl TableDelegate for Discs {
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if playing { m.accent } else { m.text })
+                                    .text_color(playback.title_color(m.text, m.accent))
                                     .child(label.clone())
                                     .tooltip(move |w, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(label.clone())
                                             .build(w, cx)
                                     }),
                             )
-                            .children(badge),
+                            .child(playback.slot(cx)),
                     )
                     .when(!second.is_empty(), |d| {
                         d.child(

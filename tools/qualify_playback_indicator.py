@@ -17,10 +17,11 @@ import time
 import traceback
 
 from capture_music_presentation import seed, settings
-from capture_reference_workspaces import client_point, named_controls, resize
+from capture_interface import modified_key
+from capture_reference_workspaces import browser, client_point, named_controls, resize, split
 from private_desktop import run, verify_worker
 from qualify_browser_marks import samples
-from qualify_music_browser import click, close, launch, right_click, wait_for
+from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
 from qualify_spectrum import (GpuTime, W, click_control, kernel, print_window, sample,
                               thread_seconds, user32, worker_thread)
 from qualify_waveform import counter_frequency, gpu_memory, performance_counter
@@ -104,7 +105,7 @@ def benchmark(process, trace, hwnd, output, result, sustained):
         assert not sum(result["samples"]["indicator_uploads"]), rows
 
 
-# Capture boxes around the three 18 px glyphs at 144 DPI in this fixture.
+# Track glyph and ancestor slots at 144 DPI in the grouped fixture.
 BOXES = ((335, 485, 375, 521), (447, 389, 487, 425), (543, 300, 583, 336))
 
 
@@ -148,12 +149,11 @@ def poses(hwnd, dpi, output, name, *, pillars=False, reduced=False):
             continue
         if not frames:
             image.save(output / f"{name}.png")
-        copies = [heights(image, box, dpi) for box in BOXES]
-        if not all(len(bars) == (2 if pillars else 5) for bars in copies):
+        track, disc, release = [heights(image, box, dpi) for box in BOXES]
+        if len(track) != (2 if pillars else 5) or disc or release:
             image.save(output / f"{name}-unexpected.png")
-        assert all(len(bars) == (2 if pillars else 5) for bars in copies), (name, copies)
-        assert all(max(column) - min(column) <= 1 for column in zip(*copies)), (name, copies)
-        frames.append(copies[0])
+        assert len(track) == (2 if pillars else 5) and not disc and not release, (name, track, disc, release)
+        frames.append(track)
         time.sleep(0.06)
     assert len(frames) == 8, (name, frames)
     unique = len(set(frames))
@@ -202,6 +202,13 @@ def steady(process, trace, key, active):
                all((int(row[key]) > 0) == active for row in rows[-2:]))
 
 
+def set_filter(process, text):
+    hwnd = click(process, "Filter this view", role="Edit")
+    modified_key(hwnd, 0x11, ord("A"))
+    for char in text:
+        user32.SendMessageW(hwnd, 0x0102, ord(char), 1)
+
+
 def journey(process, trace, hwnd, dpi, output, result):
     reduced = result["reduced_motion"]
     _, title = wait_for(process, "Slow Build")
@@ -224,6 +231,10 @@ def journey(process, trace, hwnd, dpi, output, result):
     result["restored"] = poses(hwnd, dpi, output, "restored", reduced=reduced)
 
     resize(hwnd, 1240, 440)
+    steady(process, trace, "indicator_frames", False)
+    image = print_window(hwnd)
+    image.save(output / "track-below-viewport.png")
+    assert heights(image, BOXES[1], dpi) and not heights(image, BOXES[2], dpi)
     if not reduced:
         clipped_row(hwnd, dpi, output)
     scroll(hwnd, -120, 20)
@@ -234,6 +245,21 @@ def journey(process, trace, hwnd, dpi, output, result):
     resize(hwnd, 1240, 780)
     steady(process, trace, "indicator_frames", not reduced)
     result["after_scroll"] = poses(hwnd, dpi, output, "after-scroll", reduced=reduced)
+
+    set_filter(process, "title:Overture")
+    steady(process, trace, "indicator_frames", False)
+    assert int(trace_rows(trace)[-1]["callbacks"]) > 0
+    image = print_window(hwnd)
+    image.save(output / "grouped-disc-fallback.png")
+    assert heights(image, BOXES[1], dpi) and not heights(image, BOXES[2], dpi)
+    click(process, "Pause")
+    steady(process, trace, "indicator_frames", False)
+    print_window(hwnd).save(output / "grouped-disc-fallback-paused.png")
+    set_filter(process, "long form")
+    wait_for(process, "Paused · 2")
+    click(process, "Play")
+    steady(process, trace, "indicator_frames", not reduced)
+    result["grouped_disc_fallback"] = ["track below viewport", "track filtered out"]
 
     _, interlude = wait_for(process, "Interlude")
     right_click(hwnd, interlude)
@@ -264,8 +290,10 @@ def other_views(exe, profile, root, albums, output):
         click_control(hwnd, track)
         wait_for(process, "2, Slow Build, 5:44 · Now playing")
         wait_for(process, "CD 1, 4 tracks  ·  17:06 · Now playing")
+        wait_for(process, "Long Form · Now playing", role="Text")
         print_window(hwnd).save(output / "release-page.png")
         click(process, "Releases")
+        wait_for(process, "Tidal")
         wait_for(process, "Long Form · Now playing")
         click(process, "Pause")
         wait_for(process, "Long Form · Paused")
@@ -273,7 +301,8 @@ def other_views(exe, profile, root, albums, output):
     finally:
         close(process)
     tree = settings(dict(location=dict(Library=root), mode="tree"), {})
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(output / "tree.csv")
+    trace = output / "tree.csv"
+    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, profile, tree)
     try:
         hwnd = wait_for(process)
@@ -286,6 +315,23 @@ def other_views(exe, profile, root, albums, output):
         click_control(hwnd, track)
         for owner in ("Slow Build", "CD 1", "Long Form"):
             wait_for(process, f"{owner} · Now playing")
+        print_window(hwnd).save(output / "tree-playing.png")
+        click(process, "Collapse CD 1")
+        wait_for(process, "CD 1 · Now playing")
+        steady(process, trace, "indicator_frames", False)
+        assert int(trace_rows(trace)[-1]["callbacks"]) > 0
+        print_window(hwnd).save(output / "tree-disc-fallback.png")
+        click(process, "Collapse Long Form")
+        wait_for(process, "Long Form · Now playing")
+        print_window(hwnd).save(output / "tree-release-fallback.png")
+        click(process, "Pause")
+        wait_for(process, "Long Form · Paused")
+        print_window(hwnd).save(output / "tree-release-fallback-paused.png")
+        click(process, "Expand Long Form")
+        click(process, "Expand CD 1")
+        click(process, "Play")
+        wait_for(process, "Slow Build · Now playing")
+        steady(process, trace, "indicator_frames", True)
         click(process, "Pause")
         for owner in ("Slow Build", "CD 1", "Long Form"):
             wait_for(process, f"{owner} · Paused")
@@ -327,6 +373,35 @@ def repeated_occurrences(exe, profile, output):
     finally:
         close(process)
     return len(tracks)
+
+
+def independent_browsers(exe, profile, root, output):
+    settings = dict(
+        layout=dict(version=3, center=split(0, [620, 620],
+                    tabs(browser(1, root, "tracks", filtered="long form")),
+                    tabs(browser(2, root, "tracks", filtered="long form")))),
+        workspace=dict(active=1), window=dict(close_to_tray=False), volume=0.0,
+    )
+    trace = output / "independent-browsers.csv"
+    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    process = launch(exe, profile, settings)
+    try:
+        hwnd = wait_for(process)
+        resize(hwnd, 1240, 780)
+        _, left = wait_for(process, "Slow Build")
+        wait_for(process, "Slow Build", min_x=left.x + 300)
+        click_control(hwnd, left)
+        click_control(hwnd, left)
+        _, left_owner = wait_for(process, "Slow Build · Now playing")
+        _, right_owner = wait_for(process, "Slow Build · Now playing", min_x=left_owner.x + 300)
+        assert right_owner.y == left_owner.y
+        steady(process, trace, "indicator_frames", True)
+        rows = trace_rows(trace)
+        assert sum(int(row["indicator_atlases"]) for row in rows) == 1
+        assert max(int(row["indicator_frames"]) for row in rows[-2:]) <= 27
+        print_window(hwnd).save(output / "independent-browsers.png")
+    finally:
+        close(process)
 
 
 def exercise(args):
@@ -377,6 +452,8 @@ def exercise(args):
         other_views(args.exe, profile, root, albums, args.output)
         result["release_page_shelf_and_tree"] = True
         result["repeated_playlist_occurrences"] = repeated_occurrences(args.exe, profile, args.output)
+        independent_browsers(args.exe, profile, root, args.output)
+        result["independent_browsers"] = True
         write_json(args.output / "result.json", result)
 
 

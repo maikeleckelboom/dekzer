@@ -5,8 +5,8 @@
 //!
 //! The motion describes the transport, not the audio: it measures no level
 //! and reads nothing from decoding. One [`PlaybackIndicator`] belongs to the
-//! player. Every visible copy, a track row and its CD heading alike, samples
-//! that one state on one application clock, so all copies stay in phase.
+//! player. Independent panels share its clock. Within a panel, the recording
+//! owns the motion and its ancestors carry stationary cues.
 //!
 //! A change of state is semantic: the player reports it and the surfaces
 //! that own playback draw again. Motion between those changes is visual
@@ -64,6 +64,54 @@ const HIDDEN_HEIGHT: f32 = 2.;
 pub(crate) enum Playback {
     Playing,
     Paused,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PlaybackOwner {
+    Release,
+    Disc,
+    Track,
+}
+
+/// Ancestor names keep a quiet tint. The nearest visible ancestor can also
+/// show a stationary play or pause symbol.
+#[derive(Clone, Copy)]
+pub(crate) struct AncestorPlayback {
+    state: Option<Playback>,
+    nearest: bool,
+}
+
+impl AncestorPlayback {
+    pub(crate) fn new(state: Option<Playback>, nearest: bool) -> Self {
+        Self { state, nearest }
+    }
+
+    pub(crate) fn title_color(self, normal: Hsla, accent: Hsla) -> Hsla {
+        if self.state.is_some() {
+            normal.blend(accent.opacity(0.38))
+        } else {
+            normal
+        }
+    }
+
+    pub(crate) fn slot(self, cx: &App) -> Div {
+        use gpui_kit::{assets::IconName, component::Icon};
+        let m = materials(cx);
+        let marker = self
+            .state
+            .filter(|_| self.nearest)
+            .map(|state| match state {
+                Playback::Playing => Icon::default().path(crate::assets::PLAY_FILL),
+                Playback::Paused => Icon::new(IconName::Pause),
+            });
+        div()
+            .size(px(14.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .children(marker.map(|icon| icon.size(px(12.)).text_color(m.text_muted)))
+    }
 }
 
 impl Playback {

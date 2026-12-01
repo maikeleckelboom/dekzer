@@ -6,7 +6,7 @@ mod layout;
 mod playback;
 mod thumbnails;
 mod transfer;
-use crate::playback_indicator::Playback;
+use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner};
 use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
@@ -440,6 +440,13 @@ pub(crate) enum Heading {
 }
 
 impl Section {
+    fn playback_owner(&self) -> PlaybackOwner {
+        match self.kind {
+            Heading::Album(_) => PlaybackOwner::Release,
+            Heading::Divider { .. } => PlaybackOwner::Disc,
+        }
+    }
+
     pub(crate) fn release(&self) -> Option<&crate::collection::Membership> {
         match self.kind {
             Heading::Album(_) => self.disc.release.as_deref(),
@@ -2020,6 +2027,19 @@ impl MusicTable {
         owns.then_some(playback)
     }
 
+    /// Only inspects the table's existing render range and resident rows.
+    pub(crate) fn has_visible_playback_below(&self, owner: PlaybackOwner, cx: &App) -> bool {
+        self.visible.clone().any(|row| {
+            if let Some(track) = self.rows.track(row) {
+                self.playback(row, track, cx).is_some()
+            } else {
+                self.header(row).is_some_and(|heading| {
+                    heading.playback_owner() > owner && self.heading_playback(heading, cx).is_some()
+                })
+            }
+        })
+    }
+
     /// Whether `disc` holds the recording the transport owns, and what its
     /// badge shows.
     pub(crate) fn disc_playback(&self, disc: &Disc, cx: &App) -> Option<Playback> {
@@ -2406,12 +2426,25 @@ impl TableDelegate for MusicTable {
         cx: &mut Context<TableState<Self>>,
     ) {
         if self.visible != range {
+            let page_is_playing = self
+                .page_discs
+                .iter()
+                .any(|disc| self.disc_playback(disc, cx).is_some());
+            let had_owner =
+                page_is_playing && self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.visible = range;
+            let update_header = page_is_playing
+                && had_owner != self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.request_rows(self.visible.clone(), false, cx);
             self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
-                let _ = browser.update(cx, |_, cx| cx.emit(crate::browser::ViewChanged));
+                let _ = browser.update(cx, |_, cx| {
+                    if update_header {
+                        cx.notify();
+                    }
+                    cx.emit(crate::browser::ViewChanged);
+                });
             });
         }
     }
@@ -2570,23 +2603,24 @@ impl TableDelegate for MusicTable {
                 .justify_center()
                 .child(self.render_like(row, mark, cx))
                 .into_any_element(),
-            Field::Title => cell
-                .when(playing && !self.layout().has(Field::Number), |d| {
-                    d.gap(px(5.)).child(self.glyph(cx))
-                })
-                .text_color(if playing { m.accent } else { m.text })
-                .child(
-                    div()
-                        .id(("track-title", self.cell_id(row)))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t.title.clone())
-                        .tooltip(move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(t.title.clone()).build(w, cx)
-                        }),
-                )
-                .into_any_element(),
+            Field::Title => {
+                let title_badge = playing && !self.layout().has(Field::Number);
+                cell.text_color(if playing { m.accent } else { m.text })
+                    .child(
+                        div()
+                            .id(("track-title", self.cell_id(row)))
+                            .when(!title_badge, |d| d.flex_1())
+                            .min_w_0()
+                            .truncate()
+                            .child(t.title.clone())
+                            .tooltip(move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(t.title.clone())
+                                    .build(w, cx)
+                            }),
+                    )
+                    .when(title_badge, |d| d.gap(px(5.)).child(self.glyph(cx)))
+                    .into_any_element()
+            }
             // A track credited like its release says nothing the heading
             // above it has not; compilations keep every performer.
             Field::Artist
@@ -2661,7 +2695,12 @@ impl TableDelegate for MusicTable {
                 disc.section_cover(edge, self.artwork_revision, window, cx)
                     .map(|(_, image)| image)
             });
-            let badge = self.heading_playback(section, cx).map(|_| self.glyph(cx));
+            let playback = self.heading_playback(section, cx);
+            let ancestor = AncestorPlayback::new(
+                playback,
+                playback.is_some()
+                    && !self.has_visible_playback_below(section.playback_owner(), cx),
+            );
             let hovered = self.hovered_heading == Some(first);
             // Kit paints hover and selection on individual physical rows.
             // Composite on the canvas so the whole logical heading owns its tint.
@@ -2687,7 +2726,7 @@ impl TableDelegate for MusicTable {
                     .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X)
             };
             let block = disc
-                .heading(section, height, title_x, art.flatten(), badge, cx)
+                .heading(section, height, title_x, art.flatten(), ancestor, cx)
                 .h(px(height * span as f32))
                 .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)
