@@ -8,6 +8,7 @@ creates; playback stays silent and the listener's own profile is untouched.
     python tools/capture_interface.py <disqro.exe> <test.exe> <output> [--scale 100|native]
 """
 import argparse
+from contextlib import contextmanager
 import ctypes as C
 import json
 import os
@@ -103,7 +104,8 @@ def press(hwnd, key):
     user32.PostMessageW(hwnd, 0x0101, key, 0xC0000000)
 
 
-def modified_key(hwnd, modifier, key):
+@contextmanager
+def held_modifier(hwnd, modifier):
     # SetKeyboardState is thread-local. Attach only the worker and its private
     # test window and restore before detaching. The Windows backend handles
     # keydown in the message pump, so it must be queued.
@@ -122,13 +124,18 @@ def modified_key(hwnd, modifier, key):
         if not user32.SetKeyboardState(keys):
             raise C.WinError()
         try:
-            press(hwnd, key)
+            yield
             # Hold the modifier across dispatch, as with a physical chord.
             time.sleep(0.2)
         finally:
             user32.SetKeyboardState(saved)
     finally:
         user32.AttachThreadInput(current, target, False)
+
+
+def modified_key(hwnd, modifier, key):
+    with held_modifier(hwnd, modifier):
+        press(hwnd, key)
 
 
 def reverse_tab(hwnd):

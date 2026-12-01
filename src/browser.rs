@@ -789,6 +789,15 @@ impl Browser {
             None => {}
         }
     }
+    pub(crate) fn cancel_track_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().clear_marks();
+            t.clear_selection(cx);
+            cx.notify();
+        });
+    }
+
     pub fn activate(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
         let table = self.table.read(cx).delegate();
         if let Some(section) = table.header(ix) {
@@ -859,6 +868,7 @@ impl Browser {
             t.delegate_mut().clear_marks();
             t.delegate_mut().set_primary(None);
             t.delegate_mut().sort = None;
+            t.delegate_mut().reset_release_layout();
             t.clear_selection(cx);
             scroll_to_top(t);
         });

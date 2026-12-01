@@ -9,10 +9,24 @@ use gpui_kit::base::actions::{
 use gpui_kit::component::{scroll::Scrollbar, table::TableEvent, v_virtual_list};
 use std::rc::Rc;
 
-const INTRO_HEIGHT: f32 = 144.;
 const EMPTY_HEIGHT: f32 = 80.;
 
-pub(super) struct ItemSizes {
+#[derive(Default)]
+pub(super) struct ReleaseLayout {
+    intro: Option<Introduction>,
+    rows: Option<ItemSizes>,
+    // Resolve the saved logical row after measuring the introduction.
+    restore: Option<Viewport>,
+}
+
+struct Introduction {
+    width: Pixels,
+    height: Pixels,
+    discs: Arc<[Arc<Disc>]>,
+    membership: Option<Arc<crate::collection::Membership>>,
+}
+
+struct ItemSizes {
     sections: Sections,
     pitch: f32,
     count: usize,
@@ -28,9 +42,21 @@ impl MusicTable {
         }
     }
 
-    fn release_sizes(&mut self) -> Rc<Vec<Size<Pixels>>> {
+    pub(crate) fn reset_release_layout(&mut self) {
+        self.release_layout = Default::default();
+    }
+
+    fn intro_height(&self) -> f32 {
+        self.release_layout
+            .intro
+            .as_ref()
+            .map_or(0., |i| f32::from(i.height))
+    }
+
+    fn release_sizes(&mut self, height: Pixels) -> Rc<Vec<Size<Pixels>>> {
         let count = self.len();
-        if let Some(layout) = &self.release_sizes
+        if let Some(layout) = &self.release_layout.rows
+            && layout.sizes[0].height == height
             && layout.count == count
             && layout.pitch == self.row_height
             && Arc::ptr_eq(&layout.sections.0, &self.rows.sections.0)
@@ -38,7 +64,7 @@ impl MusicTable {
             return layout.sizes.clone();
         }
         let mut sizes = vec![size(px(0.), px(self.row_height)); count + 1];
-        sizes[0].height = px(INTRO_HEIGHT);
+        sizes[0].height = height;
         for section in self.rows.sections.0.iter() {
             sizes[section.header + 1].height = px(size::HEADING);
         }
@@ -46,7 +72,7 @@ impl MusicTable {
             sizes.push(size(px(0.), px(EMPTY_HEIGHT)));
         }
         let sizes = Rc::new(sizes);
-        self.release_sizes = Some(ItemSizes {
+        self.release_layout.rows = Some(ItemSizes {
             sections: self.rows.sections.clone(),
             pitch: self.row_height,
             count,
@@ -57,12 +83,17 @@ impl MusicTable {
 
     fn release_row_top(&self, row: usize) -> f32 {
         let dividers = self.rows.sections.preceding(row);
-        INTRO_HEIGHT + (row - dividers) as f32 * self.row_height + dividers as f32 * size::HEADING
+        self.intro_height()
+            + (row - dividers) as f32 * self.row_height
+            + dividers as f32 * size::HEADING
     }
 }
 
 pub(super) fn bookmark(table: &TableState<MusicTable>) -> Viewport {
     let d = table.delegate();
+    if let Some(view) = &d.release_layout.restore {
+        return view.clone();
+    }
     let y = -f32::from(
         table
             .vertical_scroll_handle
@@ -76,7 +107,7 @@ pub(super) fn bookmark(table: &TableState<MusicTable>) -> Viewport {
         scroll: y,
         ..Default::default()
     };
-    if y >= INTRO_HEIGHT && !d.is_empty() {
+    if d.release_layout.intro.is_some() && y > 0. && y >= d.intro_height() && !d.is_empty() {
         let mut rows = 0..d.len();
         while rows.start < rows.end {
             let mid = rows.start + (rows.end - rows.start) / 2;
@@ -92,7 +123,16 @@ pub(super) fn bookmark(table: &TableState<MusicTable>) -> Viewport {
     view
 }
 
-pub(super) fn restore(table: &TableState<MusicTable>, view: &Viewport) {
+pub(super) fn restore(table: &mut TableState<MusicTable>, view: &Viewport) {
+    table.delegate_mut().release_layout.restore = Some(view.clone());
+    table
+        .vertical_scroll_handle
+        .0
+        .borrow_mut()
+        .deferred_scroll_to_item = None;
+}
+
+fn apply_viewport(table: &TableState<MusicTable>, view: &Viewport) {
     let d = table.delegate();
     let y = view
         .anchor
@@ -101,16 +141,83 @@ pub(super) fn restore(table: &TableState<MusicTable>, view: &Viewport) {
         .map_or(view.scroll, |row| {
             d.release_row_top(row) + view.within_row.clamp(0., d.release_row_height(row) - 0.01)
         });
-    let mut scroll = table.vertical_scroll_handle.0.borrow_mut();
-    scroll.deferred_scroll_to_item = None;
-    scroll.base_handle.set_offset(point(px(0.), px(-y)));
+    table
+        .vertical_scroll_handle
+        .0
+        .borrow()
+        .base_handle
+        .set_offset(point(px(0.), px(-y)));
 }
 
-pub(crate) fn surface(browser: &Browser, window: &Window, cx: &mut Context<Browser>) -> AnyElement {
+pub(crate) fn surface(cx: &Context<Browser>) -> AnyElement {
+    let browser = cx.entity();
+    div()
+        .id("tracks-viewport")
+        .flex_1()
+        .min_h_0()
+        .mx(px(4.))
+        .key_context("MusicTracks")
+        .child(
+            container_query(move |bounds, w, cx| {
+                browser.update(cx, |b, cx| surface_at_width(b, bounds.width, w, cx))
+            })
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+fn surface_at_width(
+    browser: &Browser,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<Browser>,
+) -> AnyElement {
     let table = &browser.table;
     let scroll = browser.release_scroll.clone();
+    let d = table.read(cx).delegate();
+    let measured = d
+        .release_layout
+        .intro
+        .as_ref()
+        .filter(|s| {
+            s.width == width
+                && Arc::ptr_eq(&s.discs, &d.page_discs)
+                && s.membership == browser.membership
+        })
+        .map(|s| s.height);
+    let height = measured.unwrap_or_else(|| {
+        browser
+            .release_introduction(width, window, cx)
+            .map_or(px(1.), |mut intro| {
+                intro
+                    .layout_as_root(
+                        size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                        window,
+                        cx,
+                    )
+                    .height
+            })
+    });
     let (sizes, count) = table.update(cx, |t, _| {
-        let sizes = t.delegate_mut().release_sizes();
+        let viewport = t
+            .delegate_mut()
+            .release_layout
+            .restore
+            .take()
+            .or_else(|| measured.is_none().then(|| bookmark(t)));
+        let d = t.delegate_mut();
+        if measured.is_none() {
+            d.release_layout.intro = Some(Introduction {
+                width,
+                height,
+                discs: d.page_discs.clone(),
+                membership: browser.membership.clone(),
+            });
+        }
+        let sizes = d.release_sizes(height);
+        if let Some(viewport) = viewport {
+            apply_viewport(t, &viewport);
+        }
         let mut shared = t.vertical_scroll_handle.0.borrow_mut();
         if let Some(request) = shared.deferred_scroll_to_item.take() {
             scroll.scroll_to_item(request.item_index + 1, request.strategy);
@@ -127,17 +234,9 @@ pub(crate) fn surface(browser: &Browser, window: &Window, cx: &mut Context<Brows
         move |b, items, w, cx| {
             let mut children = Vec::with_capacity(items.len());
             if items.contains(&0) {
-                let browser = cx.weak_entity();
                 children.push(
-                    container_query(move |bounds, w, cx| {
-                        browser
-                            .update(cx, |b, cx| b.release_introduction(bounds.width, w, cx))
-                            .ok()
-                            .flatten()
-                            .unwrap_or_else(|| div().into_any_element())
-                    })
-                    .size_full()
-                    .into_any_element(),
+                    b.release_introduction(width, w, cx)
+                        .unwrap_or_else(|| div().into_any_element()),
                 );
             }
             // Kit measures the first item separately along the cross axis.
@@ -171,12 +270,13 @@ pub(crate) fn surface(browser: &Browser, window: &Window, cx: &mut Context<Brows
                     } else {
                         1
                     };
-                    let at =
-                        t.selected_row()
-                            .map_or(if delta == isize::MAX { last } else { 0 }, |i| {
-                                i.saturating_add_signed(delta.saturating_mul(step))
-                                    .min(last)
-                            });
+                    let at = d.cursor_row(t.selected_row()).map_or(
+                        if delta == isize::MAX { last } else { 0 },
+                        |i| {
+                            i.saturating_add_signed(delta.saturating_mul(step))
+                                .min(last)
+                        },
+                    );
                     t.set_selected_row(at, cx);
                 }
             });
@@ -191,44 +291,34 @@ pub(crate) fn surface(browser: &Browser, window: &Window, cx: &mut Context<Brows
         navigate(1, true),
     );
     div()
-        .id("tracks-viewport")
-        .flex_1()
-        .min_h_0()
-        .mx(px(4.))
-        .key_context("MusicTracks")
-        .child(
-            div()
-                .id("release-recordings")
-                .size_full()
-                .relative()
-                .key_context("DataTable")
-                .track_focus(&focus)
-                .role(Role::Grid)
-                .aria_label("Recordings")
-                .aria_row_count(count)
-                .aria_column_count(1)
-                .on_action(move |_: &SelectUp, w, cx| up(w, cx))
-                .on_action(move |_: &SelectDown, w, cx| down(w, cx))
-                .on_action(move |_: &SelectFirst, w, cx| first(w, cx))
-                .on_action(move |_: &SelectLast, w, cx| last(w, cx))
-                .on_action(move |_: &SelectPageUp, w, cx| prev(w, cx))
-                .on_action(move |_: &SelectPageDown, w, cx| next(w, cx))
-                .on_action(cx.listener(|b, _: &Cancel, _, cx| {
-                    b.table.update(cx, |t, cx| t.clear_selection(cx))
-                }))
-                .child(list)
-                .child(Scrollbar::vertical(&scroll))
-                .when(focused, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(outline),
-                    )
-                }),
-        )
+        .id("release-recordings")
+        .size_full()
+        .relative()
+        .key_context("DataTable")
+        .track_focus(&focus)
+        .role(Role::Grid)
+        .aria_label("Recordings")
+        .aria_row_count(count)
+        .aria_column_count(1)
+        .on_action(move |_: &SelectUp, w, cx| up(w, cx))
+        .on_action(move |_: &SelectDown, w, cx| down(w, cx))
+        .on_action(move |_: &SelectFirst, w, cx| first(w, cx))
+        .on_action(move |_: &SelectLast, w, cx| last(w, cx))
+        .on_action(move |_: &SelectPageUp, w, cx| prev(w, cx))
+        .on_action(move |_: &SelectPageDown, w, cx| next(w, cx))
+        .on_action(cx.listener(|b, _: &Cancel, _, cx| b.cancel_track_selection(cx)))
+        .child(list)
+        .child(Scrollbar::vertical(&scroll))
+        .when(focused, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(outline),
+            )
+        })
         .into_any_element()
 }
 
@@ -238,28 +328,36 @@ fn release_row(
     window: &mut Window,
     cx: &mut Context<TableState<MusicTable>>,
 ) -> AnyElement {
-    let selected = table.selected_row() == Some(row);
+    let primary = table.selected_row() == Some(row);
     let focused = table.focus_handle(cx).is_focused(window);
     let view = cx.weak_entity();
     let m = *materials(cx);
     let d = table.delegate_mut();
+    let key = d.rows.key(row);
+    let selected = primary || key.as_ref().is_some_and(|k| d.selection.marked.contains(k));
+    let active = d
+        .selection
+        .cursor
+        .as_ref()
+        .map_or(primary, |k| Some(k) == key.as_ref());
     let height = d.release_row_height(row);
     let label = d.cell_label(row, 0, cx);
     let content = d
         .header(row)
         .is_none()
         .then(|| d.render_td(row, 0, window, cx).into_any_element());
-    d.render_tr(row, window, cx)
-        .role(Role::Row)
-        .aria_row_index(row)
+    let cell = d
+        .render_tr(row, window, cx)
+        .role(Role::GridCell)
+        .aria_column_index(0)
         .aria_selected(selected)
         .when_some(label, |r, label| r.aria_label(label))
-        .when(selected && focused, |r| r.aria_active_descendant())
+        .when(active && focused, |r| r.aria_active_descendant())
         .w_full()
         .h(px(height))
         .relative()
         .when(!selected, |d| d.hover(|d| d.bg(m.hover)))
-        .when(selected, |d| d.bg(m.selected))
+        .when(primary, |d| d.bg(m.selected))
         .children(content)
         .on_click(cx.listener(move |t, e: &ClickEvent, w, cx| {
             cx.stop_propagation();
@@ -276,6 +374,14 @@ fn release_row(
                 return menu;
             };
             table.update(cx, |t, cx| t.delegate_mut().context_menu(row, menu, w, cx))
-        })
+        });
+    div()
+        .id(("release-row", stable_element_key(key)))
+        .role(Role::Row)
+        .aria_row_index(row)
+        .aria_selected(selected)
+        .w_full()
+        .h(px(height))
+        .child(cell)
         .into_any_element()
 }

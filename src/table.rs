@@ -812,7 +812,7 @@ pub struct MusicTable {
     page_ticket: Ticket,
     visible: Range<usize>,
     thumbnails: thumbnails::WindowDemand,
-    release_sizes: Option<release_list::ItemSizes>,
+    release_layout: release_list::ReleaseLayout,
     /// Bumps when the table switches views; late results are dropped.
     view: u64,
 }
@@ -920,7 +920,7 @@ pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
     view.heading_slot = slot;
     view
 }
-pub(crate) fn restore_anchor(t: &TableState<MusicTable>, viewport: &Viewport) {
+pub(crate) fn restore_anchor(t: &mut TableState<MusicTable>, viewport: &Viewport) {
     if t.delegate().is_listing() {
         release_list::restore(t, viewport);
         return;
@@ -1137,7 +1137,7 @@ impl MusicTable {
             page_ticket: Ticket::default(),
             visible: 0..0,
             thumbnails: Default::default(),
-            release_sizes: None,
+            release_layout: Default::default(),
             view: 0,
         }
     }
@@ -1160,7 +1160,7 @@ impl MusicTable {
             let delegate = table.delegate_mut();
             delegate.layouts.initialize(context);
             delegate.context = context;
-            delegate.release_sizes = None;
+            delegate.release_layout = Default::default();
             table
                 .horizontal_scroll_handle
                 .set_offset(point(px(0.), px(0.)));
@@ -2131,7 +2131,7 @@ impl MusicTable {
                             .truncate()
                             .text_size(px(size::TEXT))
                             .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(m.text)
                             .when(lead_in, |d| {
                                 d.italic()
@@ -2449,23 +2449,12 @@ impl TableDelegate for MusicTable {
         cx: &mut Context<TableState<Self>>,
     ) {
         if self.visible != range {
-            let page_is_playing = self
-                .page_discs
-                .iter()
-                .any(|disc| self.disc_playback(disc, cx).is_some());
-            let had_owner =
-                page_is_playing && self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.visible = range;
-            let update_header = page_is_playing
-                && had_owner != self.has_visible_playback_below(PlaybackOwner::Release, cx);
             self.request_rows(self.visible.clone(), false, cx);
             self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
                 let _ = browser.update(cx, |_, cx| {
-                    if update_header {
-                        cx.notify();
-                    }
                     cx.emit(crate::browser::ViewChanged);
                 });
             });

@@ -1104,7 +1104,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use crate::collection::Disc;
-        use crate::playback_indicator::{AncestorPlayback, PlaybackOwner};
+        use crate::playback_indicator::AncestorPlayback;
         let table = self.table.read(cx);
         let delegate = table.delegate();
         let discs = delegate.page_discs.clone();
@@ -1113,10 +1113,6 @@ impl Browser {
         let playback = discs
             .iter()
             .find_map(|disc| delegate.disc_playback(disc, cx));
-        let playback_cue = AncestorPlayback::new(
-            playback,
-            playback.is_some() && !delegate.has_visible_playback_below(PlaybackOwner::Release, cx),
-        );
         let m = *materials(cx);
         let width = f32::from(width);
         let edge = (width * 0.21).round().clamp(60., 100.);
@@ -1200,14 +1196,6 @@ impl Browser {
                     .on_click(play.clone()),
             )
             .child(add);
-        let quiet = |text: String, size: f32, color: Hsla| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(size))
-                .text_color(color)
-                .child(text)
-        };
         let full_title = title.clone();
         let name = div()
             .id("release-page-title")
@@ -1220,9 +1208,8 @@ impl Browser {
                 label.aria_label(format!("{title} · {}", state.label()))
             })
             .min_w_0()
-            .line_clamp(2)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(playback_cue.title_color(m.text, m.accent))
+            .text_color(AncestorPlayback::new(playback, false).title_color(m.text, m.accent))
             .child(title);
         let artwork = div()
             .id("release-artwork")
@@ -1238,7 +1225,7 @@ impl Browser {
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
             .on_click(play)
-            .child(playback_cue.on_artwork(crate::table::cover_tile(edge, art, cx), cx));
+            .child(crate::table::cover_tile(edge, art, cx));
         let credit = [
             first.album_artist().map(str::to_owned),
             first.year().map(|y| y.to_string()),
@@ -1259,12 +1246,17 @@ impl Browser {
                     .line_height(px(title_size + 2.)),
             )
             .when(!credit.is_empty(), |d| {
-                d.child(quiet(credit, size::TEXT, m.text_muted).line_height(px(20.)))
+                d.child(
+                    div()
+                        .text_size(px(size::TEXT))
+                        .text_color(m.text_muted)
+                        .line_height(px(20.))
+                        .child(credit),
+                )
             })
             .child(
                 div()
                     .min_w_0()
-                    .line_clamp(2)
                     .text_size(px(size::LABEL))
                     .line_height(px(16.))
                     .text_color(m.text_faint)
@@ -1286,9 +1278,8 @@ impl Browser {
             );
         Some(
             v_flex()
-                .size_full()
-                .justify_center()
-                .px(px(size::INSET))
+                .w(px(width))
+                .p(px(size::INSET))
                 .child(content)
                 .into_any_element(),
         )
@@ -1506,7 +1497,7 @@ impl Render for Browser {
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
         if self.table.read(cx).delegate().is_listing() {
-            return view.child(crate::table::release_list::surface(self, window, cx));
+            return view.child(crate::table::release_list::surface(cx));
         }
         let header_height = if let Location::Playlist(id) = self.location {
             view = view.children(self.playlist_header(id, window, cx));

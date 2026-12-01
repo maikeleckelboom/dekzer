@@ -41,6 +41,8 @@ Windows captures at 144 DPI (150% scaling) show the same seeded single-disc comp
 | 633 px | [Before](evidence/release-page/before-album-compilation-medium.webp) · [After](evidence/release-page/after-album-compilation-medium.webp) | [Before](evidence/release-page/before-release-cue-medium.webp) · [After](evidence/release-page/after-release-cue-medium.webp) |
 | 1160 px | [Before](evidence/release-page/before-album-compilation-wide.webp) · [After](evidence/release-page/after-album-compilation-wide.webp) | [Before](evidence/release-page/before-release-cue-wide.webp) · [After](evidence/release-page/after-release-cue-wide.webp) |
 
+At the minimum 294-pixel browser width, the title, artist credit and CD subtitle wrap above the actions. The native keyboard and pointer checks also cover noncontiguous selection and artwork playback. [Minimum-width CD](evidence/release-page/minimum-disc.webp) · [Additive selection](evidence/release-page/additive-selection.webp) · [Paused artwork](evidence/release-page/paused-artwork.webp) · [Playing artwork with keyboard focus](evidence/release-page/keyboard-artwork.webp)
+
 ## Listening
 
 | Action | Result |
