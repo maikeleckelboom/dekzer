@@ -12,6 +12,7 @@ release and album pages, the Library tree and the Locations tree.
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -26,8 +27,12 @@ from capture_reference_workspaces import capture, resize
 WIDTH, HEIGHT = 1440, 900
 
 
-def seed(test_exe, profile):
+def seed(test_exe, profile, opening_recording=None):
     profile.mkdir(parents=True, exist_ok=False)
+    if opening_recording is not None:
+        library = profile / "Presentation Library"
+        library.mkdir()
+        shutil.copyfile(opening_recording, library / "Opening Notes.wav")
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_presentation"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
                    stdout=subprocess.DEVNULL)
