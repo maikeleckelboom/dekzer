@@ -13,6 +13,8 @@
 //! Volumes, editions and compilations in neighboring folders never merge, and
 //! anything ambiguous stays a set of independent discs: a missed release is
 //! better than a wrong one.
+pub mod artwork;
+
 use std::{collections::HashMap, hash::Hash, path::Path};
 
 /// The Releases order projected from an already ordered collection.
@@ -116,6 +118,11 @@ fn marker(s: &str) -> Option<(std::ops::Range<usize>, u32)> {
     None
 }
 
+/// The first bounded disc marker in a title or source filename.
+pub fn disc_marker_number(title: &str) -> Option<u32> {
+    marker(title).map(|(_, n)| n)
+}
+
 /// The number and subtitle of a folder named as a disc, such as `CD1`,
 /// `Disc 2` or `CD1 - Electronic Overdrive`.
 pub fn disc_folder(name: &str) -> Option<(u32, &str)> {
@@ -124,7 +131,7 @@ pub fn disc_folder(name: &str) -> Option<(u32, &str)> {
     Some((number, trim_separators(&name[range.end..])))
 }
 
-pub(crate) fn names_cd(name: &str) -> bool {
+pub fn names_cd(name: &str) -> bool {
     marker(name)
         .is_some_and(|(range, _)| name[range.start..range.start + 2].eq_ignore_ascii_case("cd"))
 }
@@ -347,7 +354,12 @@ pub fn releases(candidates: &[Candidate]) -> Vec<Grouping> {
             title = candidates[discs[0].0]
                 .folder
                 .parent()
-                .map(crate::library::folder_name)
+                .map(|path| {
+                    path.file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                })
                 .unwrap_or_default();
         }
         for (i, ..) in &discs {

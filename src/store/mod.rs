@@ -26,6 +26,8 @@ use std::{
 
 pub mod artists;
 pub mod artwork;
+pub(crate) mod artwork_edits;
+mod artwork_owners;
 mod identity;
 mod index;
 pub mod listening;

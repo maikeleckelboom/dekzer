@@ -754,10 +754,10 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
 
     // Keep the same object, size, tag, prefix and modification timestamp.
-    // A change in the sampled tail still separates the two recordings.
+    // Change one byte outside every sampled region and the 64 KiB prefix.
     let time = fs::metadata(&moved).unwrap().modified().unwrap();
     let mut other = tagged_wave(b"Repaired", 500);
-    other[90000..].fill(0x55);
+    other[75_001] ^= 0x55;
     fs::write(&moved, other).unwrap();
     fs::File::options()
         .write(true)
@@ -1833,4 +1833,33 @@ fn catalog_pruning_preserves_images_authored_during_subject_enumeration() {
     );
     assert_eq!(restored.get(collection), Some(&star));
     assert_eq!(fs::read(path.join("Artwork").join(file)).unwrap(), bytes);
+}
+
+#[test]
+fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path();
+    crate::audio::tests::fixture(&media.join("image.wav"), 32000, 64000);
+    let mut store = Store::memory();
+    let root = store.add_root(media).unwrap();
+    let scope = Scope::Library(Some(root));
+    index(&mut store, root);
+    let whole = all(&store, scope).remove(0);
+    assert_eq!(whole.track.duration, Some(2.0));
+    store.set_liked(&[whole.id], true).unwrap();
+
+    let sheet = media.join("image.cue");
+    fs::write(&sheet, "TITLE Program\nFILE image.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00").unwrap();
+    index(&mut store, root);
+    let rows = all(&store, scope);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(chapter(&rows, "image.cue", 2).track.duration, Some(1.0));
+    let liked = all(&store, Scope::Liked);
+    assert_eq!(liked.len(), 1);
+    assert_eq!(liked[0].id, whole.id);
+    assert!(!liked[0].available);
+    fs::remove_file(sheet).unwrap();
+    index(&mut store, root);
+    assert_eq!(all(&store, scope)[0].id, whole.id);
+    assert!(all(&store, Scope::Liked)[0].available);
 }

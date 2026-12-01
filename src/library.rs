@@ -239,13 +239,9 @@ impl Default for Folder {
 }
 #[cfg(test)]
 pub fn browse(path: &Path) -> Result<Folder> {
-    browse_while(path, None, || true)
+    browse_while(path, || true)
 }
-pub fn browse_while(
-    path: &Path,
-    cache: Option<&crate::cache::Cache>,
-    current: impl Fn() -> bool,
-) -> Result<Folder> {
+pub fn browse_while(path: &Path, current: impl Fn() -> bool) -> Result<Folder> {
     let mut folder = Folder::default();
     let mut files = Vec::new();
     let mut discs: Vec<PathBuf> = Vec::new();
@@ -293,38 +289,37 @@ pub fn browse_while(
     }
     sort_by_name(&mut folder.dirs, folder_name);
     discs.sort();
-    browse_files(
-        folder,
-        files,
-        &discs,
-        &discs,
-        HashSet::new(),
-        cache,
-        current,
-    )
+    browse_files(path, folder, files, &discs, &discs, HashSet::new(), current)
 }
 
 /// Builds a folder’s track listing from its media files. Only `sheets`
 /// contribute CUE programs, while every sheet in `claims` and every file in
 /// `claimed` (canonical paths) is omitted from the standalone files.
 pub fn browse_files(
+    path: &Path,
     mut folder: Folder,
     mut files: Vec<PathBuf>,
     sheets: &[PathBuf],
     claims: &[PathBuf],
     claimed: HashSet<PathBuf>,
-    cache: Option<&crate::cache::Cache>,
     current: impl Fn() -> bool,
 ) -> Result<Folder> {
     let mut covered = claimed;
     let mut tracks: Vec<Track> = Vec::new();
     let mut absent = Vec::new();
+    let mut reader = crate::cue::SheetReader::new(path);
     for sheet in claims {
         anyhow::ensure!(current(), "Folder changed");
         let shown = sheets.contains(sheet);
-        let sheet = sheet.clone();
-        match cache.map_or_else(|| crate::cue::read(&sheet), |c| c.program(&sheet)) {
-            Ok(program) => {
+
+        match reader.read(sheet, &current) {
+            Ok(result) => {
+                if shown && let Some(notice) = result.notice {
+                    folder
+                        .notices
+                        .push(format!("{} · {notice}", folder_name(sheet)));
+                }
+                let program = result.tracks;
                 let sources = program
                     .iter()
                     .map(|t| t.source.as_path())
@@ -346,13 +341,13 @@ pub fn browse_files(
                     continue;
                 }
                 if present.is_empty() {
-                    absent.push((sheet, program));
+                    absent.push((sheet.clone(), program));
                     continue;
                 }
                 if present.len() < sources.len() {
                     folder.notices.push(format!(
                         "{} · some source files are unavailable",
-                        folder_name(&sheet)
+                        folder_name(sheet)
                     ));
                 }
                 tracks.extend(
@@ -364,8 +359,8 @@ pub fn browse_files(
             Err(error) if shown => {
                 folder
                     .notices
-                    .push(format!("{} · {error}", folder_name(&sheet)));
-                folder.failed_sheets.push(sheet);
+                    .push(format!("{} · {error}", folder_name(sheet)));
+                folder.failed_sheets.push(sheet.clone());
             }
             Err(_) => {}
         }
@@ -742,7 +737,6 @@ pub fn is_sheet(path: &Path) -> bool {
 pub fn claimed_sources(
     folder: &Path,
     audio: &[PathBuf],
-    cache: Option<&crate::cache::Cache>,
     current: impl Fn() -> bool,
 ) -> Result<HashSet<PathBuf>> {
     let mut claimed = HashSet::new();
@@ -751,6 +745,7 @@ pub fn claimed_sources(
     }
     let names: HashSet<String> = audio.iter().map(|p| name_key(p)).collect();
     let mut page: Option<HashSet<PathBuf>> = None;
+    let mut reader = crate::cue::SheetReader::new(folder);
     let mut visited = 0usize;
     for entry in
         fs::read_dir(folder).with_context(|| format!("Cannot open {}", folder.display()))?
@@ -764,11 +759,10 @@ pub fn claimed_sources(
         if !is_sheet(&sheet) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
-        let Ok(program) = cache.map_or_else(|| crate::cue::read(&sheet), |c| c.program(&sheet))
-        else {
+        let Ok(program) = reader.read(&sheet, &current) else {
             continue;
         };
-        let mut sources: Vec<&Path> = program.iter().map(|t| t.source.as_path()).collect();
+        let mut sources: Vec<&Path> = program.tracks.iter().map(|t| t.source.as_path()).collect();
         sources.dedup();
         for source in sources {
             if !names.contains(&name_key(source)) {
