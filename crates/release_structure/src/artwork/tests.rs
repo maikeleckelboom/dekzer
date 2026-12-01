@@ -93,13 +93,17 @@ fn independent_policy_fields_inherit_and_ambiguity_withdraws_automatic_selection
     );
     fs::write(art.join("Sleeve.jpg"), []).unwrap();
     assert!(scan().front(&Owner::Release).is_none());
+    let error = Conventions::from_rules(vec![FolderRule {
+        folder: root.into(),
+        asset_folders: Some(vec!["../other".into()]),
+        front_stems: None,
+    }])
+    .err()
+    .unwrap();
     assert!(
-        Conventions::from_rules(vec![FolderRule {
-            folder: root.into(),
-            asset_folders: Some(vec!["../other".into()]),
-            front_stems: None
-        }])
-        .is_err()
+        error.contains("asset_folders")
+            && error.contains("../other")
+            && error.contains(root.to_str().unwrap())
     );
     let partial = inventory(
         &scope,
@@ -126,4 +130,24 @@ fn flat_proof_is_release_evidence_and_offline_is_reported() {
     assert!(scan().front(&Owner::Release).is_none());
     fs::rename(root, dir.path().join("unmounted")).unwrap();
     assert_eq!(scan().issues.len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn convention_scope_uses_windows_component_case_and_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Éditions");
+    let rule = FolderRule {
+        folder: folder.clone(),
+        asset_folders: None,
+        front_stems: Some(vec!["Façade".into()]),
+    };
+    let rules = Conventions::from_rules(vec![rule.clone()]).unwrap();
+    assert!(rules.front(&dir.path().join("éDITIONS/Record"), "faÇade").0);
+    assert!(!rules.front(&dir.path().join("ÉditionsExtra"), "façade").0);
+    let alias = FolderRule {
+        folder: dir.path().join("éditions"),
+        ..rule.clone()
+    };
+    assert!(Conventions::from_rules(vec![alias, rule]).is_err());
 }

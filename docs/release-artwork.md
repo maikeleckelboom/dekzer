@@ -30,9 +30,9 @@ An optional profile-local file named `artwork-conventions.json` holds a JSON arr
 
 ## Selections and role corrections
 
-A complete successful index scan reconciles disc and release owners with the logical recordings that were observed. One prior owner and one current candidate must match uniquely in both directions. The displayed first disc can change while the release owner and its edits retain their identity. A split or merge that makes the previous match ambiguous detaches its choices. A partial scan leaves the previous witnesses intact. Removing a collection detaches its owners. Returning to the same path alone cannot reattach them.
+A complete successful index scan reconciles disc and release owners with the logical recordings that were observed. One prior owner and one current candidate must match uniquely in both directions. The displayed first disc can change while the release owner and its edits retain their identity. A split or merge that makes the previous match ambiguous detaches its choices. A partial scan confirms an existing owner only when its whole membership is observed unchanged. All previous witnesses and edits survive until a complete scan can reconcile changes. Removing a collection detaches its owners. Returning to the same path alone cannot reattach them.
 
-A catalog report supplies a `binding` and saved `edits` for the release and the requested disc. An owner binding includes the catalog instance, owner ID and kind, scan generation and edit revision. Supply a relative path as the final inspection argument to verify one occurrence and obtain its SHA-256 digest. Name-only inspection reads filesystem entries.
+A catalog report supplies a `binding` and saved `edits` for the release and the requested disc. An owner binding includes the catalog instance, owner ID and kind, scan generation and edit revision. Supply a relative path as the final inspection argument to verify one occurrence and obtain its SHA-256 digest. Name-only inspection reads filesystem entries. During a partial artwork inventory an explicitly named, observed occurrence can still be verified. Automatic front selection requires complete coverage.
 
 ~~~powershell
 $report = & $player --artwork-inventory catalog $database $albumId $relativePath | ConvertFrom-Json
