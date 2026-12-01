@@ -1,6 +1,6 @@
 use crate::{Activity, Output, RequestId, RequestInfo, Status, Target, requests, store};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, serde::Serialize)]
@@ -52,18 +52,7 @@ pub(crate) fn availability(
 pub struct AnalysisReader(Connection);
 impl AnalysisReader {
     pub fn open(profile: &Path) -> Result<Self> {
-        let db = Connection::open_with_flags(
-            profile.join("analysis.sqlite3"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .context("Could not open this profile's analysis store for reading")?;
-        let app: u32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
-        let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(
-            app == store::APP_ID && version == store::VERSION,
-            "Unsupported analysis database"
-        );
-        db.execute_batch(store::MEMBER_STATUS)?;
+        let db = open(profile)?;
         db.pragma_update(None, "query_only", true)?;
         Ok(Self(db))
     }
@@ -89,6 +78,22 @@ impl AnalysisReader {
     }
 }
 
+pub(crate) fn open(profile: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        profile.join("analysis.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .context("Could not open this profile's analysis store for reading")?;
+    let app: u32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    ensure!(
+        app == store::APP_ID && version == store::VERSION,
+        "Unsupported analysis database"
+    );
+    db.execute_batch(store::MEMBER_STATUS)?;
+    Ok(db)
+}
+
 pub(crate) fn activity(
     db: &Connection,
     id: RequestId,
@@ -96,22 +101,33 @@ pub(crate) fn activity(
     limit: usize,
 ) -> Result<Vec<Activity>> {
     ensure!((1..=1024).contains(&limit), "Invalid activity page size");
-    let mut stmt = db.prepare("SELECT recording,state,attempt,completed,total,available,detail,bound,work_state,needs_reconciliation
-            FROM member_status WHERE request=?1 AND (?2 IS NULL OR recording>?2) ORDER BY recording LIMIT ?3")?;
+    let fence = if after_recording.is_some() {
+        "AND recording>?2"
+    } else {
+        ""
+    };
+    let mut stmt = db.prepare(&format!(
+        "SELECT {ACTIVITY_COLUMNS}
+            FROM member_status s WHERE request=?1 {fence} ORDER BY recording LIMIT ?3"
+    ))?;
     Ok(stmt
-        .query_map(params![id.0, after_recording, limit as i64], |r| {
-            Ok(Activity {
-                needs_reconciliation: r.get(9)?,
-                bound: r.get(7)?,
-                work_state: r.get(8)?,
-                recording: r.get(0)?,
-                state: r.get(1)?,
-                attempt: r.get::<_, i64>(2)? as u64,
-                completed: r.get::<_, i64>(3)? as u64,
-                total: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
-                available: r.get(5)?,
-                detail: r.get(6)?,
-            })
-        })?
+        .query_map(params![id.0, after_recording, limit as i64], activity_row)?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) const ACTIVITY_COLUMNS: &str = "s.recording,s.state,s.attempt,s.completed,s.total,s.available,s.detail,s.bound,s.work_state,s.needs_reconciliation";
+
+pub(crate) fn activity_row(r: &Row<'_>) -> rusqlite::Result<Activity> {
+    Ok(Activity {
+        recording: r.get(0)?,
+        state: r.get(1)?,
+        attempt: r.get::<_, i64>(2)? as u64,
+        completed: r.get::<_, i64>(3)? as u64,
+        total: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+        available: r.get(5)?,
+        detail: r.get(6)?,
+        bound: r.get(7)?,
+        work_state: r.get(8)?,
+        needs_reconciliation: r.get(9)?,
+    })
 }
