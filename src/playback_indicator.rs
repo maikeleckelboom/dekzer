@@ -97,13 +97,24 @@ impl AncestorPlayback {
         }
     }
 
-    /// Uses the existing gap before a title that follows artwork.
-    pub(crate) fn after_artwork(self, title: impl IntoElement, cx: &App) -> Div {
-        div()
-            .relative()
-            .min_w_0()
-            .child(title)
-            .children(self.in_gutter(-ANCESTOR_SLOT / 2., 0., cx))
+    /// Marks an owning cover without changing the tile or its hit target.
+    pub(crate) fn on_artwork(self, artwork: Div, cx: &App) -> Div {
+        let m = materials(cx);
+        artwork.when_some(self.colored_marker(m.text), |artwork, marker| {
+            artwork.relative().child(
+                div()
+                    .absolute()
+                    .right(px(2.))
+                    .bottom(px(2.))
+                    .size(px(ANCESTOR_SLOT + 4.))
+                    .rounded(px(3.))
+                    .bg(m.canvas.opacity(0.74))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(marker),
+            )
+        })
     }
 
     pub(crate) fn in_gutter(self, center: f32, top: f32, cx: &App) -> Option<Div> {
@@ -120,8 +131,11 @@ impl AncestorPlayback {
     }
 
     pub(crate) fn marker(self, cx: &App) -> Option<Div> {
+        self.colored_marker(materials(cx).text_muted)
+    }
+
+    fn colored_marker(self, color: Hsla) -> Option<Div> {
         let state = self.state.filter(|_| self.nearest)?;
-        let color = materials(cx).text_muted;
         let path: SharedString = match state {
             Playback::Playing => crate::assets::PLAYBACK_PLAY,
             Playback::Paused => crate::assets::PLAYBACK_PAUSE,

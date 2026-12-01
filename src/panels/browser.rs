@@ -1261,25 +1261,22 @@ impl Browser {
                 .text_color(color)
                 .child(text)
         };
-        let name = playback_cue.after_artwork(
-            div()
-                .id("release-page-title")
-                .role(Role::Heading)
-                .when_some(playback, |label, state| {
-                    label.aria_label(format!("{title} · {}", state.label()))
-                })
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(playback_cue.title_color(m.text, m.accent))
-                .child(title),
-            cx,
-        );
+        let name = div()
+            .id("release-page-title")
+            .role(Role::Heading)
+            .when_some(playback, |label, state| {
+                label.aria_label(format!("{title} · {}", state.label()))
+            })
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(playback_cue.title_color(m.text, m.accent))
+            .child(title);
         let artwork = div()
             .flex_shrink_0()
             .rounded(px(if compact { 4. } else { 6. }))
             .when(!compact, |d| d.shadow_md())
-            .child(crate::table::cover_tile(edge, art, cx));
+            .child(playback_cue.on_artwork(crate::table::cover_tile(edge, art, cx), cx));
         let header = if compact {
             h_flex()
                 .h(px(page_header_height(false, true)))

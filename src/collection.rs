@@ -768,23 +768,20 @@ impl Disc {
                         .items_center()
                         .px(px(size::INSET))
                         .gap(px(size::INSET))
-                        .child(crate::table::cover_tile(edge, art, cx))
+                        .child(playback.on_artwork(crate::table::cover_tile(edge, art, cx), cx))
                         .child(
                             gpui_kit::component::v_flex()
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(2.))
                                 .child(
-                                    playback.after_artwork(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(size::TEXT))
-                                            .text_color(playback.title_color(m.text, m.accent))
-                                            .child(self.release_title().to_owned()),
-                                        cx,
-                                    ),
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(size::TEXT))
+                                        .text_color(playback.title_color(m.text, m.accent))
+                                        .child(self.release_title().to_owned()),
                                 )
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
@@ -1268,27 +1265,24 @@ impl TableDelegate for Discs {
         }
         let label = row.label(Field::Title);
         cell.gap(px(crate::theme::size::INSET))
-            .child(crate::table::cover_tile(SHELF_COVER, cover, cx))
+            .child(playback.on_artwork(crate::table::cover_tile(SHELF_COVER, cover, cx), cx))
             .child(
                 gpui_kit::component::v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(px(1.))
                     .child(
-                        playback.after_artwork(
-                            div()
-                                .id(("disc-title", crate::table::stable_element_key(row.key())))
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(playback.title_color(m.text, m.accent))
-                                .child(label.clone())
-                                .tooltip(move |w, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(label.clone())
-                                        .build(w, cx)
-                                }),
-                            cx,
-                        ),
+                        div()
+                            .id(("disc-title", crate::table::stable_element_key(row.key())))
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(playback.title_color(m.text, m.accent))
+                            .child(label.clone())
+                            .tooltip(move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(label.clone())
+                                    .build(w, cx)
+                            }),
                     )
                     .when(!second.is_empty(), |d| {
                         d.child(
