@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use std::{ops::Range, sync::Arc, time::Instant};
+use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 mod editor;
 pub(crate) use editor::bind_keys;
@@ -29,6 +29,9 @@ pub(super) struct Markers {
     navigation: Ticket,
     snapshot: Option<Arc<ProgramMarkers>>,
     error: Option<String>,
+    edits_closed: bool,
+    edit_sequence: u64,
+    pending_edits: BTreeMap<u64, async_channel::Receiver<Option<String>>>,
 }
 
 impl Markers {
@@ -54,6 +57,9 @@ impl Markers {
             navigation: Default::default(),
             snapshot: None,
             error: None,
+            edits_closed: false,
+            edit_sequence: 0,
+            pending_edits: BTreeMap::new(),
         }
     }
 
@@ -74,6 +80,11 @@ impl Drop for Markers {
     fn drop(&mut self) {
         self.reset();
     }
+}
+
+enum EditOutcome {
+    Saved,
+    Canceled,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -340,6 +351,10 @@ impl Player {
         done: impl FnOnce(Result<(), String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        if self.markers.edits_closed {
+            done(Err("Dekzer is saving changes before quitting.".into()), cx);
+            return;
+        }
         let binding = self
             .markers
             .snapshot
@@ -357,12 +372,39 @@ impl Player {
             return;
         };
         let edit = store.call(move |store| {
-            anyhow::ensure!(at.current(), Canceled);
-            store.edit_marker(&program.segments[segment], &binding, edit, &|| at.current())
+            // Media verification can wrap an interrupted read in a source
+            // error. Record whether it actually observed a superseded context.
+            let canceled = Cell::new(false);
+            let alive = || {
+                let current = !canceled.get() && at.current();
+                canceled.set(!current);
+                current
+            };
+            if !alive() {
+                return Ok(EditOutcome::Canceled);
+            }
+            match store.edit_marker(&program.segments[segment], &binding, edit, &alive) {
+                Ok(()) => Ok(EditOutcome::Saved),
+                Err(_) if canceled.get() => Ok(EditOutcome::Canceled),
+                Err(error) => Err(error),
+            }
         });
+        let (saved, receipt) = async_channel::bounded(1);
+        self.markers.edit_sequence += 1;
+        let sequence = self.markers.edit_sequence;
+        self.markers.pending_edits.insert(sequence, receipt);
         cx.spawn(async move |player, cx| {
-            let result = edit.await.map_err(|error| error.to_string());
+            let (result, save_error) = match edit.await {
+                Ok(EditOutcome::Saved) => (Ok(()), None),
+                Ok(EditOutcome::Canceled) => (Err(Canceled.to_string()), None),
+                Err(error) => {
+                    let error = error.to_string();
+                    (Err(error.clone()), Some(error))
+                }
+            };
+            let _ = saved.try_send(save_error);
             let _ = player.update(cx, |player, cx| {
+                player.markers.pending_edits.remove(&sequence);
                 if result.is_ok() {
                     // Acknowledging an edit does not invalidate another captured
                     // edit. The store compares each edited row's own revision.
@@ -372,6 +414,34 @@ impl Player {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn finish_marker_edits(
+        &mut self,
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        self.markers.edits_closed = true;
+        // Move the outstanding receipts into the Quit attempt. Each receipt
+        // settles independently of the editor and the player's UI callback.
+        let pending = std::mem::take(&mut self.markers.pending_edits);
+        async move {
+            let mut first_error = None;
+            for receipt in pending.into_values() {
+                let error = receipt
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Some("The cue point worker stopped before saving.".into()));
+                if let Some(error) = error {
+                    first_error.get_or_insert(error);
+                }
+            }
+            first_error.map_or(Ok(()), |error| {
+                Err(anyhow::anyhow!("Cue point save failed: {error}"))
+            })
+        }
+    }
+
+    pub(crate) fn resume_marker_edits(&mut self) {
+        self.markers.edits_closed = false;
     }
 
     pub(crate) fn go_to_marker(

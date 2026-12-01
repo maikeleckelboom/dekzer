@@ -244,20 +244,81 @@ def partial_cd(exe, output):
         close(app)
 
 
+def quit_during_save(exe, output):
+    desktop = verify_worker()
+    output.mkdir(parents=True, exist_ok=False)
+    cue, _ = fixture(output / "music", "multiple")
+    config = settings(cue, 1)
+    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    db_path = output / "library.sqlite3"
+    app = launch(exe, output, config)
+
+    def cue_is_pinned():
+        try:
+            with cue.open("r+b"):
+                return False
+        except PermissionError:
+            return True
+
+    try:
+        hwnd, point = wait_for(app, "Chapter Alpha")
+        click_control(hwnd, point)
+        click_control(hwnd, point)
+        click(app, "Pause")
+        wait_for(app, "Play")
+        click(app, "Now Playing actions")
+        hwnd, add = wait_for(app, "Add Cue Point at Playhead", role="MenuItem")
+        dpi = user32.GetDpiForWindow(hwnd)
+        until(lambda: not cue_is_pinned(), "the marker observation to release its CUE lease")
+        assert not saved_rows(db_path)
+        with closing(sqlite3.connect(db_path, isolation_level=None)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            click_control(hwnd, add)
+            # The edit holds its CUE lease while the external writer blocks
+            # its transaction. Normal window close invokes the Quit barrier.
+            until(cue_is_pinned, "the submitted edit to pin its CUE sheet")
+            user32.SendMessageW(hwnd, 0x0010, 0, 0)
+            click(app, "Now Playing actions", timeout=2)
+            click(app, "Add Cue Point at Playhead", role="MenuItem", timeout=2)
+            assert cue_is_pinned() and not saved_rows(db_path), "Quit must wait for the pending edit"
+            lock.rollback()
+        assert app.wait(10) == 0
+        saved = saved_rows(db_path)
+        assert len(saved) == 1 and saved[0][1:3] == ("Cue Point", 0xE7AB46), saved
+    finally:
+        close(app)
+
+    app = launch(exe, output)
+    try:
+        wait_for(app, "Play")
+        click(app, "Now Playing actions")
+        click(app, "Saved Cue Points (1)…", role="MenuItem")
+        wait_for(app, "Go to Cue Point")
+        assert saved_rows(db_path) == saved
+    finally:
+        close(app)
+    report = dict(desktop=desktop, dpi=dpi, pending_at_quit=True, late_edit_committed=False,
+                  reopened=True, marker=saved[0])
+    (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
-    parser.add_argument("--partial-cd", action="store_true", help="Exercise a CD with an unavailable source")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--partial-cd", action="store_true", help="Exercise a CD with an unavailable source")
+    cases.add_argument("--quit-during-save", action="store_true", help="Quit while a cue point write is blocked")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            (partial_cd if args.partial_cd else journey)(args.exe, args.output)
+            test = quit_during_save if args.quit_during_save else partial_cd if args.partial_cd else journey
+            test(args.exe, args.output)
         except Exception:
             (args.output / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
-        flags = ["--partial-cd"] if args.partial_cd else []
+        flags = ["--quit-during-save"] if args.quit_during_save else ["--partial-cd"] if args.partial_cd else []
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.output),
              "--worker", *flags], 180)
