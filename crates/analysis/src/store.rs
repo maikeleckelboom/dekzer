@@ -1,0 +1,184 @@
+use crate::{Member, Output, RequestId, Status, Target, target::path_bytes};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+pub(crate) fn open(profile: &Path) -> Result<Connection> {
+    let mut db = Connection::open(profile.join("analysis.sqlite3"))?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    let tx = db.transaction()?;
+    let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let app: u32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    const APP: u32 = 0x444b414e; // DKAN
+    if version == 0 && app == 0 {
+        let empty: bool =
+            tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
+                r.get(0)
+            })?;
+        ensure!(empty, "Unrecognized analysis database");
+        tx.execute_batch(include_str!("schema.sql"))?;
+        tx.pragma_update(None, "application_id", APP)?;
+        tx.pragma_update(None, "user_version", 1)?;
+    } else {
+        ensure!(app == APP && version == 1, "Unsupported analysis database");
+    }
+    tx.execute(
+        "UPDATE jobs SET state='queued',completed=0,total=NULL WHERE state='running'",
+        [],
+    )?;
+    for engine in crate::ENGINES {
+        tx.execute("UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE engine=? AND producer<>?", params![engine.name, engine.producer()])?;
+    }
+    tx.commit()?;
+    db.execute_batch(include_str!("session.sql"))?;
+    Ok(db)
+}
+
+pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Result<i64> {
+    let spec = &target.spec;
+    let producer = output.engine().producer();
+    let key = spec.job_key(&producer)?;
+    let source = spec.source_key()?;
+    tx.execute("INSERT INTO jobs(key,source,spec,engine,producer) VALUES(?,?,?,?,?) ON CONFLICT(key) DO NOTHING",
+        params![key, source, serde_json::to_string(spec)?, output.engine().name, producer])?;
+    let id = tx.query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))?;
+    tx.execute("INSERT INTO locations(source,path,container) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET container=excluded.container",
+        params![source, path_bytes(&target.path), target.container])?;
+    tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND (state IN ('unavailable','outdated') OR (state='ready' AND NOT EXISTS (SELECT 1 FROM artifacts WHERE job=jobs.id AND product=?))) AND producer=?", params![id, output as i64, producer])?;
+    Ok(id)
+}
+
+pub(crate) fn submit(
+    db: &mut Connection,
+    token: &str,
+    catalog: [u8; 16],
+    members: impl IntoIterator<Item = Member>,
+    output: Output,
+) -> Result<RequestId> {
+    ensure!(
+        !token.is_empty() && token.len() <= 1024,
+        "Invalid request token"
+    );
+    let tx = db.transaction()?;
+    tx.execute("DELETE FROM incoming", [])?;
+    for member in members {
+        let job = job(&tx, &member.target, output)?;
+        let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(recording) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.recording, job])?;
+        ensure!(
+            changed == 1,
+            "Recording has conflicting bindings in the request"
+        );
+    }
+    let existing: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT id,product FROM requests WHERE token=? AND catalog=?",
+            params![token, catalog],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let id = if let Some((id, product)) = existing {
+        let matches: bool = tx.query_row("SELECT NOT EXISTS(SELECT recording,job FROM incoming EXCEPT SELECT recording,job FROM members WHERE request=?1)
+           AND NOT EXISTS(SELECT recording,job FROM members WHERE request=?1 EXCEPT SELECT recording,job FROM incoming)", [id], |r|r.get(0))?;
+        ensure!(
+            product == output as i64 && matches,
+            "Request token already names different members or outputs"
+        );
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO requests(token,catalog,product) VALUES(?,?,?)",
+            params![token, catalog, output as i64],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO members(request,recording,job) SELECT ?,recording,job FROM incoming",
+            [id],
+        )?;
+        id
+    };
+    tx.execute("DELETE FROM incoming", [])?;
+    tx.commit()?;
+    Ok(RequestId(id))
+}
+
+pub(crate) fn status(db: &Connection, id: RequestId) -> Result<Status> {
+    let control: String = db
+        .query_row("SELECT control FROM requests WHERE id=?", [id.0], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .context("Unknown request")?;
+    let mut status = Status::default();
+    let mut query = db.prepare("SELECT CASE
+        WHEN m.canceled=1 THEN 'canceled'
+        WHEN j.state='outdated' THEN 'outdated'
+        WHEN a.id IS NOT NULL THEN 'fulfilled'
+        WHEN r.control='canceled' THEN 'canceled'
+        WHEN r.control='paused' THEN 'paused'
+        ELSE j.state END AS member_state, count(*)
+        FROM members m JOIN requests r ON r.id=m.request JOIN jobs j ON j.id=m.job
+        LEFT JOIN artifacts a ON a.job=j.id AND a.product=r.product WHERE r.id=? GROUP BY member_state")?;
+    let mut rows = query.query([id.0])?;
+    while let Some(row) = rows.next()? {
+        let count = u64::try_from(row.get::<_, i64>(1)?)?;
+        status.total += count;
+        match row.get::<_, String>(0)?.as_str() {
+            "fulfilled" => status.fulfilled += count,
+            "queued" => status.queued += count,
+            "running" => status.running += count,
+            "failed" => status.failed += count,
+            "unavailable" => status.unavailable += count,
+            "outdated" => status.outdated += count,
+            "canceled" => status.canceled += count,
+            "paused" => status.paused += count,
+            state => anyhow::bail!("Unknown job state {state}"),
+        }
+    }
+    status.control = control;
+    Ok(status)
+}
+
+pub(crate) fn reclaim(db: &Connection, cache_bytes: u64) -> Result<()> {
+    db.execute_batch(
+        "DELETE FROM reclaimable WHERE job IN (SELECT job FROM dirty);
+        INSERT INTO reclaimable SELECT a.id,a.job,length(a.data) + CASE WHEN a.product=3 THEN
+            coalesce((SELECT sum(length(s.data)) FROM stem_chunks s WHERE s.job=a.job),0) ELSE 0 END
+            FROM artifacts a WHERE a.job IN (SELECT job FROM dirty)
+            AND NOT EXISTS(SELECT 1 FROM pinned p WHERE p.job=a.job AND p.product=a.product)
+            AND NOT EXISTS(SELECT 1 FROM leases l WHERE l.job=a.job AND l.product=a.product)",
+    )?;
+    db.execute("DELETE FROM artifacts WHERE id IN (SELECT artifact FROM (
+        SELECT artifact,sum(bytes) OVER (ORDER BY artifact DESC) AS total FROM reclaimable) WHERE total>?)",
+        [i64::try_from(cache_bytes)?])?;
+    db.execute_batch(
+        "DELETE FROM jobs WHERE id IN (SELECT job FROM dirty) AND state<>'running'
+        AND NOT EXISTS(SELECT 1 FROM members WHERE job=jobs.id)
+        AND NOT EXISTS(SELECT 1 FROM leases WHERE job=jobs.id)
+        AND NOT EXISTS(SELECT 1 FROM artifacts WHERE job=jobs.id);
+        DELETE FROM dirty;",
+    )?;
+    Ok(())
+}
+
+pub(crate) fn payload(db: &Connection, job: i64, product: Output) -> Result<Option<Vec<u8>>> {
+    let entry: Option<(Vec<u8>, [u8; 32])> = db
+        .query_row(
+            "SELECT data,digest FROM artifacts WHERE job=? AND product=?",
+            params![job, product as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((data, hash)) = entry else {
+        return Ok(None);
+    };
+    if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
+        db.execute(
+            "DELETE FROM artifacts WHERE job=? AND product=?",
+            params![job, product as i64],
+        )?;
+        db.execute("UPDATE jobs SET state='queued',detail='Artifact checksum failed' WHERE id=? AND state<>'running'", [job])?;
+        anyhow::bail!("Artifact checksum failed");
+    }
+    Ok(Some(data))
+}

@@ -178,6 +178,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "analysis-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "media-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "waveform-core",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1272,6 +1286,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 name = "dekzer"
 version = "0.1.0"
 dependencies = [
+ "analysis-core",
  "anyhow",
  "async-channel",
  "async-lock",

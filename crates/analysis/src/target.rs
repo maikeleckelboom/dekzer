@@ -1,0 +1,195 @@
+use anyhow::{Result, ensure};
+use media_core::VerifiedSource;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use waveform_core::{
+    FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
+    analysis::ChannelPower,
+    thumbnail::{Appearance, ThumbnailKey},
+};
+
+/// A CUE program describes an interval in 75-Hz ticks. The default is the whole stream.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CueSpan {
+    pub start: u64,
+    pub end: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Stream {
+    pub scheme: String,
+    pub audio: [u8; 32],
+    pub id: u32,
+    pub rate: u32,
+    pub frames: u64,
+}
+
+/// Verify and interpret a physical source once on a worker, then bind any number of chapters.
+#[derive(Clone, Debug)]
+pub struct BoundSource {
+    pub(crate) path: PathBuf,
+    pub(crate) container: [u8; 32],
+    pub(crate) stream: Stream,
+}
+
+impl BoundSource {
+    pub fn open(path: &Path, stream: Option<u32>) -> Result<Self> {
+        Self::open_while(path, stream, &|| true)
+    }
+
+    pub fn open_while(path: &Path, stream: Option<u32>, alive: &dyn Fn() -> bool) -> Result<Self> {
+        ensure!(
+            path.is_absolute(),
+            "An analysis source requires an absolute path"
+        );
+        let verified = VerifiedSource::open_while(path, alive)?;
+        Self::from_verified(&verified, stream, alive)
+    }
+    pub fn from_verified(
+        verified: &VerifiedSource,
+        stream: Option<u32>,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let path = verified.path();
+        let mut reader = media_core::MediaSource::from_file_while(verified.reader()?, alive)?
+            .select_while(stream, alive)?;
+        let frames = reader.require_length_while(alive)?;
+        ensure!(
+            frames > 0 && frames <= i64::MAX as u64,
+            "Invalid source frame count"
+        );
+        let audio = verified.audio_revision();
+        verified.revalidate_while(alive)?;
+        Ok(Self {
+            path: path.into(),
+            container: *verified.revision().as_bytes(),
+            stream: Stream {
+                scheme: audio.scheme().into(),
+                audio: *audio.as_bytes(),
+                id: reader.stream_id(),
+                rate: reader.sample_rate(),
+                frames,
+            },
+        })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.stream.rate
+    }
+    pub fn frame_count(&self) -> u64 {
+        self.stream.frames
+    }
+    pub fn stream_id(&self) -> u32 {
+        self.stream.id
+    }
+
+    pub fn target(&self, span: CueSpan) -> Result<Target> {
+        let frame = |tick| -> Result<u64> {
+            Ok(u64::try_from(
+                (u128::from(tick) * u128::from(self.stream.rate) + 37) / 75,
+            )?)
+        };
+        self.frames(
+            frame(span.start)?,
+            span.end
+                .map(frame)
+                .transpose()?
+                .unwrap_or(self.stream.frames),
+        )
+    }
+
+    pub fn frames(&self, first: u64, end: u64) -> Result<Target> {
+        ensure!(
+            first < end && end <= self.stream.frames,
+            "Interval exceeds the selected stream timeline"
+        );
+        Ok(Target {
+            path: self.path.clone(),
+            container: self.container,
+            spec: Spec {
+                stream: self.stream.clone(),
+                first,
+                end,
+            },
+        })
+    }
+}
+
+/// A previously verified stream interval. A new bind rechecks a path, even if its stamp is identical.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub(crate) path: PathBuf,
+    pub(crate) container: [u8; 32],
+    pub(crate) spec: Spec,
+}
+impl Target {
+    pub fn bind(path: &Path, stream: Option<u32>, span: CueSpan) -> Result<Self> {
+        BoundSource::open(path, stream)?.target(span)
+    }
+
+    pub fn interval(&self) -> std::ops::Range<u64> {
+        self.spec.first..self.spec.end
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Spec {
+    pub stream: Stream,
+    pub first: u64,
+    pub end: u64,
+}
+
+impl Spec {
+    pub fn source_key(&self) -> Result<[u8; 32]> {
+        Ok(Sha256::digest(serde_json::to_vec(&self.stream)?).into())
+    }
+
+    pub fn job_key(&self, producer: &str) -> Result<[u8; 32]> {
+        let mut digest = Sha256::new();
+        digest.update(producer);
+        digest.update(serde_json::to_vec(self)?);
+        Ok(digest.finalize().into())
+    }
+
+    pub fn thumbnail_key(&self) -> Result<ThumbnailKey> {
+        let hash = self.source_key()?;
+        // Waveform Native uses two 64-bit labels inside its payload. The surrounding
+        // manifest always binds the complete 256-bit digest and stream interpretation.
+        let word = |n| u64::from_le_bytes(hash[n..n + 8].try_into().unwrap());
+        let source = SourceKey::new(word(0), word(8));
+        let info = SourceInfo::new(SampleRate::new(self.stream.rate)?, self.stream.frames)?;
+        let segment = Segment::new(source, info, FrameRange::new(self.first, self.end)?)?;
+        Ok(ThumbnailKey::new(
+            segment,
+            Appearance::Spectral(ChannelPower::Stereo),
+        )?)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn path_bytes(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+#[cfg(windows)]
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    ensure!(rest.is_empty(), "Invalid stored Windows path");
+    let wide: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+    Ok(OsString::from_wide(&wide).into())
+}
+#[cfg(unix)]
+pub(crate) fn path_bytes(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+#[cfg(unix)]
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf> {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    Ok(OsString::from_vec(bytes).into())
+}
