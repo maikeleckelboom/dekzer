@@ -138,7 +138,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<RequestInfo> {
         resolution_error: r.get(9)?,
     })
 }
-fn info(db: &Connection, id: RequestId) -> Result<RequestInfo> {
+pub(crate) fn info(db: &Connection, id: RequestId) -> Result<RequestInfo> {
     db.query_row(
         &format!("SELECT {COLUMNS} FROM requests WHERE id=?"),
         [id.0],
@@ -153,19 +153,8 @@ impl Coordinator {
         info(&self.inner().db(), id)
     }
     pub fn requests(&self, after: Option<RequestId>, limit: usize) -> Result<Vec<RequestInfo>> {
-        ensure!(
-            (1..=MEMBER_PAGE).contains(&limit),
-            "Invalid request page size"
-        );
-        let db = self.inner().db();
-        let mut stmt = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM requests WHERE id>? ORDER BY id LIMIT ?"
-        ))?;
-        Ok(stmt
-            .query_map(params![after.map_or(0, |v| v.0), limit as i64], from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?)
+        list(&self.inner().db(), after, limit)
     }
-
     /// Start a fresh resolution generation or return the sealed request. A new
     /// resolver for the same unsealed token fences an older catalog snapshot.
     pub fn begin_scope(
@@ -220,6 +209,7 @@ impl Coordinator {
             }
         };
         tx.commit()?;
+        self.inner().notify();
         Ok(submission)
     }
 
@@ -272,6 +262,7 @@ impl Coordinator {
             );
         }
         tx.commit()?;
+        self.inner().notify();
         Ok(())
     }
 
@@ -347,4 +338,21 @@ impl Coordinator {
         self.inner().notify();
         Ok(())
     }
+}
+
+pub(crate) fn list(
+    db: &Connection,
+    after: Option<RequestId>,
+    limit: usize,
+) -> Result<Vec<RequestInfo>> {
+    ensure!(
+        (1..=MEMBER_PAGE).contains(&limit),
+        "Invalid request page size"
+    );
+    let mut stmt = db.prepare(&format!(
+        "SELECT {COLUMNS} FROM requests WHERE id>? ORDER BY id LIMIT ?"
+    ))?;
+    Ok(stmt
+        .query_map(params![after.map_or(0, |v| v.0), limit as i64], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
 }

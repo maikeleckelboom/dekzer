@@ -1,7 +1,11 @@
 //! Durable, profile-scoped musical analysis. Catalog IDs belong to request members;
 //! computations and artifacts are shared by verified stream interpretation and interval.
+mod engine;
+pub use engine::{ENGINES, Engine, EngineId, Output};
 mod pcm;
+mod reader;
 mod requests;
+pub use reader::AnalysisReader;
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
 mod spectral;
 mod stems;
@@ -27,79 +31,8 @@ pub use stems::{MAX_REGIONAL_FRAMES, StemChunk};
 pub use target::{BoundSource, CueSpan, Target};
 use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[repr(i64)]
-pub enum Output {
-    SpectralPreview = 1,
-    WaveformOverview = 2,
-    RegionalStems = 3,
-}
-
-#[derive(Clone, Copy)]
-pub struct Engine {
-    pub name: &'static str,
-    pub outputs: &'static [Output],
-    pub progress_unit: &'static str,
-    pub interruption: &'static str,
-    pub checkpointed: bool,
-    pub inputs: &'static str,
-    pub dependencies: &'static [Output],
-    pub cpu_lanes: usize,
-    pub model_bytes: usize,
-    pub gpu_bytes: usize,
-}
-impl Engine {
-    pub fn producer(&self) -> String {
-        match self.name {
-            "spectral" => format!(
-                "wf-native-{}-{}-{}-compact1-mix1-timeline2",
-                waveform_core::ANALYSIS_REVISION,
-                waveform_core::thumbnail::THUMBNAIL_REVISION,
-                evidence_codec::FORMAT_VERSION
-            ),
-            _ => "mid-residual-overlap1-mix1-timeline2".into(),
-        }
-    }
-}
-/// Both built-ins consume source-rate stereo PCM, use a single CPU lane and need
-/// no model, GPU or artifact dependency. Detail and playback have separate capacity.
-pub const ENGINES: &[Engine] = &[
-    Engine {
-        name: "spectral",
-        outputs: &[Output::SpectralPreview, Output::WaveformOverview],
-        progress_unit: "source frames",
-        interruption: "decoder block",
-        checkpointed: false,
-        inputs: "selected source-rate stereo stream interval",
-        dependencies: &[],
-        cpu_lanes: 1,
-        model_bytes: 0,
-        gpu_bytes: 0,
-    },
-    Engine {
-        name: "regional-stems",
-        outputs: &[Output::RegionalStems],
-        progress_unit: "model windows",
-        interruption: "window or decoder block",
-        checkpointed: true,
-        inputs: "source-rate stereo windows on the global overlap grid",
-        dependencies: &[],
-        cpu_lanes: 1,
-        model_bytes: 0,
-        gpu_bytes: 0,
-    },
-];
-impl Output {
-    pub fn engine(self) -> &'static Engine {
-        match self {
-            Self::RegionalStems => &ENGINES[1],
-            _ => &ENGINES[0],
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// Logical payload budget. Also enforced for partial role audio.
     pub storage_bytes: u64,
@@ -274,6 +207,18 @@ impl Coordinator {
         &self.0.inner
     }
 
+    /// Capture before querying a snapshot, then wait for a newer sequence on a
+    /// worker. Slow subscribers can always recover using paged status queries.
+    pub fn sequence(&self) -> u64 {
+        self.inner().sequence()
+    }
+    pub fn wait_for_change(&self, after: u64, timeout: Duration) -> Result<u64> {
+        self.inner().healthy()?;
+        self.inner().wait(after, timeout);
+        self.inner().healthy()?;
+        Ok(self.sequence())
+    }
+
     /// Supply catalog members from one snapshot. Publication is atomic and duplicate
     /// logical IDs collapse. Relisting or deleting a playlist never changes a sealed request.
     pub fn submit(
@@ -297,25 +242,7 @@ impl Coordinator {
         after_recording: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Activity>> {
-        ensure!((1..=1024).contains(&limit), "Invalid activity page size");
-        let db = self.inner().db();
-        let mut stmt = db.prepare("SELECT recording,state,attempt,completed,total,available,detail,bound,work_state
-            FROM member_status WHERE request=?1 AND (?2 IS NULL OR recording>?2) ORDER BY recording LIMIT ?3")?;
-        Ok(stmt
-            .query_map(params![id.0, after_recording, limit as i64], |r| {
-                Ok(Activity {
-                    bound: r.get(7)?,
-                    work_state: r.get(8)?,
-                    recording: r.get(0)?,
-                    state: r.get(1)?,
-                    attempt: r.get::<_, i64>(2)? as u64,
-                    completed: r.get::<_, i64>(3)? as u64,
-                    total: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
-                    available: r.get(5)?,
-                    detail: r.get(6)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        reader::activity(&self.inner().db(), id, after_recording, limit)
     }
     pub fn control(&self, id: RequestId, control: Control) -> Result<()> {
         let mut db = self.inner().db();

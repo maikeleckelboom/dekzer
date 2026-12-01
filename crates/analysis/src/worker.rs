@@ -359,6 +359,7 @@ fn execute(inner: &Inner, jobs: &[Job], alive: &dyn Fn() -> bool, may_yield: boo
                     )?;
                 }
                 drop(db);
+                inner.notify();
                 let remaining = missing
                     .iter()
                     .map(|j| j.spec.end.saturating_sub(pos.max(j.spec.first)))
