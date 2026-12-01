@@ -4,13 +4,16 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+pub(crate) const APP_ID: u32 = 0x444b414e; // DKAN
+pub(crate) const VERSION: u32 = 2;
+pub(crate) const MEMBER_STATUS: &str = include_str!("member_status.sql");
+
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
     let mut db = Connection::open(profile.join("analysis.sqlite3"))?;
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
     let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let app: u32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    const APP: u32 = 0x444b414e; // DKAN
     if version == 0 && app == 0 {
         let empty: bool =
             tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
@@ -18,10 +21,13 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
             })?;
         ensure!(empty, "Unrecognized analysis database");
         tx.execute_batch(include_str!("schema.sql"))?;
-        tx.pragma_update(None, "application_id", APP)?;
-        tx.pragma_update(None, "user_version", 2)?;
+        tx.pragma_update(None, "application_id", APP_ID)?;
+        tx.pragma_update(None, "user_version", VERSION)?;
     } else {
-        ensure!(app == APP && version == 2, "Unsupported analysis database");
+        ensure!(
+            app == APP_ID && version == VERSION,
+            "Unsupported analysis database"
+        );
     }
     tx.execute_batch(
         "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
@@ -36,6 +42,7 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     }
     tx.commit()?;
     db.execute_batch(include_str!("session.sql"))?;
+    db.execute_batch(MEMBER_STATUS)?;
     Ok(db)
 }
 
@@ -50,6 +57,12 @@ pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Resu
     tx.execute("INSERT INTO locations(source,path,container) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET container=excluded.container",
         params![source, path_bytes(&target.path), target.container])?;
     tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND (state IN ('unavailable','outdated') OR (state='ready' AND NOT EXISTS (SELECT 1 FROM artifacts WHERE job=jobs.id AND product=?))) AND producer=?", params![id, output as i64, producer])?;
+    if let Err(reason) = output.validate(target) {
+        tx.execute(
+            "UPDATE jobs SET state='failed',detail=? WHERE id=?",
+            params![reason.to_string(), id],
+        )?;
+    }
     Ok(id)
 }
 
