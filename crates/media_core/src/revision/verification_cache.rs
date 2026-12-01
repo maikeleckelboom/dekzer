@@ -1,50 +1,29 @@
-//! Keep hashes across Windows verification leases only while the filesystem
-//! grants read caching on the exact stream. One worker releases cached handles
-//! on breaks, including breaks that require acknowledgment before a rename.
-mod oplock;
-use super::{AudioRevision, ContainerRevision, digest, object::windows_file_id};
-use oplock::Watch;
+//! A bounded index of live verified leases. Only callers own file handles.
+use super::{VerifiedFile, digest, object::windows_file_id};
 use std::{
     collections::VecDeque,
     fs::File,
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::{Arc, Mutex, OnceLock},
-    thread,
-    time::{Duration, Instant},
+    os::windows::io::AsRawHandle,
+    sync::{Arc, Mutex, Weak},
 };
 use windows::Win32::{
-    Foundation::{HANDLE, WAIT_FAILED},
+    Foundation::HANDLE,
     Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_GUID},
-    System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
 };
 
-type Revisions = (ContainerRevision, AudioRevision);
 pub(super) const CAPACITY: usize = 16;
-const MAX_AGE: Duration = Duration::from_secs(30);
-
-fn handle(owner: &impl AsRawHandle) -> HANDLE {
-    HANDLE(owner.as_raw_handle())
-}
-
-fn event(manual: bool) -> Option<OwnedHandle> {
-    // SAFETY: CreateEventW returns an owned, unnamed event on success.
-    unsafe {
-        Some(OwnedHandle::from_raw_handle(
-            CreateEventW(None, manual, false, None).ok()?.0,
-        ))
-    }
-}
+static PINS: Mutex<VecDeque<(Arc<StreamKey>, Weak<VerifiedFile>)>> = Mutex::new(VecDeque::new());
 
 #[derive(PartialEq)]
-struct Key {
+pub(super) struct StreamKey {
     path: Vec<u16>,
     volume: u64,
     id: [u8; 16],
 }
 
-impl Key {
-    fn of(file: &File) -> Option<Self> {
+impl StreamKey {
+    pub(super) fn of(file: &File) -> Option<Self> {
         let (volume, id) = windows_file_id(file)?;
         if id == [0; 16] {
             return None;
@@ -52,7 +31,7 @@ impl Key {
         let mut path = vec![0; 512];
         // SAFETY: the live file handle and sized output buffer outlive each call.
         let name = |path: &mut [u16]| unsafe {
-            GetFinalPathNameByHandleW(handle(file), path, VOLUME_NAME_GUID) as usize
+            GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), path, VOLUME_NAME_GUID) as usize
         };
         let mut len = name(&mut path);
         if len >= path.len() && len <= 32_768 {
@@ -63,117 +42,56 @@ impl Key {
             return None;
         }
         path.truncate(len);
-        // All streams of a file share its file ID. Admit only unnamed streams
-        // with normalized volume-GUID paths on local volumes.
-        (!path.contains(&u16::from(b':'))).then_some(Self { path, volume, id })
+        Some(Self { path, volume, id })
+    }
+
+    fn unnamed(&self) -> bool {
+        // A normalized volume-GUID path has no drive-letter colon.
+        !self.path.contains(&u16::from(b':'))
     }
 }
 
-struct Entry {
-    key: Key,
-    value: Revisions,
-    watch: Watch,
-    expires: Instant,
-}
-struct Cache {
-    changed: OwnedHandle,
-    entries: Mutex<Option<VecDeque<Entry>>>,
-}
-
-impl Cache {
-    fn shared() -> Option<&'static Self> {
-        static CACHE: OnceLock<Option<Arc<Cache>>> = OnceLock::new();
-        CACHE
-            .get_or_init(|| {
-                let cache = Arc::new(Cache {
-                    changed: event(false)?,
-                    entries: Mutex::new(Some(VecDeque::new())),
-                });
-                let watcher = cache.clone();
-                thread::Builder::new()
-                    .name("source-verification".into())
-                    .spawn(move || watcher.release_breaks())
-                    .ok()?;
-                Some(cache)
-            })
-            .as_deref()
-    }
-
-    fn release_breaks(&self) {
-        loop {
-            let (events, timeout) = {
-                let mut guard = self.entries.lock().unwrap();
-                let Some(entries) = guard.as_mut() else {
-                    return;
-                };
-                let now = Instant::now();
-                entries.retain(|entry| entry.expires > now && entry.watch.intact());
-                let timeout = entries.front().map_or(INFINITE, |first| {
-                    (first.expires - now).as_millis() as u32 + 1
-                });
-                let events: Vec<_> = entries
-                    .iter()
-                    .map(|entry| entry.watch.done.clone())
-                    .collect();
-                (events, timeout)
-            };
-            let handles: Vec<_> = std::iter::once(handle(&self.changed))
-                .chain(events.iter().map(|e| handle(&**e)))
-                .collect();
-            // SAFETY: Arc owns each event until the wait returns, even if a
-            // verifier evicts its entry. The count is bounded by CAPACITY + 1.
-            if unsafe { WaitForMultipleObjects(&handles, false, timeout) } == WAIT_FAILED {
-                self.entries.lock().unwrap().take();
-                return;
-            }
-        }
-    }
-
-    fn get(&self, key: &Key) -> Option<Revisions> {
-        let guard = self.entries.lock().unwrap();
-        let now = Instant::now();
-        guard
-            .as_ref()?
+pub(super) fn verify(
+    file: File,
+    known_object: bool,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<Arc<VerifiedFile>> {
+    // The newly opened file already excludes writes and deletion. An upgrade
+    // hands off the original hashing handle without any gap in protection.
+    let stream = if known_object {
+        StreamKey::of(&file).map(Arc::new)
+    } else {
+        None
+    };
+    let reusable = stream.as_ref().filter(|key| key.unnamed());
+    if let Some(key) = reusable {
+        let pin = PINS
+            .lock()
+            .unwrap()
             .iter()
-            .find(|e| &e.key == key && e.expires > now && e.watch.intact())
-            .map(|e| e.value)
-    }
-
-    fn insert(&self, key: Key, value: Revisions, watch: Watch) {
-        let mut guard = self.entries.lock().unwrap();
-        if let Some(entries) = guard.as_mut() {
-            entries.retain(|e| e.key != key && e.watch.intact());
-            if entries.len() == CAPACITY {
-                entries.pop_front();
-            }
-            entries.push_back(Entry {
-                key,
-                value,
-                watch,
-                expires: Instant::now() + MAX_AGE,
-            });
-            // SAFETY: the reaper's update event is alive for the process.
-            if unsafe { SetEvent(handle(&self.changed)) }.is_err() {
-                guard.take();
-            }
+            .find(|(k, _)| k == key)
+            .and_then(|(_, weak)| weak.upgrade());
+        if let Some(pin) = pin {
+            #[cfg(test)]
+            super::reuse_tests::hit();
+            return Ok(pin);
         }
     }
-}
 
-pub(super) fn revisions(file: &File, alive: &dyn Fn() -> bool) -> io::Result<Revisions> {
-    let candidate = Key::of(file).and_then(|key| Some((key, Cache::shared()?)));
-    if let Some((key, cache)) = &candidate
-        && let Some(value) = cache.get(key)
-    {
-        #[cfg(test)]
-        super::reuse_tests::hit();
-        return Ok(value);
+    let (revision, audio) = digest::revisions(&file, alive)?;
+    let pin = Arc::new(VerifiedFile {
+        file,
+        revision,
+        audio,
+        stream: stream.clone(),
+    });
+    if let Some(key) = reusable {
+        let mut pins = PINS.lock().unwrap();
+        pins.retain(|(k, weak)| k != key && weak.strong_count() > 0);
+        if pins.len() == CAPACITY {
+            pins.pop_front();
+        }
+        pins.push_back((key.clone(), Arc::downgrade(&pin)));
     }
-    let value = digest::revisions(file, alive)?;
-    if let Some((key, cache)) = candidate
-        && let Some(watch) = Watch::request(file)
-    {
-        cache.insert(key, value, watch);
-    }
-    Ok(value)
+    Ok(pin)
 }

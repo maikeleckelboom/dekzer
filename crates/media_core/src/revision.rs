@@ -65,15 +65,24 @@ fn open_source(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+struct VerifiedFile {
+    file: File,
+    #[cfg(windows)]
+    stream: Option<std::sync::Arc<verification_cache::StreamKey>>,
+    revision: ContainerRevision,
+    audio: AudioRevision,
+}
+
 /// A worker-scoped read lease. On Windows the original handle denies
 /// writes/deletion. Elsewhere readers consume a private snapshot. Drop the
 /// lease after committing the artifact and retain only its revision.
 pub struct VerifiedSource {
     path: PathBuf,
-    file: File,
     object: Option<NativeFile>,
-    revision: ContainerRevision,
-    audio: AudioRevision,
+    #[cfg(windows)]
+    pin: std::sync::Arc<VerifiedFile>,
+    #[cfg(not(windows))]
+    pin: VerifiedFile,
     #[cfg(not(windows))]
     snapshot: tempfile::NamedTempFile,
 }
@@ -85,12 +94,13 @@ impl VerifiedSource {
     pub fn open_while(path: &Path, alive: &dyn Fn() -> bool) -> io::Result<Self> {
         check_active(alive)?;
         let path = std::path::absolute(path)?;
-        let mut file = open_source(&path)?;
+        let file = open_source(&path)?;
         let object = NativeFile::of(&file);
         #[cfg(not(windows))]
-        let mut snapshot = {
+        let (snapshot, pin) = {
             use std::io::{Read, Write};
             const MAX_SNAPSHOT: u64 = 8 << 30;
+            let mut file = file;
             let size = file.metadata()?.len();
             if size > MAX_SNAPSHOT {
                 return Err(unsupported("Verified snapshot exceeds its storage limit"));
@@ -105,26 +115,23 @@ impl VerifiedSource {
                 snapshot.write_all(&buffer[..count])?;
                 remaining -= count as u64;
             }
-            snapshot
+            snapshot.as_file_mut().rewind()?;
+            let (revision, audio) = digest::revisions(snapshot.as_file(), alive)?;
+            (
+                snapshot,
+                VerifiedFile {
+                    file,
+                    revision,
+                    audio,
+                },
+            )
         };
         #[cfg(windows)]
-        let input = &mut file;
-        #[cfg(not(windows))]
-        let input = snapshot.as_file_mut();
-        input.rewind()?;
-        #[cfg(windows)]
-        let (revision, audio) = match object {
-            Some(_) => verification_cache::revisions(input, alive)?,
-            None => digest::revisions(input, alive)?,
-        };
-        #[cfg(not(windows))]
-        let (revision, audio) = digest::revisions(input, alive)?;
+        let pin = verification_cache::verify(file, object.is_some(), alive)?;
         let source = Self {
             path,
-            file,
             object,
-            revision,
-            audio,
+            pin,
             #[cfg(not(windows))]
             snapshot,
         };
@@ -136,26 +143,34 @@ impl VerifiedSource {
         &self.path
     }
     pub fn revision(&self) -> ContainerRevision {
-        self.revision
+        self.pin.revision
     }
     pub fn audio_revision(&self) -> AudioRevision {
-        self.audio
+        self.pin.audio
     }
     pub fn object(&self) -> Option<NativeFile> {
         self.object
     }
     fn reopen(&self, alive: &dyn Fn() -> bool) -> io::Result<File> {
         let current = open_source(&self.path)?;
-        if NativeFile::of(&current) != self.object
-            || (self.object.is_some() && !object::same_open_object(&self.file, &current)?)
-        {
+        if NativeFile::of(&current) != self.object {
             return Err(invalid("Source location now names another object"));
         }
-        // A filesystem can withhold usable object IDs. This validates only
-        // content equivalence. Relocation still requires independent identity.
-        if (!cfg!(windows) || self.object.is_none())
-            && digest::revisions(&current, alive)?.0 != self.revision
+        #[cfg(windows)]
+        if let Some(stream) = &self.pin.stream
+            && let Some(reopened) = verification_cache::StreamKey::of(&current)
         {
+            if stream.as_ref() != &reopened {
+                return Err(invalid("Source location now names another stream"));
+            }
+            return Ok(current);
+        }
+        if self.object.is_some() && !object::same_open_object(&self.pin.file, &current)? {
+            return Err(invalid("Source location now names another object"));
+        }
+        // Without positive stream identity, verify the reopened bytes.
+        // NTFS named streams can share their base file ID.
+        if digest::revisions(&current, alive)?.0 != self.pin.revision {
             return Err(invalid("Source bytes changed during verification"));
         }
         Ok(current)
