@@ -188,12 +188,11 @@ impl Sources {
 pub(crate) fn walk(
     root: &Path,
     recursive: bool,
-    cache: Option<&Cache>,
     alive: &dyn Fn() -> bool,
     publish: &mut dyn FnMut(Batch) -> bool,
 ) -> Option<Sources> {
     walk_bounded(root, recursive, None, alive, publish, &mut |path| {
-        library::browse_while(path, cache, alive)
+        library::browse_while(path, alive)
     })
 }
 
@@ -297,7 +296,7 @@ fn scan_into(
     publish: &mut dyn FnMut(Batch) -> bool,
 ) {
     scan_with(root, recursive, cache, alive, publish, &mut |path| {
-        let mut folder = library::browse_while(path, cache, alive)?;
+        let mut folder = library::browse_while(path, alive)?;
         if let Some(file) = explicit
             && file
                 .parent()
@@ -449,11 +448,12 @@ pub(crate) fn tree_folder(
         } => {
             next = resume.map(library::ListingCursor::Files);
             // A sheet on any page claims its referenced media files.
-            let claimed = library::claimed_sources(folder, &audio, cache.as_ref(), alive)?;
+            let claimed = library::claimed_sources(folder, &audio, alive)?;
             (audio, sheets, claimed, true)
         }
     };
     let mut page = Some(library::browse_files(
+        folder,
         library::Folder {
             cover: listing.cover,
             notices: listing.notices,
@@ -464,7 +464,6 @@ pub(crate) fn tree_folder(
         &sheets,
         &sheets,
         claimed,
-        cache.as_ref(),
         alive,
     )?);
     let mut rows = Vec::new();

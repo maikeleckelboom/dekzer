@@ -500,7 +500,7 @@ fn walk(root: &Path, alive: &dyn Fn() -> bool) -> Option<Found> {
         incomplete: vec![],
         failed_sheets: HashSet::new(),
     };
-    crate::discovery::walk(root, true, None, alive, &mut |batch| {
+    crate::discovery::walk(root, true, alive, &mut |batch| {
         for (i, t) in batch.rows {
             if i == slots.len() {
                 slots.push(t);

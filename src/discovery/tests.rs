@@ -369,3 +369,193 @@ fn explicit_file_survives_folder_playback_projection_without_automatic_import() 
     .unwrap();
     assert!(program.tracks.iter().any(|t| t.same_item(track)));
 }
+
+#[test]
+#[ignore = "reads the four-disc reference release from DEKZER_FLAT_CUE_FIXTURE"]
+fn flat_cue_reference_release() {
+    let path = PathBuf::from(std::env::var_os("DEKZER_FLAT_CUE_FIXTURE").unwrap());
+    check_flat_release(&path, 4, 24);
+}
+
+fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize) {
+    let (rows, notices) = collect(path, false, None);
+    let discs = crate::collection::Discs::group(&rows, &Default::default(), path);
+    let profile = tempfile::tempdir().unwrap();
+    let mut store = crate::store::Store::open(&profile.path().join("library.sqlite3")).unwrap();
+    let root = store.add_root(path).unwrap();
+    let summary = crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+    let indexed = store.albums(Some(root), "").unwrap();
+    eprintln!(
+        "{} direct rows in {} discs, {} indexed tracks in {} discs, notices {notices:?}",
+        rows.len(),
+        discs.len(),
+        summary.tracks,
+        indexed.len()
+    );
+    assert!(summary.complete);
+    assert_eq!(rows.len(), disc_count * chapter_count);
+    assert_eq!(summary.tracks, rows.len());
+    assert_eq!(discs.len(), disc_count);
+    assert_eq!(indexed.len(), disc_count);
+    for (i, disc) in discs.iter().enumerate() {
+        let member = disc.release.as_ref().unwrap();
+        assert_eq!(member.key, discs[0].id);
+        assert_eq!(member.number as usize, i + 1);
+        assert_eq!(disc.tracks.len(), chapter_count);
+        for (j, row) in disc.tracks.iter().enumerate() {
+            assert_eq!(usize::from(row.disc.as_ref().unwrap().number), j + 1);
+            assert!(row.source.is_file());
+        }
+        let target = &disc.tracks[chapter_count / 2];
+        let playback =
+            crate::timeline::Program::resolve(target, library::DiscContext::Inferred, None)
+                .unwrap();
+        assert!(playback.full_cd, "{:?}", playback.limitation);
+        assert_eq!(playback.segments.len(), chapter_count);
+        assert_eq!(playback.index(target), Some(chapter_count / 2));
+        let stored = indexed
+            .iter()
+            .find(|row| row.disc_number == Some(member.number))
+            .unwrap();
+        assert_eq!(stored.title, disc.title);
+        assert_eq!(stored.count, chapter_count);
+        assert_eq!(stored.cue_image.as_ref(), Some(&disc.tracks[0].source));
+        let stored_member = stored.release.as_ref().unwrap();
+        assert_eq!(stored_member.title, member.title);
+        assert_eq!(stored_member.number, member.number);
+    }
+}
+
+fn tagged_mix(path: &Path, title: &str, number: u32) {
+    use lofty::{
+        config::WriteOptions,
+        prelude::*,
+        tag::{Tag, TagType},
+    };
+    crate::audio::tests::fixture(path, 32000, 64000);
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.set_title(title.into());
+    tag.set_artist("Ensemble".into());
+    tag.set_album("Harbor".into());
+    tag.set_disk(number);
+    tag.set_track(1);
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+fn sheet_text(title: &str, declared: &str) -> String {
+    format!(
+        "PERFORMER Ensemble\nTITLE \"{title}\"\nFILE \"{declared}\" WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:01:00"
+    )
+}
+
+#[test]
+fn flat_cue_sources_match_in_folder_and_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for number in 1..=4 {
+        let title = format!("Harbor CD{number} (100% Transit - In Motion)");
+        let file = format!("{number}01-harbor_cd{number}_(100_transit-in_motion)");
+        let declared = format!("{number}01-HARBOR_CD{number}_(100%_Transit_-_In_Motion).wav");
+        let sheet = file.replace("in_motion", "in._motion");
+        tagged_mix(&folder.join(format!("{file}.wav")), &title, number);
+        let title = if number == 1 {
+            format!("{title}.wav")
+        } else {
+            title
+        };
+        fs::write(
+            folder.join(format!("{sheet}.cue")),
+            sheet_text(&title, &declared),
+        )
+        .unwrap();
+    }
+    check_flat_release(folder, 4, 2);
+}
+
+#[test]
+fn stale_cue_binding_is_reassessed_and_ambiguous_evidence_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sheet = root.join("harbor_cd1.cue");
+    let declared = root.join("Harbor - CD1.wav");
+    let candidate = root.join("harbor-cd1.wav");
+    let title = "Harbor CD1";
+    fs::write(&sheet, sheet_text(title, "Harbor - CD1.wav")).unwrap();
+    tagged_mix(&candidate, title, 1);
+    let resolves = |path: &Path| {
+        let tracks = crate::cue::read(&sheet).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(|t| t.source == path), "{tracks:?}");
+    };
+    resolves(&candidate);
+
+    let ambiguous = root.join("Harbor.CD1.wav");
+    fs::copy(&candidate, &ambiguous).unwrap();
+    resolves(&declared);
+    fs::remove_file(&ambiguous).unwrap();
+
+    // A competing sheet, conflicting tags, changed format, missing path
+    // component, and distinct FILE directives each defeat inference.
+    let other_sheet = root.join("harbor-cd1.cue");
+    fs::copy(&sheet, &other_sheet).unwrap();
+    resolves(&declared);
+    fs::remove_file(other_sheet).unwrap();
+    tagged_mix(&candidate, "Another Concert", 1);
+    resolves(&declared);
+    tagged_mix(&candidate, title, 2);
+    resolves(&declared);
+    tagged_mix(&candidate, title, 1);
+    fs::write(
+        &sheet,
+        sheet_text(title, "Harbor - CD1.wav").replace("00:01:00", "01:00:00"),
+    )
+    .unwrap();
+    resolves(&declared);
+    fs::write(&sheet, sheet_text(title, "Harbor - CD1.flac")).unwrap();
+    resolves(&declared.with_extension("flac"));
+    fs::write(&sheet, sheet_text(title, "missing/Harbor - CD1.wav")).unwrap();
+    resolves(&root.join("missing/Harbor - CD1.wav"));
+    fs::write(&sheet, sheet_text(title, declared.to_str().unwrap())).unwrap();
+    resolves(&declared);
+    fs::write(
+        &sheet,
+        format!(
+            "{}\nFILE b.wav WAVE\nTRACK 03 AUDIO\nINDEX 01 00:00:00",
+            sheet_text(title, "Harbor - CD1.wav")
+        ),
+    )
+    .unwrap();
+    assert_eq!(crate::cue::read(&sheet).unwrap()[0].source, declared);
+
+    fs::write(&sheet, sheet_text(title, "Harbor - CD1.wav")).unwrap();
+    resolves(&candidate);
+    tagged_mix(&declared, "Exact Reference", 2);
+    resolves(&declared);
+    assert_eq!(crate::cue::read(&sheet).unwrap()[0].disc_number, None);
+}
+
+#[test]
+fn same_stamp_sheet_edit_replaces_the_declared_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let sheet = dir.path().join("music.cue");
+    let audio = dir.path().join("image.wav");
+    fs::write(&audio, []).unwrap();
+    let first = sheet_text("First", "image.wav");
+    fs::write(&sheet, &first).unwrap();
+    let mtime = fs::metadata(&sheet).unwrap().modified().unwrap();
+    assert_eq!(
+        library::browse(dir.path()).unwrap().tracks[0].album,
+        "First"
+    );
+    fs::write(&sheet, first.replace("First", "Other")).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&sheet)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    assert_eq!(
+        library::browse(dir.path()).unwrap().tracks[0].album,
+        "Other"
+    );
+}

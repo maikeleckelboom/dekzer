@@ -116,6 +116,11 @@ fn marker(s: &str) -> Option<(std::ops::Range<usize>, u32)> {
     None
 }
 
+/// The disc ordinal explicitly marked in a title or source filename.
+pub fn disc_marker_number(title: &str) -> Option<u32> {
+    marker(title).map(|(_, n)| n)
+}
+
 /// The number and subtitle of a folder named as a disc, such as `CD1`,
 /// `Disc 2` or `CD1 - Electronic Overdrive`.
 pub fn disc_folder(name: &str) -> Option<(u32, &str)> {
