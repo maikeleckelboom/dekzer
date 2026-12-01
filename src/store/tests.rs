@@ -754,10 +754,10 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
 
     // Keep the same object, size, tag, prefix and modification timestamp.
-    // A change in the sampled tail still separates the two recordings.
+    // Change one byte outside every sampled region and the 64 KiB prefix.
     let time = fs::metadata(&moved).unwrap().modified().unwrap();
     let mut other = tagged_wave(b"Repaired", 500);
-    other[90000..].fill(0x55);
+    other[75_001] ^= 0x55;
     fs::write(&moved, other).unwrap();
     fs::File::options()
         .write(true)
