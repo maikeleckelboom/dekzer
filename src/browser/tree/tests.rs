@@ -1429,7 +1429,10 @@ fn seed_music_presentation() {
     ] {
         write_wav(&sketches.join(format!("{name}.wav")), seconds);
     }
-    write_wav(&library.join("Opening Notes.wav"), 74);
+    let opening = library.join("Opening Notes.wav");
+    if !opening.exists() {
+        write_wav(&opening, 74);
+    }
     let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
     let id = store.add_root(&library).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();

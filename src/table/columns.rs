@@ -271,54 +271,82 @@ pub(crate) trait TableColumns: TableDelegate {
             .flex_shrink_0()
             .w(px(scroll_tail(&range, widths.len())))
     }
-    /// Follows a dragged column boundary, updating the table on every move.
-    /// The first move fixes the other columns at their shown widths, so only
-    /// this boundary moves and the table scrolls rather than squeezing.
-    fn drag_edge(table: &mut TableState<Self>, x: Pixels, cx: &mut Context<TableState<Self>>) {
+    fn resize_header(&self, cx: &mut Context<TableState<Self>>) -> Stateful<Div> {
+        // The header survives when the active grip scrolls out of view.
+        let release =
+            |t: &mut TableState<Self>, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<_>| {
+                if e.button == MouseButton::Left {
+                    Self::end_resize(t, e.position.x, cx);
+                }
+            };
+        div()
+            .id("header")
+            .on_drag_move(cx.listener(|t, e: &DragMoveEvent<ColumnEdge>, _, cx| {
+                if e.drag(cx).0 == cx.entity_id() && Self::resize_at(t, e.event.position.x) {
+                    Self::refresh_resize(t, cx);
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release))
+    }
+    fn resize_at(table: &mut TableState<Self>, x: Pixels) -> bool {
         let Some(r) = table.delegate().interaction().resizing else {
-            return;
+            return false;
         };
-        if table.delegate().layout().adaptive {
-            let shown: Vec<f32> = (0..table.delegate().layout().columns.len())
-                .map_while(|ix| table.col_width(ix).map(f32::from))
-                .collect();
-            table.delegate_mut().layout_mut().freeze(&shown);
-        }
-        let Some(column) = table.delegate_mut().layout_mut().columns.get_mut(r.ix) else {
-            return;
+        let d = table.delegate();
+        let layout = d.layout();
+        let Some(column) = layout.columns.get(r.ix) else {
+            return false;
         };
-        let field = column.field;
         let delta = if r.grow_left { r.x - x } else { x - r.x };
+        let field = column.field;
         let width = (r.width + f32::from(delta))
             .clamp(field.min_width(), field.max_width())
             .round();
-        if column.width != width {
-            column.width = width;
-            table.refresh(cx);
-            if let Some(gap) = r.end_gap {
-                let d = table.delegate();
-                let widths = d.layout().widths(d.interaction().viewport);
-                let x = px((d.interaction().viewport - widths.iter().sum::<f32>() - gap).min(0.));
-                table.horizontal_scroll_handle.set_offset(point(x, px(0.)));
-            }
-            cx.notify();
+        let holding = layout.holding.is_some();
+        if width == if holding { column.width } else { r.width } {
+            return false;
         }
+        if !holding {
+            let viewport = d.interaction().viewport;
+            let shown: Vec<f32> = (0..table.delegate().layout().columns.len())
+                .map_while(|ix| table.col_width(ix).map(f32::from))
+                .collect();
+            let layout = table.delegate_mut().layout_mut();
+            layout.freeze(&shown, viewport);
+            layout.holding = Some(r.ix);
+        }
+        table.delegate_mut().layout_mut().columns[r.ix].width = width;
+        true
     }
-    fn end_resize(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
-        if table
-            .delegate_mut()
-            .interaction_mut()
-            .resizing
-            .take()
-            .is_some()
-        {
-            let d = table.delegate();
-            let shown = d.layout().widths(d.interaction().viewport);
-            table.delegate_mut().layout_mut().settle(&shown);
-            table.refresh(cx);
-            table.delegate().save_layout(cx);
-            cx.notify();
+    fn refresh_resize(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
+        table.refresh(cx);
+        let d = table.delegate();
+        if let Some(gap) = d.interaction().resizing.and_then(|r| r.end_gap) {
+            let viewport = d.interaction().viewport;
+            let total = d.layout().widths(viewport).iter().sum::<f32>();
+            let x = px((viewport - total - gap).min(0.));
+            table.horizontal_scroll_handle.set_offset(point(x, px(0.)));
         }
+        cx.notify();
+    }
+    fn end_resize(table: &mut TableState<Self>, x: Pixels, cx: &mut Context<TableState<Self>>) {
+        if table.delegate().interaction().resizing.is_none() {
+            return;
+        }
+        if cx.has_active_drag() || table.delegate().layout().holding.is_some() {
+            // Mouse-up may carry a newer position than the last drag move.
+            Self::resize_at(table, x);
+            let d = table.delegate();
+            if d.layout().holding.is_some() {
+                let viewport = d.interaction().viewport;
+                let shown = d.layout().widths(viewport);
+                table.delegate_mut().layout_mut().settle(&shown, viewport);
+                Self::refresh_resize(table, cx);
+                table.delegate().save_layout(cx);
+            }
+        }
+        table.delegate_mut().interaction_mut().resizing = None;
     }
     /// Each half of a resize grip sits inside its host header. Right-fixed
     /// columns grow from their left edge, toward the scrolling area.
@@ -368,7 +396,6 @@ pub(crate) trait TableColumns: TableDelegate {
                         (scrolling.end < widths.len() && ix + 1 >= scrolling.end && gap >= -1.)
                             .then(|| gap.clamp(0., scroll_tail(&scrolling, widths.len())));
                     let width = t.col_width(ix).map(f32::from);
-                    t.delegate_mut().layout_mut().holding = width.map(|_| ix);
                     t.delegate_mut().interaction_mut().resizing = width.map(|width| Resize {
                         ix,
                         x: e.position.x,
@@ -378,21 +405,10 @@ pub(crate) trait TableColumns: TableDelegate {
                     });
                 }),
             )
-            .on_drag(ColumnEdge, |edge, _, _, cx| {
+            .on_drag(ColumnEdge(cx.entity_id()), |edge, _, _, cx| {
                 cx.stop_propagation();
                 cx.new(|_| edge.clone())
             })
-            .on_drag_move(cx.listener(|t, e: &DragMoveEvent<ColumnEdge>, _, cx| {
-                Self::drag_edge(t, e.event.position.x, cx)
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|t, _, _, cx| Self::end_resize(t, cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|t, _, _, cx| Self::end_resize(t, cx)),
-            )
     }
 }
 
@@ -441,7 +457,7 @@ pub(super) fn resize_owner(
 
 /// A column boundary dragged in the table's heading.
 #[derive(Clone)]
-struct ColumnEdge;
+struct ColumnEdge(EntityId);
 impl Render for ColumnEdge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

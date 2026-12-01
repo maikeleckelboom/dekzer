@@ -21,6 +21,14 @@ The design specification tracks acceptance, implementation status, verify/refine
 
 **Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
 
+## Music Browser corrections
+
+- **Artist snap-back.** The upgraded Hardcore workspace reproduced the failure with the individual Music Browser layout taking precedence over the global template. Releasing the divider previously made Artist eligible to shrink against existing overflow. The released widths now carry their accepted overflow into subsequent projections and workspace restores.
+- **Release position.** A separate Waveform resize reproduced a stale width when mouse-up arrived at a different position from the last move. The table header owns the gesture through release, including when a grip scrolls out of view, and applies the mouse-up position before saving.
+- **Playlist previews.** The working preview stayed painted through an Artist resize. After scrolling away and back, the baseline showed blank cells with the accessible state **Waveform pending** while re-verifying sources. Ready previews now stay resident within a bounded neighborhood of the viewport. Navigating away, hiding the column or browser, or refreshing the media revision invalidates that neighborhood. Distant returns still verify the source through the existing analysis lifecycle.
+
+At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll return on the optimized baseline and 16 of 16 ready on the corrected build. The saved-layout regression also uses a current-schema fixture, so the resize correction applies regardless of upgrade history. The `--playlist-return-only` option in `tools/qualify_waveform_library.py` exercises the focused resize, scroll, navigation and restart sequence.
+
 ## Evidence
 
 Native captures at 150 % on a private desktop with the seeded fixture and silent output: [before](evidence/interface-refinement/before-listening.webp) and [after](evidence/interface-refinement/after-listening.webp) Listening, [Library](evidence/interface-refinement/after-library.webp), [Analysis](evidence/interface-refinement/after-analysis.webp), [player](evidence/interface-refinement/slice-player.webp), [sidebar](evidence/interface-refinement/slice-sidebar.webp), [sheets](evidence/interface-refinement/slice-sheets-and-tabs.webp), [application menu](evidence/interface-refinement/menu-application.webp), [Go submenu](evidence/interface-refinement/menu-panel-go.webp) and [tab menu](evidence/interface-refinement/menu-tab.webp). `tools/capture_design_slices.py` repeats the slices, menus and hover states; its run opened every menu and playback continued. A selected Locations folder was checked natively and not kept as evidence because it shows a personal path.

@@ -20,10 +20,10 @@ from collections import Counter
 
 from capture_interface import control_rects
 from capture_music_presentation import scenarios, seed, settings
-from capture_reference_workspaces import capture, named_controls, resize
+from capture_reference_workspaces import capture, mouse, named_controls, resize
 from private_desktop import run
 from qualify_spectrum import click_control, kernel, print_window, user32
-from qualify_music_browser import click, close, panel, right_click, tabs, wait_for
+from qualify_music_browser import browser_states, click, close, launch, panel, right_click, tabs, wait_for
 from qualify_waveform import counter_frequency, performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
 
@@ -290,6 +290,134 @@ def check_restoration(app, hwnd, player, folder, output):
     return dict(pixels_restored=True, reanalysis_of_returning_row=False)
 
 
+def playlist_return(exe, test_exe, output):
+    profile = output / "playlist"
+    title = "Opening Notes"
+    opening = output / "playlist-recording.wav"
+    recording(opening, 3.2, seconds=2.5)
+    seed(test_exe, profile, opening)
+    with sqlite3.connect(profile / "library.sqlite3") as db:
+        target, = db.execute("SELECT id FROM tracks WHERE title=?", (title,)).fetchone()
+        neighbor, = db.execute("SELECT id FROM tracks WHERE title='First Light'").fetchone()
+        playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES('Preview Return',0,0)").lastrowid
+        db.executemany("INSERT INTO playlist_entries(playlist_id,track_id,position,added_at) VALUES(?,?,?,0)",
+                       [(playlist, track, i) for i, track in enumerate([target] + [neighbor] * 35)])
+    columns = [dict(field=field, width=width, pin=pin) for field, width, pin in (
+        ("Cover", 40, "Left"), ("Title", 146, "None"), ("Artist", 72, "None"),
+        ("Waveform", 240, "None"), ("Album", 72, "None"), ("Length", 60, "None"),
+        ("Format", 64, "None"), ("Year", 64, "None"), ("Plays", 72, "None"),
+        ("LastPlayed", 100, "None"), ("Favorite", 36, "Right"))]
+    hidden = [dict(field="Rating", width=100, pin="None")]
+    config = with_column(settings(dict(location=dict(Playlist=playlist), mode="tracks"), {}))
+    config["table_layouts"] = thumbnail_layout()
+    browser = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
+    browser["layouts"]["playlist"] = dict(columns=columns, hidden=hidden, adaptive=False)
+    stages = output / "playlist-stages.csv"
+    os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
+    app = launch(exe, profile, config)
+    hwnd = None
+    try:
+        hwnd = wait_for(app)
+        dpi = resize(hwnd, 1060, 760)
+        d = dpi / 96
+        player = NativePlayer(hwnd, stages)
+
+        def headers():
+            controls = named_controls(hwnd)
+            artist = next((c for c in controls if c["name"] == "Artist" and c["kind"] == "DataItem"), None)
+            return {c["name"]: c for c in controls if artist and c["y"] == artist["y"] and c["kind"] == "DataItem"}
+
+        def preview():
+            controls = named_controls(hwnd)
+            row = next((c for c in controls if c["name"] == title), None)
+            if row is None:
+                return None
+            cell = next((c for c in controls if c["name"] == "Waveform ready" and c["y"] == row["y"]), None)
+            if cell is None:
+                return None
+            frame = W.RECT()
+            assert not C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame))
+            x, y = cell["x"] - frame.left, cell["y"] - frame.top
+            pad = round(12 * d)
+            pixels = print_window(hwnd).crop((x + pad, y + 3, x + cell["width"] - pad, y + cell["height"] - 3))
+            colored = sum(count for count, color in pixels.getcolors(pixels.width * pixels.height)
+                          if max(color) >= 70 and max(color) - min(color) >= 12)
+            return (cell, pixels) if colored >= pixels.width else None
+
+        wait_for(app, title)
+        until(preview, "the first playlist waveform")
+        before = headers()
+        artist = before["Artist"]
+        assert before["Waveform"]["width"] == round(240 * d), before
+        grip = W.POINT(artist["x"] + artist["width"] - 3, artist["y"] + artist["height"] // 2)
+        mouse(hwnd, 0x200, grip, 0)
+        mouse(hwnd, 0x201, grip, 1)
+        for offset in (12, 24, 48):
+            mouse(hwnd, 0x200, W.POINT(grip.x + round(offset * d), grip.y), 1)
+            time.sleep(0.06)
+        held = until(lambda: (h := headers()) and h["Artist"]["width"] - artist["width"] == round(48 * d) and h,
+                     "held Artist width")
+        # A release at a position newer than the last drag move must count.
+        mouse(hwnd, 0x202, W.POINT(grip.x + round(64 * d), grip.y), 0)
+        released = until(lambda: (h := headers()) and h["Artist"]["width"] - artist["width"] == round(64 * d) and h,
+                         "released Artist width")
+        cell, pixels = until(preview, "aligned playlist waveform after release")
+        assert (cell["x"], cell["width"]) == (released["Waveform"]["x"], released["Waveform"]["width"])
+        pixels.save(output / "playlist-before-scroll.png")
+        since = performance_counter()
+        for _ in range(8):
+            wheel(hwnd, 0.65, 0.56, -360)
+        until(lambda: (names := {c["name"] for c in named_controls(hwnd)}) and title not in names
+              and "First Light" in names, "first playlist row left the viewport")
+        for _ in range(8):
+            wheel(hwnd, 0.65, 0.56, 360)
+        _, returned = until(preview, "playlist waveform after scrolling back")
+        returned.save(output / "playlist-after-scroll.png")
+        assert pixels.tobytes() == returned.tobytes(), "Returning playlist waveform pixels changed"
+        returned_at = performance_counter()
+
+        resize(hwnd, 1600, 760)
+        until(lambda: headers()["Artist"]["width"] > released["Artist"]["width"], "wider pane shares spare room")
+        resize(hwnd, 1060, 760)
+        until(lambda: headers() == released, "narrow pane restores divider positions")
+        click(app, "Evening Session")
+        wait_for(app, "Evening Session", role="TabItem")
+        click(app, "Preview Return", role="Button")
+        wait_for(app, title)
+        assert headers() == released, "Navigation changed the saved column geometry"
+    except BaseException:
+        if hwnd:
+            (output / "playlist-controls.json").write_text(json.dumps(named_controls(hwnd), indent=2), encoding="utf-8")
+            capture(hwnd, output / "playlist-failure.png")
+        raise
+    finally:
+        close(app)
+    assert not any(row[3] == 40_000 and row[0] <= returned_at
+                   for event in ("thumbnail_cached", "thumbnail_requested")
+                   for row in player.stage(event, since)), "Nearby return repeated preview work"
+
+    saved_layout = browser_states(profile / "workspace-v1.json")[1]["layouts"]["playlist"]
+    assert saved_layout["hidden"] == hidden
+    assert [(c["field"], c["pin"]) for c in saved_layout["columns"]] == [(c["field"], c["pin"]) for c in columns]
+    app = launch(exe, profile)
+    hwnd = None
+    try:
+        hwnd = wait_for(app)
+        resize(hwnd, 1060, 760)
+        wait_for(app, title)
+        until(lambda: headers() == released, "restarted playlist geometry")
+        until(preview, "restarted playlist waveform pixels")
+    except BaseException:
+        if hwnd:
+            (output / "playlist-restart-controls.json").write_text(json.dumps(named_controls(hwnd), indent=2), encoding="utf-8")
+            capture(hwnd, output / "playlist-restart-failure.png")
+        raise
+    finally:
+        close(app)
+    return dict(dpi=dpi, before=before, held=held, released=released, saved=saved_layout,
+                pixels_restored=True, repeated_preview_work=False, restart_restored=True)
+
+
 def journey(exe, output, test_exe):
     folder = output / "Recordings"
     cue, _ = fixture(folder, "single")
@@ -396,6 +524,7 @@ def journey(exe, output, test_exe):
         catalog(exe, test_exe, output)
         report["catalog_captures"] = ["tracks-grouped", "release-cue"]
         report["scheduler"] = scheduler(exe, test_exe, output)
+        report["playlist_return"] = playlist_return(exe, test_exe, output)
     (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
@@ -404,14 +533,21 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("--test-exe", type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument("--playlist-return-only", action="store_true", help="Run only the playlist resize and preview journey")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.playlist_return_only and not args.test_exe:
+        parser.error("--playlist-return-only requires --test-exe")
     if args.worker:
         try:
-            journey(args.exe, args.output, args.test_exe)
+            if args.playlist_return_only:
+                report = playlist_return(args.exe, args.test_exe, args.output)
+                (args.output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+            else:
+                journey(args.exe, args.output, args.test_exe)
         except BaseException:
             (args.output / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
         args.output.mkdir(parents=True, exist_ok=False)
-        run([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], 240)
+        run([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], 100 if args.playlist_return_only else 300)

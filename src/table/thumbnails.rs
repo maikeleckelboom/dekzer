@@ -69,22 +69,27 @@ impl MusicTable {
         let visible = self.thumbnails.presented
             && self.thumbnails.tracks
             && self.layout().has(Field::Waveform);
-        if !visible && self.thumbnails.wanted.is_empty() {
+        if !visible && self.thumbnails.wanted.is_empty() && self.thumbnails.results.is_empty() {
             return;
         }
         let revision = (self.view, self.media_revision);
-        let rows = self
-            .visible
-            .clone()
-            .take(if visible { WINDOW } else { 0 })
-            .filter_map(|index| {
-                let track = self.rows.track(index)?;
-                (self.rows.row(index).is_none_or(|row| row.available)
-                    && !self.unreadable.contains(&track.source))
-                .then_some(track)
-            });
+        let track_at = |index| {
+            let track = self.rows.track(index)?;
+            (self.rows.row(index).is_none_or(|row| row.available)
+                && !self.unreadable.contains(&track.source))
+            .then_some(track)
+        };
+        let start = self.visible.start;
+        let count = if visible {
+            self.visible.len().min(WINDOW)
+        } else {
+            0
+        };
+        let end = start + count;
+        let rows = (start..end).filter_map(track_at);
         let demand = &mut self.thumbnails;
         if revision == demand.revision
+            && (visible || demand.results.is_empty())
             && rows
                 .clone()
                 .map(Arc::as_ptr)
@@ -97,7 +102,24 @@ impl MusicTable {
         if demand.revision != revision {
             demand.results.clear();
         } else {
-            demand.results.retain(|key, _| wanted.contains(key));
+            // Keep already verified previews near the viewport. Only visible
+            // rows generate work. Revisiting a more distant row verifies its
+            // source again, and a view or media revision clears the window.
+            let margin = (WINDOW - count) / 2;
+            let nearby: HashSet<_> = if visible && !demand.results.is_empty() {
+                let first = start.saturating_sub(margin);
+                let last = end.saturating_add(margin).min(self.rows.len());
+                (first..last)
+                    .filter_map(track_at)
+                    .map(|t| super::key(t))
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            demand.results.retain(|key, result| {
+                wanted.contains(key)
+                    || matches!(result, RowPreview::Ready(_)) && nearby.contains(key)
+            });
         }
         demand.revision = revision;
         demand.wanted.clone_from(&rows);
