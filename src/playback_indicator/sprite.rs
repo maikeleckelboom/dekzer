@@ -1,4 +1,4 @@
-use super::{Frame, LOOP_SECONDS, Playback, SAMPLE_INTERVAL, UNITS, target};
+use super::{Frame, GLYPH, LOOP_SECONDS, Playback, SAMPLE_INTERVAL, UNITS, target};
 use anyhow::{Context as _, Result};
 use gpui_kit::*;
 use std::{
@@ -120,7 +120,9 @@ impl Sprite {
             .round()
             .max(1.);
         let square = Bounds::centered_at(bounds.center(), size(px(edge / scale), px(edge / scale)));
-        let edge = (edge as u32).min(MAX_EDGE);
+        // The smaller Tree and title slots sample the same atlas as the
+        // number gutter. Placement size never changes the resource key.
+        let edge = ((GLYPH * scale).round().max(1.) as u32).min(MAX_EDGE);
         gpui_windows_gpu::with_d3d11(window, |window, device, context| {
             let sprite = match existing {
                 Some(held)

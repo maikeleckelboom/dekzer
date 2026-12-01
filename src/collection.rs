@@ -742,7 +742,7 @@ impl Disc {
         &self,
         section: &crate::table::Section,
         row: f32,
-        title_x: f32,
+        (title_x, cue_x): (f32, f32),
         art: Option<Arc<RenderImage>>,
         playback: AncestorPlayback,
         cx: &App,
@@ -775,19 +775,16 @@ impl Disc {
                                 .min_w_0()
                                 .gap(px(2.))
                                 .child(
-                                    h_flex()
-                                        .min_w_0()
-                                        .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_size(px(size::TEXT))
-                                                .text_color(playback.title_color(m.text, m.accent))
-                                                .child(self.release_title().to_owned()),
-                                        )
-                                        .child(playback.slot(cx)),
+                                    playback.after_artwork(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(size::TEXT))
+                                            .text_color(playback.title_color(m.text, m.accent))
+                                            .child(self.release_title().to_owned()),
+                                        cx,
+                                    ),
                                 )
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
@@ -846,17 +843,20 @@ impl Disc {
                         .child(subtitle)
                 });
                 block.child(if grouped {
+                    let space_above = if continues_release { size::GAP } else { 0. };
                     // Keep the number gutter empty and use the existing row
                     // height to give later CDs some space above their names.
                     h_flex()
+                        .relative()
                         .h(px(row * section.span as f32))
                         .w_full()
                         .min_w_0()
                         .items_center()
                         .pl(px(title_x))
                         .pr(px(size::INSET))
-                        .when(continues_release, |heading| heading.pt(px(size::GAP)))
+                        .pt(px(space_above))
                         .gap(px(size::GAP))
+                        .children(playback.in_gutter(cue_x, space_above, cx))
                         .child(
                             div()
                                 .flex_shrink_0()
@@ -866,7 +866,6 @@ impl Disc {
                                 .child(self.disc_label()),
                         )
                         .children(subtitle)
-                        .child(playback.slot(cx))
                         .child(div().flex_1())
                         .child(extent)
                 } else {
@@ -880,6 +879,7 @@ impl Disc {
                         .items_end()
                         .child(
                             h_flex()
+                                .relative()
                                 .w_full()
                                 .max_w(px(crate::table::LISTING_WIDTH + 2. * size::INSET))
                                 .min_w_0()
@@ -890,6 +890,7 @@ impl Disc {
                                 .gap(px(size::INSET))
                                 .border_b_1()
                                 .border_color(m.line)
+                                .children(playback.in_gutter(cue_x, 0., cx))
                                 .child(
                                     div()
                                         .flex_shrink_0()
@@ -899,7 +900,6 @@ impl Disc {
                                         .child(self.disc_label()),
                                 )
                                 .children(subtitle)
-                                .child(playback.slot(cx))
                                 .child(div().flex_1())
                                 .child(extent),
                         )
@@ -1275,23 +1275,20 @@ impl TableDelegate for Discs {
                     .min_w_0()
                     .gap(px(1.))
                     .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .id(("disc-title", crate::table::stable_element_key(row.key())))
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(playback.title_color(m.text, m.accent))
-                                    .child(label.clone())
-                                    .tooltip(move |w, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(label.clone())
-                                            .build(w, cx)
-                                    }),
-                            )
-                            .child(playback.slot(cx)),
+                        playback.after_artwork(
+                            div()
+                                .id(("disc-title", crate::table::stable_element_key(row.key())))
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(playback.title_color(m.text, m.accent))
+                                .child(label.clone())
+                                .tooltip(move |w, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(label.clone())
+                                        .build(w, cx)
+                                }),
+                            cx,
+                        ),
                     )
                     .when(!second.is_empty(), |d| {
                         d.child(

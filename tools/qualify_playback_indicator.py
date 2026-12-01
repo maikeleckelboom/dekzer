@@ -21,7 +21,7 @@ from capture_interface import modified_key
 from capture_reference_workspaces import browser, client_point, named_controls, resize, split
 from private_desktop import run, verify_worker
 from qualify_browser_marks import samples
-from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
+from qualify_music_browser import click, close, launch, panel, right_click, tabs, wait_for
 from qualify_spectrum import (GpuTime, W, click_control, kernel, print_window, sample,
                               thread_seconds, user32, worker_thread)
 from qualify_waveform import counter_frequency, gpu_memory, performance_counter
@@ -105,8 +105,8 @@ def benchmark(process, trace, hwnd, output, result, sustained):
         assert not sum(result["samples"]["indicator_uploads"]), rows
 
 
-# Track glyph and ancestor slots at 144 DPI in the grouped fixture.
-BOXES = ((335, 485, 375, 521), (447, 389, 487, 425), (543, 300, 583, 336))
+# Track glyph and leading ancestor slots at 144 DPI in the grouped fixture.
+BOXES = ((335, 485, 375, 521), (338, 389, 375, 425), (418, 300, 434, 336))
 
 
 def heights(image, box, dpi):
@@ -211,6 +211,18 @@ def set_filter(process, text):
         user32.SendMessageW(hwnd, 0x0102, ord(char), 1)
 
 
+def capture_marker(hwnd, dpi, output, name, box, strokes=None):
+    for _ in range(12):
+        image = print_window(hwnd)
+        bands = heights(image, box, dpi)
+        if bands and (strokes is None or len(bands) == strokes):
+            image.save(output / f"{name}.png")
+            return image
+        image.save(output / f"{name}-incomplete.png")
+        time.sleep(0.06)
+    raise AssertionError(f"Native capture missed the {name} marker")
+
+
 def journey(process, trace, hwnd, dpi, output, result):
     reduced = result["reduced_motion"]
     _, title = wait_for(process, "Slow Build")
@@ -234,9 +246,8 @@ def journey(process, trace, hwnd, dpi, output, result):
 
     resize(hwnd, 1240, 440)
     steady(process, trace, "indicator_frames", False)
-    image = print_window(hwnd)
-    image.save(output / "track-below-viewport.png")
-    assert heights(image, BOXES[1], dpi) and not heights(image, BOXES[2], dpi)
+    image = capture_marker(hwnd, dpi, output, "track-below-viewport", BOXES[1], 1)
+    assert not heights(image, BOXES[2], dpi)
     if not reduced:
         clipped_row(hwnd, dpi, output)
     scroll(hwnd, -120, 20)
@@ -251,12 +262,11 @@ def journey(process, trace, hwnd, dpi, output, result):
     set_filter(process, "title:Overture")
     steady(process, trace, "indicator_frames", False)
     assert int(trace_rows(trace)[-1]["callbacks"]) > 0
-    image = print_window(hwnd)
-    image.save(output / "grouped-disc-fallback.png")
-    assert heights(image, BOXES[1], dpi) and not heights(image, BOXES[2], dpi)
+    image = capture_marker(hwnd, dpi, output, "grouped-disc-fallback", BOXES[1], 1)
+    assert not heights(image, BOXES[2], dpi)
     click(process, "Pause")
     steady(process, trace, "indicator_frames", False)
-    print_window(hwnd).save(output / "grouped-disc-fallback-paused.png")
+    capture_marker(hwnd, dpi, output, "grouped-disc-fallback-paused", BOXES[1], 2)
     set_filter(process, "long form")
     wait_for(process, "Paused · 2")
     click(process, "Play")
@@ -297,6 +307,7 @@ def other_views(exe, profile, root, albums, output):
         click(process, "Releases")
         wait_for(process, "Tidal")
         wait_for(process, "Long Form · Now playing")
+        print_window(hwnd).save(output / "releases-playing.png")
         click(process, "Pause")
         wait_for(process, "Long Form · Paused")
         print_window(hwnd).save(output / "releases-paused.png")
@@ -308,7 +319,7 @@ def other_views(exe, profile, root, albums, output):
     process = launch(exe, profile, tree)
     try:
         hwnd = wait_for(process)
-        resize(hwnd, 1240, 780)
+        dpi = resize(hwnd, 1240, 780)
         click(process, "Expand Meridian Collective - Long Form")
         click(process, "Expand Long Form")
         click(process, "Expand CD 1")
@@ -325,10 +336,14 @@ def other_views(exe, profile, root, albums, output):
         print_window(hwnd).save(output / "tree-disc-fallback.png")
         click(process, "Collapse Long Form")
         wait_for(process, "Long Form · Now playing")
-        print_window(hwnd).save(output / "tree-release-fallback.png")
+        release_marker = (399, 388, 425, 419)
+        trailing = (534, 388, 561, 419)
+        image = capture_marker(hwnd, dpi, output, "tree-release-fallback", release_marker, 1)
+        assert not heights(image, trailing, dpi), "Tree fallback left a trailing marker"
         click(process, "Pause")
         wait_for(process, "Long Form · Paused")
-        print_window(hwnd).save(output / "tree-release-fallback-paused.png")
+        image = capture_marker(hwnd, dpi, output, "tree-release-fallback-paused", release_marker, 2)
+        assert not heights(image, trailing, dpi), "Tree fallback left a trailing marker"
         click(process, "Expand Long Form")
         click(process, "Expand CD 1")
         click(process, "Play")
@@ -338,6 +353,13 @@ def other_views(exe, profile, root, albums, output):
         for owner in ("Slow Build", "CD 1", "Long Form"):
             wait_for(process, f"{owner} · Paused")
         print_window(hwnd).save(output / "tree-paused.png")
+        click(process, "Collapse Long Form")
+        _, outside = wait_for(process, "Opening Notes")
+        click_control(hwnd, outside)
+        click_control(hwnd, outside)
+        wait_for(process, "Opening Notes · Now playing")
+        wait_for(process, "Long Form")
+        capture_marker(hwnd, dpi, output, "tree-type-icon-restored", release_marker)
     finally:
         close(process)
 
@@ -378,9 +400,12 @@ def repeated_occurrences(exe, profile, output):
 
 
 def independent_browsers(exe, profile, root, output):
+    grouped = panel("browser", 1,
+                    current=dict(location=dict(Library=root), mode="tracks", query="long form"),
+                    prefs=dict(mode="tracks", grouped=True))
     settings = dict(
         layout=dict(version=3, center=split(0, [620, 620],
-                    tabs(browser(1, root, "tracks", filtered="long form")),
+                    tabs(grouped),
                     tabs(browser(2, root, "tracks", filtered="long form")))),
         workspace=dict(active=1), window=dict(close_to_tray=False), volume=0.0,
     )
@@ -394,9 +419,8 @@ def independent_browsers(exe, profile, root, output):
         wait_for(process, "Slow Build", min_x=left.x + 300)
         click_control(hwnd, left)
         click_control(hwnd, left)
-        _, left_owner = wait_for(process, "Slow Build · Now playing")
-        _, right_owner = wait_for(process, "Slow Build · Now playing", min_x=left_owner.x + 300)
-        assert right_owner.y == left_owner.y
+        _, left_owner = wait_for(process, "Now playing · 2")
+        wait_for(process, "Slow Build · Now playing", min_x=left_owner.x + 300)
         steady(process, trace, "indicator_frames", True)
         rows = trace_rows(trace)
         assert sum(int(row["indicator_atlases"]) for row in rows) == 1

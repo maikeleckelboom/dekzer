@@ -79,6 +79,8 @@ gpui_kit::assets::icon_assets!(
 pub const HEART_FILL: &str = "icons/heart-fill.svg";
 /// A filled variant of Lucide's play (ISC license), for play actions.
 pub const PLAY_FILL: &str = "icons/play-fill.svg";
+pub const PLAYBACK_PLAY: &str = "icons/playback-play.svg";
+pub const PLAYBACK_PAUSE: &str = "icons/playback-pause.svg";
 /// The turned silver transport from Player Assets 01: full-color artwork
 /// of the play button's mount, cap and glyph in each state.
 pub const TRANSPORT_PLAY: &str = "transport/play.svg";
@@ -98,6 +100,8 @@ impl AssetSource for Assets {
         let custom = embedded!(
             "icons/heart-fill.svg",
             "icons/play-fill.svg",
+            "icons/playback-play.svg",
+            "icons/playback-pause.svg",
             "icons/skip-back-fill.svg",
             "icons/skip-forward-fill.svg",
             "transport/play.svg",

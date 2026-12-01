@@ -1,5 +1,5 @@
 use super::*;
-use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner};
+use crate::playback_indicator::{AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot};
 use crate::{disclosure::Disclosure, panels::nav::INDENT};
 use crate::{
     panels::Router,
@@ -540,25 +540,6 @@ impl TableDelegate for TreeTable {
                     Item::Track { .. } => IconName::Music,
                 };
                 let state = self.playback(node, cx);
-                let owner = playback_owner(node);
-                let track = owner == Some(PlaybackOwner::Track);
-                let ancestor = AncestorPlayback::new(
-                    state,
-                    state.is_some()
-                        && owner.is_some_and(|owner| !self.has_visible_playback_below(owner, cx)),
-                );
-                let badge = match owner {
-                    Some(PlaybackOwner::Track) => {
-                        state.map(|_| self.player.read(cx).playback_glyph())
-                    }
-                    Some(_) => Some(ancestor.slot(cx)),
-                    None => None,
-                };
-                let title_color = if track && state.is_some() {
-                    m.accent
-                } else {
-                    ancestor.title_color(m.text, m.accent)
-                };
                 let disclosure = if node.expandable() {
                     let browser = self.browser.clone();
                     let id = node.id.clone();
@@ -578,6 +559,26 @@ impl TableDelegate for TreeTable {
                 } else {
                     Disclosure::slot().into_any_element()
                 };
+                let owner = playback_owner(node);
+                let track = owner == Some(PlaybackOwner::Track) && state.is_some();
+                let ancestor = AncestorPlayback::new(
+                    state,
+                    matches!(owner, Some(PlaybackOwner::Disc | PlaybackOwner::Release))
+                        && state.is_some()
+                        && owner.is_some_and(|owner| !self.has_visible_playback_below(owner, cx)),
+                );
+                let leading = if track {
+                    self.player.read(cx).playback_icon()
+                } else if let Some(marker) = ancestor.marker(cx) {
+                    icon_slot(marker)
+                } else {
+                    icon_slot(Icon::new(icon).size(px(ICON_SLOT)).text_color(m.text_faint))
+                };
+                let title_color = if track {
+                    m.accent
+                } else {
+                    ancestor.title_color(m.text, m.accent)
+                };
                 cell.pl(px((*depth).min(10) as f32 * INDENT))
                     .gap(px(TREE_GAP))
                     .when(
@@ -585,21 +586,14 @@ impl TableDelegate for TreeTable {
                         |d| d.opacity(0.5),
                     )
                     .child(disclosure)
-                    .child(
-                        Icon::new(icon)
-                            .size(px(14.))
-                            .mr(px(LABEL_GAP - TREE_GAP))
-                            .text_color(m.text_faint)
-                            .flex_shrink_0(),
-                    )
+                    .child(leading.mr(px(LABEL_GAP - TREE_GAP)))
                     .child(
                         div()
                             .truncate()
                             .min_w_0()
-                            .when_some(state, |d, _| d.text_color(title_color))
+                            .text_color(title_color)
                             .child(label),
                     )
-                    .children(badge)
                     // What an item holds, or how long it plays, closes its row.
                     .child(div().flex_1())
                     .children(node.extent().map(|extent| {

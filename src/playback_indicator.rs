@@ -28,6 +28,9 @@ use std::{rc::Weak, sync::atomic::Ordering, time::Duration};
 pub(crate) const GLYPH: f32 = 18.;
 /// The slot that keeps rows from moving between the glyph and a number.
 pub(crate) const SLOT: f32 = 20.;
+pub(crate) const ICON_SLOT: f32 = 14.;
+pub(crate) const TITLE_CUE_GAP: f32 = 3.;
+const ANCESTOR_SLOT: f32 = 12.;
 
 /// The artwork's own coordinate box.
 const UNITS: f32 = 20.;
@@ -94,43 +97,71 @@ impl AncestorPlayback {
         }
     }
 
-    pub(crate) fn slot(self, cx: &App) -> Div {
-        use gpui_kit::{assets::IconName, component::resolve_icon_path};
-        let color = materials(cx).text_muted;
-        let marker = self.state.filter(|_| self.nearest).map(|state| {
-            let path = resolve_icon_path(
-                match state {
-                    Playback::Playing => crate::assets::PLAY_FILL.into(),
-                    Playback::Paused => IconName::Pause.path(),
-                },
-                cx,
-            );
-            canvas(
-                |_, _, _| (),
-                move |slot, _, window, cx| {
-                    // Snap the icon as one square around the slot's center.
-                    // Independent layout and SVG rounding can bias its ink
-                    // upward by a device pixel at fractional scale factors.
-                    let scale = window.scale_factor();
-                    let side = (12. * scale).round().max(1.);
-                    let origin = slot
-                        .center()
-                        .map(|center| px((f32::from(center) * scale - side / 2.).round() / scale));
-                    let edge = px(side / scale);
-                    let _ = window.paint_svg(
-                        Bounds::new(origin, size(edge, edge)),
-                        path.clone(),
-                        None,
-                        TransformationMatrix::default(),
-                        color,
-                        cx,
-                    );
-                },
-            )
-            .size_full()
-        });
-        div().size(px(14.)).flex_shrink_0().children(marker)
+    /// Uses the existing gap before a title that follows artwork.
+    pub(crate) fn after_artwork(self, title: impl IntoElement, cx: &App) -> Div {
+        div()
+            .relative()
+            .min_w_0()
+            .child(title)
+            .children(self.in_gutter(-ANCESTOR_SLOT / 2., 0., cx))
     }
+
+    pub(crate) fn in_gutter(self, center: f32, top: f32, cx: &App) -> Option<Div> {
+        self.marker(cx).map(|marker| {
+            div()
+                .absolute()
+                .left(px(center - ANCESTOR_SLOT / 2.))
+                .top(px(top))
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(marker)
+        })
+    }
+
+    pub(crate) fn marker(self, cx: &App) -> Option<Div> {
+        let state = self.state.filter(|_| self.nearest)?;
+        let color = materials(cx).text_muted;
+        let path: SharedString = match state {
+            Playback::Playing => crate::assets::PLAYBACK_PLAY,
+            Playback::Paused => crate::assets::PLAYBACK_PAUSE,
+        }
+        .into();
+        let marker = canvas(
+            |_, _, _| (),
+            move |slot, _, window, cx| {
+                // Snap the icon as one square around the slot's center.
+                // Independent layout and SVG rounding can bias its ink
+                // upward by a device pixel at fractional scale factors.
+                let scale = window.scale_factor();
+                let side = (ANCESTOR_SLOT * scale).round().max(1.);
+                let origin = slot
+                    .center()
+                    .map(|center| px((f32::from(center) * scale - side / 2.).round() / scale));
+                let edge = px(side / scale);
+                let _ = window.paint_svg(
+                    Bounds::new(origin, size(edge, edge)),
+                    path.clone(),
+                    None,
+                    TransformationMatrix::default(),
+                    color,
+                    cx,
+                );
+            },
+        )
+        .size_full();
+        Some(div().size(px(ANCESTOR_SLOT)).flex_shrink_0().child(marker))
+    }
+}
+
+pub(crate) fn icon_slot(icon: impl IntoElement) -> Div {
+    div()
+        .size(px(ICON_SLOT))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon)
 }
 
 impl Playback {
@@ -368,10 +399,10 @@ impl PlaybackIndicator {
     }
 
     /// The glyph in its stable slot.
-    pub(crate) fn glyph(indicator: &Entity<Self>) -> Div {
+    pub(crate) fn glyph(indicator: &Entity<Self>, slot: f32) -> Div {
         let indicator = indicator.downgrade();
         div()
-            .size(px(SLOT))
+            .size(px(slot))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -386,7 +417,7 @@ impl PlaybackIndicator {
                         }
                     },
                 )
-                .size(px(GLYPH)),
+                .size(px(GLYPH.min(slot))),
             )
     }
 

@@ -6,7 +6,9 @@ mod layout;
 mod playback;
 mod thumbnails;
 mod transfer;
-use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner};
+use crate::playback_indicator::{
+    AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, TITLE_CUE_GAP, icon_slot,
+};
 use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
@@ -2606,12 +2608,19 @@ impl TableDelegate for MusicTable {
                 .child(self.render_like(row, mark, cx))
                 .into_any_element(),
             Field::Title => {
-                let title_badge = playing && !self.layout().has(Field::Number);
+                let leading = !self.layout().has(Field::Number);
                 cell.text_color(if playing { m.accent } else { m.text })
+                    .when(leading, |cell| {
+                        cell.gap(px(TITLE_CUE_GAP)).child(if playing {
+                            self.player.read(cx).playback_icon()
+                        } else {
+                            icon_slot(div())
+                        })
+                    })
                     .child(
                         div()
                             .id(("track-title", self.cell_id(row)))
-                            .when(!title_badge, |d| d.flex_1())
+                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .child(t.title.clone())
@@ -2620,7 +2629,6 @@ impl TableDelegate for MusicTable {
                                     .build(w, cx)
                             }),
                     )
-                    .when(title_badge, |d| d.gap(px(5.)).child(self.glyph(cx)))
                     .into_any_element()
             }
             // A track credited like its release says nothing the heading
@@ -2719,16 +2727,29 @@ impl TableDelegate for MusicTable {
             };
             let layout = self.layout();
             let widths = layout.widths(self.columns.viewport);
-            let title_x = if self.context == ContextKind::Release {
-                LISTING_TITLE_X
+            let (title_x, cue_x) = if self.context == ContextKind::Release {
+                (
+                    LISTING_TITLE_X,
+                    CELL_X + LISTING_NUMBER - crate::playback_indicator::SLOT / 2.,
+                )
             } else {
-                layout
-                    .fields()
-                    .position(|field| field == Field::Title)
-                    .map_or(CELL_X, |title| widths[..title].iter().sum::<f32>() + CELL_X)
+                let column_x = |index: usize| widths[..index].iter().sum::<f32>();
+                let title = layout.fields().position(|field| field == Field::Title);
+                let start = title.map_or(CELL_X, |index| column_x(index) + CELL_X);
+                match layout.fields().position(|field| field == Field::Number) {
+                    Some(index) => (start, column_x(index) + widths[index] / 2.),
+                    None => (start + ICON_SLOT + TITLE_CUE_GAP, start + ICON_SLOT / 2.),
+                }
             };
             let block = disc
-                .heading(section, height, title_x, art.flatten(), ancestor, cx)
+                .heading(
+                    section,
+                    height,
+                    (title_x, cue_x),
+                    art.flatten(),
+                    ancestor,
+                    cx,
+                )
                 .h(px(height * span as f32))
                 .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)

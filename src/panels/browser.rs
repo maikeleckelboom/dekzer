@@ -1236,23 +1236,20 @@ impl Browser {
                 .text_color(color)
                 .child(text)
         };
-        let name = h_flex()
-            .min_w_0()
-            .gap(px(6.))
-            .child(
-                div()
-                    .id("release-page-title")
-                    .role(Role::Heading)
-                    .when_some(playback, |label, state| {
-                        label.aria_label(format!("{title} · {}", state.label()))
-                    })
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(playback_cue.title_color(m.text, m.accent))
-                    .child(title),
-            )
-            .child(playback_cue.slot(cx));
+        let name = playback_cue.after_artwork(
+            div()
+                .id("release-page-title")
+                .role(Role::Heading)
+                .when_some(playback, |label, state| {
+                    label.aria_label(format!("{title} · {}", state.label()))
+                })
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(playback_cue.title_color(m.text, m.accent))
+                .child(title),
+            cx,
+        );
         let artwork = div()
             .flex_shrink_0()
             .rounded(px(if compact { 4. } else { 6. }))
