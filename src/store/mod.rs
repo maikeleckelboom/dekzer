@@ -119,7 +119,7 @@ pub struct Mark {
 }
 
 /// A row of a library view: a track, or a playlist entry of one.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     /// The track id, or the playlist entry id in a playlist.
     pub key: i64,
@@ -131,6 +131,17 @@ pub struct Row {
     pub root: Option<RootId>,
     pub source_root: Option<RootId>,
     revision: identity::Revision,
+}
+
+impl Row {
+    /// Resolve embedded artwork again when the recorded audio file changes.
+    pub(crate) fn cover_revision(&self, listing: u64) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        listing.hash(&mut hash);
+        self.revision.hash(&mut hash);
+        hash.finish()
+    }
 }
 
 /// Per-page observations for sources outside the registered scanner.
@@ -435,12 +446,20 @@ impl Store {
     /// registered collection gets an identity of its own, so liking it or
     /// adding it to a playlist never requires importing its folder.
     pub fn resolve(&mut self, tracks: &[Arc<Track>]) -> Result<Vec<TrackId>> {
+        self.resolve_tracking_files(tracks, |_| {})
+    }
+
+    pub(crate) fn resolve_tracking_files(
+        &mut self,
+        tracks: &[Arc<Track>],
+        mut touched: impl FnMut(&str),
+    ) -> Result<Vec<TrackId>> {
         let mut checked = std::collections::HashSet::new();
         let mut ids = Vec::with_capacity(tracks.len());
         for t in tracks {
             let locator = Locator::of(t);
             if checked.insert(locator.anchor.clone()) {
-                index::adopt(&mut self.db, t)?;
+                index::adopt(&mut self.db, t, &mut touched)?;
             }
             ids.push(self.find(&locator)?.with_context(|| {
                 format!(

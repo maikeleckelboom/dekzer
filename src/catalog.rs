@@ -229,11 +229,10 @@ pub struct Collection {
     pub status: Option<String>,
 }
 
-/// Which playlists' artwork a playlist edit can change.
-#[derive(Clone, Copy)]
+/// The parts of a playlist that an edit can change.
 enum PlaylistEdit {
     Metadata,
-    Entries,
+    Entries(Vec<store::EntryId>),
     /// The playlist the edit itself creates.
     Created,
 }
@@ -264,11 +263,17 @@ impl MarkChanges {
     }
 }
 
+pub struct PlaylistEntriesChange {
+    pub removed: Vec<store::EntryId>,
+    /// Adopting physical tracks can also reconcile metadata for existing entries.
+    pub adopted_files: HashSet<String>,
+}
+
 pub enum CatalogEvent {
     Marks(MarkChanges),
     PlaylistChanged {
         id: PlaylistId,
-        entries: bool,
+        entries: Option<PlaylistEntriesChange>,
     },
     PlayingDisc,
     /// Collections or playlists changed.
@@ -799,13 +804,22 @@ impl Catalog {
         self.request(
             cx,
             move |s| {
-                let physical = matches!(&source, Some(PlaylistSource::Selection(Targets::Tracks(tracks))) if !tracks.is_empty());
-                let ids = source.map(|source| source.resolve(s)).transpose()?.unwrap_or_default();
-                let marks = if physical { s.marks_for(&ids)? } else { Vec::new() };
+                let (mut adopted_files, mut marks) = (HashSet::new(), Vec::new());
+                let ids = match source {
+                    Some(PlaylistSource::Selection(Targets::Tracks(tracks))) => {
+                        let ids = s.resolve_tracking_files(&tracks, |key| {
+                            adopted_files.insert(key.to_owned());
+                        })?;
+                        marks = s.marks_for(&ids)?;
+                        ids
+                    }
+                    Some(source) => source.resolve(s)?,
+                    None => Vec::new(),
+                };
                 let value = edit(s, ids)?;
-                Ok((value, s.playlists()?, marks))
+                Ok((value, s.playlists()?, marks, adopted_files))
             },
-            move |c, (value, playlists, marks), cx| {
+            move |c, (value, playlists, marks, adopted_files), cx| {
                 c.apply_marks(marks);
                 c.playlists = playlists;
                 let id = done(c, value, cx);
@@ -815,7 +829,14 @@ impl Catalog {
                 if !matches!(change, PlaylistEdit::Metadata) {
                     c.refresh_playlist_artwork(id, cx);
                 }
-                cx.emit(CatalogEvent::PlaylistChanged { id, entries: matches!(change, PlaylistEdit::Entries) });
+                let entries = match change {
+                    PlaylistEdit::Entries(removed) => Some(PlaylistEntriesChange {
+                        removed,
+                        adopted_files,
+                    }),
+                    _ => None,
+                };
+                cx.emit(CatalogEvent::PlaylistChanged { id, entries });
                 cx.notify();
             },
         );
@@ -859,7 +880,7 @@ impl Catalog {
         }
         self.edit_playlist(
             Some(source),
-            PlaylistEdit::Entries,
+            PlaylistEdit::Entries(Vec::new()),
             cx,
             move |s, ids| s.add_entries(id, &ids, None).map(|_| id),
             |_, id, _| id,
@@ -943,7 +964,7 @@ impl Catalog {
     pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
         self.edit_playlist(
             None,
-            PlaylistEdit::Entries,
+            PlaylistEdit::Entries(entries.clone()),
             cx,
             move |s, _| s.remove_entries(id, &entries),
             move |_, _, _| id,
@@ -958,7 +979,7 @@ impl Catalog {
     ) {
         self.edit_playlist(
             None,
-            PlaylistEdit::Entries,
+            PlaylistEdit::Entries(Vec::new()),
             cx,
             move |s, _| s.move_entries(id, &entries, before),
             move |_, _, _| id,

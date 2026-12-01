@@ -426,8 +426,10 @@ impl Browser {
                         if let Some(notice) = b.location.unavailable(b.catalog.read(cx)) {
                             b.notice = Some(notice.into());
                             b.library_changed(cx);
-                        } else if *entries {
-                            b.library_changed(cx);
+                        } else if let Some(change) = entries {
+                            b.table.update(cx, |t, cx| {
+                                t.delegate_mut().playlist_entries_changed(*id, change, cx);
+                            });
                         }
                         cx.notify();
                     }

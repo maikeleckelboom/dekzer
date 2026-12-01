@@ -187,7 +187,7 @@ impl Store {
             match current {
                 Some(id) => id,
                 None => {
-                    if let Err(error) = super::index::adopt(&mut self.db, track) {
+                    if let Err(error) = super::index::adopt(&mut self.db, track, |_| {}) {
                         if error.downcast_ref::<rusqlite::Error>().is_some() {
                             return Err(error);
                         }

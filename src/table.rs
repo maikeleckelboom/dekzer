@@ -359,7 +359,21 @@ struct Paged {
     cache: HashMap<i64, Row>,
     loaded: bool,
     refresh_metadata: bool,
+    /// Adopted file keys awaiting publication of the latest playlist order.
+    playlist_edit: Option<HashSet<String>>,
     grouped: bool,
+}
+
+impl Paged {
+    fn trim_cache(&mut self, visible: Range<usize>) {
+        if self.cache.len() <= ROW_CACHE {
+            return;
+        }
+        let lo = visible.start.saturating_sub(ROW_CACHE / 4);
+        let hi = (visible.end + ROW_CACHE / 4).min(self.keys.len());
+        let keep: HashSet<_> = self.keys[lo.min(hi)..hi].iter().copied().collect();
+        self.cache.retain(|key, _| keep.contains(key));
+    }
 }
 
 enum Contents {
@@ -1280,6 +1294,7 @@ impl MusicTable {
                 cache: HashMap::new(),
                 loaded: false,
                 refresh_metadata: true,
+                playlist_edit: None,
                 grouped,
             });
         }
@@ -1289,6 +1304,88 @@ impl MusicTable {
     /// new listing arrives.
     pub fn query(&mut self, cx: &mut Context<TableState<Self>>) {
         self.query_listing(true, cx);
+    }
+
+    pub fn playlist_entries_changed(
+        &mut self,
+        id: PlaylistId,
+        change: &crate::catalog::PlaylistEntriesChange,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let Contents::Library(p) = &mut self.rows.data else {
+            return;
+        };
+        if p.scope != Scope::Playlist(id) {
+            return;
+        }
+        p.playlist_edit
+            .get_or_insert_with(HashSet::new)
+            .extend(change.adopted_files.iter().cloned());
+        if !change.removed.is_empty() {
+            let removed: HashSet<_> = change.removed.iter().copied().map(RowKey::Key).collect();
+            Arc::make_mut(&mut self.selection.marked).retain(|key| !removed.contains(key));
+            self.selection.ordered.take();
+            self.selection.anchor.take_if(|key| removed.contains(key));
+            if self
+                .selection
+                .cursor
+                .take_if(|key| removed.contains(key))
+                .is_some()
+            {
+                self.selection.cursor = self.selection.anchor.clone();
+            }
+        }
+        self.query_listing(false, cx);
+    }
+
+    /// Keep the current playlist painted while fetching rows its new order will expose.
+    fn prepare_playlist_rows(
+        t: &TableState<Self>,
+        keys: &[i64],
+        generation: u64,
+        cx: &App,
+    ) -> Option<impl Future<Output = anyhow::Result<Vec<Row>>> + use<>> {
+        let d = t.delegate();
+        let Contents::Library(p) = &d.rows.data else {
+            return None;
+        };
+        let adopted = p.playlist_edit.as_ref()?;
+        // A short playlist can grow into unused viewport space.
+        let visible = d.playlist_window(&top_anchor(t), keys, 48);
+        let mut wanted: Vec<_> = keys[visible]
+            .iter()
+            .filter(|key| !p.cache.contains_key(key))
+            .copied()
+            .collect();
+        if !adopted.is_empty() {
+            wanted.extend(keys.iter().copied().filter(|key| {
+                p.cache.get(key).is_some_and(|row| {
+                    let track = &row.track;
+                    adopted.contains(&store::path_key(&track.source))
+                        || track
+                            .disc
+                            .as_ref()
+                            .is_some_and(|d| adopted.contains(&store::path_key(&d.sheet)))
+                })
+            }));
+        }
+        (!wanted.is_empty()).then(|| d.load_rows(p.scope, wanted, &d.keys_ticket, generation, cx))
+    }
+
+    fn playlist_window(
+        &self,
+        viewport: &Viewport,
+        keys: &[i64],
+        minimum_span: usize,
+    ) -> Range<usize> {
+        let height = self.row_height;
+        let y = viewport.offset_for(height, |key| match key {
+            RowKey::Key(id) => keys.iter().position(|key| key == id),
+            _ => None,
+        });
+        let span = self.visible.len().max(minimum_span);
+        let start = ((y / height) as usize).min(keys.len().saturating_sub(span));
+        start..(start + span).min(keys.len())
     }
 
     fn query_listing(&mut self, refresh_metadata: bool, cx: &mut Context<TableState<Self>>) {
@@ -1347,7 +1444,24 @@ impl MusicTable {
         });
         let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
-            let result = listing.await;
+            let mut result = listing.await;
+            let mut prepared = Vec::new();
+            if !refresh_metadata && let Ok((listing, _, _)) = &result {
+                let rows = this.update(cx, |t, cx| {
+                    let d = t.delegate();
+                    if d.view != view || !d.keys_ticket.is_current(generation) {
+                        return None;
+                    }
+                    Self::prepare_playlist_rows(t, &listing.keys, generation, cx)
+                });
+                if let Ok(Some(rows)) = rows {
+                    match rows.await {
+                        Ok(rows) => prepared = rows,
+                        Err(e) if store::is_canceled(&e) => return,
+                        Err(e) => result = Err(e),
+                    }
+                }
+            }
             let applied = this.update(cx, |t, cx| {
                 if t.delegate().view != view || !t.delegate().keys_ticket.is_current(generation) {
                     return None;
@@ -1357,11 +1471,24 @@ impl MusicTable {
                     Err(e) if store::is_canceled(&e) => return None,
                     Err(e) => {
                         t.delegate_mut().empty = format!("{e:#}").into();
+                        if let Contents::Library(p) = &mut t.delegate_mut().rows.data
+                            && p.playlist_edit.is_some()
+                        {
+                            p.loaded = true;
+                            cx.notify();
+                            return None;
+                        }
                         Default::default()
                     }
                 };
                 let selected = t.selected_row().and_then(|i| t.delegate().rows.key(i));
                 let anchor = top_anchor(t);
+                let playlist_window = match &t.delegate().rows.data {
+                    Contents::Library(p) if p.playlist_edit.is_some() => {
+                        Some(t.delegate().playlist_window(&anchor, &listing.keys, 1))
+                    }
+                    _ => None,
+                };
                 let count = listing.keys.len();
                 if refresh_metadata {
                     t.delegate_mut().artwork_revision = generation;
@@ -1380,21 +1507,40 @@ impl MusicTable {
                 }
                 t.delegate_mut().selection.ordered.take();
                 if let Contents::Library(p) = &mut t.delegate_mut().rows.data {
+                    if refresh_metadata {
+                        p.cache.clear();
+                    } else if p.playlist_edit.is_some() {
+                        let keep: HashSet<_> = listing
+                            .keys
+                            .iter()
+                            .filter(|key| p.cache.contains_key(key))
+                            .copied()
+                            .collect();
+                        p.cache.retain(|key, _| keep.contains(key));
+                        for row in prepared {
+                            if p.cache.get(&row.key) != Some(&row) {
+                                p.cache.insert(row.key, row);
+                            }
+                        }
+                    }
                     p.keys = listing.keys.into();
                     p.playlist_tracks = listing.playlist_tracks;
                     p.child_row = listing.child_row;
                     p.requested_child = None;
                     p.loaded = true;
                     p.refresh_metadata = false;
-                    if refresh_metadata {
-                        p.cache.clear();
+                    p.playlist_edit = None;
+                    if let Some(window) = &playlist_window {
+                        p.trim_cache(window.clone());
                     }
                 }
                 let ix = selected.and_then(|k| t.delegate().rows.position(&k));
                 reselect(t, ix, cx);
                 t.delegate_mut().page_ticket.next();
                 restore_anchor(t, &anchor);
-                t.delegate_mut().request_rows(refresh_metadata, cx);
+                let d = t.delegate_mut();
+                let visible = playlist_window.unwrap_or_else(|| d.visible.clone());
+                d.request_rows(visible, refresh_metadata, cx);
                 cx.notify();
                 Some((count, listing.duration))
             });
@@ -1406,15 +1552,19 @@ impl MusicTable {
     }
     /// Fetches the rows around the visible range that are not in memory.
     /// `stale` refetches rows already shown, after the library changed.
-    fn request_rows(&mut self, stale: bool, cx: &mut Context<TableState<Self>>) {
-        let Contents::Library(p) = &mut self.rows.data else {
+    fn request_rows(
+        &mut self,
+        visible: Range<usize>,
+        stale: bool,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let Contents::Library(p) = &self.rows.data else {
             return;
         };
-        let start = (self.visible.start - self.rows.sections.preceding(self.visible.start))
+        let start = (visible.start - self.rows.sections.preceding(visible.start))
             .saturating_sub(PREFETCH)
             .min(p.keys.len());
-        let end = ((self.visible.end - self.rows.sections.preceding(self.visible.end))
-            .max(start + 48)
+        let end = ((visible.end - self.rows.sections.preceding(visible.end)).max(start + 48)
             + PREFETCH)
             .min(p.keys.len());
         let wanted: Vec<i64> = p.keys[start..end]
@@ -1425,17 +1575,9 @@ impl MusicTable {
         if wanted.is_empty() {
             return;
         }
-        if let Some(trace) = crate::diagnostics::get() {
-            trace
-                .track_pages
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
         let generation = self.page_ticket.next();
         let view = self.view;
-        let rows = self
-            .catalog
-            .read(cx)
-            .rows(p.scope, wanted, &self.page_ticket, generation, cx);
+        let rows = self.load_rows(p.scope, wanted, &self.page_ticket, generation, cx);
         cx.spawn(async move |this, cx| {
             let Ok(rows) = rows.await else { return };
             let _ = this.update(cx, |t, cx| {
@@ -1449,18 +1591,34 @@ impl MusicTable {
                     for r in rows {
                         p.cache.insert(r.key, r);
                     }
-                    if p.cache.len() > ROW_CACHE {
-                        let lo = visible.start.saturating_sub(ROW_CACHE / 4);
-                        let hi = (visible.end + ROW_CACHE / 4).min(p.keys.len());
-                        let keep: HashSet<i64> = p.keys[lo.min(hi)..hi].iter().copied().collect();
-                        p.cache.retain(|k, _| keep.contains(k));
-                    }
+                    p.trim_cache(visible);
                 }
                 d.sync_thumbnails(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn load_rows(
+        &self,
+        scope: Scope,
+        keys: Vec<i64>,
+        ticket: &Ticket,
+        generation: u64,
+        cx: &App,
+    ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + use<> {
+        if let Some(trace) = crate::diagnostics::get() {
+            trace
+                .track_pages
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            trace
+                .track_page_rows
+                .fetch_add(keys.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.catalog
+            .read(cx)
+            .rows(scope, keys, ticket, generation, cx)
     }
 
     fn apply_sort(&mut self, cx: &App) {
@@ -2007,13 +2165,21 @@ impl MusicTable {
                 )
                 .map(|cover| cover.path().to_owned()),
         };
+        let listing = if matches!(&self.rows.data, Contents::Library(p) if p.scope.keys_are_entries())
+        {
+            self.rows.row(row).map_or(self.artwork_revision, |r| {
+                r.cover_revision(self.artwork_revision)
+            })
+        } else {
+            self.artwork_revision
+        };
         let cover = crate::artwork::TrackCover {
             source: t.source.clone(),
             authored_folder: folder
                 .filter(|f| Some(*f) != t.source.parent())
                 .map(ToOwned::to_owned),
             disc_cover: fallback,
-            listing: self.artwork_revision,
+            listing,
         }
         .image(self.settled_cover, window, cx);
         if let Some(disc) = self.rows.sections.parent(row) {
@@ -2244,7 +2410,7 @@ impl TableDelegate for MusicTable {
     ) {
         if self.visible != range {
             self.visible = range;
-            self.request_rows(false, cx);
+            self.request_rows(self.visible.clone(), false, cx);
             self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
@@ -3203,6 +3369,7 @@ mod tests {
                     cache,
                     loaded: true,
                     refresh_metadata: false,
+                    playlist_edit: None,
                     grouped: order.is_none(),
                 }),
             }
@@ -3234,6 +3401,7 @@ mod tests {
                 cache: Default::default(),
                 loaded: true,
                 refresh_metadata: false,
+                playlist_edit: None,
                 grouped: false,
             }),
         };

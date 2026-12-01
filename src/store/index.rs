@@ -902,7 +902,7 @@ fn enrich(
 
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
-pub(super) fn adopt(db: &mut Connection, t: &Track) -> Result<()> {
+pub(super) fn adopt(db: &mut Connection, t: &Track, mut touched: impl FnMut(&str)) -> Result<()> {
     let program: Vec<Arc<Track>> = match &t.disc {
         None => vec![Arc::new(t.clone())],
         Some(d) => {
@@ -949,5 +949,9 @@ pub(super) fn adopt(db: &mut Connection, t: &Track) -> Result<()> {
     }
     write_group(&tx, &group, &tracks, &anchor, &source, cover.as_deref(), 0)?;
     tx.commit()?;
+    touched(&anchor.key);
+    for source in sources.values() {
+        touched(&source.key);
+    }
     Ok(())
 }
