@@ -122,6 +122,7 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 - **Tracks** provides a flat track table by default, with optional grouping. Preserve configured column order, widths, pinning, sorting, filtering, selection, contextual playback order and each browser’s saved choices.
 - **Playlists** and **Collections** list each identity at the Releases list's artwork size beside its name and contents, without a column heading. A playlist page leads with its identity, name, contents and Play Playlist, and compacts with a release page's rule; collections keep their toolbar and breadcrumb. [Identities](library-identities.md)
 - **Releases** centers artwork, release and artist identity, contextual playback actions and a clear disc-to-track hierarchy. Multi-disc releases and CUE chapters keep stable navigation and playback identities. [Browser contracts](unified-music-browser.md) · [Releases](releases.md)
+- **Grouped CDs** align their names with the track titles and leave the number gutter empty. A semibold label and space above later CDs separate the sections.
 - **Playback indicator.** The playing track shows five strokes that ease into two pillars on pause. Its CD and release titles take a quiet tint. When the track is out of view, the closest visible ancestor shows a small stationary play or pause symbol. Track numbers return when playback ends. Saved playlist entry identity determines which occurrence owns the indicator. [Playback indicator](playback-indicator.md)
 
 ## Workspace and player direction

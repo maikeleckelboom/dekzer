@@ -149,6 +149,8 @@ def poses(hwnd, dpi, output, name, *, pillars=False, reduced=False):
             continue
         if not frames:
             image.save(output / f"{name}.png")
+            for gutter in ((338, 388, 385, 428), (338, 629, 385, 673)):
+                assert not heights(image, gutter, dpi), (name, gutter)
         track, disc, release = [heights(image, box, dpi) for box in BOXES]
         if len(track) != (2 if pillars else 5) or disc or release:
             image.save(output / f"{name}-unexpected.png")

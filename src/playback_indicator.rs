@@ -95,22 +95,41 @@ impl AncestorPlayback {
     }
 
     pub(crate) fn slot(self, cx: &App) -> Div {
-        use gpui_kit::{assets::IconName, component::Icon};
-        let m = materials(cx);
-        let marker = self
-            .state
-            .filter(|_| self.nearest)
-            .map(|state| match state {
-                Playback::Playing => Icon::default().path(crate::assets::PLAY_FILL),
-                Playback::Paused => Icon::new(IconName::Pause),
-            });
-        div()
-            .size(px(14.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .children(marker.map(|icon| icon.size(px(12.)).text_color(m.text_muted)))
+        use gpui_kit::{assets::IconName, component::resolve_icon_path};
+        let color = materials(cx).text_muted;
+        let marker = self.state.filter(|_| self.nearest).map(|state| {
+            let path = resolve_icon_path(
+                match state {
+                    Playback::Playing => crate::assets::PLAY_FILL.into(),
+                    Playback::Paused => IconName::Pause.path(),
+                },
+                cx,
+            );
+            canvas(
+                |_, _, _| (),
+                move |slot, _, window, cx| {
+                    // Snap the icon as one square around the slot's center.
+                    // Independent layout and SVG rounding can bias its ink
+                    // upward by a device pixel at fractional scale factors.
+                    let scale = window.scale_factor();
+                    let side = (12. * scale).round().max(1.);
+                    let origin = slot
+                        .center()
+                        .map(|center| px((f32::from(center) * scale - side / 2.).round() / scale));
+                    let edge = px(side / scale);
+                    let _ = window.paint_svg(
+                        Bounds::new(origin, size(edge, edge)),
+                        path.clone(),
+                        None,
+                        TransformationMatrix::default(),
+                        color,
+                        cx,
+                    );
+                },
+            )
+            .size_full()
+        });
+        div().size(px(14.)).flex_shrink_0().children(marker)
     }
 }
 

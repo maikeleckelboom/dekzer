@@ -434,6 +434,7 @@ pub(crate) enum Heading {
     Album(Totals),
     Divider {
         grouped: bool,
+        continues_release: bool,
         count: usize,
         duration: Option<f64>,
     },
@@ -535,6 +536,7 @@ impl Sections {
                     disc,
                     Heading::Divider {
                         grouped: grouping == Grouping::Releases,
+                        continues_release: continues,
                         count: *count,
                         duration: *duration,
                     },
@@ -2723,7 +2725,7 @@ impl TableDelegate for MusicTable {
                 layout
                     .fields()
                     .position(|field| field == Field::Title)
-                    .map_or(0., |title| widths[..title].iter().sum::<f32>() + CELL_X)
+                    .map_or(CELL_X, |title| widths[..title].iter().sum::<f32>() + CELL_X)
             };
             let block = disc
                 .heading(section, height, title_x, art.flatten(), ancestor, cx)

@@ -817,6 +817,7 @@ impl Disc {
             }
             crate::table::Heading::Divider {
                 grouped,
+                continues_release,
                 count,
                 duration,
             } => {
@@ -845,37 +846,23 @@ impl Disc {
                         .child(subtitle)
                 });
                 block.child(if grouped {
-                    // Beneath its release's heading, a disc is a quiet divider:
-                    // its glyph over the track numbers, its name over the titles.
+                    // Keep the number gutter empty and use the existing row
+                    // height to give later CDs some space above their names.
                     h_flex()
-                        .relative()
                         .h(px(row * section.span as f32))
                         .w_full()
                         .min_w_0()
                         .items_center()
-                        .pl(px(title_x.max(size::INSET + size::ICON + size::GAP)))
+                        .pl(px(title_x))
                         .pr(px(size::INSET))
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(size::INSET))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    gpui_kit::component::Icon::new(IconName::Disc3)
-                                        .size(px(size::ICON_SMALL))
-                                        .text_color(m.text_faint),
-                                ),
-                        )
+                        .when(continues_release, |heading| heading.pt(px(size::GAP)))
+                        .gap(px(size::GAP))
                         .child(
                             div()
                                 .flex_shrink_0()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(size::TEXT_SMALL))
-                                .text_color(playback.title_color(m.text_muted, m.accent))
+                                .text_size(px(size::TEXT))
+                                .text_color(playback.title_color(m.text, m.accent))
                                 .child(self.disc_label()),
                         )
                         .children(subtitle)
