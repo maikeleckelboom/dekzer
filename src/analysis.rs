@@ -53,7 +53,7 @@ impl Analysis {
         let (pending, version, active) = (next.clone(), revision.clone(), focus.clone());
         let tiles = detail.clone();
         std::thread::Builder::new()
-            .name("disqro-waveform".into())
+            .name("dekzer-waveform".into())
             .spawn(move || {
                 let mut cache = None;
                 let mut detail_reader = None;

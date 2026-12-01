@@ -46,7 +46,7 @@ jobs:
 
       - name: Require an owner-controlled revision
         if: >-
-          ${{ !(github.repository == 'maikeleckelboom/disqro' &&
+          ${{ !(github.repository == 'maikeleckelboom/dekzer' &&
                 github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
                 ((github.event_name == 'pull_request' &&
                   github.event.pull_request.head.repo.full_name == github.repository &&
@@ -56,7 +56,7 @@ jobs:
         run: throw 'Private dependency checks require owner review and promotion to an integration branch.'
       - name: Isolate Cargo downloads
         run: |
-          $cargoHome = Join-Path $env:RUNNER_TEMP 'disqro-cargo'
+          $cargoHome = Join-Path $env:RUNNER_TEMP 'dekzer-cargo'
           if (Test-Path -LiteralPath $cargoHome) { throw 'Expected an empty Cargo home' }
           "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
           'CARGO_NET_OFFLINE=true' >> $env:GITHUB_ENV
@@ -129,7 +129,7 @@ jobs:
         if: inputs.qualification
         run: |
           .\build.ps1 -Release *> $null
-          $sha = (Get-FileHash -Algorithm SHA256 target/release/disqro.exe).Hash
+          $sha = (Get-FileHash -Algorithm SHA256 target/release/dekzer.exe).Hash
           "Commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')"
           "Cargo.lock blob $(git rev-parse 'HEAD:Cargo.lock'), $(rustc --version)"
-          "disqro.exe SHA-256 $sha"
+          "dekzer.exe SHA-256 $sha"

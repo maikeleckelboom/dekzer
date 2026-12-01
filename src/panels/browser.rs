@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, rc::Rc};
 
 pub static TYPE: PanelType = PanelType {
-    key: "disqro.browser",
+    key: "dekzer.browser",
     minimum_content: size(
         MIN_WIDTH,
         size::BAR + size::HEADER + size::HEADING + size::ROW,

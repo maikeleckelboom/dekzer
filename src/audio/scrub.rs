@@ -290,7 +290,7 @@ impl Output {
         let worker_config = config.clone();
         let worker_plan = plan.clone();
         std::thread::Builder::new()
-            .name("disqro-scrub-pcm".into())
+            .name("dekzer-scrub-pcm".into())
             .spawn(move || {
                 Decoder {
                     control,

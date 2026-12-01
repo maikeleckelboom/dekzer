@@ -58,7 +58,7 @@ def benchmark(process, trace, hwnd, output, result, sustained):
     thread = W.HANDLE(kernel.OpenThread(0x0800, False, user32.GetWindowThreadProcessId(hwnd, None)))
     if not thread:
         raise ctypes.WinError()
-    analysis_threads = [handle for name in ("disqro-waveform", "waveform-evidence")
+    analysis_threads = [handle for name in ("dekzer-waveform", "waveform-evidence")
                         if (handle := worker_thread(process.pid, name))]
     try:
         gpu = GpuTime(process.pid)
@@ -299,7 +299,7 @@ def journey(process, trace, hwnd, dpi, output, result):
 def other_views(exe, profile, root, albums, output):
     release = dict(root=root, id=albums["Long Form (CD1)"], title="Long Form")
     page = settings(dict(location=dict(Release=release)), {})
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(output / "release.csv")
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(output / "release.csv")
     process = launch(exe, profile, page)
     try:
         hwnd = wait_for(process)
@@ -322,7 +322,7 @@ def other_views(exe, profile, root, albums, output):
         close(process)
     tree = settings(dict(location=dict(Library=root), mode="tree"), {})
     trace = output / "tree.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, profile, tree)
     try:
         hwnd = wait_for(process)
@@ -381,7 +381,7 @@ def repeated_occurrences(exe, profile, output):
                        [(playlist, track, i) for i in range(2)])
     saved = settings(dict(location=dict(Playlist=playlist)), {})
     trace = output / "occurrences.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, profile, saved)
     try:
         hwnd, _ = wait_for(process, "Slow Build")
@@ -417,7 +417,7 @@ def independent_browsers(exe, profile, root, output):
         workspace=dict(active=1), window=dict(close_to_tray=False), volume=0.0,
     )
     trace = output / "independent-browsers.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, profile, settings)
     try:
         hwnd = wait_for(process)
@@ -443,13 +443,13 @@ def exercise(args):
     profile = args.output / "profile"
     root, albums = seed(args.test_exe, profile)
     trace = args.output / "playback.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
-    os.environ.pop("DISQRO_PRESENTATION_STAGES", None)
-    os.environ.pop("DISQRO_QUALIFY_REDUCED_MOTION", None)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
+    os.environ.pop("DEKZER_PRESENTATION_STAGES", None)
+    os.environ.pop("DEKZER_QUALIFY_REDUCED_MOTION", None)
     if args.reduced_motion:
-        os.environ["DISQRO_QUALIFY_REDUCED_MOTION"] = "1"
+        os.environ["DEKZER_QUALIFY_REDUCED_MOTION"] = "1"
     if args.stages:
-        os.environ["DISQRO_PRESENTATION_STAGES"] = str(args.output / "stages.csv")
+        os.environ["DEKZER_PRESENTATION_STAGES"] = str(args.output / "stages.csv")
     grouped = settings(dict(location=dict(Library=root), mode="tracks", query="long form"), dict(grouped=True))
     process = launch(args.exe, profile, grouped)
     result = dict(executable=str(args.exe), sha256=hash_file(args.exe), desktop=desktop,

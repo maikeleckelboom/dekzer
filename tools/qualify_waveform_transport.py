@@ -273,10 +273,10 @@ def measure(exe, output, case):
     profile = output / "workspace-v1.json"
     profile.write_text(json.dumps(config), encoding="utf-8")
     stages, trace = output / "stages.csv", output / "trace.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PLAYBACK_TRACE=str(trace),
-               DISQRO_PRESENTATION_STAGES=str(stages))
-    env.pop("DISQRO_QUALIFY_TARGET_FAILURE", None)
-    env.pop("DISQRO_QUALIFY_DEVICE_RECREATION_MS", None)
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PLAYBACK_TRACE=str(trace),
+               DEKZER_PRESENTATION_STAGES=str(stages))
+    env.pop("DEKZER_QUALIFY_TARGET_FAILURE", None)
+    env.pop("DEKZER_QUALIFY_DEVICE_RECREATION_MS", None)
     command = [str(exe), "--qualify-silent"] + ([str(source)] if case == "replay" else [])
     hwnd = None
     with (output / "player.log").open("x", encoding="utf-8") as log:

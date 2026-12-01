@@ -1603,7 +1603,7 @@ impl Browser {
         self.generation += 1;
         let revision = self.generation;
         let file_intent = reveal.as_ref().map(|_| self.intent.next());
-        let timing = std::env::var_os("DISQRO_TRACE_DISCOVERY").map(|_| std::time::Instant::now());
+        let timing = std::env::var_os("DEKZER_TRACE_DISCOVERY").map(|_| std::time::Instant::now());
         self.task.take();
         self.location = Location::Folder(path.clone());
         let events = (!self.listing_tree()).then(|| {

@@ -14,7 +14,7 @@ Verified against the remote on November 24, 2026. All five open PRs had a succes
 | #15 | `codex/advanced-audio-visualization` | `82c8860f134864f29e64040220e6c2792dea55a0` | `cbbebdc588a0ec60301b3239a8b5d9c9bdfaaab2` | `44703121b977b1059170d4a2b98ae110f99dda41` |
 | #16 | `codex/browser-navigation` | `3e382210f64dbfa037923436aef19d2e47c03092` | `30004019e8ddc50a4bbeb7842c4a5f46ecd96d03` | `44703121b977b1059170d4a2b98ae110f99dda41` |
 
-PR #12 contains #11 and PR #15 contains #14. Each stack's internal merge base is its lower PR tip. The two audio/browser lines meet at production. The older workspace line meets both at the earlier modular-workspace commit shown in the table. The detached scratch worktree at `b2182d006df12d2ef7117ffbc80a19acbdaa3ed6` (tree `2d887d92677be3bf79511d35839cc7544f9ca705`) is an ancestor of production. All five pre-existing worktrees were clean. The desktop chat inventory showed this consolidation as the only active Disqro chat. The main, browser and audio worktrees also contain ignored local material, including native captures, fixtures and qualification scripts. Before making the candidate, a verified Git bundle archived all seven branch refs and their complete ancestry. The candidate has its own worktree.
+PR #12 contains #11 and PR #15 contains #14. Each stack's internal merge base is its lower PR tip. The two audio/browser lines meet at production. The older workspace line meets both at the earlier modular-workspace commit shown in the table. The detached scratch worktree at `b2182d006df12d2ef7117ffbc80a19acbdaa3ed6` (tree `2d887d92677be3bf79511d35839cc7544f9ca705`) is an ancestor of production. All five pre-existing worktrees were clean. The desktop chat inventory showed this consolidation as the only active Dekzer chat. The main, browser and audio worktrees also contain ignored local material, including native captures, fixtures and qualification scripts. Before making the candidate, a verified Git bundle archived all seven branch refs and their complete ancestry. The candidate has its own worktree.
 
 ## Integration decisions
 
@@ -46,12 +46,12 @@ Screenshots were inspected from the running application at 144 DPI (150%). The 3
 
 ## Original qualification evidence
 
-- PR #11. [Connected workspace](https://github.com/maikeleckelboom/disqro/blob/3aa9ab197537d9e02b84e6df09108f72df03d1c2/docs/mission-11-connected-workspace.md)
-- PR #12. [Workspace comparisons](https://github.com/maikeleckelboom/disqro/blob/37232cab9432eed7578cb704cc54cd1200bb61c4/docs/coherent-workspace.md)
-- PR #14. [Spectrum calibration and Windows runs](https://github.com/maikeleckelboom/disqro/blob/8f94e23860de36f87ee38c4ebdc444ffa87ca123/docs/spectrum-qualification.md)
-- PR #15. [Live instrument qualification](https://github.com/maikeleckelboom/disqro/blob/82c8860f134864f29e64040220e6c2792dea55a0/docs/visualization-qualification.md)
-- PR #15. [Final physical-pixel Stereo Field comparisons](https://github.com/maikeleckelboom/disqro/blob/82c8860f134864f29e64040220e6c2792dea55a0/docs/stereo-field-rendering.md)
-- PR #16. [Browser navigation and exact CUE reveals](https://github.com/maikeleckelboom/disqro/blob/3e382210f64dbfa037923436aef19d2e47c03092/docs/cd-navigation.md)
+- PR #11. [Connected workspace](https://github.com/maikeleckelboom/dekzer/blob/3aa9ab197537d9e02b84e6df09108f72df03d1c2/docs/mission-11-connected-workspace.md)
+- PR #12. [Workspace comparisons](https://github.com/maikeleckelboom/dekzer/blob/37232cab9432eed7578cb704cc54cd1200bb61c4/docs/coherent-workspace.md)
+- PR #14. [Spectrum calibration and Windows runs](https://github.com/maikeleckelboom/dekzer/blob/8f94e23860de36f87ee38c4ebdc444ffa87ca123/docs/spectrum-qualification.md)
+- PR #15. [Live instrument qualification](https://github.com/maikeleckelboom/dekzer/blob/82c8860f134864f29e64040220e6c2792dea55a0/docs/visualization-qualification.md)
+- PR #15. [Final physical-pixel Stereo Field comparisons](https://github.com/maikeleckelboom/dekzer/blob/82c8860f134864f29e64040220e6c2792dea55a0/docs/stereo-field-rendering.md)
+- PR #16. [Browser navigation and exact CUE reveals](https://github.com/maikeleckelboom/dekzer/blob/3e382210f64dbfa037923436aef19d2e47c03092/docs/cd-navigation.md)
 
 ## Production approval and cleanup
 

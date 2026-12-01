@@ -26,8 +26,8 @@ capture_id,app,version,source_id,source_hash,sample_rate,source_frame_start,sour
 
 Use local aliases or fixture IDs in shared summaries. If bounds cannot be read precisely, mark them as estimated with the registration method and error. Keep a full lossless original and make any analytical crops separately. Record current application state before interaction and return to the previous project or leave the scratch project unsaved. Preserve any user-owned state already open.
 
-## Matched Disqro qualification
+## Matched Dekzer qualification
 
-Replay the same source region and comparable physical density in the pinned Disqro baseline, retained Dekzer references where practical, and the selected Disqro candidate. Check frame position numerically against the original PCM even when the display looks nearly identical. Compare peak preservation, signed shape and stereo handling, frequency readability, pending coverage and stability under zoom and pan.
+Replay the same source region and comparable physical density in the pinned Dekzer baseline, retained reference-player captures where practical, and the selected Dekzer candidate. Check frame position numerically against the original PCM even when the display looks nearly identical. Compare peak preservation, signed shape and stereo handling, frequency readability, pending coverage and stability under zoom and pan.
 
 Measure warm and cold-derived-cache runs separately. Record first nonempty geometry, first useful region, whole-source completion, detailed-region readiness, runtime CPU/GPU and private/working-set peaks. Apply paused and playing scenarios, one and multiple waveform views, and concurrent library work. Keep headless CPU, GPUI frame, GPU timestamp, compositor present and physical input-to-display observations as separate clocks. Report sample counts, median, p95, p99, maximum and missed/late counts at 8.33 ms and, where measurable, 4.17 ms.

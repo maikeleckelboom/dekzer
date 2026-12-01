@@ -48,7 +48,7 @@ use skin::{Skin, SkinState, pane_of};
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 gpui_kit::actions!(
-    disqro,
+    dekzer,
     [
         OpenFolder,
         FindTrack,
@@ -97,66 +97,66 @@ gpui_kit::actions!(
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("alt-w", ToggleWaveform, Some("Disqro && !Input")),
-        KeyBinding::new("ctrl-o", OpenFolder, Some("Disqro")),
-        KeyBinding::new("ctrl-alt-left", ToggleLeftSidebar, Some("Disqro")),
-        KeyBinding::new("ctrl-alt-right", ToggleRightSidebar, Some("Disqro")),
-        KeyBinding::new("ctrl-k", SearchLibrary, Some("Disqro")),
-        KeyBinding::new("ctrl-f", FindTrack, Some("Disqro")),
-        KeyBinding::new("ctrl-l", FocusLocation, Some("Disqro")),
-        KeyBinding::new("alt-d", FocusLocation, Some("Disqro")),
-        KeyBinding::new("f4", FocusLocation, Some("Disqro")),
-        KeyBinding::new("ctrl-t", NewBrowserTab, Some("Disqro")),
-        KeyBinding::new("ctrl-w", CloseTab, Some("Disqro")),
+        KeyBinding::new("alt-w", ToggleWaveform, Some("Dekzer && !Input")),
+        KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
+        KeyBinding::new("ctrl-alt-left", ToggleLeftSidebar, Some("Dekzer")),
+        KeyBinding::new("ctrl-alt-right", ToggleRightSidebar, Some("Dekzer")),
+        KeyBinding::new("ctrl-k", SearchLibrary, Some("Dekzer")),
+        KeyBinding::new("ctrl-f", FindTrack, Some("Dekzer")),
+        KeyBinding::new("ctrl-l", FocusLocation, Some("Dekzer")),
+        KeyBinding::new("alt-d", FocusLocation, Some("Dekzer")),
+        KeyBinding::new("f4", FocusLocation, Some("Dekzer")),
+        KeyBinding::new("ctrl-t", NewBrowserTab, Some("Dekzer")),
+        KeyBinding::new("ctrl-w", CloseTab, Some("Dekzer")),
         // Splitting is a drag toward a panel's edge; these keep it reachable
         // from the keyboard for the panel that has focus.
-        KeyBinding::new("ctrl-\\", SplitRight, Some("Disqro")),
-        KeyBinding::new("ctrl-shift-\\", SplitDown, Some("Disqro")),
+        KeyBinding::new("ctrl-\\", SplitRight, Some("Dekzer")),
+        KeyBinding::new("ctrl-shift-\\", SplitDown, Some("Dekzer")),
         KeyBinding::new(
             "space",
             PlayPause,
-            Some("Disqro && !Input && !NavigationRow && !TransportControl && !PanelIconButton"),
+            Some("Dekzer && !Input && !NavigationRow && !TransportControl && !PanelIconButton"),
         ),
         KeyBinding::new("enter", PlaySelected, Some("DataTable && !PanelIconButton")),
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("space", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("enter", OpenDirectory, Some("Tree")),
         // The last binding of an action is the one menus show.
-        KeyBinding::new("backspace", GoBack, Some("Disqro && !Input")),
-        KeyBinding::new("alt-left", GoBack, Some("Disqro")),
-        KeyBinding::new("alt-right", GoForward, Some("Disqro")),
-        KeyBinding::new("alt-up", GoUp, Some("Disqro && !Queue")),
+        KeyBinding::new("backspace", GoBack, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-left", GoBack, Some("Dekzer")),
+        KeyBinding::new("alt-right", GoForward, Some("Dekzer")),
+        KeyBinding::new("alt-up", GoUp, Some("Dekzer && !Queue")),
         KeyBinding::new(
             "alt-pageup",
             PreviousDestination,
-            Some("Disqro && !Input && !Queue"),
+            Some("Dekzer && !Input && !Queue"),
         ),
         KeyBinding::new(
             "alt-pagedown",
             NextDestination,
-            Some("Disqro && !Input && !Queue"),
+            Some("Dekzer && !Input && !Queue"),
         ),
         KeyBinding::new(
             "alt-shift-pageup",
             PreviousRelease,
-            Some("Disqro && !Input && !Queue"),
+            Some("Dekzer && !Input && !Queue"),
         ),
         KeyBinding::new(
             "alt-shift-pagedown",
             NextRelease,
-            Some("Disqro && !Input && !Queue"),
+            Some("Dekzer && !Input && !Queue"),
         ),
-        KeyBinding::new("f5", Refresh, Some("Disqro")),
-        KeyBinding::new("ctrl-right", NextTrack, Some("Disqro && !Input")),
-        KeyBinding::new("ctrl-left", PreviousTrack, Some("Disqro && !Input")),
-        KeyBinding::new("ctrl-q", Quit, Some("Disqro")),
-        KeyBinding::new("alt-l", ToggleLike, Some("Disqro && !Input")),
-        KeyBinding::new("alt-1", RateOne, Some("Disqro && !Input")),
-        KeyBinding::new("alt-2", RateTwo, Some("Disqro && !Input")),
-        KeyBinding::new("alt-3", RateThree, Some("Disqro && !Input")),
-        KeyBinding::new("alt-4", RateFour, Some("Disqro && !Input")),
-        KeyBinding::new("alt-5", RateFive, Some("Disqro && !Input")),
-        KeyBinding::new("alt-0", ClearRating, Some("Disqro && !Input")),
+        KeyBinding::new("f5", Refresh, Some("Dekzer")),
+        KeyBinding::new("ctrl-right", NextTrack, Some("Dekzer && !Input")),
+        KeyBinding::new("ctrl-left", PreviousTrack, Some("Dekzer && !Input")),
+        KeyBinding::new("ctrl-q", Quit, Some("Dekzer")),
+        KeyBinding::new("alt-l", ToggleLike, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-1", RateOne, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-2", RateTwo, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-3", RateThree, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-4", RateFour, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-5", RateFive, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-0", ClearRating, Some("Dekzer && !Input")),
         KeyBinding::new(
             "delete",
             RemoveFromPlaylist,
@@ -174,7 +174,7 @@ pub fn bind_keys(cx: &mut App) {
             MovePlaylistDown,
             Some("MusicTracks > DataTable"),
         ),
-        KeyBinding::new("ctrl-n", NewPlaylist, Some("Disqro")),
+        KeyBinding::new("ctrl-n", NewPlaylist, Some("Dekzer")),
     ]);
 }
 
@@ -1441,7 +1441,7 @@ impl Workspace {
                     }
                     w.prompt(
                         PromptLevel::Warning,
-                        "Disqro could not save all changes.",
+                        "Dekzer could not save all changes.",
                         Some(&error.to_string()),
                         &["Keep open", "Quit without saving"],
                         cx,
@@ -1564,7 +1564,7 @@ impl Workspace {
                             let _ = hide.update(cx, |s, cx| s.hide_to_tray(w, cx));
                         },
                     ))
-                    .item(PopupMenuItem::new("Quit Disqro").on_click(move |_, w, cx| {
+                    .item(PopupMenuItem::new("Quit Dekzer").on_click(move |_, w, cx| {
                         let _ = quit.update(cx, |s, cx| s.quit(w, cx));
                     }))
             })
@@ -1775,7 +1775,7 @@ impl Render for Workspace {
                 .into_any_element()
         };
         v_flex()
-            .key_context("Disqro")
+            .key_context("Dekzer")
             .on_drop(cx.listener(
                 |s, paths: &gpui::ExternalPaths, window, cx| match paths.paths() {
                     [path] => s.open_argument(path.clone(), window, cx),

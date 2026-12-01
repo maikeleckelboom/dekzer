@@ -37,10 +37,10 @@ fn geometry(shapes: &[Shape]) -> Geometry {
 }
 
 #[test]
-#[ignore = "headless baseline benchmark; set DISQRO_WAVE_BASELINE_SOURCE to a recording or CUE"]
+#[ignore = "headless baseline benchmark; set DEKZER_WAVE_BASELINE_SOURCE to a recording or CUE"]
 fn timeline_waveform_baseline() {
     let source = PathBuf::from(
-        env::var_os("DISQRO_WAVE_BASELINE_SOURCE").expect("set DISQRO_WAVE_BASELINE_SOURCE"),
+        env::var_os("DEKZER_WAVE_BASELINE_SOURCE").expect("set DEKZER_WAVE_BASELINE_SOURCE"),
     );
     let (track, segments) = if source
         .extension()
@@ -68,7 +68,7 @@ fn timeline_waveform_baseline() {
         let observations =
             RefCell::new((vec![Shape::default(); program.segments.len()], None, None));
         let detail_time = std::cell::Cell::new(None);
-        let measure_detail = env::var_os("DISQRO_WAVE_BASELINE_DETAIL").is_some();
+        let measure_detail = env::var_os("DEKZER_WAVE_BASELINE_DETAIL").is_some();
         let segment = &program.segments[active];
         let surface = crate::overview::Surface {
             role: waveform::Role::Detail,

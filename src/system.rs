@@ -91,7 +91,7 @@ mod imp {
     pub fn reduce_motion() -> bool {
         #[cfg(feature = "qualification")]
         if crate::audio::silent_qualification()
-            && std::env::var_os("DISQRO_QUALIFY_REDUCED_MOTION").is_some()
+            && std::env::var_os("DEKZER_QUALIFY_REDUCED_MOTION").is_some()
         {
             return true;
         }
@@ -197,7 +197,7 @@ mod imp {
                 };
                 let _ = AppendMenuW(menu, flags, id, &HSTRING::from(label));
             };
-            item(SHOW, "Show Disqro", true);
+            item(SHOW, "Show Dekzer", true);
             let _ = SetMenuDefaultItem(menu, SHOW as u32, 0);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(TOGGLE, if playing { "Pause" } else { "Play" }, true);
@@ -206,7 +206,7 @@ mod imp {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(QUEUE, "Show Queue", true);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(QUIT, "Quit Disqro", true);
+            item(QUIT, "Quit Dekzer", true);
             let mut at = POINT::default();
             let _ = GetCursorPos(&mut at);
             // Without this the menu does not close when focus moves elsewhere.
@@ -424,7 +424,7 @@ mod imp {
                     cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                     lpfnWndProc: Some(tray_proc),
                     hInstance: instance.into(),
-                    lpszClassName: w!("DisqroTray"),
+                    lpszClassName: w!("DekzerTray"),
                     ..Default::default()
                 };
                 // The class can already exist if the workspace was reopened in this process.
@@ -436,8 +436,8 @@ mod imp {
                 }
                 let hwnd = CreateWindowExW(
                     WS_EX_TOOLWINDOW,
-                    w!("DisqroTray"),
-                    w!("Disqro"),
+                    w!("DekzerTray"),
+                    w!("Dekzer"),
                     WS_POPUP,
                     0,
                     0,
@@ -452,7 +452,7 @@ mod imp {
                 // The executable's icon resource 1, at the notification-area size.
                 let icon = LoadIconMetric(Some(instance.into()), PCWSTR(1 as _), LIM_SMALL)
                     .unwrap_or_default();
-                let tip = "Disqro".to_owned();
+                let tip = "Dekzer".to_owned();
                 let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
                 let registered = taskbar_created != 0 && add_icon(hwnd, icon, &tip);
                 TRAY.with(|t| {
@@ -505,9 +505,9 @@ mod imp {
                 }
             });
             let tip = match now {
-                Some(n) if !n.artist.is_empty() => format!("Disqro\n{} · {}", n.title, n.artist),
-                Some(n) => format!("Disqro\n{}", n.title),
-                None => "Disqro".into(),
+                Some(n) if !n.artist.is_empty() => format!("Dekzer\n{} · {}", n.title, n.artist),
+                Some(n) => format!("Dekzer\n{}", n.title),
+                None => "Dekzer".into(),
             };
             if tip != self.tip {
                 self.tip = tip.clone();
@@ -569,7 +569,7 @@ mod imp {
         use super::*;
         #[test]
         fn missing_icon_cannot_enable_hiding_and_lost_registration_wakes_workspace() {
-            assert!(!add_icon(HWND::default(), HICON::default(), "Disqro"));
+            assert!(!add_icon(HWND::default(), HICON::default(), "Dekzer"));
             let (events, rx) = async_channel::bounded(1);
             TRAY.with(|slot| {
                 *slot.borrow_mut() = Some(TrayState {

@@ -1,14 +1,14 @@
 # Native Stroke waveform
 
-The implementation now lives in Waveform Native; file paths in this record refer to the historical Disqro revisions it describes. [Waveform Native in Disqro](waveform-native.md)
+The implementation now lives in Waveform Native; file paths in this record refer to the historical Dekzer revisions it describes. [Waveform Native in Dekzer](waveform-native.md)
 
-Disqro uses the accepted Dekzer Stroke appearance in the detailed Waveform panel and the compact Track and Full CD views. The detail deck holds the playhead at the center and scrolls physical-source geometry underneath it. Each Waveform panel keeps its chosen zoom in seconds when playback moves to another recording. Adjacent CUE chapters in the same image share the source coordinates and resident detail pages. Follow mode zooms around the playhead. Panning holds an inspection position with pointer-anchored zoom. **Follow playback** returns the deck to the playhead.
+Dekzer uses the accepted Dekzer Stroke appearance in the detailed Waveform panel and the compact Track and Full CD views. The detail deck holds the playhead at the center and scrolls physical-source geometry underneath it. Each Waveform panel keeps its chosen zoom in seconds when playback moves to another recording. Adjacent CUE chapters in the same image share the source coordinates and resident detail pages. Follow mode zooms around the playhead. Panning holds an inspection position with pointer-anchored zoom. **Follow playback** returns the deck to the playhead.
 
 The detail projection uses the current viewport density on each draw. At three frames per device pixel the same Stroke view starts revealing separate left and right source-sample lines. The lines grow into the full presentation by 0.75 frames per pixel. They connect consecutive decoded samples within the physical source. A seek targets the logical interval drawn with the gesture and is checked again by the playback transport. Musical context outside that interval remains visible for inspection.
 
 ## Renderer
 
-GPUI Kit 0.10.0 selects its published GPUI Fast 0.1.17 backend on Windows. The vendored platform patch lends the Windows renderer's D3D11 device and accepts a GPU-written BGRA8 UNORM texture through the existing dynamic texture path. GPUI keeps control of scene order, clipping, window composition, and the swap chain. Disqro uses HLSL on that device after reviewing Dekzer's same-device DX12/WGSL renderer. A wholesale host replacement would also change the workspace and component stack. [GPUI Kit backend selection](https://docs.rs/gpui-kit/0.10.0/gpui_kit/) · [GPUI native surface extension discussion](https://github.com/longbridge/gpui-kit/issues/3168)
+GPUI Kit 0.10.0 selects its published GPUI Fast 0.1.17 backend on Windows. The vendored platform patch lends the Windows renderer's D3D11 device and accepts a GPU-written BGRA8 UNORM texture through the existing dynamic texture path. GPUI keeps control of scene order, clipping, window composition, and the swap chain. Dekzer uses HLSL on that device after reviewing the reference player's same-device DX12/WGSL renderer. A wholesale host replacement would also change the workspace and component stack. [GPUI Kit backend selection](https://docs.rs/gpui-kit/0.10.0/gpui_kit/) · [GPUI native surface extension discussion](https://github.com/longbridge/gpui-kit/issues/3168)
 
 The Windows dependency graph has no active wgpu dependency. The checked-in backend uses about 0.71 MiB of upstream source, with the bridge confined to the Windows platform crate. The local release executable with qualification enabled grew from 40.93 to 46.20 MiB. This comparison includes the change of GPUI backend.
 
@@ -42,26 +42,26 @@ The 75-minute fixture is a 44.1 kHz stereo FLAC image registered as 15 CUE chapt
 
 | Headless 75-minute fixture | First useful geometry | Full overview geometry | Exact 8 s detail | Complete requested analysis |
 | --- | ---: | ---: | ---: | ---: |
-| Original Disqro, cold / warm | 3.32 / 0.78 ms | 2.70 s / 88.91 ms | — | 2.70 s / 88.91 ms |
+| Original Dekzer, cold / warm | 3.32 / 0.78 ms | 2.70 s / 88.91 ms | — | 2.70 s / 88.91 ms |
 | Accepted CPU Stroke, cold / warm | 16.32 / 10.87 ms | 14.67 s / 95.72 ms | — | 14.67 s / 95.72 ms |
 | Native Stroke, cold / warm | 1.71 / 1.82 ms | 2.82 s / 15.99 ms | — | 9.47 s / 16.00 ms |
 | Native Stroke with visible detail demand, cold / warm | 16.17 / 2.01 ms | 2.91 s / 13.64 ms | 15.49 / 2.42 ms | 9.32 s / 13.65 ms |
 
-The original Disqro overview measured extrema and RMS. The accepted CPU checkpoint performed spectral analysis before publishing the full overview. Each row is one run in the stated cache state. The new overview held 6.33 MiB of source measurements in memory and 5.86 MiB of SQLite payload, excluding indexes. Cold and warm geometry digests matched. [Original baseline measurements](evidence/waveform-baseline.csv)
+The original Dekzer overview measured extrema and RMS. The accepted CPU checkpoint performed spectral analysis before publishing the full overview. Each row is one run in the stated cache state. The new overview held 6.33 MiB of source measurements in memory and 5.86 MiB of SQLite payload, excluding indexes. Cold and warm geometry digests matched. [Original baseline measurements](evidence/waveform-baseline.csv)
 
 The three-hour single-file FLAC opened with first geometry in 17.93 ms cold and 2.22 ms cached. Exact visible detail arrived in 24.19 / 3.21 ms, full overview geometry in 10.31 s / 2.22 ms, and all requested evidence in 26.54 s / 3.21 ms. It held 432 KiB of overview measurements and 832 KiB of SQLite payload including the visible tiles. The original RMS-only run took 9.98 s / 440.06 ms for full overview coverage.
 
 ```powershell
-$env:DISQRO_WAVE_BASELINE_SOURCE=(Resolve-Path .local/waveform-mission/fixtures/disc.cue).Path
+$env:DEKZER_WAVE_BASELINE_SOURCE=(Resolve-Path .local/waveform-mission/fixtures/disc.cue).Path
 cargo test --release --locked timeline_waveform_baseline -- --ignored --nocapture
-$env:DISQRO_WAVE_BASELINE_DETAIL='1'
+$env:DEKZER_WAVE_BASELINE_DETAIL='1'
 cargo test --release --locked timeline_waveform_baseline -- --ignored --nocapture
 ```
 
 The native journey uses a muted playback graph, two detail panels, Full CD and an isolated profile. Its offscreen mode uses a private desktop. The foreground mode requires permission to bring the test player to the front. Native diagnostic draws and input handling are timed independently from offscreen D3D11 timestamp queries and foreground DXGI display statistics. DXGI's flip-model counters track the latest observation and can have gaps during resizing or compositor transitions. They cannot establish hardware input-to-photon latency. [Microsoft's DXGI timing API](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics)
 
 ```powershell
-python -B tools/qualify_waveform.py target/release/disqro.exe .local/waveform-mission/fixtures/disc.cue .local/waveform-native-gpu/native
+python -B tools/qualify_waveform.py target/release/dekzer.exe .local/waveform-mission/fixtures/disc.cue .local/waveform-native-gpu/native
 ```
 
 The GPU timestamp run used 180 offscreen zoom updates per view with warm source buffers. The CPU columns measure waveform preparation and submission. GPU timestamps bracket the detail compute passes and Stroke draw on the Radeon 780M. This test excludes GPUI composition, presentation, and output sampling.

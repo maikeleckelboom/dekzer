@@ -91,7 +91,7 @@ def scheduler(exe, test_exe, output):
     (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
     with (profile / "player.log").open("wb") as log:
         app = subprocess.Popen([exe, "--qualify-silent"], stdout=log, stderr=log,
-            env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages)))
+            env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_PRESENTATION_STAGES=str(stages)))
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1440, 900)
@@ -129,7 +129,7 @@ def scheduler(exe, test_exe, output):
         try:
             with (profile / "player.log").open("wb") as log:
                 app = subprocess.Popen([exe, "--qualify-silent"], stdout=log, stderr=log,
-                    env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages)))
+                    env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_PRESENTATION_STAGES=str(stages)))
             try:
                 hwnd = wait_for(app)
                 resize(hwnd, 1440, 900)
@@ -183,7 +183,7 @@ def catalog(exe, test_exe, output):
         config = with_column(settings(current, prefs))
         (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
         stages = output / f"{name}-stages.csv"
-        env = dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_PRESENTATION_STAGES=str(stages))
+        env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_PRESENTATION_STAGES=str(stages))
         with (output / f"{name}.log").open("wb") as log:
             app = subprocess.Popen([exe, "--qualify-silent"], env=env, stdout=log, stderr=log)
         try:
@@ -215,8 +215,8 @@ def journey(exe, output, test_exe):
         config = with_column(settings(dict(location=dict(Folder=str(folder)), mode="tracks"), {}))
         (output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
         stages = output / f"{phase}-stages.csv"
-        env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PRESENTATION_STAGES=str(stages),
-                   DISQRO_PLAYBACK_TRACE=str(output / f"{phase}-audio.csv"))
+        env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PRESENTATION_STAGES=str(stages),
+                   DEKZER_PLAYBACK_TRACE=str(output / f"{phase}-audio.csv"))
         if phase == "replacement":
             replaced = folder / "Piece 000.wav"
             temp = output / "changed.wav"

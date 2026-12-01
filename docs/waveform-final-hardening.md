@@ -6,7 +6,7 @@ The detail deck requests the full physical-source interval needed by the Stroke 
 
 The analysis worker services visible panels round-robin. Each active view pins its complete plan, and identical keys share one allocation. Active CPU bytes are the union of the held plans. Each geometry tile scans at most 1,048,576 input frames, retains at most 8,192 regular leaves plus a possible unaligned leaf, and uses wider leaves as viewport density falls. Retired entries share an additional 8 MiB and 64-entry CPU budget. The GPU retains a 16 MiB shared evidence arena and can evict other panels' uploads while preparing the current draw. Each visible surface adds a BGRA8 texture sized to its snapped physical bounds. The shared pipeline owns the scratch buffers and a single overview preview buffer. Waveform cache v3 replaces the derived v2 data. Library, queue and listening data use their existing stores.
 
-Kira 0.12.6 and CPAL 0.18.2 render device callbacks in Kira's 128-frame internal chunks. CPAL produces WASAPI callback and estimated playback timestamps. Kira discards that timestamp at its desktop backend boundary. Disqro observes the monotonic time when the sound starts processing each callback and pairs it with source advancement after the renderer completes each chunk. Projection uses at most eight recent renderer spans. Small changes in callback arrival time preserve the output sample grid within a 2 ms window. A larger discontinuity re-anchors to the observation. Projection interpolates only within source advance the renderer has already committed and holds at the edge during buffering, a stall, or output failure. This is renderer timing. The WASAPI queue and physical endpoint latency were outside the measurement.
+Kira 0.12.6 and CPAL 0.18.2 render device callbacks in Kira's 128-frame internal chunks. CPAL produces WASAPI callback and estimated playback timestamps. Kira discards that timestamp at its desktop backend boundary. Dekzer observes the monotonic time when the sound starts processing each callback and pairs it with source advancement after the renderer completes each chunk. Projection uses at most eight recent renderer spans. Small changes in callback arrival time preserve the output sample grid within a 2 ms window. A larger discontinuity re-anchors to the observation. Projection interpolates only within source advance the renderer has already committed and holds at the edge during buffering, a stall, or output failure. This is renderer timing. The WASAPI queue and physical endpoint latency were outside the measurement.
 
 The renderer publishes each span as one atomic snapshot with a single writer and bounded readers. The callback uses preallocated state and atomic operations. The original committed cursor and timestamped accounting queue still control listening credit. The 40 ms transport poll continues to deliver queue and logical recording state. Waveform animation samples the renderer directly between those updates.
 
@@ -20,7 +20,7 @@ One GPUI callback services all visible decks in the window. The callback updates
 
 ## Foreground presentation
 
-Two muted runs used the 75-minute CUE fixture, two Waveform decks, a 2560 × 1600 240 Hz display at 150% scale, and the Radeon 780M. The second run reused the cached analysis. The 240 Hz zoom and pan scripts send input to the qualification window only. The same release binary ran both passes and all parity checks. The Dekzer `present-probe` built from `8107c46fd9c7cbb697927a59def9a52f9079dc4f` read a six-color marker embedded in the composed frame. Its own host cadence measurements informed the same-device approach. Disqro retains its D3D11 host and GPUI scene. [Dekzer reference measurements](https://github.com/maikeleckelboom/dekzer/blob/8107c46fd9c7cbb697927a59def9a52f9079dc4f/docs/native-desktop-foundation.md)
+Two muted runs used the 75-minute CUE fixture, two Waveform decks, a 2560 × 1600 240 Hz display at 150% scale, and the Radeon 780M. The second run reused the cached analysis. The 240 Hz zoom and pan scripts send input to the qualification window only. The same release binary ran both passes and all parity checks. The reference player’s `present-probe` built from `8107c46fd9c7cbb697927a59def9a52f9079dc4f` read a six-color marker embedded in the composed frame. Its own host cadence measurements informed the same-device approach. Dekzer retains its D3D11 host and GPUI scene. [Reference player measurements](https://github.com/maikeleckelboom/dekzer-rust-electron/blob/8107c46fd9c7cbb697927a59def9a52f9079dc4f/docs/native-desktop-foundation.md)
 
 PresentMon 2.6.0 received access denied from ETW. Desktop Duplication recorded independent composed updates with zero foreground-loss samples in both passes. DXGI swap-chain samples and app `Present` calls were captured alongside them. Those sources measure different boundaries. The counts below use all elapsed workload time. The four intervals are p50, p95, p99 and worst. Repeated markers count desktop updates that kept the same test frame. The gap count uses two measured 240 Hz refresh intervals. [Stage timings, display counts and sampled DXGI evidence](evidence/waveform/final-hardening.json)
 
@@ -65,7 +65,7 @@ The separate two-deck private run exercised live device recreation, an injected 
 
 ```powershell
 cargo build --release --locked --features qualification
-python -B tools/qualify_waveform.py target/release/disqro.exe .local/waveform-mission/fixtures/disc.cue .local/waveform-lifecycle --exercise-deck-lifecycle
+python -B tools/qualify_waveform.py target/release/dekzer.exe .local/waveform-mission/fixtures/disc.cue .local/waveform-lifecycle --exercise-deck-lifecycle
 ```
 
 ## Replay after natural completion
@@ -84,7 +84,7 @@ Full CD continues to show the authored program. A seek can select any chapter in
 
 ```powershell
 cargo build --release --locked --features qualification
-python -B tools/qualify_waveform_transport.py target/release/disqro.exe .local/waveform-transport
+python -B tools/qualify_waveform_transport.py target/release/dekzer.exe .local/waveform-transport
 ```
 
 The native runs use a private desktop and muted output. The release build also passed all 103 frozen Stroke views and 45 music views. In the two-deck lifecycle recheck, the paused surface repainted in 519 ms after the injected allocation failure. There was zero waveform work after minimize or closure, and audio callbacks continued after both decks closed.
@@ -112,10 +112,10 @@ cargo test --locked
 .\build.ps1 -Release
 cargo test --release --locked --features qualification
 cargo build --release --locked --features qualification
-$env:DISQRO_WAVE_BASELINE_SOURCE=(Resolve-Path .local/waveform-mission/fixtures/disc.cue).Path
-$env:DISQRO_WAVE_BASELINE_DETAIL='1'
+$env:DEKZER_WAVE_BASELINE_SOURCE=(Resolve-Path .local/waveform-mission/fixtures/disc.cue).Path
+$env:DEKZER_WAVE_BASELINE_DETAIL='1'
 cargo test --release --locked --features qualification timeline_waveform_baseline -- --ignored --nocapture
-python -B tools/qualify_waveform.py target/release/disqro.exe $env:DISQRO_WAVE_BASELINE_SOURCE .local/recovery --exercise-host-recovery
+python -B tools/qualify_waveform.py target/release/dekzer.exe $env:DEKZER_WAVE_BASELINE_SOURCE .local/recovery --exercise-host-recovery
 ```
 
-For composed-frame qualification, provide Dekzer's `present-probe.exe` with `--foreground --display-probe PATH`. Supply a new output directory each time. Use `--warm-cache` with the first run's `Cache` directory for the second pass. To replay the frozen visual fixtures, use the checkpoint command in the native Stroke record. [Parity fixture workflow](waveform-native-gpu.md#visual-qualification)
+For composed-frame qualification, provide the reference player's `present-probe.exe` with `--foreground --display-probe PATH`. Supply a new output directory each time. Use `--warm-cache` with the first run's `Cache` directory for the second pass. To replay the frozen visual fixtures, use the checkpoint command in the native Stroke record. [Parity fixture workflow](waveform-native-gpu.md#visual-qualification)

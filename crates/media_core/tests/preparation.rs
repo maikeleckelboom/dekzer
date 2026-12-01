@@ -18,9 +18,9 @@ fn prepare(path: &Path, cache: &PreparationCache) -> io::Result<u64> {
 }
 
 #[test]
-#[ignore = "one-hour elementary streams and a ten-minute interleaved WebM on DISQRO_CANCEL_CORPUS"]
+#[ignore = "one-hour elementary streams and a ten-minute interleaved WebM on DEKZER_CANCEL_CORPUS"]
 fn preparation_phases() -> io::Result<()> {
-    let root = PathBuf::from(std::env::var_os("DISQRO_CANCEL_CORPUS").unwrap());
+    let root = PathBuf::from(std::env::var_os("DEKZER_CANCEL_CORPUS").unwrap());
     for name in ["long.aac", "long.mp3", "long.webm"] {
         let path = root.join(name);
         // Install the cancellation barrier after probe, inside the expensive phase.

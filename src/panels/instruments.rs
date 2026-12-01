@@ -22,7 +22,7 @@ mod plot;
 use plot::Plot;
 
 pub static SPECTROGRAM: PanelType = PanelType {
-    key: "disqro.spectrogram",
+    key: "dekzer.spectrogram",
     minimum_content: size(208., 128.),
     title: "Spectrogram",
     instances: Instances::Multiple,
@@ -32,7 +32,7 @@ pub static SPECTROGRAM: PanelType = PanelType {
     },
 };
 pub static STEREO_FIELD: PanelType = PanelType {
-    key: "disqro.stereo-field",
+    key: "dekzer.stereo-field",
     minimum_content: size(176., 128.),
     title: "Stereo Field",
     instances: Instances::Multiple,

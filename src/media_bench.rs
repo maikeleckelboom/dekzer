@@ -37,9 +37,9 @@ fn distribution(mut values: Vec<u128>) -> [u128; 3] {
 }
 
 #[test]
-#[ignore = "optimized worker comparison on DISQRO_MEDIA_BENCH_SOURCE"]
+#[ignore = "optimized worker comparison on DEKZER_MEDIA_BENCH_SOURCE"]
 fn media_worker_costs() {
-    let path = PathBuf::from(std::env::var_os("DISQRO_MEDIA_BENCH_SOURCE").unwrap());
+    let path = PathBuf::from(std::env::var_os("DEKZER_MEDIA_BENCH_SOURCE").unwrap());
     let track = Track::file(path);
     let mut opens = Vec::new();
     let mut tags = Vec::new();
@@ -87,7 +87,7 @@ fn media_worker_costs() {
 #[test]
 #[ignore = "healthy independent files from the generated compatibility corpus"]
 fn mixed_file_metadata() {
-    let corpus = PathBuf::from(std::env::var_os("DISQRO_MEDIA_CORPUS").unwrap());
+    let corpus = PathBuf::from(std::env::var_os("DEKZER_MEDIA_CORPUS").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("Music");
     std::fs::create_dir(&folder).unwrap();
@@ -164,7 +164,7 @@ fn mixed_file_metadata() {
 }
 
 #[test]
-#[ignore = "long ADTS, headerless MPEG and interleaved WebM on DISQRO_CANCEL_CORPUS"]
+#[ignore = "long ADTS, headerless MPEG and interleaved WebM on DEKZER_CANCEL_CORPUS"]
 fn preparation_responsiveness() {
     use crate::audio::{Command, Transport};
     use std::{
@@ -174,7 +174,7 @@ fn preparation_responsiveness() {
         },
         time::Duration,
     };
-    let root = PathBuf::from(std::env::var_os("DISQRO_CANCEL_CORPUS").unwrap());
+    let root = PathBuf::from(std::env::var_os("DEKZER_CANCEL_CORPUS").unwrap());
     crate::audio::qualify_silently();
     for name in ["long.aac", "long.mp3", "long.webm"] {
         let track = Track::file(root.join(name));

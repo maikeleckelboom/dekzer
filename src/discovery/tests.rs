@@ -116,7 +116,7 @@ fn audio_headers_invalidate_without_changing_logical_identity() {
 #[ignore = "creates a 100,089-track synthetic collection for scale measurements"]
 fn six_figure_collection_projection() {
     // An opt-in retained fixture lets the native player exercise the exact measured catalog.
-    let keep_in = std::env::var_os("DISQRO_SCALE_FIXTURES");
+    let keep_in = std::env::var_os("DEKZER_SCALE_FIXTURES");
     let dir = match &keep_in {
         Some(parent) => tempfile::tempdir_in(parent),
         None => tempfile::tempdir(),

@@ -583,8 +583,8 @@ mod tests {
             toolbar_hidden: true,
             state: serde_json::json!({"zoom": 4}),
         };
-        let state = record.to_state("disqro.browser");
-        assert_eq!(state.panel_name, "disqro.browser");
+        let state = record.to_state("dekzer.browser");
+        assert_eq!(state.panel_name, "dekzer.browser");
         assert_eq!(PanelRecord::read(&state.info), record);
     }
 

@@ -12,7 +12,6 @@ test audio::tests::losing_output_during_recovery_keeps_the_occurrence_and_cancel
 test audio::tests::separate_file_transition_observation ... ignored, measures separate WAV joins on the silent Windows endpoint
 test audio::tests::separate_files_continue_past_source_and_decoder_failures ... ignored, requires a Windows output device; physical output is muted after the PCM observer
 test audio::tests::restoring_a_final_chapter_without_tag_duration_keeps_saved_position ... ok
-test audio::tests::sustained_output_observation ... ignored, ten-minute CPAL soak; set DISQRO_SOAK_SOURCE to a long audio file or CUE
 test audio::tests::seek_bursts_coalesce_without_crossing_transport_actions ... ok
 test audio::tests::stale_context_cannot_replace_a_later_play_pause_or_media_stop ... ok
 test audio::tests::shutdown_receipt_includes_pending_queue_edits ... ok

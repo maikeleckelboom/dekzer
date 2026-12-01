@@ -50,7 +50,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub static QUEUE: PanelType = PanelType {
-    key: "disqro.queue",
+    key: "dekzer.queue",
     minimum_content: size(176., 96.),
     title: "Queue",
     instances: super::Instances::Single,
@@ -59,7 +59,7 @@ pub static QUEUE: PanelType = PanelType {
 };
 
 pub static HISTORY: PanelType = PanelType {
-    key: "disqro.history",
+    key: "dekzer.history",
     minimum_content: size(176., 96.),
     title: "Queue History",
     instances: super::Instances::Single,

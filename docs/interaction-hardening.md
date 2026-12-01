@@ -1,6 +1,6 @@
 # Interaction hardening and native qualification
 
-Disqro draft PR #42 stacks on #41, from `fix/interaction-hardening` into `feat/library-destinations`. The most consequential change is that visiting an expanded folder no longer makes its payload permanently resident. The same 40,960-folder workload peaked at 43,520 resident nodes on PR #41 and 17,408 here. [Draft PR](https://github.com/maikeleckelboom/disqro/pull/42)
+Dekzer draft PR #42 stacks on #41, from `fix/interaction-hardening` into `feat/library-destinations`. The most consequential change is that visiting an expanded folder no longer makes its payload permanently resident. The same 40,960-folder workload peaked at 43,520 resident nodes on PR #41 and 17,408 here. [Draft PR](https://github.com/maikeleckelboom/dekzer/pull/42)
 
 ## Final corrections
 
@@ -20,16 +20,16 @@ The final Windows x64 production executable is 50,555,392 bytes, SHA-256 `bba977
 
 ## Proposed integration
 
-1. After review and hosted dependency access are resolved, fetch both repositories and verify the reviewed heads and trees. In Waveform Native, include the two foundation commits on `fix/reusable-waveform-hardening` and the dependency stack through #5. The standalone development profile in #6 can follow independently. Disqro already pins the reviewed #5 commit.
-2. In Disqro, #26 and #27 both branch from #25. Their histories join in #28, followed by #29 through #42. Use the reviewed #42 head for an integration PR against `main` and preserve its ancestry in the merge. Compare `git merge-tree --write-tree origin/main <reviewed-head>` with the verified tree. If the trees differ, qualify the combined tree before integration.
+1. After review and hosted dependency access are resolved, fetch both repositories and verify the reviewed heads and trees. In Waveform Native, include the two foundation commits on `fix/reusable-waveform-hardening` and the dependency stack through #5. The standalone development profile in #6 can follow independently. Dekzer already pins the reviewed #5 commit.
+2. In Dekzer, #26 and #27 both branch from #25. Their histories join in #28, followed by #29 through #42. Use the reviewed #42 head for an integration PR against `main` and preserve its ancestry in the merge. Compare `git merge-tree --write-tree origin/main <reviewed-head>` with the verified tree. If the trees differ, qualify the combined tree before integration.
 3. After the authorized merge, check that the heads of the covered PRs are ancestors of `origin/main` before closing any remaining stacked PRs.
 
 ## Baselines and custody
 
 | Revision | Commit | Tree |
 | --- | --- | --- |
-| Disqro PR #41, integrated starting point | `4d5e6f3852fcc905c0429a1a49eef7c616520be1` | `6234f617b54b0e32d817a40aa9c67993724a7af2` |
-| Disqro PR #34, earlier presentation baseline | `b938507308cae86579b4476dde81d73f16ff787e` | `309fb99bd32510d527d2b216b6b6b01b4a574756` |
+| Dekzer PR #41, integrated starting point | `4d5e6f3852fcc905c0429a1a49eef7c616520be1` | `6234f617b54b0e32d817a40aa9c67993724a7af2` |
+| Dekzer PR #34, earlier presentation baseline | `b938507308cae86579b4476dde81d73f16ff787e` | `309fb99bd32510d527d2b216b6b6b01b4a574756` |
 | Waveform Native and Windows GPUI patch | `3d9a8f5149483b051df7f0219bf1cbaf4c4c2555` | `dcbf3d613e8bd837f1d34795c87462214cc302ad` |
 
 The continuation has its own worktree. The existing worktrees, PRs, engine visibility, credentials, dependency revisions and personal data were preserved. Every automated player interaction used an isolated fixture profile and an undisplayed Win32 desktop, with the silent qualification build. The headless native replay consumes frozen measurement files. The production executable was built separately. The delivery record and PR description identify the final Git tree and executable digest.
@@ -43,7 +43,7 @@ The continuation has its own worktree. The existing worktrees, PRs, engine visib
 | Recursive intent | Tree persists a marker's intermediate ancestor chain. Physical folder membership includes its collection. Subtree commands can remove unloaded exceptions after a restart. | Indexed collection → release → disc exception, unrelated subtree, restart, recursive expansion, collapse and renewed paging. |
 | Sort and filter | [Ordered result](../src/ordered_result.rs) builds a disposable, indexed SQLite rank table on a worker. Equal sort keys have deterministic tie breakers. Filtered Tree pages retain counts and reload payload by logical span. [Descendant search](../src/browser/tree/descendants.rs) streams all indexed matching folder ancestors into a disk set and annotates each incoming page on a worker. | 45,067-row broad filter, late identity lookup, forward and backward pages, collapsed matches beyond 4,096 folders, more than 256 CUE sheets and filenames sharing stems. |
 | Artists and Releases | [Shelf paging](../src/collection/paging.rs) uses the same rank/identity index. A cancellable read-only catalog connection builds it outside the write mailbox. A release is ordered as a family and its members keep their authored order. The initial shelf contains at most three 256-row pages. | 40,960 distinct artists and 40,960 distinct releases. Four 256-row reads in both directions, with identity lookup at each position. Active CUE playback while opening both shelves and a physical Tree. |
-| Personal and derived state | [Cache](../src/cache.rs) opens a versioned, disposable database with current table definitions. The old database is left in place. Waveform callers now use the engine directly for measurement and rendering, while Disqro owns its source adaptation. | Old database, recording identity, ratings, favorites, listening totals, queue and workspace preservation tested in temporary profiles. Corrupt measurement data rebuilds in the current cache. |
+| Personal and derived state | [Cache](../src/cache.rs) opens a versioned, disposable database with current table definitions. The old database is left in place. Waveform callers now use the engine directly for measurement and rendering, while Dekzer owns its source adaptation. | Old database, recording identity, ratings, favorites, listening totals, queue and workspace preservation tested in temporary profiles. Corrupt measurement data rebuilds in the current cache. |
 | Engineering policy | [AGENTS.md](../AGENTS.md) and [Windows CI](../.github/workflows/windows.yml) specify ownership, platform qualification, personal-data handling, language conventions, naming and review. | Locked formatting, naming, American English, comparator unit test and all-feature Clippy. Existing runtime dependency pins preserved. |
 
 ## Process memory and scale before the final corrections
@@ -65,7 +65,7 @@ In the sampled shelf process, building ranks took 817 ms for artists and 2.063 s
 
 ## Framework conformance
 
-The versioned design and coding guides informed the review. The implemented contracts were checked against gpui-kit/gpui-base 0.10.0 and gpui-fast 0.1.17. In the pinned `elements/div.rs`, `tab_index` enables focusability. `tab_stop` alone does not. Explicit handles retain their own tab-stop setting. The pinned Kit tree wraps virtual items in a positional element. Disqro gives the owned controls stable domain IDs and tracks the focused handle across that wrapper. [Design guide](https://gpui-kit.com/versions/v0.10.0/docs/design-guides/) · [Coding guide](https://gpui-kit.com/versions/v0.10.0/docs/coding-guides/) · [Kit source](https://github.com/longbridge/gpui-kit)
+The versioned design and coding guides informed the review. The implemented contracts were checked against gpui-kit/gpui-base 0.10.0 and gpui-fast 0.1.17. In the pinned `elements/div.rs`, `tab_index` enables focusability. `tab_stop` alone does not. Explicit handles retain their own tab-stop setting. The pinned Kit tree wraps virtual items in a positional element. Dekzer gives the owned controls stable domain IDs and tracks the focused handle across that wrapper. [Design guide](https://gpui-kit.com/versions/v0.10.0/docs/design-guides/) · [Coding guide](https://gpui-kit.com/versions/v0.10.0/docs/coding-guides/) · [Kit source](https://github.com/longbridge/gpui-kit)
 
 | Surface or responsibility | Source review and design decision | Verified behavior and limits |
 | --- | --- | --- |

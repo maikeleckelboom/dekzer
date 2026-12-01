@@ -5,7 +5,7 @@ drew the following deck at a whole device pixel, so at wide zoom the waveform
 stood still for many refreshes and then jumped one pixel. Waveform Native
 now draws a detail view at the continuous device position of its viewport,
 and the deck samples the renderer clock at the compositor tick that
-schedules each frame. [Waveform Native in Disqro](waveform-native.md)
+schedules each frame. [Waveform Native in Dekzer](waveform-native.md)
 
 ## Root causes
 

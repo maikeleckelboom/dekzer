@@ -1,6 +1,6 @@
 # Listening workspace
 
-Disqro opens a folder or a CUE album directly. Browsing never changes what is playing: the queue retains the tracks independently of the browser, so you can open other folders, sort tables or rearrange panels while an album continues.
+Dekzer opens a folder or a CUE album directly. Browsing never changes what is playing: the queue retains the tracks independently of the browser, so you can open other folders, sort tables or rearrange panels while an album continues.
 
 ![Default Windows workspace with an album playing](evidence/modular-workspace/corrections/tabbed-1240.webp)
 
@@ -41,7 +41,7 @@ The default layout places Library and Locations on the left, Music Browser in th
 | Sort | Click a column header: ascending, descending, folder order |
 | Reorder the queue | Drag an entry in Queue, or Alt+Up and Alt+Down; Delete removes it; Enter plays it |
 | Open or close a tab | Ctrl+T opens a Music Browser; Ctrl+W closes the panel you are working in |
-| Quit | Ctrl+Q, the workspace menu, or **Quit Disqro** in the tray menu |
+| Quit | Ctrl+Q, the workspace menu, or **Quit Dekzer** in the tray menu |
 
 ### Address bar
 
@@ -79,19 +79,19 @@ A registered collection and a Place can point at the same folder. The Library en
 
 ### Tray and background playback
 
-Disqro shows its compact icon in the notification area while it runs. Click it to bring the window back. Its menu offers Show Disqro, Play or Pause, Previous, Next, Show Queue and Quit Disqro. The minimize button and taskbar use normal Windows minimize and restore. Choose **Hide to Tray** from the workspace menu to hide the window explicitly. Enable **Close to Tray** to hide it when closing. By default, closing the window quits Disqro.
+Dekzer shows its compact icon in the notification area while it runs. Click it to bring the window back. Its menu offers Show Dekzer, Play or Pause, Previous, Next, Show Queue and Quit Dekzer. The minimize button and taskbar use normal Windows minimize and restore. Choose **Hide to Tray** from the workspace menu to hide the window explicitly. Enable **Close to Tray** to hide it when closing. By default, closing the window quits Dekzer.
 
-Quit Disqro is always in the tray menu and the workspace menu. While the window is hidden, playback, the queue, the tray and the media keys keep working; the interface stops drawing and waveform analysis waits until the window returns.
+Quit Dekzer is always in the tray menu and the workspace menu. While the window is hidden, playback, the queue, the tray and the media keys keep working; the interface stops drawing and waveform analysis waits until the window returns.
 
 ### Windows media controls
 
-Disqro registers with the System Media Transport Controls. The Windows media overlay shows the title, artist, album, artwork and timeline of the current track, including CUE chapters, and its Play, Pause, Previous, Next and seek controls drive the same transport as the window and the tray.
+Dekzer registers with the System Media Transport Controls. The Windows media overlay shows the title, artist, album, artwork and timeline of the current track, including CUE chapters, and its Play, Pause, Previous, Next and seek controls drive the same transport as the window and the tray.
 
 ## Appearance
 
-Disqro Dark is a neutral graphite theme: the title bar and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
+Dekzer Dark is a neutral graphite theme: the title bar and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
 
-The theme lives in `src/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Disqro's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
+The theme lives in `src/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
 
 ## Playback and analysis
 
@@ -101,7 +101,7 @@ CUE times use 75 ticks per second. The next track's INDEX 01 ends the current tr
 
 The player reads embedded artwork or a neighboring cover image. The waveform keeps the minimum and maximum of both channels per bin, so antiphase audio stays visible, and the RMS level inside that envelope, which shows the structure of heavily limited masters. A cancellable background job writes up to 1,536 bins per overview. The versioned SQLite cache checks source path, size, modification time and CUE range before reusing an overview. [Collection storage and verification](recursive-collections.md)
 
-On a normal close, and shortly after any change to the queue or Places, Disqro saves the workspace with each panel's own state, the volume, queue, Places, window preferences, and the column layouts and view new browsers start with, in `%LOCALAPPDATA%\Disqro\workspace-v1.json`. Set `DISQRO_PROFILE_DIR` to use an isolated profile. The dock layout is version 3; a layout of another version is replaced by the default workspace.
+On a normal close, and shortly after any change to the queue or Places, Dekzer saves the workspace with each panel's own state, the volume, queue, Places, window preferences, and the column layouts and view new browsers start with, in `%LOCALAPPDATA%\Dekzer\workspace-v1.json`. Set `DEKZER_PROFILE_DIR` to use an isolated profile. The dock layout is version 3; a layout of another version is replaced by the default workspace.
 
 ## Engineering decisions
 
@@ -111,10 +111,10 @@ On a normal close, and shortly after any change to the queue or Places, Disqro s
 - Each group renders its selected panel. Cached drawing isolates playback updates from the dock. When Windows assistive technology requests an accessibility tree, the dock and visible panels render their controls into that tree.
 - One transport owns playback and the queue on its own thread. The window, the tray and the Windows media controls all send it the same commands, so they cannot disagree about what is playing.
 - Redraws follow what is visible. The player redraws for position only when the playhead moves at least three quarters of a pixel or the clock changes a second, instead of on every 40 ms transport tick. While the window is hidden the transport stops waking the interface for position updates.
-- GPUI Kit's default "show while scrolling" scrollbars kept requesting animation frames for the folder tree, costing about 4% of a core in an idle window. Disqro uses hover scrollbars, which Windows 11 uses as well.
+- GPUI Kit's default "show while scrolling" scrollbars kept requesting animation frames for the folder tree, costing about 4% of a core in an idle window. Dekzer uses hover scrollbars, which Windows 11 uses as well.
 - Controls inside the title bar are marked as occluding so Windows does not treat them as the caption.
 - The tray icon lives on a hidden window owned by the interface thread, created with the Win32 API from the `windows` crate that GPUI already depends on. No second UI toolkit is involved. The media session uses `ISystemMediaTransportControlsInterop` on the same window.
-- The read-only Dekzer review covered its playback crate, native player integration, CUE handling, player qualification, and waveform research. Disqro adopted source-frame addressing, decoder preroll, a buffered boundary between decoding and output, and sample-oracle checks. It has its own implementation and no Dekzer source or runtime dependency.
+- The reference player review covered playback, native integration, CUE handling, qualification, and waveform research. Dekzer adopted source-frame addressing, decoder preroll, a buffered boundary between decoding and output, and sample-oracle checks.
 
 ## Historical Mission 10 proposal for navigation and search
 
@@ -122,7 +122,7 @@ Place a shared navigation row directly below the title bar, with Back, Forward, 
 
 **Search Library** (Ctrl+K) opens an immediate results overlay for tracks, albums/CDs, artists and playlists across the indexed library. Query the index asynchronously and preserve recording and CUE chapter identities. Searching keeps the existing tabs and dock arrangement. **Filter This View** (Ctrl+F) stays in each browser's contextual toolbar and retains that browser's query.
 
-Carry forward the app-icon title bar, Scope-inspired content tabs, connected utility tabs, lightweight view controls, persistent player and Disqro Dark styling. The shared controls and global search are scheduled for the dedicated navigation mission.
+Carry forward the app-icon title bar, Scope-inspired content tabs, connected utility tabs, lightweight view controls, persistent player and Dekzer Dark styling. The shared controls and global search are scheduled for the dedicated navigation mission.
 
 ## Sidebar and navigation qualification
 
@@ -198,12 +198,12 @@ The first row is this branch before the redraw throttle and the scrollbar change
 
 Checked in the running application:
 
-- The before and after layouts at 1240×780 and 900×600. [Before](evidence/before-refinement.png), [after](evidence/disqro-dark.png).
+- The before and after layouts at 1240×780 and 900×600. [Before](evidence/before-refinement.png), [after](evidence/dekzer-dark.png).
 - Address bar: click and Ctrl+L select the whole path; a quoted path opens; a missing path shows its message and keeps the folder; Escape restores the breadcrumbs; Back, Forward, Parent and Backspace follow the history. [Missing path](evidence/address-error.png).
 - Places: Add to Places from the tree, drag to reorder, remove, restore one missing default, reset after confirmation, and the saved order. [Places menu](evidence/places-menu.png).
 - Queue: Play Next for track 7 of the second disc of *Thunderdome IV*, Add to Queue for a single FLAC from another folder, Add to Queue for track 11 of *The Megamix Of Thunderdome 1-5!*, a drag to reorder, and playback across those entries by seeking near each end. Each entry kept its title, artist, album, artwork and duration. After a restart the queue returned paused at the same entry and position. [Queue after playing across sources](evidence/queue-mixed-sources.png).
 - Tray: Hide to Tray removed the window while playback continued, and activating the icon restored it.
-- Media controls: through the WinRT session manager, Disqro's session reported title, artist, album, a thumbnail, playback status and timeline. Pause and Skip Next sent through Windows paused the player and advanced to the next queue entry.
+- Media controls: through the WinRT session manager, Dekzer's session reported title, artist, album, a thumbnail, playback status and timeline. Pause and Skip Next sent through Windows paused the player and advanced to the next queue entry.
 - The earlier checks still pass: a 13-track FLAC+CUE disc that also carries an alternate sheet for an absent WAV rip shows 13 tracks, and a three-chapter CUE across two WAV files advances through both boundaries. [Four native transport captures in playback order](evidence/cue-transport.png)
 
 Not yet verified: audible output on physical speakers or headphones (the runs used application volume zero), physical media keys (the session was driven through the Windows API rather than a keyboard), the tray menu opened with a real right-click, scaling factors other than 150%, device loss, gapless joins between separate files, and sample-accurate AAC seeking.

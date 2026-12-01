@@ -1,7 +1,7 @@
-# Waveform Native in Disqro
+# Waveform Native in Dekzer
 
-Disqro's waveforms are drawn by Waveform Native, an independent engine
-pinned in `Cargo.toml`. Disqro depends on it; it never depends on Disqro.
+Dekzer's waveforms are drawn by Waveform Native, an independent engine
+pinned in `Cargo.toml`. Dekzer depends on it; it never depends on Dekzer.
 
 ## What the engine provides
 
@@ -12,14 +12,14 @@ the source-scoped evidence store, viewport and pixel registration, the
 Stroke display laws, the Direct3D 11 renderer and the GPUI surfaces that
 composite it on GPUI's device.
 
-## What stays in Disqro
+## What stays in Dekzer
 
 | Module | Responsibility |
 | --- | --- |
 | `waveform_source.rs` | Symphonia/Kira decoding through `Recording`, file identity and revision checks, the SQLite table `wave_evidence` and its pruning |
 | `waveform_detail.rs` | Maps validated sources to engine source keys exactly, and fences in-flight work by playback generation |
 | `analysis.rs` | Program resolution, active-chapter focus, overview passes and detail between chunks, updates to the player |
-| `overview.rs` | Disqro's paint helper over the engine surface |
+| `overview.rs` | Dekzer's paint helper over the engine surface |
 | `player/wave.rs`, `panels/waveform.rs`, `panels/waveform/scrub.rs` | Track and Full CD perspectives, queue-scoped seeks, the dock panel, coordinated motion and its diagnostics, the audible scrub gesture |
 | `audio/clock.rs`, `audio/scrub.rs`, listening | Renderer clock, audition, Listening Intelligence |
 | `waveform_qualification.rs` | `--render-waveform-cases` commands over the engine, presentation traces, device recreation, target-failure injection |
@@ -55,7 +55,7 @@ origin, paces frames on the Windows 11 compositor clock, and no longer draws
 
 [Playback presentation timing and foreground capture](playback-presentation.md)
 
-Disqro's frame coordinator samples the window's compositor tick once for moving
+Dekzer's frame coordinator samples the window's compositor tick once for moving
 panels and the compact cursor. A stationary panel invalidates its zoom readout
 when a wheel event changes the span. During playback it still coalesces label
 updates while drawing the waveform on retained frames.
@@ -66,12 +66,12 @@ wheel events against the first changed viewport and the scene paint carrying
 that span. It writes the raw QPC trace and per-event results to a fresh profile.
 
 ```powershell
-python -B tools/qualify_waveform_wheel.py target/release/disqro.exe .local/paused-wheel
+python -B tools/qualify_waveform_wheel.py target/release/dekzer.exe .local/paused-wheel
 ```
 
 ## Derived data
 
-Disqro opens the current rebuildable cache in `music-cache-v2.sqlite3`. The database filename versions the complete schema. Older cache files can be removed independently of the library and workspace.
+Dekzer opens the current rebuildable cache in `music-cache-v2.sqlite3`. The database filename versions the complete schema. Older cache files can be removed independently of the library and workspace.
 
 ## Archived extraction qualification
 

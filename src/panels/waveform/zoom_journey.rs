@@ -73,7 +73,7 @@ impl Journey {
     }
 
     async fn run(self, cx: &mut AsyncWindowContext) -> anyhow::Result<()> {
-        let minimum_frame = std::env::var("DISQRO_ZOOM_MIN_FRAME")
+        let minimum_frame = std::env::var("DEKZER_ZOOM_MIN_FRAME")
             .ok()
             .map(|v| v.parse::<usize>())
             .transpose()?
@@ -333,7 +333,7 @@ fn dispatch(cx: &mut AsyncWindowContext, event: PlatformInput) -> anyhow::Result
 }
 
 pub(super) fn start(window: &Window, cx: &mut Context<Waveform>) {
-    let Some(folder) = std::env::var_os("DISQRO_ZOOM_JOURNEY").map(PathBuf::from) else {
+    let Some(folder) = std::env::var_os("DEKZER_ZOOM_JOURNEY").map(PathBuf::from) else {
         return;
     };
     if !crate::audio::silent_qualification() {

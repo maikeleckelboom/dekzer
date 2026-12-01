@@ -82,8 +82,8 @@ cargo test --locked --release signal::tests
 cargo test --locked --release time_observation -- --ignored --nocapture
 cargo test --locked --release encoded_formats_open_decode_and_seek -- --ignored --nocapture
 cargo test --locked --release output_levels_follow_transport_and_contiguous_chapters -- --ignored
-$env:DISQRO_SOAK_SOURCE = 'C:\fixtures\disc.cue'
-$env:DISQRO_PLAYBACK_TRACE = Join-Path $env:TEMP ("disqro-soak-" + [guid]::NewGuid() + ".csv")
+$env:DEKZER_SOAK_SOURCE = 'C:\fixtures\disc.cue'
+$env:DEKZER_PLAYBACK_TRACE = Join-Path $env:TEMP ("dekzer-soak-" + [guid]::NewGuid() + ".csv")
 cargo test --locked --release sustained_output_observation -- --ignored --nocapture
 ```
 
@@ -93,4 +93,4 @@ To repeat the desktop comparison, build production and the PR from separate work
 ffmpeg -f lavfi -i 'aevalsrc=0.35*sin(2*PI*220*t)*(0.68+0.32*sin(1.7*t))+0.12*sin(2*PI*330*t)|0.2*sin(2*PI*277*t)*(0.68+0.32*sin(0.9*t))+0.09*sin(2*PI*415*t):s=44100:d=330' -c:a flac 'Stereo study.flac'
 ```
 
-For each launch, point `DISQRO_PROFILE_DIR` at a fresh directory with `workspace-v1.json` containing `{"volume":0.45,"detailed_levels":true}`. Use `false` for the off run and a new trace filename each time. Pass the FLAC path as the first argument. After callbacks appear, allow four seconds to settle. Sample Win32 process times and private bytes at phase boundaries. Cycle the four widths about every 60 ms for the resize phase, then minimize and restore the window. Divide the trace’s permille values by ten for percent of renderer budget.
+For each launch, point `DEKZER_PROFILE_DIR` at a fresh directory with `workspace-v1.json` containing `{"volume":0.45,"detailed_levels":true}`. Use `false` for the off run and a new trace filename each time. Pass the FLAC path as the first argument. After callbacks appear, allow four seconds to settle. Sample Win32 process times and private bytes at phase boundaries. Cycle the four widths about every 60 ms for the resize phase, then minimize and restore the window. Divide the trace’s permille values by ten for percent of renderer budget.

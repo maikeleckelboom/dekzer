@@ -85,7 +85,7 @@ Build the live binary in a separate target directory. Use new output directories
 
 ```powershell
 cargo build --release --locked --features qualification --target-dir .local/live-target
-python tools/qualify_spectrum.py field .local/live-target/release/disqro.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
+python tools/qualify_spectrum.py field .local/live-target/release/dekzer.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
 python tools/build_field_reference.py . .local/reference-src .local/reference-target
 python tools/capture_field_reference.py .local/reference-src/reference.exe C:/fixtures/excerpt.flac .local/native-captures
 ```

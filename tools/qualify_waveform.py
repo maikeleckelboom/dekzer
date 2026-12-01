@@ -24,7 +24,7 @@ def settings(source, panels):
     browser = config["layout"]["center"]
 
     def wave(identity):
-        pane = dict(panel_name="disqro.waveform", children=[], info=dict(panel=dict(id=identity, state=None)))
+        pane = dict(panel_name="dekzer.waveform", children=[], info=dict(panel=dict(id=identity, state=None)))
         return dict(panel_name="TabPanel", children=[pane], info=dict(tabs=dict(active_index=0)))
 
     def split(axis, sizes, *children):
@@ -257,14 +257,14 @@ def measure(args):
         shutil.copytree(args.warm_cache, args.output / "Cache")
     trace = args.output / "trace.csv"
     (args.output / "workspace-v1.json").write_text(json.dumps(settings(args.source, args.panels)), encoding="utf-8")
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(args.output), DISQRO_PLAYBACK_TRACE=str(trace))
-    env["DISQRO_PRESENTATION_STAGES"] = str(args.output / "stages.csv")
-    env["DISQRO_DXGI_TRACE"] = str(args.output / "dxgi.csv")
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(args.output), DEKZER_PLAYBACK_TRACE=str(trace))
+    env["DEKZER_PRESENTATION_STAGES"] = str(args.output / "stages.csv")
+    env["DEKZER_DXGI_TRACE"] = str(args.output / "dxgi.csv")
     if args.display_probe:
-        env["DISQRO_QUALIFY_PRESENT_MARKER"] = "1"
+        env["WAVEFORM_NATIVE_PRESENT_MARKER"] = "1"
     if args.exercise_host_recovery:
-        env["DISQRO_QUALIFY_TARGET_FAILURE"] = "1"
-        env["DISQRO_QUALIFY_DEVICE_RECREATION_MS"] = "5000"
+        env["DEKZER_QUALIFY_TARGET_FAILURE"] = "1"
+        env["DEKZER_QUALIFY_DEVICE_RECREATION_MS"] = "5000"
     process = subprocess.Popen([str(args.exe), "--qualify-silent", str(args.source)], env=env)
     hwnd = thread = None
     memory = []
@@ -281,7 +281,7 @@ def measure(args):
                 [str(args.presentmon), "--process_id", str(process.pid), "--v2_metrics",
                  "--output_file", str(args.output / "presented.csv"), "--qpc_time_ms",
                  "--write_display_metadata", "--no_console_stats", "--terminate_on_proc_exit",
-                 "--session_name", f"DisqroStroke{process.pid}"],
+                 "--session_name", f"DekzerStroke{process.pid}"],
                 stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW,
             )
 
@@ -310,7 +310,7 @@ def measure(args):
                     break
                 time.sleep(0.05)
             else:
-                raise RuntimeError("Disqro did not acquire the foreground window")
+                raise RuntimeError("Dekzer did not acquire the foreground window")
         dpi = user32.GetDpiForWindow(hwnd)
         tid = user32.GetWindowThreadProcessId(hwnd, None)
         kernel.OpenThread.restype = W.HANDLE
@@ -449,14 +449,14 @@ def qualify_deck_lifecycle(args):
     first, second = [group["children"][0] for group in decks["children"]]
     first["info"]["panel"]["name"] = "First deck"
     second["info"]["panel"]["name"] = "Second deck"
-    queue = dict(panel_name="disqro.queue", children=[], info=dict(panel=dict(id=4, state=None)))
+    queue = dict(panel_name="dekzer.queue", children=[], info=dict(panel=dict(id=4, state=None)))
     tabs = dict(panel_name="TabPanel", children=[queue, first, second],
                 info=dict(tabs=dict(active_index=0)))
     center["children"] = [browser, tabs]
     (output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
     trace, stages = output / "trace.csv", output / "stages.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PLAYBACK_TRACE=str(trace),
-               DISQRO_PRESENTATION_STAGES=str(stages), DISQRO_QUALIFY_TARGET_FAILURE="1")
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PLAYBACK_TRACE=str(trace),
+               DEKZER_PRESENTATION_STAGES=str(stages), DEKZER_QUALIFY_TARGET_FAILURE="1")
 
     def rows(path):
         if not path.is_file():

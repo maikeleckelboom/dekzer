@@ -37,7 +37,7 @@ use gpui_kit::{
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
-    key: "disqro.locations",
+    key: "dekzer.locations",
     minimum_content: size(160., 104.),
     title: "Locations",
     instances: super::Instances::Single,

@@ -1,8 +1,11 @@
-# Disqro
+<h1><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/dekzer-lockup-white.svg">
+  <img src="assets/brand/dekzer-lockup-black.svg" alt="Dekzer" width="240">
+</picture></h1>
 
 **A fast, native music player built for the listening experience.**
 
-Disqro is an open-minded approach to local music playback. Built with Rust, GPUI, and GPUI Kit, it combines a powerful
+Dekzer is an open-minded approach to local music playback. Built with Rust, GPUI, and GPUI Kit, it combines a powerful
 music library, first-class CUE/CD support, detailed waveforms, and modular audio visualizers in a lightweight,
 customizable desktop application.
 
@@ -17,14 +20,14 @@ Build on Windows x64 with Rustup, Visual Studio C++ Build Tools, the Windows SDK
 
 ```powershell
 .\build.ps1 -Release
-.\target\release\disqro.exe
+.\target\release\dekzer.exe
 ```
 
 Open a folder from Locations, the address bar (**Ctrl+L**), or **Ctrl+O**. Every Place in Locations opens in place to show its own folders. Double-click a track to start listening, or right-click it to play it next or add it to the queue. A folder, an audio file, or a CUE sheet can also be passed as the first argument. Opening a file or sheet starts playback.
 
 Drop one file or folder onto the player to open it. General video containers and files without a music extension can be opened explicitly. The Format column shows the detected audio encoding after scanning. [Tested formats and limitations](docs/media-compatibility.md)
 
-A folder shows the recordings it holds, and Locations shows where it sits within its Place. To browse an archive such as a CD collection as a whole, choose **Include subfolders** in the Music Browser’s view menu. Disqro remembers the choice for that folder and the folders inside it. A collection shows its albums, discs and individual CUE tracks as they appear. Switch among **Tracks**, **Releases**, and **Tree**, or filter the current view with Ctrl+F. Ctrl-click or Shift-click to queue a selection. The player keeps its queue while you browse.
+A folder shows the recordings it holds, and Locations shows where it sits within its Place. To browse an archive such as a CD collection as a whole, choose **Include subfolders** in the Music Browser’s view menu. Dekzer remembers the choice for that folder and the folders inside it. A collection shows its albums, discs and individual CUE tracks as they appear. Switch among **Tracks**, **Releases**, and **Tree**, or filter the current view with Ctrl+F. Ctrl-click or Shift-click to queue a selection. The player keeps its queue while you browse.
 
 **Tracks** starts as a flat table. Choose **Group by Release** to see release and disc headings, or open **Releases** to browse one entry per release. Right-click a track column heading and enable **Waveform** for a compact preview of each visible recording. Each browser remembers its column choices. Double-click a track to play from its position in the current list. Favorites, folders, playlists and filtered library views keep their displayed order. CD and release pages follow authored chapter and disc order. **Play CD** plays one CD, **Play Release** every CD of its release in order, and **Play Collection** the whole collection; each stops at its own end unless you queued more. Click the player artwork to return to the playing chapter or loose recording. Its menu offers **Show in Library**, **Show in Locations** and, when the recording has a CD context, **Continue This CD**. [CD navigation, queue behavior and Windows screenshots](docs/cd-navigation.md) · [Releases and Locations](docs/releases.md)
 
@@ -67,12 +70,12 @@ Open a music folder and choose **Add Folder to Library** in the Music Browser me
 - **Rust** — Native application and audio processing.
 - **GPUI + GPUI Kit** — Interface, components, icons, and docking system.
 - **SQLite** — Local music library, metadata, playlists, and preferences.
-- **Waveform Native** — Source-accurate waveform analysis and the native Stroke renderer. [Waveform Native in Disqro](docs/waveform-native.md)
+- **Waveform Native** — Source-accurate waveform analysis and the native Stroke renderer. [Waveform Native in Dekzer](docs/waveform-native.md)
 - **Modular visualization engine** — Extensible audio-driven visualizations sharing playback and analysis data.
 
 ## Philosophy
 
-Disqro puts the fundamentals first: reliable playback, speed, accurate music representation, and an enjoyable interface.
+Dekzer puts the fundamentals first: reliable playback, speed, accurate music representation, and an enjoyable interface.
 
 Visualizers are more than decoration. They should reveal something meaningful about the music while remaining beautiful,
 responsive, and optional.
@@ -81,4 +84,4 @@ responsive, and optional.
 
 ## Project Status
 
-Disqro is in early development, targeting Windows first. The listening workspace is available from source. The workspace includes recursive browsing, a persistent indexed library, playlists, likes and ratings. The player includes a seekable track or full-CD waveform and independent Spectrum, Spectrogram, Waterfall and Stereo Field panels. [Integration review and native qualification](docs/production-consolidation.md)
+Dekzer is in early development, targeting Windows first. The listening workspace is available from source. The workspace includes recursive browsing, a persistent indexed library, playlists, likes and ratings. The player includes a seekable track or full-CD waveform and independent Spectrum, Spectrogram, Waterfall and Stereo Field panels. [Integration review and native qualification](docs/production-consolidation.md)

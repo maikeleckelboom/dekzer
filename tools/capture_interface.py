@@ -1,11 +1,11 @@
-"""Capture Disqro's navigation surfaces in a silent, private Windows desktop.
+"""Capture Dekzer's navigation surfaces in a silent, private Windows desktop.
 
 Seeds a fresh fixture library and workspace, opens Library, Locations and a
 Music Browser side by side, and saves native captures of their rows,
 disclosures and hover states. Every input goes only to the window this run
 creates; playback stays silent and the listener's own profile is untouched.
 
-    python tools/capture_interface.py <disqro.exe> <test.exe> <output> [--scale 100|native]
+    python tools/capture_interface.py <dekzer.exe> <test.exe> <output> [--scale 100|native]
 """
 import argparse
 from contextlib import contextmanager
@@ -33,19 +33,19 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
-foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
+foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     $found = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
     $element = $null
     for ($i=0; $i -lt $found.Count; $i++) {
         $candidate = $found.Item($i)
-        if (-not $env:DISQRO_CONTROL_MIN_Y -or $candidate.Current.BoundingRectangle.Y -ge [int]$env:DISQRO_CONTROL_MIN_Y) {
+        if (-not $env:DEKZER_CONTROL_MIN_Y -or $candidate.Current.BoundingRectangle.Y -ge [int]$env:DEKZER_CONTROL_MIN_Y) {
             $element = $candidate
             break
         }
     }
     if ($null -eq $element) { throw "Missing native control $label" }
-    if ($env:DISQRO_CONTROL_FOCUS -eq '1') {
+    if ($env:DEKZER_CONTROL_FOCUS -eq '1') {
         if (-not $element.Current.IsKeyboardFocusable) { throw "Cannot focus $label" }
         $element.SetFocus()
     }
@@ -58,9 +58,9 @@ foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
 """
     output = subprocess.check_output(
         ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DISQRO_CONTROL_LABELS=json.dumps(labels),
-                 DISQRO_CONTROL_MIN_Y="" if min_y is None else str(min_y),
-                 DISQRO_CONTROL_FOCUS="1" if focus else "0"),
+        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                 DEKZER_CONTROL_MIN_Y="" if min_y is None else str(min_y),
+                 DEKZER_CONTROL_FOCUS="1" if focus else "0"),
         creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
     values = list(map(int, output.split()))
     return [tuple(values[i:i + 4]) for i in range(0, len(values), 4)]
@@ -74,7 +74,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 $states = @{}
-foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
+foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     $element = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)
     if ($null -eq $element) { continue }
@@ -94,7 +94,7 @@ $states | ConvertTo-Json -Depth 5
 """
     raw = subprocess.check_output(
         ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DISQRO_CONTROL_LABELS=json.dumps(labels)),
+        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels)),
         creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
     return json.loads(raw)
 
@@ -192,7 +192,7 @@ def layout(root, sidebar, browser_width, mode="tree", expanded=None, location=No
 
 def launch(exe, output, settings, scale):
     (output / "workspace-v1.json").write_text(json.dumps(settings), encoding="utf-8")
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output))
     if scale == "100":
         # Windows renders a DPI-unaware process at 96 DPI.
         env["__COMPAT_LAYER"] = "DPIUNAWARE"
@@ -302,7 +302,7 @@ def capture_destinations(exe, output, scale, root):
 def journey(exe, test_exe, output, scale):
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True,
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
                    stdout=subprocess.DEVNULL)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     release = str(output / "Reference Library" / "Live Set").lower()

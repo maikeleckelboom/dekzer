@@ -2,7 +2,7 @@
 
 Use this specification to scope individual interface missions. Comfortable density, permanent tabs and one browser toolbar composition are approved foundations. The browsing, player and secondary-panel directions below guide subsequent work. Their implementation status and open decisions live in the [review handoff](design-review-handoff.md).
 
-Disqro's interface draws its measurements and colors from one place, [`src/theme.rs`](../src/theme.rs). `Materials` holds the colors and `install` maps them onto GPUI Kit's theme, so Kit components and Disqro's own views share one source. The `size` module holds the geometry and type scale. A surface takes its measurements from there instead of choosing its own, so headers, rows and controls line up across panels that sit side by side.
+Dekzer's interface draws its measurements and colors from one place, [`src/theme.rs`](../src/theme.rs). `Materials` holds the colors and `install` maps them onto GPUI Kit's theme, so Kit components and Dekzer's own views share one source. The `size` module holds the geometry and type scale. A surface takes its measurements from there instead of choosing its own, so headers, rows and controls line up across panels that sit side by side.
 
 ## Comfortable density
 
@@ -30,7 +30,7 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 
 Durations, counts, levels and times use tabular figures (`theme::tabular`), so they line up in columns.
 
-GPUI Kit sizes its menus, fields and small controls from the window's rem, which `theme::install` sets to 16 px. Kit's menu text is then 14 px, the same `TEXT` as rows and tabs, and its rows are 26 px. Disqro's own surfaces give their text sizes explicitly, and the window's default text stays `TEXT`.
+GPUI Kit sizes its menus, fields and small controls from the window's rem, which `theme::install` sets to 16 px. Kit's menu text is then 14 px, the same `TEXT` as rows and tabs, and its rows are 26 px. Dekzer's own surfaces give their text sizes explicitly, and the window's default text stays `TEXT`.
 
 Analyzer and Waveform panels build their header row from [`panels::header`](../src/panels/header.rs), which fixes its height, inset, summary and detail styles.
 
@@ -38,7 +38,7 @@ Analyzer and Waveform panels build their header row from [`panels::header`](../s
 
 The title bar is one surface with three zones and no branding. The Library sidebar's button sits at the leading edge. Library search is centered on the window. The trailing edge holds the master output meter, the queue sidebar's button and the application menu, before the window controls. The two sidebar buttons mirror each other and show their state by the strength of their icon.
 
-The master output meter is two short rows of 16 rounded segments, left above right. It reads the tap on Kira's main track after Disqro's volume and mute and before the output clamp and anything Windows applies, so it is labeled **Master output**. At rest it is a faint row of segments. While playing, the accent lights segments up to the RMS level, a dimmer run continues to the sample peak, and the one-second hold keeps a single segment lit above both. The top two segments use the warning color, and an over lights the last segment in the danger color. Segments gather toward full scale: −48, −42, −36, −31, −27, −23, −20, −17, −14, −12, −10, −8, −6, −4, −2 and −0.5 dBFS. Hover for sample-peak readings. The meter samples on the player's existing transport updates and repaints only when a segment changes. The dock and the player's waveform keep their cached frames while it moves. [Signal path](playback-signal.md)
+The master output meter is two short rows of 16 rounded segments, left above right. It reads the tap on Kira's main track after Dekzer's volume and mute and before the output clamp and anything Windows applies, so it is labeled **Master output**. At rest it is a faint row of segments. While playing, the accent lights segments up to the RMS level, a dimmer run continues to the sample peak, and the one-second hold keeps a single segment lit above both. The top two segments use the warning color, and an over lights the last segment in the danger color. Segments gather toward full scale: −48, −42, −36, −31, −27, −23, −20, −17, −14, −12, −10, −8, −6, −4, −2 and −0.5 dBFS. Hover for sample-peak readings. The meter samples on the player's existing transport updates and repaints only when a segment changes. The dock and the player's waveform keep their cached frames while it moves. [Signal path](playback-signal.md)
 
 ## Workspace chrome
 
@@ -141,8 +141,8 @@ Use list-oriented Queue and History views, readable statistics, and common heade
 `tools/capture_reference_workspaces.py` opens the Listening, Library and Analysis reference workspaces on a private desktop with a seeded fixture library, generated artwork and a synthetic musical CD image. It captures them at 1440 × 900 and 1100 × 720 while the fixture plays silently. At the display's own scale it also records the Music Browser toolbar through a continuous window resize and a continuous divider drag, records the keyboard focus order, and checks that playback continues.
 
 ```powershell
-python tools/capture_reference_workspaces.py <disqro.exe> <test.exe> <output>
-python tools/capture_reference_workspaces.py <disqro.exe> <test.exe> <output> --scale 100 --journeys listening,library,analysis
+python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output>
+python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output> --scale 100 --journeys listening,library,analysis
 ```
 
 `--scale 100` runs the player DPI-unaware, so it lays out at 96 DPI whatever the display's scale; the tool sizes the window in the display's pixels and keeps only the player's own surface. Other scales need the display itself set to them. The player must be built with the `qualification` feature.

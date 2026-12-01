@@ -1,4 +1,4 @@
-# Disqro native UX audit
+# Dekzer native UX audit
 
 The audit compared the verified production baseline from PR #19 with the candidate on Windows 11 Pro build 26300. The generated library included loose WAVs, duplicate playlist occurrences, nested folders, and a two-disc release with separate CUE images. The larger fixture contained 1,032 indexed recordings. Each playback run used the qualification build, a private Windows desktop, and a separate profile. The qualification graph muted the main output before WASAPI initialization and left the PCM observer upstream of that fader.
 
@@ -72,7 +72,7 @@ The audit compared the verified production baseline from PR #19 with the candida
 
 **Expected and actual** The selected tab should render and respond to input in debug. Production exited with `hover style already set` at `gpui-pre 0.3.12`, `elements/div.rs:867`. The full backtrace ends in `gpui_base::button::Button::render` when it applies the second hover style.
 
-**Root cause and correction** Disqro registered a direct hover style on a GPUI Kit button whose renderer already owns hover state. The selected controls now use the built-in selection state and their existing background.
+**Root cause and correction** Dekzer registered a direct hover style on a GPUI Kit button whose renderer already owns hover state. The selected controls now use the built-in selection state and their existing background.
 
 **Verification** The debug candidate opened the same private-desktop fixture and activated the Spectrum tab. The release browser and waveform perspective controls rendered in the multi-disc journey.
 

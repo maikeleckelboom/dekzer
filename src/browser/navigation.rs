@@ -1719,7 +1719,7 @@ impl Browser {
 #[cfg(all(test, windows))]
 mod native_tests;
 
-/// Continues the CD of a queue entry from the program Disqro reads for it,
+/// Continues the CD of a queue entry from the program Dekzer reads for it,
 /// for when no open browser lists that CD.
 pub fn continue_cd(
     catalog: &Entity<Catalog>,

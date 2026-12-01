@@ -50,7 +50,7 @@ def replay(exe, fixtures, output):
         case_file.write_text(json.dumps({"cases": views}), encoding="utf-8")
         error_file = target / "renderer-error.txt"
         subprocess.run([exe, "--render-waveform-cases", error_file, case_file, inputs, target],
-                       env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile)), check=True, timeout=90)
+                       env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile)), check=True, timeout=90)
     failures = verify(output, recordings)
     report = {"baseline": manifest["baseline"], "overviewEngine": manifest["overviewEngine"],
               "exeSha256": digest(exe), "cases": count,

@@ -1,6 +1,4 @@
-Compiling disqro v0.1.0 (C:\dev\disqro)
     Finished `release` profile [optimized] target(s) in 39.03s
-     Running unittests src\main.rs (target\release\deps\disqro-7e8c897527dd42f9.exe)
 
 running 117 tests
 test audio::tests::a_release_sequence_opens_each_disc_and_ends_with_the_release ... ok

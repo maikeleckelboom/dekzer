@@ -196,11 +196,11 @@ fn replay(cases: &Path, facts: &Path, output: &Path) -> Result<()> {
 }
 
 /// Arms the engine's one-shot detail target failure for the lifecycle
-/// journey (`DISQRO_QUALIFY_TARGET_FAILURE`, muted qualification only).
+/// journey (`DEKZER_QUALIFY_TARGET_FAILURE`, muted qualification only).
 #[cfg(windows)]
 pub fn arm_target_failure() {
     if crate::audio::silent_qualification()
-        && std::env::var_os("DISQRO_QUALIFY_TARGET_FAILURE").is_some()
+        && std::env::var_os("DEKZER_QUALIFY_TARGET_FAILURE").is_some()
     {
         waveform::gpui::fail_next_target();
     }
@@ -212,7 +212,7 @@ pub(crate) fn exercise_device_recreation(window: &mut Window, cx: &App) {
     if !crate::audio::silent_qualification() {
         return;
     }
-    let Some(delay) = std::env::var("DISQRO_QUALIFY_DEVICE_RECREATION_MS")
+    let Some(delay) = std::env::var("DEKZER_QUALIFY_DEVICE_RECREATION_MS")
         .ok()
         .and_then(|delay| delay.parse::<u64>().ok())
     else {
@@ -236,7 +236,7 @@ pub fn start_presentation_trace() {
         sync::mpsc,
     };
     start_stage_trace();
-    let Some(path) = std::env::var_os("DISQRO_DXGI_TRACE") else {
+    let Some(path) = std::env::var_os("DEKZER_DXGI_TRACE") else {
         return;
     };
     let Ok(file) = OpenOptions::new().write(true).create_new(true).open(path) else {
@@ -247,7 +247,7 @@ pub fn start_presentation_trace() {
     gpui_windows_gpu::frame_statistics::listen(move |frame| {
         let _ = send.try_send(frame);
     });
-    let _ = std::thread::Builder::new().name("disqro-dxgi-trace".into()).spawn(move || -> std::io::Result<()> {
+    let _ = std::thread::Builder::new().name("dekzer-dxgi-trace".into()).spawn(move || -> std::io::Result<()> {
         let mut out = BufWriter::new(file);
         writeln!(out, "qpc,foreground,queued,present_status,statistics_status,displayed,present_refresh,sync_refresh,sync_qpc,frame,window,chain")?;
         loop {
@@ -280,7 +280,7 @@ fn start_stage_trace() {
         time::{Duration, Instant},
     };
     static DROPPED: AtomicU64 = AtomicU64::new(0);
-    let Some(path) = std::env::var_os("DISQRO_PRESENTATION_STAGES") else {
+    let Some(path) = std::env::var_os("DEKZER_PRESENTATION_STAGES") else {
         return;
     };
     let Ok(file) = OpenOptions::new().write(true).create_new(true).open(path) else {
@@ -295,7 +295,7 @@ fn start_stage_trace() {
     let mut collector = FrameTimingCollector::new();
     set_trace_enabled(true);
     let _ = std::thread::Builder::new()
-        .name("disqro-frame-trace".into())
+        .name("dekzer-frame-trace".into())
         .spawn(move || -> std::io::Result<()> {
             let mut frequency = 0;
             // SAFETY: the output is an initialized counter-frequency slot.

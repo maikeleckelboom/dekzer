@@ -306,7 +306,7 @@ impl Writer {
             wake: notify.clone(),
         }));
         std::thread::Builder::new()
-            .name("disqro-listening".into())
+            .name("dekzer-listening".into())
             .spawn(move || {
                 let opening = || -> Result<_> {
                     if let Some(parent) = path.parent() {

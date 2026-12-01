@@ -15,9 +15,9 @@ try {
     }
     $arguments = @('build', '--locked')
     if ($Release) { $arguments += '--release' }
-    if ($Optimized) { $arguments += @('--config', 'profile.dev.package.disqro.opt-level=1') }
+    if ($Optimized) { $arguments += @('--config', 'profile.dev.package.dekzer.opt-level=1') }
     & cargo @arguments
-    if ($LASTEXITCODE -ne 0) { throw "Disqro build failed ($LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) { throw "Dekzer build failed ($LASTEXITCODE)." }
 } finally {
     Pop-Location
 }

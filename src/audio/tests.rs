@@ -1335,11 +1335,11 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
 /// Run against a local long recording or CUE. Only this qualification graph
 /// silences the main fader, downstream of the production observation point.
 #[test]
-#[ignore = "ten-minute CPAL soak; set DISQRO_SOAK_SOURCE to a long audio file or CUE"]
+#[ignore = "ten-minute CPAL soak; set DEKZER_SOAK_SOURCE to a long audio file or CUE"]
 fn sustained_output_observation() {
     use std::time::Instant;
     let source = std::path::PathBuf::from(
-        std::env::var_os("DISQRO_SOAK_SOURCE").expect("set DISQRO_SOAK_SOURCE"),
+        std::env::var_os("DEKZER_SOAK_SOURCE").expect("set DEKZER_SOAK_SOURCE"),
     );
     let tracks: crate::library::TrackList = if source
         .extension()

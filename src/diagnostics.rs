@@ -206,7 +206,7 @@ impl AudioTrace {
 }
 
 pub fn start() {
-    let Some(path) = std::env::var_os("DISQRO_PLAYBACK_TRACE") else {
+    let Some(path) = std::env::var_os("DEKZER_PLAYBACK_TRACE") else {
         return;
     };
     let Ok(mut out) = OpenOptions::new().write(true).create_new(true).open(path) else {
@@ -214,7 +214,7 @@ pub fn start() {
     };
     let d = COUNTERS.get_or_init(Default::default);
     let _ = std::thread::Builder::new()
-        .name("disqro-trace".into())
+        .name("dekzer-trace".into())
         .spawn(move || {
             let start = Instant::now();
             let columns = [

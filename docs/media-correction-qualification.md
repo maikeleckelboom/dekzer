@@ -4,7 +4,7 @@ PR #49 continues on `integrate/media-core`. The comparison baseline is productio
 
 ## Preparation and ordering
 
-The review found unconditional selection and exact-length resolution on the transport worker. A long initial probe, an elementary packet scan or indexing interleaved video could hold up a newer command. Disqro now propagates request ownership through classification, discovery, program resolution, source description, analysis, scrub and transport preparation. Stop, Next, Play, pause and shutdown interrupt superseded work. An accepted adjacent seek to the same occurrence or program also cancels preparation of its running predecessor. A queue action between seeks seals that ordering boundary. A full command channel preserves the current request when rejecting a new command. Queue changes retain their FIFO positions. Workers check ownership before publishing or starting a voice. The renderer continues to consume prepared audio.
+The review found unconditional selection and exact-length resolution on the transport worker. A long initial probe, an elementary packet scan or indexing interleaved video could hold up a newer command. Dekzer now propagates request ownership through classification, discovery, program resolution, source description, analysis, scrub and transport preparation. Stop, Next, Play, pause and shutdown interrupt superseded work. An accepted adjacent seek to the same occurrence or program also cancels preparation of its running predecessor. A queue action between seeks seals that ordering boundary. A full command channel preserves the current request when rejecting a new command. Queue changes retain their FIFO positions. Workers check ownership before publishing or starting a voice. The renderer continues to consume prepared audio.
 
 A shared two-entry cache reuses completed packet indexes or exact counts for the same open-file identity, revision and selected stream. Decoders retain independent cursors. The phase test interrupts each packet walk after at least 512 predicate checks and records the time until the worker joins. The product test interrupts preparation through `PlaybackReader`, then exercises Next, eight rapid Play commands followed by Stop, and a shutdown snapshot during another preparation. It also replaces a deep seek with a seek to 12 seconds and waits for the new voice there.
 
@@ -70,9 +70,9 @@ The opt-in encoded playback run initially stopped when FFmpeg failed to generate
 Run the [workspace, reference corpus, release comparison and native commands](media-qualification.md#reproduction). Regenerate the versioned offline inputs in a new directory with `python -B tools/qualify_media.py --smoke-fixtures NEW_DIRECTORY`. The header workload consumes the generated extended corpus. Supply `--navigation-test TEST_EXECUTABLE` to the explicit-file runner to exercise the drop and persisted restart.
 
 ```powershell
-$env:DISQRO_MEDIA_CORPUS = (Resolve-Path NEW_CORPUS).Path
+$env:DEKZER_MEDIA_CORPUS = (Resolve-Path NEW_CORPUS).Path
 cargo test --release --locked mixed_file_metadata -- --ignored --nocapture
-$env:DISQRO_CANCEL_CORPUS = (Resolve-Path LONG_FIXTURES).Path
+$env:DEKZER_CANCEL_CORPUS = (Resolve-Path LONG_FIXTURES).Path
 cargo test --release --locked preparation_responsiveness -- --ignored --nocapture
 cargo test --release --locked -p media-core --test preparation -- --ignored --nocapture
 cargo test --release --locked resuming_a_saved_position_uses_the_measured_endpoint -- --ignored --nocapture
@@ -87,4 +87,4 @@ ffmpeg -f lavfi -i testsrc2=size=64x48:rate=5 -stream_loop -1 -i NEW_CORPUS/inpu
 Copy-Item NEW_CORPUS/pcm.wave LONG_FIXTURES/next.wav
 ```
 
-The final locked Windows suite passed 261 product tests and nine Media Core contract tests. The standalone Linux package passed its nine default tests. Formatting, warnings-denied all-target/all-feature Clippy, source naming, American English and the native comparator passed locally. The separate production executable measured 50,576,896 bytes and SHA-256 5e6842f0c50d0a771d6d5fe3870eba45b2af4b0982f9650ec60d79f715917a9f. The qualification executable includes the silent observation features. [Raw local measurements](evidence/media-core/correction.json) · [PR and hosted Windows checks](https://github.com/maikeleckelboom/disqro/pull/49/checks)
+The final locked Windows suite passed 261 product tests and nine Media Core contract tests. The standalone Linux package passed its nine default tests. Formatting, warnings-denied all-target/all-feature Clippy, source naming, American English and the native comparator passed locally. The separate production executable measured 50,576,896 bytes and SHA-256 5e6842f0c50d0a771d6d5fe3870eba45b2af4b0982f9650ec60d79f715917a9f. The qualification executable includes the silent observation features. [Raw local measurements](evidence/media-core/correction.json) · [PR and hosted Windows checks](https://github.com/maikeleckelboom/dekzer/pull/49/checks)

@@ -83,7 +83,7 @@ A second pass on the real collection visited a playlist and Downloads during pla
 
 The fixture placed a two-disc CUE release, a single-disc CUE release three folders deep, and a three-disc release of individual WAV files into one recursive scope. An empty directory and a CUE with a missing image contributed no steps. Traversal reached both boundaries in both directions. Back and Forward restored the previous visits. A direct sequence revisit returned to chapter 30 at its original viewport, anchored to chapter 17 with a 24.67 px offset. By then chapter 33 was playing on a separate row. The test compared the saved queue entries, stable row identity, viewport anchor, and offset. The available destination tooltip named VIII CD 1 on the final step out of VII CD 2. [Tooltip capture](evidence/navigation-continuity/thunderdome-next-cd-tooltip.webp) · [VI CD 2 breadcrumb](evidence/navigation-continuity/thunderdome-previous-cd.webp)
 
-With `DISQRO_TRACE_DISCOVERY=1`, opening that fixture and taking four CD steps produced one completed 76-track scan despite the missing-CUE warning. The browser restored the original bookmark and kept the queue entries identical.
+With `DEKZER_TRACE_DISCOVERY=1`, opening that fixture and taking four CD steps produced one completed 76-track scan despite the missing-CUE warning. The browser restored the original bookmark and kept the queue entries identical.
 
 ![Chapter 30 selected at the saved viewport while chapter 33 plays](evidence/navigation-continuity/fixture-restored-context.webp)
 

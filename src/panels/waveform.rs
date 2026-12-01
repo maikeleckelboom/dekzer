@@ -36,7 +36,7 @@ mod zoom;
 use scrub::Press;
 
 pub static TYPE: PanelType = PanelType {
-    key: "disqro.waveform",
+    key: "dekzer.waveform",
     minimum_content: size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,

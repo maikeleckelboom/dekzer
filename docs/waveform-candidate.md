@@ -1,4 +1,4 @@
-# Disqro waveform candidate
+# Dekzer waveform candidate
 
 This document records the reviewed PR #23 baseline. The
 [Native waveform qualification](waveform-visual-recovery.md) describes
@@ -22,7 +22,7 @@ The transport's Track and Full CD/Album perspectives use the same spectral data 
 
 ## GPU decision
 
-The candidate uses GPUI's pinned D3D11 scene for quads and paths. This preserves the native window, docking and input stack. Source projection and geometry preparation run on the CPU, and GPUI uploads scene data for drawing. The candidate does not establish a shader-resident waveform pipeline. The separate Dekzer run demonstrates that its same-device DX12 pass is viable offscreen. A Disqro host integration must demonstrate comparable window behavior, a bounded cache of GPU-resident source pages, and better end-to-end timing before a host change can be selected. [Research and backend comparison](waveform-research.md)
+The candidate uses GPUI's pinned D3D11 scene for quads and paths. This preserves the native window, docking and input stack. Source projection and geometry preparation run on the CPU, and GPUI uploads scene data for drawing. The candidate does not establish a shader-resident waveform pipeline. The reference-player run demonstrates that its same-device DX12 pass is viable offscreen. A Dekzer host integration must demonstrate comparable window behavior, a bounded cache of GPU-resident source pages, and better end-to-end timing before a host change can be selected. [Research and backend comparison](waveform-research.md)
 
 ## Optimized headless measurements
 
@@ -52,7 +52,7 @@ These are single application runs with a sampled private-memory peak and one GPU
 
 The control's low, mid and high blocks stayed distinguishable in the compact player and large view. The strongest impulse column was x=1001, about one physical pixel from the source-time prediction of x=1002.1 in the wide capture. The bass region showed a decaying envelope at 834 ms, then separate signed traces spanning 1,277 frames, about 29 ms. At that scale a 70 Hz cycle should span about 598.9 physical pixels. Two neighboring troughs in both traces were 599.5 pixels apart. The measured right/left vertical excursion ratio was about 0.78 against the fixture's 0.80. The decoder test separately checks both signed channel values around a one-frame impulse and CUE boundary. Continuous viewport geometry has deterministic anchor tests. Visual continuity through detail arrivals and LOD changes still needs frame-by-frame assessment.
 
-Two scope-matched comparisons used the archived audio copies. Near the archived Oldskool Fire passage at 1:36, the 8.415-second Disqro view separates a short lower-energy interval from dense blocks. The bands view makes the bass envelope easier to follow across the whole source. The spectral mix is still pale in sustained distorted sections compared with the Studio reference. Near 1:19 in Breathe, the 7.964-second view shows narrow attacks above the quieter RMS body. The previous Studio captures give a coarser timestamp and descriptive zoom. Both comparisons use the same recordings and approximate regions, with independent display bounds. The Disqro originals are in `.local/waveform-mission/native-archive-hardcore/` and `.local/waveform-mission/native-archive-vocal/`.
+Two scope-matched comparisons used the archived audio copies. Near the archived Oldskool Fire passage at 1:36, the 8.415-second Dekzer view separates a short lower-energy interval from dense blocks. The bands view makes the bass envelope easier to follow across the whole source. The spectral mix is still pale in sustained distorted sections compared with the Studio reference. Near 1:19 in Breathe, the 7.964-second view shows narrow attacks above the quieter RMS body. The previous Studio captures give a coarser timestamp and descriptive zoom. Both comparisons use the same recordings and approximate regions, with independent display bounds. The Dekzer originals are in `.local/waveform-mission/native-archive-hardcore/` and `.local/waveform-mission/native-archive-vocal/`.
 
 The compact layout held the browser, both independent waveform surfaces and the existing transport at minimum size. The width and height inspection used 150% Windows scaling. Foreground motion, native device-loss recovery, a second DPI setting and physical 120/240 Hz presentation remain open.
 
@@ -62,5 +62,5 @@ Reproduce the isolated control run with the existing qualification flag and a fr
 
 ```powershell
 cargo build --release --locked --features qualification
-python tools/qualify_waveform.py target/release/disqro.exe .local/waveform-mission/fixtures/control.wav .local/waveform-mission/native-replay
+python tools/qualify_waveform.py target/release/dekzer.exe .local/waveform-mission/fixtures/control.wav .local/waveform-mission/native-replay
 ```

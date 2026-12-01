@@ -38,7 +38,7 @@ def thread_seconds(handle):
     return (ticks[2].value + ticks[3].value) * 1e-7
 
 
-def worker_thread(pid, thread_name="disqro-spectrum"):
+def worker_thread(pid, thread_name="dekzer-spectrum"):
     class ThreadEntry(C.Structure):
         _fields_ = [(k, W.DWORD) for k in ("size", "usage", "tid", "pid", "base", "delta", "flags")]
     kernel.CreateToolhelp32Snapshot.restype = W.HANDLE
@@ -184,7 +184,7 @@ def screenshot(hwnd, destination, attempts=1):
 
 def profile(scenario, source):
     def pane(key, identity, **state):
-        return dict(panel_name="disqro." + key, children=[], info=dict(panel=dict(id=identity, state=state)))
+        return dict(panel_name="dekzer." + key, children=[], info=dict(panel=dict(id=identity, state=state)))
     def tabs(*children):
         return dict(panel_name="TabPanel", children=children, info=dict(tabs=dict(active_index=0)))
     def split(axis, sizes, *children):
@@ -233,20 +233,20 @@ def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
-foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
+foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
-    if ($env:DISQRO_CONTROL_ROLE) {
-        $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::($env:DISQRO_CONTROL_ROLE))
+    if ($env:DEKZER_CONTROL_ROLE) {
+        $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::($env:DEKZER_CONTROL_ROLE))
         $match = [Windows.Automation.AndCondition]::new($match, $type)
     }
-    if ($env:DISQRO_CONTROL_MIN_Y -or $env:DISQRO_CONTROL_MIN_X) {
+    if ($env:DEKZER_CONTROL_MIN_Y -or $env:DEKZER_CONTROL_MIN_X) {
         $element = $null
         $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
         for ($i=0; $i -lt $matches.Count; $i++) {
             $candidate = $matches.Item($i)
             $bounds = $candidate.Current.BoundingRectangle
-            if ((!$env:DISQRO_CONTROL_MIN_Y -or $bounds.Y -ge [int]$env:DISQRO_CONTROL_MIN_Y) -and
-                (!$env:DISQRO_CONTROL_MIN_X -or $bounds.X -ge [int]$env:DISQRO_CONTROL_MIN_X)) {
+            if ((!$env:DEKZER_CONTROL_MIN_Y -or $bounds.Y -ge [int]$env:DEKZER_CONTROL_MIN_Y) -and
+                (!$env:DEKZER_CONTROL_MIN_X -or $bounds.X -ge [int]$env:DEKZER_CONTROL_MIN_X)) {
                 $element = $candidate
                 break
             }
@@ -261,10 +261,10 @@ foreach ($label in (ConvertFrom-Json $env:DISQRO_CONTROL_LABELS)) {
 }
 """
     output = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-                                     env=dict(os.environ, DISQRO_CONTROL_LABELS=json.dumps(labels),
-                                              DISQRO_CONTROL_MIN_Y='' if min_y is None else str(min_y),
-                                              DISQRO_CONTROL_MIN_X='' if min_x is None else str(min_x),
-                                              DISQRO_CONTROL_ROLE=role or ''),
+                                     env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                                              DEKZER_CONTROL_MIN_Y='' if min_y is None else str(min_y),
+                                              DEKZER_CONTROL_MIN_X='' if min_x is None else str(min_x),
+                                              DEKZER_CONTROL_ROLE=role or ''),
                                      creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
     coords = list(map(int, output.split()))
     return [W.POINT(x, y) for x, y in zip(coords[::2], coords[1::2], strict=True)]
@@ -297,7 +297,7 @@ def measure(args):
             return []
         with trace.open(newline="") as data:
             return list(csv.DictReader(data))
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(args.output), DISQRO_PLAYBACK_TRACE=str(trace))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(args.output), DEKZER_PLAYBACK_TRACE=str(trace))
     process = subprocess.Popen([str(args.exe), "--qualify-silent", str(args.source)], env=env)
     hwnd = thread = worker = None
     try:

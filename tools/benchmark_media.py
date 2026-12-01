@@ -29,8 +29,8 @@ class Memory(C.Structure):
 
 
 def observe(executable, test, source, log):
-    env = dict(os.environ, DISQRO_MEDIA_BENCH_SOURCE=str(source), DISQRO_WAVE_BASELINE_SOURCE=str(source),
-               DISQRO_WAVE_BASELINE_DETAIL="1")
+    env = dict(os.environ, DEKZER_MEDIA_BENCH_SOURCE=str(source), DEKZER_WAVE_BASELINE_SOURCE=str(source),
+               DEKZER_WAVE_BASELINE_DETAIL="1")
     begin = time.perf_counter()
     peak = 0
     with log.open("xb") as output:

@@ -3,7 +3,7 @@ members = ["crates/media_core"]
 resolver = "3"
 
 [package]
-name = "disqro"
+name = "dekzer"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -20,7 +20,7 @@ qualification = [
 # Waveform Native: analysis, evidence, Stroke projection, the D3D11 renderer
 # and GPUI surfaces. The same pinned revision supplies the GPUI platform
 # patch below (docs/waveform-native.md).
-waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "96e8399f01034157bfe4edf258c469407cf87e41", features = ["gpui"] }
+waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "b0c49dee7c064500d280f284b7bac3c46aa6cf41", features = ["gpui"] }
 async-lock = "3.5"
 hashlink = "0.12"
 gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
@@ -71,7 +71,7 @@ embed-resource = "3"
 [patch.crates-io]
 # Slot ranges and center minimum for the native workspace. See vendor/README.md.
 gpui-base = { path = "vendor/gpui-base-0.10.0" }
-gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "96e8399f01034157bfe4edf258c469407cf87e41" }
+gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "b0c49dee7c064500d280f284b7bac3c46aa6cf41" }
 
 [profile.dev]
 debug = 0

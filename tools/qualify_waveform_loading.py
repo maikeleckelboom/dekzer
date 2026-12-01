@@ -1,4 +1,4 @@
-"""Run the frozen paired wall-clock gate with prebuilt Disqro test executables."""
+"""Run the frozen paired wall-clock gate with prebuilt Dekzer test executables."""
 
 import argparse
 import csv
@@ -47,10 +47,10 @@ def cpu_seconds(process):
 
 def measure(exe, fixture, detail, log, stop):
     env = os.environ.copy()
-    env["DISQRO_WAVE_BASELINE_SOURCE"] = str(fixture)
-    env.pop("DISQRO_WAVE_BASELINE_DETAIL", None)
+    env["DEKZER_WAVE_BASELINE_SOURCE"] = str(fixture)
+    env.pop("DEKZER_WAVE_BASELINE_DETAIL", None)
     if detail:
-        env["DISQRO_WAVE_BASELINE_DETAIL"] = "1"
+        env["DEKZER_WAVE_BASELINE_DETAIL"] = "1"
     if stop.exists():
         raise InterruptedError("stop marker set before starting")
     interrupted = None

@@ -51,7 +51,7 @@ impl Scanner {
         for i in 0..2 {
             let rx = rx.clone();
             std::thread::Builder::new()
-                .name(format!("disqro-discovery-{i}"))
+                .name(format!("dekzer-discovery-{i}"))
                 .spawn(move || {
                     while let Ok(job) = rx.recv_blocking() {
                         let cache = crate::profile::location()

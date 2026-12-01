@@ -12,7 +12,7 @@ C:, Downloads, Music, other available drives and your own Places are roots of on
 
 ## What counts as a release
 
-A **disc** is a CUE program or a tagged album in one folder. Global **Releases** includes single-disc albums, singles and EPs, CUE programs, and authored groups of multiple discs. Disqro groups discs when one of these rules applies.
+A **disc** is a CUE program or a tagged album in one folder. Global **Releases** includes single-disc albums, singles and EPs, CUE programs, and authored groups of multiple discs. Dekzer groups discs when one of these rules applies.
 
 - **Disc folders.** A folder whose music lives entirely in subfolders named as discs, such as `CD1`, `CD 2`, `Disc 3` or `CD1 - Electronic Overdrive`. Each disc folder holds exactly one disc, the numbers run from 1 without gaps, and a disc tag, if present, agrees with its folder.
 - **Disc tags.** Tagged discs in one folder that share an album and are numbered 1 to n by their disc tags, with no untagged disc of that album beside them.

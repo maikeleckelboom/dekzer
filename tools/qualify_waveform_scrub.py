@@ -84,10 +84,10 @@ def measure(args):
     source, boundary = synthetic_cue(output)
     (output / "workspace-v1.json").write_text(json.dumps(settings(source, 2)), encoding="utf-8")
     trace, stages = output / "trace.csv", output / "stages.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PLAYBACK_TRACE=str(trace),
-               DISQRO_PRESENTATION_STAGES=str(stages))
-    env.pop("DISQRO_QUALIFY_TARGET_FAILURE", None)
-    env.pop("DISQRO_QUALIFY_DEVICE_RECREATION_MS", None)
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PLAYBACK_TRACE=str(trace),
+               DEKZER_PRESENTATION_STAGES=str(stages))
+    env.pop("DEKZER_QUALIFY_TARGET_FAILURE", None)
+    env.pop("DEKZER_QUALIFY_DEVICE_RECREATION_MS", None)
 
     def stage(name, since=0):
         return [row for row in rows(stages) if row["stage"] == name and int(row["qpc"]) >= since]

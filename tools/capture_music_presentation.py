@@ -7,7 +7,7 @@ opens one browser beside the Library sidebar in each presentation and saves
 a capture of it on a private desktop: Tracks, grouped Tracks, Releases,
 release and album pages, the Library tree and the Locations tree.
 
-    python tools/capture_music_presentation.py <disqro.exe> <test.exe> <output>
+    python tools/capture_music_presentation.py <dekzer.exe> <test.exe> <output>
 """
 import argparse
 import json
@@ -29,7 +29,7 @@ WIDTH, HEIGHT = 1440, 900
 def seed(test_exe, profile):
     profile.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(profile)), check=True,
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
                    stdout=subprocess.DEVNULL)
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))
     with sqlite3.connect(profile / "library.sqlite3") as db:
@@ -80,7 +80,7 @@ def journey(exe, test_exe, output):
     for name, (current, prefs, label) in scenarios(root, albums, library).items():
         (profile / "workspace-v1.json").write_text(json.dumps(settings(current, prefs)), encoding="utf-8")
         with (profile / "native.log").open("ab") as log:
-            process = subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DISQRO_PROFILE_DIR=str(profile)),
+            process = subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile)),
                                        stdout=log, stderr=log)
         try:
             hwnd = wait_for(process, timeout=20)

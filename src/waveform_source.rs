@@ -1,8 +1,8 @@
-//! Disqro's side of Waveform Native: validated, bounded source reads through
+//! Dekzer's side of Waveform Native: validated, bounded source reads through
 //! the playback reader, and the SQLite store for encoded evidence.
 //!
 //! Waveform Native owns the measurements, their encoding and projection.
-//! Disqro owns decoding, file identity and revision checks, and storage.
+//! Dekzer owns decoding, file identity and revision checks, and storage.
 use crate::{
     cache::{Cache, Stamp},
     library::Track,

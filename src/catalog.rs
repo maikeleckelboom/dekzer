@@ -1229,7 +1229,7 @@ impl Catalog {
         let (tx, rx) =
             async_channel::bounded::<Result<Progress, anyhow::Result<store::Summary>>>(4);
         std::thread::Builder::new()
-            .name("disqro-indexer".into())
+            .name("dekzer-indexer".into())
             .spawn(move || {
                 let result = (|| {
                     let mut store = Store::open(&path)?;

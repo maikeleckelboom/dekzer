@@ -756,13 +756,13 @@ fn indexed_filter_resolves_collapsed_ancestors_beyond_four_thousand_folders() {
 #[test]
 #[ignore = "creates an isolated profile for silent native browser qualification"]
 fn seed_music_browser_qualification() {
-    let profile = PathBuf::from(std::env::var_os("DISQRO_BROWSER_FIXTURE").expect("fixture path"));
+    let profile = PathBuf::from(std::env::var_os("DEKZER_BROWSER_FIXTURE").expect("fixture path"));
     assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
     let library = profile.join("Reference Library");
     let release = library.join("Live Set");
     let image_cd = release.join("CD 1");
     cue(&image_cd, "Live Set (CD1)", 20, false);
-    if let Some(image) = std::env::var_os("DISQRO_BROWSER_FLAC_IMAGE") {
+    if let Some(image) = std::env::var_os("DEKZER_BROWSER_FLAC_IMAGE") {
         fs::copy(image, image_cd.join("Source 01.flac")).unwrap();
         fs::remove_file(image_cd.join("Source 01.wav")).unwrap();
         let sheet = image_cd.join("Live Set (CD1).cue");
@@ -1262,7 +1262,7 @@ fn seed_music_presentation() {
         config::WriteOptions,
         tag::{Accessor, ItemKey, Tag, TagExt, TagType},
     };
-    let profile = PathBuf::from(std::env::var_os("DISQRO_BROWSER_FIXTURE").expect("fixture path"));
+    let profile = PathBuf::from(std::env::var_os("DEKZER_BROWSER_FIXTURE").expect("fixture path"));
     assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
     let library = profile.join("Presentation Library");
     struct Album<'a> {
