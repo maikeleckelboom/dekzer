@@ -68,7 +68,7 @@ fn open_source(path: &Path) -> io::Result<File> {
 pub struct VerifiedSource {
     path: PathBuf,
     file: File,
-    object: NativeFile,
+    object: Option<NativeFile>,
     revision: ContainerRevision,
     audio: AudioRevision,
     #[cfg(not(windows))]
@@ -83,8 +83,7 @@ impl VerifiedSource {
         check_active(alive)?;
         let path = std::path::absolute(path)?;
         let mut file = open_source(&path)?;
-        let object = NativeFile::of(&file)
-            .ok_or_else(|| unsupported("Opened file identity is unavailable"))?;
+        let object = NativeFile::of(&file);
         #[cfg(not(windows))]
         let mut snapshot = {
             use std::io::{Read, Write};
@@ -111,7 +110,10 @@ impl VerifiedSource {
         let input = snapshot.as_file_mut();
         input.rewind()?;
         #[cfg(windows)]
-        let (revision, audio) = journal::revisions(input, object, alive)?;
+        let (revision, audio) = match object {
+            Some(id) => journal::revisions(input, id, alive)?,
+            None => digest::revisions(input, alive)?,
+        };
         #[cfg(not(windows))]
         let (revision, audio) = digest::revisions(input, alive)?;
         let source = Self {
@@ -136,22 +138,33 @@ impl VerifiedSource {
     pub fn audio_revision(&self) -> AudioRevision {
         self.audio
     }
-    pub fn object(&self) -> NativeFile {
+    pub fn object(&self) -> Option<NativeFile> {
         self.object
     }
-    fn reopen(&self) -> io::Result<File> {
+    fn reopen(&self, alive: &dyn Fn() -> bool) -> io::Result<File> {
         let current = open_source(&self.path)?;
-        if NativeFile::of(&current) != Some(self.object)
-            || !object::same_open_object(&self.file, &current)?
+        if NativeFile::of(&current) != self.object
+            || (self.object.is_some() && !object::same_open_object(&self.file, &current)?)
         {
             return Err(invalid("Source location now names another object"));
+        }
+        // A filesystem can withhold usable object IDs. This validates only
+        // content equivalence. Relocation still requires independent identity.
+        if (!cfg!(windows) || self.object.is_none())
+            && digest::revisions(&current, alive)?.0 != self.revision
+        {
+            return Err(invalid("Source bytes changed during verification"));
         }
         Ok(current)
     }
     /// An independent read-only cursor on the verified content.
     pub fn reader(&self) -> io::Result<File> {
         #[cfg(windows)]
-        return self.reopen();
+        {
+            let mut reader = self.reopen(&|| true)?;
+            reader.rewind()?;
+            Ok(reader)
+        }
         #[cfg(not(windows))]
         {
             let file = File::open(self.snapshot.path())?;
@@ -173,13 +186,7 @@ impl VerifiedSource {
     }
     pub fn revalidate_while(&self, alive: &dyn Fn() -> bool) -> io::Result<()> {
         check_active(alive)?;
-        let current = self.reopen()?;
-        #[cfg(not(windows))]
-        if digest::revisions(&current, alive)?.0 != self.revision {
-            return Err(invalid("Source bytes changed during verification"));
-        }
-        #[cfg(windows)]
-        drop(current);
+        self.reopen(alive)?;
         Ok(())
     }
 }
