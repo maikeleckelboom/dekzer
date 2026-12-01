@@ -38,7 +38,7 @@ def build(repo, scratch, target):
                             for block in g.reference.chunks(BLOCK) { field.push(block); }
                             let pcm: Vec<_> = g.reference.iter()
                                 .flat_map(|f| [f.left, f.right]).flat_map(f32::to_le_bytes).collect();
-                            let dir = std::path::PathBuf::from(std::env::var_os("DISQRO_PROFILE_DIR").unwrap());
+                            let dir = std::path::PathBuf::from(std::env::var_os("DEKZER_PROFILE_DIR").unwrap());
                             std::fs::write(dir.join("observed.f32"), pcm).unwrap();
                             g.held = true;
                         }
@@ -47,7 +47,7 @@ def build(repo, scratch, target):
     replace_once(plot, "cache.field_image(a, f, r, w);", """cache.field_image(a, f, r, w);
         static RECORDED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         if RECORDED.get().is_none() {
-            let dir = std::path::PathBuf::from(std::env::var_os("DISQRO_PROFILE_DIR").unwrap());
+            let dir = std::path::PathBuf::from(std::env::var_os("DEKZER_PROFILE_DIR").unwrap());
             if dir.join("observed.f32").exists() {
                 let scale = w.scale_factor();
                 std::fs::write(dir.join("geometry.csv"), format!("{},{},{},{}", scale,
@@ -58,14 +58,14 @@ def build(repo, scratch, target):
     # Deliver a DPI notification inside the private process. Its suggested RECT
     # is valid in the recipient address space. The owner's monitor stays untouched.
     main = scratch / "src/main.rs"
-    replace_once(main, 'window.set_window_title("Disqro");', '''window.set_window_title("Disqro");
+    replace_once(main, 'window.set_window_title("Dekzer");', '''window.set_window_title("Dekzer");
                 assert!(crate::audio::silent_qualification());
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 if let RawWindowHandle::Win32(raw) = window.window_handle().unwrap().as_raw() {
                     let handle = raw.hwnd.get();
                     std::thread::spawn(move || {
                         use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
-                        let dpi: usize = std::env::var("DISQRO_REFERENCE_DPI").unwrap().parse().unwrap();
+                        let dpi: usize = std::env::var("DEKZER_REFERENCE_DPI").unwrap().parse().unwrap();
                         if dpi != 0 {
                             std::thread::sleep(std::time::Duration::from_millis(700));
                             let hwnd = HWND(handle as _);

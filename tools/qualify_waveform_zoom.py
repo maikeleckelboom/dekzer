@@ -141,7 +141,7 @@ def measure(exe, folder, band, control_wav, axis):
                    f'TRACK 02 AUDIO\nTITLE "Continuation"\nINDEX 01 {next_index}\n', encoding="ascii")
     profile = settings(cue, 1)
     def restore(node):
-        if node["panel_name"] == "disqro.waveform":
+        if node["panel_name"] == "dekzer.waveform":
             # The retired ruler key checks that older workspaces still load.
             node["info"]["panel"]["state"] = {"showSamplePoints": True, "showSampleRuler": True,
                 "vertical": axis in ("up", "down"), "reverseTimeAxis": axis in ("left", "up")}
@@ -149,9 +149,9 @@ def measure(exe, folder, band, control_wav, axis):
             restore(child)
     restore(profile["layout"]["center"])
     (folder / "workspace-v1.json").write_text(json.dumps(profile), encoding="utf-8")
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(folder), DISQRO_ZOOM_JOURNEY=str(folder))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(folder), DEKZER_ZOOM_JOURNEY=str(folder))
     if control_wav:
-        env["DISQRO_ZOOM_MIN_FRAME"] = str(round(3.2 * 44100))
+        env["DEKZER_ZOOM_MIN_FRAME"] = str(round(3.2 * 44100))
     captures = ("deep-zoom", "hover", "shift-hover", "panel-menu", "playback", "scrub", "resized")
     report = None
     log = folder / "journey.log"

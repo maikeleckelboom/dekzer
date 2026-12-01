@@ -41,18 +41,18 @@ Both sides of each pair use a fresh profile, the same private window dimensions,
 | Signal and presentation | Before | After |
 | --- | --- | --- |
 
-| Three close ridges, mid/side | [Before](evidence/stereo-rendering/before-ridges.webp) | [After](evidence/stereo-rendering/after-ridges.webp) |
-| Identical L/R, mid/side | [Before](evidence/stereo-rendering/before-mono.webp) | [After](evidence/stereo-rendering/after-mono.webp) |
-| Inverted L/R, mid/side | [Before](evidence/stereo-rendering/before-opposed.webp) | [After](evidence/stereo-rendering/after-opposed.webp) |
-| Two harmonic mixtures, XY density | [Before](evidence/stereo-rendering/before-wide.webp) | [After](evidence/stereo-rendering/after-wide.webp) |
-| Same mixtures, XY vector trace | [Before](evidence/stereo-rendering/before-trace.webp) | [After](evidence/stereo-rendering/after-trace.webp) |
-| Decaying attacks, XY vector trace | [Before](evidence/stereo-rendering/before-transients.webp) | [After](evidence/stereo-rendering/after-transients.webp) |
-| Music excerpt, mid/side density | [Before](evidence/stereo-rendering/before-music.webp) | [After](evidence/stereo-rendering/after-music.webp) |
-| More correlated music, mid/side density | [Before](evidence/stereo-rendering/before-music-narrow.webp) | [After](evidence/stereo-rendering/after-music-narrow.webp) |
-| Wider music, 2560 × 1440 window | [Before](evidence/stereo-rendering/before-music-wide.webp) | [After](evidence/stereo-rendering/after-music-wide.webp) |
-| Music in the compact dock | [Before](evidence/stereo-rendering/before-compact.webp) | [After](evidence/stereo-rendering/after-compact.webp) |
-| XY density, 100% GPUI scale | [Before](evidence/stereo-rendering/before-scale100.webp) | [After](evidence/stereo-rendering/after-scale100.webp) |
-| XY density, 3840 × 2160 window at 200% GPUI scale | [Before](evidence/stereo-rendering/before-scale200-4k.webp) | [After](evidence/stereo-rendering/after-scale200-4k.webp) |
+| Three close ridges, mid/side | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-ridges.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-ridges.webp) |
+| Identical L/R, mid/side | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-mono.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-mono.webp) |
+| Inverted L/R, mid/side | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-opposed.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-opposed.webp) |
+| Two harmonic mixtures, XY density | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-wide.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-wide.webp) |
+| Same mixtures, XY vector trace | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-trace.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-trace.webp) |
+| Decaying attacks, XY vector trace | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-transients.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-transients.webp) |
+| Music excerpt, mid/side density | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-music.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-music.webp) |
+| More correlated music, mid/side density | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-music-narrow.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-music-narrow.webp) |
+| Wider music, 2560 × 1440 window | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-music-wide.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-music-wide.webp) |
+| Music in the compact dock | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-compact.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-compact.webp) |
+| XY density, 100% GPUI scale | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-scale100.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-scale100.webp) |
+| XY density, 3840 × 2160 window at 200% GPUI scale | [Before](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/before-scale200-4k.webp) | [After](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/stereo-rendering/after-scale200-4k.webp) |
 
 The original 256² renderer is also captured with the same fixtures. [Three ridges](evidence/stereo-rendering/original-ridges.webp) · [Mono](evidence/stereo-rendering/original-mono.webp) · [Wide XY](evidence/stereo-rendering/original-wide.webp) · [Music](evidence/stereo-rendering/original-music.webp)
 
@@ -85,7 +85,7 @@ Build the live binary in a separate target directory. Use new output directories
 
 ```powershell
 cargo build --release --locked --features qualification --target-dir .local/live-target
-python tools/qualify_spectrum.py field .local/live-target/release/disqro.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
+python tools/qualify_spectrum.py field .local/live-target/release/dekzer.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
 python tools/build_field_reference.py . .local/reference-src .local/reference-target
 python tools/capture_field_reference.py .local/reference-src/reference.exe C:/fixtures/excerpt.flac .local/native-captures
 ```

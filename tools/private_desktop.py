@@ -46,7 +46,7 @@ def verify_worker():
 
     try:
         name = desktop_name(current)
-        if not re.fullmatch(r"disqro-qualification-[0-9a-f]{32}", name) or name == desktop_name(active):
+        if not re.fullmatch(r"dekzer-qualification-[0-9a-f]{32}", name) or name == desktop_name(active):
             raise RuntimeError("Qualification requires a private desktop")
         contained = W.BOOL()
         if not k.IsProcessInJob(W.HANDLE(-1), None, C.byref(contained)) or not contained:
@@ -58,7 +58,7 @@ def verify_worker():
 
 def run(command, timeout):
     u, k = C.windll.user32, C.windll.kernel32
-    name = "disqro-qualification-" + uuid4().hex
+    name = "dekzer-qualification-" + uuid4().hex
     u.CreateDesktopW.restype = k.CreateJobObjectW.restype = W.HANDLE
     desk = W.HANDLE(u.CreateDesktopW(name, None, None, 0, 0x01ff, None))
     if not desk:

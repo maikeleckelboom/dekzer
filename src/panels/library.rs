@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
-    key: "disqro.library",
+    key: "dekzer.library",
     minimum_content: size(168., 104.),
     title: "Library",
     instances: super::Instances::Single,

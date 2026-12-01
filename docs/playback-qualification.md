@@ -12,7 +12,7 @@ The release player ran on a private Windows desktop with a fresh profile, the `q
 | Choose **Play Only This Track** on the liked CUE chapter | The queue contained that chapter alone and stopped at its end. |
 | Open the CUE sheet alongside an unrelated WAV | Its three chapters formed the queue. Chapter Two followed Chapter One on the original voice. |
 
-![The selected liked chapter, its nonconsecutive successor and a standalone recording in Queue](evidence/contextual-playback/liked-start.webp)
+[The selected liked chapter, its nonconsecutive successor and a standalone recording in Queue](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/contextual-playback/liked-start.webp)
 
 Three transitions between separate local WAVs produced **30.67, 20.00 and 9.33 ms** below the PCM observer's 0.01 amplitude threshold. The fixture alternates positive and negative constant samples at the production transport cadence. An observer epoch change can discard a partial 128-frame block. These figures describe the internal mix on this run. The contiguous CUE fixture separately checked decoder reuse and stereo signal across the chapter boundary.
 
@@ -68,9 +68,9 @@ A phase-aligned comparison of 1,102,432 frames from the two captures differed by
 - **Transport.** A real-device test observed active signal, digital silence after gain-to-zero and pause, signal after unmute/resume, four rapid seeks, silence after stop and signal on a 96 kHz replacement. A contiguous CUE join kept its original voice epoch. A separate captured-renderer test matched the source stereo samples on both sides of the join.
 - **Presentation.** At 1,240 × 780 and 720 × 460 logical pixels, Windows UI Automation found both named channel meters. Switching between Track and Full CD seven times, hiding/reopening Levels and muting/unmuting kept one decoder and one voice. The profile retained the visibility setting. An additional real-disc run exercised eight pointer seeks through the rendered waveform, cold background waveform analysis, natural playback and interactive controls. It ended when the window was closed. No device or decode errors were reported.
 
-![Native player and waveform with stereo levels](evidence/signal-monitor/stereo-levels.webp)
+[Native player and waveform with stereo levels](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/signal-monitor/stereo-levels.webp)
 
-[Compact CUE player](evidence/signal-monitor/compact.webp) · [Native meter during music playback](evidence/signal-monitor/music-levels.webp)
+[Compact CUE player](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/signal-monitor/compact.webp) · [Native meter during music playback](evidence/signal-monitor/music-levels.webp)
 
 ## Repeating the checks
 
@@ -82,8 +82,8 @@ cargo test --locked --release signal::tests
 cargo test --locked --release time_observation -- --ignored --nocapture
 cargo test --locked --release encoded_formats_open_decode_and_seek -- --ignored --nocapture
 cargo test --locked --release output_levels_follow_transport_and_contiguous_chapters -- --ignored
-$env:DISQRO_SOAK_SOURCE = 'C:\fixtures\disc.cue'
-$env:DISQRO_PLAYBACK_TRACE = Join-Path $env:TEMP ("disqro-soak-" + [guid]::NewGuid() + ".csv")
+$env:DEKZER_SOAK_SOURCE = 'C:\fixtures\disc.cue'
+$env:DEKZER_PLAYBACK_TRACE = Join-Path $env:TEMP ("dekzer-soak-" + [guid]::NewGuid() + ".csv")
 cargo test --locked --release sustained_output_observation -- --ignored --nocapture
 ```
 
@@ -93,4 +93,4 @@ To repeat the desktop comparison, build production and the PR from separate work
 ffmpeg -f lavfi -i 'aevalsrc=0.35*sin(2*PI*220*t)*(0.68+0.32*sin(1.7*t))+0.12*sin(2*PI*330*t)|0.2*sin(2*PI*277*t)*(0.68+0.32*sin(0.9*t))+0.09*sin(2*PI*415*t):s=44100:d=330' -c:a flac 'Stereo study.flac'
 ```
 
-For each launch, point `DISQRO_PROFILE_DIR` at a fresh directory with `workspace-v1.json` containing `{"volume":0.45,"detailed_levels":true}`. Use `false` for the off run and a new trace filename each time. Pass the FLAC path as the first argument. After callbacks appear, allow four seconds to settle. Sample Win32 process times and private bytes at phase boundaries. Cycle the four widths about every 60 ms for the resize phase, then minimize and restore the window. Divide the trace’s permille values by ten for percent of renderer budget.
+For each launch, point `DEKZER_PROFILE_DIR` at a fresh directory with `workspace-v1.json` containing `{"volume":0.45,"detailed_levels":true}`. Use `false` for the off run and a new trace filename each time. Pass the FLAC path as the first argument. After callbacks appear, allow four seconds to settle. Sample Win32 process times and private bytes at phase boundaries. Cycle the four widths about every 60 ms for the resize phase, then minimize and restore the window. Divide the trace’s permille values by ten for percent of renderer budget.

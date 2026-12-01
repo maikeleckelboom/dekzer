@@ -58,7 +58,7 @@ def journey(exe, test_exe, output):
     result = {"checks": checks}
     layout = reference.workspaces(root, expanded)["analysis"]
     def wave_settings(node):
-        if node["panel_name"] == "disqro.waveform":
+        if node["panel_name"] == "dekzer.waveform":
             return node["info"]["panel"]["state"]
         return next((settings for child in node["children"]
                      if (settings := wave_settings(child)) is not None), None)

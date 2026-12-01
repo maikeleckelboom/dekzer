@@ -28,8 +28,8 @@ async fn wait_for_track(browser: &Entity<Browser>, path: &Path, cx: &AsyncApp) {
 #[::core::prelude::v1::test]
 #[ignore = "private native Windows desktop and disposable profile required"]
 fn explicit_drop_navigation_and_restart() {
-    let profile = PathBuf::from(std::env::var_os("DISQRO_PROFILE_DIR").unwrap());
-    let path = PathBuf::from(std::env::var_os("DISQRO_EXPLICIT_FIXTURE").unwrap());
+    let profile = PathBuf::from(std::env::var_os("DEKZER_PROFILE_DIR").unwrap());
+    let path = PathBuf::from(std::env::var_os("DEKZER_EXPLICIT_FIXTURE").unwrap());
     assert!(path.starts_with(&profile) && path.is_file());
     let restored = profile.join("workspace-v1.json").exists();
     crate::audio::qualify_silently();

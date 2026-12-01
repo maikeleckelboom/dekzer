@@ -62,11 +62,11 @@ Native Windows UI Automation opened Spectrum from the panel picker, switched to 
 
 A generated anti-phase tone followed by ten seconds of digital silence tested settling. Across the four-second settled interval, 192,000 frames were observed with zero transforms, publications or plot paints. The two-second tone intervals before and after silence each produced 60 updates. This lets a visible panel resume automatically on new audio. A hidden panel also releases its PCM demand. [Silence and resumption](evidence/spectrum/silence.json) · [Interactive trace](evidence/spectrum/interaction-trace.csv)
 
-![A native Spectrum tab beside the playing disc in the browser](evidence/spectrum/spectrum-browser.webp)
+[A native Spectrum tab beside the playing disc in the browser](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-browser.webp)
 
-![Two independently configured Spectrum panels stacked beside the Music Browser with stereo levels active](evidence/spectrum/spectrum-stacked.webp)
+[Two independently configured Spectrum panels stacked beside the Music Browser with stereo levels active](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-stacked.webp)
 
-The compact screenshot records the restored workspace from the interactive build, before the whole-player caching experiment was removed. The two larger screenshots above use the final rendering path. [Compact restored layout](evidence/spectrum/spectrum-compact.webp)
+The compact screenshot records the restored workspace from the interactive build, before the whole-player caching experiment was removed. The two larger screenshots above use the final rendering path. [Compact restored layout](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/spectrum/spectrum-compact.webp)
 
 ## Sustained playback
 
@@ -78,7 +78,7 @@ The second native run was stopped at the listener's request after 184 seconds. I
 
 ## Integration review
 
-Both open UI branches change panel removal and own presentation state in their workspace. A merge preview against each branch found one textual conflict in `Pane::on_removed`. In isolated preview trees we kept the branch's `sync_display` call, used its existing presentation hook for active tabs and hidden sidebars, and omitted the obsolete `PanelType::toolbar` field in Spectrum's registration. The two previews passed `cargo check --locked --release --all-targets` and built optimized executables. Production Mission 14 targets the current main-branch panel contract. [Workspace PR #11](https://github.com/maikeleckelboom/disqro/pull/11) · [Workspace PR #12](https://github.com/maikeleckelboom/disqro/pull/12)
+Both open UI branches change panel removal and own presentation state in their workspace. A merge preview against each branch found one textual conflict in `Pane::on_removed`. In isolated preview trees we kept the branch's `sync_display` call, used its existing presentation hook for active tabs and hidden sidebars, and omitted the obsolete `PanelType::toolbar` field in Spectrum's registration. The two previews passed `cargo check --locked --release --all-targets` and built optimized executables. Production Mission 14 targets the current main-branch panel contract. [Workspace PR #11](https://github.com/maikeleckelboom/dekzer/pull/11) · [Workspace PR #12](https://github.com/maikeleckelboom/dekzer/pull/12)
 
 Both adapted UI previews also played the test disc with two independently configured Spectrum panels. Each recorded 1,125 publications in 25.02 seconds, zero capture drops and zero device or decode errors. Their plots painted 1,518 and 1,528 times respectively. [Compatibility trials](evidence/spectrum/comparison.csv)
 
@@ -95,10 +95,10 @@ cargo test --locked --release signal::tests::time_observation -- --ignored --noc
 
 $disc = 'D:\Music\disc.cue'
 cargo build --locked --release --features qualification
-python tools/qualify_spectrum.py two target/release/disqro.exe $disc .local/spectrum-two
-python tools/qualify_spectrum.py soak target/release/disqro.exe $disc .local/spectrum-soak
-$env:DISQRO_SOAK_SOURCE = $disc
-$env:DISQRO_PLAYBACK_TRACE = "$PWD/.local/engine-soak.csv"
+python tools/qualify_spectrum.py two target/release/dekzer.exe $disc .local/spectrum-two
+python tools/qualify_spectrum.py soak target/release/dekzer.exe $disc .local/spectrum-soak
+$env:DEKZER_SOAK_SOURCE = $disc
+$env:DEKZER_PLAYBACK_TRACE = "$PWD/.local/engine-soak.csv"
 cargo test --locked --release audio::tests::sustained_output_observation -- --exact --ignored --nocapture
 ```
 

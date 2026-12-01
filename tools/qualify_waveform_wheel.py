@@ -24,7 +24,7 @@ def measure(exe, output):
     profile.update(volume=0.0, full_cd=False)
     (output / "workspace-v1.json").write_text(json.dumps(profile), encoding="utf-8")
     stages = output / "stages.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output), DISQRO_PRESENTATION_STAGES=str(stages))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PRESENTATION_STAGES=str(stages))
     sent = []
     with (output / "player.log").open("x") as log:
         process = subprocess.Popen([exe, "--qualify-silent", source], env=env, stdout=log, stderr=log)

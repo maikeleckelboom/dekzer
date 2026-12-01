@@ -84,7 +84,7 @@ impl Handle {
             path: path.clone(),
         }));
         std::thread::Builder::new()
-            .name("disqro-library".into())
+            .name("dekzer-library".into())
             .spawn(move || {
                 let open = || Store::open(&path).map_err(|e| format!("{e:#}"));
                 let mut store = open();

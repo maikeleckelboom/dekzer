@@ -4,7 +4,7 @@ Scroll in a Waveform panel to zoom continuously. Click its visible-duration read
 
 At the deepest zoom, the panel connects the decoded left and right samples into continuous traces. Their positions follow the source clock and the selected time axis. The visible duration can range from 32 source frames to 120 seconds. The panel shows the duration in milliseconds or seconds.
 
-Disqro uses Waveform Native's player presentation in every transport state, including pause, drag and playback. Existing workspaces keep their panel orientation and direction. Obsolete sample-point and ruler preferences are ignored on load and omitted on save.
+Dekzer uses Waveform Native's player presentation in every transport state, including pause, drag and playback. Existing workspaces keep their panel orientation and direction. Obsolete sample-point and ruler preferences are ignored on load and omitted on save.
 
 ## Native verification
 
@@ -13,11 +13,11 @@ The Windows journey loads a workspace with both obsolete preferences enabled, op
 At 144 DPI, all four time axes passed 126 trace-location checks each on the
 32-frame stereo fixture. Hover and Shift produced zero changed pixels in
 the waveform and its header. The panel menu offered the two time-axis
-choices. [Captured player menu](evidence/deep-zoom-menu.png)
+choices. [Captured player menu](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/deep-zoom-menu.png)
 
 ~~~powershell
 cargo build --release --locked --features qualification
-python -B tools/qualify_waveform_zoom.py target/release/disqro.exe .local/zoom-up --axis up
+python -B tools/qualify_waveform_zoom.py target/release/dekzer.exe .local/zoom-up --axis up
 ~~~
 
 The fixture also supports `right`, `left` and `down` axes. Each run writes a full-window PNG for each step, the registered projection and a pixel comparison report to a new output directory. [Panel orientation](waveform-panel-orientation.md)

@@ -164,9 +164,9 @@ def journey(exe, fixture, output, scale):
     layout = native.workspaces(root, expanded)["analysis"]
     stages = output / "stages.csv"
     playback = output / "playback.csv"
-    env = {"DISQRO_PLAYBACK_TRACE": str(playback)}
+    env = {"DEKZER_PLAYBACK_TRACE": str(playback)}
     if scale == "native":
-        env["DISQRO_PRESENTATION_STAGES"] = str(stages)
+        env["DEKZER_PRESENTATION_STAGES"] = str(stages)
     with patch.dict(os.environ, env):
         process = native.launch(exe, output / "profile", layout, scale)
     motion = None

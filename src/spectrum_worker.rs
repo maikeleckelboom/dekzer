@@ -116,7 +116,7 @@ impl Hub {
             let registry = listeners.clone();
             let capture = self.capture.clone();
             std::thread::Builder::new()
-                .name("disqro-spectrum".into())
+                .name("dekzer-spectrum".into())
                 .spawn(move || run(capture, registry, rx))?;
             *worker = Some(Control { listeners, wake });
         }

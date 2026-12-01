@@ -73,7 +73,7 @@ python -B tools/capture_waveform_foreground.py --baseline $baselineTraceExe `
     --source-rate 48000 --refresh 240 --output $capture --screen --limit 540
 ```
 
-Pass `--analyze-existing` with the same output directory to regenerate the summary after the collector releases its files. The fixture source must contain the full measured excerpt and be playable in the regular Disqro input path.
+Pass `--analyze-existing` with the same output directory to regenerate the summary after the collector releases its files. The fixture source must contain the full measured excerpt and be playable in the regular Dekzer input path.
 
 Use `--layouts split wide maximized` to compare the split view with a full-width waveform in the same window and in the maximized window. Use `--comparison-source` to repeat the matrix with a second recording at the same sample rate. The width comparison holds audio fixed. The recording comparison holds layout, zoom, and rendering settings fixed.
 
@@ -81,9 +81,9 @@ Use `--modes posted default --close-layouts maximized` to compare the delivered 
 
 ## Regression checks
 
-The delivered build passed local formatting, strict Clippy, 243 Disqro tests, and a fresh-profile startup and shutdown. The engine tests, focused Win32 pacing tests, and D3D11 WARP regression suite passed. The muted two-deck scrub and device-recovery journeys completed. In a quiet private comparison with 469 recorded pointer inputs per build, pointer-to-waveform draw p99 was 4.305 ms for the baseline and 4.400 ms for the delivered build.
+The delivered build passed local formatting, strict Clippy, 243 Dekzer tests, and a fresh-profile startup and shutdown. The engine tests, focused Win32 pacing tests, and D3D11 WARP regression suite passed. The muted two-deck scrub and device-recovery journeys completed. In a quiet private comparison with 469 recorded pointer inputs per build, pointer-to-waveform draw p99 was 4.305 ms for the baseline and 4.400 ms for the delivered build.
 
-The delivered trace build produced 103 frozen native images and geometry files byte-identical to the accepted native baseline. The hosted Disqro workflow failed while authenticating to the private Waveform Native dependency. Local locked builds used the verified remote revision.
+The delivered trace build produced 103 frozen native images and geometry files byte-identical to the accepted native baseline. The hosted Dekzer workflow failed while authenticating to the private Waveform Native dependency. Local locked builds used the verified remote revision.
 
 ## Build identity
 
@@ -91,5 +91,5 @@ The accepted baseline pinned Waveform Native and the GPUI Windows patch to `aebd
 
 | Windows x64 build | SHA-256 |
 | --- | --- |
-| `Disqro-foreground-final.exe` | `EA8EBB39C34011A48C4624ABCC21A69402C7CA1A5C37A32CDDC83D23A8FADE9C` |
-| `Disqro-foreground-final-trace.exe` | `C80443C5A0C3634643B806336E7247EB347669648ED3E8EAD66161B4A7E774FE` |
+| `Dekzer-foreground-final.exe` | `EA8EBB39C34011A48C4624ABCC21A69402C7CA1A5C37A32CDDC83D23A8FADE9C` |
+| `Dekzer-foreground-final-trace.exe` | `C80443C5A0C3634643B806336E7247EB347669648ED3E8EAD66161B4A7E774FE` |

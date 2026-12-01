@@ -28,7 +28,7 @@ def measure(exe, asset, directory):
     trace = directory / "trace.csv"
     (directory / "workspace-v1.json").write_text(
         json.dumps({"window": {"close_to_tray": False}}), encoding="utf-8")
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(directory), DISQRO_PLAYBACK_TRACE=str(trace))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(directory), DEKZER_PLAYBACK_TRACE=str(trace))
     with (directory / "native.log").open("wb") as log:
         started = time.monotonic()
         app = subprocess.Popen([exe, "--qualify-silent", asset], env=env, stdout=log, stderr=log)
@@ -82,7 +82,7 @@ def navigation(test_exe, asset, profile):
     folder.mkdir()
     target = folder / asset.name
     shutil.copyfile(asset, target)
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(profile), DISQRO_EXPLICIT_FIXTURE=str(target))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_EXPLICIT_FIXTURE=str(target))
     for phase in ["drop", "restart"]:
         with (profile / f"{phase}.log").open("wb") as log:
             subprocess.run([test_exe, "--ignored", "--exact",

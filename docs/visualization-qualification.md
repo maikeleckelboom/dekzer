@@ -4,9 +4,9 @@ The later Stereo Field refinement has its own matched native captures, DPI measu
 
 The release player completed a 600.15-second native GUI run with Spectrum, Spectrogram and Stereo Field visible. Symphonia played the first ten minutes of a 77-minute FLAC/CUE disc through a single Kira voice. The run crossed the authored chapter boundaries at 4:18 and 8:27. It recorded 28,808,704 captured stereo frames, 56,268 spectral columns, and zero capture drops, decoder errors or reported device errors. The one-second trace has playback callbacks and analysis in every measured interval. [Full sustained trace](evidence/live-visualizations/sustained-trace.csv)
 
-![Spectrogram, Waterfall and Stereo Field in the native player](evidence/live-visualizations/three-views.webp)
+[Spectrogram, Waterfall and Stereo Field in the native player](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/live-visualizations/three-views.webp)
 
-The image shows three simultaneously presented panels reading a decoded excerpt of Too Small’s *Kick A Hole*. Both spectrogram presentations share one STFT history. The field uses the paired time-domain samples. [Music Browser with all three analyzer families](evidence/live-visualizations/workspace.webp) · [XY vector trace](evidence/live-visualizations/xy-trace.webp) · [Compact restored workspace](evidence/live-visualizations/compact-restart.webp)
+The image shows three simultaneously presented panels reading a decoded excerpt of Too Small’s *Kick A Hole*. Both spectrogram presentations share one STFT history. The field uses the paired time-domain samples. [Music Browser with all three analyzer families](evidence/live-visualizations/workspace.webp) · [XY vector trace](evidence/live-visualizations/xy-trace.webp) · [Compact restored workspace](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/live-visualizations/compact-restart.webp)
 
 ## Measurement conditions
 
@@ -56,14 +56,14 @@ Generated PCM tests cover calibrated harmonic placement on log and linear axes a
 
 ## Silent output and reproduction
 
-Qualification requires both the Cargo feature `qualification` and the first argument `--qualify-silent`, with an isolated profile. The output graph installs Disqro’s existing observer first and gives Kira’s main track `Decibels::SILENCE` before constructing the audio manager. Kira maps that value to exact zero after all main-track effects. A renderer test decoded a stereo fixture across a CUE boundary, observed internal peaks above 0.35 on both channels and verified every output sample was zero, including startup and the tail. A normal build rejected the qualification flag with exit code 2 before creating a profile.
+Qualification requires both the Cargo feature `qualification` and the first argument `--qualify-silent`, with an isolated profile. The output graph installs Dekzer’s existing observer first and gives Kira’s main track `Decibels::SILENCE` before constructing the audio manager. Kira maps that value to exact zero after all main-track effects. A renderer test decoded a stereo fixture across a CUE boundary, observed internal peaks above 0.35 on both channels and verified every output sample was zero, including startup and the tail. A normal build rejected the qualification flag with exit code 2 before creating a profile.
 
 The harness starts the player on a separate Win32 desktop and closes it after each trial. A kill-on-close Windows job contains the worker and its player. The private window skips tray and system-media registration. Voice gain, seek and replacement operate upstream of the immutable output mute. The runs used application-local configuration throughout. All qualification players were closed and process absence was verified after the final trial. Windows master volume, device settings and other application sessions were untouched.
 
 ```powershell
 cargo build --release --locked --features qualification
-python tools/qualify_spectrum.py all target/release/disqro.exe 'C:/fixtures/disc.cue' .local/trial-all
-python tools/qualify_spectrum.py sustained target/release/disqro.exe 'C:/fixtures/disc.cue' .local/trial-sustained
+python tools/qualify_spectrum.py all target/release/dekzer.exe 'C:/fixtures/disc.cue' .local/trial-all
+python tools/qualify_spectrum.py sustained target/release/dekzer.exe 'C:/fixtures/disc.cue' .local/trial-sustained
 ```
 
 Use a new output directory for each trial and a source longer than the run. Python 3.11+ and Pillow are required. The harness writes the restored workspace, one-second trace, aggregate CSV and a native screenshot. The sustained trial preceded a targeted fix for a new device’s initial sequence position and a Waterfall height-label clarification. The complete short-run matrix, dock checks and native screenshots use the reviewed binary. The replacement-device fixture and a focused worker test cover those discontinuity boundaries.

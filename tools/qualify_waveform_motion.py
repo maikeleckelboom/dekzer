@@ -369,15 +369,15 @@ def measure(args):
     if args.warm_from:
         shutil.copytree(args.warm_from / "Cache", args.output / "Cache")
     stages = args.output / "stages.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(args.output), DISQRO_PRESENTATION_STAGES=str(stages),
-               DISQRO_PLAYBACK_TRACE=str(args.output / "trace.csv"),
-               DISQRO_DXGI_TRACE=str(args.output / "dxgi.csv"))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(args.output), DEKZER_PRESENTATION_STAGES=str(stages),
+               DEKZER_PLAYBACK_TRACE=str(args.output / "trace.csv"),
+               DEKZER_DXGI_TRACE=str(args.output / "dxgi.csv"))
     if args.gpu_timestamps:
-        env["DISQRO_GPU_TIMESTAMPS"] = "1"
+        env["WAVEFORM_NATIVE_GPU_TIMESTAMPS"] = "1"
     if args.buffer_frames:
-        env["DISQRO_QUALIFY_BUFFER_FRAMES"] = str(args.buffer_frames)
+        env["DEKZER_QUALIFY_BUFFER_FRAMES"] = str(args.buffer_frames)
     if args.reactive:
-        env["DISQRO_RESIDENCY_REACTIVE"] = "1"
+        env["DEKZER_RESIDENCY_REACTIVE"] = "1"
     frequency = counter_frequency()
     phases = []
     with (args.output / "player.log").open("x", encoding="utf-8") as log:

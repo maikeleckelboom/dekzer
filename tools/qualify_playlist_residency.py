@@ -51,7 +51,7 @@ def prepare(db, root):
 
 def measure(exe, output, settings, db, edited, sibling):
     trace = output / "playlist-residency.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     before = entry_ids(db, edited)
     unrelated = entry_ids(db, sibling)
     process = launch(exe, output, settings)
@@ -142,7 +142,7 @@ def physical_append(exe, output, db, root):
     other.update(location={"Folder": str(cue.parent)}, query="title:Mirror")
 
     trace = output / "physical-append.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     old = entry_ids(db, short)
     process = launch(exe, output, settings)
     original = cue.read_bytes()
@@ -189,7 +189,7 @@ def journey(exe, test_exe, output, baseline):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "presentation-root.txt").read_text())
     with closing(sqlite3.connect(output / "library.sqlite3")) as db:
         with db:

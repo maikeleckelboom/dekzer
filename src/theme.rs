@@ -1,8 +1,8 @@
-//! Disqro appearance.
+//! Dekzer appearance.
 //!
 //! A handful of materials describe the whole interface. `install` maps them
 //! onto GPUI Kit's theme, so Kit components (Dock, DataTable, menus, inputs)
-//! and Disqro's own views draw from the same source. Disqro-specific roles
+//! and Dekzer's own views draw from the same source. Dekzer-specific roles
 //! such as the waveform read [`Materials`] directly.
 //!
 //! A new appearance is a new `Materials` value, not a new frontend: Light and
@@ -100,7 +100,7 @@ fn hexa(v: u32, alpha: f32) -> Hsla {
 }
 
 impl Materials {
-    /// Disqro Dark: neutral graphite with a restrained steel-blue accent.
+    /// Dekzer Dark: neutral graphite with a restrained steel-blue accent.
     pub fn dark() -> Self {
         Self {
             chrome: hex(0x141416),
@@ -286,8 +286,8 @@ pub fn install(appearance: Appearance, cx: &mut App) {
     Theme::update(cx, |t| {
         t.font_family = interface_font().into();
         // Kit sizes its menus, fields and small controls from the rem. At 16
-        // px its menu text is 14 px, Disqro's body size, with rows to match.
-        // Disqro's own surfaces give their text sizes explicitly, and the
+        // px its menu text is 14 px, Dekzer's body size, with rows to match.
+        // Dekzer's own surfaces give their text sizes explicitly, and the
         // window's default text stays `size::TEXT`.
         t.font_size = px(16.);
         t.radius = px(size::RADIUS);

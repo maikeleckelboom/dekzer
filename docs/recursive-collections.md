@@ -1,12 +1,12 @@
 # Browsing a music collection
 
-Open the collection root from Locations, the address bar or the folder picker, then choose **Include Subfolders**. A folder that holds only subfolders offers it in the list; the **Subfolders** button in the Music Browser toolbar always offers it. Disqro remembers the choice for that folder and every folder inside it, and starts showing discs and tracks as it finds them. Its parent and neighboring folders keep showing only their own recordings. Choosing it again inside a collection turns it off for that branch alone.
+Open the collection root from Locations, the address bar or the folder picker, then choose **Include Subfolders**. A folder that holds only subfolders offers it in the list; the **Subfolders** button in the Music Browser toolbar always offers it. Dekzer remembers the choice for that folder and every folder inside it, and starts showing discs and tracks as it finds them. Its parent and neighboring folders keep showing only their own recordings. Choosing it again inside a collection turns it off for that branch alone.
 
 - **Albums / CDs** shows the artwork, title, year, track count, duration, format and relative folder for each disc. Double-click a disc or press Enter to see its tracks. The button above the table returns to the discs.
 - **All Tracks** groups the customizable table by CD. Double-click a CD header to open its page. Click a column heading to sort across the collection. Ctrl+F searches titles, artists, albums and paths. Combine terms such as `artist:gizmo format:flac` or `album:thunderdome`.
 - **Queue a selection** by Ctrl-clicking tracks or Shift-clicking a range, then choosing Play Next or Add to Queue from the selection’s context menu. Entries follow the displayed order. Open Containing Folder selects the same chapter in its original folder. Browsing, searching and refreshing leave the playing queue independent.
 
-![Albums and discs at the Thunderdome collection root](evidence/thunderdome-discs.png)
+[Albums and discs at the Thunderdome collection root](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-discs.png)
 
 ## What counts as a disc
 
@@ -25,13 +25,13 @@ The walker checks each referenced source on every visit. A missing file in a mul
 
 ## Windows qualification, 19 November 2026
 
-The optimized x64 application ran on Windows 11 Pro build 26300, Ryzen 7 8845HS, at 150% scaling. The local Thunderdome archive contained 211 subdirectories, 108 FLAC images totaling 60.86 GiB and 214 CUE sheets. An independent count found 108 available programs and 106 sheets referencing absent rips. The available programs specified **2,086 numbered tracks and 37 recorded lead-ins**. Disqro displayed all **2,123** in **108 discs**.
+The optimized x64 application ran on Windows 11 Pro build 26300, Ryzen 7 8845HS, at 150% scaling. The local Thunderdome archive contained 211 subdirectories, 108 FLAC images totaling 60.86 GiB and 214 CUE sheets. An independent count found 108 available programs and 106 sheets referencing absent rips. The available programs specified **2,086 numbered tracks and 37 recorded lead-ins**. Dekzer displayed all **2,123** in **108 discs**.
 
 | Observation | Result |
 | --- | ---: |
-| First 20 tracks applied to the table, empty Disqro cache | 27.9 ms |
+| First 20 tracks applied to the table, empty Dekzer cache | 27.9 ms |
 | First captured window with disc rows, from process launch | 391 ms |
-| Full discovery and header enrichment, empty Disqro cache | 392 ms |
+| Full discovery and header enrichment, empty Dekzer cache | 392 ms |
 | Full refresh during playback | 89 ms |
 | New process reopening the same root with the populated cache | 88 ms |
 | Working set at discovery completion / process peak to that point | 104.2 / 106.4 MiB |
@@ -40,13 +40,13 @@ The optimized x64 application ran on Windows 11 Pro build 26300, Ryzen 7 8845HS,
 
 These are individual desktop runs. Windows filesystem caching remained enabled. The table and completion timers begin at the browse request. The first captured row includes process launch and capture overhead. Window-message probes measure UI-thread dispatch. Scroll samples measure changes in rendered content. Frame pacing and physical display latency need separate measurements.
 
-From the root, opening *Thunderdome IV – The Original Dreamteam (CD1)* exposed 13 numbered tracks. Playing track 7, *Boomerang (Koala mix)*, selected DJ Buzz Fuzz, the disc artwork and its own waveform. While it played, a refresh returned 2,123 rows, switching off subfolders returned zero, and turning them back on restored the collection. Searching `artist:gizmo format:flac` found 25 tracks across discs. The table sorted those results by title. The player and queue remained on *Boomerang*. [CUE playback](evidence/thunderdome-cue-playback.png) · [Filtered tracks](evidence/thunderdome-filtered-tracks.png)
+From the root, opening *Thunderdome IV – The Original Dreamteam (CD1)* exposed 13 numbered tracks. Playing track 7, *Boomerang (Koala mix)*, selected DJ Buzz Fuzz, the disc artwork and its own waveform. While it played, a refresh returned 2,123 rows, switching off subfolders returned zero, and turning them back on restored the collection. Searching `artist:gizmo format:flac` found 25 tracks across discs. The table sorted those results by title. The player and queue remained on *Boomerang*. [CUE playback](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-cue-playback.png) · [Filtered tracks](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/thunderdome-filtered-tracks.png)
 
-After a restart the original 13-entry queue returned paused at 7.452 seconds. Ctrl-selecting two tracks and using Add to Queue produced 15 saved entries. Open Containing Folder revealed the selected CUE chapter. A shell integration check removed only Disqro’s icon, delivered Windows’ registered TaskbarCreated message and verified the restored icon rectangle. A real Explorer process restart remains unqualified.
+After a restart the original 13-entry queue returned paused at 7.452 seconds. Ctrl-selecting two tracks and using Add to Queue produced 15 saved entries. Open Containing Folder revealed the selected CUE chapter. A shell integration check removed only Dekzer’s icon, delivered Windows’ registered TaskbarCreated message and verified the restored icon rectangle. A real Explorer process restart remains unqualified.
 
 The Rust suite passed 33 default tests. Both opt-in tests passed separately. FFmpeg fixtures exercised seven encodings, including sample comparisons for the lossless cases. In an optimized synthetic walk, 1,011 fixture discs produced 100,089 logical tracks in 843 ms. Grouping the resulting records took 32 ms and a two-field filter took 22 ms. This fixture measures scanner and projection costs with placeholder audio files. The Windows UI and memory measurements above used real FLAC images.
 
-To repeat the desktop timings, set `DISQRO_TRACE_DISCOVERY=1`, choose a fresh `DISQRO_PROFILE_DIR`, and launch the release executable on a collection root. The trace on standard error reports first table publication and scan completion. Reopen with the same profile to measure reuse. Run the opt-in checks individually with these commands.
+To repeat the desktop timings, set `DEKZER_TRACE_DISCOVERY=1`, choose a fresh `DEKZER_PROFILE_DIR`, and launch the release executable on a collection root. The trace on standard error reports first table publication and scan completion. Reopen with the same profile to measure reuse. Run the opt-in checks individually with these commands.
 
 ```powershell
 cargo test --release --locked six_figure_collection_projection -- --ignored --nocapture
@@ -68,7 +68,7 @@ Opening Music used to walk every subfolder, because including subfolders was one
 | Longest interface work per batch, Thunderdome as Albums / CDs | 2.0 ms | 1.1–1.3 ms |
 | Longest interface work per batch, Music with subfolders as Albums / CDs | 3.5–4.0 ms | 2.4–3.4 ms |
 
-Each figure comes from two or three runs, with Windows file caching enabled. `DISQRO_TRACE_DISCOVERY=1` now also reports the number of batches and the interface time spent applying them. Rebuilding the list for each batch takes well under a frame at these sizes, so the list is still projected in full rather than patched row by row.
+Each figure comes from two or three runs, with Windows file caching enabled. `DEKZER_TRACE_DISCOVERY=1` now also reports the number of batches and the interface time spent applying them. Rebuilding the list for each batch takes well under a frame at these sizes, so the list is still projected in full rather than patched row by row.
 
 Interaction checks, driven through window messages:
 
@@ -79,7 +79,7 @@ Interaction checks, driven through window messages:
 - **During discovery:** a search narrowed the list as it grew and restored all 4,302 entries when cleared. With Title sorted and the list scrolled, the top row stayed in place while about 3,000 more entries were sorted in around it. Albums / CDs and All Tracks switched while discovery continued. Choosing the `C:` Place canceled the scan. Refresh, and Include Subfolders on Music, left the tree unchanged in 20 and 43 sampled frames.
 - **Library:** the archive added to the library showed 108 discs and 2,123 entries in its collection. A like and a three-star rating on two CUE chapters, a new playlist and playback from the album all worked. Reveal in Folder opened the chapter's `CD1` folder with the chapter selected and both marks shown, while playback continued.
 
-[Folder without recordings](evidence/folder-without-recordings.png) · [Folder as a collection](evidence/folder-as-collection.png) · [Reveal in Folder](evidence/reveal-in-folder.png) · [Unreadable recordings](evidence/unreadable-recordings.png)
+[Folder without recordings](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/folder-without-recordings.png) · [Folder as a collection](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/folder-as-collection.png) · [Reveal in Folder](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/reveal-in-folder.png) · [Unreadable recordings](evidence/unreadable-recordings.png)
 
 ## Release boundary
 

@@ -2,7 +2,7 @@
 
 **Library** holds the indexed collections, Artists, Releases, Favorites, Recently Played and playlists. **Locations** holds the Places. Each Place expands to show its own folders. A multi-disc album appears as one release with its discs beneath it. **Play Release** plays them in order.
 
-![Locations revealing a CD opened from the address bar](evidence/locations-reveal.png)
+[Locations revealing a CD opened from the address bar](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/locations-reveal.png)
 
 ## Locations
 
@@ -12,7 +12,7 @@ C:, Downloads, Music, other available drives and your own Places are roots of on
 
 ## What counts as a release
 
-A **disc** is a CUE program or a tagged album in one folder. Global **Releases** includes single-disc albums, singles and EPs, CUE programs, and authored groups of multiple discs. Disqro groups discs when one of these rules applies.
+A **disc** is a CUE program or a tagged album in one folder. Global **Releases** includes single-disc albums, singles and EPs, CUE programs, and authored groups of multiple discs. Dekzer groups discs when one of these rules applies.
 
 - **Disc folders.** A folder whose music lives entirely in subfolders named as discs, such as `CD1`, `CD 2`, `Disc 3` or `CD1 - Electronic Overdrive`. Each disc folder holds exactly one disc, the numbers run from 1 without gaps, and a disc tag, if present, agrees with its folder.
 - **Disc tags.** Tagged discs in one folder that share an album and are numbered 1 to n by their disc tags, with no untagged disc of that album beside them.
@@ -31,7 +31,7 @@ In the default collection order, each release occupies the position of its first
 
 The release introduction scrolls with the tracks beneath the navigation toolbar. Click **Play** or the artwork to play the complete release. The playlist-add icon opens the playlist destinations. Each CD in a multi-disc release has a compact divider. Hover over a track or focus its Favorite control to see its current state. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
 
-![A collection's releases with their CDs](evidence/release-overview.png)
+[A collection's releases with their CDs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/release-overview.png)
 
 ## Release page comparisons
 
@@ -57,7 +57,7 @@ At the minimum 294-pixel browser width, the title, artist credit and CD subtitle
 
 Play CD and Play Release replace the queue, turn shuffle off and repeat-one off, and give every chapter its own queue occurrence. Repeat All still repeats the whole queue. Opening a release, a CD, the collection or a folder, Back, Forward and expanding folders never change the queue or what plays.
 
-![Play Release on the release page: CD 2 follows CD 1 in the table and the queue](evidence/release-playback.png)
+[Play Release on the release page: CD 2 follows CD 1 in the table and the queue](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/release-playback.png)
 
 ## Ownership and storage
 
@@ -78,7 +78,7 @@ An optimized build ran on Windows 11 Pro build 26300 at 150% scaling with isolat
 
 Formatting, warnings-denied Clippy and all 69 default tests passed. New tests cover the release rules and the cases that must stay apart, the order of release rows, the indexed release listing, search within a release page, likes surviving a rescan, and the queue boundary between two discs.
 
-![A CD of a release, with the release in the address bar](evidence/release-cd-page.png)
+[A CD of a release, with the release in the address bar](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/release-cd-page.png)
 
 ## Not covered
 

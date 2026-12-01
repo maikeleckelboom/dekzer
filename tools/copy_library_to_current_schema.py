@@ -87,7 +87,7 @@ def copy_profile(source, destination):
     library = source / "library.sqlite3"
     if not library.is_file():
         raise ValueError("The source profile has no library.sqlite3")
-    with tempfile.TemporaryDirectory(prefix="disqro-library-copy-", dir=destination.parent) as temp:
+    with tempfile.TemporaryDirectory(prefix="dekzer-library-copy-", dir=destination.parent) as temp:
         staging = Path(temp) / "profile"
         staging.mkdir()
         unavailable = copy_library(library, staging / library.name)

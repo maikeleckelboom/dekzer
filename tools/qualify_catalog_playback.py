@@ -56,7 +56,7 @@ def detached_catalog(profile):
 
 def journey(exe, test_exe, output):
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     detached_catalog(output)
     folders = output / "Tree fixture"
     folders.mkdir()
@@ -68,7 +68,7 @@ def journey(exe, test_exe, output):
     elapsed = {}
     steps = []
     trace = output / "trace.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     launched = time.monotonic()
     process = launch(exe, output, settings)
     try:

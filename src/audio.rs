@@ -429,7 +429,7 @@ impl Transport {
         let is_quiet = quiet.clone();
         let (wake, changed) = async_channel::bounded(1);
         std::thread::Builder::new()
-            .name("disqro-transport".into())
+            .name("dekzer-transport".into())
             .spawn(move || {
                 let mut engine = Engine {
                     volume,
@@ -944,7 +944,7 @@ fn qualification_output_settings() -> Result<kira::backend::cpal::CpalBackendSet
     if !silent_qualification() {
         return Ok(CpalBackendSettings::default());
     }
-    let Ok(value) = std::env::var("DISQRO_QUALIFY_BUFFER_FRAMES") else {
+    let Ok(value) = std::env::var("DEKZER_QUALIFY_BUFFER_FRAMES") else {
         return Ok(CpalBackendSettings::default());
     };
     let frames: std::num::NonZeroU32 =

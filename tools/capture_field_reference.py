@@ -67,8 +67,8 @@ def capture(args, case):
     panel = profile["layout"]["center"]["children"][1]["children"][0]
     panel["info"]["panel"]["state"] = dict(axes=axes, ink=ink, statistics=False)
     (folder / "workspace-v1.json").write_text(json.dumps(profile))
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(folder), DISQRO_REFERENCE_DPI=str(dpi),
-               DISQRO_PLAYBACK_TRACE=str(folder / "trace.csv"))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(folder), DEKZER_REFERENCE_DPI=str(dpi),
+               DEKZER_PLAYBACK_TRACE=str(folder / "trace.csv"))
     player = subprocess.Popen([str(args.exe), "--qualify-silent", str(source)], env=env)
     hwnd = None
     try:

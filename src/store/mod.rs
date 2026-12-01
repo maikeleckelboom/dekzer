@@ -1,4 +1,4 @@
-//! Disqro's persistent music library.
+//! Dekzer's persistent music library.
 //!
 //! The database holds three kinds of data with different lifetimes:
 //!

@@ -13,7 +13,7 @@ use std::{
 };
 
 /// How the close button behaves. The preference defaults to off,
-/// so closing Disqro quits it unless the listener asks otherwise.
+/// so closing Dekzer quits it unless the listener asks otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowPrefs {
@@ -96,7 +96,7 @@ impl Default for Profile {
     }
 }
 pub fn location() -> Option<PathBuf> {
-    std::env::var_os("DISQRO_PROFILE_DIR")
+    std::env::var_os("DEKZER_PROFILE_DIR")
         .map(PathBuf::from)
         .or_else(|| {
             // Tests can opt into a fixture profile. They must never use the
@@ -104,7 +104,7 @@ pub fn location() -> Option<PathBuf> {
             if cfg!(test) {
                 return None;
             }
-            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Disqro"))
+            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Dekzer"))
         })
         .map(|p| p.join("workspace-v1.json"))
 }
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn the_workspace_state_round_trips() {
         let closed = ClosedPanel {
-            key: "disqro.library".into(),
+            key: "dekzer.library".into(),
             record: PanelRecord {
                 id: Some(InstanceId(9)),
                 ..Default::default()

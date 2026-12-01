@@ -480,7 +480,7 @@ fn first_checkpoint_can_follow_an_already_verified_move() {
 #[ignore = "one million occurrence qualification dataset"]
 fn listening_scale() {
     use gpui_kit::block_on as blocking;
-    let export = std::env::var_os("DISQRO_LISTENING_SCALE_DIR").map(std::path::PathBuf::from);
+    let export = std::env::var_os("DEKZER_LISTENING_SCALE_DIR").map(std::path::PathBuf::from);
     let dir = match &export {
         Some(directory) => tempfile::Builder::new()
             .prefix("listening-scale-")

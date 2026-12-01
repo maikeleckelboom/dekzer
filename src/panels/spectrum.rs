@@ -23,7 +23,7 @@ mod plot;
 use plot::Plot;
 
 pub static TYPE: PanelType = PanelType {
-    key: "disqro.spectrum",
+    key: "dekzer.spectrum",
     minimum_content: size(224., 128.),
     title: "Spectrum",
     instances: Instances::Multiple,

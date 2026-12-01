@@ -1,4 +1,4 @@
-"""Capture Disqro's interface slices and open menus for design review.
+"""Capture Dekzer's interface slices and open menus for design review.
 
 Seeds the reference fixture library, opens the Listening workspace in a
 silent, private Windows desktop, starts playback and saves the whole window
@@ -9,7 +9,7 @@ player actions) and captures it open, and repeats the window in a narrow
 layout. Every input goes only to the window this
 run creates; the listener's own profile is untouched.
 
-    python tools/capture_design_slices.py <disqro.exe> <test.exe> <output>
+    python tools/capture_design_slices.py <dekzer.exe> <test.exe> <output>
 """
 import argparse
 import ctypes as C

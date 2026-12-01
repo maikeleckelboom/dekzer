@@ -1,4 +1,4 @@
-# Disqro engineering
+# Dekzer engineering
 
 - Use American English in first-party code, interface copy, documentation, and diagnostics.
 - Keep one current data model, persistence contract, and implementation per concern. Remove superseded paths, adapters, aliases, historical workspace readers, migrations, and feature flags when their replacements land. Update their callers and tests together.

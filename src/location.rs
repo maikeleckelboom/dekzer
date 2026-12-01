@@ -423,9 +423,9 @@ mod tests {
         );
         assert!(parse("Music\\Albums").is_err());
         assert!(parse("").is_err());
-        unsafe { std::env::set_var("DISQRO_TEST_ROOT", "E:\\Rips") };
+        unsafe { std::env::set_var("DEKZER_TEST_ROOT", "E:\\Rips") };
         assert_eq!(
-            parse("%DISQRO_TEST_ROOT%\\CD1").unwrap(),
+            parse("%DEKZER_TEST_ROOT%\\CD1").unwrap(),
             PathBuf::from("E:\\Rips\\CD1")
         );
     }

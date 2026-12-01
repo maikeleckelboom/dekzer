@@ -22,7 +22,7 @@ from qualify_spectrum import Memory, screenshot
 
 def fixture(test_exe, output):
     subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     with sqlite3.connect(output / "library.sqlite3") as db:
         tracks = [r[0] for r in db.execute("SELECT id FROM tracks ORDER BY id")]
         for album, folder in db.execute("SELECT id,folder FROM albums").fetchall():
@@ -46,7 +46,7 @@ def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
     playlist = fixture(test_exe, output)
     trace = output / "playback.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, output, layout(playlist))
     try:
         hwnd = click(process, "Play Playlist")

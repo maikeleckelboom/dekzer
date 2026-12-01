@@ -588,7 +588,7 @@ impl Handle {
     pub fn spawn(path: PathBuf, dir: PathBuf) -> Self {
         let (tx, rx) = async_channel::unbounded::<Job>();
         std::thread::Builder::new()
-            .name("disqro-identities".into())
+            .name("dekzer-identities".into())
             .spawn(move || {
                 let mut ledger = Ledger::open(&path, dir).map_err(|e| format!("{e:#}"));
                 while let Ok(job) = rx.recv_blocking() {

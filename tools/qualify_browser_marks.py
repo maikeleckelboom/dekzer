@@ -33,7 +33,7 @@ def rating_membership(exe, output, database, root, track):
     settings = profile(root, 540, query="title:Opening")
     current = settings["layout"]["center"]["children"][2]["children"][0]["info"]["panel"]["state"]["current"]
     current.update(location={"Playlist": playlist}, query="rating:5")
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(output / "rating-playback.csv")
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(output / "rating-playback.csv")
     process = launch(exe, output, settings)
     try:
         hwnd, title = wait_for(process, "Opening Notes")
@@ -67,7 +67,7 @@ def rapid_physical_marks(exe, output, database, root, track):
     current = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]["current"]
     current.update(location={"Folder": str(Path(source).parent)}, query="title:Opening")
     trace = output / "physical-marks.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     process = launch(exe, output, settings)
     try:
         hwnd, title = wait_for(process, "Opening Notes")
@@ -110,11 +110,11 @@ def exercise(exe, test_exe, output, baseline):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "presentation-root.txt").read_text())
     database = output / "library.sqlite3"
     trace = output / "playback.csv"
-    os.environ["DISQRO_PLAYBACK_TRACE"] = str(trace)
+    os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     settings = profile(root, 540, query="title:Opening")
     panes = settings["layout"]["center"]["children"]
     with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as db:

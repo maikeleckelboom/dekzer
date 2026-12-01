@@ -10,7 +10,7 @@ change in refinement status could invalidate the retained scene.
 The Waveform Native planner now predicts demand at the selected resolution for
 every evidence kind. The shared store schedules visible work across panels
 before deadline-ordered read-ahead, and caches speculative completions without
-invalidating the scene. Disqro keeps independent detail and overview decoder
+invalidating the scene. Dekzer keeps independent detail and overview decoder
 cursors while interleaving their work on the same analysis thread. A source
 generation change releases old view demand, and cancellation releases a
 reservation without recording the missing output as a decode failure.
@@ -37,7 +37,7 @@ FLAC or CUE fixture.
 
 ```powershell
 cargo build --locked --release --features qualification
-python -B tools/qualify_waveform_motion.py target/release/disqro.exe <source.cue> <output> --residency --panels 2 --reverse
+python -B tools/qualify_waveform_motion.py target/release/dekzer.exe <source.cue> <output> --residency --panels 2 --reverse
 ```
 
 Use `--reactive` for the same build with read-ahead disabled and `--warm-from`
@@ -84,7 +84,7 @@ machine.
 
 ## Regression checks
 
-The Disqro release suite passed 234 tests, and strict Clippy passed. The
+The Dekzer release suite passed 234 tests, and strict Clippy passed. The
 Waveform Native synthetic Stroke gate passed all 12 cases. The 103 frozen
 D3D11 renders were byte-identical to the earlier skipped-cell correction
 replay. The frozen gate reported the same 20 differences against the older

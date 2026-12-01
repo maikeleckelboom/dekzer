@@ -6,7 +6,7 @@ then cut to that chapter alone and, optionally, an unrelated recording, and
 the player restored. In the Track perspective the waveform must end where
 the chapter ends. With --full-cd the authored program continues instead.
 
-    python tools/capture_timeline_boundary.py <disqro.exe> <output> [--unrelated] [--full-cd]
+    python tools/capture_timeline_boundary.py <dekzer.exe> <output> [--unrelated] [--full-cd]
 """
 import argparse
 import json
@@ -24,8 +24,8 @@ from qualify_waveform_scrub import rows, synthetic_cue, wait_for
 
 
 def launch(exe, output, source=None):
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(output),
-               DISQRO_PRESENTATION_STAGES=str(output / "stages.csv"))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(output),
+               DEKZER_PRESENTATION_STAGES=str(output / "stages.csv"))
     command = [str(exe), "--qualify-silent"] + ([str(source)] if source else [])
     log = (output / "player.log").open("a", encoding="utf-8")
     return subprocess.Popen(command, env=env, stdout=log, stderr=log)

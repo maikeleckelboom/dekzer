@@ -1,4 +1,4 @@
-"""Join Disqro frame timing to a PresentMon v1 foreground capture."""
+"""Join Dekzer frame timing to a PresentMon v1 foreground capture."""
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict

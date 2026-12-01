@@ -12,7 +12,7 @@ The independent consumer and three same-reader API tests built in Ubuntu 26.04 u
 
 The original product's additional AAC stress signal produces larger history-dependent differences on fast seeks. On both main and the candidate the maximum absolute difference at frame 20,000 was 0.147037. On the candidate the 1,024-frame comparison had RMS error 0.01635 at the requested coordinate versus at least 0.06440 for either adjacent coordinate. Complete sequential decoding of that signal differed from FFmpeg by at most 0.000011. Sample-for-sample analysis of AAC should decode from the origin. These signal-dependent results qualify the smaller error observed in the normal corpus.
 
-The locked workspace suite passed **258 Disqro tests and three core contract tests**. Nineteen opt-in product workloads are outside the default suite. Separate runs covered encoded-format playback/seeking, source-worker performance, long-file waveform analysis and the six-figure catalog. Tests for queue occurrences, identity, CUE chapter joins, mixed source rates, saved state, stale source evidence and waveform agreement remained part of the product suite.
+The locked workspace suite passed **258 Dekzer tests and three core contract tests**. Nineteen opt-in product workloads are outside the default suite. Separate runs covered encoded-format playback/seeking, source-worker performance, long-file waveform analysis and the six-figure catalog. Tests for queue occurrences, identity, CUE chapter joins, mixed source rates, saved state, stale source evidence and waveform agreement remained part of the product suite.
 
 ## Native Windows
 
@@ -67,12 +67,12 @@ python -B tools/qualify_media.py target/release/examples/inspect.exe NEW_CORPUS
 cargo test --release --locked encoded_formats_open_decode_and_seek -- --ignored --nocapture
 cargo test --release --locked six_figure_collection_projection -- --ignored --nocapture
 cargo build --locked --release --features qualification --target-dir .local/native
-python -B tools/qualify_media_playback.py .local/native/release/disqro.exe NEW_PROFILE_ROOT AUDIO_FILES
-python -B tools/qualify_waveform_scrub.py .local/native/release/disqro.exe NEW_SCRUB_RUN
-python -B tools/qualify_catalog_playback.py .local/native/release/disqro.exe TEST_EXECUTABLE NEW_CATALOG_RUN
+python -B tools/qualify_media_playback.py .local/native/release/dekzer.exe NEW_PROFILE_ROOT AUDIO_FILES
+python -B tools/qualify_waveform_scrub.py .local/native/release/dekzer.exe NEW_SCRUB_RUN
+python -B tools/qualify_catalog_playback.py .local/native/release/dekzer.exe TEST_EXECUTABLE NEW_CATALOG_RUN
 ```
 
-Use a new output directory per run. The corpus tool retains inputs and a JSON result for each case. The Windows large-file case uses NTFS sparse-file control. The native tools require the existing Python image and accessibility tooling. Supply files of at least ten seconds for the three-interval native observer. The standalone package also builds outside the Disqro workspace with CMake and a C/C++ compiler for the pinned libopus dependency.
+Use a new output directory per run. The corpus tool retains inputs and a JSON result for each case. The Windows large-file case uses NTFS sparse-file control. The native tools require the existing Python image and accessibility tooling. Supply files of at least ten seconds for the three-interval native observer. The standalone package also builds outside the Dekzer workspace with CMake and a C/C++ compiler for the pinned libopus dependency.
 
 To repeat the worker and waveform comparison use `python -B tools/benchmark_media.py BASELINE_TEST CANDIDATE_TEST FIXTURE_DIRECTORY NEW_RESULTS`. The tool generates matching FLAC and CUE workloads if the fixture directory does not exist. In a disposable baseline checkout, add the opt-in `src/media_bench.rs` test module and map its `PlaybackReader` import to `recording::Recording`. Both executables come from `cargo test --locked --release --no-run`. The three worker trials alternate execution order. Each waveform run uses its own initially empty cache and then reads it warm.
 

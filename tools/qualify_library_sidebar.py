@@ -22,7 +22,7 @@ from ctypes import wintypes as W
 
 def library_state(profile_path):
     def walk(node):
-        if node["panel_name"] == "disqro.library":
+        if node["panel_name"] == "dekzer.library":
             yield node["info"]["panel"]["state"]
         for child in node["children"]:
             yield from walk(child)
@@ -61,7 +61,7 @@ def location(output):
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     results = {}
     process = launch(exe, output, profile(root, 1000))

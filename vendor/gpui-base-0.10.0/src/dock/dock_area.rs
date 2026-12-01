@@ -1,4 +1,4 @@
-// Disqro change: propagate operating sizes through visible dock groups and splits.
+// Dekzer change: propagate operating sizes through visible dock groups and splits.
 //! The dock area: the trees, the entity cache that mirrors them, and the
 //! reconciliation that keeps the two in step.
 

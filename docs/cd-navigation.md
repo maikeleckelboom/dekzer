@@ -2,7 +2,7 @@
 
 **All Tracks** groups a recursive folder or indexed collection by disc. Double-click a section header, or select it and press Enter, to open the CD. Search keeps the headers of matching discs. Clicking a column heading sorts across the collection. The third click restores the grouped order. **Albums / CDs** remains the disc overview.
 
-![The collection between two CDs](evidence/cd-sections.png)
+[The collection between two CDs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/cd-sections.png)
 
 ## Previous and Next
 
@@ -35,7 +35,7 @@ When automatic continuation encounters an unavailable source or decoder failure,
 
 Continue reuses the first available queued occurrence of each required chapter and creates only missing entries. All other upcoming entries keep their relative order, including intentional repeats. If the continuation is already correct, a second invocation leaves the queue revision unchanged. When there are chapters to continue, the operation disables shuffle and repeat-one. Saved playlists keep their entries and ordering.
 
-![Two search matches on different CDs while one plays](evidence/cd-search-playback.png)
+[Two search matches on different CDs while one plays](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/cd-search-playback.png)
 
 ## Ownership and navigation
 
@@ -49,7 +49,7 @@ Up follows the same hierarchy as the breadcrumb. From a CD it selects the CD sec
 
 Workspace saves store logical keys and viewport positions. Each browser retains up to 100 visits per history direction and 100 recent locations. Archived selections share a per-browser budget of 128 Ki selected keys and prioritize recent visits. A selection over that budget can keep its primary row and viewport when archived. Each browser also owns its subfolder preferences. A newly opened browser starts from the current defaults. Live indexed tracks can follow verified relocation by database ID. Saved queues retain their original file and chapter locators across restarts.
 
-![Queue chapter nine selected while chapter seven plays](evidence/cd-queue-reveal.png)
+[Queue chapter nine selected while chapter seven plays](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/cd-queue-reveal.png)
 
 ## Collection returns and Now Playing
 
@@ -65,9 +65,9 @@ The same breadcrumb now places VII CD 2 at the top. Up selects CD 2 inside relea
 
 | Production breadcrumb | Corrected breadcrumb |
 | --- | --- |
-| ![Collection returns to XV while VII CD 2 plays](evidence/context-navigation/breadcrumb-before.webp) | ![Collection reveals VII CD 2 and marks chapter 9](evidence/context-navigation/breadcrumb-after.webp) |
+| [Collection returns to XV while VII CD 2 plays](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/context-navigation/breadcrumb-before.webp) | [Collection reveals VII CD 2 and marks chapter 9](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/context-navigation/breadcrumb-after.webp) |
 
-![The artwork action selects the playing chapter in the collection](evidence/context-navigation/playing-in-collection.webp)
+[The artwork action selects the playing chapter in the collection](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/context-navigation/playing-in-collection.webp)
 
 In a split workspace, the left browser kept its `injected` filter, descending title sort, selected chapter and viewport through a natural CUE boundary. The right browser stayed on XV. Both visits and histories survived a native restart. A separate indexed playlist held two offscreen occurrences of the same chapter after 324 other entries. The artwork selected its first occurrence. **Show in Library** opened the indexed CD. Holding a fixture database write lock delayed the lookup behind a queued edit. A subsequent row click and a separate Back navigation each retained their destination after the lock was released. Returning from an indexed release to a title-sorted collection preserved a filter that hid CD 1 and selected the first matching CD 2 track. The checks compared saved queue entries before and after navigation.
 
@@ -79,19 +79,19 @@ The optimized Windows app ran at 150% scaling with isolated profiles and muted o
 
 A second pass on the real collection visited a playlist and Downloads during playback. Back restored the playlist, then VII CD 2 and its exact bookmark. The player artwork revealed the playing CUE chapter from the playlist. Back returned to that playlist and the queue entries stayed identical.
 
-![Thunderdome VIII CD 1 while Thunderdome VII CD 2 continues playing](evidence/navigation-continuity/thunderdome-next-cd.webp)
+[Thunderdome VIII CD 1 while Thunderdome VII CD 2 continues playing](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/thunderdome-next-cd.webp)
 
-The fixture placed a two-disc CUE release, a single-disc CUE release three folders deep, and a three-disc release of individual WAV files into one recursive scope. An empty directory and a CUE with a missing image contributed no steps. Traversal reached both boundaries in both directions. Back and Forward restored the previous visits. A direct sequence revisit returned to chapter 30 at its original viewport, anchored to chapter 17 with a 24.67 px offset. By then chapter 33 was playing on a separate row. The test compared the saved queue entries, stable row identity, viewport anchor, and offset. The available destination tooltip named VIII CD 1 on the final step out of VII CD 2. [Tooltip capture](evidence/navigation-continuity/thunderdome-next-cd-tooltip.webp) · [VI CD 2 breadcrumb](evidence/navigation-continuity/thunderdome-previous-cd.webp)
+The fixture placed a two-disc CUE release, a single-disc CUE release three folders deep, and a three-disc release of individual WAV files into one recursive scope. An empty directory and a CUE with a missing image contributed no steps. Traversal reached both boundaries in both directions. Back and Forward restored the previous visits. A direct sequence revisit returned to chapter 30 at its original viewport, anchored to chapter 17 with a 24.67 px offset. By then chapter 33 was playing on a separate row. The test compared the saved queue entries, stable row identity, viewport anchor, and offset. The available destination tooltip named VIII CD 1 on the final step out of VII CD 2. [Tooltip capture](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/thunderdome-next-cd-tooltip.webp) · [VI CD 2 breadcrumb](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/thunderdome-previous-cd.webp)
 
-With `DISQRO_TRACE_DISCOVERY=1`, opening that fixture and taking four CD steps produced one completed 76-track scan despite the missing-CUE warning. The browser restored the original bookmark and kept the queue entries identical.
+With `DEKZER_TRACE_DISCOVERY=1`, opening that fixture and taking four CD steps produced one completed 76-track scan despite the missing-CUE warning. The browser restored the original bookmark and kept the queue entries identical.
 
-![Chapter 30 selected at the saved viewport while chapter 33 plays](evidence/navigation-continuity/fixture-restored-context.webp)
+[Chapter 30 selected at the saved viewport while chapter 33 plays](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/fixture-restored-context.webp)
 
-The indexed fixture exercised both Now Playing menus and the artwork. Library and Locations selected the logical CUE chapter. Revealing chapter 32 from the queue selected it while the paused transport remained on chapter 30. Two side-by-side browsers kept separate filters and histories. After closing and reopening the app, Forward changed the right browser to the single-disc release while the left browser kept the indexed chapter and filter. [Queue reveal](evidence/navigation-continuity/indexed-queue-reveal.webp) · [Split browser after restart](evidence/navigation-continuity/split-browser-restart.webp)
+The indexed fixture exercised both Now Playing menus and the artwork. Library and Locations selected the logical CUE chapter. Revealing chapter 32 from the queue selected it while the paused transport remained on chapter 30. Two side-by-side browsers kept separate filters and histories. After closing and reopening the app, Forward changed the right browser to the single-disc release while the left browser kept the indexed chapter and filter. [Queue reveal](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/indexed-queue-reveal.webp) · [Split browser after restart](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/split-browser-restart.webp)
 
 Physical **Play Collection** played two CUE chapters and crossed into the three-disc release while the browser stayed on CD 2. **Play Release** advanced from CD 1 to CD 2. **Play Only This Track** queued chapter 2 alone. Double-clicking chapter 1 then restored the normal two-chapter CD queue. The native shortcut check drove CD navigation in both directions and invoked Next Release from the focused disc pane.
 
-The split check restored four marked chapters with the original selection anchor and cursor. Opening Liked Tracks in a new tab and moving it into a vertical split kept all three browsers open through resizing. Rapid indexed CD steps finished on the requested disc and rendered its own rows. Back restored the search and sort, and a sidebar visit cleared that browser's Forward stack. Renaming a fixture folder and refreshing changed the next-step order. Its old historical destination reported unavailability, and Forward returned to the surviving disc. [Vertical split and restored range](evidence/navigation-continuity/vertical-split.webp)
+The split check restored four marked chapters with the original selection anchor and cursor. Opening Liked Tracks in a new tab and moving it into a vertical split kept all three browsers open through resizing. Rapid indexed CD steps finished on the requested disc and rendered its own rows. Back restored the search and sort, and a sidebar visit cleared that browser's Forward stack. Renaming a fixture folder and refreshing changed the next-step order. Its old historical destination reported unavailability, and Forward returned to the surviving disc. [Vertical split and restored range](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/navigation-continuity/vertical-split.webp)
 
 Formatting, Clippy with warnings denied, the debug and release Windows builds, and all 131 default tests passed. The separate six-figure test scanned 100,089 tracks in 1.52 s, grouped 1,011 discs in 40 ms, and ran its filtered query in 53 ms on the local Windows machine. The codec decode and seek test passed. The sequence regression also rebuilds an order of 1,011 destinations and verifies neighbor lookup after reordering.
 

@@ -20,7 +20,7 @@ from ctypes import wintypes as W
 
 
 def panel(name, identity, **state):
-    return dict(panel_name="disqro." + name, children=[], info=dict(panel=dict(id=identity, state=state)))
+    return dict(panel_name="dekzer." + name, children=[], info=dict(panel=dict(id=identity, state=state)))
 
 
 def tabs(*children):
@@ -76,13 +76,13 @@ def close(process):
     except subprocess.TimeoutExpired:
         process.terminate()
         process.wait(5)
-        raise RuntimeError("Disqro did not close and save the fixture workspace")
+        raise RuntimeError("Dekzer did not close and save the fixture workspace")
 
 
 def launch(exe, output, settings=None):
     desktop = verify_worker()
     output = output.resolve(strict=True)
-    personal = (Path(os.environ["LOCALAPPDATA"]) / "Disqro").resolve()
+    personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
     if output == personal or personal in output.parents:
         raise RuntimeError("Qualification requires an isolated profile")
     if settings is not None:
@@ -90,13 +90,13 @@ def launch(exe, output, settings=None):
     with (output / "native.log").open("ab") as log:
         log.write(f"Private desktop {desktop}, silent profile {output.name}\n".encode())
         log.flush()
-        return subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DISQRO_PROFILE_DIR=str(output)),
+        return subprocess.Popen([exe, "--qualify-silent"], env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 
 
 def browser_states(profile_path):
     def walk(node):
-        if node["panel_name"] == "disqro.browser":
+        if node["panel_name"] == "dekzer.browser":
             yield node["info"]["panel"]
         for child in node["children"]:
             yield from walk(child)
@@ -152,7 +152,7 @@ def favorites_journey(exe, output):
 
     workspace = json.loads(workspace_file.read_text(encoding="utf-8"))
     def set_selection(node):
-        if node["panel_name"] == "disqro.browser":
+        if node["panel_name"] == "dekzer.browser":
             current = node["info"]["panel"]["state"]["current"]
             if current["location"] == "Liked":
                 first = dict(Key=selected[0][0])
@@ -183,7 +183,7 @@ def toolbar_geometry(hwnd):
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $ErrorActionPreference = 'Stop'
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DISQRO_RESIZE_WINDOW)
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_RESIZE_WINDOW)
 foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     foreach ($entry in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)) {
@@ -198,7 +198,7 @@ foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
 """
     probe = subprocess.run(
         ["powershell", "-NoProfile", "-Command", script],
-        env=dict(os.environ, DISQRO_RESIZE_WINDOW=str(hwnd)),
+        env=dict(os.environ, DEKZER_RESIZE_WINDOW=str(hwnd)),
         creationflags=subprocess.CREATE_NO_WINDOW, timeout=15, text=True, capture_output=True,
     )
     if probe.returncode:
@@ -378,7 +378,7 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True)
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     settings = profile(root, 1000)
     browser = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]

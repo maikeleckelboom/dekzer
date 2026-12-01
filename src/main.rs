@@ -50,6 +50,10 @@ mod workspace;
 
 use gpui_kit::{component::TitleBar, prelude::*, *};
 use workspace::*;
+
+const APP_NAME: &str = "Dekzer";
+const APP_ID: &str = "Dekzer.Player";
+
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let mut source = args.next();
@@ -60,7 +64,7 @@ fn main() {
         std::process::exit(2);
     }
     if source.as_deref() == Some(std::ffi::OsStr::new("--qualify-silent")) {
-        if !cfg!(feature = "qualification") || std::env::var_os("DISQRO_PROFILE_DIR").is_none() {
+        if !cfg!(feature = "qualification") || std::env::var_os("DEKZER_PROFILE_DIR").is_none() {
             std::process::exit(2);
         }
         audio::qualify_silently();
@@ -78,6 +82,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
+            cx.set_app_identity(APP_ID, APP_NAME);
             gpui_kit::init(cx);
             #[cfg(windows)]
             cx.set_reduce_motion(system::reduce_motion());
@@ -97,16 +102,16 @@ fn main() {
                     cx,
                 ))),
                 window_min_size: Some(size(px(720.), px(460.))),
-                app_id: Some("Disqro.Player".into()),
+                app_id: Some(APP_ID.into()),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title("Disqro");
+                window.set_window_title(APP_NAME);
                 #[cfg(all(windows, feature = "qualification"))]
                 waveform_qualification::exercise_device_recreation(window, cx);
                 cx.new(|cx| Workspace::new(arg, window, cx))
             })
-            .expect("Could not open Disqro");
+            .expect("Could not open Dekzer");
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

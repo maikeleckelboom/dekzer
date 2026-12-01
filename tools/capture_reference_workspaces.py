@@ -1,4 +1,4 @@
-"""Capture Disqro's reference workspaces in a silent, private Windows desktop.
+"""Capture Dekzer's reference workspaces in a silent, private Windows desktop.
 
 Seeds a fresh fixture library with generated artwork and a synthetic musical
 CD image, then opens the Listening, Library and Analysis reference
@@ -13,7 +13,7 @@ profile is untouched.
 `--scale 100` runs the player DPI-unaware, so it lays out at 96 DPI whatever
 the display's scale.
 
-    python tools/capture_reference_workspaces.py <disqro.exe> <test.exe> <output> [--scale 100|native]
+    python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output> [--scale 100|native]
 """
 import argparse
 import ctypes as C
@@ -141,7 +141,7 @@ def artwork(path, seed):
 def seed(test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
     subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DISQRO_BROWSER_FIXTURE=str(output)), check=True,
+                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
                    stdout=subprocess.DEVNULL)
     library = output / "Reference Library"
     write_mix(library / "Live Set" / "CD 1" / "Source 01.wav", 45)
@@ -182,7 +182,7 @@ def capture(hwnd, path):
 
 def launch(exe, profile, center, scale):
     (profile / "workspace-v1.json").write_text(json.dumps(settings(center)), encoding="utf-8")
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(profile))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile))
     if scale == "100":
         env["__COMPAT_LAYER"] = "DPIUNAWARE"
     with (profile / "native.log").open("ab") as log:
@@ -193,13 +193,13 @@ UIA_PRELUDE = r"""
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DISQRO_WINDOW)
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_WINDOW)
 """
 
 
 def powershell(hwnd, script, **env):
     probe = subprocess.run(["powershell", "-NoProfile", "-Command", UIA_PRELUDE + script],
-                           env=dict(os.environ, DISQRO_WINDOW=str(hwnd), **{k: str(v) for k, v in env.items()}),
+                           env=dict(os.environ, DEKZER_WINDOW=str(hwnd), **{k: str(v) for k, v in env.items()}),
                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, text=True, encoding="utf-8",
                            capture_output=True)
     return probe.stdout.splitlines()
@@ -211,11 +211,11 @@ def named_controls(hwnd, top=-10**6, bottom=10**6):
 $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
 foreach ($e in $all) {
     $b = $e.Current.BoundingRectangle
-    if ($e.Current.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DISQRO_TOP -and $b.Y -lt [int]$env:DISQRO_BOTTOM) {
+    if ($e.Current.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
         "{0}|{1}|{2}|{3}|{4}|{5}" -f $e.Current.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $e.Current.ControlType.ProgrammaticName
     }
 }
-""", DISQRO_TOP=top, DISQRO_BOTTOM=bottom)
+""", DEKZER_TOP=top, DEKZER_BOTTOM=bottom)
     rows = []
     for line in lines:
         name, x, y, width, height, kind = line.rsplit("|", 5)
@@ -380,10 +380,10 @@ def split_journey(exe, output, profile, center, results):
 def focus(hwnd, name):
     """Give keyboard focus to the first control called `name`."""
     lines = powershell(hwnd, r"""
-$c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DISQRO_NAME)
+$c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_NAME)
 $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 if ($e) { $e.SetFocus(); "ok" }
-""", DISQRO_NAME=name)
+""", DEKZER_NAME=name)
     time.sleep(0.3)
     return bool(lines)
 
@@ -391,7 +391,7 @@ if ($e) { $e.SetFocus(); "ok" }
 def selected_tab(hwnd, names):
     """Which of the tabs `names` is selected."""
     lines = powershell(hwnd, r"""
-foreach ($name in (ConvertFrom-Json $env:DISQRO_NAMES)) {
+foreach ($name in (ConvertFrom-Json $env:DEKZER_NAMES)) {
     $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
     $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
     if ($e) {
@@ -399,7 +399,7 @@ foreach ($name in (ConvertFrom-Json $env:DISQRO_NAMES)) {
         if ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p) -and $p.Current.IsSelected) { $name }
     }
 }
-""", DISQRO_NAMES=json.dumps(names))
+""", DEKZER_NAMES=json.dumps(names))
     return lines[0] if lines else None
 
 

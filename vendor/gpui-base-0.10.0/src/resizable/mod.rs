@@ -1,4 +1,4 @@
-// Disqro change: distinguish measured slot extents from preferred resize proportions.
+// Dekzer change: distinguish measured slot extents from preferred resize proportions.
 use std::ops::Range;
 
 use gpui::{Along, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Window, px};

@@ -1,6 +1,6 @@
 # Track and Full CD
 
-In the bottom player, choose **Track** or **Full CD**, or press **Alt+W**. The first view follows the playing chapter. The second shows its position in the authored disc, with chapter boundaries and a highlight over the current chapter. Hover over a chapter to see its title. Disqro remembers the preference and shows the track waveform for a standalone recording.
+In the bottom player, choose **Track** or **Full CD**, or press **Alt+W**. The first view follows the playing chapter. The second shows its position in the authored disc, with chapter boundaries and a highlight over the current chapter. Hover over a chapter to see its title. Dekzer remembers the preference and shows the track waveform for a standalone recording.
 
 These Windows captures show the same paused position in chapter 14 of *Thunderdome X*, CD2. The chapter starts at 52:53.667 on the disc. At 57.250 seconds into the chapter the disc position is 53:50.917. The player displays elapsed whole seconds, so the disc label reads **53:50**.
 
@@ -19,7 +19,7 @@ At 150% Windows scaling the same player fits the minimum 720 × 460 logical clie
 - `timeline::Program` reads authored CUE order including recorded lead-ins, before unavailable recordings are filtered from playback. Each segment has a physical source, a half-open decoded frame interval and a half-open disc time interval in integer nanoseconds. The segment index is its ordinal. Widened integer math converts each source's absolute frame boundaries at its own rate. A join belongs to the following segment. Disc EOF is an exclusive endpoint.
 - Physical pages contain signed stereo extrema and the sum of sample-derived stereo energy. Four measurement cells per CUE tick place every supported chapter edge on an exact decoded frame boundary. Pages end at the trimmed source EOF. The current overview projects these measurements at chapter and disc resolution independently for each source. Finer levels can extend the source cache for future zoom.
 - One cancellable worker prioritizes the active region, publishes bounded geometry and retains at most one analysis decoder. It reuses adjacent pages and committed SQLite data keyed by source path, size, modification time and page. Each page covers four seconds. Batch pruning bounds the cache to 4,159 pages. Pending and unavailable regions have no waveform. Verified silence has a center line.
-- An offline recording retains its place if the same CUE revision has a previously verified decoded duration. An unknown duration disables Full CD and the control explains why. When the playing source changes on disk, Disqro suppresses incompatible waveform data for the open voice. Synthesized gaps contribute no invented samples.
+- An offline recording retains its place if the same CUE revision has a previously verified decoded duration. An unknown duration disables Full CD and the control explains why. When the playing source changes on disk, Dekzer suppresses incompatible waveform data for the open voice. Synthesized gaps contribute no invented samples.
 
 ### Windows qualification
 
@@ -56,6 +56,6 @@ The automated tests compare decoded stereo samples and 1,024 Kira-rendered frame
 
 ### Optional playback trace
 
-Set `DISQRO_PLAYBACK_TRACE` to a new writable CSV path before launch. The non-realtime writer records one row per second for at most 30 minutes. It observes playback commands, voice starts, decode latency, decoder packet intervals, Kira callback CPU samples, errors and UI timings. A long decoder packet interval alone does not establish starvation. Kira does not expose a stream-fill gauge or hardware output timestamps here.
+Set `DEKZER_PLAYBACK_TRACE` to a new writable CSV path before launch. The non-realtime writer records one row per second for at most 30 minutes. It observes playback commands, voice starts, decode latency, decoder packet intervals, Kira callback CPU samples, errors and UI timings. A long decoder packet interval alone does not establish starvation. Kira does not expose a stream-fill gauge or hardware output timestamps here.
 
 The reported intermittent distortion remained unconfirmed. Before adding the new waveform renderer, cold and warm Windows runs played a generated 375 Hz source through 310 resize operations and ten minimize/restore cycles each. Each run used one playback voice, with zero decoder or output-device errors. The highest observed decode durations were 198 and 349 µs. Peak callback CPU samples were 1.8% and 0.9%. In warm process-specific WASAPI loopback, the steady idle, resize and restore windows had zero capture-discontinuity flags and at most 6.36 signed 16-bit PCM counts of tone residual. This is digital-output evidence from short runs. The cause of the listener's intermittent artifact remains open.

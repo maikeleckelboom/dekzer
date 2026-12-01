@@ -1,16 +1,16 @@
 # Playback signal and stereo levels
 
-The master output meter in the title bar measures the samples Disqro sends through Kira’s main mixer, after Disqro’s volume and mute. It lights two rows of segments: RMS, a dimmer run to sample peak and a one-second peak hold. The danger color means a channel reached or exceeded digital full scale during that second. Hover it for sample-peak readings in dBFS. [Meter design](design-foundations.md#shell)
+The master output meter in the title bar measures the samples Dekzer sends through Kira’s main mixer, after Dekzer’s volume and mute. It lights two rows of segments: RMS, a dimmer run to sample peak and a one-second peak hold. The danger color means a channel reached or exceeded digital full scale during that second. Hover it for sample-peak readings in dBFS. [Meter design](design-foundations.md#shell)
 
 ## Observation point
 
 | Stage | What happens |
 | --- | --- |
-| File and demux | The transport opens a Media Core source and selects its default audio stream. The reader resolves codec priming, padding and supported container edits. Disqro resolves CUE intervals against that presentation. |
+| File and demux | The transport opens a Media Core source and selects its default audio stream. The reader resolves codec priming, padding and supported container edits. Dekzer resolves CUE intervals against that presentation. |
 | Decode and PCM | Media Core returns borrowed interleaved f32 blocks in source channel order. The playback adapter trims the logical interval and creates stereo Kira frames. The waveform worker opens its own reader with the same mix and timing policy. [Source and channel contracts](media-core.md) |
-| Streaming voice | Kira feeds a 16,384-source-frame ring. The renderer interpolates at the output rate, applies voice fade and volume, then panning. Disqro’s slider and mute control that voice gain. |
-| Mix and tap | Kira sums routed tracks and voices. Its main track invokes effects in insertion order. Disqro installs one read-only observer here, after summation. |
-| Main output | Kira applies its main-track gain (unity in Disqro), clamps L/R to ±1 and writes f32 output. Mono output averages L and R. Outputs with more than two channels receive zero in the remaining channels. |
+| Streaming voice | Kira feeds a 16,384-source-frame ring. The renderer interpolates at the output rate, applies voice fade and volume, then panning. Dekzer’s slider and mute control that voice gain. |
+| Mix and tap | Kira sums routed tracks and voices. Its main track invokes effects in insertion order. Dekzer installs one read-only observer here, after summation. |
+| Main output | Kira applies its main-track gain (unity in Dekzer), clamps L/R to ±1 and writes f32 output. Mono output averages L and R. Outputs with more than two channels receive zero in the remaining channels. |
 | Windows | CPAL opens the default device through WASAPI shared mode. System volume, the shared engine’s mix, format conversion, endpoint processing and physical output are downstream of the tap. |
 
 The pinned Kira implementation defines the ordering. The two-voice test adds 0.8 and a half-volume 0.8 on the left and measures 1.2 upstream of a −12 dB main gain. The streaming CUE test compares rendered stereo samples around the chapter join against the original PCM. [Streaming voice](https://github.com/tesselode/kira/blob/b0325713c2cf090f980b46246505509f838d48f5/crates/kira/src/sound/streaming/sound.rs) · [Main track](https://github.com/tesselode/kira/blob/b0325713c2cf090f980b46246505509f838d48f5/crates/kira/src/track/main.rs) · [Output renderer](https://github.com/tesselode/kira/blob/b0325713c2cf090f980b46246505509f838d48f5/crates/kira/src/backend/renderer.rs)
@@ -37,7 +37,7 @@ An additional level display can hold its own `SignalMonitor::subscribe()` reader
 - A full decode ring makes Kira’s scheduler sleep. At high source rates the same ring covers less time (about 371 ms at 44.1 kHz or 43 ms at 384 kHz). A gap between decoder calls can therefore mean the buffer was full. Kira can emit zeros when the streaming voice lacks frames and exposes no fill gauge through this API.
 - Contiguous CUE chapters share a voice. Separate-file transitions depend on the transport’s approximately 40 ms polling interval and the next open. This mission makes no physical-file gaplessness guarantee.
 - Kira checks the default device and handles stream changes on a separate manager thread. Initial output failures reach the transport. Recovery includes upstream restart paths that can fail. Hardware disconnection and driver-specific behavior remain separate qualification targets.
-- Setting `DISQRO_PLAYBACK_TRACE` to a **new** writable path enables the existing one-second CSV. Decode time, packet-call gaps, voice starts, accepted commands, position stalls, Kira renderer CPU and device errors help localize contention. Two appended columns cover the maximum absolute error between consecutive voice-position and wall-clock deltas, and handled-error queue losses reported by Kira. Position samples are callback-quantized. A pause or replacement voice resets the comparison. Kira’s CPU ratios time rendering within a callback and travel through a bounded queue. These observations cannot count all endpoint underruns.
+- Setting `DEKZER_PLAYBACK_TRACE` to a **new** writable path enables the existing one-second CSV. Decode time, packet-call gaps, voice starts, accepted commands, position stalls, Kira renderer CPU and device errors help localize contention. Two appended columns cover the maximum absolute error between consecutive voice-position and wall-clock deltas, and handled-error queue losses reported by Kira. Position samples are callback-quantized. A pause or replacement voice resets the comparison. Kira’s CPU ratios time rendering within a callback and travel through a bounded queue. These observations cannot count all endpoint underruns.
 
 ## Windows qualification
 

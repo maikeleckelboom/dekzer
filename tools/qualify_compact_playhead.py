@@ -6,7 +6,7 @@ It reports how often the playhead moves, its steps in device pixels, and
 whether it stops while paused or hidden. With --deck it also opens a
 detailed waveform, so both playheads run on one clock.
 
-    python tools/qualify_compact_playhead.py <disqro.exe> <output> [--deck] [--seconds 6]
+    python tools/qualify_compact_playhead.py <dekzer.exe> <output> [--deck] [--seconds 6]
 """
 import argparse
 import ctypes as C
@@ -102,8 +102,8 @@ def measure(args):
     config["full_cd"] = False
     (args.output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
     stages = args.output / "stages.csv"
-    env = dict(os.environ, DISQRO_PROFILE_DIR=str(args.output), DISQRO_PRESENTATION_STAGES=str(stages),
-               DISQRO_PLAYBACK_TRACE=str(args.output / "trace.csv"))
+    env = dict(os.environ, DEKZER_PROFILE_DIR=str(args.output), DEKZER_PRESENTATION_STAGES=str(stages),
+               DEKZER_PLAYBACK_TRACE=str(args.output / "trace.csv"))
     frequency = counter_frequency()
     phases = {}
     with (args.output / "player.log").open("x", encoding="utf-8") as log:

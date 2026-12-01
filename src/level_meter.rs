@@ -2,7 +2,7 @@
 //! existing visible transport updates (~25 Hz); it owns no timer, audio
 //! buffers or playback commands.
 //!
-//! It reads the tap on Kira's main track: after Disqro's volume and mute,
+//! It reads the tap on Kira's main track: after Dekzer's volume and mute,
 //! before the output clamp and anything Windows does downstream.
 use crate::{
     levels::{Levels, dbfs},

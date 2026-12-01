@@ -27,10 +27,10 @@ MODES = ("baseline", "default", "paint", "posted", "posted-uncached", "early", "
 SCREEN = ("paint", "posted-uncached", "early", "sync-one",
           "waitable-one", "waitable-two", "waitable-double")
 TRACE_ENV = (
-    "DISQRO_PLAYBACK_TRACE", "DISQRO_PRESENTATION_STAGES", "DISQRO_DXGI_TRACE",
-    "DISQRO_GPU_TIMESTAMPS", "DISQRO_QUALIFY_PRESENT_MARKER", "DISQRO_QUALIFY_BUFFER_FRAMES",
-    "DISQRO_QUALIFY_TARGET_FAILURE", "DISQRO_QUALIFY_DEVICE_RECREATION_MS",
-    "DISQRO_RESIDENCY_REACTIVE", "GPUI_DISABLE_DIRECT_COMPOSITION", "GPUI_WINDOWS_PRESENTATION",
+    "DEKZER_PLAYBACK_TRACE", "DEKZER_PRESENTATION_STAGES", "DEKZER_DXGI_TRACE",
+    "WAVEFORM_NATIVE_GPU_TIMESTAMPS", "WAVEFORM_NATIVE_PRESENT_MARKER", "DEKZER_QUALIFY_BUFFER_FRAMES",
+    "DEKZER_QUALIFY_TARGET_FAILURE", "DEKZER_QUALIFY_DEVICE_RECREATION_MS",
+    "DEKZER_RESIDENCY_REACTIVE", "GPUI_DISABLE_DIRECT_COMPOSITION", "GPUI_WINDOWS_PRESENTATION",
 )
 user32.GetForegroundWindow.restype = W.HWND
 user32.GetWindowThreadProcessId.argtypes = (W.HWND, C.POINTER(W.DWORD))
@@ -87,9 +87,9 @@ def launch_player(exe, directory, source, mode, warm_cache, layout="split"):
         shutil.copytree(warm_cache, directory / "Cache")
     env = {key: value for key, value in os.environ.items() if key not in TRACE_ENV}
     env.update(
-        DISQRO_PROFILE_DIR=str(directory),
-        DISQRO_PRESENTATION_STAGES=str(directory / "stages.csv"),
-        DISQRO_DXGI_TRACE=str(directory / "dxgi.csv"),
+        DEKZER_PROFILE_DIR=str(directory),
+        DEKZER_PRESENTATION_STAGES=str(directory / "stages.csv"),
+        DEKZER_DXGI_TRACE=str(directory / "dxgi.csv"),
     )
     if mode not in ("baseline", "default"):
         env["GPUI_WINDOWS_PRESENTATION"] = mode
@@ -281,7 +281,7 @@ def run_capture(args):
         comparison_source=(str(args.comparison_source) if args.comparison_source else None),
         comparison_source_sha256=(digest(args.comparison_source) if args.comparison_source else None),
     ))
-    session = "DisqroJudder-" + uuid4().hex
+    session = "DekzerJudder-" + uuid4().hex
     names = {args.baseline.name, args.candidate.name}
     if args.capture_compositor:
         names.add("dwm.exe")
@@ -369,12 +369,12 @@ def run_capture(args):
 
 def launch_from_window(args):
     root = tk.Tk()
-    root.title("Disqro foreground capture")
+    root.title("Dekzer foreground capture")
     root.geometry("430x155")
     root.attributes("-topmost", True)
     view = ttk.Frame(root, padding=20)
     view.pack(expand=True, fill="both")
-    ttk.Label(view, text="Disqro 240 Hz foreground comparison", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    ttk.Label(view, text="Dekzer 240 Hz foreground comparison", font=("Segoe UI", 12, "bold")).pack(anchor="w")
     ttk.Label(view, text="Start once, then leave the muted test windows in the foreground.",
               wraplength=385).pack(anchor="w", pady=10)
     result = []

@@ -8,7 +8,7 @@ and a restart. Every input goes only to the windows this run creates. The
 prepared library is copied, never opened in place, and original images are
 only read.
 
-    python tools/qualify_identities.py <disqro.exe> <library.sqlite3> <playlist name> <output>
+    python tools/qualify_identities.py <dekzer.exe> <library.sqlite3> <playlist name> <output>
 """
 import argparse
 import ctypes as C
@@ -56,12 +56,12 @@ def sidebar_row(hwnd, label):
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
-$match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DISQRO_LABEL)
+$match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_LABEL)
 $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
 for ($i=0; $i -lt $all.Count; $i++) { $r = $all.Item($i).Current.BoundingRectangle; Write-Output ("{0} {1} {2} {3}" -f [int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height) }
 """
     found = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-                                    env=dict(os.environ, DISQRO_LABEL=label), text=True,
+                                    env=dict(os.environ, DEKZER_LABEL=label), text=True,
                                     creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
     rects = [tuple(map(int, line.split())) for line in found.splitlines() if line.strip()]
     top = min(r[1] for r in rects) + 1

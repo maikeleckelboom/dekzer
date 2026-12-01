@@ -1,6 +1,6 @@
-//! Disqro's view of Waveform Native's shared evidence store.
+//! Dekzer's view of Waveform Native's shared evidence store.
 //!
-//! The engine keys evidence by source identity and revision. Disqro maps
+//! The engine keys evidence by source identity and revision. Dekzer maps
 //! each validated `Source` (path, file stamp, native object, rate, frames)
 //! to an exact engine `SourceKey` and keeps its playback generation fence for
 //! in-flight work: a result computed for an older generation is abandoned.
@@ -147,7 +147,7 @@ impl Work {
 /// Evidence for one view, in the engine's representation.
 pub type Evidence = store::Evidence;
 
-/// The engine store plus Disqro's playback generation fence.
+/// The engine store plus Dekzer's playback generation fence.
 pub struct Store {
     revision: u64,
     evidence: EvidenceStore,
@@ -402,7 +402,7 @@ impl View {
         #[cfg(feature = "qualification")]
         let ahead = {
             static REACTIVE: OnceLock<bool> = OnceLock::new();
-            if *REACTIVE.get_or_init(|| std::env::var_os("DISQRO_RESIDENCY_REACTIVE").is_some()) {
+            if *REACTIVE.get_or_init(|| std::env::var_os("DEKZER_RESIDENCY_REACTIVE").is_some()) {
                 Vec::new()
             } else {
                 ahead

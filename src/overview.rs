@@ -1,4 +1,4 @@
-//! Waveform surfaces in Disqro's views, drawn by Waveform Native.
+//! Waveform surfaces in Dekzer's views, drawn by Waveform Native.
 use gpui_kit::{prelude::*, *};
 use std::{
     ops::Range,

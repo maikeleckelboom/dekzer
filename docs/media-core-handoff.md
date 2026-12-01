@@ -6,4 +6,4 @@ The corrections bind preparation to its request, preserve explicit folder admiss
 
 The [independent qualification report](media-correction-qualification.md) includes the optimized comparison, both 45-case corpora, independent Linux tests, 270 default workspace tests, mixed-file metadata, six native open/drop/restart journeys, catalog and scrub results. One FFmpeg fixture-generation attempt failed and both focused repeats passed. Actual Explorer OLE drag initiation, physical audible latency and unqualified codec profiles remain outside the evidence.
 
-The [principal PR](https://github.com/maikeleckelboom/disqro/pull/49) carries final revision and tree provenance, the production digest and the hosted job results. The next action is owner review for merge authorization.
+The integration PR records the reviewed revision and tree, the production digest, and the hosted job results. [Media Core integration](https://github.com/maikeleckelboom/dekzer/pull/49)
