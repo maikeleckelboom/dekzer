@@ -5,7 +5,7 @@ pub use engine::{ENGINES, Engine, EngineId, Output};
 mod pcm;
 mod reader;
 mod requests;
-pub use reader::AnalysisReader;
+pub use reader::{AnalysisReader, ArtifactState, Availability};
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
 mod spectral;
 mod stems;
@@ -231,6 +231,10 @@ impl Coordinator {
         let id = store::submit(&mut self.inner().db(), token, catalog, members, output)?;
         self.inner().notify();
         Ok(id)
+    }
+    /// Look up the exact engine and output without loading a payload or reopening media.
+    pub fn availability(&self, target: &Target, output: Output) -> Result<Availability> {
+        reader::availability(&self.inner().db(), target, output)
     }
     pub fn status(&self, id: RequestId) -> Result<Status> {
         self.inner().healthy()?;

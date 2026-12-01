@@ -9,6 +9,12 @@ pub const MEMBER_PAGE: usize = 256;
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     Track(i64),
+    /// Half-open source-rate frames relative to this logical recording.
+    Region {
+        recording: i64,
+        first: u64,
+        end: u64,
+    },
     Selection(Vec<i64>),
     Disc(i64),
     Release(i64),
@@ -29,6 +35,10 @@ impl Scope {
                     "Selection must contain 1 to 4096 distinct recordings"
                 );
             }
+            Scope::Region { first, end, .. } => ensure!(
+                *first < *end && *end <= i64::MAX as u64,
+                "Invalid recording region"
+            ),
             Scope::BoundMembers => anyhow::bail!("Direct membership uses submit"),
             _ => {}
         }
@@ -36,14 +46,14 @@ impl Scope {
     }
     fn admits(&self, recording: i64) -> bool {
         match self {
-            Self::Track(id) => *id == recording,
+            Self::Track(id) | Self::Region { recording: id, .. } => *id == recording,
             Self::Selection(ids) => ids.binary_search(&recording).is_ok(),
             _ => true,
         }
     }
     fn expected(&self) -> Option<usize> {
         match self {
-            Self::Track(_) => Some(1),
+            Self::Track(_) | Self::Region { .. } => Some(1),
             Self::Selection(ids) => Some(ids.len()),
             _ => None,
         }
