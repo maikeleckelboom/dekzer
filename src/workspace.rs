@@ -9,6 +9,7 @@
 //! arrangement of panels can close it or interrupt playback.
 #[cfg(all(test, windows))]
 mod media_tests;
+mod output;
 mod recovery;
 mod search;
 mod sidebar;
@@ -16,7 +17,7 @@ pub(crate) mod skin;
 
 use crate::{
     artwork::identity::{Identities, IdentityEvent},
-    audio::Command,
+    audio::{Command, OutputPolicy, Transport},
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
@@ -96,6 +97,7 @@ gpui_kit::actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
+    output::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-w", ToggleWaveform, Some("Dekzer && !Input")),
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
@@ -215,6 +217,8 @@ impl Render for PlayerResize {
 }
 
 pub struct Workspace {
+    transport: Rc<Transport>,
+    output_policy: OutputPolicy,
     services: Services,
     dock: Entity<DockArea>,
     dock_scroll: ScrollHandle,
@@ -284,11 +288,18 @@ impl Workspace {
             writer
         });
         let wave_motion = crate::panels::waveform::Motion::default();
+        let transport = Rc::new(Transport::with_output(
+            volume,
+            listening.clone(),
+            cx.try_global::<crate::musical_analysis::AnalysisHost>()
+                .cloned(),
+            saved.output.clone(),
+        ));
         let player = cx.new(|cx| {
             Player::new(
                 volume,
                 saved.full_cd,
-                listening.clone(),
+                transport.clone(),
                 wave_motion.clone(),
                 cx,
             )
@@ -347,7 +358,7 @@ impl Workspace {
             // The private measurement window must not register for the owner's media keys.
             None
         } else {
-            System::new(events_tx, player.read(cx).sender())
+            System::new(events_tx, transport.sender())
         };
         let subscriptions = vec![
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| {
@@ -447,6 +458,7 @@ impl Workspace {
                     w.push_notification(text.clone(), cx);
                 }
                 PlayerEvent::PlaySelection
+                | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
                 | PlayerEvent::WaveEvidence => {}
             }),
@@ -467,6 +479,8 @@ impl Workspace {
         let search = cx.new(|cx| search::LibrarySearch::new(owner, catalog.clone(), window, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let mut app = Self {
+            transport,
+            output_policy: saved.output,
             services,
             dock,
             dock_scroll: ScrollHandle::default(),
@@ -1209,6 +1223,7 @@ impl Workspace {
         });
         Profile {
             volume: p.saved_volume(),
+            output: self.output_policy.clone(),
             full_cd: p.full_cd,
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
@@ -1403,15 +1418,13 @@ impl Workspace {
         if self.quitting {
             return;
         }
-        let Some(file) = self.profile.clone() else {
-            cx.quit();
-            return;
-        };
+        let file = self.profile.clone();
         self.quitting = true;
         self.save_revision += 1;
         let revision = self.save_revision;
         let mut snapshot = self.snapshot(cx);
-        let commands = self.services.player.read(cx).sender();
+        let commands = self.transport.sender();
+        let shutdown = commands.clone();
         let listening = self.listening.clone();
         // All personal edits issued before Quit must reach SQLite before process exit.
         let flushed = self.services.catalog.read(cx).handle().map(|s| s.drain());
@@ -1427,11 +1440,17 @@ impl Workspace {
                         identities.await?;
                     }
                     snapshot.queue = commands.snapshot()?;
-                    let history = listening.map_or(Ok(()), |writer| {
-                        commands.finish_listening().and_then(|()| writer.barrier())
-                    });
-                    file.commit(revision, &snapshot)?;
-                    history
+                    if let Some(file) = file {
+                        file.commit(revision, &snapshot)?;
+                    }
+                    if let Some(writer) = listening {
+                        // Keep the live voice if an earlier database write has
+                        // failed and the listener chooses to keep Dekzer open.
+                        writer.barrier()?;
+                        commands.finish_listening()?;
+                        writer.barrier()?;
+                    }
+                    anyhow::Ok(())
                 })
                 .await;
             if let Err(error) = result {
@@ -1454,6 +1473,8 @@ impl Workspace {
                     return;
                 }
             }
+            cx.background_spawn(async move { shutdown.shutdown() })
+                .await;
             let _ = this.update(cx, |s, cx| {
                 s.system = None;
                 cx.quit();
@@ -1514,6 +1535,7 @@ impl Workspace {
             .tooltip("Workspace")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
                 let panels = shell.clone();
+                let output = shell.clone();
                 let (reopen, undo, reset) = (shell.clone(), shell.clone(), shell.clone());
                 let (close_to_tray, hide, quit) = (shell.clone(), shell.clone(), shell.clone());
                 menu.min_w(px(248.))
@@ -1546,6 +1568,13 @@ impl Workspace {
                         }),
                     )
                     .separator()
+                    .item(
+                        PopupMenuItem::new("Audio Output…").on_click(move |_, w, cx| {
+                            if let Some(shell) = output.upgrade() {
+                                output::AudioOutput::open(&shell, w, cx);
+                            }
+                        }),
+                    )
                     .item(
                         PopupMenuItem::new("Close to Tray")
                             .checked(prefs.close_to_tray)

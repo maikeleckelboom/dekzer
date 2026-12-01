@@ -5,12 +5,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use kira::{
-    AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween,
+    AudioManager, AudioManagerSettings, Decibels, Tween,
     sound::{
         PlaybackState,
         streaming::{Decoder as StreamDecoder, StreamingSoundData, StreamingSoundHandle},
     },
-    track::MainTrackBuilder,
 };
 
 use std::{
@@ -25,6 +24,11 @@ use std::{
 };
 
 mod clock;
+mod output;
+mod routing;
+
+pub(crate) use output::{ActiveOutput, Endpoint};
+pub(crate) use routing::{OutputPhase, OutputPolicy, OutputStatus};
 
 pub use crate::playback_reader::PlaybackReader;
 pub(crate) use clock::Position as RendererPosition;
@@ -41,7 +45,10 @@ pub struct Status {
     pub duration: f64,
     /// Catalog time is suitable for display before the reader resolves the selected interval.
     duration_advisory: bool,
+    /// Transport intent. A disconnected endpoint can leave this set.
     pub playing: bool,
+    pub output_advancing: bool,
+    pub output: Arc<OutputStatus>,
     pub previous: bool,
     pub next: bool,
     pub error: Option<String>,
@@ -134,6 +141,7 @@ pub(crate) struct ProgramSeek {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum TransportState {
     Playing,
+    Waiting,
     Paused,
     Scrubbing,
     Finished,
@@ -157,6 +165,8 @@ impl Status {
     pub fn playback_state(&self) -> TransportState {
         if self.scrub.is_some() {
             TransportState::Scrubbing
+        } else if self.playing && self.output.active.is_none() {
+            TransportState::Waiting
         } else if self.playing {
             TransportState::Playing
         } else if self.error.is_some() {
@@ -192,6 +202,8 @@ pub enum Command {
     SeekProgram(Box<ProgramSeek>),
     Step(i8),
     Volume(f32),
+    SelectOutput(OutputPolicy),
+    RetryOutput,
     Jump(u64),
     PlayNext(Selection),
     Enqueue(Selection),
@@ -211,6 +223,18 @@ pub enum Command {
 }
 
 impl Command {
+    fn interrupts_preparation(&self) -> bool {
+        self.supersedes_play()
+            || matches!(
+                self,
+                Self::Seek(_)
+                    | Self::SeekTo(_)
+                    | Self::SeekProgram(_)
+                    | Self::SelectOutput(_)
+                    | Self::RetryOutput
+            )
+    }
+
     fn supersedes_play(&self) -> bool {
         matches!(
             self,
@@ -239,6 +263,7 @@ type Slot = Arc<CommandSlot>;
 
 #[derive(PartialEq)]
 enum Coalescing {
+    Output,
     Volume(Option<u64>),
     Seek(Option<u64>),
     Program(Option<u64>, u64, crate::library::TrackList),
@@ -274,6 +299,7 @@ struct Pending {
 impl Pending {
     fn coalescing(&self) -> Option<Coalescing> {
         Some(match &self.command {
+            Command::SelectOutput(_) => Coalescing::Output,
             Command::Volume(_) => Coalescing::Volume(self.entry),
             Command::Seek(_) | Command::SeekTo(_) => Coalescing::Seek(self.entry),
             Command::SeekProgram(seek) => {
@@ -294,12 +320,33 @@ impl Pending {
 pub struct Commands {
     preparation: crate::store::Ticket,
     pub play_request: crate::store::Ticket,
+    shutdown: Arc<Shutdown>,
     pub(crate) scrub_control: Arc<scrub::Control>,
     tx: mpsc::SyncSender<Slot>,
     tail: Arc<Mutex<std::sync::Weak<CommandSlot>>>,
     shared: Arc<Mutex<Shared>>,
 }
+#[derive(Default)]
+struct Shutdown {
+    requested: AtomicBool,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
 impl Commands {
+    /// Called off the UI thread after the workspace save has succeeded.
+    pub fn shutdown(&self) {
+        self.request_shutdown();
+        let thread = self.shutdown.thread.lock().unwrap().take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+
+    fn request_shutdown(&self) {
+        self.shutdown.requested.store(true, Ordering::Release);
+        self.preparation.next();
+    }
+
     pub fn finish_listening(&self) -> Result<()> {
         let (send, receive) = mpsc::sync_channel(1);
         self.send(Command::FinishListening(send))?;
@@ -317,6 +364,7 @@ impl Commands {
                 shared,
                 preparation: Default::default(),
                 play_request: Default::default(),
+                shutdown: Default::default(),
                 scrub_control: Arc::default(),
                 tail: Default::default(),
             },
@@ -365,7 +413,8 @@ impl Commands {
             return Ok(false);
         }
         let supersedes = command.supersedes_play();
-        let pending = Pending {
+        let interrupts = command.interrupts_preparation();
+        let mut pending = Pending {
             preparation: self.preparation.current(),
             command,
             entry,
@@ -377,6 +426,9 @@ impl Commands {
         if let Some(slot) = &previous {
             let mut last = slot.pending.lock().unwrap();
             if last.is_some() {
+                if interrupts {
+                    pending.preparation = self.preparation.next();
+                }
                 *last = Some(pending);
                 return Ok(true);
             }
@@ -391,7 +443,7 @@ impl Commands {
                 anyhow::anyhow!("Playback controls are unavailable.")
             }
         })?;
-        if supersedes {
+        if interrupts {
             accepted.as_mut().unwrap().preparation = self.preparation.next();
         }
         if let Some(previous) = previous.filter(|s| s.is_seek()) {
@@ -413,14 +465,42 @@ pub struct Transport {
     quiet: Arc<AtomicBool>,
     pub changed: async_channel::Receiver<()>,
 }
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.tx.request_shutdown();
+    }
+}
+
 impl Transport {
+    #[cfg(test)]
     pub fn new(
         volume: f32,
         listening: Option<listening::Writer>,
         analysis_host: Option<crate::musical_analysis::AnalysisHost>,
     ) -> Self {
+        Self::with_output(
+            volume,
+            listening,
+            analysis_host,
+            OutputPolicy::SystemDefault,
+        )
+    }
+
+    pub fn with_output(
+        volume: f32,
+        listening: Option<listening::Writer>,
+        analysis_host: Option<crate::musical_analysis::AnalysisHost>,
+        policy: OutputPolicy,
+    ) -> Self {
+        let initial = Status {
+            output: Arc::new(OutputStatus {
+                policy,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let latest = Arc::new(Mutex::new(Shared {
-            status: Status::default(),
+            status: initial.clone(),
             queue: Arc::default(),
         }));
         let (tx, rx) = Commands::channel(latest.clone(), 64);
@@ -432,11 +512,14 @@ impl Transport {
         let quiet = Arc::new(AtomicBool::new(false));
         let is_quiet = quiet.clone();
         let (wake, changed) = async_channel::bounded(1);
-        std::thread::Builder::new()
+        let shutdown = tx.shutdown.clone();
+        let thread = std::thread::Builder::new()
             .name("dekzer-transport".into())
             .spawn(move || {
                 let mut engine = Engine {
                     analysis_host,
+                    status: initial,
+                    routes: Some(routing::Routing::spawn()),
                     volume,
                     preparation,
                     signal: monitor,
@@ -447,7 +530,7 @@ impl Transport {
                 let mut published = 0;
                 let interval = Duration::from_millis(40);
                 let mut next_tick = std::time::Instant::now() + interval;
-                loop {
+                while !shutdown.requested.load(Ordering::Acquire) {
                     let scrubbing = engine.scrubbing.is_some();
                     let interval = if scrubbing {
                         Duration::from_millis(8)
@@ -456,23 +539,18 @@ impl Transport {
                     };
                     next_tick = next_tick.min(Instant::now() + interval);
                     let ticking = engine.status.playing || engine.pause_checkpoint || scrubbing;
-                    let command = if ticking
-                        && !engine.retry_next
-                        && std::time::Instant::now() >= next_tick
-                    {
-                        None
-                    } else if ticking {
-                        match rx.recv_timeout(
-                            next_tick.saturating_duration_since(std::time::Instant::now()),
-                        ) {
-                            Ok(c) => Some(c),
-                            Err(mpsc::RecvTimeoutError::Timeout) => None,
-                            Err(_) => break,
-                        }
+                    let wait = if ticking {
+                        next_tick.saturating_duration_since(Instant::now())
                     } else {
-                        match rx.recv() {
-                            Ok(c) => Some(c),
-                            Err(_) => break,
+                        engine.route_wait()
+                    };
+                    let command = if ticking && !engine.retry_next && wait.is_zero() {
+                        None
+                    } else {
+                        match rx.recv_timeout(wait) {
+                            Ok(slot) => Some(slot),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         }
                     };
                     let mut scrub_admission = false;
@@ -527,6 +605,7 @@ impl Transport {
                 engine.end_voice(End::Shutdown);
             })
             .expect("transport thread");
+        *tx.shutdown.thread.lock().unwrap() = Some(thread);
         Self {
             tx,
             signal,
@@ -575,7 +654,9 @@ struct Engine {
     preparation_generation: u64,
     seeking: Option<Slot>,
     signal: crate::signal::SignalMonitor,
-    device: Option<AudioManager<DefaultBackend>>,
+    device: Option<AudioManager<output::OutputBackend>>,
+    routes: Option<routing::Routing>,
+    activity: Option<(u64, usize, Instant)>,
     voice: Option<OutputVoice>,
     scrub_control: Arc<scrub::Control>,
     scrub_output: Option<scrub::Output>,
@@ -625,6 +706,7 @@ struct OutputState {
     gate: AtomicU8,
     command: AtomicU8,
     volume: AtomicU32,
+    settle_gain: AtomicBool,
     state: AtomicU8,
     cursor: AtomicUsize,
     // The actual contiguous decoded extent, including the voice's seek origin.
@@ -753,6 +835,7 @@ struct ObservedSound {
     rate: f64,
     frames: usize,
     volume: u32,
+    settle_gain: bool,
     cursor: i64,
     clock: Arc<clock::Clock>,
     timing: clock::Writer,
@@ -774,11 +857,18 @@ impl kira::sound::Sound for ObservedSound {
             RESUME => self.handle.resume(Tween::default()),
             _ => {}
         }
-        let volume = self.state.volume.load(Ordering::Relaxed);
-        if volume != self.volume {
+        let settle = self.state.settle_gain.swap(false, Ordering::AcqRel);
+        let volume = self.state.volume.load(Ordering::Acquire);
+        if settle || volume != self.volume {
             self.volume = volume;
-            self.handle
-                .set_volume(db(f32::from_bits(volume)), Tween::default());
+            let mut tween = Tween::default();
+            if settle {
+                self.settle_gain = true;
+                // A fader ramp parked on an offline endpoint may be minutes
+                // old. Start the new endpoint at the session's current level.
+                tween.duration = Duration::ZERO;
+            }
+            self.handle.set_volume(db(f32::from_bits(volume)), tween);
         }
         self.inner.on_start_processing();
     }
@@ -795,6 +885,12 @@ impl kira::sound::Sound for ObservedSound {
         }
         let at = self.progress.as_ref().map(|_| listening::timestamp());
         let was_finished = self.inner.finished();
+        if std::mem::take(&mut self.settle_gain) {
+            // Kira interpolates from the previous gain over the first chunk
+            // even for a zero-duration command. Advance only its parameter
+            // boundary before rendering any source frames on the new route.
+            self.inner.process(&mut [], dt, info);
+        }
         self.inner.process(out, dt, info);
         self.inner.on_start_processing();
         let frames = self.state.decoded.load(Ordering::Acquire);
@@ -903,6 +999,7 @@ impl kira::sound::SoundData for ObservedData {
                 rate,
                 frames,
                 volume: self.volume.to_bits(),
+                settle_gain: false,
                 cursor,
                 clock: clock.clone(),
                 timing: clock::Writer::default(),
@@ -938,34 +1035,6 @@ struct VoiceCredit {
 fn position_us(seconds: f64) -> i64 {
     (seconds * 1_000_000.).round() as i64
 }
-#[cfg(all(windows, feature = "qualification"))]
-fn qualification_output_settings() -> Result<kira::backend::cpal::CpalBackendSettings> {
-    use kira::backend::cpal::{
-        CpalBackendSettings,
-        cpal::{
-            self, BufferSize,
-            traits::{DeviceTrait, HostTrait},
-        },
-    };
-    if !silent_qualification() {
-        return Ok(CpalBackendSettings::default());
-    }
-    let Ok(value) = std::env::var("DEKZER_QUALIFY_BUFFER_FRAMES") else {
-        return Ok(CpalBackendSettings::default());
-    };
-    let frames: std::num::NonZeroU32 =
-        value.parse().context("Invalid qualification buffer size")?;
-    let device = cpal::default_host()
-        .default_output_device()
-        .context("No qualification endpoint")?;
-    let mut config = device.default_output_config()?.config();
-    config.buffer_size = BufferSize::Fixed(frames.get());
-    Ok(CpalBackendSettings {
-        device: Some(device),
-        config: Some(config),
-    })
-}
-
 static SILENT_QUALIFICATION: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 pub fn silent_qualification() -> bool {
@@ -974,15 +1043,6 @@ pub fn silent_qualification() -> bool {
 
 pub fn qualify_silently() {
     SILENT_QUALIFICATION.get_or_init(|| ());
-}
-
-fn output_track(signal: crate::signal::SignalMonitor, silent: bool) -> MainTrackBuilder {
-    let track = MainTrackBuilder::new().with_effect(signal);
-    if silent {
-        track.volume(Decibels::SILENCE)
-    } else {
-        track
-    }
 }
 
 fn db(volume: f32) -> Decibels {
@@ -1075,6 +1135,9 @@ impl Engine {
         self.suppressed_entry = None;
     }
     fn detach_voice(&mut self) {
+        self.retire_voice(false);
+    }
+    fn retire_voice(&mut self, hold_position: bool) {
         if let Some(voice) = &self.voice {
             let state = &voice.state;
             state.gate.fetch_or(CLOSED, Ordering::AcqRel);
@@ -1090,7 +1153,10 @@ impl Engine {
                 }
                 std::thread::yield_now();
             }
-            self.credit_output();
+            let position = self.credit_output();
+            if hold_position {
+                self.update_position(position.min(self.limit));
+            }
         }
         self.credit = None;
         self.pause_checkpoint = false;
@@ -1099,6 +1165,8 @@ impl Engine {
         self.trace_audio();
         self.voice = None;
         self.status.presentation = None;
+        self.status.output_advancing = false;
+        self.activity = None;
         self.status.source_revision = None;
         self.status.source_object = None;
         self.group.clear();
@@ -1251,6 +1319,10 @@ impl Engine {
             self.status.position = position;
         } else {
             self.select(Some(index), position);
+        }
+        if self.routes.is_some() && self.status.output.active.is_none() {
+            self.status.playing = true;
+            return Ok(());
         }
         let mut last = index;
         let mut group = vec![Chapter {
@@ -1613,6 +1685,9 @@ impl Engine {
             self.pause_checkpoint = true;
         }
         self.status.playing = false;
+        if self.routes.is_some() && self.status.output.active.is_none() {
+            self.park_paused_voice();
+        }
         self.credit_output();
         self.flush_occurrence();
     }
@@ -1647,6 +1722,14 @@ impl Engine {
             d.commands.fetch_add(1, Ordering::Relaxed);
         }
         let c = match c {
+            Command::SelectOutput(policy) => {
+                self.request_route(Some(policy));
+                return Ok(());
+            }
+            Command::RetryOutput => {
+                self.request_route(None);
+                return Ok(());
+            }
             Command::BeginWaveScrub(gesture) => return self.begin_wave_scrub(gesture),
             other => other,
         };
@@ -1849,7 +1932,9 @@ impl Engine {
                 self.queue.revision = revision;
                 self.select(self.queue.current, position);
             }
-            Command::BeginWaveScrub(_) => unreachable!("scrub admission was handled above"),
+            Command::BeginWaveScrub(_) | Command::SelectOutput(_) | Command::RetryOutput => {
+                unreachable!("handled before transport edits")
+            }
         }
         Ok(())
     }
@@ -1931,13 +2016,11 @@ impl Engine {
     fn ensure_output(&mut self) -> Result<()> {
         if self.device.is_none() {
             self.device = Some(
-                AudioManager::<DefaultBackend>::new(AudioManagerSettings {
-                    main_track_builder: output_track(
-                        self.signal.clone(),
-                        cfg!(test) || silent_qualification(),
-                    ),
-                    #[cfg(all(windows, feature = "qualification"))]
-                    backend_settings: qualification_output_settings()?,
+                AudioManager::new(AudioManagerSettings {
+                    backend_settings: output::OutputSettings {
+                        signal: self.signal.clone(),
+                        silent: cfg!(test) || silent_qualification(),
+                    },
                     ..Default::default()
                 })
                 .context("Windows audio output is unavailable")?,
@@ -1967,6 +2050,14 @@ impl Engine {
                 gesture.close();
                 return Ok(());
             }
+        }
+        if gesture.ending().is_none()
+            && self.routes.is_some()
+            && self.status.output.active.is_none()
+        {
+            self.status.scrub_error = Some((gesture.id, "No audio output is active.".into()));
+            gesture.close();
+            return Ok(());
         }
         if gesture.ending().is_none() && self.scrub_output.is_none() {
             let ready = self.ensure_output().and_then(|()| {
@@ -2226,26 +2317,6 @@ impl Engine {
         }
         Ok(())
     }
-    fn output_error(&mut self, error: kira::backend::cpal::cpal::Error) -> Result<()> {
-        use kira::backend::cpal::cpal::ErrorKind;
-        if let Some(d) = crate::diagnostics::get() {
-            d.device_errors.fetch_add(1, Ordering::Relaxed);
-        }
-        if matches!(
-            error.kind(),
-            ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
-        ) {
-            return Ok(());
-        }
-        self.retry_next = false;
-        let position = self.credit_output();
-        self.update_position(position.min(self.limit));
-        self.end_voice(End::OutputFailed);
-        self.scrub_output = None;
-        self.device = None;
-        self.discarded_errors = 0;
-        Err(error).context("Windows audio output failed")
-    }
     #[cfg(all(windows, feature = "qualification"))]
     fn trace_audio(&mut self) {
         if let Some(trace) = self.voice.as_mut().and_then(|voice| voice.trace.as_mut()) {
@@ -2256,13 +2327,7 @@ impl Engine {
     fn tick(&mut self) -> Result<()> {
         #[cfg(all(windows, feature = "qualification"))]
         self.trace_audio();
-        while let Some(error) = self
-            .device
-            .as_mut()
-            .and_then(|d| d.backend_mut().pop_error())
-        {
-            self.output_error(error)?;
-        }
+        self.poll_routes()?;
         self.update_scrub()?;
         if self.scrubbing.is_some() {
             // The normal voice can still commit the tail of its pause ramp,
@@ -2311,6 +2376,9 @@ impl Engine {
                     self.flush_occurrence();
                 }
             }
+            return Ok(());
+        }
+        if self.routes.is_some() && self.status.output.active.is_none() {
             return Ok(());
         }
         if std::mem::take(&mut self.retry_next) {

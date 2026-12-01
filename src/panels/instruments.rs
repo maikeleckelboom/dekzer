@@ -142,7 +142,7 @@ impl Instrument {
             });
         }
         let p = self.player.read(cx);
-        let active = self.presented && self.visible && p.status.playing && !self.frozen;
+        let active = self.presented && self.visible && p.status.output_advancing && !self.frozen;
         if active == self.stream.is_some() {
             return;
         }

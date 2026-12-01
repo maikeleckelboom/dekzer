@@ -48,7 +48,9 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
                 .update(cx, |_, w, cx| {
                     let catalog = cx.new(|cx| Catalog::open(None, cx));
                     let folders = cx.new(Folders::new);
-                    let player = cx.new(|cx| Player::new(0., false, None, Default::default(), cx));
+                    let transport = Rc::new(crate::audio::Transport::new(0., None, None));
+                    let player =
+                        cx.new(|cx| Player::new(0., false, transport, Default::default(), cx));
                     let mut new_browser = || {
                         cx.new(|cx| {
                             Browser::new(

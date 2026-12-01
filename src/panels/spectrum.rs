@@ -71,7 +71,7 @@ impl Spectrum {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         let p = self.player.read(cx);
-        let active = self.tab && self.visible && p.status.playing;
+        let active = self.tab && self.visible && p.status.output_advancing;
         if active == self.stream.is_some() {
             return;
         }

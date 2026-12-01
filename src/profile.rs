@@ -57,6 +57,7 @@ pub struct ClosedPanel {
 #[serde(default)]
 pub struct Profile {
     pub volume: f32,
+    pub output: crate::audio::OutputPolicy,
     pub full_cd: bool,
     /// The dock layout, with every panel instance's own state. A layout with
     /// another version is replaced by the default layout.
@@ -82,6 +83,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             volume: 0.65,
+            output: Default::default(),
             full_cd: false,
             layout: None,
             workspace: WorkspaceState::default(),
@@ -224,6 +226,10 @@ mod tests {
             before: Some(InstanceId(4)),
         };
         let p = Profile {
+            output: crate::audio::OutputPolicy::Device {
+                id: "fixture:endpoint-a".into(),
+                name: "USB interface".into(),
+            },
             workspace: WorkspaceState {
                 active: Some(InstanceId(2)),
                 closed: vec![closed.clone()],
@@ -238,6 +244,7 @@ mod tests {
         assert_eq!(back.workspace.closed, vec![closed]);
         assert_eq!(back.workspace.player_height, Some(120.));
         assert_eq!(back.expanded, p.expanded);
+        assert_eq!(back.output, p.output);
     }
     #[test]
     fn retired_player_presentation_keys_are_ignored() {
@@ -249,6 +256,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(p.volume, 0.4);
+        assert_eq!(p.output, crate::audio::OutputPolicy::SystemDefault);
         assert!(p.full_cd);
         let saved = serde_json::to_value(&p).unwrap();
         for key in ["detailed_levels", "wave_layout", "show_levels"] {

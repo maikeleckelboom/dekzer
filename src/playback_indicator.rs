@@ -82,6 +82,7 @@ const HIDDEN_HEIGHT: f32 = 2.;
 pub(crate) enum Playback {
     Playing,
     Paused,
+    Waiting,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -153,7 +154,7 @@ impl AncestorPlayback {
         let state = self.state.filter(|_| self.nearest)?;
         let path: SharedString = match state {
             Playback::Playing => crate::assets::PLAYBACK_PLAY,
-            Playback::Paused => crate::assets::PLAYBACK_PAUSE,
+            Playback::Paused | Playback::Waiting => crate::assets::PLAYBACK_PAUSE,
         }
         .into();
         let marker = canvas(
@@ -201,6 +202,7 @@ pub(crate) fn icon_slot(icon: impl IntoElement) -> Div {
 impl Playback {
     pub(crate) fn of(status: &Status) -> Option<Self> {
         match status.playback_state() {
+            TransportState::Waiting => Some(Self::Waiting),
             TransportState::Playing => Some(Self::Playing),
             TransportState::Paused => Some(Self::Paused),
             // Dragging the playhead keeps the state the gesture began in.
@@ -218,6 +220,7 @@ impl Playback {
         match self {
             Self::Playing => "Now playing",
             Self::Paused => "Paused",
+            Self::Waiting => "Waiting for audio output",
         }
     }
 }
@@ -319,10 +322,10 @@ fn target(shown: Playback, at: f64, reduced: bool) -> Frame {
     std::array::from_fn(|bar| {
         let (width, height, radius, opacity) = match shown {
             Playback::Playing => (STROKE, heights[bar], STROKE / 2., 1.),
-            Playback::Paused if PILLARS.contains(&bar) => {
+            Playback::Paused | Playback::Waiting if PILLARS.contains(&bar) => {
                 (PILLAR_WIDTH, PILLAR_HEIGHT, PILLAR_RADIUS, 1.)
             }
-            Playback::Paused => (STROKE, HIDDEN_HEIGHT, STROKE / 2., 0.),
+            Playback::Paused | Playback::Waiting => (STROKE, HIDDEN_HEIGHT, STROKE / 2., 0.),
         };
         Stroke {
             x: CENTERS[bar] - width / 2.,
@@ -491,7 +494,7 @@ impl PlaybackIndicator {
         }
         Some(match shown {
             Playback::Playing => sprite::Pose::playing(self.animation.time(at)),
-            Playback::Paused => sprite::Pose::Paused,
+            Playback::Paused | Playback::Waiting => sprite::Pose::Paused,
         })
     }
 
@@ -520,8 +523,10 @@ impl PlaybackIndicator {
         };
         self.window = Some(handle);
         self.sprite = std::rc::Rc::downgrade(&sprite);
-        if self.animation.shown == Some(Playback::Paused)
-            && self.animation.transitioning(seconds())
+        if matches!(
+            self.animation.shown,
+            Some(Playback::Paused | Playback::Waiting)
+        ) && self.animation.transitioning(seconds())
             && self.settle.as_ref().is_none_or(Task::is_ready)
         {
             // The transport can sleep as soon as it pauses. This task only

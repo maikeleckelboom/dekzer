@@ -65,6 +65,7 @@ pub enum PlayerEvent {
     Notice(String),
     PlaySelection,
     QueueChanged,
+    OutputChanged,
     WaveChanged,
     WaveEvidence,
     /// Play state, position jumps or availability of Previous and Next.
@@ -126,7 +127,7 @@ pub struct Player {
     pub spectra: crate::spectrum_worker::Hub,
     pub can_start: bool,
     pub play_request: crate::store::Ticket,
-    transport: Transport,
+    transport: Rc<Transport>,
     /// The title bar's master output meter.
     output_meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
@@ -174,14 +175,13 @@ impl Player {
     pub fn new(
         volume: f32,
         full_cd: bool,
-        listening: Option<crate::listening::Writer>,
+        transport: Rc<Transport>,
         motion: crate::panels::waveform::Motion,
         cx: &mut Context<Self>,
     ) -> Self {
         let host = cx
             .try_global::<crate::musical_analysis::AnalysisHost>()
             .cloned();
-        let transport = Transport::new(volume, listening, host.clone());
         let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
         let cursor_retained = Rc::new(Cell::new(false));
@@ -326,7 +326,7 @@ impl Player {
     /// The meter samples on the transport's visible updates; a hidden
     /// window or paused playback releases its subscription.
     fn sync_meter(&self, cx: &mut Context<Self>) {
-        let active = self.visible && self.status.playing;
+        let active = self.visible && self.status.output_advancing;
         self.output_meter.update(cx, |m, cx| m.sample(active, cx));
     }
     pub fn now_playing(&self) -> Option<NowPlaying> {
@@ -413,12 +413,16 @@ impl Player {
             || self.status.source_revision != status.source_revision
             || self.status.source_object != status.source_object;
         let state_changed = self.status.playback_state() != status.playback_state()
+            || self.status.output_advancing != status.output_advancing
             || self.status.next != status.next
             || self.status.previous != status.previous
             || (self.status.position - status.position).abs() > 1.5;
         let position_only = !track_changed && {
             let mut a = self.status.clone();
             a.position = status.position;
+            if a.output.phase == status.output.phase {
+                a.output = status.output.clone();
+            }
             if a.scrub.map(|position| position.id) == status.scrub.map(|position| position.id) {
                 a.scrub = status.scrub;
             }
@@ -434,10 +438,15 @@ impl Player {
             || self.status.scrub.map(|position| position.id)
                 != status.scrub.map(|position| position.id)
             || self.status.playing != status.playing
+            || self.status.output_advancing != status.output_advancing
             || (!status.playing && self.status.position != status.position);
         let shown = Playback::of(&status);
+        let output_changed = self.status.output != status.output;
         let shown_changed = shown != self.playback();
         self.status = status;
+        if output_changed {
+            cx.emit(PlayerEvent::OutputChanged);
+        }
         if shown_changed {
             self.indicator
                 .update(cx, |indicator, cx| indicator.set(shown, cx));
@@ -706,6 +715,16 @@ impl Render for Player {
             .map(|n| n.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
         let subtitle = s.error.clone().unwrap_or_else(|| match &now {
+            Some(_)
+                if s.playing
+                    && !s.output_advancing
+                    && matches!(
+                        s.output.phase,
+                        crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
+                    ) =>
+            {
+                "Waiting for audio output · Workspace → Audio Output…".into()
+            }
             Some(_) if s.scrub.is_some() => "Scrubbing".into(),
             None => "Double-click a track to start listening".into(),
             Some(n) => {

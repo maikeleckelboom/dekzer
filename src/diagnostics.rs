@@ -1,5 +1,5 @@
-//! Optional one-second observations from non-realtime threads. Kira owns the
-//! audio callback; its existing CPU and device-error queues are polled by the transport.
+//! Optional one-second observations from non-realtime threads. The transport polls
+//! bounded render-time and stream-error queues from its active output.
 use std::{
     fs::OpenOptions,
     io::Write,

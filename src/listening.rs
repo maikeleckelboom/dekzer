@@ -33,7 +33,6 @@ pub enum End {
     Replaced,
     Stopped,
     SourceFailed,
-    OutputFailed,
     CaptureSuspended,
     Shutdown,
 }
@@ -44,7 +43,6 @@ impl End {
             Self::Replaced => "replaced",
             Self::Stopped => "stopped",
             Self::SourceFailed => "source-failed",
-            Self::OutputFailed => "output-failed",
             Self::CaptureSuspended => "capture-suspended",
             Self::Shutdown => "shutdown",
         }

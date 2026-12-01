@@ -335,6 +335,8 @@ mod imp {
                 MediaPlaybackStatus::Closed
             } else {
                 match s.playback_state() {
+                    TransportState::Playing if !s.output_advancing => MediaPlaybackStatus::Changing,
+                    TransportState::Waiting => MediaPlaybackStatus::Changing,
                     TransportState::Playing => MediaPlaybackStatus::Playing,
                     TransportState::Paused | TransportState::Scrubbing => {
                         MediaPlaybackStatus::Paused
