@@ -1,0 +1,117 @@
+//! An on-demand, metadata-only inventory of an already recognized local release.
+//! Owner numbers are local to this manifest. Persisted edits use catalog identities.
+mod conventions;
+mod observe;
+
+pub use conventions::{Conventions, FolderRule};
+pub use observe::{Budget, inventory};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug)]
+pub struct Scope {
+    root: PathBuf,
+    discs: BTreeMap<u32, PathBuf>,
+}
+impl Scope {
+    /// Each folder contains a sheet or tagged disc. An external CUE source never
+    /// contributes a folder. A lone disc only grants access to its own directory.
+    pub fn from_discs(
+        discs: impl IntoIterator<Item = (u32, PathBuf)>,
+    ) -> Result<Self, &'static str> {
+        let mut members = BTreeMap::new();
+        for (number, folder) in discs {
+            if number == 0
+                || !folder.is_absolute()
+                || folder
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                || members.len() >= 256
+                || members.insert(number, folder).is_some()
+            {
+                return Err("Invalid or duplicate disc folder");
+            }
+        }
+        let first = members.values().next().ok_or("Missing disc folders")?;
+        let root = if members.values().all(|p| p == first) {
+            first
+        } else {
+            let parent = first.parent().ok_or("Missing release directory")?;
+            if !members.values().all(|p| p.parent() == Some(parent)) {
+                return Err("Disc folders do not share one release directory");
+            }
+            parent
+        }
+        .to_owned();
+        Ok(Self {
+            root,
+            discs: members,
+        })
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    Release,
+    Disc(u32),
+    Unresolved,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Front,
+    Back,
+    DiscLabel,
+    DiscReverse,
+    Inlay,
+    BookletFront,
+    BookletBack,
+    BookletPage { first: u32, last: u32 },
+    BookletDocument,
+    Proof,
+    Unclassified,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub path: PathBuf,
+    pub owner: Owner,
+    pub role: Role,
+    /// Folder that supplied a customized filename rule.
+    pub rule_origin: Option<PathBuf>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Issue {
+    pub path: PathBuf,
+    pub reason: String,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Manifest {
+    pub assets: Vec<Candidate>,
+    pub issues: Vec<Issue>,
+    pub entries_visited: usize,
+}
+impl Manifest {
+    /// Auto selection requires complete coverage and an unambiguous owner front.
+    pub fn front(&self, owner: &Owner) -> Option<&Candidate> {
+        if !self.issues.is_empty() || owner == &Owner::Unresolved {
+            return None;
+        }
+        let mut fronts = self
+            .assets
+            .iter()
+            .filter(|a| &a.owner == owner && a.role == Role::Front);
+        let first = fronts.next()?;
+        fronts.next().is_none().then_some(first)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -47,6 +47,50 @@ fn grouped(
 }
 
 impl Store {
+    /// Inspection never initializes a database or starts its writer.
+    pub(crate) fn open_inventory_reader(path: &std::path::Path) -> Result<Self> {
+        let db = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        anyhow::ensure!(
+            super::schema::version(&db)? == super::schema::VERSION,
+            "Unsupported library schema"
+        );
+        Ok(Self { db })
+    }
+
+    /// One snapshot of the accepted musical membership, independent of filters.
+    /// The folder is the sheet/tag location, which can differ from the audio location.
+    pub(crate) fn artwork_folders(&self, album: super::AlbumId) -> Result<Vec<(u32, PathBuf)>> {
+        let mut stmt = self.db.prepare_cached(
+            "WITH members AS (
+                SELECT album_id AS id, number FROM release_discs WHERE first_id = (
+                   SELECT first_id FROM release_discs WHERE album_id = ?1)
+                UNION ALL SELECT ?1, NULL WHERE NOT EXISTS (SELECT 1 FROM release_discs WHERE album_id = ?1)
+             )
+             SELECT coalesce(m.number, (SELECT min(disc_number) FROM tracks WHERE album_id=m.id AND present=1), 1),
+                    a.folder, EXISTS(SELECT 1 FROM albums other WHERE other.folder=a.folder AND other.is_release=1
+                      AND other.root_id=a.root_id AND other.id NOT IN (SELECT id FROM members))
+             FROM members m JOIN albums a ON a.id=m.id
+             WHERE a.root_id IS NOT NULL AND a.is_release=1 ORDER BY 1 LIMIT 257"
+        )?;
+        let rows = stmt.query_map([album], |r| {
+            Ok((
+                r.get(0)?,
+                PathBuf::from(r.get::<_, String>(1)?),
+                r.get::<_, bool>(2)?,
+            ))
+        })?;
+        let mut folders = Vec::new();
+        for row in rows {
+            let (n, path, ambiguous) = row?;
+            anyhow::ensure!(!ambiguous, "Several editions share this artwork directory");
+            folders.push((n, path));
+        }
+        Ok(folders)
+    }
+
     /// Each playlist's candidates, or only `only`'s, in entry order. A
     /// release is represented by its first present entry; entries whose
     /// recording is missing are passed over until they return.

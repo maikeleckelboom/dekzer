@@ -319,7 +319,7 @@ fn scan_into(
 }
 
 /// Discovers folders listed by `browse`, then reads tags from the media files it returned.
-fn scan_with(
+pub(crate) fn scan_with(
     root: &Path,
     recursive: bool,
     cache: Option<&Cache>,

@@ -1269,6 +1269,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "dekzer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "async-lock",
+ "chrono",
+ "embed-resource",
+ "encoding_rs",
+ "fastrand",
+ "gpui-fast-windows",
+ "gpui-kit",
+ "hashlink",
+ "image",
+ "kira",
+ "lofty",
+ "media-core",
+ "raw-window-handle",
+ "realfft",
+ "release-structure",
+ "rtrb",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "waveform-native",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1386,36 +1417,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dekzer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "async-lock",
- "chrono",
- "embed-resource",
- "encoding_rs",
- "fastrand",
- "gpui-fast-windows",
- "gpui-kit",
- "hashlink",
- "image",
- "kira",
- "lofty",
- "media-core",
- "raw-window-handle",
- "realfft",
- "rtrb",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "waveform-native",
- "windows 0.62.2",
 ]
 
 [[package]]
@@ -5951,6 +5952,14 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "release-structure"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+]
 
 [[package]]
 name = "renderdoc-sys"

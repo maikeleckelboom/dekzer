@@ -1,6 +1,8 @@
 //! Cover art: resolving a recording's artwork files and decoding them at the
 //! few sizes the interface paints.
 pub mod identity;
+mod inventory;
+pub(crate) use inventory::inspect;
 
 use gpui_kit::{App, Asset, Global, RenderImage, Window};
 use hashlink::LinkedHashMap;
