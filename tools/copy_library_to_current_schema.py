@@ -1,4 +1,4 @@
-"""Copy a closed schema 6 profile into a separate schema 7 profile."""
+"""Copy a closed schema 6 profile into a separate schema 8 profile."""
 
 import argparse
 from contextlib import closing
@@ -24,7 +24,10 @@ def copy_library(source, destination):
             raise ValueError("The source library must use schema 6")
         db.execute("PRAGMA foreign_keys = ON")
         db.executescript("BEGIN;\n" + ARTWORK_SCHEMA.read_text(encoding="utf-8"))
-        db.execute("PRAGMA user_version = 7")
+        db.execute("ALTER TABLE files ADD COLUMN verified_container BLOB CHECK(length(verified_container)=32)")
+        db.execute("ALTER TABLE files ADD COLUMN audio_scheme TEXT")
+        db.execute("ALTER TABLE files ADD COLUMN verified_audio BLOB CHECK(length(verified_audio)=32)")
+        db.execute("PRAGMA user_version = 8")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("A foreign key check failed in the converted library")
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:

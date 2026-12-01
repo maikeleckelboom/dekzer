@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior};
 
-pub const VERSION: usize = 7;
+pub const VERSION: usize = 8;
 const SCHEMA: &str = concat!(
     include_str!("library.sql"),
     include_str!("release-artwork.sql"),
@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn refuses_other_schemas_without_changing_the_database() {
-        for schema in [0, 3, 5, VERSION + 1] {
+        for schema in [0, 3, 5, 6, 7, VERSION + 1] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("library.sqlite3");
             let db = Connection::open(&path).unwrap();
