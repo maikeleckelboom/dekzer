@@ -31,9 +31,11 @@ CREATE TEMP TRIGGER artifact_removed AFTER DELETE ON artifacts BEGIN
 END;
 CREATE TEMP TRIGGER chunk_installed AFTER INSERT ON stem_chunks BEGIN
     UPDATE usage SET bytes=bytes+length(new.data);
+    INSERT OR IGNORE INTO dirty VALUES(new.job);
 END;
 CREATE TEMP TRIGGER chunk_removed AFTER DELETE ON stem_chunks BEGIN
     UPDATE usage SET bytes=bytes-length(old.data);
+    INSERT OR IGNORE INTO dirty VALUES(old.job);
 END;
 CREATE TEMP TRIGGER member_added AFTER INSERT ON members WHEN new.job IS NOT NULL BEGIN
     INSERT OR IGNORE INTO dirty VALUES(new.job);

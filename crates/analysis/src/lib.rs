@@ -168,8 +168,8 @@ impl Coordinator {
             .open(profile.join("analysis.lock"))?;
         lock.try_lock()
             .context("Another executor owns this analysis profile")?;
-        let db = store::open(profile)?;
-        store::reclaim(&db, limits.cache_bytes)?;
+        let mut db = store::open(profile)?;
+        store::trim_cache(&mut db, limits.cache_bytes)?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             limits,
@@ -268,6 +268,7 @@ impl Coordinator {
                 tx.execute("UPDATE members SET canceled=1 WHERE request=? AND NOT EXISTS (
                     SELECT 1 FROM artifacts a JOIN requests r ON r.id=members.request AND r.product=a.product WHERE a.job=members.job
                 )", [id.0])?;
+                store::reclaim(&tx, self.inner().limits.cache_bytes)?;
             }
             Control::Retry | Control::Resume => {
                 tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
@@ -464,9 +465,9 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let inner = self.owner.inner();
-        let db = inner.db();
+        let mut db = inner.db();
         let _ = db.execute("DELETE FROM leases WHERE id=?", [self.id]);
-        let _ = store::reclaim(&db, inner.limits.cache_bytes);
+        let _ = store::trim_cache(&mut db, inner.limits.cache_bytes);
         let _ = inner.update_interest(&db);
     }
 }

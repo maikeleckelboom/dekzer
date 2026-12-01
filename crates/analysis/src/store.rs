@@ -157,7 +157,14 @@ pub(crate) fn status(db: &Connection, id: RequestId) -> Result<Status> {
     Ok(status)
 }
 
-pub(crate) fn reclaim(db: &Connection, cache_bytes: u64) -> Result<()> {
+pub(crate) fn trim_cache(db: &mut Connection, cache_bytes: u64) -> Result<()> {
+    let tx = db.transaction()?;
+    reclaim(&tx, cache_bytes)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
     db.execute_batch(
         "DELETE FROM reclaimable WHERE job IN (SELECT job FROM dirty);
         INSERT INTO reclaimable SELECT a.id,a.job,length(a.data) + CASE WHEN a.product=3 THEN
@@ -169,6 +176,19 @@ pub(crate) fn reclaim(db: &Connection, cache_bytes: u64) -> Result<()> {
     db.execute("DELETE FROM artifacts WHERE id IN (SELECT artifact FROM (
         SELECT artifact,sum(bytes) OVER (ORDER BY artifact DESC) AS total FROM reclaimable) WHERE total>?)",
         [i64::try_from(cache_bytes)?])?;
+    // A completed regional cache entry owns its marker and all of its audio.
+    // Partial checkpoints live only while a consumer can resume them. Finish an
+    // in-flight writer before discarding its prefix: a fast retry may rejoin it.
+    db.execute(
+        "DELETE FROM stem_chunks WHERE job IN (
+            SELECT d.job FROM dirty d
+            WHERE EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=d.job)
+              AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.id=d.job AND j.state='running')
+              AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=d.job AND a.product=?1)
+              AND NOT EXISTS(SELECT 1 FROM pinned p WHERE p.job=d.job AND p.product=?1)
+              AND NOT EXISTS(SELECT 1 FROM leases l WHERE l.job=d.job AND l.product=?1))",
+        [Output::RegionalStems as i64],
+    )?;
     db.execute_batch(
         "DELETE FROM jobs WHERE id IN (SELECT job FROM dirty) AND state<>'running'
         AND NOT EXISTS(SELECT 1 FROM members WHERE job=jobs.id)

@@ -1,3 +1,6 @@
+#[path = "lifecycle/regional_retention.rs"]
+mod regional_retention;
+
 use analysis_core::{
     BoundSource, Control, Coordinator, CueSpan, Limits, Member, Output, RequestId, Status, Target,
 };

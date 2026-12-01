@@ -241,7 +241,7 @@ fn wants(db: &Connection, job: i64, output: Output) -> Result<bool> {
 fn permitted(db: &Connection, job: &Job) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND attempt=? AND state='running' AND EXISTS(SELECT 1 FROM needed WHERE job=jobs.id))",params![job.id,job.attempt],|r|r.get(0))?)
 }
-fn reserve(inner: &Inner, db: &Connection, bytes: usize) -> Result<()> {
+fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: usize) -> Result<()> {
     let used = || db.query_row("SELECT bytes FROM usage", [], |r| r.get::<_, i64>(0));
     if u64::try_from(used()?)?.saturating_add(bytes as u64) > inner.limits.storage_bytes {
         store::reclaim(db, 0)?;
