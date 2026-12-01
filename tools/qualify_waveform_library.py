@@ -164,6 +164,25 @@ def scheduler(exe, test_exe, output):
     return result
 
 
+def wait_for_chapter_previews(database, minimum):
+    """Wait for distinct chapter outputs while their measured frame counters advance."""
+    started = changed = time.monotonic()
+    previous = None
+    with sqlite3.connect(database) as db:
+        while True:
+            ready, = db.execute("SELECT COUNT(*) FROM artifacts WHERE product=1").fetchone()
+            if ready >= minimum:
+                return
+            work = db.execute("SELECT id,state,attempt,completed FROM jobs ORDER BY id").fetchall()
+            progress = (ready, work)
+            now = time.monotonic()
+            if progress != previous:
+                changed, previous = now, progress
+            if now - changed > 15 or now - started > 120:
+                raise RuntimeError(f"Only {ready}/{minimum} chapter previews ready; work {work}")
+            time.sleep(0.1)
+
+
 def catalog(exe, test_exe, output):
     profile = output / "catalog"
     root, albums = seed(test_exe, profile)
@@ -200,7 +219,7 @@ def catalog(exe, test_exe, output):
             wait_for(app, label)
             if name == "tracks-grouped":
                 wait_for(app, "Waveform ready", timeout=35)
-                until(lambda: len(rows(profile / THUMBNAILS)) >= 5, "chapter thumbnails")
+                wait_for_chapter_previews(profile / THUMBNAILS, 5)
             capture(hwnd, output / f"{name}.png")
         finally:
             close(app)
