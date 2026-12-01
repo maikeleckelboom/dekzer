@@ -15,7 +15,7 @@ pub(super) struct Press {
     at: Instant,
     gesture: Arc<Gesture>,
     #[cfg(windows)]
-    _hover_pause: Option<gpui_windows_gpu::CaptureHoverPause>,
+    capture: gpui_windows_gpu::CaptureHoverPause,
 }
 
 impl Press {
@@ -29,25 +29,19 @@ impl Press {
             physical
         }
     }
+
+    fn has_capture(&self) -> bool {
+        #[cfg(windows)]
+        return self.capture.has_capture_at(self.scale);
+        #[cfg(not(windows))]
+        false
+    }
 }
 
 impl Drop for Press {
     fn drop(&mut self) {
         self.gesture.finish(ScrubEnd::Cancel);
     }
-}
-
-#[cfg(windows)]
-fn has_capture(window: &Window) -> bool {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
-    let Ok(RawWindowHandle::Win32(handle)) =
-        HasWindowHandle::window_handle(window).map(|h| h.as_raw())
-    else {
-        return false;
-    };
-    // SAFETY: GetCapture reads the pointer-capture state of this UI thread.
-    (unsafe { GetCapture() }.0 as isize) == handle.hwnd.get()
 }
 
 impl Waveform {
@@ -104,6 +98,12 @@ impl Waveform {
                 .max(1.);
             let (anchor, was_playing) = (shown.anchor.clone(), track.playing);
             let frames_per_pixel = shown.viewport.span / width;
+            #[cfg(windows)]
+            let Some(capture) = gpui_windows_gpu::pause_hover_during_capture(window)
+                .filter(|capture| capture.has_capture_at(scale))
+            else {
+                return;
+            };
             // Hold at once, anchored to the playing frame rather than the
             // one under the pointer.
             let Some(gesture) = self.player.update(cx, |player, cx| {
@@ -120,7 +120,7 @@ impl Waveform {
                 at,
                 gesture,
                 #[cfg(windows)]
-                _hover_pause: gpui_windows_gpu::pause_hover_during_capture(window),
+                capture,
             });
             if self.position.inspecting.is_some() {
                 cx.notify();
@@ -144,7 +144,7 @@ impl Waveform {
                                     let Some(press) = &deck.press else {
                                         return false;
                                     };
-                                    if press.scale == window.scale_factor() && has_capture(window) {
+                                    if press.has_capture() {
                                         return true;
                                     }
                                     deck.cancel_press(window, cx);
@@ -192,6 +192,17 @@ impl Waveform {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The Windows host records whether it held capture at the start of
+        // mouse-up, before ReleaseCapture and dispatch into GPUI.
+        #[cfg(windows)]
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|press| !press.has_capture())
+        {
+            self.cancel_press(window, cx);
+            return;
+        }
         self.move_press(event.position, window, cx);
         let Some(press) = self.press.take() else {
             return;
@@ -227,13 +238,13 @@ impl Waveform {
                 return;
             }
             let _ = move_panel.update(cx, |deck, cx| {
-                if deck.press.is_none() {
-                    return;
-                }
+                let Some(press) = &deck.press else { return };
                 if event.pressed_button == Some(MouseButton::Left) {
                     deck.move_press(event.position, window, cx);
                     cx.stop_propagation();
-                } else {
+                } else if !press.has_capture() {
+                    // A move without the button flag can precede mouse-up
+                    // while Windows still owns the gesture's capture.
                     deck.cancel_press(window, cx);
                 }
             });

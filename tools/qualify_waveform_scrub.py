@@ -64,6 +64,20 @@ def source_frame(row):
     return struct.unpack("<d", struct.pack("<Q", int(row["value"])))[0]
 
 
+def has_capture(hwnd):
+    class GuiThreadInfo(C.Structure):
+        _fields_ = [("size", W.DWORD), ("flags", W.DWORD),
+                    *[(name, W.HWND) for name in ("active", "focus", "capture", "menu", "move", "caret")],
+                    ("caret_rect", W.RECT)]
+
+    info = GuiThreadInfo()
+    info.size = C.sizeof(info)
+    thread = user32.GetWindowThreadProcessId(hwnd, None)
+    if not user32.GetGUIThreadInfo(thread, C.byref(info)):
+        raise C.WinError()
+    return info.capture == hwnd
+
+
 def measure(args):
     output = args.output
     output.mkdir(parents=True, exist_ok=False)
@@ -260,6 +274,33 @@ def measure(args):
                           pointer_to_audio_callback_max_ms=peak("scrub_pointer_to_audio_max_us") / 1000,
                           normal_voices=total("voices"), normal_file_opens=total("opens"),
                           scrub_source_opens=total("scrub_decoder_opens"))
+
+            # Send a move without MK_LBUTTON before WM_LBUTTONUP while
+            # the player still holds native capture.
+            capture_release = performance_counter()
+            mouse(0x201, 0.73, 0.61, down=True)
+            glide(0.73, 0.67, 0.30, y=0.61)
+            assert has_capture(hwnd), "Waveform did not acquire native capture"
+            mouse(0x200, 0.66, 0.61)
+            assert has_capture(hwnd), "The move did not retain native capture"
+            mouse(0x202, 0.67, 0.61)
+            capture_origin, capture_end = finish(capture_release)
+            capture_target = round(source_frame(stage("wave_scrub_input", capture_release)[-1]))
+            assert capture_end == capture_target and capture_end != capture_origin, (
+                capture_origin, capture_target, capture_end)
+            control_centers(hwnd, ["Play"])
+
+            capture_loss = performance_counter()
+            mouse(0x201, 0.73, 0.61, down=True)
+            glide(0.73, 0.67, 0.30, y=0.61)
+            assert has_capture(hwnd), "Waveform did not reacquire native capture"
+            user32.SendMessageW(hwnd, 0x001f, 0, 0)  # WM_CANCELMODE
+            assert not has_capture(hwnd), "Windows did not revoke native capture"
+            mouse(0x202, 0.67, 0.61)
+            lost_origin, lost_end = finish(capture_loss)
+            assert abs(lost_origin - lost_end) <= 0.5, (lost_origin, lost_end)
+            report.update(buttonless_move_committed=[capture_origin, capture_end],
+                          capture_loss_restored=[lost_origin, lost_end])
             (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         finally:
             if hwnd:
