@@ -17,11 +17,13 @@ A **disc** is a CUE program or a tagged album in one folder. Global **Releases**
 - **Disc folders.** A folder whose music lives entirely in subfolders named as discs, such as `CD1`, `CD 2`, `Disc 3` or `CD1 - Electronic Overdrive`. Each disc folder holds exactly one disc, the numbers run from 1 without gaps, and a disc tag, if present, agrees with its folder.
 - **Disc tags.** Tagged discs in one folder that share an album and are numbered 1 to n by their disc tags, with no untagged disc of that album beside them.
 
-In both cases the discs' titles must agree once their disc markers are removed: `Thunderdome I - F*ck Mellow… (CD1)` and `Thunderdome I - F ck Mellow… (CD2)` agree, while a title that names a different disc number than its folder does not. A subtitle that only one disc carries, such as `(CD2) - Hardcore - Evil Activities` or the `Filthy Kicks` of `CD2 - Filthy Kicks`, is shown beside that CD. Years are not compared, because the sheets of one release can disagree; the release shows the year of CD 1.
+In both cases the discs' titles must agree once their disc markers are removed: `Thunderdome I - F*ck Mellow… (CD1)` and `Thunderdome I - F ck Mellow… (CD2)` agree, while a title that names a different disc number than its folder does not. A subtitle that only one disc carries, such as `(CD2) - Hardcore - Evil Activities` or the `Filthy Kicks` of `CD2 - Filthy Kicks`, is shown beside that CD. Discs can belong to the same release even when their years differ or a year is missing. A release shows a year only when every disc supplies the same year. Filtering to one disc keeps that rule. Individual CDs and tracks retain their source years.
 
 Everything else stays a set of independent CDs. Volumes and editions in neighboring folders never merge, nor do compilations credited to the same artist, a remaster in its own folder, a folder with a gap such as CD1 and CD3, a disc folder holding two programs, or a release folder that also holds other music. A missed release is better than a wrong one.
 
-In the Thunderdome archive this finds 48 releases of two to four CDs and keeps three single CDs apart: 108 discs, 2,123 tracks, as before. The second CD of *Chapter XXI* says 1998 in its folder and 1988 in its sheet; the release still forms and sorts by its first CD.
+In the Thunderdome archive this finds 48 releases of two to four CDs and keeps three single CDs apart: 108 discs, 2,123 tracks, as before. The *Chapter XXI* sheets give CD 1 the year 1998 and CD 2 the year 1988. Its release heading shows two CDs and 40 tracks and leaves the year blank.
+
+In the default collection order, each release occupies the position of its first authored CD. Grouped Tracks keeps the matching tracks together under one release heading, in disc and track order. Searching can hide CD 1 without moving the release. The Releases shelf and **Play Collection** follow the same order for the matching music.
 
 ## Browsing
 

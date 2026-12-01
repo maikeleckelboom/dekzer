@@ -159,6 +159,7 @@ pub struct Disc {
     pub cover: Option<CoverFile>,
     cue_image: Option<PathBuf>,
     year: Option<u32>,
+    pub(crate) heading_year: Option<u32>,
     number: Option<u32>,
     format: String,
     pub count: usize,
@@ -183,7 +184,16 @@ pub fn folder_discs(programs: &[Arc<Disc>], page: Option<&Page>, grouped: bool) 
     match page {
         Some(Page::Disc(id)) => programs.iter().filter(|d| d.id.same(id)).cloned().collect(),
         Some(Page::Release(key)) => release_discs(programs, key),
-        None if grouped || is_single_disc(programs) => programs.to_vec(),
+        None if grouped => crate::release::ordered(
+            programs
+                .iter()
+                .map(|d| d.release.as_ref().map(|m| (&m.key, m.number))),
+        )
+        .iter()
+        .flat_map(|group| group.indices())
+        .map(|&i| programs[i].clone())
+        .collect(),
+        None if is_single_disc(programs) => programs.to_vec(),
         None => vec![],
     }
 }
@@ -457,9 +467,7 @@ impl Discs {
                     .unwrap_or(Path::new(""))
                     .to_owned(),
                 cover: found.iter().find_map(|d| d.cover.clone()),
-                year: first
-                    .year
-                    .filter(|y| found.iter().all(|disc| disc.year == Some(*y))),
+                year: first.heading_year,
                 format: if found.iter().all(|d| d.format == first.format) {
                     first.format.clone()
                 } else {
@@ -516,6 +524,7 @@ impl Discs {
                     cover: library::folder_cover(folder, |d| covers.get(d)).cloned(),
                     cue_image: None,
                     year: t.year,
+                    heading_year: t.year,
                     number: t.disc_number,
                     format: t.format(),
                     count: 0,
@@ -541,7 +550,9 @@ impl Discs {
         drop(candidates);
         for g in releases {
             let key = items[g.discs[0]].id.clone();
+            let year = crate::release::agreed_year(g.discs.iter().map(|&i| items[i].year));
             for (n, &i) in g.discs.iter().enumerate() {
+                items[i].heading_year = year;
                 items[i].release = Some(Arc::new(Membership {
                     key: key.clone(),
                     title: g.title.clone(),
@@ -586,10 +597,11 @@ pub(crate) fn tree_releases(discs: &mut [Arc<Disc>]) {
     let releases = crate::release::releases(&candidates);
     for release in releases {
         let key = discs[release.discs[0]].id.clone();
+        let year = crate::release::agreed_year(release.discs.iter().map(|&i| discs[i].year));
         for (i, (at, subtitle)) in release.discs.into_iter().zip(release.subtitles).enumerate() {
-            Arc::get_mut(&mut discs[at])
-                .expect("fresh projection")
-                .release = Some(Arc::new(Membership {
+            let disc = Arc::get_mut(&mut discs[at]).expect("fresh projection");
+            disc.heading_year = year;
+            disc.release = Some(Arc::new(Membership {
                 key: key.clone(),
                 title: release.title.clone(),
                 number: i as u32 + 1,
@@ -638,6 +650,7 @@ impl Disc {
             cover: a.cover.and_then(CoverFile::new),
             cue_image: a.cue_image,
             year: a.year,
+            heading_year: a.heading_year,
             number: a.disc_number,
             format: a.format,
             count: a.count,
@@ -757,7 +770,7 @@ impl Disc {
                 if let Some(artist) = self.album_artist() {
                     credit.push(artist.to_owned());
                 }
-                if let Some(year) = self.year {
+                if let Some(year) = self.heading_year {
                     credit.push(year.to_string());
                 }
                 block.child(

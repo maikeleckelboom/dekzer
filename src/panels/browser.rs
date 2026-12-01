@@ -1149,6 +1149,11 @@ impl Browser {
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
+        let year = if is_release {
+            first.heading_year
+        } else {
+            first.year()
+        };
         let suggested = if is_release {
             title.clone()
         } else {
@@ -1228,7 +1233,7 @@ impl Browser {
             .child(crate::table::cover_tile(edge, art, cx));
         let credit = [
             first.album_artist().map(str::to_owned),
-            first.year().map(|y| y.to_string()),
+            year.map(|y| y.to_string()),
         ]
         .into_iter()
         .flatten()

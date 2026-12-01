@@ -1144,6 +1144,7 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     title: format!("CD {number}"),
                     album_artist: None,
                     year: None,
+                    heading_year: None,
                     disc_number: Some(number),
                     authored: true,
                     folder: folder.join(format!("CD {number}")),
