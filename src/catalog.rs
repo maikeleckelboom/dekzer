@@ -35,6 +35,13 @@ pub enum Targets {
     Tracks(Vec<Arc<Track>>),
 }
 impl Targets {
+    fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
+        match self {
+            Self::Tracks(tracks) => store.resolve(&tracks),
+            Self::Keys(scope, keys) => store.track_ids(scope, &keys),
+        }
+    }
+
     /// The playlist's own occurrences are reordered by its table. Other
     /// sources append references in selection order, including repeats.
     pub fn can_copy_to(&self, playlist: PlaylistId) -> bool {
@@ -51,6 +58,46 @@ impl Targets {
             Self::Keys(_, k) => k.len(),
             Self::Tracks(t) => t.len(),
         }
+    }
+}
+
+/// What the listener asked to save, resolved on the library worker at activation.
+#[derive(Clone)]
+pub enum PlaylistSource {
+    Selection(Targets),
+    Album(store::AlbumId),
+    Release(store::AlbumId),
+    Playlist(PlaylistId),
+}
+
+impl From<Targets> for PlaylistSource {
+    fn from(targets: Targets) -> Self {
+        Self::Selection(targets)
+    }
+}
+
+impl PlaylistSource {
+    pub fn can_append_to(&self, id: PlaylistId) -> bool {
+        match self {
+            Self::Selection(targets) => targets.can_copy_to(id),
+            Self::Playlist(source) => *source != id,
+            _ => true,
+        }
+    }
+
+    pub(crate) fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
+        let ids = match self {
+            Self::Selection(targets) => return targets.resolve(store),
+            Self::Album(id) => store.disc_keys(Scope::Album(id))?,
+            Self::Release(id) => store.disc_keys(Scope::Release(id))?,
+            Self::Playlist(id) => store
+                .entries(id)?
+                .into_iter()
+                .map(|(_, track)| track)
+                .collect(),
+        };
+        anyhow::ensure!(!ids.is_empty(), "This item has no recordings to add.");
+        Ok(ids)
     }
 }
 
@@ -142,7 +189,7 @@ impl ListeningList {
                 .find(|p| p.id == id)
                 .map(|p| p.name.clone()),
             Scope::Library(None) => Some("Tracks".into()),
-            Scope::Library(Some(id)) | Scope::CollectionFolder(id) => catalog
+            Scope::Library(Some(id)) => catalog
                 .collections
                 .iter()
                 .find(|c| c.root.id == id)
@@ -182,16 +229,52 @@ pub struct Collection {
     pub status: Option<String>,
 }
 
-/// Which playlists' artwork a playlist edit can change.
-#[derive(Clone, Copy)]
-enum Refresh {
-    Nothing,
-    Playlist(PlaylistId),
+/// The parts of a playlist that an edit can change.
+enum PlaylistEdit {
+    Metadata,
+    Entries(Vec<store::EntryId>),
     /// The playlist the edit itself creates.
     Created,
 }
 
+/// Durable recording marks changed by a single edit.
+#[derive(Default)]
+pub struct MarkChanges {
+    pub ids: HashSet<TrackId>,
+    pub locators: HashSet<Locator>,
+    transitions: Vec<(Mark, Mark)>,
+}
+
+impl MarkChanges {
+    pub fn likes_changed(&self) -> bool {
+        self.transitions.iter().any(|(a, b)| a.liked != b.liked)
+    }
+
+    pub fn ratings_changed(&self) -> bool {
+        self.transitions.iter().any(|(a, b)| a.rating != b.rating)
+    }
+
+    pub fn changes_filter(&self, terms: &[store::Term]) -> bool {
+        terms.iter().any(|term| {
+            self.transitions
+                .iter()
+                .any(|(a, b)| term.mark_matches(*a) != term.mark_matches(*b))
+        })
+    }
+}
+
+pub struct PlaylistEntriesChange {
+    pub removed: Vec<store::EntryId>,
+    /// Adopting physical tracks can also reconcile metadata for existing entries.
+    pub adopted_files: HashSet<String>,
+}
+
 pub enum CatalogEvent {
+    Marks(MarkChanges),
+    PlaylistChanged {
+        id: PlaylistId,
+        entries: Option<PlaylistEntriesChange>,
+    },
     PlayingDisc,
     /// Collections or playlists changed.
     Changed,
@@ -214,6 +297,9 @@ impl EventEmitter<CatalogEvent> for Catalog {}
 
 pub struct Catalog {
     store: Option<Handle>,
+    /// Applies catalog snapshots and write acknowledgements in library-worker order.
+    publication: Option<Task<()>>,
+    availability: Option<Task<()>>,
     listening_reads: Option<Handle>,
     statistics_reads: Option<Handle>,
     listening_changes: Option<crate::listening::Changes>,
@@ -250,6 +336,8 @@ impl Catalog {
         let cache_dir = path.as_ref().map(|p| p.with_file_name("Cache"));
         let mut this = Self {
             store: path.map(Handle::spawn),
+            publication: None,
+            availability: None,
             listening_reads: None,
             statistics_reads: None,
             listening_changes: None,
@@ -416,26 +504,19 @@ impl Catalog {
     /// Reads collections, playlists and marks; optionally rescans every
     /// collection that is online.
     fn load(&mut self, rescan: bool, cx: &mut Context<Self>) {
-        let Some(store) = self.store.clone() else {
+        if self.store.is_none() {
             return;
-        };
-        cx.spawn(async move |this, cx| {
-            let loaded = store.call(|s| Ok((s.list_subjects()?, s.marks()?))).await;
-            let (listing, marks) = match loaded {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ =
-                        this.update(cx, |_, cx| cx.emit(CatalogEvent::Notice(format!("{e:#}"))));
-                    return;
-                }
-            };
-            let subjects = Arc::new(ListedSubjects::from(&listing));
-            let paths: Vec<_> = listing
-                .roots
-                .iter()
-                .map(|r| (r.id, r.path.clone()))
-                .collect();
-            let _ = this.update(cx, |c, cx| {
+        }
+        self.request(
+            cx,
+            |s| Ok((s.list_subjects()?, s.marks()?)),
+            move |c, (listing, marks), cx| {
+                let subjects = Arc::new(ListedSubjects::from(&listing));
+                let paths: Vec<_> = listing
+                    .roots
+                    .iter()
+                    .map(|r| (r.id, r.path.clone()))
+                    .collect();
                 c.set_roots(listing.roots);
                 c.playlists = listing.playlists;
                 c.set_marks(marks);
@@ -445,34 +526,37 @@ impl Catalog {
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
                 cx.notify();
-            });
-            let availability = cx
-                .background_spawn(async move {
-                    paths
-                        .into_iter()
-                        .map(|(id, path)| (id, path.is_dir()))
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            let _ = this.update(cx, |c, cx| {
-                for (id, online) in availability {
-                    if let Some(collection) = c.collections.iter_mut().find(|c| c.root.id == id) {
-                        if collection.online != online {
-                            cx.emit(CatalogEvent::Structure(id));
+                c.availability = Some(cx.spawn(async move |this, cx| {
+                    let availability = cx
+                        .background_spawn(async move {
+                            paths
+                                .into_iter()
+                                .map(|(id, path)| (id, path.is_dir()))
+                                .collect::<Vec<_>>()
+                        })
+                        .await;
+                    let _ = this.update(cx, |c, cx| {
+                        for (id, online) in availability {
+                            if let Some(collection) =
+                                c.collections.iter_mut().find(|c| c.root.id == id)
+                            {
+                                if collection.online != online {
+                                    cx.emit(CatalogEvent::Structure(id));
+                                }
+                                collection.online = online;
+                                if rescan && online {
+                                    c.rescan(id, cx);
+                                }
+                            }
                         }
-                        collection.online = online;
-                        if rescan && online {
-                            c.rescan(id, cx);
+                        if c.collections.iter().any(|r| !r.online) {
+                            cx.emit(CatalogEvent::Content);
                         }
-                    }
-                }
-                if c.collections.iter().any(|r| !r.online) {
-                    cx.emit(CatalogEvent::Content);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                        cx.notify();
+                    });
+                }));
+            },
+        );
     }
     fn set_roots(&mut self, roots: Vec<store::Root>) {
         let previous = std::mem::take(&mut self.collections);
@@ -628,6 +712,9 @@ impl Catalog {
     }
     /// The marks of a track met while browsing.
     pub fn mark_of(&self, t: &Track) -> Mark {
+        if let Some(id) = t.library_id {
+            return self.mark(id);
+        }
         if self.located.is_empty() {
             return Mark::default();
         }
@@ -647,44 +734,30 @@ impl Catalog {
         }
     }
 
-    /// Runs a write on the library worker against the identities of
-    /// `targets`, then refreshes marks or playlists.
-    fn write<T: Send + 'static>(
+    /// Submit immediately so the store sees input order. Publish on the foreground
+    /// in the same order, even when several completed replies are ready together.
+    fn request<T: Send + 'static>(
         &mut self,
-        targets: Targets,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<T> + Send + 'static,
+        job: impl FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        let Some(store) = self.store.clone() else {
+        let Some(store) = &self.store else {
             cx.emit(CatalogEvent::Notice("The library is unavailable.".into()));
             return;
         };
-        let pending = store.call(move |s| {
-            let browsing = matches!(&targets, Targets::Tracks(tracks) if !tracks.is_empty());
-            let ids = match targets {
-                Targets::Tracks(tracks) => s.resolve(&tracks)?,
-                Targets::Keys(scope, keys) => s.track_ids(scope, &keys)?,
-            };
-            let value = f(s, ids)?;
-            let marks = browsing.then(|| s.marks()).transpose()?;
-            Ok((value, marks))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = pending.await;
+        let response = store.call(job);
+        let previous = self.publication.take();
+        self.publication = Some(cx.spawn(async move |this, cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let result = response.await;
             let _ = this.update(cx, |c, cx| match result {
-                Ok((value, marks)) => {
-                    if let Some(marks) = marks {
-                        c.set_marks(marks);
-                    }
-                    done(c, value, cx);
-                    cx.emit(CatalogEvent::Content);
-                    cx.notify();
-                }
+                Ok(value) => done(c, value, cx),
                 Err(e) => cx.emit(CatalogEvent::Notice(format!("{e:#}"))),
             });
-        })
-        .detach();
+        }));
     }
 
     fn edit_marks(
@@ -693,14 +766,27 @@ impl Catalog {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Store, &[TrackId]) -> anyhow::Result<()> + Send + 'static,
     ) {
-        self.write(
-            targets,
+        self.request(
             cx,
-            move |s, ids| {
+            move |s| {
+                let ids = targets.resolve(s)?;
                 edit(s, &ids)?;
                 s.marks_for(&ids)
             },
-            |c, marks, _| c.apply_marks(marks),
+            |c, marks, cx| {
+                let mut changes = MarkChanges::default();
+                for (id, locator, mark) in &marks {
+                    let before = c.mark(*id);
+                    if before != *mark && changes.ids.insert(*id) {
+                        changes.transitions.push((before, *mark));
+                        changes.locators.extend(locator.iter().cloned());
+                    }
+                }
+                c.apply_marks(marks);
+                if !changes.ids.is_empty() {
+                    cx.emit(CatalogEvent::Marks(changes));
+                }
+            },
         );
     }
 
@@ -709,29 +795,49 @@ impl Catalog {
     /// failure there cannot turn a committed edit into a reported failure.
     fn edit_playlist<T: Send + 'static>(
         &mut self,
-        targets: Targets,
-        refresh: Refresh,
+        source: Option<PlaylistSource>,
+        change: PlaylistEdit,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> Option<PlaylistId> + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> PlaylistId + 'static,
     ) {
-        self.write(
-            targets,
+        self.request(
             cx,
-            move |s, ids| {
-                let value = edit(s, ids)?;
-                Ok((value, s.playlists()?))
-            },
-            move |c, (value, playlists), cx| {
-                c.playlists = playlists;
-                let created = done(c, value, cx);
-                match (refresh, created) {
-                    (Refresh::Playlist(id), _) | (Refresh::Created, Some(id)) => {
-                        c.refresh_playlist_artwork(id, cx)
+            move |s| {
+                let (mut adopted_files, mut marks) = (HashSet::new(), Vec::new());
+                let ids = match source {
+                    Some(PlaylistSource::Selection(Targets::Tracks(tracks))) => {
+                        let ids = s.resolve_tracking_files(&tracks, |key| {
+                            adopted_files.insert(key.to_owned());
+                        })?;
+                        marks = s.marks_for(&ids)?;
+                        ids
                     }
-                    _ => {}
+                    Some(source) => source.resolve(s)?,
+                    None => Vec::new(),
+                };
+                let value = edit(s, ids)?;
+                Ok((value, s.playlists()?, marks, adopted_files))
+            },
+            move |c, (value, playlists, marks, adopted_files), cx| {
+                c.apply_marks(marks);
+                c.playlists = playlists;
+                let id = done(c, value, cx);
+                if matches!(change, PlaylistEdit::Created) {
+                    cx.emit(CatalogEvent::Created(id));
                 }
-                cx.emit(CatalogEvent::Changed);
+                if !matches!(change, PlaylistEdit::Metadata) {
+                    c.refresh_playlist_artwork(id, cx);
+                }
+                let entries = match change {
+                    PlaylistEdit::Entries(removed) => Some(PlaylistEntriesChange {
+                        removed,
+                        adopted_files,
+                    }),
+                    _ => None,
+                };
+                cx.emit(CatalogEvent::PlaylistChanged { id, entries });
+                cx.notify();
             },
         );
     }
@@ -762,32 +868,44 @@ impl Catalog {
         self.edit_marks(targets, cx, move |s, ids| s.set_rating(ids, stars));
     }
 
-    pub fn add_to_playlist(&mut self, id: PlaylistId, targets: Targets, cx: &mut Context<Self>) {
-        if targets.is_empty() {
+    pub fn add_to_playlist(
+        &mut self,
+        id: PlaylistId,
+        source: impl Into<PlaylistSource>,
+        cx: &mut Context<Self>,
+    ) {
+        let source = source.into();
+        if !source.can_append_to(id) {
             return;
         }
         self.edit_playlist(
-            targets,
-            Refresh::Playlist(id),
+            Some(source),
+            PlaylistEdit::Entries(Vec::new()),
             cx,
-            move |s, ids| s.add_entries(id, &ids, None).map(|_| ()),
-            |_, _, _| None,
+            move |s, ids| s.add_entries(id, &ids, None).map(|_| id),
+            |_, id, _| id,
         );
     }
-    /// Creates a playlist holding `targets`, ready to be named.
+
     pub fn new_playlist(&mut self, targets: Targets, cx: &mut Context<Self>) {
+        self.create_playlist(targets.into(), "New Playlist".into(), cx);
+    }
+
+    pub fn create_playlist(
+        &mut self,
+        source: PlaylistSource,
+        suggested: String,
+        cx: &mut Context<Self>,
+    ) {
         self.edit_playlist(
-            targets,
-            Refresh::Created,
+            Some(source),
+            PlaylistEdit::Created,
             cx,
-            |s, ids| {
-                let name = s.unique_playlist_name("New Playlist")?;
+            move |s, ids| {
+                let name = s.unique_playlist_name(&suggested)?;
                 s.create_playlist(&name, &ids)
             },
-            |_, id, cx| {
-                cx.emit(CatalogEvent::Created(id));
-                Some(id)
-            },
+            |_, id, _| id,
         );
     }
     pub fn rename_playlist(&mut self, id: PlaylistId, name: String, cx: &mut Context<Self>) {
@@ -795,23 +913,23 @@ impl Catalog {
             return;
         }
         self.edit_playlist(
-            Targets::Tracks(vec![]),
-            Refresh::Nothing,
+            None,
+            PlaylistEdit::Metadata,
             cx,
             move |s, _| s.rename_playlist(id, &name),
-            |_, _, _| None,
+            move |_, _, _| id,
         );
     }
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.edit_playlist(
-            Targets::Tracks(vec![]),
-            Refresh::Nothing,
+            None,
+            PlaylistEdit::Metadata,
             cx,
             move |s, _| s.delete_playlist(id),
             move |c, _, cx| {
                 c.artwork.remove(&Subject::Playlist(id));
                 cx.emit(CatalogEvent::Removed(Subject::Playlist(id)));
-                None
+                id
             },
         );
     }
@@ -822,8 +940,8 @@ impl Catalog {
             .playlist(id)
             .map_or_else(|| "Playlist".into(), |p| format!("{} Copy", p.name));
         self.edit_playlist(
-            Targets::Tracks(vec![]),
-            Refresh::Created,
+            None,
+            PlaylistEdit::Created,
             cx,
             move |s, _| {
                 let name = s.unique_playlist_name(&base)?;
@@ -833,24 +951,23 @@ impl Catalog {
                 }
                 Ok(copy)
             },
-            move |c, copy, cx| {
+            move |c, copy, _| {
                 // Until its own are read, the copy shows the original's
                 // artwork, which is the same.
                 if let Some(artwork) = c.artwork.get(&Subject::Playlist(id)).cloned() {
                     c.artwork.insert(Subject::Playlist(copy), artwork);
                 }
-                cx.emit(CatalogEvent::Created(copy));
-                Some(copy)
+                copy
             },
         );
     }
     pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
         self.edit_playlist(
-            Targets::Tracks(vec![]),
-            Refresh::Playlist(id),
+            None,
+            PlaylistEdit::Entries(entries.clone()),
             cx,
             move |s, _| s.remove_entries(id, &entries),
-            |_, _, _| None,
+            move |_, _, _| id,
         );
     }
     pub fn move_entries(
@@ -861,11 +978,11 @@ impl Catalog {
         cx: &mut Context<Self>,
     ) {
         self.edit_playlist(
-            Targets::Tracks(vec![]),
-            Refresh::Playlist(id),
+            None,
+            PlaylistEdit::Entries(Vec::new()),
             cx,
             move |s, _| s.move_entries(id, &entries, before),
-            |_, _, _| None,
+            move |_, _, _| id,
         );
     }
 
@@ -1042,59 +1159,45 @@ impl Catalog {
     // Collections
 
     pub fn add_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        let pending = store.call(move |s| {
-            let id = s.add_root(&path)?;
-            Ok((id, s.roots()?))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = pending.await;
-            let _ = this.update(cx, |c, cx| match result {
-                Ok((id, roots)) => {
-                    c.set_roots(roots);
-                    c.rescan(id, cx);
-                    cx.emit(CatalogEvent::Changed);
-                    cx.notify();
-                }
-                Err(e) => cx.emit(CatalogEvent::Notice(format!("{e:#}"))),
-            });
-        })
-        .detach();
+        self.request(
+            cx,
+            move |s| {
+                let id = s.add_root(&path)?;
+                Ok((id, s.roots()?))
+            },
+            |c, (id, roots), cx| {
+                c.set_roots(roots);
+                c.rescan(id, cx);
+                cx.emit(CatalogEvent::Changed);
+                cx.notify();
+            },
+        );
     }
     pub fn remove_root(&mut self, id: RootId, cx: &mut Context<Self>) {
-        let Some(store) = self.store.clone() else {
-            return;
-        };
         self.pending.retain(|r| *r != id);
         if let Some((root, alive)) = &self.scanning
             && *root == id
         {
             alive.store(false, Ordering::SeqCst);
         }
-        let pending = store.call(move |s| {
-            s.remove_root(id)?;
-            Ok((s.roots()?, s.marks()?))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = pending.await;
-            let _ = this.update(cx, |c, cx| match result {
-                Ok((roots, marks)) => {
-                    c.set_roots(roots);
-                    c.set_marks(marks);
-                    c.reload_artwork(cx);
-                    cx.emit(CatalogEvent::Removed(Subject::Collection(id)));
-                    c.refresh_listening_locations();
-                    cx.emit(CatalogEvent::Changed);
-                    cx.emit(CatalogEvent::Content);
-                    cx.emit(CatalogEvent::Structure(id));
-                    cx.notify();
-                }
-                Err(e) => cx.emit(CatalogEvent::Notice(format!("{e:#}"))),
-            });
-        })
-        .detach();
+        self.request(
+            cx,
+            move |s| {
+                s.remove_root(id)?;
+                Ok((s.roots()?, s.marks()?))
+            },
+            move |c, (roots, marks), cx| {
+                c.set_roots(roots);
+                c.set_marks(marks);
+                c.reload_artwork(cx);
+                cx.emit(CatalogEvent::Removed(Subject::Collection(id)));
+                c.refresh_listening_locations();
+                cx.emit(CatalogEvent::Changed);
+                cx.emit(CatalogEvent::Content);
+                cx.emit(CatalogEvent::Structure(id));
+                cx.notify();
+            },
+        );
     }
     pub fn is_scanning(&self, id: RootId) -> bool {
         self.scanning.as_ref().is_some_and(|(r, _)| *r == id) || self.pending.contains(&id)
@@ -1220,5 +1323,117 @@ impl Drop for Catalog {
         if let Some((_, active)) = &self.scanning {
             active.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, MarkChanges};
+    use crate::store::Term;
+
+    #[test]
+    #[ignore = "requires a private Windows desktop"]
+    fn completed_physical_mark_writes_publish_every_transition_in_input_order() {
+        use super::{Catalog, CatalogEvent, Targets, Track};
+        use gpui_kit::*;
+        use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+        let profile = tempfile::tempdir().unwrap();
+        let music = profile.path().join("Recording.wav");
+        crate::audio::tests::fixture(&music, 48_000, 4_800);
+        let database = profile.path().join("library.sqlite3");
+        let target = Targets::Tracks(vec![Arc::new(Track::file(music))]);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let received = observed.clone();
+        gpui_kit::application().run(move |cx| {
+            let catalog = cx.new(|cx| Catalog::open(Some(database), cx));
+            let subscription = cx.subscribe(&catalog, move |_, event, _| match event {
+                CatalogEvent::Marks(changes) => received.borrow_mut().extend(
+                    changes
+                        .transitions
+                        .iter()
+                        .map(|(_, m)| Ok((m.liked, m.rating))),
+                ),
+                CatalogEvent::Notice(message) => received.borrow_mut().push(Err(message.clone())),
+                _ => {}
+            });
+            let last = catalog.update(cx, |c, cx| {
+                c.rate(target.clone(), 2, cx);
+                c.toggle_like(target.clone(), cx);
+                c.rate(target.clone(), 6, cx); // A rejected write must not skip the following reply.
+                c.rate(target.clone(), 5, cx);
+                c.toggle_like(target.clone(), cx);
+                c.rate(target, 1, cx);
+
+                // Keep the foreground in this turn until the real store worker has
+                // finished all writes. Every acknowledgement is ready at once.
+                let (done, fence) = std::sync::mpsc::channel();
+                let _reply = c.handle().unwrap().call(move |_| Ok(done.send(())?));
+                fence.recv_timeout(Duration::from_secs(5)).unwrap();
+                c.publication.take().unwrap()
+            });
+            cx.spawn(async move |cx| {
+                last.await;
+                cx.update(|cx| {
+                    drop(subscription);
+                    drop(catalog);
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+        assert_eq!(
+            *observed.borrow(),
+            [
+                Ok((false, 2)),
+                Ok((true, 2)),
+                Err("A rating has at most five stars".into()),
+                Ok((true, 5)),
+                Ok((false, 5)),
+                Ok((false, 1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn mark_edits_only_invalidate_filters_whose_membership_can_change() {
+        let changes = MarkChanges {
+            transitions: vec![(
+                Mark {
+                    liked: true,
+                    rating: 3,
+                },
+                Mark {
+                    liked: true,
+                    rating: 4,
+                },
+            )],
+            ..Default::default()
+        };
+        assert!(changes.ratings_changed());
+        assert!(!changes.likes_changed());
+        assert!(changes.changes_filter(&Term::parse("rating:4")));
+        for filter in [
+            "",
+            "title:Opening",
+            "liked:true",
+            "rating:0",
+            "rating:3",
+            "rating:5",
+        ] {
+            assert!(!changes.changes_filter(&Term::parse(filter)), "{filter}");
+        }
+        let removed = MarkChanges {
+            transitions: vec![(
+                Mark {
+                    liked: true,
+                    rating: 3,
+                },
+                Mark::default(),
+            )],
+            ..Default::default()
+        };
+        assert!(removed.changes_filter(&Term::parse("liked:false")));
+        assert!(removed.changes_filter(&Term::parse("rating:0")));
     }
 }

@@ -5,7 +5,7 @@
 //! collection costs one indexed scan and a sort per search or sort change.
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
-use super::{AlbumId, PlaylistId, RootId, Row, Store, TrackId};
+use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId};
 use crate::library::{DiscTrack, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
@@ -19,7 +19,6 @@ use std::{
 pub enum Scope {
     /// One registered collection, or all of them.
     Library(Option<RootId>),
-    CollectionFolder(RootId),
     Album(AlbumId),
     /// Every disc of the release whose first disc this is, in disc order.
     Release(AlbumId),
@@ -81,6 +80,15 @@ pub enum Term {
     Liked(bool),
 }
 impl Term {
+    pub(crate) fn mark_matches(&self, mark: Mark) -> Option<bool> {
+        match self {
+            Self::Rating(0) => Some(mark.rating == 0),
+            Self::Rating(n) => Some(mark.rating >= *n),
+            Self::Liked(liked) => Some(mark.liked == *liked),
+            _ => None,
+        }
+    }
+
     pub fn parse(search: &str) -> Vec<Self> {
         search
             .split_whitespace()
@@ -111,7 +119,7 @@ impl Term {
     }
     /// Whether a track met while browsing matches. `mark` is only consulted
     /// for `rating:` and `liked:` terms.
-    pub fn matches(&self, t: &Track, mark: impl Fn() -> super::Mark) -> bool {
+    pub fn matches(&self, t: &Track, mark: impl Fn() -> Mark) -> bool {
         let has = |s: &str, v: &str| s.to_lowercase().contains(v);
         match self {
             Self::Any(v) => {
@@ -123,9 +131,7 @@ impl Term {
             Self::Album(v) => has(&t.album, v),
             Self::Format(v) => t.format() == *v,
             Self::Year(y) => t.year == Some(*y),
-            Self::Rating(0) => mark().rating == 0,
-            Self::Rating(n) => mark().rating >= *n,
-            Self::Liked(l) => mark().liked == *l,
+            Self::Rating(_) | Self::Liked(_) => self.mark_matches(mark()).unwrap_or_default(),
         }
     }
     fn sql(&self, args: &mut Vec<Box<dyn ToSql>>) -> String {
@@ -264,7 +270,6 @@ pub(crate) struct ContentsCursor {
 enum Albums<'a> {
     Disc(AlbumId),
     Root(Option<RootId>),
-    CollectionFolder(RootId),
     TreeFolders(RootId, &'a [PathBuf]),
     Release(&'a ReleaseContents),
     Artist(super::ArtistId),
@@ -308,7 +313,9 @@ impl RegisteredDisc {
 #[derive(Clone, Debug, Default)]
 pub struct Listing {
     pub keys: Vec<i64>,
-    pub duration: f64,
+    pub duration: Option<f64>,
+    /// Complete program metadata when the visible rows were filtered or sorted.
+    pub page_albums: Option<Vec<AlbumRow>>,
     /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
@@ -332,7 +339,6 @@ impl Store {
     pub fn collection_keys(&self, scope: Scope, search: String) -> Result<Vec<i64>> {
         let root = match scope {
             Scope::Library(root) => root,
-            Scope::CollectionFolder(root) => Some(root),
             _ => anyhow::bail!("Expected a collection scope"),
         };
         let snapshot = self.db.unchecked_transaction()?;
@@ -376,11 +382,17 @@ impl Store {
                  WHERE recent.last_played IS NOT NULL
                  ORDER BY recent.last_played DESC, recent.track_id",
             )?;
-            let mut listing = Listing::default();
+            let mut listing = Listing {
+                duration: Some(0.),
+                ..Default::default()
+            };
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 listing.keys.push(r.get(0)?);
-                listing.duration += r.get::<_, Option<f64>>(1)?.unwrap_or(0.);
+                listing.duration = listing
+                    .duration
+                    .zip(r.get::<_, Option<f64>>(1)?)
+                    .map(|(sum, d)| sum + d);
             }
             return Ok(listing);
         }
@@ -445,15 +457,6 @@ impl Store {
                 }],
                 "coalesce(al.year, 4294967295), al.sort_key, al.id, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
             ),
-            Scope::CollectionFolder(root) => {
-                args.push(Box::new(root));
-                (
-                    "t.id",
-                    "tracks t JOIN albums al ON al.id = t.album_id",
-                    vec![COLLECTION_FOLDER.into()],
-                    "al.sort_key, al.id, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
-                )
-            }
             Scope::Album(album) => {
                 args.push(Box::new(album));
                 (
@@ -507,7 +510,10 @@ impl Store {
         );
         let mut stmt = self.db.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(args.iter()))?;
-        let mut listing = Listing::default();
+        let mut listing = Listing {
+            duration: Some(0.),
+            ..Default::default()
+        };
         let mut ranked = Vec::new();
         while let Some(r) = rows.next()? {
             let key = r.get(0)?;
@@ -538,7 +544,10 @@ impl Store {
             } else {
                 listing.keys.push(key);
             }
-            listing.duration += r.get::<_, Option<f64>>(1)?.unwrap_or(0.);
+            listing.duration = listing
+                .duration
+                .zip(r.get::<_, Option<f64>>(1)?)
+                .map(|(sum, d)| sum + d);
         }
         if matches!(context, ListingContext::Collection(_)) {
             ranked.sort_by_key(|(rank, _)| *rank);
@@ -555,8 +564,8 @@ impl Store {
         child: Option<Scope>,
     ) -> Result<(Listing, Vec<AlbumRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
-        let (listing, sections) = match query.scope {
-            scope @ (Scope::Library(_) | Scope::CollectionFolder(_)) if grouped => (
+        let (mut listing, sections) = match query.scope {
+            scope @ Scope::Library(_) if grouped => (
                 self.listing(query)?,
                 self.collection_albums(scope, &query.search)?,
             ),
@@ -593,6 +602,15 @@ impl Store {
                 )
             }
         };
+        if !grouped || !query.search.is_empty() {
+            listing.page_albums = match query.scope {
+                Scope::Album(id) => Some(self.album_rows(Albums::Disc(id), "")?),
+                Scope::Release(id) => {
+                    Some(self.album_rows(Albums::Release(&self.release_contents(id)?), "")?)
+                }
+                _ => None,
+            };
+        }
         snapshot.commit()?;
         Ok((listing, sections))
     }
@@ -656,7 +674,6 @@ impl Store {
         let (parameter, condition) = match scope {
             Scope::Library(None) => (0, "t.root_id IS NOT NULL".into()),
             Scope::Library(Some(root)) => (root, "t.root_id = ?1".into()),
-            Scope::CollectionFolder(root) => (root, COLLECTION_FOLDER.into()),
             Scope::Album(album) => (album, "t.album_id = ?1".into()),
             Scope::Release(first) => (first, "coalesce(d.first_id, t.album_id) = ?1".into()),
             Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.album_id IN ({})", super::artists::albums_of(1))),
@@ -813,9 +830,6 @@ impl Store {
     pub fn collection_albums(&self, scope: Scope, search: &str) -> Result<Vec<AlbumRow>> {
         match scope {
             Scope::Library(root) => self.albums(root, search),
-            Scope::CollectionFolder(root) => {
-                self.album_rows(Albums::CollectionFolder(root), search)
-            }
             Scope::ArtistReleases(id) => self.album_rows(Albums::Artist(id), search),
             Scope::Releases => self.album_rows(Albums::Catalog, search),
             _ => anyhow::bail!("Expected a collection scope"),
@@ -1276,10 +1290,6 @@ impl Store {
             Albums::Catalog => {
                 "t.root_id IS NOT NULL AND t.present = 1 AND al.is_release = 1".into()
             }
-            Albums::CollectionFolder(root) => {
-                args.push(Box::new(*root));
-                COLLECTION_FOLDER.into()
-            }
             Albums::TreeFolders(root, folders) => {
                 args.push(Box::new(*root));
                 let values = folders
@@ -1403,12 +1413,6 @@ impl Store {
             .flatten())
     }
 }
-
-// The album directory belongs to the logical program's anchor, which can
-// differ from the source directory for a multi-file CUE.
-const COLLECTION_FOLDER: &str = "t.root_id = ?1 AND t.present = 1
-    AND substr(al.sort_key, 1, instr(al.sort_key, char(1)) - 1)
-        = (SELECT path_key FROM roots WHERE id = ?1)";
 
 fn where_clause(filter: &[String]) -> String {
     if filter.is_empty() {

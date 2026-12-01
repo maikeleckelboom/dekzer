@@ -163,12 +163,12 @@ impl Breadcrumbs {
             {
                 trail.close(true, w, cx);
             }
-            if matches!(event, CatalogEvent::Changed | CatalogEvent::Notice(_)) {
+            if matches!(event, CatalogEvent::Changed | CatalogEvent::PlaylistChanged { .. } | CatalogEvent::Notice(_)) {
                 if trail.menu.as_ref().is_some_and(|menu| {
                     matches!(&menu.source, Source::Related(route)
                         if matches!(route.location, Location::Library(Some(_)) | Location::Playlist(_)))
                 }) {
-                    if matches!(event, CatalogEvent::Changed) {
+                    if matches!(event, CatalogEvent::Changed | CatalogEvent::PlaylistChanged { .. }) {
                         trail.load(cx);
                     } else if let Some(menu) = &mut trail.menu
                         && matches!(menu.items, MenuItems::WaitingForView)

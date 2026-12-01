@@ -419,6 +419,22 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
+                CatalogEvent::PlaylistChanged { id, entries } => {
+                    if b.location == Location::Playlists {
+                        b.filter(cx);
+                    } else if b.location == Location::Playlist(*id) {
+                        if let Some(notice) = b.location.unavailable(b.catalog.read(cx)) {
+                            b.notice = Some(notice.into());
+                            b.library_changed(cx);
+                        } else if let Some(change) = entries {
+                            b.table.update(cx, |t, cx| {
+                                t.delegate_mut().playlist_entries_changed(*id, change, cx);
+                            });
+                        }
+                        cx.notify();
+                    }
+                }
+                CatalogEvent::Marks(changes) => b.marks_changed(changes, cx),
                 CatalogEvent::Listening(changes) => {
                     let order = changes.is_empty() || changes.iter().any(|change| change.order);
                     b.table
@@ -647,12 +663,8 @@ impl Browser {
     }
 
     pub(crate) fn folder_scope(&self) -> Option<bool> {
-        (self.page.is_none()
-            && matches!(
-                self.location,
-                Location::Folder(_) | Location::Library(Some(_))
-            ))
-        .then_some(self.subfolders)
+        (self.location.is_folder() && self.page.is_none() && !self.listing_tree())
+            .then_some(self.subfolders)
     }
     pub fn listing_shelf(&self) -> bool {
         self.listing_discs() || self.location.is_directory()
@@ -664,7 +676,6 @@ impl Browser {
             | Location::Collections
             | Location::Playlists
             | Location::Artists => return None,
-            Location::Library(Some(root)) if !self.subfolders => Scope::CollectionFolder(*root),
             Location::Releases => Scope::Releases,
             Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
             Location::Artist { id, .. } => Scope::Artist(*id),
@@ -693,6 +704,31 @@ impl Browser {
                 Location::Album { .. } | Location::Release { .. }
             )
     }
+    pub(crate) fn program_page(&self) -> Option<Page> {
+        match &self.location {
+            Location::Album { id, .. } => Some(Page::Disc(DiscId::Library(*id))),
+            Location::Release { id, .. } => Some(Page::Release(DiscId::Library(*id))),
+            _ => self.page.clone(),
+        }
+    }
+
+    pub(crate) fn playlist_source(&self, page: &Page) -> Option<crate::catalog::PlaylistSource> {
+        use crate::catalog::{PlaylistSource, Targets};
+        match page {
+            Page::Disc(DiscId::Library(id)) => Some(PlaylistSource::Album(*id)),
+            Page::Release(DiscId::Library(id)) => Some(PlaylistSource::Release(*id)),
+            _ if self.busy => None,
+            _ => {
+                let tracks: Vec<_> =
+                    crate::collection::folder_discs(&self.programs, Some(page), true)
+                        .iter()
+                        .flat_map(|disc| disc.tracks.iter().cloned())
+                        .collect();
+                (!tracks.is_empty()).then_some(PlaylistSource::Selection(Targets::Tracks(tracks)))
+            }
+        }
+    }
+
     /// The release shown, or the one the CD shown belongs to.
     pub fn release_key(&self) -> Option<DiscId> {
         match (&self.location, &self.page) {
@@ -819,24 +855,15 @@ impl Browser {
     /// Shows the open folder with or without its subfolders, and remembers
     /// the choice for it and the folders inside it.
     pub fn set_subfolders(&mut self, include: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_scope() == Some(include) {
+        let Location::Folder(path) = &self.location else {
+            return;
+        };
+        if self.folder_scope().is_none_or(|current| current == include) {
             return;
         }
-        match &self.location {
-            Location::Folder(path) => {
-                self.prefs.set_subfolders(path, include);
-                self.subfolders = include;
-                if !self.listing_tree() {
-                    self.reload(window, cx);
-                }
-            }
-            Location::Library(Some(root)) => {
-                self.prefs.set_collection_subfolders(*root, include);
-                self.subfolders = include;
-                self.filter(cx);
-            }
-            _ => return,
-        }
+        self.prefs.set_subfolders(path, include);
+        self.subfolders = include;
+        self.reload(window, cx);
         cx.emit(ViewChanged);
         cx.notify();
     }
@@ -946,7 +973,11 @@ impl Browser {
                 let start = rows.len();
                 rows.extend(disc.tracks.iter().filter(matches).cloned());
                 if (grouped || shelf) && rows.len() > start {
-                    groups.push((disc.clone(), rows.len() - start));
+                    groups.push((
+                        disc.clone(),
+                        rows.len() - start,
+                        rows[start..].iter().map(|t| t.duration).sum(),
+                    ));
                 }
             }
         }
@@ -958,7 +989,7 @@ impl Browser {
             _ => None,
         };
         if shelf {
-            self.set_discs(groups.iter().map(|(d, _)| d.clone()).collect(), cx);
+            self.set_discs(groups.iter().map(|(d, _, _)| d.clone()).collect(), cx);
         }
         let page_discs: Arc<[Arc<Disc>]> = if self.page.is_some() {
             discs.iter().cloned().collect()
@@ -1157,7 +1188,7 @@ impl Browser {
                 match result {
                     Ok((page, rows, count, duration)) => {
                         b.count = count;
-                        b.duration = (!artists).then_some(duration);
+                        b.duration = duration;
                         b.discs.update(cx, |table, cx| {
                             let d = table.delegate_mut();
                             d.directory_label = label;
@@ -1270,7 +1301,7 @@ impl Browser {
         }
         let grouped = match scope {
             Scope::Release(_) | Scope::Album(_) => true,
-            Scope::Library(Some(_)) | Scope::CollectionFolder(_) => self.prefs.grouped,
+            Scope::Library(Some(_)) => self.prefs.grouped,
             _ => false,
         } && !self.listing_discs();
         self.table.update(cx, |t, cx| {
@@ -1278,9 +1309,7 @@ impl Browser {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
                 Scope::Album(_) | Scope::Release(_) => ContextKind::Release,
-                Scope::Library(Some(_)) | Scope::CollectionFolder(_) if grouped => {
-                    ContextKind::Disc
-                }
+                Scope::Library(Some(_)) if grouped => ContextKind::Disc,
                 _ => ContextKind::Mixed,
             };
             MusicTable::set_context(t, context, cx);
@@ -1318,13 +1347,15 @@ impl Browser {
                     cx.background_spawn(async move {
                         let mut items = Vec::with_capacity(albums.len());
                         let mut count = 0;
-                        let mut duration = 0.;
+                        let mut duration = Some(0.);
                         for album in albums {
                             if !ticket.is_current(generation) {
                                 return Err(crate::store::Canceled.into());
                             }
                             count += album.count;
-                            duration += album.duration;
+                            duration = duration
+                                .filter(|_| album.complete)
+                                .map(|sum| sum + album.duration);
                             items.push(Arc::new(Disc::from_album(album)));
                         }
                         Ok((Discs::releases(items), count, duration))
@@ -1344,11 +1375,11 @@ impl Browser {
                     Err(e) if crate::store::is_canceled(&e) => return,
                     Err(e) => {
                         b.notice = Some(format!("{e:#}"));
-                        (Vec::new(), 0, 0.)
+                        (Vec::new(), 0, None)
                     }
                 };
                 b.count = count;
-                b.duration = Some(duration);
+                b.duration = duration;
                 b.set_shelf(rows, None, cx);
                 b.finish_listing(cx);
                 cx.notify();
@@ -1357,7 +1388,7 @@ impl Browser {
         .detach();
     }
     /// The table finished listing a library view.
-    pub fn library_listed(&mut self, count: usize, duration: f64, cx: &mut Context<Self>) {
+    pub fn library_listed(&mut self, count: usize, duration: Option<f64>, cx: &mut Context<Self>) {
         if self.listing_tree() {
             return;
         }
@@ -1376,7 +1407,7 @@ impl Browser {
         }
         if self.scope().is_some() && !self.listing_discs() {
             self.count = count;
-            self.duration = Some(duration);
+            self.duration = duration;
             if self.pending.is_none() {
                 self.table.update(cx, |t, cx| {
                     if t.selected_row().is_none()
@@ -1405,6 +1436,26 @@ impl Browser {
         }
     }
     /// Likes, ratings, playlists or an index scan changed library rows.
+    fn marks_changed(&mut self, changes: &crate::catalog::MarkChanges, cx: &mut Context<Self>) {
+        if self.location.is_directory() {
+            return;
+        }
+        let filtered = changes.changes_filter(&Term::parse(&self.query));
+        if self.listing_tree() || self.listing_discs() {
+            if filtered {
+                self.filter(cx);
+            }
+            return;
+        }
+        if self.location.is_folder() && filtered {
+            self.filter_folder(false, cx);
+            return;
+        }
+        self.table.update(cx, |t, cx| {
+            MusicTable::marks_changed(t, changes, filtered, cx)
+        });
+    }
+
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         if self.listing_tree() || self.location.is_directory() {
             self.filter(cx);

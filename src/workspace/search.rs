@@ -200,10 +200,15 @@ impl LibrarySearch {
         })
         .detach();
         cx.subscribe(&catalog, |s: &mut Self, _, event, cx| {
-            if matches!(event, CatalogEvent::Changed | CatalogEvent::Content)
-                && s.workspace
-                    .upgrade()
-                    .is_some_and(|w| w.read(cx).search_visible)
+            if matches!(
+                event,
+                CatalogEvent::Changed
+                    | CatalogEvent::Content
+                    | CatalogEvent::PlaylistChanged { .. }
+            ) && s
+                .workspace
+                .upgrade()
+                .is_some_and(|w| w.read(cx).search_visible)
             {
                 s.query(true, cx);
             }

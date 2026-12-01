@@ -417,6 +417,13 @@ fn playlists_order_duplicates_and_queries() {
     s.remove_entries(p, &[added[1]]).unwrap();
     assert_eq!(order(&s), [one, two, x]);
     assert_eq!(s.unique_playlist_name("Set").unwrap(), "Set 2");
+    let title = "é".repeat(220);
+    let name = s.unique_playlist_name(&title).unwrap();
+    s.create_playlist(&name, &[]).unwrap();
+    assert_eq!(
+        s.unique_playlist_name(&title).unwrap(),
+        format!("{} 2", "é".repeat(198))
+    );
     let copy = s.duplicate_playlist(p, "Set 2").unwrap();
     s.rename_playlist(p, "Renamed").unwrap();
     assert_eq!(
@@ -919,6 +926,52 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let (listing, sections) = s.table_listing(&query, true, None).unwrap();
     assert_eq!((listing.keys.len(), sections.len()), (2, 1));
     assert_eq!(sections[0].id, two.id);
+    // The filter narrows the table to CD 2. Header metadata and explicit
+    // release/CD commands still describe the entire authored program.
+    let full = listing.page_albums.as_ref().unwrap();
+    assert_eq!(
+        full.iter().map(|a| (a.id, a.count)).collect::<Vec<_>>(),
+        [(one.id, 2), (two.id, 2)]
+    );
+    use crate::catalog::PlaylistSource;
+    assert_eq!(
+        PlaylistSource::Release(one.id).resolve(&mut s).unwrap(),
+        keys
+    );
+    assert_eq!(
+        PlaylistSource::Album(two.id).resolve(&mut s).unwrap(),
+        keys[2..]
+    );
+    let repeated = [keys[2], keys[0], keys[2]];
+    let source = s.create_playlist("Source", &repeated).unwrap();
+    assert!(!PlaylistSource::Playlist(source).can_append_to(source));
+    assert_eq!(
+        PlaylistSource::Playlist(source).resolve(&mut s).unwrap(),
+        repeated
+    );
+    s.db.execute("UPDATE tracks SET duration = NULL WHERE id = ?1", [keys[2]])
+        .unwrap();
+    let (partial, _) = s
+        .table_listing(
+            &Query {
+                scope: Scope::Playlist(source),
+                search: String::new(),
+                order: Some((Order::Title, true)),
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    assert_eq!(partial.duration, None);
+    assert_eq!(
+        s.playlists()
+            .unwrap()
+            .iter()
+            .find(|p| p.id == source)
+            .unwrap()
+            .duration,
+        None
+    );
     let flat = Query {
         scope: Scope::Library(Some(r)),
         order: Some((Order::Title, true)),
@@ -1123,9 +1176,9 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
         Some(second.id)
     );
     assert_eq!(
-        s.reveal_key(Scope::CollectionFolder(root), first.id, None)
+        s.reveal_key(Scope::Library(Some(root)), first.id, None)
             .unwrap(),
-        None
+        Some(first.id)
     );
 }
 
@@ -1191,27 +1244,30 @@ fn six_figure_listening_snapshot() {
 }
 
 #[test]
-fn collection_folder_scope_uses_indexed_anchors_and_keeps_playback_in_scope() {
+fn registered_collection_membership_includes_descendant_discs_without_root_audio() {
     let temp = tempfile::tempdir().unwrap();
     let music = temp.path().join("Music");
     collection(&music);
-    fs::write(music.join("root.wav"), b"loose recording").unwrap();
     let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
     let root = store.add_root(&music).unwrap();
     index(&mut store, root);
-
-    let direct = Scope::CollectionFolder(root);
-    let rows = all(&store, direct);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].track.title, "root");
-    assert_eq!(all(&store, Scope::Library(Some(root))).len(), 9);
-    let shelf = store.collection_albums(direct, "").unwrap();
-    assert_eq!(shelf.len(), 1);
-    assert_eq!(shelf[0].count, 1);
+    let scope = Scope::Library(Some(root));
+    let rows = all(&store, scope);
+    assert_eq!(rows.len(), 8);
+    let shelf = store.collection_albums(scope, "").unwrap();
     assert_eq!(
-        store.collection_keys(direct, String::new()).unwrap(),
-        [rows[0].key]
+        shelf.iter().map(|disc| disc.count).sum::<usize>(),
+        rows.len()
     );
+    let keys = store.collection_keys(scope, String::new()).unwrap();
+    assert_eq!(keys.len(), rows.len());
+    for row in rows {
+        assert!(keys.contains(&row.key));
+        assert_eq!(
+            store.reveal_key(scope, row.id, None).unwrap(),
+            Some(row.key)
+        );
+    }
 }
 
 #[test]

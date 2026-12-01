@@ -44,7 +44,6 @@ pub struct ViewPrefs {
     /// Whether Tracks groups a collection's recordings by release. Tracks
     /// is a flat table unless the listener groups it.
     pub grouped: bool,
-    pub local_collections: Vec<RootId>,
     pub subfolders: Vec<SubfolderRule>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,19 +54,6 @@ pub struct SubfolderRule {
 /// Remembered folder choices beyond this many forget the oldest.
 const RULES: usize = 256;
 impl ViewPrefs {
-    pub fn collection_includes_subfolders(&self, root: RootId) -> bool {
-        !self.local_collections.contains(&root)
-    }
-
-    pub fn set_collection_subfolders(&mut self, root: RootId, include: bool) {
-        self.local_collections.retain(|&id| id != root);
-        if !include {
-            self.local_collections.push(root);
-            let excess = self.local_collections.len().saturating_sub(RULES);
-            self.local_collections.drain(..excess);
-        }
-    }
-
     /// Whether `folder` is browsed with its subfolders: the choice made for
     /// it or its nearest ancestor, or not.
     pub fn includes_subfolders(&self, folder: &Path) -> bool {
@@ -701,6 +687,13 @@ impl Disc {
     pub fn is_complete(&self) -> bool {
         self.complete
     }
+    pub(crate) fn playlist_name(&self) -> String {
+        self.release.as_ref().map_or_else(
+            || self.title.clone(),
+            |release| format!("{} · {}", release.title, self.disc_label()),
+        )
+    }
+
     /// The disc's name within its release, such as `CD 2`. A disc without
     /// a number is named by its title.
     pub fn disc_label(&self) -> String {
@@ -808,7 +801,11 @@ impl Disc {
                         ),
                 )
             }
-            crate::table::Heading::Divider { grouped } => {
+            crate::table::Heading::Divider {
+                grouped,
+                count,
+                duration,
+            } => {
                 let subtitle = self
                     .release
                     .as_ref()
@@ -819,7 +816,12 @@ impl Disc {
                     .text_size(px(size::TEXT_SMALL))
                     .text_color(m.text_faint)
                     .font_features(crate::theme::tabular())
-                    .child(Self::extent(1, self.count, self.duration, self.complete));
+                    .child(Self::extent(
+                        1,
+                        count,
+                        duration.unwrap_or_default(),
+                        duration.is_some(),
+                    ));
                 let subtitle = subtitle.map(|subtitle| {
                     div()
                         .min_w_0()
@@ -1306,23 +1308,21 @@ impl TableDelegate for Discs {
         &mut self,
         ix: usize,
         menu: gpui_kit::component::menu::PopupMenu,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> gpui_kit::component::menu::PopupMenu {
-        let (Some(browser), Some(tracks), Some(row)) =
-            (self.browser.clone(), self.tracks.clone(), self.row(ix))
-        else {
+        let (Some(browser), Some(row)) = (self.browser.clone(), self.row(ix)) else {
             return menu;
         };
         match row {
-            Shelf::Disc(d) => crate::table::disc_menu(menu, d, browser, tracks, cx),
+            Shelf::Disc(d) => crate::table::disc_menu(menu, d, browser, window, cx),
             Shelf::Release(r) => crate::table::release_items(
                 menu,
                 r.key.clone(),
                 r.title.clone(),
                 r.discs.first().and_then(|d| d.root),
                 browser,
-                tracks,
+                window,
                 cx,
             ),
             Shelf::Link(..) | Shelf::Artist(_) => {
@@ -1361,7 +1361,7 @@ impl TableDelegate for Discs {
                 match (playlist, collection, parts) {
                     (Some((id, name)), _, Some((catalog, player))) => {
                         let menu = playlist_playback(menu.separator(), id, catalog.clone(), player);
-                        playlist_editing(menu.separator(), &name, id, catalog)
+                        playlist_editing(menu.separator(), &name, id, catalog, window, cx)
                     }
                     (_, Some((id, name)), _) => menu.separator().item(
                         gpui_kit::component::menu::PopupMenuItem::new("Change Cover…").on_click(

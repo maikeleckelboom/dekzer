@@ -20,7 +20,7 @@ pub(super) struct Evidence {
 
 /// Stored alongside the track so detached playlist sources can be checked
 /// on a background worker without holding the SQLite connection.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 pub(crate) struct Revision {
     size: i64,
     modified: i64,

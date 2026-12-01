@@ -27,11 +27,13 @@ fn delay_reveal(
 #[::core::prelude::v1::test]
 #[ignore = "requires a native Windows window"]
 fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
+    crate::audio::qualify_silently();
     let music = tempfile::tempdir().unwrap();
     let first = Arc::new(Track::file(music.path().join("First").join("One.wav")));
     let second_folder = music.path().join("Second");
     let second = Arc::new(Track::file(second_folder.join("Two.wav")));
     std::fs::create_dir_all(&second_folder).unwrap();
+    std::fs::write(&second.source, []).unwrap();
     let completed = Rc::new(Cell::new(false));
     let finished = completed.clone();
     gpui_kit::application()
@@ -131,6 +133,21 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
                 newer_task.await;
                 older.try_send(Ok(Some(first.clone()))).unwrap();
                 older_task.await;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while window
+                    .update(cx, |_, _, cx| {
+                        a.read(cx).location != Location::Folder(second_folder.clone())
+                    })
+                    .unwrap()
+                {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "physical reveal did not arrive"
+                    );
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(10))
+                        .await;
+                }
                 window
                     .update(cx, |_, w, cx| {
                         assert_eq!(a.read(cx).location, Location::Folder(second_folder));

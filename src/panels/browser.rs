@@ -17,7 +17,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        ElementExt, Icon, Sizable,
+        Disableable, ElementExt, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         input::Input,
@@ -87,12 +87,20 @@ fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>
     Ok(serde_json::from_value::<Vec<serde_json::Value>>(value)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|visit| serde_json::from_value(visit).ok())
+        .filter_map(read_visit)
         .collect())
 }
 fn read_current<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
+    Ok(read_visit(value))
+}
+
+fn read_visit(value: serde_json::Value) -> Option<SavedVisit> {
+    let mut visit: SavedVisit = serde_json::from_value(value).ok()?;
+    if !visit.route.location.is_folder() {
+        visit.subfolders = None;
+    }
+    Some(visit)
 }
 
 pub struct BrowserPane {
@@ -164,9 +172,7 @@ impl BrowserPane {
     pub fn new_tab_state(browser: &Browser, cx: &App) -> BrowserState {
         let mut visit = SavedVisit::new(browser.route(), browser.prefs.mode);
         visit.root = browser.tree_root.clone();
-        visit.subfolders = browser
-            .folder_scope()
-            .or_else(|| browser.location.is_folder().then_some(browser.subfolders));
+        visit.subfolders = browser.location.is_folder().then_some(browser.subfolders);
         visit.query = browser.search.read(cx).value().to_string();
         BrowserState {
             current: Some(visit),
@@ -270,7 +276,7 @@ fn browser_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    use crate::collection::{DiscId, Page};
+    use crate::collection::Page;
     let b = browser.read(cx);
     let table = b.table.read(cx).delegate();
     let empty = table.is_empty();
@@ -329,11 +335,7 @@ fn browser_menu(
     let refresh = browser.clone();
     let folder = b.path.clone();
     // The page shown: a CD, or every CD of a release.
-    let page = match &b.location {
-        Location::Album { id, .. } => Some(Page::Disc(DiscId::Library(*id))),
-        Location::Release { id, .. } => Some(Page::Release(DiscId::Library(*id))),
-        _ => b.page.clone(),
-    };
+    let page = b.program_page();
     let release = match &page {
         Some(Page::Release(_)) => None,
         _ => b.release_key().map(Page::Release),
@@ -433,9 +435,16 @@ fn browser_menu(
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
+        Location::Playlist(id) => {
+            let name = catalog
+                .read(cx)
+                .playlist(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            super::library::playlist_editing(menu, &name, id, catalog, window, cx)
+        }
         Location::Liked
         | Location::RecentlyPlayed
-        | Location::Playlist(_)
         | Location::Collections
         | Location::Playlists
         | Location::Artists
@@ -511,8 +520,7 @@ const CONTROL_GAP: f32 = 2.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
 const ICON_BUTTON: f32 = size::ICON_BUTTON;
-/// The view picker's chrome around its label: padding, icon, gaps and caret.
-const PICKER_CHROME: f32 = 58.;
+const PICKER_PADDING: f32 = 8.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
     (ViewMode::Albums, "Releases", IconName::DiscAlbum),
@@ -617,7 +625,7 @@ struct ToolbarLayout {
 /// Earlier locations button and the start of the current location.
 const ADDRESS_MIN: f32 = 132.;
 /// The narrowest view picker: its icon, caret and the start of its label.
-const PICKER_MIN: f32 = PICKER_CHROME + 20.;
+const PICKER_MIN: f32 = 78.;
 
 const MIN_WIDTH: f32 = ToolbarLayout::fixed(true) + PICKER_MIN + ADDRESS_MIN;
 
@@ -668,7 +676,10 @@ impl Browser {
                 crate::theme::label_width((*name).into(), px(size::TEXT_SMALL), window)
             })
             .fold(px(0.), Pixels::max)
-            + px(PICKER_CHROME)
+            // Kit's medium button places a 1-rem icon and caret around two
+            // half-rem gaps. Leave two logical pixels past each label edge.
+            + window.rem_size() * 3.
+            + px(2. * (PICKER_PADDING + 2.))
     }
 
     /// The shared toolbar for standalone and tabbed browsers.
@@ -1097,7 +1108,12 @@ impl Browser {
     /// artwork, title, artist and year, and what it holds. Its play action
     /// stands apart, below that description. Its discs open sections of the
     /// track list below only when there are several.
-    fn page_header(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn page_header(
+        &self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         use crate::collection::Disc;
         if let Location::Playlist(id) = self.location {
             return self.playlist_header(id, window, cx);
@@ -1151,20 +1167,47 @@ impl Browser {
         if discs.iter().all(|d| d.format() == first.format()) {
             holds.push(first.format().to_owned());
         }
-        let page = if discs.len() > 1 {
-            crate::collection::Page::Release(
-                release
-                    .as_ref()
-                    .map_or_else(|| first.id.clone(), |m| m.key.clone()),
-            )
-        } else {
-            crate::collection::Page::Disc(first.id.clone())
-        };
-        let action = if discs.len() > 1 {
+        let page = self.program_page()?;
+        let is_release = matches!(page, crate::collection::Page::Release(_));
+        let action = if is_release {
             "Play Release"
         } else {
-            "Play"
+            "Play CD"
         };
+        let suggested = if is_release {
+            title.clone()
+        } else {
+            first.playlist_name()
+        };
+        let source_page = page.clone();
+        let browser = cx.weak_entity();
+        let add = Button::new("add-program-to-playlist")
+            .ghost()
+            .small()
+            .icon(IconName::Plus)
+            .when(
+                !compact && width >= px(PAGE_ART + 2. * PAGE_PADDING + 280.),
+                |button| button.label("Add to Playlist"),
+            )
+            .accessibility_label("Add to Playlist")
+            .tooltip("Add to Playlist")
+            .disabled(self.location.is_folder() && self.busy)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                let Some(browser) = browser.upgrade() else {
+                    return menu;
+                };
+                let browser = browser.read(cx);
+                let Some(source) = browser.playlist_source(&source_page) else {
+                    return menu;
+                };
+                super::library::playlist_destinations(
+                    menu,
+                    &browser.catalog,
+                    source,
+                    suggested.clone(),
+                    cx,
+                )
+            });
         let tracks = self.table.downgrade();
         let play = play_action(
             "play-page",
@@ -1176,6 +1219,11 @@ impl Browser {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
             })),
         );
+        let actions = h_flex()
+            .flex_shrink_0()
+            .gap(px(size::GAP))
+            .child(play)
+            .child(add);
         let quiet = |text: String, size: f32, color: Hsla| {
             div()
                 .min_w_0()
@@ -1208,7 +1256,7 @@ impl Browser {
                         .child(name.text_size(px(size::TITLE)))
                         .child(quiet(credit, size::TEXT, m.text_muted)),
                 )
-                .child(play)
+                .child(actions)
         } else {
             h_flex()
                 .h(px(page_header_height(false, false)))
@@ -1235,7 +1283,7 @@ impl Browser {
                                         .font_features(crate::theme::tabular()),
                                 ),
                         )
-                        .child(h_flex().child(play)),
+                        .child(actions),
                 )
         };
         Some(
@@ -1282,9 +1330,8 @@ fn view_picker(
         .ghost()
         .w(width)
         .h(px(ICON_BUTTON))
-        .px(px(8.))
+        .px(px(PICKER_PADDING))
         .justify_start()
-        .gap(px(6.))
         .icon(
             Icon::new(icon)
                 .size(px(size::ICON))
@@ -1469,8 +1516,20 @@ impl Render for Browser {
         }
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
-        if let Some(header) = self.page_header(window, cx) {
-            view = view.child(header);
+        if let Some(height) = self.header_height() {
+            let browser = cx.weak_entity();
+            view = view.child(
+                container_query(move |size, w, cx| {
+                    browser
+                        .update(cx, |b, cx| b.page_header(size.width, w, cx))
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| div().into_any_element())
+                })
+                .w_full()
+                .h(px(height))
+                .flex_shrink_0(),
+            );
         }
         let listing = self.table.read(cx).delegate().is_listing();
         let header_height = self.header_height();
@@ -1649,6 +1708,35 @@ mod tests {
         assert_eq!(saved["back"][0]["mode"], "tracks");
         assert_eq!(saved["forward"][0]["mode"], "tracks");
         assert!(saved["back"][0].get("albums").is_none());
+    }
+
+    #[test]
+    fn legacy_folder_scope_survives_only_on_physical_folder_visits() {
+        let collection =
+            serde_json::json!({"location":{"Library":11},"subfolders":false,"query":"mix"});
+        let folder = serde_json::json!({"location":{"Folder":"C:/Music"},"subfolders":true});
+        let state: BrowserState = serde_json::from_value(serde_json::json!({
+            "current": collection,
+            "back": [folder, collection],
+            "forward": [collection],
+            "recent": [collection, folder],
+            "prefs": {"mode":"tracks","local_collections":[11]}
+        }))
+        .unwrap();
+        let saved = serde_json::to_value(state).unwrap();
+        for visit in [
+            &saved["current"],
+            &saved["back"][1],
+            &saved["forward"][0],
+            &saved["recent"][0],
+        ] {
+            assert_eq!(visit["location"]["Library"], 11);
+            assert_eq!(visit["query"], "mix");
+            assert!(visit.get("subfolders").is_none());
+        }
+        assert_eq!(saved["back"][0]["subfolders"], true);
+        assert_eq!(saved["recent"][1]["subfolders"], true);
+        assert!(saved["prefs"].get("local_collections").is_none());
     }
 
     #[test]
