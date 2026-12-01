@@ -3,16 +3,11 @@
 use crate::{
     collection::{Discs, Shelf},
     discovery, library,
-    release::artwork::{self, Budget, Conventions, Manifest, Scope},
+    release::artwork::Scope,
     store::{AlbumId, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::{cell::Cell, collections::HashMap, path::Path};
 
 /// Use the same enriched tracks, program deduplication and release grouping as
 /// direct browsing. Reject a partial musical scope before interpreting its artwork.
@@ -95,41 +90,13 @@ pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Sco
 pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
     Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)
 }
-pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Manifest> {
-    let mut args = args.into_iter();
-    let mode = args.next().context("Expected folder or catalog")?;
-    let path = PathBuf::from(
-        args.next()
-            .context("Expected a release folder or library database")?,
-    );
-    let scope = if mode == "folder" {
-        direct_scope(&path, &|| true)?
-    } else if mode == "catalog" {
-        let member = args
-            .next()
-            .context("Expected a catalog disc ID")?
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("Invalid disc ID"))?
-            .parse()?;
-        indexed_scope(&Store::open_inventory_reader(&path)?, member)?
-    } else {
-        bail!("Expected folder or catalog")
-    };
-    ensure!(
-        args.next().is_none(),
-        "Unexpected artwork inventory argument"
-    );
-    Ok(artwork::inventory(
-        &scope,
-        &Conventions::default(),
-        Budget::default(),
-        || true,
-    ))
-}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{release::artwork::Role, store::index_root};
+    use crate::{
+        release::artwork::{self, Budget, Conventions, Role},
+        store::index_root,
+    };
     use std::fs;
     #[test]
     fn direct_and_indexed_release_inventory_match_for_nonlocal_cue_sources() {

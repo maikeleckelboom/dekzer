@@ -47,6 +47,25 @@ fn grouped(
 }
 
 impl Store {
+    pub(crate) fn artwork_snapshot(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(self.db.unchecked_transaction()?)
+    }
+
+    /// Editing requires an existing catalog on the current schema.
+    pub(crate) fn open_artwork_writer(path: &std::path::Path) -> Result<Self> {
+        let db = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        anyhow::ensure!(
+            super::schema::version(&db)? == super::schema::VERSION,
+            "Unsupported library schema"
+        );
+        db.pragma_update(None, "foreign_keys", true)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { db })
+    }
+
     /// Inspection never initializes a database or starts its writer.
     pub(crate) fn open_inventory_reader(path: &std::path::Path) -> Result<Self> {
         let db = rusqlite::Connection::open_with_flags(

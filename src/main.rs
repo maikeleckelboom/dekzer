@@ -82,6 +82,13 @@ fn main() {
         }
         return;
     }
+    if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-edit")) {
+        if let Err(error) = artwork::edit(args) {
+            eprintln!("{error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
     diagnostics::start();
     #[cfg(all(windows, feature = "qualification"))]
     {

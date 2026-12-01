@@ -2,9 +2,10 @@
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior};
 
-pub const VERSION: usize = 6;
+pub const VERSION: usize = 7;
 const SCHEMA: &str = concat!(
     include_str!("library.sql"),
+    include_str!("release-artwork.sql"),
     include_str!("catalog-search.sql"),
     include_str!("listening-history.sql"),
 );

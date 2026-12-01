@@ -481,6 +481,9 @@ pub fn index_root(
         return Err(super::worker::Canceled.into());
     }
     Store::refresh_release_index(&tx, root)?;
+    if complete {
+        super::artwork_owners::reconcile(&tx, root, generation)?;
+    }
     store.remember_listening_releases(&tx, root)?;
     tx.commit()?;
     Ok(summary)
