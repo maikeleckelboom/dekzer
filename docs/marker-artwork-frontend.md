@@ -1,8 +1,10 @@
 # Frontend integration for cue points and release artwork
 
+Use the design specification for the accepted frontend work that still awaits implementation. This handoff documents the current cue point and artwork contracts. [Frontend implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation)
+
 ## Cue points
 
-A saved cue point belongs to a logical catalog recording. Two playlist entries for that recording share its points. A standalone disc image and an authored CUE chapter over the same file have separate owners. The marker stores an integer frame in the selected, trimmed source stream. The binding includes the qualified audio revision, stream, rate, source length and half-open chapter interval. The playback device and waveform viewport supply no persistent coordinates.
+A saved cue point belongs to a catalog track. Two playlist entries for that track share its points. A standalone disc image and an authored CUE chapter over the same file have separate owners. The marker stores an integer frame in the selected, trimmed source stream. The binding includes the qualified audio revision, stream, rate, source length and half-open chapter interval. The playback device and waveform viewport supply no persistent coordinates.
 
 Use the player's captured marker actions for add, edit, move, remove and navigation. The store verifies media on a worker and checks the expected marker revision. The player supplies the queue occurrence and seek fence. The existing program seek preserves playing or paused intent. The overlay consumes the projected snapshot separately from the waveform evidence. See [the marker interaction contract](musical-markers-ui.md).
 
