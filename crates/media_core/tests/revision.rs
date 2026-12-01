@@ -6,6 +6,51 @@ use std::{
 };
 
 #[test]
+fn mp3_picture_edits_preserve_verified_audio_but_timeline_tags_and_frame_edits_change_it()
+-> io::Result<()> {
+    let original = include_bytes!("fixtures/lowrate.mp3");
+    let tag_len = original[6..10]
+        .iter()
+        .fold(0usize, |n, &b| (n << 7) + b as usize);
+    let frames = &original[10 + tag_len..];
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("music.mp3");
+    let measure = |bytes: &[u8]| -> io::Result<_> {
+        fs::write(&path, bytes)?;
+        let pin = VerifiedSource::open(&path)?;
+        assert_eq!(&pin.revision().as_bytes()[..], &Sha256::digest(bytes)[..]);
+        let mut reader = pin.media_source()?.select(None)?;
+        let length = reader.require_length()?;
+        let mut pcm = Vec::new();
+        while let Some(block) = reader.next_block()? {
+            pcm.extend_from_slice(block.samples);
+        }
+        Ok((pin.audio_revision(), (length, pcm)))
+    };
+    let (audio, pcm) = measure(frames)?;
+    assert!(matches!(audio, AudioRevision::Mp3AudioV1(_)));
+    let mut tag = b"ID3\x03\0\0\0\0\0\x19APIC\0\0\0\x0f\0\0\0image/png\0\x03\0xx".to_vec();
+    tag.extend(frames);
+    tag.extend(b"TAG");
+    tag.extend([0; 125]);
+    assert_eq!((audio, pcm), measure(&tag)?);
+    tag[10..14].copy_from_slice(b"TXXX");
+    assert_ne!(audio, measure(&tag)?.0);
+    let mut changed = frames.to_vec();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&path, changed)?;
+    assert_ne!(VerifiedSource::open(&path)?.audio_revision(), audio);
+    tag.pop();
+    fs::write(&path, tag)?;
+    let pin = VerifiedSource::open(&path)?;
+    assert_eq!(
+        pin.audio_revision(),
+        AudioRevision::Container(pin.revision())
+    );
+    Ok(())
+}
+
+#[test]
 fn container_revision_reads_the_middle_and_resists_competing_writers() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("record");
