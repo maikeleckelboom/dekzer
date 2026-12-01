@@ -80,3 +80,38 @@ pub(crate) fn dependency_payload(db: &Connection, job: i64, product: Output) -> 
     ensure!(matches_manifest, "Prerequisite provenance mismatch");
     store::payload(db, upstream, product)?.context("Missing prerequisite payload")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn terminal_consumers_retain_inputs_without_scheduling_new_work() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = store::open(dir.path())?;
+        db.execute_batch("INSERT INTO jobs(id,key,source,spec,engine,producer) VALUES
+            (1,x'01',x'00','{}','spectral','preview'),(2,x'02',x'00','{}','spectral-summary','summary');
+            INSERT INTO job_dependencies(job,prerequisite,product) VALUES(2,1,1);
+            INSERT INTO leases(job,product) VALUES(2,4);
+            INSERT INTO requests(id,token,catalog,product) VALUES(1,'summary',zeroblob(16),4);
+            INSERT INTO members(request,recording,job) VALUES(1,7,2)")?;
+        for (state, active) in [
+            ("failed", false),
+            ("outdated", false),
+            ("unavailable", false),
+            ("queued", true),
+            ("running", true),
+        ] {
+            db.execute("UPDATE jobs SET state=? WHERE id=2", [state])?;
+            let ownership = db.query_row(
+                "SELECT
+                EXISTS(SELECT 1 FROM pinned WHERE job=1 AND product=1),
+                EXISTS(SELECT 1 FROM runnable WHERE job=1),
+                EXISTS(SELECT 1 FROM visible_runnable WHERE job=1)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(ownership, (true, active, active), "{state}");
+        }
+        Ok(())
+    }
+}

@@ -14,15 +14,17 @@ CREATE TEMP VIEW owners(job,product,active) AS
 CREATE TEMP VIEW prerequisite_owners(job,product,active) AS
     SELECT d.prerequisite,d.product,interest.active FROM job_dependencies d
     CROSS JOIN (SELECT 1 AS active UNION ALL SELECT 0) interest
-    WHERE EXISTS (
+    WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM jobs j WHERE j.id=d.job AND j.state IN ('queued','running')))
+      AND EXISTS (
         WITH RECURSIVE consumers(job) AS (
             SELECT d.job
             UNION
             SELECT parent.job FROM consumers c JOIN job_dependencies parent ON parent.prerequisite=c.job
-            WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=c.job AND a.product=parent.product)
+            WHERE (NOT interest.active OR EXISTS(SELECT 1 FROM jobs j WHERE j.id=parent.job AND j.state IN ('queued','running')))
+              AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=c.job AND a.product=parent.product)
         )
         SELECT 1 FROM consumers c WHERE EXISTS (
-            SELECT 1 FROM owners o WHERE o.job=c.job AND o.active=interest.active
+            SELECT 1 FROM owners o WHERE o.job=c.job AND (NOT interest.active OR o.active)
             AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=o.job AND a.product=o.product))
     );
 CREATE TEMP VIEW interests AS SELECT * FROM owners UNION ALL SELECT * FROM prerequisite_owners;
@@ -41,7 +43,8 @@ CREATE TEMP VIEW visible_runnable(job,product) AS
         SELECT l.job,l.product FROM leases l
         UNION
         SELECT d.prerequisite,d.product FROM visible v JOIN job_dependencies d ON d.job=v.job
-        WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
+        WHERE EXISTS(SELECT 1 FROM jobs j WHERE j.id=v.job AND j.state IN ('queued','running'))
+          AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
     )
     SELECT v.job,v.product FROM visible v
     WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
