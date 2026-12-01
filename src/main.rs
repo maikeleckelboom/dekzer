@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 extern crate gpui_kit as gpui;
 mod analysis;
+mod analysis_cli;
 mod artwork;
 mod assets;
 mod audio;
@@ -57,6 +58,13 @@ const APP_ID: &str = "Dekzer.Player";
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let mut source = args.next();
+    if source.as_deref() == Some(std::ffi::OsStr::new("--analysis")) {
+        if let Err(error) = analysis_cli::run(args) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if source.as_deref() == Some(std::ffi::OsStr::new("--render-waveform-cases")) {
         #[cfg(all(windows, feature = "qualification"))]
         std::process::exit(waveform_qualification::run(args));

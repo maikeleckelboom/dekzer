@@ -1,0 +1,309 @@
+//! Catalog scope snapshots for explicit analysis. Materialize only locators in
+//! SQLite's file-backed TEMP database, then release the catalog snapshot before
+//! touching media. Consecutive members reuse one verified stream and CUE sheet.
+mod bindings;
+
+use super::{
+    musical_owners::{self, OwnerKind},
+    schema,
+};
+use analysis_core::{Control, Coordinator, Output, RequestId, Scope, Submission};
+use anyhow::{Context, Result, ensure};
+use bindings::resolve;
+use rusqlite::{Connection, OpenFlags, params};
+use std::{path::Path, time::Duration};
+
+const PAGE: usize = 128;
+
+fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
+    let db = Connection::open_with_flags(
+        profile.join("library.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .context("Open the existing library for analysis")?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let version = schema::version(&db)?;
+    ensure!(
+        version == schema::VERSION,
+        "Library schema {version} cannot be analyzed by this build (schema {})",
+        schema::VERSION
+    );
+    let id = db.query_row(
+        "SELECT instance FROM catalog_identity WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok((db, id))
+}
+
+pub(crate) fn catalog_instance(profile: &Path) -> Result<[u8; 16]> {
+    Ok(catalog(profile)?.1)
+}
+
+pub(crate) fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
+    let (db, _) = catalog(profile)?;
+    musical_owners::current_owner(
+        &db,
+        album,
+        if release {
+            OwnerKind::Release
+        } else {
+            OwnerKind::Disc
+        },
+    )?
+    .context("No current owner for this catalog album")
+}
+
+enum Membership<'a> {
+    Scope(&'a Scope),
+    Retry(&'a Coordinator, RequestId),
+}
+
+fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -> Result<()> {
+    let mut add = db.prepare("INSERT OR IGNORE INTO temp.selected(id) VALUES(?1)")?;
+    let scope = match membership {
+        Membership::Scope(scope) => scope,
+        Membership::Retry(coordinator, id) => {
+            let mut cursor = None;
+            loop {
+                ensure!(alive(), "Analysis resolution interrupted");
+                let page = coordinator.activity(id, cursor, PAGE)?;
+                let Some(last) = page.last() else {
+                    break;
+                };
+                cursor = Some(last.recording);
+                for member in page {
+                    if !member.bound
+                        || matches!(
+                            member.work_state.as_deref(),
+                            Some("outdated" | "unavailable")
+                        )
+                    {
+                        add.execute([member.recording])?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+    };
+    match scope {
+        Scope::BoundMembers => anyhow::bail!("Already-bound membership has no catalog scope"),
+        Scope::Track(id) | Scope::Region { recording: id, .. } => {
+            add.execute([id])?;
+        }
+        Scope::Selection(ids) => {
+            for id in ids {
+                add.execute([id])?;
+            }
+        }
+        Scope::Library => {
+            db.execute("INSERT INTO temp.selected SELECT id FROM tracks WHERE root_id IS NOT NULL AND present=1", [])?;
+        }
+        Scope::Collection(root) => {
+            ensure!(
+                db.prepare("SELECT 1 FROM roots WHERE id=?1")?
+                    .exists([root])?,
+                "The collection is no longer registered"
+            );
+            db.execute(
+                "INSERT INTO temp.selected SELECT id FROM tracks WHERE root_id=?1 AND present=1",
+                [root],
+            )?;
+        }
+        Scope::Playlist(id) => {
+            ensure!(
+                db.prepare("SELECT 1 FROM playlists WHERE id=?1")?
+                    .exists([id])?,
+                "The playlist is no longer available"
+            );
+            db.execute("INSERT OR IGNORE INTO temp.selected SELECT track_id FROM playlist_entries WHERE playlist_id=?1", [id])?;
+        }
+        Scope::Release(id) | Scope::Disc(id) => {
+            let kind = if matches!(scope, Scope::Release(_)) {
+                OwnerKind::Release
+            } else {
+                OwnerKind::Disc
+            };
+            ensure!(
+                musical_owners::current_album(db, *id, kind)?.is_some(),
+                "The release or disc owner is no longer current"
+            );
+            let members = musical_owners::CURRENT_MEMBERS;
+            db.execute(
+                &format!("INSERT INTO temp.selected SELECT track_id FROM ({members}) WHERE owner_id=?1 AND kind=?2"),
+                params![id, kind.sql()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn snapshot(
+    db: &mut Connection,
+    membership: Membership<'_>,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    db.execute_batch(
+        "PRAGMA temp_store=FILE;
+        CREATE TEMP TABLE selected(id INTEGER PRIMARY KEY);
+        PRAGMA temp.cache_size=-2048;
+        PRAGMA temp.max_page_count=65536;",
+    )?;
+    let tx = db.transaction()?;
+    seed(&tx, membership, alive)?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE locators AS SELECT q.id AS recording,
+          t.source,s.path AS source_path,s.verified_audio,s.audio_scheme,
+          t.anchor,a.path AS sheet_path,a.verified_container AS sheet_revision,
+          t.part,t.first_tick,t.last_tick,
+          coalesce(t.present AND a.present AND s.present,0) AS available
+        FROM temp.selected q LEFT JOIN tracks t ON t.id=q.id
+        LEFT JOIN files s ON s.id=t.source LEFT JOIN files a ON a.id=t.anchor;
+        DROP TABLE temp.selected;",
+    )?;
+    tx.commit()?;
+    db.execute(
+        "CREATE INDEX temp.locators_order ON locators(source,anchor,recording)",
+        [],
+    )?;
+    Ok(())
+}
+
+fn fill(
+    profile: &Path,
+    coordinator: &Coordinator,
+    info: &analysis_core::RequestInfo,
+    submission: Submission,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    let (mut db, current) = catalog(profile)?;
+    ensure!(
+        current == info.catalog,
+        "The request belongs to a different catalog"
+    );
+    snapshot(&mut db, Membership::Scope(&info.scope), alive)?;
+    resolve(&db, &info.scope, info.output, alive, |page| {
+        coordinator.append_page(submission, page)
+    })?;
+    ensure!(
+        catalog_instance(profile)? == info.catalog,
+        "Catalog replaced during analysis resolution"
+    );
+    coordinator.seal(submission)?;
+    Ok(())
+}
+
+pub(crate) fn submit(
+    profile: &Path,
+    coordinator: &Coordinator,
+    token: &str,
+    scope: Scope,
+    output: Output,
+    alive: &dyn Fn() -> bool,
+) -> Result<RequestId> {
+    let catalog_id = catalog_instance(profile)?;
+    let submission = coordinator.begin_scope(token, catalog_id, scope, output)?;
+    complete(profile, coordinator, submission, alive)?;
+    Ok(submission.id)
+}
+
+pub(crate) fn complete(
+    profile: &Path,
+    coordinator: &Coordinator,
+    submission: Submission,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    if submission.sealed {
+        return Ok(());
+    }
+    let info = coordinator.request(submission.id)?;
+    if let Err(error) = fill(profile, coordinator, &info, submission, alive) {
+        if alive() {
+            let detail = error.to_string();
+            coordinator.resolution_error(
+                submission,
+                &detail[..detail.floor_char_boundary(detail.len().min(4096))],
+            )?;
+        }
+        return Err(error.context(format!("Resolve analysis request {}", submission.id.0)));
+    }
+    Ok(())
+}
+
+pub(crate) fn retry(
+    profile: &Path,
+    coordinator: &Coordinator,
+    id: RequestId,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    let info = coordinator.request(id)?;
+    let (mut db, catalog_id) = catalog(profile)?;
+    ensure!(
+        info.catalog == catalog_id,
+        "The request belongs to a different catalog"
+    );
+    if !info.sealed {
+        coordinator.control(id, Control::Retry)?;
+        submit(
+            profile,
+            coordinator,
+            &info.token,
+            info.scope,
+            info.output,
+            alive,
+        )?;
+        return Ok(());
+    }
+    if info.scope != Scope::BoundMembers {
+        snapshot(&mut db, Membership::Retry(coordinator, id), alive)?;
+        resolve(&db, &info.scope, info.output, alive, |page| {
+            ensure!(
+                catalog_instance(profile)? == catalog_id,
+                "Catalog replaced during analysis retry"
+            );
+            coordinator.reconcile_page(id, catalog_id, page)
+        })?;
+    }
+    coordinator.control(id, Control::Retry)
+}
+
+pub(crate) fn recover_pending(
+    profile: &Path,
+    coordinator: &Coordinator,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    let mut catalog_id = None;
+    let mut cursor = None;
+    let mut first_error = None;
+    loop {
+        ensure!(alive(), "Analysis resolution interrupted");
+        let page = coordinator.requests(cursor, PAGE)?;
+        let Some(last) = page.last() else {
+            return first_error.map_or(Ok(()), Err);
+        };
+        cursor = Some(last.id);
+        for info in page {
+            if info.sealed || info.control != "active" || info.resolution_error.is_some() {
+                continue;
+            }
+            if catalog_id.is_none() {
+                catalog_id = Some(catalog_instance(profile)?);
+            }
+            if Some(info.catalog) == catalog_id
+                && let Err(error) = submit(
+                    profile,
+                    coordinator,
+                    &info.token,
+                    info.scope,
+                    info.output,
+                    alive,
+                )
+            {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
