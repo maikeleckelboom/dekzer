@@ -575,6 +575,14 @@ fn separate_readers_observe_the_executor_and_limits_have_strict_profile_defaults
     c.set_pressure(false);
     wait(&c, id, |s| s.fulfilled == 1)?;
     assert!(reader.activity(id, None, 1)?[0].available);
+    assert_eq!(
+        reader.availability(&t, Output::SpectralPreview)?.artifact,
+        analysis_core::ArtifactState::Committed
+    );
+    assert_eq!(
+        c.availability(&t, Output::WaveformOverview)?.artifact,
+        analysis_core::ArtifactState::Absent
+    );
     drop(c);
     assert_eq!(reader.status(id)?.fulfilled, 1);
     Ok(())
