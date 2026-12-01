@@ -2,9 +2,9 @@
 //! run before the short write transaction. The transaction fences both the scan
 //! generation and the editor's expected revision, including the catalog instance.
 use super::{AlbumId, Store};
+use crate::artwork::picture::VerifiedImage;
 use crate::release::artwork::Role;
 use anyhow::{Context, Result, ensure};
-use media_core::VerifiedSource;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ pub(crate) struct SelectedArtwork {
     pub root: PathBuf,
     pub relative: PathBuf,
     pub digest: [u8; 32],
+    pub picture_source: Option<PathBuf>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -54,10 +55,10 @@ pub(crate) enum Change {
 impl Change {
     pub fn location(&self) -> Option<(&Path, &str)> {
         match self {
-            Self::Select { path, digest }
-            | Self::SetRole { path, digest, .. }
-            | Self::ClearRole { path, digest } => Some((path, digest)),
-            Self::ClearPrimary => None,
+            Self::Select { path, digest } | Self::SetRole { path, digest, .. } => {
+                Some((path, digest))
+            }
+            Self::ClearPrimary | Self::ClearRole { .. } => None,
         }
     }
 }
@@ -126,8 +127,18 @@ impl Store {
         &mut self,
         member: AlbumId,
         request: &EditRequest,
-        source: Option<&VerifiedSource>,
+        source: Option<&VerifiedImage>,
     ) -> Result<()> {
+        if let Change::SetRole {
+            role: Role::BookletPage { first, last },
+            ..
+        } = &request.change
+        {
+            ensure!(
+                *first > 0 && last >= first,
+                "Invalid printed booklet page span"
+            );
+        }
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -167,15 +178,18 @@ impl Store {
                 [b.owner],
             )?;
         }
+        if let Change::ClearRole { path, digest } = &request.change {
+            let path = path.to_str().context("Unsupported artwork path encoding")?;
+            let args = params![b.owner, path, digest];
+            tx.execute("DELETE FROM artwork_edits WHERE owner=?1 AND path=?2 AND lower(hex(digest))=?3 AND chosen=0",args)?;
+            tx.execute("UPDATE artwork_edits SET role=NULL WHERE owner=?1 AND path=?2 AND lower(hex(digest))=?3 AND chosen=1",args)?;
+        }
         if let Some((path, digest)) = request.change.location() {
             let path = path.to_str().context("Unsupported artwork path encoding")?;
             let src = source.context("Missing verified artwork source")?;
-            let revision = src.revision();
-            ensure!(
-                digest == hex(revision.as_bytes()),
-                "Selected artwork content changed"
-            );
-            let args = params![b.owner, path, revision.as_bytes().as_slice()];
+            let revision = src.digest();
+            ensure!(digest == hex(revision), "Selected artwork content changed");
+            let args = params![b.owner, path, revision.as_slice()];
             match &request.change {
                 Change::Select { .. } => {
                     tx.execute(
@@ -187,13 +201,9 @@ impl Store {
                 Change::SetRole { role, .. } => {
                     tx.execute("INSERT INTO artwork_edits(owner,path,digest,role,chosen) VALUES(?1,?2,?3,?4,0)
                         ON CONFLICT(owner,path,digest) DO UPDATE SET role=excluded.role",
-                        params![b.owner,path,revision.as_bytes().as_slice(),serde_json::to_string(role)?])?;
+                        params![b.owner,path,revision.as_slice(),serde_json::to_string(role)?])?;
                 }
-                Change::ClearRole { .. } => {
-                    tx.execute("DELETE FROM artwork_edits WHERE owner=?1 AND path=?2 AND digest=?3 AND chosen=0",args)?;
-                    tx.execute("UPDATE artwork_edits SET role=NULL WHERE owner=?1 AND path=?2 AND digest=?3 AND chosen=1",args)?;
-                }
-                Change::ClearPrimary => unreachable!(),
+                Change::ClearRole { .. } | Change::ClearPrimary => unreachable!(),
             }
             src.revalidate()?;
         }

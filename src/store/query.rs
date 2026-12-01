@@ -1372,6 +1372,7 @@ impl Store {
                     Ok(match r.get::<_, Option<String>>(path_col)? {
                         Some(relative) => Some(super::artwork_edits::SelectedArtwork {
                             root: art_root.to_owned(),
+                            picture_source:None,
                             relative: relative.into(),
                             digest: r.get(path_col + 1)?,
                         }),
@@ -1421,6 +1422,23 @@ impl Store {
                     .flatten()
                 {
                     selection.root = parent.clone();
+                }
+            }
+            for (selection, kind) in [
+                (
+                    &mut row.selected_release,
+                    super::musical_owners::OwnerKind::Release,
+                ),
+                (
+                    &mut row.selected_disc,
+                    super::musical_owners::OwnerKind::Disc,
+                ),
+            ] {
+                if let Some(selected) = selection
+                    && let Some(locator) =
+                        crate::artwork::picture::PictureLocator::parse(&selected.relative)?
+                {
+                    selected.picture_source = self.picture_source(row.id, kind, locator.file)?;
                 }
             }
             visit(row)?;

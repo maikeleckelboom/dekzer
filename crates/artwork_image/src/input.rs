@@ -12,8 +12,8 @@ pub(super) struct Input {
     length: u64,
 }
 impl Input {
-    pub fn new(mut file: File, length: u64) -> io::Result<Self> {
-        file.rewind()?;
+    pub fn new(mut file: File, offset: u64, length: u64) -> io::Result<Self> {
+        file.seek(SeekFrom::Start(offset))?;
         Ok(Self {
             reader: BufReader::with_capacity(64 << 10, file),
             position: 0,

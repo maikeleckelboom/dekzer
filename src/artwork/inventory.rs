@@ -11,7 +11,12 @@ use std::{cell::Cell, collections::HashMap, path::Path};
 
 /// Use the same enriched tracks, program deduplication and release grouping as
 /// direct browsing. Reject a partial musical scope before interpreting its artwork.
-pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {
+pub(crate) struct DirectRelease {
+    pub scope: Scope,
+    pub picture_sources: crate::store::PictureSources,
+}
+
+pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<DirectRelease> {
     let root = std::path::absolute(root)?;
     let mut tracks = Vec::new();
     let mut issue = None;
@@ -90,7 +95,24 @@ pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Sco
     if exclusive {
         scope.include_exclusive_parent(&root);
     }
-    Ok(scope)
+    let source_paths = members
+        .iter()
+        .flat_map(|d| d.tracks.iter().map(|t| t.source.clone()))
+        .collect::<std::collections::BTreeSet<_>>();
+    let more = source_paths.len() > 512;
+    let files = source_paths
+        .into_iter()
+        .take(512)
+        .map(|path| crate::store::PictureSource { id: None, path })
+        .collect();
+    Ok(DirectRelease {
+        scope,
+        picture_sources: crate::store::PictureSources { files, more },
+    })
+}
+#[cfg(test)]
+fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {
+    Ok(direct_release(root, active)?.scope)
 }
 pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
     let mut scope =

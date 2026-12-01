@@ -1,6 +1,7 @@
 //! Worker-facing inspection and edit entry points. Enumerating an edition reads
 //! names. Verifying one occurrence opens that file and returns its exact digest.
-use super::inventory::{direct_scope, indexed_scope};
+use super::inventory::{direct_release, indexed_scope};
+use super::picture::{PictureLocator, VerifiedImage};
 use crate::{
     release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope},
     store::{
@@ -51,14 +52,12 @@ fn verified(scope: &Scope, manifest: &Manifest, path: &Path) -> Result<VerifiedS
 }
 
 pub(super) fn open_scoped(root: &Path, path: &Path) -> Result<VerifiedSource> {
-    let mut full = root.to_path_buf();
-
-    for component in path.components() {
-        let Component::Normal(name) = component else {
-            bail!("Expected a release-relative artwork path")
-        };
-        full.push(name);
-        let meta = full.symlink_metadata()?;
+    ensure!(
+        root.is_absolute() && !path.as_os_str().is_empty(),
+        "Missing artwork scope"
+    );
+    fn ordinary(path: &Path) -> Result<()> {
+        let meta = path.symlink_metadata()?;
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
@@ -71,6 +70,16 @@ pub(super) fn open_scoped(root: &Path, path: &Path) -> Result<VerifiedSource> {
             !meta.is_symlink(),
             "Linked artwork is outside inventory scope"
         );
+        Ok(())
+    }
+    let mut full = root.to_path_buf();
+    ordinary(&full)?;
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            bail!("Expected a release-relative artwork path")
+        };
+        full.push(name);
+        ordinary(&full)?;
     }
     let source = VerifiedSource::open(&full)?;
     ensure!(
@@ -91,6 +100,7 @@ pub(crate) struct Report {
     pub folder: PathBuf,
     pub manifest: Manifest,
     pub owners: Vec<OwnerEdits>,
+    pub picture_sources: crate::store::PictureSources,
     pub verified_sha256: Option<String>,
 }
 pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report> {
@@ -101,9 +111,12 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
             .context("Expected a release folder or library database")?,
     );
     let mut owners = Vec::new();
+    let picture_sources;
     let (scope, rule_path) = if mode == "folder" {
+        let direct = direct_release(&path, &|| true)?;
+        picture_sources = direct.picture_sources;
         (
-            direct_scope(&path, &|| true)?,
+            direct.scope,
             crate::profile::location().map(|p| p.with_file_name("artwork-conventions.json")),
         )
     } else if mode == "catalog" {
@@ -118,6 +131,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
                 binding,
             });
         }
+        picture_sources = store.picture_sources(member)?;
         snapshot.commit()?;
         (scope, Some(path.with_file_name("artwork-conventions.json")))
     } else {
@@ -139,11 +153,12 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
         folder: scope.root().into(),
         manifest,
         owners,
+        picture_sources,
         verified_sha256,
     })
 }
 
-fn disc_id(value: Option<OsString>) -> Result<AlbumId> {
+pub(super) fn disc_id(value: Option<OsString>) -> Result<AlbumId> {
     value
         .context("Expected a catalog disc ID")?
         .into_string()
@@ -167,16 +182,24 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     );
     let request: EditRequest = serde_json::from_str(&json)?;
     let mut store = Store::open_artwork_writer(&db)?;
-    let source = if let Some((path, _)) = request.change.location() {
-        let scope = indexed_scope(&store, member)?;
-        let rules = policy(Some(&db.with_file_name("artwork-conventions.json")))?;
-        let manifest = artwork::inventory(&scope, &rules, Budget::default(), || true);
-        let source = verified(&scope, &manifest, path)?;
+    let source = if let Some((path, digest)) = request.change.location() {
+        let source = if let Some(locator) = PictureLocator::parse(path)? {
+            let file = store
+                .picture_source(member, request.binding.kind, locator.file)?
+                .context("Embedded picture source is outside the selected owner")?;
+            VerifiedImage::embedded(&file, &locator, digest)?
+        } else {
+            let scope = indexed_scope(&store, member)?;
+            let rules = policy(Some(&db.with_file_name("artwork-conventions.json")))?;
+            let manifest = artwork::inventory(&scope, &rules, Budget::default(), || true);
+            VerifiedImage::external(verified(&scope, &manifest, path)?)
+        };
         if matches!(
             request.change,
             crate::store::artwork_edits::Change::Select { .. }
         ) {
-            artwork_image::from_file(source.reader()?, 128)
+            source
+                .thumbnail(128)
                 .context("This image cannot be rendered as a primary cover")?;
         }
         Some(source)
@@ -223,8 +246,8 @@ mod tests {
         let manifest =
             artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let path = Path::new("album-proof.png");
-        let source = verified(&scope, &manifest, path).unwrap();
-        let digest = hex(source.revision().as_bytes());
+        let source = VerifiedImage::external(verified(&scope, &manifest, path).unwrap());
+        let digest = hex(source.digest());
         store
             .apply_artwork_change(
                 album,
@@ -240,7 +263,7 @@ mod tests {
             .unwrap();
         drop(source);
         let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
-        let source = verified(&scope, &manifest, path).unwrap();
+        let source = VerifiedImage::external(verified(&scope, &manifest, path).unwrap());
         store
             .apply_artwork_change(
                 album,

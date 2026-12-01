@@ -27,6 +27,7 @@ use std::{
 pub(crate) mod analysis_requests;
 pub mod artists;
 pub mod artwork;
+pub(crate) use artwork::{PictureSource, PictureSources};
 pub(crate) mod artwork_edits;
 mod artwork_owners;
 mod identity;
