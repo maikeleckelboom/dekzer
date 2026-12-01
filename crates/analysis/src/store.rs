@@ -19,10 +19,14 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
         ensure!(empty, "Unrecognized analysis database");
         tx.execute_batch(include_str!("schema.sql"))?;
         tx.pragma_update(None, "application_id", APP)?;
-        tx.pragma_update(None, "user_version", 1)?;
+        tx.pragma_update(None, "user_version", 2)?;
     } else {
-        ensure!(app == APP && version == 1, "Unsupported analysis database");
+        ensure!(app == APP && version == 2, "Unsupported analysis database");
     }
+    tx.execute_batch(
+        "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
+        UPDATE requests SET generation=generation+1 WHERE sealed=0;",
+    )?;
     tx.execute(
         "UPDATE jobs SET state='queued',completed=0,total=NULL WHERE state='running'",
         [],
@@ -70,18 +74,20 @@ pub(crate) fn submit(
             "Recording has conflicting bindings in the request"
         );
     }
-    let existing: Option<(i64, i64)> = tx
+    let existing: Option<(i64, i64, String)> = tx
         .query_row(
-            "SELECT id,product FROM requests WHERE token=? AND catalog=?",
+            "SELECT id,product,scope FROM requests WHERE token=? AND catalog=?",
             params![token, catalog],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let id = if let Some((id, product)) = existing {
+    let id = if let Some((id, product, scope)) = existing {
         let matches: bool = tx.query_row("SELECT NOT EXISTS(SELECT recording,job FROM incoming EXCEPT SELECT recording,job FROM members WHERE request=?1)
            AND NOT EXISTS(SELECT recording,job FROM members WHERE request=?1 EXCEPT SELECT recording,job FROM incoming)", [id], |r|r.get(0))?;
         ensure!(
-            product == output as i64 && matches,
+            product == output as i64
+                && scope == serde_json::to_string(&crate::Scope::BoundMembers)?
+                && matches,
             "Request token already names different members or outputs"
         );
         id
@@ -103,27 +109,27 @@ pub(crate) fn submit(
 }
 
 pub(crate) fn status(db: &Connection, id: RequestId) -> Result<Status> {
-    let control: String = db
-        .query_row("SELECT control FROM requests WHERE id=?", [id.0], |r| {
-            r.get(0)
-        })
+    let (control, sealed) = db
+        .query_row(
+            "SELECT control,sealed FROM requests WHERE id=?",
+            [id.0],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?
         .context("Unknown request")?;
-    let mut status = Status::default();
-    let mut query = db.prepare("SELECT CASE
-        WHEN m.canceled=1 THEN 'canceled'
-        WHEN j.state='outdated' THEN 'outdated'
-        WHEN a.id IS NOT NULL THEN 'fulfilled'
-        WHEN r.control='canceled' THEN 'canceled'
-        WHEN r.control='paused' THEN 'paused'
-        ELSE j.state END AS member_state, count(*)
-        FROM members m JOIN requests r ON r.id=m.request JOIN jobs j ON j.id=m.job
-        LEFT JOIN artifacts a ON a.job=j.id AND a.product=r.product WHERE r.id=? GROUP BY member_state")?;
+    let mut status = Status {
+        control,
+        sealed,
+        ..Default::default()
+    };
+    let mut query =
+        db.prepare("SELECT state,count(*) FROM member_status WHERE request=? GROUP BY state")?;
     let mut rows = query.query([id.0])?;
     while let Some(row) = rows.next()? {
         let count = u64::try_from(row.get::<_, i64>(1)?)?;
         status.total += count;
         match row.get::<_, String>(0)?.as_str() {
+            "resolving" => status.resolving += count,
             "fulfilled" => status.fulfilled += count,
             "queued" => status.queued += count,
             "running" => status.running += count,
@@ -135,7 +141,6 @@ pub(crate) fn status(db: &Connection, id: RequestId) -> Result<Status> {
             state => anyhow::bail!("Unknown job state {state}"),
         }
     }
-    status.control = control;
     Ok(status)
 }
 

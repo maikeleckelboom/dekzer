@@ -420,3 +420,131 @@ fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable() -> Result<()> {
+    use analysis_core::{ResolvedMember as M, Scope};
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("song.au");
+    audio(&path, 8000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    let scope = Scope::Selection(vec![3, 1, 1, 2]);
+    let first = c.begin_scope(
+        "my selection",
+        CATALOG,
+        scope.clone(),
+        Output::SpectralPreview,
+    )?;
+    let member = |recording| {
+        M::Bound(Member {
+            recording,
+            target: t.clone(),
+        })
+    };
+    c.append_page(first, &[member(1)])?;
+    assert_eq!(c.status(first.id)?.resolving, 1);
+    assert_eq!(c.activity(first.id, None, 1)?[0].attempt, 0);
+    assert!(c.seal(first).is_err());
+    c.resolution_error(first, "Catalog snapshot expired")?;
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    let known = c.requests(None, 10)?;
+    assert_eq!(known.len(), 1);
+    assert!(!known[0].sealed);
+    assert_eq!(
+        known[0].resolution_error.as_deref(),
+        Some("Catalog snapshot expired")
+    );
+    assert_eq!(c.status(first.id)?.total, 0);
+    assert!(c.append_page(first, &[member(1)]).is_err());
+    let fresh = c.begin_scope(
+        "my selection",
+        CATALOG,
+        scope.clone(),
+        Output::SpectralPreview,
+    )?;
+    c.append_page(
+        fresh,
+        &[
+            member(1),
+            M::Unavailable {
+                recording: 2,
+                detail: "Disconnected volume".into(),
+            },
+            M::Outdated {
+                recording: 3,
+                detail: "Sheet changed".into(),
+            },
+        ],
+    )?;
+    assert!(c.append_page(fresh, &[member(4)]).is_err());
+    c.seal(fresh)?;
+    let s = wait(&c, fresh.id, |s| s.fulfilled == 1)?;
+    assert!(s.sealed);
+    assert_eq!((s.total, s.unavailable, s.outdated), (3, 1, 1));
+    let missing = c.activity(fresh.id, Some(1), 1)?;
+    assert!(!missing[0].bound && missing[0].work_state.is_none());
+    assert_eq!(missing[0].state, "unavailable");
+    assert!(
+        c.begin_scope("my selection", CATALOG, scope, Output::SpectralPreview)?
+            .sealed
+    );
+    assert!(c.append_page(fresh, &[member(4)]).is_err());
+    assert!(c.reconcile_page(fresh.id, [5; 16], &[member(2)]).is_err());
+    assert!(
+        c.reconcile_page(fresh.id, CATALOG, &[member(2), member(4)])
+            .is_err()
+    );
+    assert_eq!(c.status(fresh.id)?.unavailable, 1);
+    c.reconcile_page(fresh.id, CATALOG, &[member(2), member(3)])?;
+    assert_eq!(c.status(fresh.id)?.fulfilled, 3);
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    assert_eq!(c.status(fresh.id)?.fulfilled, 3);
+    assert_eq!(c.request(fresh.id)?.scope, Scope::Selection(vec![1, 2, 3]));
+    Ok(())
+}
+
+#[test]
+fn large_snapshot_pages_are_inert_until_sealed_and_counts_do_not_double_book_work() -> Result<()> {
+    use analysis_core::{MEMBER_PAGE, ResolvedMember as M, Scope};
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("disc.au");
+    audio(&path, 9000, 7)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let c = Coordinator::open(&d.path().join("profile"), Default::default())?;
+    let library = c.begin_scope(
+        "whole library",
+        CATALOG,
+        Scope::Library,
+        Output::SpectralPreview,
+    )?;
+    for page in 0..8 {
+        let entries = (0..MEMBER_PAGE)
+            .map(|row| {
+                let recording = (page * MEMBER_PAGE + row) as i64;
+                if row % 2 == 0 {
+                    M::Bound(Member {
+                        recording,
+                        target: t.clone(),
+                    })
+                } else {
+                    M::Unavailable {
+                        recording,
+                        detail: "Offline".into(),
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        c.append_page(library, &entries)?;
+    }
+    assert_eq!(c.status(library.id)?.resolving, (8 * MEMBER_PAGE) as u64);
+    assert!(c.preview(&t)?.is_none());
+    c.seal(library)?;
+    let s = wait(&c, library.id, |s| s.fulfilled == (4 * MEMBER_PAGE) as u64)?;
+    assert_eq!(s.unavailable, s.fulfilled);
+    assert_eq!(c.activity(library.id, None, 1)?[0].attempt, 1);
+    Ok(())
+}
