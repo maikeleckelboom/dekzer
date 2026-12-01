@@ -352,17 +352,16 @@ impl Coordinator {
             spectral::powers(&target.spec, data)
         })
     }
-    /// A cheap locator hint for choosing the player's warm route. Call overview
-    /// with a verified target before presenting any evidence.
-    pub fn has_overview_candidate(&self, path: &Path) -> Result<bool> {
+    /// A cheap location hint. Read the product with a verified target before presentation.
+    pub fn has_candidate(&self, path: &Path, product: Output) -> Result<bool> {
         Ok(self.inner().db().query_row(
             "SELECT EXISTS(SELECT 1 FROM locations l
             JOIN jobs j ON j.source=l.source JOIN artifacts a ON a.job=j.id
             WHERE l.path=? AND a.product=? AND j.producer=?)",
             params![
                 target::path_bytes(path),
-                Output::WaveformOverview as i64,
-                Output::WaveformOverview.engine().producer()
+                product as i64,
+                product.engine().producer()
             ],
             |r| r.get(0),
         )?)

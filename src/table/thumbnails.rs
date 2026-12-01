@@ -1,6 +1,6 @@
 //! Lightweight evidence for the displayed portion of a track table.
 use super::*;
-use crate::musical_analysis::{AnalysisHost, PinnedStream};
+use crate::musical_analysis::{AnalysisHost, PinnedStream, PreviewPolicy};
 use analysis_core::{Coordinator, Output};
 use std::{
     collections::VecDeque,
@@ -11,13 +11,19 @@ use waveform::thumbnail::Thumbnail;
 const WINDOW: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
+enum RowPreview {
+    Ready(Arc<Thumbnail>),
+    Unanalyzed,
+    Unavailable,
+}
+
 #[derive(Default)]
 pub(super) struct WindowDemand {
     presented: bool,
     tracks: bool,
     revision: (u64, u64),
     wanted: Vec<Arc<Track>>,
-    results: HashMap<RowKey, Option<Arc<Thumbnail>>>,
+    results: HashMap<RowKey, RowPreview>,
     ticket: Ticket,
     task: Option<Task<()>>,
 }
@@ -89,7 +95,10 @@ impl MusicTable {
         let mut unique = HashSet::new();
         rows.retain(|track| {
             let key = super::key(track);
-            !demand.results.contains_key(&key) && unique.insert(key)
+            matches!(
+                demand.results.get(&key),
+                None | Some(RowPreview::Unanalyzed)
+            ) && unique.insert(key)
         });
         if rows.is_empty() {
             return;
@@ -105,18 +114,34 @@ impl MusicTable {
                     return;
                 }
                 let mut source = None;
-                let mut fresh = rows.into_iter();
+                let mut fresh = VecDeque::from(rows);
                 let mut retries: VecDeque<(Instant, Arc<Track>)> = VecDeque::new();
+                let mut unanalyzed = VecDeque::new();
+                let runtime = host.as_ref().and_then(|host| host.runtime().ok());
+                let mut observed = runtime.map_or(0, |(coordinator, _)| coordinator.sequence());
                 while current() {
                     let (track, retried) =
                         if retries.front().is_some_and(|(at, _)| *at <= Instant::now()) {
                             (retries.pop_front().unwrap().1, true)
-                        } else if let Some(track) = fresh.next() {
+                        } else if let Some(track) = fresh.pop_front() {
                             (track, false)
                         } else if let Some((at, _)) = retries.front() {
                             executor
                                 .timer(at.saturating_duration_since(Instant::now()))
                                 .await;
+                            continue;
+                        } else if !unanalyzed.is_empty() {
+                            source.take();
+                            executor.timer(RETRY_DELAY).await;
+                            if let Some((coordinator, _)) =
+                                host.as_ref().and_then(|host| host.runtime().ok())
+                            {
+                                let now = coordinator.sequence();
+                                if now != observed {
+                                    observed = now;
+                                    fresh.append(&mut unanalyzed);
+                                }
+                            }
                             continue;
                         } else {
                             break;
@@ -126,7 +151,8 @@ impl MusicTable {
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("Analysis storage is unavailable"))
                         .and_then(|host| {
-                            preview(host.coordinator()?, &mut source, &track, &current)
+                            let (coordinator, policy) = host.runtime()?;
+                            preview(coordinator, *policy, &mut source, &track, &current)
                         });
                     if !current() {
                         break;
@@ -145,7 +171,15 @@ impl MusicTable {
                             continue;
                         }
                     }
-                    if send.send((key, result.ok().map(Arc::new))).await.is_err() {
+                    let result = match result {
+                        Ok(Some(preview)) => RowPreview::Ready(Arc::new(preview)),
+                        Ok(None) => {
+                            unanalyzed.push_back(track);
+                            RowPreview::Unanalyzed
+                        }
+                        Err(_) => RowPreview::Unavailable,
+                    };
+                    if send.send((key, result)).await.is_err() {
                         break;
                     }
                 }
@@ -175,8 +209,9 @@ impl MusicTable {
 impl WindowDemand {
     pub(super) fn label(&self, track: &Track, available: bool) -> &'static str {
         match (available, self.results.get(&super::key(track))) {
-            (false, _) | (_, Some(None)) => "Waveform unavailable",
-            (_, Some(Some(_))) => "Waveform ready",
+            (false, _) | (_, Some(RowPreview::Unavailable)) => "Waveform unavailable",
+            (_, Some(RowPreview::Unanalyzed)) => "Waveform not analyzed",
+            (_, Some(RowPreview::Ready(_))) => "Waveform ready",
             _ => "Waveform pending",
         }
     }
@@ -192,7 +227,7 @@ impl WindowDemand {
         let m = materials(cx);
         let color = if playing { m.accent } else { m.text_muted };
         let mut cell = h_flex().size_full().min_w_0().items_center();
-        if let Some(Some(thumbnail)) = result.filter(|_| available) {
+        if let Some(RowPreview::Ready(thumbnail)) = result.filter(|_| available) {
             let thumbnail = thumbnail.clone();
             cell = cell.child(
                 canvas(
@@ -211,15 +246,22 @@ impl WindowDemand {
 
 fn preview(
     coordinator: &Coordinator,
+    policy: PreviewPolicy,
     source: &mut Option<PinnedStream>,
     track: &Track,
     current: &dyn Fn() -> bool,
-) -> anyhow::Result<Thumbnail> {
+) -> anyhow::Result<Option<Thumbnail>> {
+    if policy == PreviewPolicy::AnalyzedOnly
+        && !coordinator.has_candidate(&track.source, Output::SpectralPreview)?
+    {
+        return Ok(None);
+    }
     let source = PinnedStream::for_path(source, &track.source, current)?;
     let target = source.track(track)?;
     let frames = target.interval().end - target.interval().start;
     let (result, stage) = match coordinator.preview(&target)? {
         Some(record) => (record, "thumbnail_cached"),
+        None if policy == PreviewPolicy::AnalyzedOnly => return Ok(None),
         None => {
             let lease = coordinator.lease(&target, Output::SpectralPreview)?;
             crate::diagnostics::stage(
@@ -233,5 +275,30 @@ fn preview(
     };
     source.source.revalidate_while(current)?;
     crate::diagnostics::stage(crate::diagnostics::begin_stage(), stage, frames, 0);
-    Ok(result)
+    Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Coordinator, PreviewPolicy, Track, preview};
+
+    #[test]
+    fn analyzed_only_browsing_skips_unprepared_media() {
+        let profile = tempfile::tempdir().unwrap();
+        let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
+        let track = Track::file(profile.path().join("unopened.wav"));
+        let mut source = None;
+        assert!(
+            preview(
+                &coordinator,
+                PreviewPolicy::AnalyzedOnly,
+                &mut source,
+                &track,
+                &|| true
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(source.is_none());
+    }
 }

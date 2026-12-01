@@ -291,7 +291,10 @@ fn analyze(
             if let Some(coordinator) = session.coordinator
                 && (!preview
                     || coordinator
-                        .has_overview_candidate(&segment.source.path)
+                        .has_candidate(
+                            &segment.source.path,
+                            analysis_core::Output::WaveformOverview,
+                        )
                         .unwrap_or(false))
             {
                 let result =
@@ -366,7 +369,7 @@ fn shared_overview(
         segment
             .source
             .object
-            .is_none_or(|id| id == input.source.object())
+            .is_none_or(|id| Some(id) == input.source.object())
             && input.stream.sample_rate() == segment.source.rate
             && input.stream.frame_count() == segment.source.frames as u64
             && target.interval() == (segment.frames.start as u64..segment.frames.end as u64),
