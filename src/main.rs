@@ -22,6 +22,7 @@ mod listening;
 mod location;
 #[cfg(test)]
 mod media_bench;
+mod musical_analysis;
 mod ordered_result;
 mod overview;
 mod panels;
@@ -111,6 +112,7 @@ fn main() {
         .run(move |cx| {
             cx.set_app_identity(APP_ID, APP_NAME);
             gpui_kit::init(cx);
+            musical_analysis::AnalysisHost::install(cx);
             #[cfg(windows)]
             cx.set_reduce_motion(system::reduce_motion());
             diagnostics::observe_waveform_surfaces(cx);

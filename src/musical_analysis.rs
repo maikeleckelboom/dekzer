@@ -1,0 +1,194 @@
+//! Profile service shared by durable requests, visible track rows and the player.
+use analysis_core::{BoundSource, Coordinator, CueSpan, Limits, Target};
+use anyhow::{Context, Result, anyhow, ensure};
+use gpui::{App, Global};
+use media_core::VerifiedSource;
+use std::{
+    fs::File,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+};
+
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PreviewPolicy {
+    #[default]
+    OnDemand,
+    AnalyzedOnly,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    limits: Limits,
+    visible_previews: PreviewPolicy,
+}
+impl Settings {
+    fn read(profile: &Path) -> Result<Self> {
+        let path = profile.join("analysis-settings.json");
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error).with_context(|| path.display().to_string()),
+        };
+        let mut bytes = Vec::new();
+        file.take(65537).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 65536, "Analysis settings exceed 64 KiB");
+        serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
+    }
+}
+
+pub(crate) fn limits(profile: &Path) -> Result<Limits> {
+    Ok(Settings::read(profile)?.limits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {
+        let profile = tempfile::tempdir().unwrap();
+        assert!(
+            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::OnDemand
+        );
+        let file = profile.path().join("analysis-settings.json");
+        std::fs::write(
+            &file,
+            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
+        )
+        .unwrap();
+        let settings = Settings::read(profile.path()).unwrap();
+        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
+        assert_eq!(settings.limits.chapter_window, 1);
+        assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
+        std::fs::write(&file, b"{\"unknown\":true}").unwrap();
+        assert!(Settings::read(profile.path()).is_err());
+    }
+}
+
+struct State {
+    profile: PathBuf,
+    runtime: OnceLock<(Coordinator, PreviewPolicy)>,
+    opening: Mutex<()>,
+    foreground: Mutex<usize>,
+}
+
+#[derive(Clone)]
+pub(crate) struct AnalysisHost(Arc<State>);
+impl Global for AnalysisHost {}
+
+impl AnalysisHost {
+    pub fn install(cx: &mut App) {
+        let Some(profile) = crate::profile::location().and_then(|p| p.parent().map(Path::to_owned))
+        else {
+            return;
+        };
+        let host = Self(Arc::new(State {
+            profile,
+            runtime: OnceLock::new(),
+            opening: Mutex::new(()),
+            foreground: Mutex::new(0),
+        }));
+        cx.set_global(host.clone());
+        // Recover explicit work even when no waveform column or player is open.
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = host.coordinator() {
+                    eprintln!("Open musical analysis: {error:#}");
+                }
+            })
+            .detach();
+    }
+
+    /// Opening a profile and recovering its journal require a worker.
+    pub fn coordinator(&self) -> Result<&Coordinator> {
+        Ok(&self.runtime()?.0)
+    }
+
+    pub fn runtime(&self) -> Result<&(Coordinator, PreviewPolicy)> {
+        if let Some(runtime) = self.0.runtime.get() {
+            return Ok(runtime);
+        }
+        let _opening = self.0.opening.lock().unwrap();
+        if let Some(runtime) = self.0.runtime.get() {
+            return Ok(runtime);
+        }
+        let settings = Settings::read(&self.0.profile)?;
+        let coordinator = Coordinator::open(&self.0.profile, settings.limits)?;
+        let foreground = self.0.foreground.lock().unwrap();
+        coordinator.set_pressure(*foreground != 0);
+        Ok(self
+            .0
+            .runtime
+            .get_or_init(|| (coordinator, settings.visible_previews)))
+    }
+
+    /// Called only on control workers, outside the audio render callback.
+    pub fn foreground(&self) -> Foreground {
+        let mut count = self.0.foreground.lock().unwrap();
+        *count += 1;
+        if *count == 1
+            && let Some((coordinator, _)) = self.0.runtime.get()
+        {
+            coordinator.set_pressure(true);
+        }
+        Foreground(self.clone())
+    }
+}
+pub(crate) struct Foreground(AnalysisHost);
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        let host = &self.0;
+        let mut count = host.0.foreground.lock().unwrap();
+        *count -= 1;
+        if *count == 0
+            && let Some((coordinator, _)) = host.0.runtime.get()
+        {
+            coordinator.set_pressure(false);
+        }
+    }
+}
+
+/// One verified physical input can supply all contiguous CUE rows. A new
+/// window generation drops the pin. No timestamp-only warm hit is published.
+pub(crate) struct PinnedStream {
+    pub source: VerifiedSource,
+    pub stream: BoundSource,
+}
+impl PinnedStream {
+    pub fn open(path: &Path, alive: &dyn Fn() -> bool) -> Result<Self> {
+        let source = VerifiedSource::open_while(path, alive)?;
+        let stream = BoundSource::from_verified(&source, None, alive)?;
+        Ok(Self { source, stream })
+    }
+    pub fn for_path<'a>(
+        slot: &'a mut Option<Self>,
+        path: &Path,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<&'a Self> {
+        if slot.as_ref().is_none_or(|pin| pin.source.path() != path) {
+            // Release the previous pin before blocking on the next source.
+            slot.take();
+            *slot = Some(Self::open(path, alive)?);
+        }
+        slot.as_ref()
+            .ok_or_else(|| anyhow!("Source binding is unavailable"))
+    }
+    pub fn track(&self, track: &crate::library::Track) -> Result<Target> {
+        ensure!(
+            self.source.path() == track.source,
+            "Recording location changed"
+        );
+        self.stream.target(
+            track
+                .disc
+                .as_ref()
+                .map_or_else(CueSpan::default, |d| CueSpan {
+                    start: d.start,
+                    end: d.end,
+                }),
+        )
+    }
+}

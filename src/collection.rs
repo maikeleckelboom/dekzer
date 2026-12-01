@@ -158,6 +158,7 @@ pub struct Disc {
     pub folder: PathBuf,
     pub cover: Option<CoverFile>,
     cue_image: Option<PathBuf>,
+    selected_release: Option<CoverFile>,
     year: Option<u32>,
     pub(crate) heading_year: Option<u32>,
     number: Option<u32>,
@@ -466,7 +467,10 @@ impl Discs {
                     .find(|dir| found.iter().all(|d| d.folder.starts_with(dir)))
                     .unwrap_or(Path::new(""))
                     .to_owned(),
-                cover: found.iter().find_map(|d| d.cover.clone()),
+                cover: first
+                    .selected_release
+                    .clone()
+                    .or_else(|| found.iter().find_map(|d| d.cover.clone())),
                 year: first.heading_year,
                 format: if found.iter().all(|d| d.format == first.format) {
                     first.format.clone()
@@ -523,6 +527,7 @@ impl Discs {
                     folder: folder.strip_prefix(root).unwrap_or(folder).into(),
                     cover: library::folder_cover(folder, |d| covers.get(d)).cloned(),
                     cue_image: None,
+                    selected_release: None,
                     year: t.year,
                     heading_year: t.year,
                     number: t.disc_number,
@@ -640,6 +645,7 @@ impl Disc {
     /// A disc of a collection view. Reads the cover's file stamp, so it is
     /// built off the interface thread.
     pub fn from_album(a: AlbumRow) -> Self {
+        let selected_release = a.selected_release.map(CoverFile::selected);
         Self {
             tracks: Vec::new(),
             id: DiscId::Library(a.id),
@@ -647,7 +653,12 @@ impl Disc {
             title: a.title,
             album_artist: a.album_artist,
             folder: a.folder,
-            cover: a.cover.and_then(CoverFile::new),
+            cover: a
+                .selected_disc
+                .map(CoverFile::selected)
+                .or_else(|| selected_release.clone())
+                .or_else(|| a.cover.and_then(CoverFile::new)),
+            selected_release,
             cue_image: a.cue_image,
             year: a.year,
             heading_year: a.heading_year,
@@ -680,7 +691,9 @@ impl Disc {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(CoverFile, Arc<RenderImage>)> {
-        if let Some(source) = &self.cue_image {
+        if let Some(source) = &self.cue_image
+            && !self.cover.as_ref().is_some_and(CoverFile::is_selected)
+        {
             return TrackCover {
                 source: source.clone(),
                 authored_folder: match &self.id {

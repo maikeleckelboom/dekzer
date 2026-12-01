@@ -219,11 +219,11 @@ fn classify(
         } else {
             Role::Unclassified
         }
-    } else if words.last() == Some(&"proof") {
-        Role::Proof
     } else if front {
         evidence = origin.map(Path::to_owned);
         Role::Front
+    } else if words.last() == Some(&"proof") {
+        Role::Proof
     } else if let Some((number, side)) = crate::disc_folder(stem) {
         target = if scope.discs.contains_key(&number)
             && (*owner == Owner::Release || *owner == Owner::Disc(number))

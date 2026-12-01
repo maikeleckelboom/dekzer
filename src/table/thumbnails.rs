@@ -1,28 +1,21 @@
 //! Lightweight evidence for the displayed portion of a track table.
-mod cache;
-mod schedule;
-
 use super::*;
-use crate::{
-    cache::Cache,
-    timeline::{self, Source},
-    waveform_source::{self, Evidence, Reader},
-};
-use cache::ThumbnailCache;
+use crate::musical_analysis::{AnalysisHost, PinnedStream, PreviewPolicy};
+use analysis_core::{Coordinator, Output};
 use std::{
     collections::VecDeque,
-    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
-use waveform::{
-    FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
-    analysis::{OVERVIEW_COLUMNS, Plan},
-    thumbnail::{Appearance, Thumbnail, ThumbnailKey},
-};
+use waveform::thumbnail::Thumbnail;
 
 const WINDOW: usize = 128;
-const DECODE_FRAMES: usize = 32_768;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+enum RowPreview {
+    Ready(Arc<Thumbnail>),
+    Unanalyzed,
+    Unavailable,
+}
 
 #[derive(Default)]
 pub(super) struct WindowDemand {
@@ -30,7 +23,7 @@ pub(super) struct WindowDemand {
     tracks: bool,
     revision: (u64, u64),
     wanted: Vec<Arc<Track>>,
-    results: HashMap<RowKey, Option<Arc<Thumbnail>>>,
+    results: HashMap<RowKey, RowPreview>,
     ticket: Ticket,
     task: Option<Task<()>>,
 }
@@ -102,11 +95,15 @@ impl MusicTable {
         let mut unique = HashSet::new();
         rows.retain(|track| {
             let key = super::key(track);
-            !demand.results.contains_key(&key) && unique.insert(key)
+            matches!(
+                demand.results.get(&key),
+                None | Some(RowPreview::Unanalyzed)
+            ) && unique.insert(key)
         });
         if rows.is_empty() {
             return;
         }
+        let host = cx.try_global::<AnalysisHost>().cloned();
         let (send, receive) = async_channel::bounded(4);
         demand.task = Some(cx.spawn(async move |table, cx| {
             let worker_ticket = ticket.clone();
@@ -116,31 +113,53 @@ impl MusicTable {
                 if !current() {
                     return;
                 }
-                let mut session = Session::new();
-                let mut fresh = rows.into_iter();
+                let mut source = None;
+                let mut fresh = VecDeque::from(rows);
                 let mut retries: VecDeque<(Instant, Arc<Track>)> = VecDeque::new();
+                let mut unanalyzed = VecDeque::new();
+                let runtime = host.as_ref().and_then(|host| host.runtime().ok());
+                let mut observed = runtime.map_or(0, |(coordinator, _)| coordinator.sequence());
                 while current() {
                     let (track, retried) =
                         if retries.front().is_some_and(|(at, _)| *at <= Instant::now()) {
                             (retries.pop_front().unwrap().1, true)
-                        } else if let Some(track) = fresh.next() {
+                        } else if let Some(track) = fresh.pop_front() {
                             (track, false)
                         } else if let Some((at, _)) = retries.front() {
                             executor
                                 .timer(at.saturating_duration_since(Instant::now()))
                                 .await;
                             continue;
+                        } else if !unanalyzed.is_empty() {
+                            source.take();
+                            executor.timer(RETRY_DELAY).await;
+                            if let Some((coordinator, _)) =
+                                host.as_ref().and_then(|host| host.runtime().ok())
+                            {
+                                let now = coordinator.sequence();
+                                if now != observed {
+                                    observed = now;
+                                    fresh.append(&mut unanalyzed);
+                                }
+                            }
+                            continue;
                         } else {
                             break;
                         };
                     let key = super::key(&track);
-                    let result = session.load(&track, &current).await;
+                    let result = host
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("Analysis storage is unavailable"))
+                        .and_then(|host| {
+                            let (coordinator, policy) = host.runtime()?;
+                            preview(coordinator, *policy, &mut source, &track, &current)
+                        });
                     if !current() {
                         break;
                     }
                     if result.is_err() {
-                        session.source = None;
-                        session.reader = None;
+                        source = None;
+
                         if !retried {
                             crate::diagnostics::stage(
                                 crate::diagnostics::begin_stage(),
@@ -152,7 +171,15 @@ impl MusicTable {
                             continue;
                         }
                     }
-                    if send.send((key, result.ok().map(Arc::new))).await.is_err() {
+                    let result = match result {
+                        Ok(Some(preview)) => RowPreview::Ready(Arc::new(preview)),
+                        Ok(None) => {
+                            unanalyzed.push_back(track);
+                            RowPreview::Unanalyzed
+                        }
+                        Err(_) => RowPreview::Unavailable,
+                    };
+                    if send.send((key, result)).await.is_err() {
                         break;
                     }
                 }
@@ -182,8 +209,9 @@ impl MusicTable {
 impl WindowDemand {
     pub(super) fn label(&self, track: &Track, available: bool) -> &'static str {
         match (available, self.results.get(&super::key(track))) {
-            (false, _) | (_, Some(None)) => "Waveform unavailable",
-            (_, Some(Some(_))) => "Waveform ready",
+            (false, _) | (_, Some(RowPreview::Unavailable)) => "Waveform unavailable",
+            (_, Some(RowPreview::Unanalyzed)) => "Waveform not analyzed",
+            (_, Some(RowPreview::Ready(_))) => "Waveform ready",
             _ => "Waveform pending",
         }
     }
@@ -199,7 +227,7 @@ impl WindowDemand {
         let m = materials(cx);
         let color = if playing { m.accent } else { m.text_muted };
         let mut cell = h_flex().size_full().min_w_0().items_center();
-        if let Some(Some(thumbnail)) = result.filter(|_| available) {
+        if let Some(RowPreview::Ready(thumbnail)) = result.filter(|_| available) {
             let thumbnail = thumbnail.clone();
             cell = cell.child(
                 canvas(
@@ -216,141 +244,61 @@ impl WindowDemand {
     }
 }
 
-struct Session {
-    source: Option<Source>,
-    reader: Option<Reader>,
-    thumbnails: Option<ThumbnailCache>,
-    evidence: Option<Cache>,
-}
-
-fn fingerprint(value: impl Hash) -> u64 {
-    let mut hash = DefaultHasher::new();
-    value.hash(&mut hash);
-    hash.finish()
-}
-
-impl Session {
-    fn new() -> Self {
-        let dir = crate::profile::location().map(|path| path.with_file_name("Cache"));
-        Self {
-            source: None,
-            reader: None,
-            thumbnails: dir
-                .as_deref()
-                .and_then(|path| ThumbnailCache::open(path).ok()),
-            evidence: dir.as_deref().and_then(|path| Cache::open(path).ok()),
-        }
+fn preview(
+    coordinator: &Coordinator,
+    policy: PreviewPolicy,
+    source: &mut Option<PinnedStream>,
+    track: &Track,
+    current: &dyn Fn() -> bool,
+) -> anyhow::Result<Option<Thumbnail>> {
+    if policy == PreviewPolicy::AnalyzedOnly
+        && !coordinator.has_candidate(&track.source, Output::SpectralPreview)?
+    {
+        return Ok(None);
     }
-
-    async fn load(
-        &mut self,
-        track: &Track,
-        current: &impl Fn() -> bool,
-    ) -> anyhow::Result<Thumbnail> {
-        if !self
-            .source
-            .as_ref()
-            .is_some_and(|s| s.path == track.source && s.unchanged())
-        {
-            self.source = Some(
-                match self
-                    .thumbnails
-                    .as_ref()
-                    .and_then(|cache| cache.source(&track.source))
-                {
-                    Some(source) => source,
-                    None => {
-                        schedule::decode(current, || {
-                            timeline::describe(&track.source, None, None, current)
-                        })
-                        .await?
-                    }
-                },
-            );
-        }
-        let source = self.source.as_ref().unwrap();
-        let range = source
-            .playable(track)
-            .ok_or_else(|| anyhow::anyhow!("Invalid recording interval"))?;
-        let info = SourceInfo::new(SampleRate::new(source.rate)?, source.frames as u64)?;
-        let interval = FrameRange::new(range.start as u64, range.end as u64)?;
-        let id = SourceKey::new(
-            fingerprint(&source.path),
-            fingerprint((&source.stamp, source.object, source.stream_key)),
-        );
-        let segment = Segment::new(id, info, interval)?;
-        let key = ThumbnailKey::new(segment, Appearance::Monochrome)?;
-        if let Some(record) = self
-            .thumbnails
-            .as_ref()
-            .and_then(|cache| cache.record(source, interval))
-            && let Ok(thumbnail) = Thumbnail::decode(key, &record)
-        {
-            anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
+    let source = PinnedStream::for_path(source, &track.source, current)?;
+    let target = source.track(track)?;
+    let frames = target.interval().end - target.interval().start;
+    let (result, stage) = match coordinator.preview(&target)? {
+        Some(record) => (record, "thumbnail_cached"),
+        None if policy == PreviewPolicy::AnalyzedOnly => return Ok(None),
+        None => {
+            let lease = coordinator.lease(&target, Output::SpectralPreview)?;
             crate::diagnostics::stage(
                 crate::diagnostics::begin_stage(),
-                "thumbnail_cached",
-                range.len() as u64,
-                record.len() as u64,
+                "thumbnail_requested",
+                frames,
+                0,
             );
-            return Ok(thumbnail);
+            (lease.wait_preview(current)?, "thumbnail_ready")
         }
-        let overview = Evidence {
-            playable: range.clone(),
-            plan: Plan::overview(source.rate, range.len(), OVERVIEW_COLUMNS)
-                .with_channel_power(waveform_source::CHANNEL_POWER),
-        };
-        let thumbnail = match waveform_source::cached(source, &overview, self.evidence.as_ref())
-            .and_then(|page| key.derive(segment, &page).ok())
-        {
-            Some(thumbnail) => {
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
-                    "thumbnail_derived",
-                    range.len() as u64,
-                    0,
-                );
-                thumbnail
-            }
-            None => {
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
-                    "thumbnail_measure_started",
-                    range.len() as u64,
-                    0,
-                );
-                let measurement = Evidence {
-                    playable: range.clone(),
-                    plan: key.measurement().plan,
-                };
-                let mut analyzer = measurement.begin(source.rate)?;
-                for start in (range.start..range.end).step_by(DECODE_FRAMES) {
-                    schedule::decode(current, || {
-                        waveform_source::feed(
-                            source,
-                            start..(start + DECODE_FRAMES).min(range.end),
-                            &mut analyzer,
-                            &mut self.reader,
-                            current,
-                        )
-                    })
-                    .await?;
-                }
-                let thumbnail = key.derive(segment, &analyzer.finish()?)?;
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
-                    "thumbnail_measured",
-                    range.len() as u64,
-                    0,
-                );
-                thumbnail
-            }
-        };
-        anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
-        if let Some(cache) = self.thumbnails.as_mut() {
-            let _ = cache.store(source, interval, &thumbnail, current);
-        }
-        anyhow::ensure!(current() && source.unchanged(), "Thumbnail superseded");
-        Ok(thumbnail)
+    };
+    source.source.revalidate_while(current)?;
+    crate::diagnostics::stage(crate::diagnostics::begin_stage(), stage, frames, 0);
+    Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Coordinator, PreviewPolicy, Track, preview};
+
+    #[test]
+    fn analyzed_only_browsing_skips_unprepared_media() {
+        let profile = tempfile::tempdir().unwrap();
+        let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
+        let track = Track::file(profile.path().join("unopened.wav"));
+        let mut source = None;
+        assert!(
+            preview(
+                &coordinator,
+                PreviewPolicy::AnalyzedOnly,
+                &mut source,
+                &track,
+                &|| true
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(source.is_none());
     }
 }

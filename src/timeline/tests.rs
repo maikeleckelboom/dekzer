@@ -209,7 +209,7 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     assert!(!resolve().full_cd);
 }
 #[test]
-fn source_page_reused_across_chapters_and_invalidated_on_change() {
+fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("stereo.wav");
     let rate = 32000;
@@ -240,25 +240,10 @@ fn source_page_reused_across_chapters_and_invalidated_on_change() {
             preview: false,
         },
     };
-    let page = waveform_source::load(source, &exact, Some(&cache), &mut None, &|| true).unwrap();
+    let page = waveform_source::load(source, &exact, &mut None, &|| true).unwrap();
     let mut reader = None;
-    let cached = waveform_source::load(
-        &p.segments[1].source,
-        &exact,
-        Some(&cache),
-        &mut reader,
-        &|| true,
-    )
-    .unwrap();
-    assert!(reader.is_none());
-    assert_eq!(
-        cache
-            .0
-            .query_row("SELECT count(*) FROM wave_evidence", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
+    let cached =
+        waveform_source::load(&p.segments[1].source, &exact, &mut reader, &|| true).unwrap();
     let leaf = cached.leaves().unwrap();
     let offset = (boundary - 1 - leaf.first_cell_frame()) as u32;
     assert_eq!(leaf.witnesses(0), [offset; 2]);
@@ -269,20 +254,8 @@ fn source_page_reused_across_chapters_and_invalidated_on_change() {
         playable: p.segments[1].frames.clone(),
         plan: waveform::analysis::Plan::overview(rate, p.segments[1].frames.len(), 128),
     };
-    let silent =
-        waveform_source::load(source, &next_chapter, Some(&cache), &mut reader, &|| true).unwrap();
+    let silent = waveform_source::load(source, &next_chapter, &mut reader, &|| true).unwrap();
     assert!(silent.facts().iter().all(|value| *value == 0.0));
-    let stereo = waveform_source::Evidence {
-        plan: next_chapter
-            .plan
-            .with_channel_power(waveform_source::CHANNEL_POWER),
-        ..next_chapter.clone()
-    };
-    assert!(waveform_source::cached(source, &stereo, Some(&cache)).is_none());
-    waveform_source::load(source, &stereo, Some(&cache), &mut reader, &|| true).unwrap();
-    for profile in [&next_chapter, &stereo] {
-        assert!(waveform_source::cached(source, profile, Some(&cache)).is_some());
-    }
     let samples =
         waveform_source::samples(source, boundary - 1..boundary + 1, &mut reader, &|| true)
             .unwrap();
@@ -291,17 +264,10 @@ fn source_page_reused_across_chapters_and_invalidated_on_change() {
     assert_eq!([samples[1].left, samples[1].right], [0., 0.]);
     fixture(&path, rate, frames + 1);
     assert!(!p.unchanged());
-    assert!(waveform_source::load(source, &exact, Some(&cache), &mut None, &|| true).is_err());
+    assert!(waveform_source::load(source, &exact, &mut None, &|| true).is_err());
     let changed = Program::resolve(&track, DiscContext::Inferred, Some(&cache)).unwrap();
     assert!(
-        waveform_source::load(
-            &changed.segments[0].source,
-            &exact,
-            Some(&cache),
-            &mut None,
-            &|| false
-        )
-        .is_err()
+        waveform_source::load(&changed.segments[0].source, &exact, &mut None, &|| false).is_err()
     );
 }
 
@@ -366,67 +332,39 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
             INSERT INTO tags VALUES (x'41', 19, 20, x'42');").unwrap();
     }
 
-    let p = Program::resolve(&track, DiscContext::Inferred, None).unwrap();
-    let segment = &p.segments[0];
-    let source = &segment.source;
-    let request = waveform_source::Evidence {
-        playable: segment.frames.clone(),
-        plan: waveform::analysis::Plan::overview(source.rate, segment.frames.len(), 128),
-    };
-    let expected = {
-        let cache = Cache::open(&cache_path).unwrap();
-        let old: i64 = cache
-            .0
-            .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE name='wave_evidence_v3'",
-                [],
-                |r| r.get(0),
-            )
+    // Exercise the current durable artifact store alongside the historical
+    // rebuildable database and personal library, using the same profile.
+    let coordinator = analysis_core::Coordinator::open(root, Default::default()).unwrap();
+    let target = analysis_core::Target::bind(&track.source, None, Default::default()).unwrap();
+    let read = || {
+        let lease = coordinator
+            .lease(&target, analysis_core::Output::WaveformOverview)
             .unwrap();
-        assert_eq!(old, 0);
-        assert!(waveform_source::cached(source, &request, Some(&cache)).is_none());
-        waveform_source::load(source, &request, Some(&cache), &mut None, &|| true).unwrap()
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if let Some(page) = lease.poll_overview().unwrap() {
+                break page;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Overview did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     };
-    let record = waveform::evidence_codec::encode(&expected, &request.request().unwrap()).unwrap();
-    let mut invalid_facts = record.clone();
-    invalid_facts[24..28].copy_from_slice(&f32::NAN.to_le_bytes());
-    let mut incompatible = record.clone();
-    incompatible[4] ^= 0x80;
-    for corrupt in [
-        &invalid_facts[..],
-        &record[..record.len() - 1],
-        &incompatible,
-    ] {
-        let cache = Cache::open(&cache_path).unwrap();
-        assert_eq!(
-            cache
-                .0
-                .execute("UPDATE wave_evidence SET data=?1", [corrupt])
-                .unwrap(),
-            1
-        );
-        assert!(waveform_source::cached(source, &request, Some(&cache)).is_none());
-        let mut reader = None;
-        let rebuilt =
-            waveform_source::load(source, &request, Some(&cache), &mut reader, &|| true).unwrap();
-        assert!(reader.is_some());
-        assert_eq!(expected, rebuilt);
-    }
-    let cache = Cache::open(&cache_path).unwrap();
-    let mut reader = None;
+    let expected = read();
+    let artifacts = rusqlite::Connection::open(root.join("analysis.sqlite3")).unwrap();
     assert_eq!(
-        waveform_source::load(source, &request, Some(&cache), &mut reader, &|| true).unwrap(),
-        expected
-    );
-    assert!(reader.is_none());
-    assert_eq!(
-        cache
-            .0
-            .query_row("SELECT data FROM wave_evidence", [], |r| r
-                .get::<_, Vec<u8>>(0))
+        artifacts
+            .execute(
+                "UPDATE artifacts SET data=x'00' WHERE product=?1",
+                [analysis_core::Output::WaveformOverview as i64]
+            )
             .unwrap(),
-        record
+        1
     );
+    assert!(coordinator.overview(&target).is_err());
+    assert_eq!(read(), expected);
     assert_eq!(
         rusqlite::Connection::open_with_flags(
             &database,
@@ -483,10 +421,10 @@ fn spectral_pages_agree_from_a_seek_and_sequential_decode() {
             preview: false,
         },
     };
-    waveform_source::load(source, &request(0, 32000), None, &mut decoder, &|| true).unwrap();
+    waveform_source::load(source, &request(0, 32000), &mut decoder, &|| true).unwrap();
     let next = request(32000, 48000);
-    let sequential = waveform_source::load(source, &next, None, &mut decoder, &|| true).unwrap();
-    let seek = waveform_source::load(source, &next, None, &mut None, &|| true).unwrap();
+    let sequential = waveform_source::load(source, &next, &mut decoder, &|| true).unwrap();
+    let seek = waveform_source::load(source, &next, &mut None, &|| true).unwrap();
     assert_eq!(
         sequential.leaves().unwrap().offsets(),
         seek.leaves().unwrap().offsets()
@@ -498,12 +436,11 @@ fn spectral_pages_agree_from_a_seek_and_sequential_decode() {
 }
 
 #[test]
-fn coarse_unaligned_leaves_keep_true_extrema_after_a_cache_round_trip() {
+fn coarse_unaligned_leaves_keep_true_extrema_after_an_evidence_round_trip() {
     use waveform::analysis::{Plan, Spectrum};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.wav");
     fixture(&path, 96_000, 11_231);
-    let cache = Cache::open(dir.path()).unwrap();
     let program =
         Program::resolve(&Arc::new(Track::file(path)), DiscContext::Inferred, None).unwrap();
     let source = &program.segments[0].source;
@@ -520,7 +457,7 @@ fn coarse_unaligned_leaves_keep_true_extrema_after_a_cache_round_trip() {
             preview: false,
         },
     };
-    let page = waveform_source::load(source, &request, Some(&cache), &mut None, &|| true).unwrap();
+    let page = waveform_source::load(source, &request, &mut None, &|| true).unwrap();
     let samples = waveform_source::samples(source, 168..9818, &mut None, &|| true).unwrap();
     let detail = page.leaves().unwrap();
     for (index, bounds) in detail.bounds().as_chunks::<2>().0.iter().enumerate() {
@@ -543,7 +480,9 @@ fn coarse_unaligned_leaves_keep_true_extrema_after_a_cache_round_trip() {
         assert_eq!(a.left.min(a.right), extrema[0]);
         assert_eq!(b.left.max(b.right), extrema[1]);
     }
-    let cached = waveform_source::cached(source, &request, Some(&cache)).unwrap();
+    let engine = request.request().unwrap();
+    let record = waveform::evidence_codec::encode(&page, &engine).unwrap();
+    let cached = waveform::evidence_codec::decode(&record, &engine).unwrap();
     assert_eq!(cached.pooled_spectrum(), page.pooled_spectrum());
     assert_eq!(cached.leaves().unwrap().offsets(), detail.offsets());
     assert!(
@@ -571,8 +510,7 @@ fn replacing_a_source_with_the_same_length_and_time_invalidates_wave_pages() {
         playable: 0..source.frames,
         plan: waveform::analysis::Plan::overview(source.rate, source.frames, 128),
     };
-    let old_page =
-        waveform_source::load(source, &request, Some(&cache), &mut None, &|| true).unwrap();
+    let old_page = waveform_source::load(source, &request, &mut None, &|| true).unwrap();
     let mut bytes = fs::read(&path).unwrap();
     bytes[44..].fill(0);
     fs::write(&replacement, bytes).unwrap();
@@ -590,9 +528,7 @@ fn replacing_a_source_with_the_same_length_and_time_invalidates_wave_pages() {
     let changed = &new.segments[0].source;
     assert_eq!(source.stamp, changed.stamp);
     assert_ne!(source.object, changed.object);
-    assert!(waveform_source::cached(changed, &request, Some(&cache)).is_none());
-    let new_page =
-        waveform_source::load(changed, &request, Some(&cache), &mut None, &|| true).unwrap();
+    let new_page = waveform_source::load(changed, &request, &mut None, &|| true).unwrap();
     assert!(old_page.facts().iter().any(|m| *m != 0.));
     assert!(new_page.facts().iter().all(|m| *m == 0.));
 }

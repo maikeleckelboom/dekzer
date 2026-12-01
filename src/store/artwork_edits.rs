@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub(crate) use super::musical_owners::OwnerKind;
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub(crate) struct SelectedArtwork {
+    pub root: PathBuf,
+    pub relative: PathBuf,
+    pub digest: [u8; 32],
+}
+
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {

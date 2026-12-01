@@ -178,7 +178,10 @@ impl Player {
         motion: crate::panels::waveform::Motion,
         cx: &mut Context<Self>,
     ) -> Self {
-        let transport = Transport::new(volume, listening);
+        let host = cx
+            .try_global::<crate::musical_analysis::AnalysisHost>()
+            .cloned();
+        let transport = Transport::new(volume, listening, host.clone());
         let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
         let cursor_retained = Rc::new(Cell::new(false));
@@ -203,7 +206,7 @@ impl Player {
             }
         })
         .detach();
-        let (analysis, updates) = Analysis::new();
+        let (analysis, updates) = Analysis::new(host);
         cx.spawn(async move |this, cx| {
             while let Ok((generation, event)) = updates.recv().await {
                 if this
@@ -386,7 +389,7 @@ impl Player {
                 cx.spawn(async move |this, cx| {
                     let file = path.clone();
                     let mut info = cx
-                        .background_spawn(async move { artwork::for_source(&file) })
+                        .background_spawn(async move { artwork::for_source(&file).await })
                         .await;
                     let _ = this.update(cx, |p, cx| {
                         if p.cover_path.as_ref() == Some(&path) {

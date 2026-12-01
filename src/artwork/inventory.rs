@@ -64,6 +64,7 @@ pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Sco
         bail!(issue)
     }
     let discs = Discs::group(tracks.iter().flatten(), &HashMap::new(), &root);
+    let exclusive = discs.len() == 1;
     let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
         Shelf::Release(r) => Some(r.discs.clone()),
         Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
@@ -85,10 +86,19 @@ pub(crate) fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Sco
             .unwrap_or(1);
         (number, d.id.folder().expect("direct disc").to_owned())
     });
-    Scope::from_discs(folders).map_err(anyhow::Error::msg)
+    let mut scope = Scope::from_discs(folders).map_err(anyhow::Error::msg)?;
+    if exclusive {
+        scope.include_exclusive_parent(&root);
+    }
+    Ok(scope)
 }
 pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
-    Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)
+    let mut scope =
+        Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)?;
+    if let Some(parent) = store.artwork_parent(member, scope.root())? {
+        scope.include_exclusive_parent(&parent);
+    }
+    Ok(scope)
 }
 #[cfg(test)]
 mod tests {
@@ -125,5 +135,34 @@ mod tests {
         assert!(direct.issues.is_empty());
         assert_eq!(direct.assets.len(), 2);
         assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
+    }
+    /// Explicit Windows acceptance against a supplied release. All generated
+    /// catalog state belongs to this test and media are only opened for reading.
+    #[test]
+    #[ignore = "requires DEKZER_ARTWORK_RELEASE to identify a local release"]
+    fn read_only_release_inventory_matches_disposable_catalog() {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("DEKZER_ARTWORK_RELEASE").expect("release folder"),
+        );
+        let direct = direct_scope(&path, &|| true).unwrap();
+        let mut store = Store::memory();
+        let root = store.add_root(&path).unwrap();
+        let result = index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        assert!(result.complete);
+        let albums = store.albums(Some(root), "").unwrap();
+        let indexed = indexed_scope(&store, albums[0].id).unwrap();
+        let scan = |scope: &Scope| {
+            artwork::inventory(scope, &Conventions::default(), Budget::default(), || true)
+        };
+        let a = scan(&direct);
+        let b = scan(&indexed);
+        assert!(a.issues.is_empty());
+        assert_eq!(a, b);
+        println!(
+            "{} members, {} candidates, {} proof images",
+            albums.len(),
+            a.assets.len(),
+            a.assets.iter().filter(|a| a.role == Role::Proof).count()
+        );
     }
 }
