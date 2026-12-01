@@ -3,6 +3,8 @@
 //! All offsets on an AudioReader are frames on the selected presentation timeline.
 mod preparation;
 pub use preparation::PreparationCache;
+mod revision;
+pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedSource};
 mod flac;
 mod input;
 mod linear;
@@ -220,8 +222,8 @@ enum Source {
     WavPack(wavpack::WavPackReader),
 }
 
-/// Revision evidence taken from the opened object. Products can combine this
-/// with a native file ID or a content digest for persistent cache identity.
+/// Cheap lookup hints for an opened object. Durable consumers bind a
+/// `VerifiedSource` to obtain a content revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceRevision {
     pub bytes: u64,
