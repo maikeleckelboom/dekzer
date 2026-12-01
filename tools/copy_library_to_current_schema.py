@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import tempfile
 
 
@@ -55,6 +56,21 @@ def copy_analysis(source, destination):
             raise ValueError("A foreign key check failed in the copied analysis journal")
 
 
+def copy_entry(source, destination):
+    # Never traverse a directory junction into the listener's media archive.
+    # Recreate named links as links and keep their targets for the trial review.
+    attributes = getattr(source.lstat(), "st_file_attributes", 0)
+    if source.is_symlink() or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        destination.symlink_to(source.readlink(), target_is_directory=source.is_dir())
+    elif source.is_dir():
+        destination.mkdir()
+        for item in source.iterdir():
+            copy_entry(item, destination / item.name)
+        shutil.copystat(source, destination)
+    else:
+        shutil.copy2(source, destination)
+
+
 def copy_profile(source, destination):
     destination = destination.parent.resolve(strict=True) / destination.name
     if destination.exists() or destination.is_symlink() or destination.is_relative_to(source):
@@ -78,10 +94,7 @@ def copy_profile(source, destination):
         for item in source.iterdir():
             if item.name.lower() in managed:
                 continue
-            if item.is_dir():
-                shutil.copytree(item, staging / item.name, symlinks=True)
-            else:
-                shutil.copy2(item, staging / item.name)
+            copy_entry(item, staging / item.name)
         staging.rename(destination)
 
 
