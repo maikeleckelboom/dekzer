@@ -41,10 +41,6 @@ fn policy(path: Option<&Path>) -> Result<Conventions> {
 
 fn verified(scope: &Scope, manifest: &Manifest, path: &Path) -> Result<VerifiedSource> {
     ensure!(
-        manifest.issues.is_empty(),
-        "Artwork inventory is incomplete"
-    );
-    ensure!(
         manifest.assets.iter().any(|a| a.path == path),
         "Artwork location is outside this inventory"
     );
@@ -225,6 +221,20 @@ mod tests {
         let mut bytes = bytes.into_inner();
         bytes.resize(512, 0);
         bytes
+    }
+    #[test]
+    fn incomplete_inventory_can_verify_an_observed_occurrence() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("front.png"), image_bytes(70)).unwrap();
+        fs::create_dir(root.join("CD1")).unwrap();
+        let scope = Scope::from_discs([(1, root.join("CD1")), (2, root.join("CD2"))]).unwrap();
+        let manifest =
+            artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
+        assert!(manifest.issues.iter().any(|i| i.path == Path::new("CD2")));
+        assert!(manifest.front(&artwork::Owner::Release).is_none());
+        assert!(verified(&scope, &manifest, Path::new("front.png")).is_ok());
+        assert!(verified(&scope, &manifest, Path::new("Covers/front.png")).is_err());
     }
     #[test]
     fn chosen_proof_round_trips_as_a_verified_release_cover_and_same_stamp_replacement_is_outdated()

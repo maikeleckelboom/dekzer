@@ -1,10 +1,15 @@
-//! Reconcile accepted musical owners once the complete scan has committed its
-//! musical evidence. A failed, superseded or partial scan cannot author a choice.
+//! Reconcile accepted musical owners against committed musical evidence.
+//! A partial scan can confirm unchanged membership but cannot regroup owners.
 use super::RootId;
 use anyhow::Result;
 use rusqlite::{Transaction, params};
 
-pub(super) fn reconcile(tx: &Transaction, root: RootId, generation: i64) -> Result<()> {
+pub(super) fn reconcile(
+    tx: &Transaction,
+    root: RootId,
+    generation: i64,
+    complete: bool,
+) -> Result<()> {
     // All candidate edges live in SQLite; memory is independent of root size.
     tx.execute_batch(
         "
@@ -43,6 +48,27 @@ pub(super) fn reconcile(tx: &Transaction, root: RootId, generation: i64) -> Resu
         SELECT o.owner,o.kind,o.album FROM art_overlap o
         WHERE NOT EXISTS(SELECT 1 FROM art_overlap other WHERE other.owner=o.owner AND other.album<>o.album)
           AND NOT EXISTS(SELECT 1 FROM art_overlap other WHERE other.album=o.album AND other.kind=o.kind AND other.owner<>o.owner);")?;
+    if complete {
+        replace_members(tx, root, generation)?;
+    } else {
+        // Both directions matter: an unknown or newly added member prevents
+        // confirmation, even when the candidate still has its original album ID.
+        tx.execute(
+            "UPDATE artwork_owners AS o SET generation=?1 FROM art_matches m
+             WHERE o.id=m.owner AND o.album=m.album AND o.conflict=0
+               AND NOT EXISTS(SELECT 1 FROM artwork_witnesses w WHERE w.owner=o.id
+                   AND NOT EXISTS(SELECT 1 FROM art_candidates c
+                       WHERE c.kind=m.kind AND c.album=m.album AND c.track=w.track))
+               AND NOT EXISTS(SELECT 1 FROM art_candidates c JOIN tracks t ON t.id=c.track
+                   WHERE c.kind=m.kind AND c.album=m.album AND (t.seen<>?1 OR NOT EXISTS(
+                       SELECT 1 FROM artwork_witnesses w WHERE w.owner=o.id AND w.track=c.track)))",
+            [generation],
+        )?;
+    }
+    tx.execute_batch("DROP TABLE art_matches; DROP TABLE art_overlap; DROP TABLE art_candidates;")?;
+    Ok(())
+}
+fn replace_members(tx: &Transaction, root: RootId, generation: i64) -> Result<()> {
     tx.execute(
         "UPDATE artwork_owners SET album=NULL, conflict=conflict OR (
         id IN (SELECT owner FROM art_overlap) AND id NOT IN (SELECT owner FROM art_matches))
@@ -71,7 +97,6 @@ pub(super) fn reconcile(tx: &Transaction, root: RootId, generation: i64) -> Resu
           ON o.root_id=?1 AND o.kind=c.kind AND o.album=c.album",
         [root],
     )?;
-    tx.execute_batch("DROP TABLE art_matches; DROP TABLE art_overlap; DROP TABLE art_candidates;")?;
     Ok(())
 }
 #[cfg(test)]
@@ -94,14 +119,14 @@ mod tests {
             INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
             VALUES(1,0,1,1,1,'a','','a','WAV','a','','a','a',0),(2,0,2,1,2,'b','','b','WAV','b','','b','b',0);
             INSERT INTO release_discs VALUES(1,1,'ab',1,''),(2,1,'ab',2,'');").unwrap();
-        let reconcile_scan = |store: &mut Store, generation| {
+        let reconcile_scan = |store: &mut Store, generation, complete| {
             let tx = store.db.transaction().unwrap();
             tx.execute("UPDATE roots SET generation=?1", [generation])
                 .unwrap();
-            reconcile(&tx, 1, generation).unwrap();
+            reconcile(&tx, 1, generation, complete).unwrap();
             tx.commit().unwrap();
         };
-        reconcile_scan(&mut store, 1);
+        reconcile_scan(&mut store, 1, true);
         let release = store.artwork_binding(1, OwnerKind::Release).unwrap();
         let disc = store.artwork_binding(1, OwnerKind::Disc).unwrap();
         assert_ne!(release.owner, disc.owner);
@@ -123,16 +148,30 @@ mod tests {
         let release = store.artwork_binding(1, OwnerKind::Release).unwrap();
         assert!(store.artwork_edits(&release).unwrap()[0].primary);
         assert!(store.artwork_edits(&disc).unwrap().is_empty());
+        // CD 1 was observed, CD 2 was unavailable. The release choice survives,
+        // but only the first disc has sufficient evidence for a new binding.
+        store
+            .db
+            .execute("UPDATE tracks SET seen=2 WHERE id=1", [])
+            .unwrap();
+        reconcile_scan(&mut store, 2, false);
+        assert_eq!(
+            store.artwork_binding(1, OwnerKind::Disc).unwrap().owner,
+            disc.owner
+        );
+        assert!(store.artwork_binding(2, OwnerKind::Disc).is_err());
+        assert!(store.artwork_binding(1, OwnerKind::Release).is_err());
+        assert!(store.artwork_edits(&release).unwrap()[0].primary);
         store
             .db
             .execute("UPDATE release_discs SET first_id=2,number=3-number", [])
             .unwrap();
-        reconcile_scan(&mut store, 2);
+        reconcile_scan(&mut store, 3, true);
         let next = store.artwork_binding(2, OwnerKind::Release).unwrap();
         assert_eq!((original, 1), (next.owner, next.edit));
         assert!(store.artwork_edits(&next).unwrap()[0].primary);
         store.db.execute("DELETE FROM release_discs", []).unwrap();
-        reconcile_scan(&mut store, 3);
+        reconcile_scan(&mut store, 4, true);
         assert_ne!(
             original,
             store.artwork_binding(1, OwnerKind::Release).unwrap().owner
