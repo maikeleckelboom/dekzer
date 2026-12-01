@@ -17,6 +17,7 @@
 //! [`crate::cache`]. Deleting that cache never touches this database.
 use crate::library::Track;
 use anyhow::{Context, Result, bail, ensure};
+use media_core::{AudioRevision, ContainerRevision, VerifiedSource};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{
     path::{Component, Path, PathBuf},
@@ -135,7 +136,9 @@ pub struct Row {
     pub available: bool,
     pub root: Option<RootId>,
     pub source_root: Option<RootId>,
-    revision: identity::Revision,
+    container: Option<[u8; 32]>,
+    audio_scheme: Option<String>,
+    audio: Option<[u8; 32]>,
 }
 
 impl Row {
@@ -144,7 +147,7 @@ impl Row {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         listing.hash(&mut hash);
-        self.revision.hash(&mut hash);
+        self.container.hash(&mut hash);
         hash.finish()
     }
 }
@@ -152,23 +155,35 @@ impl Row {
 /// Per-page observations for sources outside the registered scanner.
 #[derive(Default)]
 pub struct DetachedFiles {
-    audio: std::collections::HashMap<PathBuf, Option<(crate::cache::Stamp, identity::Evidence)>>,
+    audio: std::collections::HashMap<PathBuf, Option<(ContainerRevision, AudioRevision)>>,
     sheets: std::collections::HashMap<PathBuf, std::collections::HashSet<Locator>>,
 }
 impl DetachedFiles {
+    const PAGE: usize = 500;
+
     pub fn available(&mut self, row: &Row) -> bool {
         if row.source_root.is_none() {
+            if row.container.is_none() && (row.audio_scheme.is_none() || row.audio.is_none()) {
+                return false;
+            }
+            // Bulk actions can span several SQL pages. Keep only a page of
+            // observations, and release the input pin before checking the next row.
+            if self.audio.len() >= Self::PAGE && !self.audio.contains_key(&row.track.source) {
+                self.audio.clear();
+            }
             let observation = self
                 .audio
                 .entry(row.track.source.clone())
                 .or_insert_with(|| {
-                    let stamp = crate::cache::Stamp::read(&row.track.source)?;
-                    let evidence = identity::Evidence::read(&row.track.source, false, &stamp)?;
-                    Some((stamp, evidence))
+                    let source = VerifiedSource::open(&row.track.source).ok()?;
+                    Some((source.revision(), source.audio_revision()))
                 });
-            if !observation
-                .as_ref()
-                .is_some_and(|(stamp, e)| row.revision.matches(stamp.bytes, stamp.modified, e))
+            let Some((container, audio)) = observation else {
+                return false;
+            };
+            if row.container.as_ref() != Some(container.as_bytes())
+                && (row.audio_scheme.as_deref() != Some(audio.scheme())
+                    || row.audio.as_ref() != Some(audio.as_bytes()))
             {
                 return false;
             }
@@ -176,6 +191,9 @@ impl DetachedFiles {
         if row.root.is_none()
             && let Some(d) = &row.track.disc
         {
+            if self.sheets.len() >= Self::PAGE && !self.sheets.contains_key(&d.sheet) {
+                self.sheets.clear();
+            }
             return self
                 .sheets
                 .entry(d.sheet.clone())

@@ -852,6 +852,73 @@ fn detached_tracks_are_checked_before_playback_and_personal_edits() {
     assert!(!all(&s, Scope::Playlist(mix))[0].available);
 }
 
+#[test]
+fn detached_recording_rejects_an_unsampled_edit_with_the_original_stamp() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("detached.wav");
+    crate::audio::tests::fixture(&path, 48000, 256000);
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut store = Store::memory();
+    let track = [Arc::new(Track::file(path.clone()))];
+    let ids = store.resolve(&track).unwrap();
+    let playlist = store.create_playlist("Keep", &ids).unwrap();
+    let original = all(&store, Scope::Playlist(playlist)).remove(0);
+    assert!(DetachedFiles::default().available(&original));
+    {
+        let mut file = fs::File::options().write(true).open(&path).unwrap();
+        // Outside the old prefix, middle and tail sampling windows.
+        file.seek(SeekFrom::Start(100_000)).unwrap();
+        file.write_all(&[0x01, 0x02, 0x03, 0x04]).unwrap();
+        file.set_modified(modified).unwrap();
+    }
+    assert!(!DetachedFiles::default().available(&original));
+    assert_ne!(store.resolve(&track).unwrap(), ids);
+    assert!(!all(&store, Scope::Playlist(playlist))[0].available);
+}
+
+#[test]
+fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.mp3");
+    let file = include_bytes!("../../crates/media_core/tests/fixtures/lowrate.mp3");
+    let tag_len = file[6..10]
+        .iter()
+        .fold(0usize, |n, &b| (n << 7) + b as usize);
+    let frames = &file[10 + tag_len..];
+    let mut bytes = b"ID3\x03\0\0\0\0\0\x0eTIT2\0\0\0\x04\0\0\0One".to_vec();
+    bytes.extend(frames);
+    fs::write(&path, &bytes).unwrap();
+    let mut store = Store::memory();
+    let root = store.add_root(dir.path()).unwrap();
+    index(&mut store, root);
+    let before = all(&store, Scope::Library(Some(root))).remove(0);
+    store.set_liked(&[before.id], true).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    bytes[21..24].copy_from_slice(b"Two");
+    fs::write(&path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    index(&mut store, root);
+    let after = all(&store, Scope::Liked).remove(0);
+    assert!(after.available);
+    assert_eq!(before.id, after.id);
+    assert_eq!(before.audio_scheme.as_deref(), Some("mp3-audio-sha256-v1"));
+    assert_eq!(before.audio, after.audio);
+    assert_ne!(before.cover_revision(0), after.cover_revision(0));
+
+    store.remove_root(root).unwrap();
+    let detached = all(&store, Scope::Liked).remove(0);
+    assert!(detached.source_root.is_none());
+    fs::write(&path, frames).unwrap();
+    assert!(DetachedFiles::default().available(&detached));
+}
+
 /// Two two-disc volumes side by side and a single CD: discs of one volume
 /// form a release, the volumes and the single stay apart.
 fn releases(root: &Path) {
