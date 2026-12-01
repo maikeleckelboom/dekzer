@@ -59,6 +59,7 @@ struct Locator {
     start: Option<u64>,
     end: Option<u64>,
     available: bool,
+    container: Option<[u8; 32]>,
 }
 impl Locator {
     fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
@@ -82,20 +83,23 @@ impl Locator {
             start: tick(9)?,
             end: tick(10)?,
             available: r.get(11)?,
+            container: r.get(12)?,
         })
     }
 
     fn bind_source(&self, alive: &dyn Fn() -> bool) -> Binding<BoundSource> {
-        let Some(expected_audio) = self.audio.as_ref() else {
+        if self.container.is_none() && self.audio.is_none() {
             return Err(BindingIssue::Outdated(
-                "The catalog has no verified audio revision. Rescan the collection.".into(),
+                "The catalog has no verified recording revision. Rescan the collection.".into(),
             ));
-        };
+        }
         let path = Path::new(self.path.as_deref().unwrap());
         let source =
             VerifiedSource::open_while(path, alive).map_err(|e| BindingIssue::io(e.into()))?;
         let audio = source.audio_revision();
-        if self.scheme.as_deref() != Some(audio.scheme()) || expected_audio != audio.as_bytes() {
+        let equivalent_audio = self.scheme.as_deref() == Some(audio.scheme())
+            && self.audio.as_ref() == Some(audio.as_bytes());
+        if self.container.as_ref() != Some(source.revision().as_bytes()) && !equivalent_audio {
             return Err(BindingIssue::Outdated(
                 "Recording differs from its indexed audio revision. Rescan the collection.".into(),
             ));
@@ -235,7 +239,7 @@ pub(super) fn resolve(
 ) -> Result<()> {
     let mut stmt = db.prepare(
         "SELECT recording,source,source_path,verified_audio,audio_scheme,
-        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available FROM temp.locators
+        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available,source_revision FROM temp.locators
         ORDER BY source,anchor,recording",
     )?;
     let mut bindings = Bindings::default();

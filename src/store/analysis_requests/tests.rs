@@ -63,6 +63,11 @@ fn fixture(count: usize) -> Result<Fixture> {
 #[test]
 fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()> {
     let mut f = fixture(65)?;
+    // An interpretation upgrade can retain the existing strong container authority.
+    f.store.db.execute(
+        "UPDATE files SET audio_scheme='previous-scheme',verified_audio=zeroblob(32) WHERE kind=0",
+        [],
+    )?;
     let profile = &f.profile;
     let c = Coordinator::open(profile, Default::default())?;
     c.set_pressure(true);

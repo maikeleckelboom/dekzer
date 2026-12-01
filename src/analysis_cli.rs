@@ -1,8 +1,6 @@
 //! Headless analysis controls. This path runs before GPUI or the audio device starts.
 use crate::store::analysis_requests;
-use analysis_core::{
-    AnalysisReader, Control, Coordinator, ENGINES, Limits, Output, RequestId, Scope,
-};
+use analysis_core::{AnalysisReader, Control, Coordinator, ENGINES, Output, RequestId, Scope};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
@@ -168,7 +166,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         "Invalid analysis command\n{USAGE}"
     );
     let catalog = analysis_requests::catalog_instance(profile)?;
-    let coordinator = Coordinator::open(profile, Limits::default())?;
+    let coordinator = Coordinator::open(profile, crate::musical_analysis::limits(profile)?)?;
     let current = |id| {
         let info = coordinator.request(id)?;
         ensure!(
