@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn a_kept_release_and_slideshow_round_trip_and_defaults_stay_unwritten() {
         let fresh = Settings::default();
-        assert_eq!(serde_json::to_value(&fresh).unwrap(), serde_json::json!({}));
+        assert_eq!(serde_json::to_string(&fresh).unwrap(), "{}");
         let kept = Settings {
             pinned: Some(Pin {
                 subject: Subject::Catalog(7),
@@ -209,8 +209,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), kept);
         // Damaged state falls back to following playback.
         assert_eq!(
-            serde_json::from_value::<Settings>(serde_json::json!({"pinned": 3}))
-                .unwrap_or_default(),
+            serde_json::from_str::<Settings>(r#"{"pinned": 3}"#).unwrap_or_default(),
             fresh
         );
     }
