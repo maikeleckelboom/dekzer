@@ -167,8 +167,10 @@ const CAPACITY: usize = 256;
 /// stay in view, or they would resolve again on every frame.
 const LOCATIONS: usize = 1024;
 /// Thumbnails are decoded at a few fixed edges, in device pixels, so a cover
-/// is decoded again only when its settled size needs a larger edge.
-const EDGES: [u32; 5] = [64, 96, 128, 192, 256];
+/// is decoded again only when its settled size needs a larger edge. The
+/// largest serve a release page's identity, up to 320 logical pixels wide
+/// at 150 %.
+const EDGES: [u32; 7] = [64, 96, 128, 192, 256, 384, 512];
 /// Decoded thumbnail pixels kept across every edge, about 16 MB of BGRA.
 const PIXELS: u64 = 64 * 256 * 256;
 /// The edges requested for one cover, as a bit per index into [`EDGES`].
@@ -477,7 +479,11 @@ mod tests {
         assert_eq!(EDGES[edge_index(24., 2.)], 64);
         assert_eq!(EDGES[edge_index(96., 1.)], 96);
         assert_eq!(EDGES[edge_index(96., 1.5)], 192);
-        assert_eq!(EDGES[edge_index(96., 4.)], 256);
+        assert_eq!(EDGES[edge_index(96., 4.)], 384);
+        // A release page's identity: 240 and 320 logical pixels at 150%.
+        assert_eq!(EDGES[edge_index(240., 1.5)], 384);
+        assert_eq!(EDGES[edge_index(320., 1.5)], 512);
+        assert_eq!(EDGES[edge_index(800., 2.)], 512);
         // Every size between two edges shares one decode.
         let during: std::collections::HashSet<_> =
             (25..=42).map(|s| edge_index(s as f32, 1.5)).collect();
@@ -498,16 +504,16 @@ mod tests {
         assert_eq!(covers.pixels, CAPACITY as u64 * 64 * 64);
         // Large covers fill the pixel budget long before the entry cap, and
         // the least recently used covers go first.
-        let largest = EDGES.len() - 1;
+        let large = EDGES.iter().position(|&edge| edge == 256).unwrap();
         let mut evicted = Vec::new();
         for n in CAPACITY..CAPACITY + 60 {
-            evicted.extend(covers.request(&file(n), largest));
+            evicted.extend(covers.request(&file(n), large));
         }
         assert!(covers.pixels <= PIXELS);
         assert_eq!(evicted.len(), CAPACITY - 64);
         assert!(evicted.iter().all(|(_, held)| *held == 1));
         // A cover keeps each edge it was asked for until it is evicted.
-        let evicted = covers.request(&file(0), largest);
+        let evicted = covers.request(&file(0), large);
         assert_eq!(evicted.len(), 16);
         assert_eq!(covers.images.back().map(|(_, r)| *r), Some(0b10001));
         assert_eq!(covers.pixels, PIXELS);

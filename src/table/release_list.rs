@@ -1,8 +1,10 @@
-//! One virtualized scroll surface for the introduction, CD dividers and recordings.
-//! List item zero is presentation only. Selection, targets and playback always use
-//! the music table's row indices and stable keys.
+//! One release surface for a release and for each of its CDs. A wide page
+//! keeps the identity in a column beside one virtualized list of CD dividers
+//! and recordings; a narrow page leads that list with the identity instead,
+//! as its item zero. Item zero is presentation only. Selection, targets and
+//! playback always use the music table's row indices and stable keys.
 use super::*;
-use crate::{browser::Browser, theme::size};
+use crate::browser::Browser;
 use gpui_kit::base::actions::{
     Cancel, SelectDown, SelectFirst, SelectLast, SelectPageDown, SelectPageUp, SelectUp,
 };
@@ -10,6 +12,28 @@ use gpui_kit::component::{scroll::Scrollbar, table::TableEvent, v_virtual_list};
 use std::rc::Rc;
 
 const EMPTY_HEIGHT: f32 = 80.;
+/// A page this wide keeps the release's identity beside its tracks, so the
+/// artwork, actions and CDs stay in view while a long release scrolls.
+pub(crate) const SIDE_FROM: f32 = 720.;
+
+/// The identity column of a page `width` logical pixels wide, or `None`
+/// when the identity leads the tracks instead.
+pub(crate) fn side_width(width: f32) -> Option<f32> {
+    (width >= SIDE_FROM).then(|| (width * 0.28).round().clamp(248., 320.))
+}
+
+/// The smallest artwork the identity column keeps on a short page.
+const SIDE_ART_MIN: f32 = 96.;
+
+/// The artwork of an identity column `side` wide on a page `height` tall,
+/// whose names, actions and CDs take `rest`: as wide as the column, but
+/// never pushing the CDs below the page.
+pub(crate) fn side_art(side: f32, height: f32, rest: f32) -> f32 {
+    (side - 2. * crate::theme::size::INSET)
+        .min(height - rest - crate::theme::size::INSET)
+        .max(SIDE_ART_MIN)
+        .floor()
+}
 
 #[derive(Default)]
 pub(super) struct ReleaseLayout {
@@ -21,9 +45,14 @@ pub(super) struct ReleaseLayout {
 
 struct Introduction {
     width: Pixels,
+    /// The introduction leading the list, or nothing beside a column.
     height: Pixels,
+    /// The identity column without its artwork, which takes what remains.
+    side_rest: Pixels,
     discs: Arc<[Arc<Disc>]>,
     membership: Option<Arc<crate::collection::Membership>>,
+    /// The disc navigator's choices and which is current.
+    scope: Vec<(Option<u32>, bool)>,
 }
 
 struct ItemSizes {
@@ -36,7 +65,7 @@ struct ItemSizes {
 impl MusicTable {
     fn release_row_height(&self, row: usize) -> f32 {
         if self.header(row).is_some() {
-            size::HEADING
+            LISTING_DIVIDER
         } else {
             self.row_height
         }
@@ -66,7 +95,7 @@ impl MusicTable {
         let mut sizes = vec![size(px(0.), px(self.row_height)); count + 1];
         sizes[0].height = height;
         for section in self.rows.sections.0.iter() {
-            sizes[section.header + 1].height = px(size::HEADING);
+            sizes[section.header + 1].height = px(LISTING_DIVIDER);
         }
         if count == 0 {
             sizes.push(size(px(0.), px(EMPTY_HEIGHT)));
@@ -85,7 +114,7 @@ impl MusicTable {
         let dividers = self.rows.sections.preceding(row);
         self.intro_height()
             + (row - dividers) as f32 * self.row_height
-            + dividers as f32 * size::HEADING
+            + dividers as f32 * LISTING_DIVIDER
     }
 }
 
@@ -159,59 +188,81 @@ pub(crate) fn surface(cx: &Context<Browser>) -> AnyElement {
         .key_context("MusicTracks")
         .child(
             container_query(move |bounds, w, cx| {
-                browser.update(cx, |b, cx| surface_at_width(b, bounds.width, w, cx))
+                browser.update(cx, |b, cx| surface_at(b, bounds, w, cx))
             })
             .size_full(),
         )
         .into_any_element()
 }
 
-fn surface_at_width(
+fn surface_at(
     browser: &Browser,
-    width: Pixels,
+    page: Size<Pixels>,
     window: &mut Window,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
+    let side = side_width(f32::from(page.width)).map(px);
+    let width = page.width - side.unwrap_or_default();
     let table = &browser.table;
     let scroll = browser.release_scroll.clone();
+    let scope: Vec<_> = browser
+        .disc_choices()
+        .iter()
+        .map(|c| (c.number, c.current))
+        .collect();
     let d = table.read(cx).delegate();
     let measured = d
         .release_layout
         .intro
         .as_ref()
         .filter(|s| {
-            s.width == width
+            s.width == page.width
                 && Arc::ptr_eq(&s.discs, &d.page_discs)
                 && s.membership == browser.membership
+                && s.scope == scope
         })
-        .map(|s| s.height);
-    let height = measured.unwrap_or_else(|| {
-        browser
-            .release_introduction(width, window, cx)
-            .map_or(px(1.), |mut intro| {
-                intro
-                    .layout_as_root(
-                        size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
-                        window,
-                        cx,
-                    )
-                    .height
-            })
+        .map(|s| (s.height, s.side_rest));
+    let measure =
+        |width: Pixels, art: Option<f32>, window: &mut Window, cx: &mut Context<Browser>| {
+            browser
+                .release_identity(width, art, window, cx)
+                .map_or(px(1.), |mut intro| {
+                    intro
+                        .layout_as_root(
+                            size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                            window,
+                            cx,
+                        )
+                        .height
+                })
+        };
+    // Beside the tracks the identity is its own column: the list starts
+    // with its first divider or recording.
+    let (height, side_rest) = measured.unwrap_or_else(|| match side {
+        Some(side) => (px(0.), measure(side, Some(0.), window, cx)),
+        None => (measure(width, None, window, cx), px(0.)),
     });
+    let measured = measured.map(|(height, _)| height);
     let (sizes, count) = table.update(cx, |t, _| {
+        let pitch_changed = t.delegate().listing_pitch_changes(f32::from(width));
+        // Keep the same logical row in view when the introduction or the
+        // row pitch changes beneath it.
         let viewport = t
             .delegate_mut()
             .release_layout
             .restore
             .take()
-            .or_else(|| measured.is_none().then(|| bookmark(t)));
+            .or_else(|| (measured.is_none() || pitch_changed).then(|| bookmark(t)));
         let d = t.delegate_mut();
+        d.set_listing_width(f32::from(width));
         if measured.is_none() {
             d.release_layout.intro = Some(Introduction {
-                width,
+                width: page.width,
                 height,
+                side_rest,
                 discs: d.page_discs.clone(),
                 membership: browser.membership.clone(),
+                scope,
             });
         }
         let sizes = d.release_sizes(height);
@@ -227,6 +278,7 @@ fn surface_at_width(
     let focus = table.read(cx).focus_handle(cx);
     let focused = focus.is_focused(window) && window.last_input_was_keyboard();
     let outline = materials(cx).focus_line();
+    let stacked = side.is_none();
     let list = v_virtual_list(
         cx.entity(),
         "release-contents",
@@ -235,7 +287,9 @@ fn surface_at_width(
             let mut children = Vec::with_capacity(items.len());
             if items.contains(&0) {
                 children.push(
-                    b.release_introduction(width, w, cx)
+                    stacked
+                        .then(|| b.release_identity(width, None, w, cx))
+                        .flatten()
                         .unwrap_or_else(|| div().into_any_element()),
                 );
             }
@@ -290,9 +344,11 @@ fn surface_at_width(
         navigate(-1, true),
         navigate(1, true),
     );
-    div()
+    let recordings = div()
         .id("release-recordings")
-        .size_full()
+        .h_full()
+        .w(width)
+        .flex_shrink_0()
         .relative()
         .key_context("DataTable")
         .track_focus(&focus)
@@ -318,7 +374,31 @@ fn surface_at_width(
                     .border_1()
                     .border_color(outline),
             )
-        })
+        });
+    let Some(side) = side else {
+        return recordings.into_any_element();
+    };
+    let art = side_art(
+        f32::from(side),
+        f32::from(page.height),
+        f32::from(side_rest),
+    );
+    let identity = browser
+        .release_identity(side, Some(art), window, cx)
+        .unwrap_or_else(|| div().into_any_element());
+    gpui_kit::component::h_flex()
+        .size_full()
+        .items_start()
+        .child(
+            div()
+                .id("release-identity")
+                .w(side)
+                .h_full()
+                .flex_shrink_0()
+                .overflow_y_scroll()
+                .child(identity),
+        )
+        .child(recordings)
         .into_any_element()
 }
 
@@ -384,4 +464,36 @@ fn release_row(
         .h(px(height))
         .child(cell)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIDE_FROM, side_width};
+
+    #[test]
+    fn the_identity_moves_beside_the_tracks_only_where_both_keep_their_room() {
+        assert_eq!(side_width(SIDE_FROM - 1.), None);
+        let mut previous = 0.;
+        for width in (SIDE_FROM as u32)..2600 {
+            let side = side_width(width as f32).unwrap();
+            // The column grows with the page, never past a readable measure,
+            // and always leaves the tracks the larger share.
+            assert!((248. ..=320.).contains(&side), "{width}: {side}");
+            assert!(side >= previous);
+            assert!(width as f32 - side >= side * 1.5, "{width}: {side}");
+            previous = side;
+        }
+    }
+
+    #[test]
+    fn the_artwork_gives_way_so_the_cds_stay_on_a_short_page() {
+        use super::side_art;
+        // A tall page shows the artwork as wide as the column.
+        assert_eq!(side_art(320., 900., 300.), 296.);
+        // A short page keeps the names, actions and CDs in view.
+        assert_eq!(side_art(320., 420., 300.), 108.);
+        assert!(side_art(320., 420., 300.) + 300. + 12. <= 420.);
+        // A tiny page keeps a recognizable cover and scrolls the column.
+        assert_eq!(side_art(320., 200., 300.), 96.);
+    }
 }

@@ -1,4 +1,4 @@
-"""Exercise release-page scrolling, Favorite disclosure and artwork playback on a private desktop."""
+"""Exercise release-page scrolling, the disc navigator, Favorite disclosure and artwork playback on a private desktop."""
 import argparse
 import ctypes as C
 from ctypes import wintypes as W
@@ -12,7 +12,7 @@ from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, named_controls, powershell, resize
 from private_desktop import run, verify_worker
 from qualify_identities import until
-from qualify_music_browser import browser_states, click, close, launch, right_click, wait_for
+from qualify_music_browser import browser_states, click, close, history, launch, right_click, wait_for
 from qualify_spectrum import click_control, print_window
 from qualify_waveform import screen_point, wheel
 
@@ -116,6 +116,41 @@ def review_navigation(app, hwnd, art, output):
     wheel(hwnd, .66, .64, 2400)
     wait_for(app, "Play Live Set")
     assert control_rects(hwnd, ["Play Live Set"])[0] == art
+
+
+def disc_navigator(app, hwnd, output):
+    """Open CD 2 and return to the release through the navigator beside the tracks.
+
+    The CD keeps the release's place: the identity stays where it was, the
+    CD's own rows replace the release's, and Back or All CDs return to the
+    release with CD 2 selected. The scrolled viewport is restored by Back."""
+    art = control_rects(hwnd, ["Play Live Set"])[0]
+    choices = [c for c in named_controls(hwnd)
+               if c["kind"] == "Button" and c["name"] in ("All 2 CDs", "CD 1", "CD 2")]
+    assert [c["name"] for c in choices] == ["All 2 CDs", "CD 1", "CD 2"], choices
+    scrolled = next(c["name"] for c in named_controls(hwnd) if c["kind"] == "DataItem" and c["name"])
+    cd2 = next(c for c in choices if c["name"] == "CD 2")
+    click_control(hwnd, W.POINT(cd2["x"] + cd2["width"] // 2, cd2["y"] + cd2["height"] // 2))
+    wait_for(app, "Play CD")
+    until(lambda: not any(c["name"].startswith("CD 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
+          message="CD 2 lists only its own rows")
+    assert control_rects(hwnd, ["Play Live Set"])[0] == art
+    capture(hwnd, output / "navigator-cd2.png")
+    history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2))
+    until(lambda: "Play CD" not in {c["name"] for c in named_controls(hwnd)}, message="Back to the release")
+    until(lambda: next(c["name"] for c in named_controls(hwnd)
+                       if c["kind"] == "DataItem" and c["name"]) == scrolled,
+          message="Back restored the scrolled release")
+    history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2), forward=True)
+    wait_for(app, "Play CD")
+    playing = "Pause" in {c["name"] for c in named_controls(hwnd)}
+    control_rects(hwnd, ["All 2 CDs"], focus=True)
+    press(hwnd, 0x20)
+    until(lambda: "Play CD" not in {c["name"] for c in named_controls(hwnd)}, message="Space chose All CDs")
+    expect_selection(hwnd, "CD 2")
+    # Space chose the scope; it did not pause or resume playback.
+    assert ("Pause" in {c["name"] for c in named_controls(hwnd)}) == playing, "Space toggled playback"
+    return [c["name"] for c in choices]
 
 
 def long_credits(exe, profile, root, albums, output):
@@ -232,11 +267,16 @@ def journey(exe, test_exe, output):
         wait_for(app, "Live Set · Now playing")
         target = screen_point(hwnd, .66, .64)
         hover(hwnd, target.x, target.y)
+        first_row = next(c["name"] for c in named_controls(hwnd) if c["kind"] == "DataItem" and c["name"])
         wheel(hwnd, .66, .64, -1200)
-        until(lambda: not any(c["name"] == "Play Live Set" for c in named_controls(hwnd)),
-              message="release introduction scrolled out")
+        # A wide page keeps its identity beside the tracks while they scroll.
+        until(lambda: next(c["name"] for c in named_controls(hwnd)
+                           if c["kind"] == "DataItem" and c["name"]) != first_row,
+              message="tracks scrolled beside the identity")
+        assert control_rects(hwnd, ["Play Live Set"])[0] == art
         assert control_rects(hwnd, ["Location"])[0] == toolbar
         capture(hwnd, output / "scrolled.png")
+        cds = disc_navigator(app, hwnd, output)
         visible_row = next(c["name"] for c in named_controls(hwnd)
                            if c["kind"] == "DataItem" and c["name"])
     finally:
@@ -248,7 +288,7 @@ def journey(exe, test_exe, output):
     app = launch(exe, profile)
     try:
         hwnd, _ = wait_for(app, visible_row)
-        assert "Play Live Set" not in {c["name"] for c in named_controls(hwnd)}
+        assert "Play Live Set" in {c["name"] for c in named_controls(hwnd)}
     finally:
         close(app)
     restored = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
@@ -256,7 +296,7 @@ def journey(exe, test_exe, output):
     assert abs(restored["within_row"] - saved["within_row"]) < 1, (restored, saved)
     geometry = long_credits(exe, profile, root, albums, output)
     (output / "result.json").write_text(json.dumps(dict(dpi=dpi, minimum_disc=geometry, action_height_px=play[3],
-        authored_queue=len(queue), favorite_geometry=heart, viewport=restored), indent=2))
+        authored_queue=len(queue), favorite_geometry=heart, viewport=restored, disc_navigator=cds), indent=2))
 
 
 if __name__ == "__main__":

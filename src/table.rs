@@ -392,10 +392,24 @@ pub enum Grouping {
 /// The rows a release heading spans. Rows are uniform, so a heading taller
 /// than a track takes several of them and draws across them.
 pub(crate) const RELEASE_ROWS: usize = 2;
-/// A release page's list rows: one line, or two when a compilation names
-/// each track's artist beneath its title.
-pub(crate) const LISTING_ROW: f32 = 40.;
+/// A release page's list rows: one line, or two when a compilation in a
+/// narrow list names each track's artist beneath its title.
+pub(crate) const LISTING_ROW: f32 = 36.;
 pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
+/// A list this wide gives a compilation's artists a column of their own
+/// beside the titles, so every track keeps to one line.
+pub(crate) const LISTING_ARTIST_COLUMN: f32 = 520.;
+/// A CD's divider on a release page. The space above its name separates
+/// the CDs; no rule is drawn.
+pub(crate) const LISTING_DIVIDER: f32 = 48.;
+
+fn listing_pitch(compilation: bool, wide: bool) -> f32 {
+    if compilation && !wide {
+        LISTING_ROW_TWO_LINES
+    } else {
+        LISTING_ROW
+    }
+}
 /// Fixed number and duration gutters keep release rows aligned.
 pub(crate) const LISTING_NUMBER: f32 = 28.;
 const LISTING_TIME: f32 = 52.;
@@ -771,8 +785,11 @@ pub struct MusicTable {
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
     /// Whether the page shown credits several artists, so each of its rows
-    /// names its artist beneath the title.
+    /// names its artist: beside the title in a wide list, beneath it in a
+    /// narrow one.
     compilation: bool,
+    /// Whether the page's list is wide enough for an artist column.
+    listing_wide: bool,
     /// The first row of the heading under the pointer, which lights up as
     /// one block across its rows.
     hovered_heading: Option<usize>,
@@ -1112,6 +1129,7 @@ impl MusicTable {
             page_discs: Arc::default(),
             hovered_heading: None,
             compilation: false,
+            listing_wide: false,
             programs: Arc::default(),
             playing_folder_release: None,
             folder_page: None,
@@ -1172,11 +1190,7 @@ impl MusicTable {
     pub fn sync_rows(table: &mut TableState<Self>) -> f32 {
         let d = table.delegate();
         if d.context == ContextKind::Release {
-            let row = if d.compilation {
-                LISTING_ROW_TWO_LINES
-            } else {
-                LISTING_ROW
-            };
+            let row = d.listing_pitch();
             table.delegate_mut().row_height = row;
             return row;
         }
@@ -1752,6 +1766,21 @@ impl MusicTable {
     pub fn is_listing(&self) -> bool {
         self.context == ContextKind::Release
     }
+    /// A release page's row height: two lines only for a compilation whose
+    /// list is too narrow to give its artists a column.
+    fn listing_pitch(&self) -> f32 {
+        listing_pitch(self.compilation, self.listing_wide)
+    }
+    /// Whether a list `width` logical pixels wide would change the rows'
+    /// height.
+    pub(crate) fn listing_pitch_changes(&self, width: f32) -> bool {
+        listing_pitch(self.compilation, width >= LISTING_ARTIST_COLUMN) != self.listing_pitch()
+    }
+    /// Lays a release page's rows out for a list `width` logical pixels wide.
+    pub(crate) fn set_listing_width(&mut self, width: f32) {
+        self.listing_wide = width >= LISTING_ARTIST_COLUMN;
+        self.row_height = self.listing_pitch();
+    }
     /// Lists a release or CD page, naming each track's artist when the
     /// tracks credit several.
     pub fn set_page_tracks<'a>(
@@ -2073,8 +2102,8 @@ impl MusicTable {
         self.player.read(cx).playback_glyph()
     }
     /// A track of a release page as an album lists it: its number in a
-    /// gutter, its title with the artist beneath on a compilation, the
-    /// heart and its time.
+    /// gutter, its title, on a compilation its artist in a column beside it
+    /// or, in a narrow list, beneath it, the heart and its time.
     fn render_listing(
         &self,
         row: usize,
@@ -2109,7 +2138,64 @@ impl MusicTable {
         let artist = self
             .compilation
             .then(|| t.artist.trim().to_owned())
-            .filter(|artist| !artist.is_empty());
+            .filter(|artist| !artist.is_empty())
+            .map(|artist| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(size::TEXT_SMALL))
+                    .line_height(px(17.))
+                    .text_color(m.text_muted)
+                    .child(artist)
+            });
+        let title = div()
+            .id(("track-title", self.cell_id(row)))
+            .min_w_0()
+            .truncate()
+            .text_size(px(size::TEXT))
+            .line_height(px(20.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(m.text)
+            .when(lead_in, |d| {
+                d.italic()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(m.text_muted)
+            })
+            .when(playing, |d| d.text_color(m.accent))
+            .child(t.title.clone());
+        // A wide list gives the artists a column: three parts title to two
+        // parts artist, so both start on the same edge in every row.
+        let names = if self.compilation && self.listing_wide {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(size::INSET))
+                .when(!available, |d| d.opacity(0.45))
+                .child(
+                    div()
+                        .flex_grow(3.)
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_grow(2.)
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .children(artist),
+                )
+                .into_any_element()
+        } else {
+            gpui_kit::component::v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .when(!available, |d| d.opacity(0.45))
+                .child(title)
+                .children(artist)
+                .into_any_element()
+        };
         h_flex()
             .size_full()
             .min_w_0()
@@ -2123,39 +2209,7 @@ impl MusicTable {
                     .justify_end()
                     .child(number),
             )
-            .child(
-                gpui_kit::component::v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .when(!available, |d| d.opacity(0.45))
-                    .child(
-                        div()
-                            .id(("track-title", self.cell_id(row)))
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(size::TEXT))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(m.text)
-                            .when(lead_in, |d| {
-                                d.italic()
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(m.text_muted)
-                            })
-                            .when(playing, |d| d.text_color(m.accent))
-                            .child(t.title.clone()),
-                    )
-                    .children(artist.map(|artist| {
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(size::TEXT_SMALL))
-                            .line_height(px(17.))
-                            .text_color(m.text_muted)
-                            .child(artist)
-                    })),
-            )
+            .child(names)
             .child(div().size(px(28.)).flex_shrink_0().child(self.render_like(
                 row,
                 self.mark(row, cx),
@@ -2716,7 +2770,7 @@ impl TableDelegate for MusicTable {
             let first = section.header;
             let span = section.span;
             let height = if self.is_listing() {
-                crate::theme::size::HEADING
+                LISTING_DIVIDER
             } else {
                 self.row_height
             };
@@ -3121,6 +3175,26 @@ impl TableDelegate for MusicTable {
 #[cfg(test)]
 mod tests {
     use super::{Arc, Contents, Grouping, RowKey, Rows, Sections, Selection, Track, Viewport, key};
+    #[test]
+    fn release_rows_keep_to_one_line_unless_a_compilation_is_narrow() {
+        use super::{LISTING_ARTIST_COLUMN, LISTING_ROW, LISTING_ROW_TWO_LINES, listing_pitch};
+        assert_eq!(listing_pitch(false, false), LISTING_ROW);
+        assert_eq!(listing_pitch(false, true), LISTING_ROW);
+        assert_eq!(listing_pitch(true, false), LISTING_ROW_TWO_LINES);
+        assert_eq!(listing_pitch(true, true), LISTING_ROW);
+        // Past the number, the heart and the time, the narrowest list with
+        // an artist column leaves its title at least the Title column's
+        // minimum: three parts of the names, two going to the artist.
+        let inset = crate::theme::size::INSET;
+        let names = LISTING_ARTIST_COLUMN
+            - super::LISTING_TITLE_X
+            - 3. * inset
+            - 28.
+            - super::LISTING_TIME
+            - super::CELL_X;
+        assert!((names - inset) * 3. / 5. >= 146., "{names}");
+    }
+
     #[test]
     fn section_indices_map_only_tracks_into_actions() {
         use crate::collection::Discs;

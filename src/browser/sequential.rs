@@ -44,6 +44,25 @@ pub(super) fn program_label(
     }
 }
 
+/// One place in a release's disc navigator: the whole release, or one of
+/// its CDs. The routes are the ones the breadcrumb and Next CD open.
+#[derive(Clone)]
+pub(crate) struct DiscChoice {
+    /// The CD's number, or `None` for the whole release.
+    pub number: Option<u32>,
+    /// What the CD adds to the release title, such as `Filthy Kicks`.
+    pub subtitle: String,
+    pub route: Route,
+    pub current: bool,
+}
+
+impl DiscChoice {
+    pub(crate) fn label(&self) -> String {
+        self.number
+            .map_or_else(|| "All CDs".to_owned(), |n| format!("CD {n}"))
+    }
+}
+
 struct DestinationNode {
     id: DiscId,
     title: String,
@@ -223,6 +242,47 @@ impl Sequence {
             .get(order.adjacent(*self.positions.get(id)?, next)?)
     }
 
+    /// The release whose first disc is `key` and its CDs in authored order,
+    /// when it has several that can be opened. `current` is the CD shown,
+    /// or `None` while the whole release is.
+    fn release_choices(
+        &self,
+        key: &DiscId,
+        current: Option<&DiscId>,
+        root: Option<RootId>,
+        folder: Option<&Path>,
+    ) -> Option<Vec<DiscChoice>> {
+        let first = self.physical_node(key)?;
+        // One projection names a release by its first disc's own id, so an
+        // exact comparison suffices and allocates nothing on each frame.
+        let members: Vec<_> = self
+            .discs
+            .stops
+            .iter()
+            .map(|&(_, index)| &self.nodes[index])
+            .filter(|node| node.membership.as_ref().is_some_and(|m| m.key == first.id))
+            .collect();
+        if members.len() < 2 {
+            return None;
+        }
+        let mut choices = vec![DiscChoice {
+            number: None,
+            subtitle: String::new(),
+            route: first.route(SequenceKind::Release, root, folder)?,
+            current: current.is_none(),
+        }];
+        for node in members {
+            let member = node.membership.as_deref()?;
+            choices.push(DiscChoice {
+                number: Some(member.number),
+                subtitle: member.subtitle.clone(),
+                route: node.route(SequenceKind::Disc, root, folder)?,
+                current: current.is_some_and(|id| node.id.same(id)),
+            });
+        }
+        Some(choices)
+    }
+
     fn related(
         &self,
         selected: Route,
@@ -281,6 +341,9 @@ impl Sequence {
         )
     }
 }
+
+/// A projection with the collection or folder its routes open in.
+type ProgramSequence = (Arc<Sequence>, Option<RootId>, Option<PathBuf>);
 
 #[derive(Clone, PartialEq, Eq)]
 struct FolderScope {
@@ -414,15 +477,73 @@ impl Browser {
         let Some((id, kind)) = route.program() else {
             return BreadcrumbChoices::Unavailable;
         };
-        let (sequence, root, folder) = match &route.location {
-            Location::Folder(_) if self.busy => return BreadcrumbChoices::Waiting,
+        let (sequence, root, folder) = match self.program_sequence(route, &id, kind) {
+            Ok(found) => found,
+            Err(choices) => return choices,
+        };
+        let route = route.clone();
+        BreadcrumbChoices::Enumerate(Box::new(move || {
+            sequence.related(route, &id, kind, root, folder.as_deref())
+        }))
+    }
+
+    /// The disc navigator of the release shown, or of the release the CD
+    /// shown belongs to. It reads the same projection as the breadcrumb and
+    /// Next CD, so all three offer the same CDs in the same order. Empty
+    /// for a single CD, or while the projection is unknown.
+    pub(crate) fn disc_choices(&self) -> Vec<DiscChoice> {
+        let route = self.route();
+        let Some((id, kind)) = route.program() else {
+            return Vec::new();
+        };
+        let key = match (kind, &self.membership) {
+            (SequenceKind::Release, _) => id.clone(),
+            (SequenceKind::Disc, Some(member)) => member.key.clone(),
+            (SequenceKind::Disc, None) => return Vec::new(),
+        };
+        let Ok((sequence, root, folder)) = self.program_sequence(&route, &id, kind) else {
+            return Vec::new();
+        };
+        let current = (kind == SequenceKind::Disc).then_some(&id);
+        let mut choices = sequence
+            .release_choices(&key, current, root, folder.as_deref())
+            .unwrap_or_default();
+        for choice in &mut choices {
+            choice.route.shelf.clone_from(&self.shelf_origin);
+        }
+        choices
+    }
+
+    /// Opens a place the disc navigator offers, as the breadcrumb would.
+    pub(crate) fn open_disc_choice(
+        &mut self,
+        route: Route,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if route.same(&self.route()) {
+            return;
+        }
+        self.open_breadcrumb(route, window, cx);
+    }
+
+    /// The projection that orders the program `id` of `route`, with the
+    /// collection or folder its routes open in.
+    fn program_sequence(
+        &self,
+        route: &Route,
+        id: &DiscId,
+        kind: SequenceKind,
+    ) -> Result<ProgramSequence, BreadcrumbChoices> {
+        Ok(match &route.location {
+            Location::Folder(_) if self.busy => return Err(BreadcrumbChoices::Waiting),
             Location::Folder(path) if crate::places::same_path(path, &self.path) => {
-                let local = self.folder_sequence.physical_node(&id);
+                let local = self.folder_sequence.physical_node(id);
                 // Preserve the projection that already defines this CD's
                 // release. Release-level siblings may use the wider traversal.
                 let traversal = self
                     .folder_traversal
-                    .current(&id)
+                    .current(id)
                     .filter(|(sequence, key, _)| {
                         if kind == SequenceKind::Release {
                             sequence
@@ -440,20 +561,16 @@ impl Browser {
             }
             Location::Album { .. } | Location::Release { .. } => {
                 let Some((root, sequence)) = self.indexed_projection(route) else {
-                    return if self.indexed_sequence.pending.is_some() {
+                    return Err(if self.indexed_sequence.pending.is_some() {
                         BreadcrumbChoices::Waiting
                     } else {
                         BreadcrumbChoices::Unavailable
-                    };
+                    });
                 };
                 (sequence.clone(), Some(root), None)
             }
-            _ => return BreadcrumbChoices::Unavailable,
-        };
-        let route = route.clone();
-        BreadcrumbChoices::Enumerate(Box::new(move || {
-            sequence.related(route, &id, kind, root, folder.as_deref())
-        }))
+            _ => return Err(BreadcrumbChoices::Unavailable),
+        })
     }
 
     pub(super) fn physical_sequence_disc(&self) -> Option<&DiscId> {
@@ -812,6 +929,103 @@ mod tests {
         );
         assert_eq!(neighbor(&sequence, 32, SequenceKind::Release, true), None);
         assert_eq!(neighbor(&sequence, 11, SequenceKind::Release, false), None);
+    }
+
+    #[test]
+    fn a_release_offers_itself_and_each_playable_cd_in_authored_order() {
+        let mut unreadable = disc(4, Some((1, 4)));
+        unreadable.stop = false;
+        let sequence = Sequence::new(vec![
+            disc(3, Some((1, 3))),
+            disc(1, Some((1, 1))),
+            disc(8, None),
+            unreadable,
+            disc(2, Some((1, 2))),
+            disc(9, Some((7, 2))),
+            disc(7, Some((7, 1))),
+        ]);
+        let root = Some(5);
+        let choices = |current: Option<i64>| {
+            let current = current.map(DiscId::Library);
+            sequence
+                .release_choices(&DiscId::Library(1), current.as_ref(), root, None)
+                .unwrap()
+        };
+        let release = choices(None);
+        assert_eq!(
+            release.iter().map(|c| c.label()).collect::<Vec<_>>(),
+            ["All CDs", "CD 1", "CD 2", "CD 3"]
+        );
+        assert_eq!(
+            release.iter().map(|c| c.current).collect::<Vec<_>>(),
+            [true, false, false, false]
+        );
+        // The whole release opens as a release, each CD as a CD, with the
+        // same routes Next CD and the breadcrumb open.
+        assert!(matches!(
+            release[0].route.location,
+            Location::Release {
+                root: Some(5),
+                id: 1,
+                ..
+            }
+        ));
+        let cds: Vec<_> = release[1..]
+            .iter()
+            .map(|c| match c.route.location {
+                Location::Album { id, .. } => id,
+                _ => panic!("a CD opens as an album"),
+            })
+            .collect();
+        assert_eq!(cds, [1, 2, 3]);
+        let cd2 = choices(Some(2));
+        assert_eq!(
+            cd2.iter().map(|c| c.current).collect::<Vec<_>>(),
+            [false, false, true, false]
+        );
+        // A standalone CD has no navigator.
+        assert!(
+            sequence
+                .release_choices(&DiscId::Library(8), None, root, None)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_folder_release_navigates_within_its_folder() {
+        let cue = |n: u32| DiscId::Cue(Path::new(&format!("C:/Set/CD{n}/Set.cue")).into());
+        let node = |n: u32| DestinationNode {
+            id: cue(n),
+            title: format!("Set (CD{n})"),
+            membership: Some(Arc::new(Membership {
+                key: cue(1),
+                title: "Set".into(),
+                number: n,
+                subtitle: if n == 2 {
+                    "Filthy Kicks".into()
+                } else {
+                    String::new()
+                },
+            })),
+            stop: true,
+        };
+        let sequence = Sequence::new(vec![node(2), node(1)]);
+        let folder = Path::new("C:/Set");
+        let choices = sequence
+            .release_choices(&cue(1), Some(&cue(2)), None, Some(folder))
+            .unwrap();
+        assert_eq!(choices[2].subtitle, "Filthy Kicks");
+        assert!(choices[2].current);
+        let release = Route::new(
+            Location::Folder(folder.into()),
+            Some(crate::collection::Page::Release(cue(1))),
+        );
+        let cd1 = Route::new(
+            Location::Folder(folder.into()),
+            Some(crate::collection::Page::Disc(cue(1))),
+        );
+        assert!(choices[0].route.same(&release));
+        assert!(choices[1].route.same(&cd1));
     }
 
     #[test]
