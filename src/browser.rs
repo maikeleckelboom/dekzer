@@ -207,6 +207,18 @@ pub struct Browser {
     pub address: Option<WeakEntity<crate::location::LocationBar>>,
     /// The dock panel showing this browser, whose commands its header offers.
     pub pane: Option<WeakEntity<crate::panels::Pane>>,
+    /// Where the browser asks for other panels, such as an Artwork panel.
+    pub(crate) router: Option<Entity<crate::panels::Router>>,
+    /// The page's artwork, shown in place of its tracks.
+    pub(crate) artwork: Option<Artwork>,
+}
+
+/// A release page's artwork reader, and the image to show once the page's
+/// discs are known.
+pub(crate) struct Artwork {
+    pub viewer: Entity<crate::panels::artwork::ArtworkViewer>,
+    pub path: Option<PathBuf>,
+    _events: Subscription,
 }
 pub fn music_home() -> PathBuf {
     crate::places::known_path(crate::places::Known::Music)
@@ -569,6 +581,8 @@ impl Browser {
             shelf_loading: false,
             address: None,
             pane: None,
+            router: None,
+            artwork: None,
         }
     }
     pub(crate) fn navigation_ticket(&self) -> Ticket {
@@ -716,6 +730,79 @@ impl Browser {
         }
     }
     /// A CD or release page of a collection, folder or indexed.
+    pub(super) fn enter_artwork(
+        &mut self,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::panels::{
+            RouterEvent,
+            artwork::{ArtworkViewer, Chrome, ViewerEvent},
+        };
+        let catalog = self.catalog.clone();
+        let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Browser, &catalog, cx));
+        let events = cx.subscribe_in(&viewer, window, |b: &mut Self, _, e, window, cx| match e {
+            ViewerEvent::Close => b.close_artwork(window, cx),
+            ViewerEvent::ShowInPanel(pin) => {
+                if let Some(router) = &b.router {
+                    let pin = pin.clone();
+                    router.update(cx, |_, cx| cx.emit(RouterEvent::ShowArtwork(pin)));
+                }
+            }
+            ViewerEvent::Changed => cx.emit(ViewChanged),
+            ViewerEvent::Follow(_) => {}
+        });
+        viewer.read(cx).focus_handle().focus(window, cx);
+        self.artwork = Some(Artwork {
+            viewer,
+            path,
+            _events: events,
+        });
+        self.open_artwork(cx);
+    }
+
+    /// Give the reader its release once the page's discs are listed: the
+    /// catalog owner of an indexed page, or the folders of a folder page.
+    /// A CD page starts at that CD's artwork.
+    pub(crate) fn open_artwork(&mut self, cx: &mut Context<Self>) {
+        use crate::artwork::subject::{Request, Subject};
+        use crate::panels::artwork::Start;
+        let Some(artwork) = &self.artwork else { return };
+        if artwork.viewer.read(cx).has_release() || self.busy {
+            return;
+        }
+        let table = self.table.read(cx).delegate();
+        let Some(first) = table.page_discs.first().cloned() else {
+            return;
+        };
+        let request = match &first.id {
+            DiscId::Library(member) => Request::Subject(Subject::Catalog(*member)),
+            _ => {
+                let Some(track) = first.tracks.first().cloned() else {
+                    return;
+                };
+                Request::Track {
+                    track,
+                    scope: first.folder_cover.as_ref().map(|c| c.scope.clone()),
+                }
+            }
+        };
+        let membership = first.release.clone().or_else(|| self.membership.clone());
+        let title = membership
+            .as_ref()
+            .map_or_else(|| first.title.clone(), |m| m.title.clone());
+        let disc_page = matches!(self.program_page(), Some(Page::Disc(_)));
+        let start = match (&artwork.path, &membership) {
+            (Some(path), _) => Start::Path(path.clone()),
+            (None, Some(m)) if disc_page => Start::Disc(m.number),
+            _ => Start::Front,
+        };
+        artwork
+            .viewer
+            .update(cx, |v, cx| v.open(request, title, start, cx));
+    }
+
     pub fn is_page(&self) -> bool {
         self.page.is_some()
             || matches!(

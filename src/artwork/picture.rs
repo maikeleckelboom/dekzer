@@ -505,7 +505,7 @@ mod tests {
             gallery
                 .commit(
                     &EditRequest {
-                        binding: gallery.binding.clone(),
+                        binding: gallery.binding.clone().unwrap(),
                         change: Change::SetRole {
                             path: recovered.path.clone(),
                             digest: digest.clone(),

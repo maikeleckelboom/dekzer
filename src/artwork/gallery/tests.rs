@@ -116,7 +116,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         };
         gallery.commit(
             &EditRequest {
-                binding: gallery.binding.clone(),
+                binding: gallery.binding.clone().unwrap(),
                 change,
             },
             &|| true,
@@ -195,11 +195,11 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     assert_eq!(paths(&gallery), [a, b]);
     let digest = hex(gallery.verified_asset(b, &|| true)?.digest());
     assert_eq!(digest, hex(gallery.verified_asset(a, &|| true)?.digest()));
-    let stale = gallery.binding.clone();
+    let stale = gallery.binding.clone().unwrap();
     let commit = |g: &Gallery, change| {
         g.commit(
             &EditRequest {
-                binding: g.binding.clone(),
+                binding: g.binding.clone().unwrap(),
                 change,
             },
             &|| true,
@@ -356,7 +356,7 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
     assert!(!visible(&disc));
     disc.commit(
         &EditRequest {
-            binding: disc.binding.clone(),
+            binding: disc.binding.clone().unwrap(),
             change: Change::SetCover {
                 path: outside.path.clone(),
                 digest: full.edit_digest(&outside.path, &|| true)?,
@@ -369,11 +369,69 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
     assert!(updated.detached_edits.is_empty());
     updated.commit(
         &EditRequest {
-            binding: updated.binding.clone(),
+            binding: updated.binding.clone().unwrap(),
             change: Change::ResetCover,
         },
         &|| true,
     )?;
     assert!(!visible(&updated.refresh_edits(&|| true)?));
+    Ok(())
+}
+
+#[test]
+fn a_folder_release_shows_its_artwork_without_a_catalog_owner() -> Result<()> {
+    use crate::artwork::delivery::{ImageDelivery, ImageView, Size};
+    use crate::store::artwork_edits::Change;
+    let temp = tempfile::tempdir()?;
+    let edition = temp.path().join("Edition");
+    let covers = edition.join("Covers");
+    fs::create_dir_all(&covers)?;
+    for number in 1..=2 {
+        fs::create_dir(edition.join(format!("CD{number}")))?;
+    }
+    for (name, shade) in [
+        ("Front.png", 20),
+        ("Booklet page 1-2.png", 40),
+        ("cd2.png", 60),
+    ] {
+        fs::write(covers.join(name), png(shade))?;
+    }
+    let scope = crate::release::artwork::Scope::from_discs(
+        (1..=2).map(|n| (n, edition.join(format!("CD{n}")))),
+    )
+    .map_err(anyhow::Error::msg)?;
+    let gallery = Gallery::open_folder(&scope, &|| true)?;
+    assert!(!gallery.editable() && gallery.binding.is_none());
+    assert_eq!(gallery.assets.len(), 3);
+    assert_eq!(gallery.booklet.len(), 1);
+    assert_eq!(gallery.observe()?, Observation::Current);
+    let page = Path::new("Covers").join("Booklet page 1-2.png");
+    let digest = gallery.edit_digest(&page, &|| true)?;
+    // Nothing a folder release shows can be saved without adding it.
+    let binding = crate::store::artwork_edits::Binding {
+        catalog: String::new(),
+        owner: 0,
+        kind: OwnerKind::Release,
+        generation: 0,
+        edit: 0,
+    };
+    let refused = gallery.commit(
+        &EditRequest {
+            binding,
+            change: Change::SetCover {
+                path: page.clone(),
+                digest,
+            },
+        },
+        &|| true,
+    );
+    assert!(refused.unwrap_err().to_string().contains("Library"));
+    // The same bounded delivery serves its pixels.
+    let delivery = ImageDelivery::new()?;
+    let view = ImageView::default();
+    let ticket = delivery.request(&view, std::sync::Arc::new(gallery), page, Size::Preview)?;
+    let pixels = gpui_kit::block_on(ticket.receive_on_worker())?.publish()?;
+    assert_eq!(pixels.original_dimensions, (32, 16));
+    assert_eq!(pixels.pixels.to_rgb8().get_pixel(0, 0)[0], 40);
     Ok(())
 }

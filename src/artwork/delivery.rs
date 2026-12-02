@@ -72,12 +72,22 @@ pub(crate) struct ImageReceipt {
     ticket: ImageTicket,
 }
 impl ImageReceipt {
+    /// The pixels about to be published, for display preparation on the
+    /// worker while the verified source stays open.
+    pub fn rendition(&self) -> &Rendition {
+        &self.pixels
+    }
     pub fn publish(self) -> Result<Arc<Rendition>> {
         ensure!(self.ticket.current(), "Artwork request superseded");
         Ok(self.pixels)
     }
 }
 impl ImageTicket {
+    /// Wait for the worker without claiming the pixels. A neighbor asked for
+    /// ahead of time stays in the cache for the reader to claim.
+    pub async fn settle(self) {
+        let _ = self.reply.recv().await;
+    }
     fn current(&self) -> bool {
         !self.queue.closed.load(Ordering::Acquire)
             && self.generation.load(Ordering::Acquire) == self.expected
@@ -118,6 +128,21 @@ struct Queue {
     pending: Mutex<VecDeque<Job>>,
     changed: Condvar,
     closed: AtomicBool,
+}
+
+/// The profile's one delivery service, started with the first reader that
+/// asks for it and released with the application.
+#[derive(Default)]
+struct Shared(Option<Arc<ImageDelivery>>);
+impl gpui_kit::Global for Shared {}
+
+pub(crate) fn shared(cx: &mut gpui_kit::App) -> Result<Arc<ImageDelivery>> {
+    if let Some(service) = &cx.default_global::<Shared>().0 {
+        return Ok(service.clone());
+    }
+    let service = Arc::new(ImageDelivery::new()?);
+    cx.default_global::<Shared>().0 = Some(service.clone());
+    Ok(service)
 }
 
 /// Share one service per open profile. Its single gallery worker uses one of
@@ -340,7 +365,7 @@ mod tests {
         let stale_binding = request()?;
         gallery.commit(
             &crate::store::artwork_edits::EditRequest {
-                binding: gallery.binding.clone(),
+                binding: gallery.binding.clone().unwrap(),
                 change: crate::store::artwork_edits::Change::ResetCover,
             },
             &|| true,

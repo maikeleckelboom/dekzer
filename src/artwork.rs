@@ -1,11 +1,13 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
 pub(crate) mod cover;
 pub(crate) mod delivery;
+pub(crate) mod edition;
 pub(crate) mod gallery;
 pub mod identity;
 mod inspection;
 mod inventory;
 pub(crate) mod picture;
+pub(crate) mod subject;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 
@@ -107,7 +109,7 @@ impl ThumbnailSource {
         path
     }
 
-    fn scoped(root: &Path, location: &Path) -> Option<Self> {
+    pub(crate) fn scoped(root: &Path, location: &Path) -> Option<Self> {
         let stamp = crate::cache::Stamp::read(&root.join(location))?;
         Some(Self::External {
             root: root.into(),
