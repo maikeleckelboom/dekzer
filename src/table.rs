@@ -1620,7 +1620,7 @@ impl MusicTable {
         }
         self.catalog
             .read(cx)
-            .rows(scope, keys, ticket, generation, cx)
+            .view_rows(scope, keys, ticket, generation)
     }
 
     fn apply_sort(&mut self, cx: &App) {
@@ -2555,7 +2555,11 @@ impl TableDelegate for MusicTable {
         if field == Field::Waveform {
             let available = self.rows.row(row).is_none_or(|r| r.available)
                 && !self.unreadable.contains(&t.source);
-            return Some(self.thumbnails.label(t, available).into());
+            return Some(
+                self.thumbnails
+                    .label(t, self.rows.row(row), available, cx)
+                    .into(),
+            );
         }
         (!matches!(field, Field::Cover | Field::Favorite)).then(|| {
             field
@@ -2625,7 +2629,9 @@ impl TableDelegate for MusicTable {
                         }),
                 )
                 .into_any_element(),
-            Field::Waveform => self.thumbnails.cell(&t, available, playing, cx),
+            Field::Waveform => self
+                .thumbnails
+                .cell(&t, self.rows.row(row), available, playing, cx),
             Field::Rating => cell
                 .child(self.render_rating(row, mark, cx))
                 .into_any_element(),

@@ -1025,9 +1025,54 @@ impl Catalog {
         );
     }
 
-    /// Fetch metadata on the database worker. Detached files can live on a
-    /// sleeping network share, so probe them separately from SQLite.
-    pub fn rows(
+    /// Browsing presents the catalog snapshot. Source-accurate actions resolve
+    /// their own availability, including detached media checks.
+    pub(crate) fn view_rows(
+        &self,
+        scope: Scope,
+        keys: Vec<i64>,
+        ticket: &store::Ticket,
+        generation: u64,
+    ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + use<> {
+        let pending = self
+            .store
+            .as_ref()
+            .map(|s| s.query(ticket, generation, move |s| s.rows(scope, &keys)));
+        let offline = self.offline_roots();
+        async move {
+            let mut rows = pending
+                .ok_or_else(|| anyhow::anyhow!("The library is unavailable."))?
+                .await?;
+            for row in &mut rows {
+                row.available = Self::catalog_available(row, &offline);
+            }
+            Ok(rows)
+        }
+    }
+
+    pub(crate) fn folder_preview_rows(
+        &self,
+        tracks: Vec<Arc<Track>>,
+        ticket: &store::Ticket,
+        generation: u64,
+    ) -> impl Future<Output = anyhow::Result<Vec<Option<Row>>>> + use<> {
+        let pending = self
+            .store
+            .as_ref()
+            .map(|store| store.query(ticket, generation, move |store| store.preview_rows(&tracks)));
+        let offline = self.offline_roots();
+        async move {
+            let mut rows = pending
+                .ok_or_else(|| anyhow::anyhow!("The library is unavailable."))?
+                .await?;
+            for row in rows.iter_mut().flatten() {
+                row.available = Self::catalog_available(row, &offline);
+            }
+            Ok(rows)
+        }
+    }
+
+    fn rows(
         &self,
         scope: Scope,
         keys: Vec<i64>,
@@ -1035,17 +1080,11 @@ impl Catalog {
         generation: u64,
         cx: &App,
     ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + use<> {
-        let pending = self
-            .store
-            .as_ref()
-            .map(|s| s.query(ticket, generation, move |s| s.rows(scope, &keys)));
-        let offline = self.offline_roots();
+        let rows = self.view_rows(scope, keys, ticket, generation);
         let ticket = ticket.clone();
         let background = cx.background_executor().clone();
         async move {
-            let mut rows = pending
-                .ok_or_else(|| anyhow::anyhow!("The library is unavailable."))?
-                .await?;
+            let mut rows = rows.await?;
             background
                 .spawn(async move {
                     let mut files = store::DetachedFiles::default();
@@ -1053,7 +1092,8 @@ impl Catalog {
                         if !ticket.is_current(generation) {
                             return Err(store::Canceled.into());
                         }
-                        row.available = Self::available(row, &offline, &mut files)
+                        row.available = row.available
+                            && files.available(row)
                             && (scope != Scope::RecentlyPlayed || row.track.source.is_file());
                     }
                     Ok(rows)
@@ -1092,11 +1132,14 @@ impl Catalog {
             .collect()
     }
 
-    fn available(row: &Row, offline: &HashSet<RootId>, files: &mut store::DetachedFiles) -> bool {
+    fn catalog_available(row: &Row, offline: &HashSet<RootId>) -> bool {
         row.available
             && !row.root.is_some_and(|id| offline.contains(&id))
             && !row.source_root.is_some_and(|id| offline.contains(&id))
-            && files.available(row)
+    }
+
+    fn available(row: &Row, offline: &HashSet<RootId>, files: &mut store::DetachedFiles) -> bool {
+        Self::catalog_available(row, offline) && files.available(row)
     }
 
     pub fn queue_selection(

@@ -153,12 +153,24 @@ pub struct Row {
     pub available: bool,
     pub root: Option<RootId>,
     pub source_root: Option<RootId>,
+    source_id: i64,
+    anchor_id: i64,
+    part: i64,
+    sheet_revision: Option<[u8; 32]>,
     container: Option<[u8; 32]>,
     audio_scheme: Option<String>,
     audio: Option<[u8; 32]>,
 }
 
 impl Row {
+    pub(crate) fn catalog_preview(&self) -> Option<analysis_core::CatalogPreview> {
+        Some(analysis_core::CatalogPreview::new(
+            self.audio_scheme.as_deref()?,
+            self.audio?,
+            self.track.analysis_span(),
+        ))
+    }
+
     /// Resolve embedded artwork again when the recorded audio file changes.
     pub(crate) fn cover_revision(&self, listing: u64) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -168,6 +180,10 @@ impl Row {
         hash.finish()
     }
 }
+
+pub(crate) use analysis_requests::bindings::{
+    BindingIssue as PreviewBindingIssue, Bindings as PreviewBindings,
+};
 
 /// Per-page observations for sources outside the registered scanner.
 #[derive(Default)]

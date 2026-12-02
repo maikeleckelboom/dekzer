@@ -1,7 +1,8 @@
 //! Profile service shared by durable requests, visible track rows and the player.
 pub mod observation;
+pub(crate) mod previews;
 
-use analysis_core::{BoundSource, Coordinator, CueSpan, Limits, Target};
+use analysis_core::{BoundSource, Coordinator, Limits, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use gpui::{App, Global};
 use media_core::VerifiedSource;
@@ -56,6 +57,7 @@ struct State {
     foreground: Mutex<usize>,
     active: AtomicBool,
     command: Mutex<()>,
+    preview_binding: async_lock::Semaphore,
 }
 
 #[derive(Clone)]
@@ -72,6 +74,7 @@ impl AnalysisHost {
             foreground: Mutex::new(0),
             active: AtomicBool::new(true),
             command: Mutex::new(()),
+            preview_binding: async_lock::Semaphore::new(2),
         }))
     }
 
@@ -118,7 +121,7 @@ impl AnalysisHost {
         Ok(&self.runtime()?.0)
     }
 
-    fn observed_coordinator(&self) -> Result<Option<&Coordinator>> {
+    pub(crate) fn observed_coordinator(&self) -> Result<Option<&Coordinator>> {
         if let Some((coordinator, _)) = self.0.runtime.get() {
             return Ok(Some(coordinator));
         }
@@ -126,6 +129,10 @@ impl AnalysisHost {
             anyhow::bail!("{error}");
         }
         Ok(None)
+    }
+
+    pub(crate) fn preview_binding(&self) -> &async_lock::Semaphore {
+        &self.0.preview_binding
     }
 
     pub fn runtime(&self) -> Result<&(Coordinator, PreviewPolicy)> {
@@ -202,15 +209,7 @@ impl PinnedStream {
             self.source.path() == track.source,
             "Audio source location changed"
         );
-        self.stream.target(
-            track
-                .disc
-                .as_ref()
-                .map_or_else(CueSpan::default, |d| CueSpan {
-                    start: d.start,
-                    end: d.end,
-                }),
-        )
+        self.stream.target(track.analysis_span())
     }
 }
 

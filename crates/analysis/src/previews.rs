@@ -1,0 +1,252 @@
+//! Presentation of existing compact products for the catalog's known audio.
+use crate::{
+    Coordinator, CueSpan, Output, Target, spectral, store,
+    target::{Spec, Stream},
+};
+use anyhow::{Result, ensure};
+use rusqlite::{OptionalExtension, params};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+use waveform_core::thumbnail::Thumbnail;
+
+pub const PREVIEW_WINDOW: usize = 128;
+const RESIDENT_PREVIEWS: usize = 256;
+
+/// Catalog observation of the default audio stream and an authored interval.
+/// This cannot be submitted for analysis or used to open media.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CatalogPreview {
+    scheme: String,
+    audio: [u8; 32],
+    span: CueSpan,
+}
+
+impl CatalogPreview {
+    pub fn new(scheme: &str, audio: [u8; 32], span: CueSpan) -> Self {
+        Self {
+            scheme: scheme.into(),
+            audio,
+            span,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct PreviewReads {
+    pub resident_hits: u64,
+    pub products: u64,
+    pub bytes: u64,
+    pub resident_entries: usize,
+    pub resident_bytes: usize,
+}
+
+struct Resident {
+    key: CatalogPreview,
+    recipe: [u8; 32],
+    thumbnail: Arc<Thumbnail>,
+}
+
+/// Resident entries are immutable copies validated at read or publication.
+/// Disk reclaim does not revoke a good in-memory copy. Nothing here pins disk
+/// artifacts or holds an original source handle.
+#[derive(Default)]
+pub(crate) struct ResidentPreviews(VecDeque<Resident>);
+
+impl ResidentPreviews {
+    fn get(&self, key: &CatalogPreview) -> Option<Arc<Thumbnail>> {
+        self.0
+            .iter()
+            .find(|entry| &entry.key == key)
+            .map(|entry| entry.thumbnail.clone())
+    }
+
+    fn touch(&mut self, key: &CatalogPreview) -> Option<Arc<Thumbnail>> {
+        let index = self.0.iter().position(|entry| &entry.key == key)?;
+        let item = self.0.remove(index).unwrap();
+        let result = item.thumbnail.clone();
+        self.0.push_back(item);
+        Some(result)
+    }
+
+    fn by_recipe(&self, recipe: &[u8; 32]) -> Option<Arc<Thumbnail>> {
+        self.0
+            .iter()
+            .find(|entry| &entry.recipe == recipe)
+            .map(|entry| entry.thumbnail.clone())
+    }
+
+    fn insert(&mut self, key: &CatalogPreview, recipe: [u8; 32], thumbnail: Arc<Thumbnail>) {
+        if self.touch(key).is_some() {
+            return;
+        }
+        if self.0.len() == RESIDENT_PREVIEWS {
+            self.0.pop_front();
+        }
+        self.0.push_back(Resident {
+            key: key.clone(),
+            recipe,
+            thumbnail,
+        });
+    }
+
+    fn measure(&self, stats: &mut PreviewReads) {
+        stats.resident_entries = self.0.len();
+        // A conservative payload total when two authored spans alias one recipe.
+        stats.resident_bytes = self.0.iter().map(|entry| entry.thumbnail.bytes()).sum();
+    }
+}
+
+impl Coordinator {
+    /// A nonblocking resident lookup for the renderer. The worker serves misses.
+    pub fn resident_preview(&self, key: &CatalogPreview) -> Option<Arc<Thumbnail>> {
+        self.inner().previews.try_lock().ok()?.get(key)
+    }
+
+    /// Resolve a viewport's observations using the existing product store.
+    /// Keep target binding, PCM access, and scheduling out of this path.
+    pub fn catalog_previews(
+        &self,
+        keys: &[CatalogPreview],
+        alive: &dyn Fn() -> bool,
+    ) -> Result<(Vec<Option<Arc<Thumbnail>>>, PreviewReads)> {
+        ensure!(
+            keys.len() <= PREVIEW_WINDOW,
+            "Preview window exceeds its limit"
+        );
+        let mut stats = PreviewReads::default();
+        let inner = self.inner();
+        let mut results = Vec::with_capacity(keys.len());
+        let mut misses = Vec::new();
+        {
+            let mut cache = inner.previews.lock().unwrap();
+            for key in keys {
+                let result = cache.touch(key);
+                if result.is_some() {
+                    stats.resident_hits += 1;
+                } else {
+                    misses.push((results.len(), key));
+                }
+                results.push(result);
+            }
+            cache.measure(&mut stats);
+        }
+        if misses.is_empty() {
+            return Ok((results, stats));
+        }
+        // Serialize store misses across consumers. Check residency again
+        // after acquiring the database so two windows never read the same BLOB.
+        let db = inner.db();
+        let output = Output::SpectralPreview;
+        let producer = output.engine().producer();
+        let mut stream = db.prepare_cached(
+            "SELECT spec FROM jobs WHERE engine='spectral' AND obsolete=0 AND json_valid(spec)
+             AND json_extract(spec,'$.explicit_stream') IS NULL
+             AND json_extract(spec,'$.stream.scheme')=?1
+             AND json_extract(spec,'$.stream.audio')=?2 AND producer=?3 LIMIT 1",
+        )?;
+        let mut job = db.prepare_cached("SELECT id FROM jobs WHERE key=? AND obsolete=0")?;
+        let mut streams = HashMap::<_, Option<Stream>>::new();
+        for (index, key) in misses {
+            ensure!(alive(), "Presentation demand withdrawn");
+            if let Some(preview) = inner.previews.lock().unwrap().touch(key) {
+                stats.resident_hits += 1;
+                results[index] = Some(preview);
+                continue;
+            }
+            let known = match streams.entry((key.scheme.as_str(), &key.audio)) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let digest = serde_json::to_string(&key.audio)?;
+                    let manifest = stream
+                        .query_row(params![key.scheme, digest, producer], |r| {
+                            r.get::<_, String>(0)
+                        })
+                        .optional()?;
+                    let known = manifest
+                        .map(|spec| serde_json::from_str::<Spec>(&spec))
+                        .transpose()?;
+                    entry.insert(known.map(|spec| spec.stream))
+                }
+            };
+            let Some(known) = known else { continue };
+            let Ok(spec) = known.span(key.span) else {
+                continue;
+            };
+            let recipe = store::recipe_key(&spec, output)?;
+            {
+                let mut cache = inner.previews.lock().unwrap();
+                if let Some(preview) = cache.by_recipe(&recipe) {
+                    cache.insert(key, recipe, preview.clone());
+                    stats.resident_hits += 1;
+                    results[index] = Some(preview);
+                    continue;
+                }
+            }
+            let Some(id) = job.query_row([recipe], |r| r.get(0)).optional()? else {
+                continue;
+            };
+            let data = match store::payload(&db, id, output) {
+                Ok(Some(data)) => data,
+                Ok(None) => continue,
+                Err(error) => {
+                    inner.notify();
+                    eprintln!("Read compact analysis product: {error:#}");
+                    continue;
+                }
+            };
+            stats.products += 1;
+            stats.bytes += data.len() as u64;
+            let preview = match spectral::preview(&spec, &data) {
+                Ok(preview) => Arc::new(preview),
+                Err(error) => {
+                    store::discard_payload(&db, id, output)?;
+                    inner.notify();
+                    eprintln!("Decode compact analysis product: {error:#}");
+                    continue;
+                }
+            };
+            inner
+                .previews
+                .lock()
+                .unwrap()
+                .insert(key, recipe, preview.clone());
+            results[index] = Some(preview);
+        }
+        inner.previews.lock().unwrap().measure(&mut stats);
+        Ok((results, stats))
+    }
+
+    /// Read a verified target for presentation and share it with its matching catalog revision.
+    pub fn verified_preview(
+        &self,
+        target: &Target,
+        known: Option<&CatalogPreview>,
+    ) -> Result<Option<Arc<Thumbnail>>> {
+        let spec = &target.spec;
+        let known = known.filter(|key| {
+            target.default_stream
+                && spec.stream.scheme == key.scheme
+                && spec.stream.audio == key.audio
+                && spec
+                    .stream
+                    .span(key.span)
+                    .is_ok_and(|bound| bound.first == spec.first && bound.end == spec.end)
+        });
+        if let Some(key) = known
+            && let Some(preview) = self.resident_preview(key)
+        {
+            return Ok(Some(preview));
+        }
+        let preview = self.preview(target)?.map(Arc::new);
+        if let (Some(key), Some(preview)) = (known, &preview) {
+            self.inner().previews.lock().unwrap().insert(
+                key,
+                store::recipe_key(spec, Output::SpectralPreview)?,
+                preview.clone(),
+            );
+        }
+        Ok(preview)
+    }
+}

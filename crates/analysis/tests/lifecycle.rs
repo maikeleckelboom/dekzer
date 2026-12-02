@@ -4,8 +4,8 @@ mod dependencies;
 mod regional_retention;
 
 use analysis_core::{
-    ArtifactState, BoundSource, Control, Coordinator, CueSpan, Limits, Member, Output, RequestId,
-    Scope, Status, TRACK_OBSERVATION_WINDOW, Target,
+    ArtifactState, BoundSource, CatalogPreview, Control, Coordinator, CueSpan, Limits, Member,
+    Output, RequestId, Scope, Status, TRACK_OBSERVATION_WINDOW, Target,
 };
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -290,6 +290,85 @@ fn chapter_shared_decode_matches_independent_stereo_measurement() -> Result<()> 
 }
 
 #[test]
+fn committed_catalog_previews_share_a_copy_and_survive_an_offline_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("cue.au");
+    let profile = dir.path().join("profile");
+    audio(&path, 32000, 18)?;
+    let span = CueSpan {
+        start: 5,
+        end: Some(31),
+    };
+    let binding = BoundSource::open(&path, None)?;
+    let explicit = Target::bind(&path, Some(binding.stream_id()), span)?;
+    let default = binding.target(span)?;
+    let revision = media_core::VerifiedSource::open(&path)?.audio_revision();
+    let key = CatalogPreview::new(revision.scheme(), *revision.as_bytes(), span);
+    let altered_span = CatalogPreview::new(
+        revision.scheme(),
+        *revision.as_bytes(),
+        CueSpan { start: 6, ..span },
+    );
+    let coordinator = Coordinator::open(&profile, Limits::default())?;
+    let request = submit(
+        &coordinator,
+        "explicit",
+        1,
+        &explicit,
+        Output::SpectralPreview,
+    )?;
+    wait(&coordinator, request, |s| s.fulfilled == 1)?;
+    assert!(
+        coordinator
+            .catalog_previews(std::slice::from_ref(&key), &|| true)?
+            .0[0]
+            .is_none()
+    );
+    let lease = coordinator.lease(&default, Output::SpectralPreview)?;
+    let expected = lease.wait_preview(&|| true)?.encode();
+    drop(lease);
+    drop(coordinator);
+    let modified = fs::metadata(&path)?.modified()?;
+    audio(&path, 32000, 193)?;
+    File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(modified)?;
+    let replacement = media_core::VerifiedSource::open(&path)?.audio_revision();
+    let changed = CatalogPreview::new(replacement.scheme(), *replacement.as_bytes(), span);
+    fs::remove_file(path)?;
+
+    let budget = Limits {
+        cache_bytes: 0,
+        ..Limits::default()
+    };
+    let coordinator = Coordinator::open(&profile, budget)?;
+    let keys = [key.clone(), key.clone(), altered_span, changed];
+    let (previews, reads) = coordinator.catalog_previews(&keys, &|| true)?;
+    assert_eq!(reads.products, 1);
+    assert_eq!(reads.resident_hits, 1);
+    let first = previews[0].as_ref().unwrap();
+    assert_eq!(first.encode(), expected);
+    assert!(std::sync::Arc::ptr_eq(first, previews[1].as_ref().unwrap()));
+    assert!(previews[2..].iter().all(Option::is_none));
+    assert!(std::sync::Arc::ptr_eq(
+        first,
+        &coordinator.resident_preview(&key).unwrap()
+    ));
+    assert_eq!(coordinator.activity(request, None, 1)?[0].attempt, 1);
+    coordinator.release(request)?;
+    assert!(coordinator.preview(&default)?.is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        first,
+        &coordinator.resident_preview(&key).unwrap()
+    ));
+    drop(coordinator);
+    let reopened = Coordinator::open(&profile, budget)?;
+    assert!(reopened.catalog_previews(&[key], &|| true)?.0[0].is_none());
+    Ok(())
+}
+
+#[test]
 fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() -> Result<()> {
     let d = tempfile::tempdir()?;
     let path = d.path().join("short.au");
@@ -322,7 +401,9 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
         ArtifactState::Committed,
         "status projects committed metadata before a payload verification"
     );
-    assert!(c.preview(&target).is_err());
+    let audio = media_core::VerifiedSource::open(&path)?.audio_revision();
+    let key = CatalogPreview::new(audio.scheme(), *audio.as_bytes(), CueSpan::default());
+    assert!(c.catalog_previews(&[key], &|| true)?.0[0].is_none());
     assert_eq!(
         c.observe_request(CATALOG, id, None)?.data.members[0].artifact,
         ArtifactState::Absent

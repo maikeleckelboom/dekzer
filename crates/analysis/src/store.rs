@@ -54,6 +54,12 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
         UNION SELECT d.job FROM job_dependencies d JOIN retired ON retired.id=d.prerequisite
     ) UPDATE jobs SET obsolete=(id IN retired);
     UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE obsolete")?;
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS spectral_by_audio ON jobs(
+            json_extract(spec,'$.stream.scheme'),json_extract(spec,'$.stream.audio'),producer
+         ) WHERE engine='spectral' AND obsolete=0 AND json_valid(spec)
+           AND json_extract(spec,'$.explicit_stream') IS NULL",
+    )?;
     tx.commit()?;
     // Exact aggregate reads use a second connection without blocking executor
     // writes. Only accepted analysis stores reach this journal-mode change.
@@ -86,8 +92,23 @@ pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Resu
     let producer = output.engine().producer();
     let key = recipe_key(spec, output)?;
     let source = spec.source_key()?;
-    tx.execute("INSERT INTO jobs(key,source,spec,engine,producer) VALUES(?,?,?,?,?) ON CONFLICT(key) DO NOTHING",
-        params![key, source, serde_json::to_string(spec)?, output.engine().name, producer])?;
+    // Keep selection provenance outside the recipe. A default and explicit
+    // selection of the same stream still name one computation.
+    let spec_json = serde_json::to_string(spec)?;
+    tx.execute(
+        "INSERT INTO jobs(key,source,spec,engine,producer) VALUES(?1,?2,
+            CASE WHEN ?6 THEN ?3 ELSE json_set(?3,'$.explicit_stream',1) END,?4,?5)
+         ON CONFLICT(key) DO UPDATE SET spec=excluded.spec
+         WHERE ?6 AND json_extract(jobs.spec,'$.explicit_stream') IS NOT NULL",
+        params![
+            key,
+            source,
+            spec_json,
+            output.engine().name,
+            producer,
+            target.default_stream
+        ],
+    )?;
     let id = tx.query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))?;
     for &product in output.engine().dependencies {
         let prerequisite = job(tx, target, product)?;
@@ -254,12 +275,20 @@ pub(crate) fn payload(db: &Connection, job: i64, product: Output) -> Result<Opti
         return Ok(None);
     };
     if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
-        db.execute(
-            "DELETE FROM artifacts WHERE job=? AND product=?",
-            params![job, product as i64],
-        )?;
-        db.execute("UPDATE jobs SET state='queued',detail='Artifact checksum failed' WHERE id=? AND state<>'running'", [job])?;
+        discard_payload(db, job, product)?;
         anyhow::bail!("Artifact checksum failed");
     }
     Ok(Some(data))
+}
+
+pub(crate) fn discard_payload(db: &Connection, job: i64, product: Output) -> Result<()> {
+    db.execute(
+        "DELETE FROM artifacts WHERE job=? AND product=?",
+        params![job, product as i64],
+    )?;
+    db.execute(
+        "UPDATE jobs SET state='queued',detail='Invalid artifact' WHERE id=? AND state<>'running'",
+        [job],
+    )?;
+    Ok(())
 }

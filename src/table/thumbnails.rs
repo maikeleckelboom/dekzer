@@ -1,32 +1,36 @@
-//! Lightweight evidence for the displayed portion of a track table.
+//! The table owns visible demand and presentation state. Analysis Core owns preview evidence.
 use super::*;
-use crate::musical_analysis::{AnalysisHost, PinnedStream, PreviewPolicy};
-use analysis_core::{Coordinator, Lease, Output};
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
+use crate::musical_analysis::{
+    AnalysisHost,
+    previews::{self, Demand, Preview},
 };
+use analysis_core::{CatalogPreview, PREVIEW_WINDOW};
 use waveform::thumbnail::Thumbnail;
 
-const WINDOW: usize = 128;
-const RETRY_DELAY: Duration = Duration::from_secs(1);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pass {
-    Restore,
-    Prepare,
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum PreviewKey {
+    Catalog(store::TrackId, Option<CatalogPreview>),
+    Folder(RowKey),
 }
 
-enum RowPreview {
-    Ready(Arc<Thumbnail>),
-    Unanalyzed,
-    Unavailable,
-}
+impl PreviewKey {
+    fn new(track: &Track, row: Option<&store::Row>) -> Self {
+        match row {
+            Some(row) => Self::Catalog(row.id, row.catalog_preview()),
+            None => Self::Folder(super::key(track)),
+        }
+    }
 
-#[derive(Default)]
-struct PreviewBatch {
-    source: Option<PinnedStream>,
-    leases: HashMap<RowKey, Lease>,
+    fn resident(&self, cx: &App) -> Option<Arc<Thumbnail>> {
+        let Self::Catalog(_, Some(key)) = self else {
+            return None;
+        };
+        cx.try_global::<AnalysisHost>()?
+            .observed_coordinator()
+            .ok()
+            .flatten()?
+            .resident_preview(key)
+    }
 }
 
 #[derive(Default)]
@@ -34,8 +38,8 @@ pub(super) struct WindowDemand {
     presented: bool,
     tracks: bool,
     revision: (u64, u64),
-    wanted: Vec<Arc<Track>>,
-    results: HashMap<RowKey, RowPreview>,
+    wanted: Vec<(PreviewKey, Arc<Track>)>,
+    results: HashMap<PreviewKey, Preview>,
     ticket: Ticket,
     task: Option<Task<()>>,
 }
@@ -69,179 +73,115 @@ impl MusicTable {
         let visible = self.thumbnails.presented
             && self.thumbnails.tracks
             && self.layout().has(Field::Waveform);
-        if !visible && self.thumbnails.wanted.is_empty() && self.thumbnails.results.is_empty() {
-            return;
-        }
         let revision = (self.view, self.media_revision);
-        let track_at = |index| {
-            let track = self.rows.track(index)?;
-            (self.rows.row(index).is_none_or(|row| row.available)
-                && !self.unreadable.contains(&track.source))
-            .then_some(track)
-        };
-        let start = self.visible.start;
-        let count = if visible {
-            self.visible.len().min(WINDOW)
-        } else {
-            0
-        };
-        let end = start + count;
-        let rows = (start..end).filter_map(track_at);
-        let demand = &mut self.thumbnails;
-        if revision == demand.revision
-            && (visible || demand.results.is_empty())
-            && rows
+        let mut wanted = HashSet::new();
+        let rows: Vec<_> = if visible {
+            self.visible
                 .clone()
-                .map(Arc::as_ptr)
-                .eq(demand.wanted.iter().map(Arc::as_ptr))
+                .take(PREVIEW_WINDOW)
+                .filter_map(|index| {
+                    let track = self.rows.track(index)?;
+                    let row = self.rows.row(index);
+                    if row.is_some_and(|r| !r.available) || self.unreadable.contains(&track.source)
+                    {
+                        return None;
+                    }
+                    let key = PreviewKey::new(track, row);
+                    wanted.insert(key.clone()).then_some((key, track, row))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let demand = &mut self.thumbnails;
+        if demand.revision == revision
+            && rows
+                .iter()
+                .map(|(key, track, _)| (key, Arc::as_ptr(track)))
+                .eq(demand
+                    .wanted
+                    .iter()
+                    .map(|(key, track)| (key, Arc::as_ptr(track))))
         {
             return;
         }
-        let mut rows: Vec<_> = rows.cloned().collect();
-        let wanted: HashSet<_> = rows.iter().map(|track| super::key(track)).collect();
-        if demand.revision != revision {
-            demand.results.clear();
+        if demand.revision == revision {
+            demand.results.retain(|key, _| wanted.contains(key));
         } else {
-            // Keep already verified previews near the viewport. Only visible
-            // rows generate work. Revisiting a more distant row verifies its
-            // source again, and a view or media revision clears the window.
-            let margin = (WINDOW - count) / 2;
-            let nearby: HashSet<_> = if visible && !demand.results.is_empty() {
-                let first = start.saturating_sub(margin);
-                let last = end.saturating_add(margin).min(self.rows.len());
-                (first..last)
-                    .filter_map(track_at)
-                    .map(|t| super::key(t))
-                    .collect()
-            } else {
-                HashSet::new()
-            };
-            demand.results.retain(|key, result| {
-                wanted.contains(key)
-                    || matches!(result, RowPreview::Ready(_)) && nearby.contains(key)
-            });
+            demand.results.clear();
+            demand.revision = revision;
         }
-        demand.revision = revision;
-        demand.wanted.clone_from(&rows);
+        demand.wanted = rows
+            .iter()
+            .map(|(key, track, _)| (key.clone(), (*track).clone()))
+            .collect();
         let ticket = demand.ticket.clone();
         let generation = ticket.next();
         demand.task.take();
-        let mut unique = HashSet::new();
-        rows.retain(|track| {
-            let key = super::key(track);
-            matches!(
-                demand.results.get(&key),
-                None | Some(RowPreview::Unanalyzed)
-            ) && unique.insert(key)
-        });
-        if rows.is_empty() {
+        let (keys, mut tracks): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .filter_map(|(key, track, row)| {
+                (!matches!(demand.results.get(&key), Some(Preview::Ready(_)))).then(|| {
+                    (
+                        key,
+                        Demand {
+                            track: track.clone(),
+                            row: row.cloned(),
+                        },
+                    )
+                })
+            })
+            .unzip();
+        if tracks.is_empty() {
             return;
         }
-        let host = cx.try_global::<AnalysisHost>().cloned();
-        let (send, receive) = async_channel::bounded(4);
+        let Some(host) = cx.try_global::<AnalysisHost>().cloned() else {
+            return;
+        };
+        let folder = matches!(self.rows.data, Contents::Folder { .. }).then(|| {
+            let tracks = tracks.iter().map(|demand| demand.track.clone()).collect();
+            self.catalog
+                .read(cx)
+                .folder_preview_rows(tracks, &ticket, generation)
+        });
+        let (send, receive) = async_channel::bounded(16);
         demand.task = Some(cx.spawn(async move |table, cx| {
+            if let Some(folder) = folder
+                && let Ok(rows) = folder.await
+            {
+                for (demand, row) in tracks.iter_mut().zip(rows) {
+                    demand.row = row;
+                }
+            }
             let worker_ticket = ticket.clone();
             let executor = cx.background_executor().clone();
             let _worker = cx.background_spawn(async move {
-                let current = || worker_ticket.is_current(generation);
-                if !current() {
-                    return;
-                }
-                let mut batch = PreviewBatch::default();
-                let mut fresh = VecDeque::from(rows);
-                let mut prepare = VecDeque::new();
-                let mut retries: VecDeque<(Instant, Arc<Track>, Pass)> = VecDeque::new();
-                let mut unanalyzed = VecDeque::new();
-                let runtime = host.as_ref().and_then(|host| host.runtime().ok());
-                let mut observed = runtime.map_or(0, |(coordinator, _)| coordinator.sequence());
-                while current() {
-                    // Rehydrate visible products before waiting for a cold row.
-                    // A scroll can supersede this generation while analysis is running.
-                    let (track, pass, retried) = if let Some(track) = fresh.pop_front() {
-                        (track, Pass::Restore, false)
-                    } else if retries
-                        .front()
-                        .is_some_and(|(at, _, _)| *at <= Instant::now())
-                    {
-                        let (_, track, pass) = retries.pop_front().unwrap();
-                        (track, pass, true)
-                    } else if let Some(track) = prepare.pop_front() {
-                        (track, Pass::Prepare, false)
-                    } else if let Some((at, _, _)) = retries.front() {
-                        executor
-                            .timer(at.saturating_duration_since(Instant::now()))
-                            .await;
-                        continue;
-                    } else if !unanalyzed.is_empty() {
-                        batch = PreviewBatch::default();
-                        executor.timer(RETRY_DELAY).await;
-                        if let Some((coordinator, _)) =
-                            host.as_ref().and_then(|host| host.runtime().ok())
-                        {
-                            let now = coordinator.sequence();
-                            if now != observed {
-                                observed = now;
-                                fresh.append(&mut unanalyzed);
-                            }
+                let alive = move || worker_ticket.is_current(generation);
+                if let Err(error) =
+                    previews::deliver(&host, &tracks, &executor, &send, &alive).await
+                    && alive()
+                {
+                    eprintln!("Deliver waveform previews: {error:#}");
+                    for index in 0..tracks.len() {
+                        if send.send((index, Preview::Unavailable)).await.is_err() {
+                            break;
                         }
-                        continue;
-                    } else {
-                        break;
-                    };
-                    let key = super::key(&track);
-                    let result = host
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("Analysis storage is unavailable"))
-                        .and_then(|host| {
-                            let (coordinator, policy) = host.runtime()?;
-                            let ahead = (pass == Pass::Prepare).then_some(&prepare);
-                            preview(coordinator, *policy, &mut batch, &track, ahead, &current)
-                                .map(|result| (*policy, result))
-                        });
-                    if !current() {
-                        break;
-                    }
-                    if result.is_err() {
-                        batch = PreviewBatch::default();
-
-                        if !retried {
-                            crate::diagnostics::stage(
-                                crate::diagnostics::begin_stage(),
-                                "thumbnail_retry",
-                                0,
-                                0,
-                            );
-                            retries.push_back((Instant::now() + RETRY_DELAY, track, pass));
-                            continue;
-                        }
-                    }
-                    let result = match result {
-                        Ok((_, Some(preview))) => RowPreview::Ready(Arc::new(preview)),
-                        Ok((PreviewPolicy::OnDemand, None)) if pass == Pass::Restore => {
-                            prepare.push_back(track);
-                            continue;
-                        }
-                        Ok((_, None)) => {
-                            unanalyzed.push_back(track);
-                            RowPreview::Unanalyzed
-                        }
-                        Err(_) => RowPreview::Unavailable,
-                    };
-                    if send.send((key, result)).await.is_err() {
-                        break;
                     }
                 }
             });
-            while let Ok((key, result)) = receive.recv().await {
+            while let Ok((index, result)) = receive.recv().await {
                 if !ticket.is_current(generation) {
                     break;
                 }
                 if table
                     .update(cx, |t, cx| {
                         let results = &mut t.delegate_mut().thumbnails.results;
-                        results.insert(key, result);
-                        while let Ok((key, result)) = receive.try_recv() {
-                            results.insert(key, result);
+                        for (index, result) in std::iter::once((index, result))
+                            .chain(std::iter::from_fn(|| receive.try_recv().ok()))
+                        {
+                            if !matches!(results.get(&keys[index]), Some(Preview::Ready(_))) {
+                                results.insert(keys[index].clone(), result);
+                            }
                         }
                         cx.notify();
                     })
@@ -255,194 +195,63 @@ impl MusicTable {
 }
 
 impl WindowDemand {
-    pub(super) fn label(&self, track: &Track, available: bool) -> &'static str {
-        match (available, self.results.get(&super::key(track))) {
-            (false, _) | (_, Some(RowPreview::Unavailable)) => "Waveform unavailable",
-            (_, Some(RowPreview::Unanalyzed)) => "Waveform not analyzed",
-            (_, Some(RowPreview::Ready(_))) => "Waveform ready",
-            _ => "Waveform pending",
+    pub(super) fn label(
+        &self,
+        track: &Track,
+        row: Option<&store::Row>,
+        available: bool,
+        cx: &App,
+    ) -> &'static str {
+        if !available {
+            return "Waveform unavailable";
+        }
+        let key = PreviewKey::new(track, row);
+        match self.results.get(&key) {
+            Some(Preview::Ready(_)) => "Waveform ready",
+            Some(Preview::Outdated) => "Waveform outdated",
+            _ if key.resident(cx).is_some() => "Waveform ready",
+            Some(Preview::Unavailable) => "Waveform unavailable",
+            Some(Preview::Unanalyzed) => "Waveform not analyzed",
+            None => "Waveform pending",
         }
     }
 
     pub(super) fn cell(
         &self,
         track: &Track,
+        row: Option<&store::Row>,
         available: bool,
         playing: bool,
         cx: &App,
     ) -> AnyElement {
-        let result = self.results.get(&super::key(track));
         let m = materials(cx);
         let color = if playing { m.accent } else { m.text_muted };
         let mut cell = h_flex().size_full().min_w_0().items_center();
-        if let Some(RowPreview::Ready(thumbnail)) = result.filter(|_| available) {
-            let thumbnail = thumbnail.clone();
-            cell = cell.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        waveform::gpui::paint_thumbnail(window, bounds, &thumbnail, color.into());
-                    },
-                )
-                .w_full()
-                .h(px(20.)),
-            );
+        if available {
+            let key = PreviewKey::new(track, row);
+            let thumbnail = match self.results.get(&key) {
+                Some(Preview::Ready(thumbnail)) => Some(thumbnail.clone()),
+                Some(Preview::Outdated) => None,
+                _ => key.resident(cx),
+            };
+            if let Some(thumbnail) = thumbnail {
+                cell = cell.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            waveform::gpui::paint_thumbnail(
+                                window,
+                                bounds,
+                                &thumbnail,
+                                color.into(),
+                            );
+                        },
+                    )
+                    .w_full()
+                    .h(px(20.)),
+                );
+            }
         }
         cell.into_any_element()
-    }
-}
-
-// The first pass reads committed products. The second rechecks storage
-// before admitting work that can share a decoder pass.
-fn preview(
-    coordinator: &Coordinator,
-    policy: PreviewPolicy,
-    batch: &mut PreviewBatch,
-    track: &Track,
-    ahead: Option<&VecDeque<Arc<Track>>>,
-    current: &dyn Fn() -> bool,
-) -> anyhow::Result<Option<Thumbnail>> {
-    if policy == PreviewPolicy::AnalyzedOnly
-        && !coordinator.has_candidate(&track.source, Output::SpectralPreview)?
-    {
-        return Ok(None);
-    }
-    if batch
-        .source
-        .as_ref()
-        .is_some_and(|pin| pin.source.path() != track.source)
-    {
-        batch.leases.clear();
-    }
-    let source = PinnedStream::for_path(&mut batch.source, &track.source, current)?;
-    let target = source.track(track)?;
-    let frames = target.interval().end - target.interval().start;
-    let pending = batch.leases.remove(&super::key(track));
-    let (result, stage) = match coordinator.preview(&target)? {
-        Some(record) => (record, "thumbnail_cached"),
-        None => {
-            let Some(ahead) = ahead.filter(|_| policy == PreviewPolicy::OnDemand) else {
-                return Ok(None);
-            };
-            let lease = match pending {
-                Some(lease) => lease,
-                None => {
-                    let mut keys = vec![super::key(track)];
-                    let mut targets = vec![target];
-                    for row in ahead
-                        .iter()
-                        .take(coordinator.chapter_window() - 1)
-                        .take_while(|r| r.source == track.source)
-                    {
-                        let key = super::key(row);
-                        if !batch.leases.contains_key(&key)
-                            && let Ok(next) = source.track(row)
-                        {
-                            targets.push(next);
-                            keys.push(key);
-                        }
-                    }
-                    let mut leases = coordinator
-                        .lease_group(&targets, Output::SpectralPreview)?
-                        .into_iter();
-                    let first = leases
-                        .next()
-                        .ok_or_else(|| anyhow::anyhow!("No presentation capacity"))?;
-                    batch.leases.extend(keys.into_iter().skip(1).zip(leases));
-                    first
-                }
-            };
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
-                "thumbnail_requested",
-                frames,
-                0,
-            );
-            (lease.wait_preview(current)?, "thumbnail_ready")
-        }
-    };
-    source.source.revalidate_while(current)?;
-    crate::diagnostics::stage(crate::diagnostics::begin_stage(), stage, frames, 0);
-    Ok(Some(result))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Coordinator, PreviewBatch, PreviewPolicy, Track, preview};
-    use crate::library::DiscTrack;
-    use std::{collections::VecDeque, fs, sync::Arc};
-
-    #[test]
-    fn neighboring_chapters_enter_the_scheduler_in_one_group() {
-        let profile = tempfile::tempdir().unwrap();
-        let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
-        let media = profile.path().join("disc.mp3");
-        fs::write(
-            &media,
-            include_bytes!("../../crates/media_core/tests/fixtures/lowrate.mp3"),
-        )
-        .unwrap();
-        let chapter = |number: u8| {
-            let mut track = Track::file(media.clone());
-            track.disc = Some(DiscTrack {
-                sheet: media.with_extension("cue"),
-                number,
-                start: u64::from(number - 1) * 4,
-                end: Some(u64::from(number) * 4),
-            });
-            Arc::new(track)
-        };
-        let first = chapter(1);
-        let following = VecDeque::from([chapter(2), chapter(3)]);
-        let mut batch = PreviewBatch::default();
-        assert!(
-            preview(
-                &coordinator,
-                PreviewPolicy::OnDemand,
-                &mut batch,
-                &first,
-                Some(&following),
-                &|| true
-            )
-            .unwrap()
-            .is_some()
-        );
-        assert_eq!(batch.leases.len(), 2);
-        for track in following {
-            assert!(
-                preview(
-                    &coordinator,
-                    PreviewPolicy::OnDemand,
-                    &mut batch,
-                    &track,
-                    Some(&VecDeque::new()),
-                    &|| true
-                )
-                .unwrap()
-                .is_some()
-            );
-        }
-        assert!(batch.leases.is_empty());
-    }
-
-    #[test]
-    fn analyzed_only_browsing_skips_unprepared_media() {
-        let profile = tempfile::tempdir().unwrap();
-        let coordinator = Coordinator::open(profile.path(), Default::default()).unwrap();
-        let track = Track::file(profile.path().join("unopened.wav"));
-        let mut batch = PreviewBatch::default();
-        assert!(
-            preview(
-                &coordinator,
-                PreviewPolicy::AnalyzedOnly,
-                &mut batch,
-                &track,
-                None,
-                &|| true
-            )
-            .unwrap()
-            .is_none()
-        );
-        assert!(batch.source.is_none());
     }
 }

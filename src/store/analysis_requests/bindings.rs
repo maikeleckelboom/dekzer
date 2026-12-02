@@ -7,20 +7,31 @@ use rusqlite::Connection;
 use std::{collections::HashSet, io, path::Path};
 
 #[derive(Clone, Debug)]
-enum BindingIssue {
+pub(crate) enum BindingIssue {
     Unavailable(String),
     Outdated(String),
     Failed(String),
 }
 
+impl std::fmt::Display for BindingIssue {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.detail())
+    }
+}
+
+impl std::error::Error for BindingIssue {}
+
 impl BindingIssue {
+    fn detail(&self) -> &str {
+        match self {
+            Self::Unavailable(s) | Self::Outdated(s) | Self::Failed(s) => s,
+        }
+    }
+
     fn member(&self, recording: i64) -> ResolvedMember {
         // A filesystem diagnostic can include a very long path.
-        let detail = match self {
-            Self::Unavailable(s) | Self::Outdated(s) | Self::Failed(s) => {
-                s[..s.floor_char_boundary(s.len().min(4096))].to_owned()
-            }
-        };
+        let detail = self.detail();
+        let detail = detail[..detail.floor_char_boundary(detail.len().min(4096))].to_owned();
         match self {
             Self::Unavailable(_) => ResolvedMember::Unavailable { recording, detail },
             Self::Outdated(_) => ResolvedMember::Outdated { recording, detail },
@@ -165,12 +176,47 @@ impl Locator {
 }
 
 #[derive(Default)]
-struct Bindings {
+pub(crate) struct Bindings {
     source: Option<(i64, Binding<Stream>)>,
     sheet: Option<(i64, Binding<HashSet<Chapter>>)>,
 }
 
 impl Bindings {
+    /// Cold browser admission uses the same verifier as a durable request.
+    pub(crate) fn preview_target(
+        &mut self,
+        row: &crate::store::Row,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<analysis_core::Target> {
+        let disc = row.track.disc.as_ref();
+        let locator = Locator {
+            recording: row.id,
+            source: Some(row.source_id),
+            path: row.track.source.to_str().map(str::to_owned),
+            audio: row.audio,
+            scheme: row.audio_scheme.clone(),
+            anchor: Some(row.anchor_id),
+            sheet: disc.and_then(|disc| disc.sheet.to_str()).map(str::to_owned),
+            sheet_revision: row.sheet_revision,
+            part: Some(row.part),
+            start: disc.map(|disc| disc.start),
+            end: disc.and_then(|disc| disc.end),
+            available: row.available,
+            container: row.container,
+        };
+        ensure!(
+            locator.path.is_some() && (disc.is_none() || locator.sheet.is_some()),
+            "Invalid catalog path"
+        );
+        self.target(
+            &locator,
+            &Scope::Track(row.id),
+            Output::SpectralPreview,
+            alive,
+        )
+        .map_err(Into::into)
+    }
+
     fn target(
         &mut self,
         row: &Locator,
