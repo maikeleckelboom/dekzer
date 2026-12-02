@@ -41,7 +41,9 @@ Tracks keep to one line. A compilation's artists take a column of their own besi
 
 Click the cover or choose **Artwork** on a release or CD page. A release opens at its front and a CD opens at its disc section when available. Choose a section or thumbnail, or use the arrow keys to turn pages. A two-page scan stays together. Use **1** for actual size, **0** to fit, and Escape to return to fit or close the reader. **Play** and **Play CD** start playback from the track page.
 
-Choose **Show in Artwork Panel** in the reader menu to keep the current image beside the tracks. **Follow playback** switches the panel to the playing release. The reader also opens artwork from an unregistered folder. Catalog releases support saved cover and role edits.
+Choose **Show in Artwork Panel** in the reader menu to keep the current image beside the tracks. **Follow playback** switches the panel to the playing release. The reader also opens artwork from an unregistered folder. The panel header shows **Pinned** or **Following**. A hidden reader pauses its slideshow and resumes when shown.
+
+For a Library release, choose **Embedded Artwork** in the reader menu and select a FLAC file to see its pictures alongside the external scans. Each file opens on demand. A page’s menu can set the cover, change the artwork role, or **Append to Ordered Pages**. Append pages in the desired reading order. Those pages appear first, followed by the printed sequence. **Restore Printed Order** removes the selected page from the manual sequence.
 
 ## Release surface comparisons
 

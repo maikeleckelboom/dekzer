@@ -69,9 +69,15 @@ The initial following panel showed only CD 1's image on the three-CD release. Th
 
 The indexed fixture exercised cover activation by click, Enter and Space, Escape back to the paused release, the 21-entry playback queue and live cover edits on the page and player. Both native journeys passed. Local verification also passed 392 locked workspace tests (34 opt-in tests ignored), formatting, all-target all-feature warnings-denied Clippy, naming, American English, Python regressions and the production release build.
 
-**Deferred.** Embedded FLAC thumbnails use placeholders, manual booklet reordering remains a backend operation, and the following panel takes its title from the playing track's album tag.
+**Final refinements.** Artwork menus capture the edition and occurrence, and reject a replaced snapshot. The Music Browser routes pane focus and presentation to its reader. Hidden readers release stage images and suspend the slideshow timer. Playback retains the slideshow setting across editions and resolves the panel title from release membership. Actual Size retains native pixel scale through resizing. The reader offers one-file FLAC discovery, occurrence thumbnails and manual booklet ordering for catalog releases.
 
-**Next action.** Review the artwork qualification and approve integration before starting Cue Points.
+The final private-desktop fixture at 144 DPI measured a 96-pixel scan at 96 device pixels, saved and cleared a manual booklet order, and rejected a cover menu kept open across another writer’s role edit. The hidden browser held page 2 past its ten-second interval. After returning to its tab, Right Arrow selected page 3. Playback moved from *Live Set* to *Long Form* with slideshow enabled. The panel showed *Long Form* while the track tag read *Long Form (CD1)*.
+
+In a mixed catalog release, the reader opened with one external image. Choosing the first FLAC added two pictures, and choosing the second added one. The native strip displayed each picture’s fixture color when selected. The three-CD Thunderdome journey also passed on the updated panel at 144 DPI, including the truncated title, pinned spread and playback-follow control.
+
+Embedded reader discovery uses catalog file IDs. Unregistered folders retain external artwork browsing. Direct-folder embedded delivery would require a new verified occurrence identity.
+
+**Next action.** Owner review and trusted integration branch promotion for PR #82. Cue Points follows integration.
 
 ## Evidence
 
