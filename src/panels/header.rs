@@ -55,10 +55,15 @@ pub fn detail(label: impl Into<SharedString>, m: &Materials) -> Div {
         .child(label.into())
 }
 
-/// One choice of a local scope, such as a waveform's Track or Full CD or a
-/// history's period. Scopes are not tabs or workspace panels: the chosen one
-/// is set in full-strength medium text, the others rest quietly, and none
-/// takes a fill, so a row of them reads as one control.
+/// The horizontal padding of a [`scope_choice`]. A list of choices that
+/// should start on a text edge is offset by it.
+pub const SCOPE_PADDING: f32 = 7.;
+
+/// One choice of a local scope, such as a waveform's Track or Full CD, a
+/// history's period or a release's CDs. Scopes are not tabs or workspace
+/// panels: the chosen one is set in full-strength medium text, the others
+/// rest quietly, and none takes a fill, so a row of them reads as one
+/// control.
 pub fn scope_choice(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -69,8 +74,10 @@ pub fn scope_choice(
     Button::new(id)
         .ghost()
         .xsmall()
+        // Space chooses the focused scope instead of pausing playback.
+        .key_context("PanelIconButton")
         .h(px(24.))
-        .px(px(7.))
+        .px(px(SCOPE_PADDING))
         .label(label)
         .text_size(px(size::TEXT_SMALL))
         .text_color(text)

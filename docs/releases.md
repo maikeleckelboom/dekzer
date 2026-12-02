@@ -27,23 +27,35 @@ In the default collection order, each release occupies the position of its first
 
 ## Browsing
 
-**Releases** lists each release once: its cover, its title with the album artist and number of CDs beneath, and its year, tracks and time. Single CDs keep their own row. Double-click a release to open its page, where its CDs are divided as `CD 1`, `CD 2` and so on. Tree offers expandable branches in applicable destinations. [Musical hierarchy](musical-hierarchy.md)
+**Releases** lists each release once: its cover, its title with the album artist and number of CDs beneath, and its year, tracks and time. The time column leaves room for releases that last hours, such as `2:26:51`. Single CDs keep their own row. Double-click a release to open its page. Tree offers expandable branches in applicable destinations. [Musical hierarchy](musical-hierarchy.md)
 
-The release introduction scrolls with the tracks beneath the navigation toolbar. Click **Play** or the artwork to play the complete release. The playlist-add icon opens the playlist destinations. Each CD in a multi-disc release has a compact divider. Hover over a track or focus its Favorite control to see its current state. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`. Back and Forward restore each page with its search, selection and scroll position.
+A release and its CDs are one place with a scope. Every page names the release with its artwork, title, album artist and year, and what it holds, then **Play**, **Shuffle** and the playlist-add icon. A release of several CDs adds a row of scope choices: **All CDs**, **CD 1**, **CD 2** and so on. **All CDs** lists every CD under its own divider. A CD lists only its own tracks, shows its own artwork, names itself in its extent line and offers **Play CD**. Choosing a scope opens it as the breadcrumb does. Back and Forward restore each scope with its search, selection and scroll position, and **All CDs** from a CD selects that CD's divider in the release. The scope choices, the breadcrumb's CD menu and **Next CD** read one projection of the collection, so they offer the same CDs in the same order. A CD's subtitle is its tooltip and appears in its extent line while it is shown.
+
+In a page at least 720 logical pixels wide, the identity is a column beside the tracks, 28 % of the page between 248 and 320 pixels, so the artwork, actions and CDs stay in view while a long release scrolls. Its artwork is as wide as the column and gives way on a short page, so the actions and CDs stay in view. A narrower page leads the track list with the identity, which scrolls away with the tracks. Either way the artwork keeps its size and place when the scope changes.
+
+Tracks keep to one line. A compilation's artists take a column of their own beside the titles once the list is 520 pixels wide; a narrower list names them beneath the titles. Each CD's divider names it where the titles start, with its extent at the trailing edge, and the space above it separates it from the CD before. Hover over a track or focus its Favorite control to see its current state. A CD of a release goes up to its release, and the release up to the collection. The address bar names the path: `Collection › Thunderdome I – F*ck Mellow… › CD 2`.
 
 [A collection's releases with their CDs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/release-overview.png)
 
-## Release page comparisons
+## Release surface comparisons
 
-Windows captures at 144 DPI (150% scaling) show the same seeded single-disc compilation and two-CD CUE release before and after the refinement. Each image includes the full browser width at its captured scale. The widths below are the measured track viewport in logical pixels, rounded to the nearest pixel.
+Windows captures at 150 % on a private desktop with silent output and an isolated profile show *Thunderdome – Hardcore Will Never Die 'The Best Of'* from the listener's collection: three CUE-backed CDs, 85 tracks, a disc label per CD and a booklet. The music was only read. Widths are the browser's logical pixels.
 
-| Track viewport | Night Transmissions · single disc | Live Set · two CDs |
+| Page | Before | After |
 | --- | --- | --- |
-| 317 px | [Before](evidence/release-page/before-album-compilation-narrow.webp) · [After](evidence/release-page/after-album-compilation-narrow.webp) | [Before](evidence/release-page/before-release-cue-narrow.webp) · [After](evidence/release-page/after-release-cue-narrow.webp) |
-| 633 px | [Before](evidence/release-page/before-album-compilation-medium.webp) · [After](evidence/release-page/after-album-compilation-medium.webp) | [Before](evidence/release-page/before-release-cue-medium.webp) · [After](evidence/release-page/after-release-cue-medium.webp) |
-| 1160 px | [Before](evidence/release-page/before-album-compilation-wide.webp) · [After](evidence/release-page/after-album-compilation-wide.webp) | [Before](evidence/release-page/before-release-cue-wide.webp) · [After](evidence/release-page/after-release-cue-wide.webp) |
+| Release, 1,190 px | [Before](evidence/release-sheet/before-release-wide.webp) | [After](evidence/release-sheet/after-release-wide.webp) |
+| CD 2, 1,190 px | [Before](evidence/release-sheet/before-cd-wide.webp) | [After](evidence/release-sheet/after-cd-wide.webp) |
+| Release, 710 px | [Before](evidence/release-sheet/before-release-medium.webp) | [After](evidence/release-sheet/after-release-medium.webp) |
+| Release, 395 px | [Before](evidence/release-sheet/before-release-narrow.webp) | [After](evidence/release-sheet/after-release-narrow.webp) |
+| Releases time column | [Before](evidence/release-sheet/before-releases-time.webp) | [After](evidence/release-sheet/after-releases-time.webp) |
 
-At the minimum 294-pixel browser width, the title, artist credit and CD subtitle wrap above the actions. The native keyboard and pointer checks also cover noncontiguous selection and artwork playback. [Minimum-width CD](evidence/release-page/minimum-disc.webp) · [Additive selection](evidence/release-page/additive-selection.webp) · [Paused artwork](evidence/release-page/paused-artwork.webp) · [Playing artwork with keyboard focus](evidence/release-page/keyboard-artwork.webp)
+The wide release page shows 15 tracks where it showed 8, and each of its three CDs is one choice away. Before, CD 3 began about 2,400 pixels down the page. [CD 2 in a short page](evidence/release-sheet/after-cd-short.webp) · [Release at 100 %](evidence/release-sheet/after-release-wide-100.webp) · [All CDs selects CD 2 in the release](evidence/release-sheet/all-cds-reveals-cd2.webp) · [Keyboard focus on CD 2 above the tracks](evidence/release-sheet/keyboard-cd2-stacked.webp) · [Indexed fixture CD 2](evidence/release-sheet/indexed-cd2.webp)
+
+### Native checks, 2 December 2026
+
+On the folder release above, at 1,440 × 900 logical pixels, clicking **CD 2** opened the CD with the artwork at the same position and size. The mouse's Back button returned to the release and Forward to CD 2. **All CDs** returned to the release with the CD 2 divider selected. Enter on a focused **CD 3** and Space on a focused **CD 1** opened them. At 760 × 820 the choices formed a row above the tracks, where Space and Enter chose a scope without starting or pausing playback.
+
+`tools/qualify_release_page.py` passed on the seeded indexed fixture at 1,240 × 670. It kept its selection, keyboard, artwork playback, Favorite and restart checks and adds the disc navigator. The tracks scrolled beside a stationary identity. **CD 2** listed only its own rows, and Back restored the scrolled release. Space on **All 2 CDs** selected CD 2 without changing playback. The 294-pixel CD page kept its title, actions and CD choices above its tracks.
 
 ## Listening
 

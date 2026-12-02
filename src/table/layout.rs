@@ -29,6 +29,9 @@ pub(crate) const SHELF_FIELDS: &[Field] = &[
 /// The Releases list names each release's credit beneath its title, so
 /// Artist starts hidden. A saved layout that shows it keeps the column.
 const SHELF_DEFAULT: &[Field] = &[Field::Title, Field::Year, Field::Count, Field::Length];
+/// A release lasts hours as often as minutes, so the Releases list gives
+/// its time room for `2:26:51`.
+const SHELF_LENGTH: f32 = 76.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Pin {
@@ -87,6 +90,7 @@ impl Layout {
                     Title => 320.,
                     Artist => 190.,
                     Path => 200.,
+                    Length => SHELF_LENGTH,
                     field => field.width(),
                 };
             }
@@ -440,6 +444,9 @@ impl Layouts {
                 seen.push(c.field);
                 if !(24. ..=c.field.max_width()).contains(&c.width) {
                     c.width = c.field.width();
+                }
+                if context == ContextKind::Shelf && c.field == Field::Length {
+                    c.width = c.width.max(SHELF_LENGTH);
                 }
                 true
             };
@@ -854,5 +861,30 @@ mod tests {
         assert_eq!(cover(&layouts.disc), Some(88.));
         assert_eq!(cover(&layouts.mixed), Some(64.));
         assert_eq!(cover(&layouts.playlist), Some(Field::Cover.width()));
+    }
+
+    #[test]
+    fn releases_keep_room_for_hours_long_times_and_tracks_keep_theirs() {
+        let time = |layout: &Layout| {
+            layout
+                .columns
+                .iter()
+                .find(|c| c.field == Field::Length)
+                .map(|c| c.width)
+        };
+        let mut saved = Layouts::default();
+        assert_eq!(time(&saved.shelf), Some(SHELF_LENGTH));
+        // A layout saved before kept the track table's narrower time, which
+        // cut `2:26:51` short.
+        for column in &mut saved.shelf.columns {
+            if column.field == Field::Length {
+                column.width = Field::Length.width();
+            }
+        }
+        let restored = serde_json::from_value::<Layouts>(serde_json::to_value(&saved).unwrap())
+            .unwrap()
+            .validate();
+        assert_eq!(time(&restored.shelf), Some(SHELF_LENGTH));
+        assert_eq!(time(&restored.mixed), Some(Field::Length.width()));
     }
 }

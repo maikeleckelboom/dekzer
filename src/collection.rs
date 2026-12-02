@@ -954,27 +954,34 @@ impl Disc {
                         .child(div().flex_1())
                         .child(extent)
                 } else {
-                    h_flex()
-                        .relative()
+                    // A CD of a release page names itself where the titles
+                    // start. The space above it, not a rule, separates it
+                    // from the CD before.
+                    gpui_kit::component::v_flex()
                         .size_full()
-                        .items_center()
-                        .pl(px(title_x))
-                        .pr(px(size::INSET))
-                        .gap(px(size::GAP))
-                        .border_b_1()
-                        .border_color(m.line)
-                        .children(playback.in_gutter(title_x - size::INSET - SLOT / 2., cx))
+                        .justify_end()
                         .child(
-                            div()
-                                .flex_shrink_0()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(size::TITLE))
-                                .text_color(playback.title_color(m.text, m.accent))
-                                .child(self.disc_label()),
+                            h_flex()
+                                .relative()
+                                .h(px(size::ROW))
+                                .w_full()
+                                .items_center()
+                                .pl(px(title_x))
+                                .pr(px(size::INSET))
+                                .gap(px(size::GAP))
+                                .children(playback.in_gutter(title_x - size::INSET - SLOT / 2., cx))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(size::TITLE))
+                                        .text_color(playback.title_color(m.text, m.accent))
+                                        .child(self.disc_label()),
+                                )
+                                .children(subtitle)
+                                .child(div().flex_1())
+                                .child(extent),
                         )
-                        .children(subtitle)
-                        .child(div().flex_1())
-                        .child(extent)
                 })
             }
         }

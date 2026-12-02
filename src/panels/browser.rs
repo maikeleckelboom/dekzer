@@ -902,6 +902,8 @@ const COMPACT_PLAYLIST_ART: f32 = 40.;
 const PLAYLIST_PADDING: f32 = 16.;
 const PLAYLIST_HEADER_ROOM: f32 = 460.;
 const PAGE_EDGE: f32 = 4. + size::INSET;
+/// A release's title beside its tracks.
+const SIDE_TITLE: f32 = 20.;
 
 fn playlist_header_height(compact: bool) -> f32 {
     if compact {
@@ -1091,13 +1093,19 @@ impl Browser {
         )
     }
 
-    /// A release or CD page names what it lists above its tracks: its
-    /// artwork, title, artist and year, and what it holds. Its play action
-    /// stands apart, below that description. Its discs open sections of the
-    /// track list below only when there are several.
-    pub(crate) fn release_introduction(
+    /// A release or CD page names what it lists: its artwork, title, artist
+    /// and year, and what it holds, then its play actions. A release of
+    /// several CDs adds its disc navigator, the whole release and each of
+    /// its CDs, so a release and its CDs read as one place with a scope.
+    ///
+    /// With `side`, the identity is a column `width` wide beside the tracks,
+    /// its artwork `side` logical pixels square, or left out at zero to
+    /// measure the rest of the column. Without it, the identity leads the
+    /// track list across `width`.
+    pub(crate) fn release_identity(
         &self,
         width: Pixels,
+        side: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1111,10 +1119,16 @@ impl Browser {
         let playback = discs
             .iter()
             .find_map(|disc| delegate.disc_playback(disc, cx));
+        let empty = delegate.is_empty();
         let m = *materials(cx);
         let width = f32::from(width);
-        let edge = (width * 0.21).round().clamp(60., 100.);
-        let title_size = (width * 0.06).clamp(size::TITLE + 4., size::RELEASE_TITLE);
+        let edge = side.unwrap_or_else(|| (width * 0.22).round().clamp(72., 132.));
+        let side = side.is_some();
+        let title_size = if side {
+            SIDE_TITLE
+        } else {
+            (width * 0.06).clamp(size::TITLE + 2., size::RELEASE_TITLE)
+        };
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
             && (matches!(delegate.folder_page, Some(crate::collection::Page::Disc(_)))
@@ -1124,8 +1138,9 @@ impl Browser {
         } else {
             crate::artwork::cover::View::Release
         };
-        let art = first
-            .cover_query(view, revision)
+        let art = (edge > 0.)
+            .then(|| first.cover_query(view, revision))
+            .flatten()
             .and_then(|query| query.image(None, edge, window, cx))
             .map(|(_, image)| image);
         let release = first.release.clone().or_else(|| self.membership.clone());
@@ -1193,6 +1208,15 @@ impl Browser {
         let play = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
         };
+        let tracks = self.table.downgrade();
+        let shuffle = super::header::icon_button("shuffle-program")
+            .icon(IconName::Shuffle)
+            .accessibility_label("Shuffle")
+            .tooltip("Shuffle")
+            .disabled(empty)
+            .on_click(move |_, _, cx| {
+                let _ = tracks.update(cx, |t, cx| t.delegate().play_all(true, cx));
+            });
         let actions = h_flex()
             .items_center()
             .gap(px(size::GAP))
@@ -1207,7 +1231,13 @@ impl Browser {
                     .label(action)
                     .on_click(play.clone()),
             )
-            .child(add);
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(CONTROL_GAP))
+                    .child(shuffle)
+                    .child(add),
+            );
         let full_title = title.clone();
         let name = div()
             .id("release-page-title")
@@ -1222,6 +1252,8 @@ impl Browser {
             .min_w_0()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(AncestorPlayback::new(playback, false).title_color(m.text, m.accent))
+            .text_size(px(title_size))
+            .line_height(px(title_size + if side { 5. } else { 2. }))
             .child(title);
         let artwork = div()
             .id("release-artwork")
@@ -1246,17 +1278,15 @@ impl Browser {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
+        // A CD names itself where the release counts its CDs, so the
+        // identity keeps its height and the artwork its place across them.
         if let Some(disc) = disc_line {
             holds.insert(0, disc);
         }
-        let metadata = holds.join(" · ");
         let info = v_flex()
             .min_w_0()
             .gap(px(2.))
-            .child(
-                name.text_size(px(title_size))
-                    .line_height(px(title_size + 2.)),
-            )
+            .child(name)
             .when(!credit.is_empty(), |d| {
                 d.child(
                     div()
@@ -1273,26 +1303,98 @@ impl Browser {
                     .line_height(px(16.))
                     .text_color(m.text_faint)
                     .font_features(crate::theme::tabular())
-                    .child(metadata),
+                    .child(holds.join("  \u{b7}  ")),
             );
-        let content = h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(size::INSET + size::GAP / 2.))
-            .child(artwork)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(size::GAP))
-                    .child(info)
-                    .child(actions),
-            );
+        let navigator = self.disc_navigator(&m, cx);
+        let content = if side {
+            v_flex()
+                .w_full()
+                .gap(px(size::INSET))
+                .when(edge > 0., |d| d.child(artwork))
+                .child(info)
+                .child(actions)
+                .children(navigator)
+        } else {
+            v_flex().w_full().gap(px(size::INSET)).child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(px(size::INSET + size::GAP / 2.))
+                    .child(artwork)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(size::GAP))
+                            .child(info)
+                            .child(actions)
+                            .children(navigator),
+                    ),
+            )
+        };
+        // Beside the tracks the column ends with room to scroll past its
+        // last choice. Above them, a release's first CD divider brings its
+        // own space.
+        let bottom = if side {
+            size::SECTION
+        } else if discs.len() > 1 {
+            size::GAP / 2.
+        } else {
+            size::INSET
+        };
         Some(
             v_flex()
                 .w(px(width))
                 .p(px(size::INSET))
+                .pb(px(bottom))
                 .child(content)
+                .into_any_element(),
+        )
+    }
+
+    /// The whole release and each of its CDs, as one row of scope choices
+    /// beneath the play actions. Choosing one opens it, as the breadcrumb
+    /// would. A CD's subtitle is its tooltip, and the extent line names it
+    /// while the CD is shown.
+    fn disc_navigator(
+        &self,
+        m: &crate::theme::Materials,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let choices = self.disc_choices();
+        if choices.is_empty() {
+            return None;
+        }
+        let browser = cx.weak_entity();
+        let count = choices.len() - 1;
+        let items = choices.into_iter().enumerate().map(|(i, choice)| {
+            let label = choice.label();
+            let spoken = match (choice.number, choice.subtitle.is_empty()) {
+                (None, _) => format!("All {count} CDs"),
+                (Some(_), true) => label.clone(),
+                (Some(_), false) => format!("{label}, {}", choice.subtitle),
+            };
+            let browser = browser.clone();
+            let route = choice.route.clone();
+            super::header::scope_choice(("disc-choice", i), label, choice.current, m)
+                .accessibility_label(spoken)
+                .tab_stop(true)
+                .when(!choice.subtitle.is_empty(), |b| b.tooltip(choice.subtitle))
+                .on_click(move |_, w, cx| {
+                    let route = route.clone();
+                    let _ = browser.update(cx, |b, cx| b.open_disc_choice(route, w, cx));
+                })
+        });
+        // Each choice's padding stands outside the identity's edge, so the
+        // first label starts where the title does.
+        Some(
+            h_flex()
+                .id("disc-navigator")
+                .flex_wrap()
+                .role(Role::Group)
+                .aria_label("CDs")
+                .ml(px(-super::header::SCOPE_PADDING))
+                .children(items)
                 .into_any_element(),
         )
     }
