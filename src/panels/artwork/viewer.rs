@@ -115,6 +115,8 @@ struct Raster {
     dims: (f32, f32),
 }
 
+type ScaledBounds = (Bounds<Pixels>, f32);
+
 #[derive(Default)]
 struct Stage {
     slot: ImageView,
@@ -127,7 +129,7 @@ struct Stage {
     settling: Option<Task<()>>,
     view: View,
     /// The stage's last laid-out bounds and display scale.
-    bounds: Rc<Cell<Option<(Bounds<Pixels>, f32)>>>,
+    bounds: Rc<Cell<Option<ScaledBounds>>>,
     drag: Option<Point<Pixels>>,
     zoomed_at: Option<Instant>,
     error: Option<(usize, String)>,
@@ -1515,7 +1517,7 @@ impl ArtworkViewer {
             .map(|(i, item)| {
                 let thumb = self
                     .strip_ready
-                    .then(|| item.thumbnail.as_ref())
+                    .then_some(item.thumbnail.as_ref())
                     .flatten()
                     .and_then(|source| CoverThumbnail::get(source, THUMB * 2., window, cx))
                     .flatten();

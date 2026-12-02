@@ -189,7 +189,7 @@ impl PaneContent for Entity<ArtworkPanel> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Pin, Settings};
     use crate::artwork::subject::Subject;
 
     #[test]
