@@ -31,7 +31,7 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 
 ## Release surface mission
 
-**Branch** `code/dekzer-frontend-ownership-e4eecf` · **Code revision** `fa62729` on `0bf0f3f` · **Status** ready for review, not integrated.
+**Integrated** by squash merge of [PR #81](https://github.com/maikeleckelboom/dekzer/pull/81) on 2 December 2026, after the owner accepted the direction. Qualified code revision `fa62729` on `0bf0f3f`.
 
 **Objective.** Make a release and its CDs one coherent place in the Music Browser, starting from the multi-disc and CUE-backed releases in the listener's collection.
 
@@ -54,7 +54,15 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 - **Playlist pages** lead with their own header. Whether they adopt the identity column needs a decision.
 - Physical 96 and 120 DPI displays remain unverified; the divider and dock journeys were not rerun.
 
-**Next action.** Review the captures and decide on the open items; then plan the booklet reader against [the gallery contract](marker-artwork-frontend.md#open-an-edition-or-disc).
+**Hosted CI.** [Run 46966872244](https://github.com/maikeleckelboom/dekzer/actions/runs/46966872244) on `fcaf568` passed Formatting, Source naming, American English and Python regressions. *Require an owner-controlled revision* then stopped the job by design, because the PR came from a `code/` branch rather than an owner-promoted `integrate/` branch. Locked tests, Clippy and the production build were skipped and the gate was left unchanged. Their local equivalents on `fcaf568` (tree `3738e2e`) passed: `cargo test --workspace --locked` (385 passed, 34 ignored across the workspace), `cargo clippy --workspace --locked --all-targets --all-features -- -D warnings`, and `python -B -m unittest discover -s tools -p "test_*.py"`. Locally `RUSTFLAGS` was not set to `-D warnings`; warnings-denied Clippy covered all targets instead.
+
+**Deferred refinements.**
+
+- **Disc choices per frame.** `Browser::disc_choices` runs two or three times per release render and scans the projection's CD stops by exact key, without allocating per node: about 3,000 comparisons for a collection of 1,000 discs. Cache the choices per route and projection if profiling shows them.
+- **Shuffle semantics.** The identity's **Shuffle** reuses the panel menu's **Shuffle All**: it shuffles the rows shown, so a filter limits it and CUE lead-ins join the shuffle. Decide whether a program shuffle should leave lead-ins out and whether it should follow the filter.
+- **Workspace-wide checks.** Earlier mission checks used the root package. Run `--workspace` for tests and Clippy, as the hosted job does, in every local qualification.
+
+**Next action.** Decide on the open items, then plan the booklet reader against [the gallery contract](marker-artwork-frontend.md#open-an-edition-or-disc).
 
 ## Evidence
 
