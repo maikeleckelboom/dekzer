@@ -74,6 +74,13 @@ pub enum ThumbnailSource {
         pin: Box<CoverPin>,
         revision: u64,
     },
+    GalleryPicture {
+        database: PathBuf,
+        member: crate::store::AlbumId,
+        binding: crate::store::artwork_edits::Binding,
+        source: PathBuf,
+        location: PathBuf,
+    },
     Embedded {
         path: PathBuf,
         revision: u64,
@@ -144,6 +151,32 @@ impl ThumbnailSource {
                 picture::VerifiedImage::external(source).thumbnail(edge)
             }
             Self::Pinned { pin, .. } => pin.thumbnail(edge, active),
+            Self::GalleryPicture {
+                database,
+                member,
+                binding,
+                source,
+                location,
+            } => {
+                let db = crate::store::Store::open_inventory_reader(database).ok()?;
+                let current = || {
+                    db.observed_artwork_binding(*member, binding.kind)
+                        .ok()
+                        .flatten()
+                        .as_ref()
+                        == Some(binding)
+                };
+                if !current() {
+                    return None;
+                }
+                let locator = picture::PictureLocator::parse(location).ok()??;
+                let image =
+                    picture::VerifiedImage::observed_picture(source, &locator, active).ok()?;
+                db.check_picture_source(*member, binding.kind, locator.file, image.source())
+                    .ok()?;
+                let thumb = image.thumbnail(edge)?;
+                (active() && current()).then_some(thumb)
+            }
             Self::Embedded { path, roles, .. } => {
                 if let Some(result) = picture::corrected_thumbnail(roles, edge, active) {
                     return result;

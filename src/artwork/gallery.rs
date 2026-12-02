@@ -322,6 +322,32 @@ impl Gallery {
         self.refresh_edits(active)
     }
 
+    pub fn picture_files(&self) -> impl Iterator<Item = &crate::store::PictureSource> {
+        self.picture_sources.files.iter().filter(|source| {
+            source
+                .path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("flac"))
+        })
+    }
+
+    pub fn thumbnail(&self, asset: &Asset) -> Option<super::ThumbnailSource> {
+        if !matches!(asset.delivery, DeliveryKind::Image) {
+            return None;
+        }
+        let Some(picture) = &asset.picture else {
+            return super::ThumbnailSource::scoped(&self.folder, &asset.path);
+        };
+        let (database, member, binding) = self.catalog().ok()?;
+        Some(super::ThumbnailSource::GalleryPicture {
+            database: database.into(),
+            member,
+            binding: binding.clone(),
+            source: self.picture_file(picture.file?).ok()?.into(),
+            location: asset.path.clone(),
+        })
+    }
+
     fn picture_file(&self, id: i64) -> Result<&Path> {
         self.picture_sources
             .files

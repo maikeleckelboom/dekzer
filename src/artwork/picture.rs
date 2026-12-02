@@ -419,6 +419,64 @@ mod tests {
     }
 
     #[test]
+    fn mixed_gallery_opens_each_backing_file_on_demand_and_renders_the_selected_ordinal()
+    -> Result<()> {
+        use crate::artwork::{edition::Edition, gallery::Gallery};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("Album");
+        fs::create_dir(&root)?;
+        fs::write(root.join("front.png"), image(70))?;
+        for (n, color) in [(1, 21), (2, 92)] {
+            fs::write(
+                root.join(format!("disc{n}.flac")),
+                with_pictures(&[(3, &image(color)), (4, &image(color + 1))]),
+            )?;
+        }
+        fs::write(
+            root.join("album.cue"),
+            "TITLE \"Album\"\nFILE \"disc1.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE \"disc2.flac\" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n",
+        )?;
+        let db = temp.path().join("library.sqlite3");
+        let mut store = Store::open(&db)?;
+        let collection = store.add_root(&root)?;
+        index_root(&mut store, collection, None, &|| true, &mut |_| {})?;
+        let album = store.albums(Some(collection), "")?[0].id;
+        let mut gallery = Gallery::open(&db, album, OwnerKind::Release, &|| true)?;
+        assert_eq!(gallery.assets.len(), 1);
+        let files: Vec<_> = gallery.picture_files().map(|f| f.id.unwrap()).collect();
+        assert_eq!(files.len(), 2);
+        for id in files {
+            gallery = gallery.with_pictures(id, &|| true)?;
+            assert_eq!(gallery.assets.len(), 1 + 2 * gallery.enumerated_files.len());
+        }
+        let edition = Edition::new(gallery.into());
+        for item in &edition.items {
+            let Some(locator) = PictureLocator::parse(&item.path)? else {
+                continue;
+            };
+            let source = edition
+                .gallery
+                .picture_files()
+                .find(|f| f.id == Some(locator.file))
+                .unwrap();
+            let base = if source.path.ends_with("disc1.flac") {
+                21
+            } else {
+                92
+            };
+            let thumb = item
+                .thumbnail
+                .as_ref()
+                .unwrap()
+                .render(32, &|| true)
+                .unwrap()
+                .to_rgb8();
+            assert_eq!(thumb.get_pixel(0, 0).0, [base + locator.ordinal as u8; 3]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn embedded_primary_is_scoped_to_its_catalog_file_and_reconnects_only_unique_verified_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("music");

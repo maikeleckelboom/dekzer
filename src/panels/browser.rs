@@ -508,9 +508,16 @@ impl PaneContent for BrowserPane {
         serde_json::to_value(BrowserPane::state(self.browser.read(cx), cx)).unwrap_or_default()
     }
     fn set_presented(&self, presented: bool, cx: &mut App) {
-        let table = self.browser.read(cx).table.clone();
-        table.update(cx, |t, cx| {
-            t.delegate_mut().present_thumbnails(presented, cx);
+        self.browser.update(cx, |b, cx| {
+            b.presented = presented;
+            if let Some(reader) = &b.artwork {
+                reader
+                    .viewer
+                    .update(cx, |v, cx| v.set_presented(presented, cx));
+            }
+            b.table.update(cx, |t, cx| {
+                t.delegate_mut().present_thumbnails(presented, cx)
+            });
         });
     }
     fn focused(&self, _: &mut Window, cx: &mut App) {
@@ -1491,7 +1498,7 @@ impl Render for Browser {
         // Rows follow the Cover column, also while its boundary is dragged:
         // the table's changes re-render this view.
         let table = self.table.clone();
-        let tracks = !self.listing_shelf() && !self.listing_tree();
+        let tracks = self.artwork.is_none() && !self.listing_shelf() && !self.listing_tree();
         let row_height = table.update(cx, |t, cx| {
             t.delegate_mut().show_track_thumbnails(tracks, cx);
             crate::table::MusicTable::sync_rows(t)

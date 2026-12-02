@@ -951,12 +951,12 @@ impl Browser {
                 self.finish_listing(cx);
             }
         }
-        if had_list_focus {
-            self.list_focus(cx).focus(window, cx);
-        }
         match artwork {
             Some(artwork) if self.is_page() => self.enter_artwork(artwork.path, window, cx),
             _ => self.artwork = None,
+        }
+        if had_list_focus && self.presented {
+            self.list_focus(cx).focus(window, cx);
         }
         cx.emit(ViewChanged);
         cx.notify();

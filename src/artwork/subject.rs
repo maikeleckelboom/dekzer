@@ -44,6 +44,7 @@ pub(crate) enum Request {
 pub(crate) struct Opened {
     pub subject: Subject,
     pub edition: Edition,
+    pub title: Option<String>,
 }
 
 /// The folder a recording's disc lives in: its sheet's, or its own.
@@ -55,26 +56,32 @@ pub(crate) fn anchor(track: &Track) -> Option<&Path> {
         .parent()
 }
 
-pub(crate) fn open(request: Request, active: &dyn Fn() -> bool) -> Result<Opened> {
+pub(crate) fn open(
+    request: Request,
+    selected: Option<&Path>,
+    active: &dyn Fn() -> bool,
+) -> Result<Opened> {
     let database = Store::location();
-    let catalog = |member: AlbumId| -> Result<Opened> {
+    let catalog = |member: AlbumId, title: Option<String>| -> Result<Opened> {
         let database = database.as_deref().context("The Library is unavailable")?;
         let gallery = Gallery::open(database, member, OwnerKind::Release, active)?;
         Ok(Opened {
             subject: Subject::Catalog(member),
-            edition: Edition::new(Arc::new(with_embedded(gallery, active)?)),
+            title,
+            edition: Edition::new(Arc::new(with_embedded(gallery, selected, active)?)),
         })
     };
-    let folder = |scope: Arc<Scope>| -> Result<Opened> {
+    let folder = |scope: Arc<Scope>, title: Option<String>| -> Result<Opened> {
         let gallery = Gallery::open_folder(&scope, active)?;
         Ok(Opened {
             subject: Subject::Folder(scope),
+            title,
             edition: Edition::new(Arc::new(gallery)),
         })
     };
     match request {
-        Request::Subject(Subject::Catalog(member)) => catalog(member),
-        Request::Subject(Subject::Folder(scope)) => folder(scope),
+        Request::Subject(Subject::Catalog(member)) => catalog(member, None),
+        Request::Subject(Subject::Folder(scope)) => folder(scope, None),
         Request::Track { track, scope } => {
             let registered = database
                 .as_deref()
@@ -82,11 +89,14 @@ pub(crate) fn open(request: Request, active: &dyn Fn() -> bool) -> Result<Opened
                 .and_then(|store| store.registered_disc_for(&track.as_ref().into()).ok())
                 .flatten();
             if let Some(disc) = registered {
-                return catalog(disc.album);
+                return catalog(
+                    disc.album,
+                    Some(disc.release.map_or(disc.title, |r| r.title)),
+                );
             }
             ensure!(active(), "Artwork request canceled");
-            let scope = match scope {
-                Some(scope) => scope,
+            let (scope, title) = match scope {
+                Some(scope) => (scope, None),
                 None => {
                     if !track.has_disc_context() {
                         bail!("This recording belongs to no release");
@@ -94,27 +104,39 @@ pub(crate) fn open(request: Request, active: &dyn Fn() -> bool) -> Result<Opened
                     let folder: PathBuf = anchor(&track)
                         .context("This recording has no folder")?
                         .to_owned();
-                    super::inventory::playing_scope(&folder, &track, active)?
+                    let (scope, title) =
+                        super::inventory::playing_release(&folder, &track, active)?;
+                    (scope, Some(title))
                 }
             };
-            folder(scope)
+            folder(scope, title)
         }
     }
 }
 
-/// A catalog release without external images can still show the pictures
-/// embedded in its first file. Others stay unopened until asked for.
-fn with_embedded(gallery: Gallery, active: &dyn Fn() -> bool) -> Result<Gallery> {
-    let images = gallery
-        .assets
-        .iter()
-        .any(|a| matches!(a.delivery, DeliveryKind::Image));
-    match gallery.picture_sources.files.first().and_then(|f| f.id) {
-        // An unreadable file leaves the release with its other artwork.
-        Some(file) if !images => Ok(gallery
-            .clone()
-            .with_pictures(file, active)
-            .unwrap_or(gallery)),
-        _ => Ok(gallery),
-    }
+/// Restore a selected embedded occurrence, or try one FLAC when the release
+/// has no external images. Other sources open individually from the reader.
+fn with_embedded(
+    gallery: Gallery,
+    selected: Option<&Path>,
+    active: &dyn Fn() -> bool,
+) -> Result<Gallery> {
+    let selected =
+        selected.and_then(|path| super::picture::PictureLocator::parse(path).ok().flatten());
+    let file = selected
+        .filter(|p| gallery.picture_files().any(|f| f.id == Some(p.file)))
+        .map(|p| p.file)
+        .or_else(|| {
+            if gallery
+                .assets
+                .iter()
+                .any(|a| matches!(a.delivery, DeliveryKind::Image))
+            {
+                return None;
+            }
+            gallery.picture_files().next()?.id
+        });
+    let expanded = file.and_then(|id| gallery.clone().with_pictures(id, active).ok());
+    ensure!(active(), "Artwork request canceled");
+    Ok(expanded.unwrap_or(gallery))
 }

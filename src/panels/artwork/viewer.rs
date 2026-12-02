@@ -12,7 +12,7 @@ use crate::{
     artwork::{
         CoverThumbnail,
         delivery::{self, ImageReceipt, ImageView, Size},
-        edition::{self, Edition, View},
+        edition::{self, Edition, View, Zoom},
         subject::{self, Opened, Request, Subject},
     },
     catalog::{Catalog, CatalogEvent},
@@ -28,7 +28,7 @@ use anyhow::Context as _;
 use gpui_kit::{
     assets::IconName,
     component::{
-        ElementExt, Icon, Sizable, WindowExt,
+        Disableable, ElementExt, Icon, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
@@ -78,6 +78,11 @@ pub(crate) enum Start {
     Front,
     Disc(u32),
     Path(PathBuf),
+    /// Preserve the page only if playback resolves to the same edition.
+    Following {
+        subject: Subject,
+        path: PathBuf,
+    },
 }
 
 /// A release and image to show again, as an Artwork panel saves it.
@@ -157,7 +162,8 @@ pub(crate) struct ArtworkViewer {
     strip: ScrollHandle,
     strip_ready: bool,
     strip_timer: Option<Task<()>>,
-    slideshow: Option<Task<()>>,
+    slideshow: bool,
+    slide_timer: Option<Task<()>>,
     pub(crate) interval: u64,
     presented: bool,
     /// The Artwork panel's Follow Playback choice, shown in its header.
@@ -176,7 +182,7 @@ impl ArtworkViewer {
         });
         cx.on_release(|v: &mut Self, cx| {
             v.generation.next();
-            v.release_images(cx);
+            v.release_stage(cx);
         })
         .detach();
         Self {
@@ -198,9 +204,10 @@ impl ArtworkViewer {
             strip: ScrollHandle::new(),
             strip_ready: false,
             strip_timer: None,
-            slideshow: None,
+            slideshow: false,
+            slide_timer: None,
             interval: DEFAULT_INTERVAL,
-            presented: true,
+            presented: false,
             follow: None,
             frame: Rc::default(),
             _catalog: subscription,
@@ -211,8 +218,8 @@ impl ArtworkViewer {
         self.focus.clone()
     }
 
-    pub fn title(&self) -> &SharedString {
-        &self.title
+    pub fn is_idle(&self) -> bool {
+        matches!(&self.status, Status::Idle(reason) if !reason.is_empty())
     }
 
     pub fn has_release(&self) -> bool {
@@ -232,20 +239,19 @@ impl ArtworkViewer {
         Some(self.edition.as_ref()?.items.get(self.current)?.path.clone())
     }
 
-    /// Whether the open or opening release holds this folder.
-    pub fn holds(&self, folder: &std::path::Path) -> bool {
-        if let Some(edition) = &self.edition {
-            return crate::library::within(folder, &edition.gallery.folder);
+    pub fn follow_track(&mut self, track: Arc<crate::library::Track>, cx: &mut Context<Self>) {
+        if let Some(Request::Track {
+            track: previous, ..
+        }) = &self.request
+            && crate::collection::DiscId::of(previous).contains(&track)
+        {
+            return;
         }
-        match &self.request {
-            Some(Request::Track { track, .. }) => {
-                subject::anchor(track).is_some_and(|a| crate::places::same_path(a, folder))
-            }
-            Some(Request::Subject(Subject::Folder(scope))) => {
-                crate::library::within(folder, scope.root())
-            }
-            _ => false,
-        }
+        let start = match (self.subject.clone(), self.current_path()) {
+            (Some(subject), Some(path)) => Start::Following { subject, path },
+            _ => self.start.clone(),
+        };
+        self.open(Request::Track { track, scope: None }, "", start, cx);
     }
 
     pub fn set_follow(&mut self, follow: Option<bool>, cx: &mut Context<Self>) {
@@ -256,7 +262,11 @@ impl ArtworkViewer {
     }
 
     pub fn set_presented(&mut self, presented: bool, cx: &mut Context<Self>) {
+        if self.presented == presented {
+            return;
+        }
         self.presented = presented;
+        self.sync_slideshow(cx);
         if !presented {
             // A hidden reader holds no pixels on the stage.
             self.release_stage(cx);
@@ -265,7 +275,7 @@ impl ArtworkViewer {
     }
 
     pub fn slideshow(&self) -> bool {
-        self.slideshow.is_some()
+        self.slideshow
     }
 
     /// Show a release, or nothing with a reason.
@@ -288,7 +298,8 @@ impl ArtworkViewer {
         self.request = None;
         self.subject = None;
         self.title = SharedString::default();
-        self.release_images(cx);
+        self.release_stage(cx);
+        self.slide_timer = None;
         self.edition = None;
         self.status = Status::Idle(reason.into());
         cx.emit(ViewerEvent::Changed);
@@ -300,14 +311,21 @@ impl ArtworkViewer {
         let generation = ticket.next();
         self.subject = None;
         self.status = Status::Opening(Instant::now());
-        self.release_images(cx);
+        self.release_stage(cx);
+        self.slide_timer = None;
         self.edition = None;
         self.strip_ready = false;
+        let selected = match &self.start {
+            Start::Path(path) | Start::Following { path, .. } => Some(path.clone()),
+            _ => None,
+        };
         self.opening = Some(cx.spawn(async move |this, cx| {
             let alive = this.clone();
             let notice = cx.background_executor().timer(OPENING_NOTICE);
             let open = cx.background_spawn(async move {
-                subject::open(request, &|| ticket.is_current(generation))
+                subject::open(request, selected.as_deref(), &|| {
+                    ticket.is_current(generation)
+                })
             });
             notice.await;
             let _ = alive.update(cx, |_, cx| cx.notify());
@@ -323,15 +341,35 @@ impl ArtworkViewer {
         }
         self.opening = None;
         match opened {
-            Ok(Opened { subject, edition }) => {
-                self.subject = Some(subject);
+            Ok(Opened {
+                subject,
+                edition,
+                title,
+            }) => {
+                if let Some(title) = title {
+                    self.title = title.into();
+                }
                 let start = match std::mem::take(&mut self.start) {
                     Start::Front => edition.start(None),
                     Start::Disc(n) => edition.start(Some(n)),
+                    Start::Following {
+                        subject: previous,
+                        path,
+                    } => {
+                        let same = previous == subject
+                            || matches!(previous, Subject::Catalog(member)
+                            if edition.gallery.discs.iter().any(|d| d.member == member));
+                        if same {
+                            edition.position(&path).unwrap_or(0)
+                        } else {
+                            edition.start(None)
+                        }
+                    }
                     Start::Path(path) => edition
                         .position(&path)
                         .unwrap_or_else(|| edition.start(None)),
                 };
+                self.subject = Some(subject);
                 self.status = Status::Ready;
                 self.install_edition(Arc::new(edition), start, cx);
             }
@@ -357,6 +395,7 @@ impl ArtworkViewer {
             }));
         }
         self.strip.scroll_to_item(start);
+        self.sync_slideshow(cx);
     }
 
     /// Saved edits or a rescan changed what the open release shows.
@@ -367,8 +406,8 @@ impl ArtworkViewer {
         if !edition.gallery.editable() {
             return;
         }
-        let path = self.current_path();
-        let generation = self.generation.current();
+        let ticket = self.generation.clone();
+        let generation = ticket.next();
         let request = self.request.clone();
         self.opening = Some(cx.spawn(async move |this, cx| {
             let gallery = edition.gallery.clone();
@@ -378,7 +417,9 @@ impl ArtworkViewer {
                     match gallery.observe()? {
                         Observation::Current => Ok(None),
                         Observation::EditsChanged => {
-                            let gallery = (*gallery).clone().refresh_edits(&|| true)?;
+                            let gallery = (*gallery)
+                                .clone()
+                                .refresh_edits(&|| ticket.is_current(generation))?;
                             Ok(Some(Edition::new(Arc::new(gallery))))
                         }
                         Observation::MembershipChanged | Observation::Unavailable => {
@@ -392,6 +433,7 @@ impl ArtworkViewer {
                     return;
                 }
                 v.opening = None;
+                let path = v.current_path();
                 match refreshed {
                     Ok(None) => {}
                     Ok(Some(edition)) => {
@@ -414,6 +456,67 @@ impl ArtworkViewer {
         }));
     }
 
+    /// Open only the selected backing file. A replaced edition invalidates both
+    /// the menu and the worker's publication.
+    fn discover(
+        &mut self,
+        edition: &Arc<Edition>,
+        file: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .edition
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, edition))
+        {
+            window.push_notification("The artwork changed. Open the menu again.", cx);
+            return;
+        }
+        let ticket = self.generation.clone();
+        let generation = ticket.next();
+        let gallery = edition.gallery.clone();
+        self.opening = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let active = || ticket.is_current(generation);
+                    let gallery = (*gallery).clone().with_pictures(file, &active)?;
+                    anyhow::ensure!(active(), "Artwork request canceled");
+                    Ok::<_, anyhow::Error>(Edition::new(Arc::new(gallery)))
+                })
+                .await;
+            let _ = this.update_in(cx, |v, window, cx| {
+                if !v.generation.is_current(generation) {
+                    return;
+                }
+                v.opening = None;
+                match result {
+                    Ok(edition) => {
+                        let first = edition
+                            .gallery
+                            .assets
+                            .iter()
+                            .find(|a| a.picture.as_ref().is_some_and(|p| p.file == Some(file)))
+                            .and_then(|a| edition.position(&a.path));
+                        let start = first.unwrap_or_else(|| {
+                            v.current_path()
+                                .and_then(|p| edition.position(&p))
+                                .unwrap_or(0)
+                        });
+                        if first.is_none() {
+                            window.push_notification("This file contains no embedded artwork.", cx);
+                        }
+                        v.release_stage(cx);
+                        v.install_edition(Arc::new(edition), start, cx);
+                        cx.emit(ViewerEvent::Changed);
+                        cx.notify();
+                    }
+                    Err(error) => window.push_notification(format!("{error:#}"), cx),
+                }
+            });
+        }));
+    }
+
     // Navigation.
 
     fn count(&self) -> usize {
@@ -422,9 +525,9 @@ impl ArtworkViewer {
 
     pub fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.go(index, STEP, cx);
-        if self.slideshow.is_some() {
+        if self.slideshow {
             // The image chosen gets a full interval.
-            self.start_slideshow(cx);
+            self.sync_slideshow(cx);
         }
     }
 
@@ -483,6 +586,8 @@ impl ArtworkViewer {
     fn release_stage(&mut self, cx: &mut App) {
         self.stage.slot.cancel();
         self.stage.prefetch.cancel();
+        self.stage.settling = None;
+        self.stage.drag = None;
         self.stage.loading = None;
         self.stage.prefetching = None;
         self.stage.wanted = None;
@@ -497,35 +602,33 @@ impl ArtworkViewer {
         }
     }
 
-    fn release_images(&mut self, cx: &mut App) {
-        self.release_stage(cx);
-        self.slideshow = None;
-    }
-
     // Slideshow.
 
     pub fn set_slideshow(&mut self, on: bool, cx: &mut Context<Self>) {
         if on {
             self.stage.view = View::default();
-            self.start_slideshow(cx);
-        } else {
-            self.slideshow = None;
         }
+        self.slideshow = on;
+        self.sync_slideshow(cx);
         cx.emit(ViewerEvent::Changed);
         cx.notify();
     }
 
     pub fn set_interval(&mut self, seconds: u64, cx: &mut Context<Self>) {
         self.interval = seconds;
-        if self.slideshow.is_some() {
-            self.start_slideshow(cx);
+        if self.slideshow {
+            self.sync_slideshow(cx);
         }
         cx.emit(ViewerEvent::Changed);
     }
 
-    fn start_slideshow(&mut self, cx: &mut Context<Self>) {
+    fn sync_slideshow(&mut self, cx: &mut Context<Self>) {
+        self.slide_timer = None;
+        if !self.slideshow || !self.presented || self.count() < 2 {
+            return;
+        }
         let interval = Duration::from_secs(self.interval.max(1));
-        self.slideshow = Some(cx.spawn(async move |this, cx| {
+        self.slide_timer = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
                 if this.update(cx, |v, cx| v.advance(cx)).is_err() {
@@ -689,7 +792,7 @@ impl ArtworkViewer {
         let Some(edition) = self.edition.clone() else {
             return;
         };
-        let Some(next) = self.next_image(self.current, self.slideshow.is_some()) else {
+        let Some(next) = self.next_image(self.current, self.slideshow) else {
             return;
         };
         let size = if size == Size::Original {
@@ -707,7 +810,12 @@ impl ArtworkViewer {
 
     // Zoom and pan.
 
-    fn zoom_by(&mut self, factor: f32, pointer: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+    fn zoom(
+        &mut self,
+        factor: Option<f32>,
+        pointer: Option<Point<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(dims), Some((stage, scale))) = (self.shown_dims(), self.stage_size()) else {
             return;
         };
@@ -718,19 +826,15 @@ impl ArtworkViewer {
             ),
             _ => (stage.0 / 2., stage.1 / 2.),
         };
-        self.stage.view.zoom_at(factor, at, dims, stage, scale);
+        match factor {
+            Some(factor) => self.stage.view.zoom_at(factor, at, dims, stage, scale),
+            None => self
+                .stage
+                .view
+                .set_zoom(Zoom::Actual, at, dims, stage, scale),
+        }
         self.stage.zoomed_at = Some(Instant::now());
         cx.notify();
-    }
-
-    fn set_zoom(&mut self, zoom: f32, pointer: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let current = self.stage.view.zoom;
-        self.zoom_by(zoom / current, pointer, cx);
-    }
-
-    fn actual_zoom(&self) -> Option<f32> {
-        let (dims, (stage, scale)) = (self.shown_dims()?, self.stage_size()?);
-        Some(View::actual(dims, stage, scale))
     }
 
     /// Fit, or show the source's own pixels: what a double-click and the
@@ -739,10 +843,8 @@ impl ArtworkViewer {
         if !self.stage.view.is_fit() {
             self.stage.view = View::default();
             cx.notify();
-        } else if let Some(actual) = self.actual_zoom() {
-            // A small scan already shown at its size doubles instead.
-            let zoom = if actual <= 1.01 { 2. } else { actual };
-            self.set_zoom(zoom, pointer, cx);
+        } else {
+            self.zoom(None, pointer, cx);
         }
     }
 
@@ -753,10 +855,14 @@ impl ArtworkViewer {
         match e.delta {
             // A wheel notch zooms at the pointer.
             ScrollDelta::Lines(lines) => {
-                self.zoom_by(1.25f32.powf(lines.y), Some(e.position), cx);
+                self.zoom(Some(1.25f32.powf(lines.y)), Some(e.position), cx);
             }
             ScrollDelta::Pixels(delta) if e.modifiers.control => {
-                self.zoom_by((f32::from(delta.y) / 200.).exp(), Some(e.position), cx);
+                self.zoom(
+                    Some((f32::from(delta.y) / 200.).exp()),
+                    Some(e.position),
+                    cx,
+                );
             }
             // A touchpad pans a zoomed image.
             ScrollDelta::Pixels(delta) => {
@@ -785,17 +891,13 @@ impl ArtworkViewer {
             "right" | "pagedown" => self.step(1, cx),
             "home" => self.select(0, cx),
             "end" => self.select(self.count().saturating_sub(1), cx),
-            "+" | "=" => self.zoom_by(1.25, None, cx),
-            "-" => self.zoom_by(0.8, None, cx),
+            "+" | "=" => self.zoom(Some(1.25), None, cx),
+            "-" => self.zoom(Some(0.8), None, cx),
             "0" => {
                 self.stage.view = View::default();
                 cx.notify();
             }
-            "1" => {
-                if let Some(actual) = self.actual_zoom() {
-                    self.set_zoom(actual, None, cx);
-                }
-            }
+            "1" => self.zoom(None, None, cx),
             "escape" if !self.stage.view.is_fit() => {
                 self.stage.view = View::default();
                 cx.notify();
@@ -811,88 +913,38 @@ impl ArtworkViewer {
 
     fn commit(
         &mut self,
-        index: usize,
-        change: impl FnOnce(PathBuf, String) -> Change + Send + 'static,
+        edition: Arc<Edition>,
+        change: impl FnOnce(&Edition) -> anyhow::Result<Change> + Send + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edition) = self.edition.clone() else {
+        if !self
+            .edition
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, &edition))
+        {
+            window.push_notification("The artwork changed. Open the menu again.", cx);
             return;
-        };
-        let Some(path) = edition.items.get(index).map(|i| i.path.clone()) else {
-            return;
-        };
-        let generation = self.generation.current();
-        let current = self.current_path();
+        }
         cx.spawn_in(window, async move |this, cx| {
-            let gallery = edition.gallery.clone();
             let result = cx
                 .background_spawn(async move {
-                    let digest = gallery.edit_digest(&path, &|| true)?;
-                    let binding = gallery
+                    let binding = edition
+                        .gallery
                         .binding
                         .clone()
-                        .context("Add this folder to the Library to edit its artwork")?;
-                    gallery.commit(
+                        .context("No catalog owner")?;
+                    edition.gallery.commit(
                         &EditRequest {
                             binding,
-                            change: change(path, digest),
+                            change: change(&edition)?,
                         },
                         &|| true,
-                    )?;
-                    let gallery = (*gallery).clone().refresh_edits(&|| true)?;
-                    anyhow::Ok(Edition::new(Arc::new(gallery)))
+                    )
                 })
                 .await;
             let _ = this.update_in(cx, |v, window, cx| match result {
-                Ok(edition) if v.generation.is_current(generation) => {
-                    let start = current
-                        .as_deref()
-                        .and_then(|p| edition.position(p))
-                        .unwrap_or(0);
-                    v.release_stage(cx);
-                    v.install_edition(Arc::new(edition), start, cx);
-                    cx.notify();
-                }
-                Ok(_) => {}
-                Err(error) => window.push_notification(format!("{error:#}"), cx),
-            });
-        })
-        .detach();
-    }
-
-    fn reset_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edition) = self.edition.clone() else {
-            return;
-        };
-        let generation = self.generation.current();
-        cx.spawn_in(window, async move |this, cx| {
-            let gallery = edition.gallery.clone();
-            let result = cx
-                .background_spawn(async move {
-                    let binding = gallery.binding.clone().context("No catalog owner")?;
-                    gallery.commit(
-                        &EditRequest {
-                            binding,
-                            change: Change::ResetCover,
-                        },
-                        &|| true,
-                    )?;
-                    let gallery = (*gallery).clone().refresh_edits(&|| true)?;
-                    anyhow::Ok(Edition::new(Arc::new(gallery)))
-                })
-                .await;
-            let _ = this.update_in(cx, |v, window, cx| match result {
-                Ok(edition) if v.generation.is_current(generation) => {
-                    let start = v
-                        .current_path()
-                        .and_then(|p| edition.position(&p))
-                        .unwrap_or(0);
-                    v.release_stage(cx);
-                    v.install_edition(Arc::new(edition), start, cx);
-                    cx.notify();
-                }
-                Ok(_) => {}
+                Ok(()) => v.refresh(cx),
                 Err(error) => window.push_notification(format!("{error:#}"), cx),
             });
         })
@@ -945,16 +997,43 @@ fn inferred_pages(edition: &Edition, index: usize) -> (u32, u32) {
     }
 }
 
+fn occurrence_action(
+    label: &str,
+    viewer: &WeakEntity<ArtworkViewer>,
+    edition: &Arc<Edition>,
+    path: &std::path::Path,
+    change: impl Fn(PathBuf, String) -> Change + Clone + Send + 'static,
+) -> PopupMenuItem {
+    let viewer = viewer.clone();
+    let edition = edition.clone();
+    let path = path.to_owned();
+    PopupMenuItem::new(label.to_owned()).on_click(move |_, window, cx| {
+        let path = path.clone();
+        let change = change.clone();
+        let _ = viewer.update(cx, |v, cx| {
+            v.commit(
+                edition.clone(),
+                move |target| {
+                    let digest = target.gallery.edit_digest(&path, &|| true)?;
+                    Ok(change(path, digest))
+                },
+                window,
+                cx,
+            )
+        });
+    })
+}
+
 /// Actions on one image: its file, its cover choice and its role.
 fn image_actions(
     viewer: &Entity<ArtworkViewer>,
+    edition: Option<Arc<Edition>>,
     index: usize,
     mut menu: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let v = viewer.read(cx);
-    let Some(edition) = v.edition.clone() else {
+    let Some(edition) = edition else {
         return menu;
     };
     let Some(item) = edition.items.get(index) else {
@@ -991,88 +1070,106 @@ fn image_actions(
     let edited_role = asset.edit.as_ref().is_some_and(|e| e.role.is_some());
     let role = asset.role().clone();
     let (first, last) = inferred_pages(&edition, index);
-    let set_cover = viewer.clone();
-    let reset_cover = viewer.clone();
-    let roles = viewer.clone();
+    let path = item.path.clone();
+    let action = {
+        let target = edition.clone();
+        let viewer = viewer.downgrade();
+        move |label: &str, change: fn(PathBuf, String) -> Change| {
+            occurrence_action(label, &viewer, &target, &path, change)
+        }
+    };
+    let reset_target = edition.clone();
+    let reset_viewer = viewer.downgrade();
     menu = menu
         .separator()
         .item(
-            PopupMenuItem::new("Set as Cover")
-                .disabled(!item.image || is_cover)
-                .on_click(move |_, window, cx| {
-                    set_cover.update(cx, |v, cx| {
-                        v.commit(
-                            index,
-                            |path, digest| Change::SetCover { path, digest },
-                            window,
-                            cx,
-                        )
-                    })
-                }),
+            action("Set as Cover", |path, digest| Change::SetCover {
+                path,
+                digest,
+            })
+            .disabled(!item.image || is_cover),
         )
         .item(
             PopupMenuItem::new("Reset Cover")
                 .disabled(!has_cover)
                 .on_click(move |_, window, cx| {
-                    reset_cover.update(cx, |v, cx| v.reset_cover(window, cx))
+                    let _ = reset_viewer.update(cx, |v, cx| {
+                        v.commit(reset_target.clone(), |_| Ok(Change::ResetCover), window, cx)
+                    });
                 }),
-        )
-        .submenu("Artwork Role", window, cx, move |mut menu, _, _| {
-            let pages = if first == last {
-                format!("Booklet Page {first}")
-            } else {
-                format!("Booklet Pages {first}\u{2013}{last}")
-            };
-            let choices = [
-                ("Front Cover".to_owned(), ArtworkRole::FrontCover),
-                ("Back Cover".to_owned(), ArtworkRole::Back),
-                ("Inlay".to_owned(), ArtworkRole::Inlay),
-                ("Booklet Front".to_owned(), ArtworkRole::BookletFront),
-                (pages, ArtworkRole::BookletPage { first, last }),
-                ("Booklet Back".to_owned(), ArtworkRole::BookletBack),
-                ("Disc Label".to_owned(), ArtworkRole::DiscLabel),
-                ("Disc Reverse".to_owned(), ArtworkRole::DiscReverse),
-                ("Proof".to_owned(), ArtworkRole::Proof),
-            ];
-            for (label, choice) in choices {
-                let checked = match (&role, &choice) {
-                    (ArtworkRole::BookletPage { .. }, ArtworkRole::BookletPage { .. }) => {
-                        role == choice
+        );
+    if item.section == edition::Section::Booklet {
+        let position = edition
+            .gallery
+            .booklet
+            .iter()
+            .filter_map(|&i| edition.gallery.assets[i].edit.as_ref()?.booklet_order)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1);
+        let ordered = asset
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.booklet_order.is_some());
+        if let Some(position) = position {
+            menu = menu.item(occurrence_action(
+                "Append to Ordered Pages",
+                &viewer.downgrade(),
+                &edition,
+                &item.path,
+                move |path, digest| Change::SetBookletOrder {
+                    path,
+                    digest,
+                    position,
+                },
+            ));
+        }
+        menu = menu.item(
+            action("Restore Printed Order", |path, digest| {
+                Change::ClearBookletOrder { path, digest }
+            })
+            .disabled(!ordered),
+        );
+    }
+    let roles = viewer.downgrade();
+    let path = item.path.clone();
+    menu.submenu("Artwork Role", window, cx, move |mut menu, _, _| {
+        let pages = if first == last {
+            format!("Booklet Page {first}")
+        } else {
+            format!("Booklet Pages {first}\u{2013}{last}")
+        };
+        let choices = [
+            ("Front Cover".to_owned(), ArtworkRole::FrontCover),
+            ("Back Cover".to_owned(), ArtworkRole::Back),
+            ("Inlay".to_owned(), ArtworkRole::Inlay),
+            ("Booklet Front".to_owned(), ArtworkRole::BookletFront),
+            (pages, ArtworkRole::BookletPage { first, last }),
+            ("Booklet Back".to_owned(), ArtworkRole::BookletBack),
+            ("Disc Label".to_owned(), ArtworkRole::DiscLabel),
+            ("Disc Reverse".to_owned(), ArtworkRole::DiscReverse),
+            ("Proof".to_owned(), ArtworkRole::Proof),
+        ];
+        for (label, choice) in choices {
+            let checked = role == choice;
+            menu = menu.item(
+                occurrence_action(&label, &roles, &edition, &path, move |path, digest| {
+                    Change::SetRole {
+                        path,
+                        digest,
+                        role: choice.clone(),
                     }
-                    _ => role == choice,
-                };
-                let viewer = roles.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                    move |_, window, cx| {
-                        let role = choice.clone();
-                        viewer.update(cx, |v, cx| {
-                            v.commit(
-                                index,
-                                move |path, digest| Change::SetRole { path, digest, role },
-                                window,
-                                cx,
-                            )
-                        })
-                    },
-                ));
-            }
-            let viewer = roles.clone();
-            menu.separator().item(
-                PopupMenuItem::new("Reset Role")
-                    .disabled(!edited_role)
-                    .on_click(move |_, window, cx| {
-                        viewer.update(cx, |v, cx| {
-                            v.commit(
-                                index,
-                                |path, digest| Change::ClearRole { path, digest },
-                                window,
-                                cx,
-                            )
-                        })
-                    }),
-            )
-        });
-    menu
+                })
+                .checked(checked),
+            );
+        }
+        menu.separator().item(
+            occurrence_action("Reset Role", &roles, &edition, &path, |path, digest| {
+                Change::ClearRole { path, digest }
+            })
+            .disabled(!edited_role),
+        )
+    })
 }
 
 /// The reader's own menu: the image's actions, the slideshow and where else
@@ -1087,7 +1184,34 @@ fn reader_menu(
     let (current, chrome, interval, follow, pin) =
         (v.current, v.chrome, v.interval, v.follow, v.pin());
     let playing = v.slideshow();
-    let menu = image_actions(viewer, current, menu, window, cx).separator();
+    let target = v.edition.clone();
+    let mut menu = image_actions(viewer, target.clone(), current, menu, window, cx).separator();
+    if let Some(edition) = target.filter(|e| e.gallery.picture_files().next().is_some()) {
+        let viewer = viewer.downgrade();
+        menu = menu.submenu("Embedded Artwork", window, cx, move |menu, _, _| {
+            let mut menu = menu.scrollable(true);
+            for source in edition.gallery.picture_files() {
+                let Some(file) = source.id else { continue };
+                let loaded = edition.gallery.enumerated_files.contains(&file);
+                let label = source
+                    .path
+                    .strip_prefix(&edition.gallery.folder)
+                    .unwrap_or(&source.path);
+                let viewer = viewer.clone();
+                let edition = edition.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label.display().to_string())
+                        .checked(loaded)
+                        .disabled(loaded)
+                        .on_click(move |_, window, cx| {
+                            let _ =
+                                viewer.update(cx, |v, cx| v.discover(&edition, file, window, cx));
+                        }),
+                );
+            }
+            menu
+        });
+    }
     let toggle = viewer.clone();
     let intervals = viewer.clone();
     let menu = menu
@@ -1131,6 +1255,7 @@ fn reader_menu(
             menu.separator().item(
                 PopupMenuItem::new("Follow Playback")
                     .checked(following)
+                    .disabled(following && pin.is_none())
                     .on_click(move |_, _, cx| {
                         viewer.update(cx, |_, cx| cx.emit(ViewerEvent::Follow(!following)))
                     }),
@@ -1147,12 +1272,17 @@ impl ArtworkViewer {
         let item = edition.as_ref().and_then(|e| e.items.get(self.current));
         let count = self.count();
         let mut row = panel_header().border_b_1().border_color(m.line);
-        if self.chrome == Chrome::Panel && !self.title.is_empty() {
-            row = row.child(
+        if self.chrome == Chrome::Panel {
+            let title = self.title.clone();
+            row = row.gap(px(3.)).child(
                 header::summary(self.title.clone(), &m)
-                    .flex_shrink(1.)
+                    .flex_1()
                     .min_w_0()
-                    .truncate(),
+                    .truncate()
+                    .id("artwork-panel-title")
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                    }),
             );
         }
         let sections = edition
@@ -1187,26 +1317,40 @@ impl ArtworkViewer {
                 item.caption.clone()
             }
         });
-        row = row.child(
-            header::detail(detail.unwrap_or_default(), &m).font_features(crate::theme::tabular()),
-        );
-        if self.chrome == Chrome::Panel && self.follow == Some(false) {
-            let viewer = viewer.clone();
+        if self.chrome == Chrome::Browser || width >= 520. {
             row = row.child(
-                Button::new("artwork-follow")
-                    .ghost()
-                    .xsmall()
-                    .label("Follow playback")
-                    .on_click(move |_, _, cx| {
-                        viewer.update(cx, |_, cx| cx.emit(ViewerEvent::Follow(true)))
-                    }),
+                header::detail(detail.unwrap_or_default(), &m)
+                    .font_features(crate::theme::tabular()),
+            );
+        }
+        if let Some(following) = self.follow {
+            let viewer = viewer.downgrade();
+            let action = if following {
+                "Pin this release"
+            } else {
+                "Follow playback"
+            };
+            row = row.child(
+                header::scope_choice(
+                    "artwork-follow",
+                    if following { "Following" } else { "Pinned" },
+                    !following,
+                    &m,
+                )
+                .accessibility_label(action)
+                .tooltip(action)
+                .disabled(following && self.subject.is_none())
+                .tab_stop(true)
+                .on_click(move |_, _, cx| {
+                    let _ = viewer.update(cx, |_, cx| cx.emit(ViewerEvent::Follow(!following)));
+                }),
             );
         }
         let zoomable = self.shown_dims().is_some();
         if zoomable && width >= 360. {
             let percent = match (self.shown_dims(), self.stage_size()) {
                 (Some(dims), Some((stage, scale))) if !self.stage.view.is_fit() => Some(
-                    (View::fit_scale(dims, stage, scale) * self.stage.view.zoom * scale * 100.)
+                    (self.stage.view.device_edge(dims, stage, scale) / dims.0.max(dims.1) * 100.)
                         .round(),
                 ),
                 _ => None,
@@ -1420,6 +1564,7 @@ impl ArtworkViewer {
         };
         let menu = viewer.clone();
         let current = self.current;
+        let target = self.edition.clone();
         div()
             .id("artwork-stage")
             .group("artwork-stage")
@@ -1508,7 +1653,7 @@ impl ArtworkViewer {
                 }),
             )
             .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| v.wheel(e, cx)))
-            .context_menu(move |m, w, cx| image_actions(&menu, current, m, w, cx))
+            .context_menu(move |m, w, cx| image_actions(&menu, target.clone(), current, m, w, cx))
             .into_any_element()
     }
 
@@ -1519,13 +1664,30 @@ impl ArtworkViewer {
         }
         let m = *materials(cx);
         let viewer = cx.entity();
+        let offset = self.strip.offset().x;
+        let viewport = self.frame.get().map_or(0., |b| f32::from(b.size.width));
+        let mut x = f32::from(offset) + size::INSET;
         let cells: Vec<_> = edition
             .items
             .iter()
             .enumerate()
             .map(|(i, item)| {
-                let thumb = self
-                    .strip_ready
+                let opens_section = i > 0 && edition.items[i - 1].section != item.section;
+                let gap = if i == 0 {
+                    0.
+                } else if opens_section {
+                    16.
+                } else {
+                    6.
+                };
+                x += gap;
+                // Only visible FLAC cells and their immediate neighbors need payloads.
+                let visible = x >= -THUMB * 3. && x <= viewport + THUMB;
+                let embedded = matches!(
+                    item.thumbnail,
+                    Some(crate::artwork::ThumbnailSource::GalleryPicture { .. })
+                );
+                let thumb = (self.strip_ready && (!embedded || visible))
                     .then_some(item.thumbnail.as_ref())
                     .flatten()
                     .and_then(|source| CoverThumbnail::get(source, THUMB * 2., window, cx))
@@ -1535,14 +1697,15 @@ impl ArtworkViewer {
                     s.width.0 as f32 / (s.height.0 as f32).max(1.)
                 });
                 let width = (THUMB * aspect).clamp(THUMB * 0.6, THUMB * 2.2).round();
+                x += width;
                 let selected = i == self.current;
-                let opens_section = i > 0 && edition.items[i - 1].section != item.section;
                 let select = viewer.clone();
                 let menu = viewer.clone();
+                let target = edition.clone();
                 div()
                     .id(("artwork-thumb", i))
                     .flex_shrink_0()
-                    .when(i > 0, |d| d.ml(px(if opens_section { 16. } else { 6. })))
+                    .ml(px(gap))
                     .w(px(width))
                     .h(px(THUMB))
                     .rounded(px(3.))
@@ -1583,10 +1746,14 @@ impl ArtworkViewer {
                             v.select(i, cx);
                         })
                     })
-                    .context_menu(move |m, w, cx| image_actions(&menu, i, m, w, cx))
+                    .context_menu(move |m, w, cx| {
+                        image_actions(&menu, Some(target.clone()), i, m, w, cx)
+                    })
             })
             .collect();
         let strip = self.strip.clone();
+        let measured = strip.clone();
+        let reader = viewer.downgrade();
         Some(
             div()
                 .id("artwork-strip")
@@ -1604,6 +1771,13 @@ impl ArtworkViewer {
                         .items_center()
                         .overflow_x_scroll()
                         .track_scroll(&self.strip)
+                        .on_prepaint(move |_, w, _| {
+                            if offset != measured.offset().x {
+                                w.on_next_frame(move |_, cx| {
+                                    let _ = reader.update(cx, |_, cx| cx.notify());
+                                });
+                            }
+                        })
                         .on_scroll(move |e: &ScrollEvent, _, cx| {
                             // A wheel turns the strip sideways.
                             if let ScrollDelta::Lines(lines) = e.delta
@@ -1653,8 +1827,10 @@ impl Render for ArtworkViewer {
                 }
             })
             .child(self.header(width, cx))
-            .child(self.stage_element(window, cx))
-            .when(strip, |d| d.children(self.strip_element(window, cx)))
+            .when(self.presented, |d| d.child(self.stage_element(window, cx)))
+            .when(self.presented && strip, |d| {
+                d.children(self.strip_element(window, cx))
+            })
     }
 }
 

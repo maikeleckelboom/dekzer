@@ -36,7 +36,7 @@ pub(crate) struct Item {
     pub caption: String,
     /// A JPEG or PNG the delivery can render.
     pub image: bool,
-    /// The cached thumbnail of an external raster, observed once on the worker.
+    /// A revision-bound source for the shared thumbnail cache.
     pub thumbnail: Option<ThumbnailSource>,
     /// Width over height before the pixels arrive: a spread of two pages is
     /// wide, most other scans are close to square.
@@ -64,13 +64,16 @@ impl Edition {
                     section,
                     caption: caption(asset),
                     image,
-                    thumbnail: (image && asset.picture.is_none())
-                        .then(|| ThumbnailSource::scoped(&gallery.folder, &asset.path))
-                        .flatten(),
-                    aspect: match asset.role() {
-                        Role::BookletPage { first, last } if last > first => 2.,
-                        Role::Back | Role::Inlay => 1.25,
-                        _ => 1.,
+                    thumbnail: gallery.thumbnail(asset),
+                    aspect: match &asset.picture {
+                        Some(p) if p.declared_width > 0 && p.declared_height > 0 => {
+                            p.declared_width as f32 / p.declared_height as f32
+                        }
+                        _ => match asset.role() {
+                            Role::BookletPage { first, last } if last > first => 2.,
+                            Role::Back | Role::Inlay => 1.25,
+                            _ => 1.,
+                        },
                     },
                 }
             })
@@ -207,7 +210,14 @@ pub(crate) fn caption(asset: &Asset) -> String {
 pub(crate) fn rendition_for(edge: f32, original: Option<u32>) -> Size {
     const PREVIEW: f32 = 1600.;
     const FULLSCREEN: f32 = 3840.;
-    let need = edge / 1.08;
+    // At native size the rendition must contain every source pixel.
+    let need = original.map_or(edge / 1.08, |o| {
+        if edge + 0.01 >= o as f32 {
+            o as f32
+        } else {
+            edge / 1.08
+        }
+    });
     let by_need = if need <= PREVIEW {
         Size::Preview
     } else if need <= FULLSCREEN {
@@ -243,15 +253,22 @@ pub(crate) const MARGIN: f32 = 16.;
 /// the image point, in fractions of its width and height, at the stage's
 /// center.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Zoom {
+    Fit,
+    Actual,
+    Relative(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct View {
-    pub zoom: f32,
+    zoom: Zoom,
     pub center: (f32, f32),
 }
 
 impl Default for View {
     fn default() -> Self {
         Self {
-            zoom: 1.,
+            zoom: Zoom::Fit,
             center: (0.5, 0.5),
         }
     }
@@ -266,7 +283,7 @@ pub(crate) struct Placement {
 
 impl View {
     pub fn is_fit(&self) -> bool {
-        self.zoom <= 1.0001
+        self.zoom == Zoom::Fit
     }
 
     /// Logical pixels per source pixel for a fitted image.
@@ -286,11 +303,19 @@ impl View {
 
     /// The zoom that shows one source pixel on one device pixel.
     pub fn actual(image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
-        (1. / device / Self::fit_scale(image, stage, device)).max(1.)
+        1. / device / Self::fit_scale(image, stage, device)
+    }
+
+    fn scale(&self, image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
+        match self.zoom {
+            Zoom::Fit => Self::fit_scale(image, stage, device),
+            Zoom::Actual => 1. / device,
+            Zoom::Relative(factor) => Self::fit_scale(image, stage, device) * factor,
+        }
     }
 
     pub fn place(&self, image: (f32, f32), stage: (f32, f32), device: f32) -> Placement {
-        let scale = Self::fit_scale(image, stage, device) * self.zoom;
+        let scale = self.scale(image, stage, device);
         let size = (image.0 * scale, image.1 * scale);
         let center = clamp_center(self.center, size, stage);
         Placement {
@@ -311,13 +336,34 @@ impl View {
         stage: (f32, f32),
         device: f32,
     ) {
+        let fit = Self::fit_scale(image, stage, device);
+        let relative = (self.scale(image, stage, device) / fit * factor).clamp(
+            Self::actual(image, stage, device).min(1.),
+            Self::max_zoom(image, stage, device),
+        );
+        let zoom = if (relative - 1.).abs() < 0.0001 {
+            Zoom::Fit
+        } else {
+            Zoom::Relative(relative)
+        };
+        self.set_zoom(zoom, pointer, image, stage, device);
+    }
+
+    pub fn set_zoom(
+        &mut self,
+        zoom: Zoom,
+        pointer: (f32, f32),
+        image: (f32, f32),
+        stage: (f32, f32),
+        device: f32,
+    ) {
         let before = self.place(image, stage, device);
         let under = (
             (pointer.0 - before.origin.0) / before.size.0,
             (pointer.1 - before.origin.1) / before.size.1,
         );
-        self.zoom = (self.zoom * factor).clamp(1., Self::max_zoom(image, stage, device));
-        let scale = Self::fit_scale(image, stage, device) * self.zoom;
+        self.zoom = zoom;
+        let scale = self.scale(image, stage, device);
         let size = (image.0 * scale, image.1 * scale);
         self.center = clamp_center(
             (
@@ -444,6 +490,8 @@ mod tests {
         assert_eq!(rendition_for(2100., Some(5700)), Size::Fullscreen);
         assert_eq!(rendition_for(6000., Some(5700)), Size::Original);
         // A small original is complete in the smallest class that holds it.
+        assert_eq!(rendition_for(1650., Some(1650)), Size::Fullscreen);
+        assert_eq!(rendition_for(3900., Some(3900)), Size::Original);
         assert_eq!(rendition_for(6000., Some(1400)), Size::Preview);
         assert_eq!(rendition_for(6000., Some(3000)), Size::Fullscreen);
         assert!(rank(Size::Original) > rank(Size::Fullscreen));
@@ -477,13 +525,16 @@ mod tests {
         assert!((placed.origin.1 + placed.size.1 - stage.1).abs() < 1.);
         // Zoom is bounded on both ends.
         view.zoom_at(1e6, pointer, image, stage, device);
-        assert_eq!(view.zoom, View::max_zoom(image, stage, device));
+        assert_eq!(
+            view.zoom,
+            Zoom::Relative(View::max_zoom(image, stage, device))
+        );
         view.zoom_at(1e-6, pointer, image, stage, device);
         assert!(view.is_fit());
         assert_eq!(view.place(image, stage, device), fit);
         // Actual pixels shows one source pixel per device pixel.
         let actual = View {
-            zoom: View::actual(image, stage, device),
+            zoom: Zoom::Actual,
             ..View::default()
         };
         assert!((actual.device_edge(image, stage, device) - 5700.).abs() < 1.);
@@ -492,5 +543,11 @@ mod tests {
         assert_eq!(label.size, (868., 868.));
         let label = View::default().place((300., 300.), (1400., 900.), 1.);
         assert_eq!(label.size, (600., 600.));
+        for device in [1., 1.25, 1.5, 2.] {
+            assert_eq!(
+                actual.device_edge((300., 200.), (1400., 900.), device),
+                300.
+            );
+        }
     }
 }

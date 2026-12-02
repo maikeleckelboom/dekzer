@@ -211,6 +211,7 @@ pub struct Browser {
     pub(crate) router: Option<Entity<crate::panels::Router>>,
     /// The page's artwork, shown in place of its tracks.
     pub(crate) artwork: Option<Artwork>,
+    pub(crate) presented: bool,
 }
 
 /// A release page's artwork reader, and the image to show once the page's
@@ -583,6 +584,7 @@ impl Browser {
             pane: None,
             router: None,
             artwork: None,
+            presented: false,
         }
     }
     pub(crate) fn navigation_ticket(&self) -> Ticket {
@@ -651,7 +653,11 @@ impl Browser {
         });
     }
     pub fn list_focus(&self, cx: &App) -> FocusHandle {
-        if self.listing_tree() {
+        if self.is_page()
+            && let Some(reader) = &self.artwork
+        {
+            reader.viewer.read(cx).focus_handle()
+        } else if self.listing_tree() {
             self.tree.read(cx).focus_handle(cx)
         } else if self.listing_shelf() {
             self.discs.read(cx).focus_handle(cx)
@@ -753,7 +759,10 @@ impl Browser {
             ViewerEvent::Changed => cx.emit(ViewChanged),
             ViewerEvent::Follow(_) => {}
         });
-        viewer.read(cx).focus_handle().focus(window, cx);
+        viewer.update(cx, |v, cx| v.set_presented(self.presented, cx));
+        if self.presented {
+            viewer.read(cx).focus_handle().focus(window, cx);
+        }
         self.artwork = Some(Artwork {
             viewer,
             path,

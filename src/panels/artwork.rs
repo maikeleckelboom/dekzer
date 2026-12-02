@@ -5,7 +5,7 @@ pub(crate) mod viewer;
 
 use super::{Home, Instances, PaneContent, PanelType, Services};
 use crate::{
-    artwork::subject::{self, Request},
+    artwork::subject::Request,
     player::{Player, PlayerEvent},
 };
 use gpui_kit::{prelude::*, *};
@@ -101,6 +101,9 @@ impl ArtworkPanel {
     }
 
     fn set_following(&mut self, follow: bool, cx: &mut Context<Self>) {
+        if !follow && self.viewer.read(cx).pin().is_none() {
+            return;
+        }
         self.pinned = !follow;
         self.viewer
             .update(cx, |v, cx| v.set_follow(Some(follow), cx));
@@ -119,25 +122,12 @@ impl ArtworkPanel {
         let track = self.player.read(cx).status.track.clone();
         self.viewer.update(cx, |v, cx| {
             let Some(track) = track else {
-                if v.has_release() || v.title().is_empty() {
+                if v.has_release() || !v.is_idle() {
                     v.clear("Play a release to see its artwork.", cx);
                 }
                 return;
             };
-            if subject::anchor(&track).is_some_and(|folder| v.holds(folder)) {
-                return;
-            }
-            let title = if track.album.is_empty() {
-                track.title.clone()
-            } else {
-                track.album.clone()
-            };
-            v.open(
-                Request::Track { track, scope: None },
-                title,
-                Start::Front,
-                cx,
-            );
+            v.follow_track(track, cx);
         });
     }
 
