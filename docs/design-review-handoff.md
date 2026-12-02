@@ -77,7 +77,13 @@ In a mixed catalog release, the reader opened with one external image. Choosing 
 
 Embedded reader discovery uses catalog file IDs. Unregistered folders retain external artwork browsing. Direct-folder embedded delivery would require a new verified occurrence identity.
 
-**Next action.** Owner review and trusted integration branch promotion for PR #82. Cue Points follows integration.
+The artwork reader was integrated through PR #83.
+
+## Cue Points
+
+The optional docked panel now follows the playing Track or Full CD. Its chronological list shares verified edits and seeks with the waveforms. Single-click cue navigation, millisecond timestamps, numbered defaults, color swatches, and in-panel source-frame editing support preparation alongside playback. [Interaction and native qualification](musical-markers-ui.md)
+
+**Next action.** Review the Cue Points PR for integration. Analysis Experience follows integration.
 
 ## Evidence
 

@@ -88,6 +88,7 @@ Each panel type declares its operating width and content height. The dock adds t
 | Queue / Queue History | 176 × 132 | Title and duration in a compact list |
 | Listening History / Listening Statistics | 272 × 276 / 224 × 200 | Wrapped period controls, search or rankings and result content |
 | Spectrogram / Spectrum / Stereo Field | 208 × 164 / 224 × 164 / 176 × 164 | Settings and measurement header above the plot |
+| Cue Points | 224 × 176 | Track or program title, add action, chronological rows and a scrollable inline editor |
 | Waveform | 256 × 144 | Zoom, Follow playback and the waveform lane |
 
 A group reserves the largest width and height of its visible members, including inactive tabs. A horizontal split adds child widths and takes the tallest child. A vertical split adds heights and takes the widest child. Handles overlay their shared edges. All-hidden groups occupy zero space. A divider keeps the point where the pointer grabbed it. When its nearest neighbor reaches its minimum, further travel can take space from the next visible sibling. Returning to the press position within the same drag restores the starting proportions.
@@ -137,6 +138,8 @@ The player is one dark surface, the black the waveform renderer clears to, so th
 
 Use list-oriented Queue and History views, readable statistics, and common header, axis and control roles for analyzers. Keep playback, DSP, asynchronous loading, cache ownership and personal-library persistence under their existing domain owners. [Workspace architecture](listening-workspace.md) · [Musical timeline](musical-timeline.md)
 
+The optional Cue Points panel follows the player's Track or Full CD scope. A chronological row shows the cue name, saved color and elapsed time. Full CD adds the owning chapter. Activating a row jumps to that moment. Edits stay inside the panel, and the same color marks the frame on the compact and detailed waveforms. [Cue Points controls](musical-markers-ui.md)
+
 The accepted analysis experience puts per-track details in a popover anchored to an optional analysis status cell in the existing Music Browser. Global analysis shows aggregate and request-level information. Use the existing browser to reveal affected tracks and manage them. The analysis experience is awaiting frontend implementation.
 
 ## Accepted frontend work awaiting implementation
@@ -149,7 +152,6 @@ The accepted analysis experience puts per-track details in a popover anchored to
 | Semantic Tree | The current Tree uses virtualized rows and a configurable table layout. The indexed tree already groups verified releases and discs. | Present a name-first hierarchy with disclosures and contextual metadata. Keep physical folders in Files and verified release, disc and track relationships in Library. Preserve keyboard navigation, selection and reveal. |
 | Playhead | The player waveform has a moving playhead. A following docked waveform holds its playhead centered. | Use a clearly identifiable playhead treatment in the seek slider and optional waveform. Keep the actual playback position distinct from cue points and temporary seek previews, with position driven by the shared playback clock. Preserve the centered playhead during docked waveform follow. |
 | Seek slider and waveform | The player shows a waveform lane. Dedicated Waveform panels are available in the workspace. | Make the seek slider the default transport surface and the player waveform optional. Both presentations share the same position, scope and seek behavior. |
-| Cue Points | Track-owned cue points and waveform marker actions are available. | Complete the Cue Points presentation using the existing marker actions and seek contract. [Frontend contract](marker-artwork-frontend.md#cue-points) |
 | Analysis status cell, track popover and global presentation | The analysis observation backend is implemented. The analysis status cell, track popover and global presentation await frontend implementation. [Integrated revision and qualification](https://github.com/maikeleckelboom/dekzer/pull/75) | Add the Music Browser status cell and its track popover, with aggregate and request-level presentation globally. [Frontend contract](analysis-observation-frontend.md) |
 
 ### Verify/refine
