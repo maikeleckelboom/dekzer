@@ -37,6 +37,12 @@ Tracks keep to one line. A compilation's artists take a column of their own besi
 
 [A collection's releases with their CDs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/release-overview.png)
 
+## Reading artwork
+
+Click the cover or choose **Artwork** on a release or CD page. A release opens at its front and a CD opens at its disc section when available. Choose a section or thumbnail, or use the arrow keys to turn pages. A two-page scan stays together. Use **1** for actual size, **0** to fit, and Escape to return to fit or close the reader. **Play** and **Play CD** start playback from the track page.
+
+Choose **Show in Artwork Panel** in the reader menu to keep the current image beside the tracks. **Follow playback** switches the panel to the playing release. The reader also opens artwork from an unregistered folder. Catalog releases support saved cover and role edits.
+
 ## Release surface comparisons
 
 Windows captures at 150 % on a private desktop with silent output and an isolated profile show *Thunderdome – Hardcore Will Never Die 'The Best Of'* from the listener's collection: three CUE-backed CDs, 85 tracks, a disc label per CD and a booklet. The music was only read. Widths are the browser's logical pixels.

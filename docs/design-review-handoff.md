@@ -48,7 +48,6 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 
 **Open items.**
 
-- **Booklet and gallery.** The identity is where artwork browsing belongs: front, back, disc labels and booklet pages for an indexed release, opening a reader view in the browser rather than a dialog. The gallery and delivery contracts exist; no frontend uses them yet. This is the proposed next mission.
 - **Sub-second lead-ins.** EAC rips carry a 32-frame `INDEX 00`, listed as `Disc lead-in 0:00` on every CD. Hiding lead-ins shorter than a second from listings, while Play CD still plays them, needs a decision because it changes what rows a CD lists.
 - **Reveal position.** **All CDs** from a CD selects its divider at the nearest edge of the view; the top would read better.
 - **Playlist pages** lead with their own header. Whether they adopt the identity column needs a decision.
@@ -62,7 +61,17 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 - **Shuffle semantics.** The identity's **Shuffle** reuses the panel menu's **Shuffle All**: it shuffles the rows shown, so a filter limits it and CUE lead-ins join the shuffle. Decide whether a program shuffle should leave lead-ins out and whether it should follow the filter.
 - **Workspace-wide checks.** Earlier mission checks used the root package. Run `--workspace` for tests and Clippy, as the hosted job does, in every local qualification.
 
-**Next action.** Decide on the open items, then plan the booklet reader against [the gallery contract](marker-artwork-frontend.md#open-an-edition-or-disc).
+### Artwork reader qualification
+
+The release cover now opens the reader. A private Windows desktop at 144 DPI exercised *Thunderdome – Hardcore Will Never Die 'The Best Of'* (three CDs, 22 artwork items) and *Thunderdome X – Sucking For Blood* (two CDs, 23 items). Both optimized runs used disposable profiles and silent output. Each opened a booklet spread, switched between fit and actual size, toggled slideshow, pinned the page beside the tracks and switched to following playback. The working set after the track change was 349 MiB and 355 MiB respectively. The 279 × 322 pixel sample at the center of each back cover stayed identical across Next. [Booklet spread](evidence/artwork-reader/booklet-spread.webp) · [Artwork following playback](evidence/artwork-reader/follow-playback.webp)
+
+The initial following panel showed only CD 1's image on the three-CD release. The corrected lookup verifies the playing disc belongs to the grouped edition before admitting shared packaging. A regression also exercises the fallback when a second edition shares the parent. The unoptimized first run exceeded a 30-second cover wait on the large scans. Both optimized runs displayed the full renditions.
+
+The indexed fixture exercised cover activation by click, Enter and Space, Escape back to the paused release, the 21-entry playback queue and live cover edits on the page and player. Both native journeys passed. Local verification also passed 392 locked workspace tests (34 opt-in tests ignored), formatting, all-target all-feature warnings-denied Clippy, naming, American English, Python regressions and the production release build.
+
+**Deferred.** Embedded FLAC thumbnails use placeholders, manual booklet reordering remains a backend operation, and the following panel takes its title from the playing track's album tag.
+
+**Next action.** Review the artwork qualification and approve integration before starting Cue Points.
 
 ## Evidence
 

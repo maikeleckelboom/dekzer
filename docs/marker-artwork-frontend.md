@@ -1,6 +1,6 @@
 # Frontend integration for cue points and release artwork
 
-Use the design specification for the accepted frontend work that still awaits implementation. This handoff documents the current cue point and artwork contracts. [Frontend implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation)
+The Music Browser reader and Artwork panel use the gallery contracts below. The Cue Points frontend is the next mission. [Artwork reader](releases.md#reading-artwork) · [Frontend implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation)
 
 ## Cue points
 
