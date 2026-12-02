@@ -10,6 +10,8 @@ pub use observation::{
     TrackObservation, TrackRequest, WorkCount, WorkIdentity,
 };
 mod pcm;
+mod previews;
+pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
 mod requests;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
@@ -104,6 +106,7 @@ pub enum Control {
 
 struct Inner {
     db: Mutex<Connection>,
+    previews: Mutex<previews::ResidentPreviews>,
     observation_db: Mutex<Option<Connection>>,
     profile: PathBuf,
     limits: Limits,
@@ -184,6 +187,7 @@ impl Coordinator {
         store::trim_cache(&mut db, limits.cache_bytes)?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
+            previews: Mutex::default(),
             observation_db: Mutex::new(None),
             profile: profile.to_owned(),
             limits,
@@ -451,6 +455,18 @@ pub struct Lease {
     output: Output,
 }
 impl Lease {
+    pub fn poll_preview(&self, known: Option<&CatalogPreview>) -> Result<Option<Arc<Thumbnail>>> {
+        ensure!(
+            self.output == Output::SpectralPreview,
+            "Lease is for a different product"
+        );
+        if let Some(preview) = self.owner.verified_preview(&self.target, known)? {
+            return Ok(Some(preview));
+        }
+        self.check()?;
+        Ok(None)
+    }
+
     pub fn poll_overview(&self) -> Result<Option<EvidencePage>> {
         ensure!(
             self.output == Output::WaveformOverview,

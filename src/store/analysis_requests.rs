@@ -1,7 +1,7 @@
 //! Catalog scope snapshots for explicit analysis. Materialize only locators in
 //! SQLite's file-backed TEMP database, then release the catalog snapshot before
 //! touching media. Consecutive members reuse one verified stream and CUE sheet.
-mod bindings;
+pub(super) mod bindings;
 
 use super::{
     musical_owners::{self, OwnerKind},

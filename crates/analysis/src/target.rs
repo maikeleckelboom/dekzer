@@ -10,7 +10,7 @@ use waveform_core::{
 };
 
 /// A CUE program describes an interval in 75-Hz ticks. The default is the whole stream.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CueSpan {
     pub start: u64,
     pub end: Option<u64>,
@@ -31,6 +31,7 @@ pub struct BoundSource {
     pub(crate) path: PathBuf,
     pub(crate) container: [u8; 32],
     pub(crate) stream: Stream,
+    default_stream: bool,
 }
 
 impl BoundSource {
@@ -64,6 +65,7 @@ impl BoundSource {
         Ok(Self {
             path: path.into(),
             container: *verified.revision().as_bytes(),
+            default_stream: stream.is_none(),
             stream: Stream {
                 scheme: audio.scheme().into(),
                 audio: *audio.as_bytes(),
@@ -85,17 +87,8 @@ impl BoundSource {
     }
 
     pub fn target(&self, span: CueSpan) -> Result<Target> {
-        let frame = |tick| -> Result<u64> {
-            media_core::frame_at_cd_tick(tick, self.stream.rate)
-                .context("CD timecode exceeds the stream timeline")
-        };
-        self.frames(
-            frame(span.start)?,
-            span.end
-                .map(frame)
-                .transpose()?
-                .unwrap_or(self.stream.frames),
-        )
+        let spec = self.stream.span(span)?;
+        self.frames(spec.first, spec.end)
     }
 
     pub fn frames(&self, first: u64, end: u64) -> Result<Target> {
@@ -106,6 +99,7 @@ impl BoundSource {
         Ok(Target {
             path: self.path.clone(),
             container: self.container,
+            default_stream: self.default_stream,
             spec: Spec {
                 stream: self.stream.clone(),
                 first,
@@ -120,6 +114,7 @@ impl BoundSource {
 pub struct Target {
     pub(crate) path: PathBuf,
     pub(crate) container: [u8; 32],
+    pub(crate) default_stream: bool,
     pub(crate) spec: Spec,
 }
 impl Target {
@@ -137,6 +132,26 @@ pub(crate) struct Spec {
     pub stream: Stream,
     pub first: u64,
     pub end: u64,
+}
+
+impl Stream {
+    pub(crate) fn span(&self, span: CueSpan) -> Result<Spec> {
+        let frame = |tick| {
+            media_core::frame_at_cd_tick(tick, self.rate)
+                .context("CD timecode exceeds the stream timeline")
+        };
+        let first = frame(span.start)?;
+        let end = span.end.map(frame).transpose()?.unwrap_or(self.frames);
+        ensure!(
+            first < end && end <= self.frames,
+            "Interval exceeds the selected stream timeline"
+        );
+        Ok(Spec {
+            stream: self.clone(),
+            first,
+            end,
+        })
+    }
 }
 
 impl Spec {

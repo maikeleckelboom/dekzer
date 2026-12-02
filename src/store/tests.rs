@@ -739,7 +739,9 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     let path = dir.path().join("first.wav");
     fs::write(&path, tagged_wave(b"Misspelt", 500)).unwrap();
     index(&mut s, root);
-    let old = all(&s, Scope::Library(Some(root)))[0].id;
+    let original = all(&s, Scope::Library(Some(root))).remove(0);
+    let old = original.id;
+    let preview = original.catalog_preview().unwrap();
     s.set_liked(&[old], true).unwrap();
     s.set_rating(&[old], 4).unwrap();
     let mix = s.create_playlist("Mix", &[old, old]).unwrap();
@@ -763,7 +765,9 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     let moved = dir.path().join("renamed.wav");
     fs::rename(path, &moved).unwrap();
     assert_eq!(index(&mut s, root).relocated, 1);
-    assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
+    let relocated = all(&s, Scope::Library(Some(root))).remove(0);
+    assert_eq!(relocated.id, old);
+    assert_eq!(relocated.catalog_preview().unwrap(), preview);
 
     // Keep the same object, size, tag, prefix and modification timestamp.
     // Change one byte outside every sampled region and the 64 KiB prefix.
@@ -781,6 +785,7 @@ fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
     let current = all(&s, Scope::Library(Some(root)));
     assert_eq!(current.len(), 1);
     assert_ne!(current[0].id, old);
+    assert_ne!(current[0].catalog_preview().unwrap(), preview);
     assert_eq!(s.entries(mix).unwrap(), positions);
     assert!(all(&s, Scope::Playlist(mix)).iter().all(|r| !r.available));
     assert_eq!(
@@ -910,6 +915,7 @@ fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
     assert_eq!(before.id, after.id);
     assert_eq!(before.audio_scheme.as_deref(), Some("mp3-audio-sha256-v1"));
     assert_eq!(before.audio, after.audio);
+    assert_eq!(before.catalog_preview(), after.catalog_preview());
     assert_ne!(before.cover_revision(0), after.cover_revision(0));
 
     store.remove_root(root).unwrap();

@@ -333,6 +333,29 @@ pub struct Listing {
 }
 
 impl Store {
+    /// Resolve folder rows only when the catalog still names this source and CUE interval.
+    pub(crate) fn preview_rows(&self, tracks: &[Arc<Track>]) -> Result<Vec<Option<Row>>> {
+        let ids = tracks
+            .iter()
+            .map(|track| self.find(&super::Locator::of(track)))
+            .collect::<Result<Vec<_>>>()?;
+        let wanted = ids.iter().flatten().copied().collect::<Vec<_>>();
+        let rows: HashMap<_, _> = self
+            .rows(Scope::Library(None), &wanted)?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+        Ok(ids
+            .into_iter()
+            .zip(tracks)
+            .map(|(id, track)| {
+                rows.get(&id?)
+                    .filter(|row| super::Locator::of(&row.track) == super::Locator::of(track))
+                    .cloned()
+            })
+            .collect())
+    }
+
     /// The ordered keys of a view.
     #[cfg(test)]
     pub fn keys(&self, q: &Query) -> Result<Vec<i64>> {
@@ -749,7 +772,8 @@ impl Store {
                 "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.first_tick, t.last_tick,
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
-                    s.verified_container, s.audio_scheme, s.verified_audio, t.album_id, credit.name, t.format
+                    s.verified_container, s.audio_scheme, s.verified_audio, t.album_id, credit.name, t.format,
+                    s.id, a.id, a.verified_container
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN artists credit ON credit.id = t.album_artist_id
                  WHERE {key} IN ({marks}) {scope_filter}"
@@ -786,6 +810,10 @@ impl Store {
                     album: r.get(21)?,
                     root: r.get(16)?,
                     source_root: r.get(17)?,
+                    source_id: r.get(24)?,
+                    anchor_id: r.get(25)?,
+                    part,
+                    sheet_revision: r.get(26)?,
                     container: r.get(18)?,
                     audio_scheme: r.get(19)?,
                     audio: r.get(20)?,

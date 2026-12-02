@@ -86,6 +86,18 @@ def with_column(config):
     return config
 
 
+def exclusive_audio(path):
+    kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+    kernel.CreateFileW.restype = W.HANDLE
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+    if handle in (None, C.c_void_p(-1).value):
+        error = C.windll.kernel32.GetLastError()
+        if error in (32, 33):
+            return None
+        raise C.WinError(error)
+    return handle
+
+
 def scheduler(exe, test_exe, output):
     profile = output / "scheduler"
     profile.mkdir()
@@ -136,11 +148,7 @@ def scheduler(exe, test_exe, output):
         group["children"] += (panel("queue", 4),)
         (profile / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
         stages = profile / "stages.csv"
-        kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
-        kernel.CreateFileW.restype = W.HANDLE
-        handle = kernel.CreateFileW(str(recording_path), 0x80000000, 0, None, 3, 0x80, None)
-        if handle in (None, C.c_void_p(-1).value):
-            raise C.WinError()
+        handle = until(lambda: exclusive_audio(recording_path), "private source lock")
         try:
             with (profile / "player.log").open("wb") as log:
                 app = subprocess.Popen([exe, "--qualify-silent"], stdout=log, stderr=log,
@@ -290,6 +298,25 @@ def check_restoration(app, hwnd, player, folder, output):
     return dict(pixels_restored=True, reanalysis_of_returning_row=False)
 
 
+def painted_waveform(hwnd, title):
+    controls = named_controls(hwnd)
+    row = next((control for control in controls if control["name"] == title), None)
+    if row is None:
+        return None
+    cell = next((control for control in controls
+                 if control["name"] == "Waveform ready" and control["y"] == row["y"]), None)
+    if cell is None:
+        return None
+    frame = W.RECT()
+    if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
+        raise C.WinError()
+    x, y = cell["x"] - frame.left, cell["y"] - frame.top
+    pixels = print_window(hwnd).crop((x + 12, y + 3, x + cell["width"] - 12, y + cell["height"] - 3))
+    colored = sum(count for count, color in pixels.getcolors(pixels.width * pixels.height)
+                  if max(color) >= 70 and max(color) - min(color) >= 12)
+    return (cell, pixels) if colored >= pixels.width else None
+
+
 def playlist_return(exe, test_exe, output):
     profile = output / "playlist"
     title = "Opening Notes"
@@ -328,21 +355,7 @@ def playlist_return(exe, test_exe, output):
             return {c["name"]: c for c in controls if artist and c["y"] == artist["y"] and c["kind"] == "DataItem"}
 
         def preview():
-            controls = named_controls(hwnd)
-            row = next((c for c in controls if c["name"] == title), None)
-            if row is None:
-                return None
-            cell = next((c for c in controls if c["name"] == "Waveform ready" and c["y"] == row["y"]), None)
-            if cell is None:
-                return None
-            frame = W.RECT()
-            assert not C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame))
-            x, y = cell["x"] - frame.left, cell["y"] - frame.top
-            pad = round(12 * d)
-            pixels = print_window(hwnd).crop((x + pad, y + 3, x + cell["width"] - pad, y + cell["height"] - 3))
-            colored = sum(count for count, color in pixels.getcolors(pixels.width * pixels.height)
-                          if max(color) >= 70 and max(color) - min(color) >= 12)
-            return (cell, pixels) if colored >= pixels.width else None
+            return painted_waveform(hwnd, title)
 
         wait_for(app, title)
         until(preview, "the first playlist waveform")
@@ -380,11 +393,18 @@ def playlist_return(exe, test_exe, output):
         until(lambda: headers()["Artist"]["width"] > released["Artist"]["width"], "wider pane shares spare room")
         resize(hwnd, 1060, 760)
         until(lambda: headers() == released, "narrow pane restores divider positions")
-        click(app, "Evening Session")
-        wait_for(app, "Evening Session", role="TabItem")
-        click(app, "Preview Return", role="Button")
-        wait_for(app, title)
-        assert headers() == released, "Navigation changed the saved column geometry"
+        locked = until(lambda: exclusive_audio(profile / "Presentation Library" / f"{title}.wav"),
+                       "private lock on the analyzed track")
+        try:
+            click(app, "Evening Session")
+            wait_for(app, "Evening Session", role="TabItem")
+            click(app, "Preview Return", role="Button")
+            wait_for(app, title)
+            assert headers() == released, "Navigation changed the saved column geometry"
+            _, navigated = until(preview, "playlist waveform without source access")
+            assert pixels.tobytes() == navigated.tobytes()
+        finally:
+            kernel.CloseHandle(locked)
     except BaseException:
         if hwnd:
             (output / "playlist-controls.json").write_text(json.dumps(named_controls(hwnd), indent=2), encoding="utf-8")
@@ -407,6 +427,15 @@ def playlist_return(exe, test_exe, output):
         wait_for(app, title)
         until(lambda: headers() == released, "restarted playlist geometry")
         until(preview, "restarted playlist waveform pixels")
+        resize(hwnd, 1600, 760)
+        def toggle_waveform():
+            header = headers()["Title"]
+            right_click(hwnd, W.POINT(header["x"] + header["width"] // 2, header["y"] + header["height"] // 2))
+            click(app, "Waveform", role="MenuItem")
+        toggle_waveform()
+        until(lambda: "Waveform" not in headers(), "hidden waveform column")
+        toggle_waveform()
+        until(preview, "painted waveform after restoring the column")
     except BaseException:
         if hwnd:
             (output / "playlist-restart-controls.json").write_text(json.dumps(named_controls(hwnd), indent=2), encoding="utf-8")
@@ -415,7 +444,8 @@ def playlist_return(exe, test_exe, output):
     finally:
         close(app)
     return dict(dpi=dpi, before=before, held=held, released=released, saved=saved_layout,
-                pixels_restored=True, repeated_preview_work=False, restart_restored=True)
+                pixels_restored=True, repeated_preview_work=False, restart_restored=True,
+                restored_with_source_locked=True, restored_with_column=True)
 
 
 def journey(exe, output, test_exe):
@@ -452,8 +482,15 @@ def journey(exe, output, test_exe):
             resize(hwnd, 1440, 900)
             until(lambda: len(rows(database)) >= 5, "five persisted visible thumbnails")
             player = NativePlayer(hwnd, stages)
-            event = "thumbnail_cached" if phase == "warm" else "thumbnail_ready"
-            until(lambda: player.stage(event) or None, event)
+            if phase == "replacement":
+                digest = hashlib.sha256(replaced.read_bytes()).digest()
+                until(lambda: any(Path(row[0]) == replaced and row[3] == digest for row in rows(database)),
+                      "a committed waveform for the replacement")
+                _, pixels = until(lambda: painted_waveform(hwnd, "Piece 000"), "replacement waveform pixels")
+                pixels.save(output / "replacement-waveform.png")
+            else:
+                event = "thumbnail_cached" if phase == "warm" else "thumbnail_ready"
+                until(lambda: player.stage(event) or None, event)
             wait_for(app, "Waveform ready")
             if phase == "warm":
                 assert not player.stage("thumbnail_ready")
@@ -509,8 +546,6 @@ def journey(exe, output, test_exe):
             assert len(observed) < 100 and report[phase]["largest_record"] <= 38 * 1024, report
             if phase == "warm":
                 assert report[phase]["events"].get("thumbnail_cached", 0) > 0
-            if phase == "replacement":
-                assert any(os.fsdecode(r[0]).endswith("Piece 000.wav") and r[3] == hashlib.sha256(replaced.read_bytes()).digest() for r in observed)
         except BaseException:
             if hwnd:
                 capture(hwnd, output / f"{phase}-failure.png")

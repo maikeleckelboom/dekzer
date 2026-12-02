@@ -66,6 +66,15 @@ pub enum TagRead {
 }
 
 impl Track {
+    pub(crate) fn analysis_span(&self) -> analysis_core::CueSpan {
+        self.disc
+            .as_ref()
+            .map_or_else(Default::default, |d| analysis_core::CueSpan {
+                start: d.start,
+                end: d.end,
+            })
+    }
+
     pub fn file(path: PathBuf) -> Self {
         Self {
             library_id: None,
