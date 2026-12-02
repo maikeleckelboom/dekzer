@@ -1,10 +1,10 @@
-//! Small native list and editor for the Cue Points commands.
+//! In-panel editor. Keep the captured row and draft until the write succeeds.
 use super::*;
 use gpui_kit::component::{
-    Sizable, WindowExt,
+    Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     v_flex,
 };
 use std::rc::Rc;
@@ -21,7 +21,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     }
 }
 
-fn action_button(
+pub(super) fn action_button(
     button: Button,
     disabled: bool,
     run: impl Fn(&mut Window, &mut App) + 'static,
@@ -43,146 +43,11 @@ fn action_button(
         )
 }
 
-struct List {
-    player: WeakEntity<Player>,
-    program: Arc<Program>,
-    segment: Option<usize>,
-}
+pub(super) struct Closed;
+impl EventEmitter<Closed> for Form {}
 
-pub(super) fn list(player: Entity<Player>, window: &mut Window, cx: &mut App) {
-    let p = player.read(cx);
-    let Some(program) = p.program.clone() else {
-        return;
-    };
-    let segment = (!p.disc_view()).then_some(p.segment).flatten();
-    let view = cx.new(|cx| {
-        cx.subscribe(&player, |_, _, event, cx| {
-            if matches!(
-                event,
-                PlayerEvent::WaveChanged | PlayerEvent::MarkersChanged
-            ) {
-                cx.notify();
-            }
-        })
-        .detach();
-        List {
-            player: player.downgrade(),
-            program,
-            segment,
-        }
-    });
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Saved Cue Points").child(view.clone())
-    });
-}
-
-impl Render for List {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(player) = self.player.upgrade() else {
-            return div();
-        };
-        let p = player.read(cx);
-        if !p
-            .program
-            .as_ref()
-            .is_some_and(|program| Arc::ptr_eq(program, &self.program))
-            || self.segment.is_some_and(|i| p.segment != Some(i))
-        {
-            return div().child("The playing track changed.");
-        }
-        let Some(at) = p.marker_context() else {
-            return div().child("Cue points unavailable.");
-        };
-        let Some(snapshot) = p.markers.snapshot.clone() else {
-            return div().child(
-                p.markers
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "Loading cue points…".into()),
-            );
-        };
-        let range = self.segment.map_or(0..snapshot.markers.len(), |i| {
-            row_range(&snapshot, i..i + 1)
-        });
-        if range.is_empty() {
-            return div().child("No cue points saved.");
-        }
-        let player = self.player.clone();
-        let program = self.program.clone();
-        let full = self.segment.is_none();
-        div()
-            .h(px((range.len().min(8) as f32) * crate::theme::size::ROW))
-            .child(
-                uniform_list("saved-cue-points", range.len(), move |visible, _, _| {
-                    visible
-                        .map(|index| {
-                            let row = &snapshot.markers[range.start + index];
-                            let segment = &program.segments[row.segment];
-                            let seconds = if full {
-                                row.time as f64 / crate::timeline::SECOND as f64
-                            } else {
-                                (row.marker.frame - segment.frames.start) as f64
-                                    / f64::from(segment.source.rate)
-                            };
-                            let label = if full {
-                                format!("{} · {}", segment.track.title, row.marker.name)
-                            } else {
-                                row.marker.name.clone()
-                            };
-                            let (go, edit) = (player.clone(), player.clone());
-                            let (go_at, edit_at) = (at.clone(), at.clone());
-                            let (go_row, edit_row) = (row.clone(), row.clone());
-                            h_flex()
-                                .h(px(crate::theme::size::ROW))
-                                .w_full()
-                                .gap_2()
-                                .child(div().size(px(8.)).rounded_full().bg(rgb(row.marker.color)))
-                                .child(div().flex_1().min_w_0().truncate().child(label))
-                                .child(format!("{seconds:.3} s"))
-                                .child(action_button(
-                                    Button::new(("go-cue-point", row.marker.id as u64))
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Go")
-                                        .accessibility_label(format!("Go to {}", row.marker.name)),
-                                    false,
-                                    move |w, cx| {
-                                        let _ = go.update(cx, |p, cx| {
-                                            if go_at.current() {
-                                                p.go_to_marker(go_at.clone(), &go_row, cx);
-                                                w.close_dialog(cx);
-                                            }
-                                        });
-                                    },
-                                ))
-                                .child(action_button(
-                                    Button::new(("edit-cue-point", row.marker.id as u64))
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Edit")
-                                        .accessibility_label(format!("Edit {}", row.marker.name)),
-                                    false,
-                                    move |window, cx| {
-                                        if edit_at.current() {
-                                            edit_form(
-                                                edit.clone(),
-                                                edit_at.clone(),
-                                                edit_row.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    },
-                                ))
-                        })
-                        .collect()
-                })
-                .size_full(),
-            )
-    }
-}
-
-struct Form {
+pub(super) struct Form {
+    title: String,
     player: WeakEntity<Player>,
     at: MarkerContext,
     row: ProjectedMarker,
@@ -190,57 +55,78 @@ struct Form {
     frame: Entity<InputState>,
     color: Entity<InputState>,
     pending: bool,
-    complete: bool,
     feedback: Option<String>,
 }
 
-fn edit_form(
-    player: WeakEntity<Player>,
-    at: MarkerContext,
-    row: ProjectedMarker,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let name = cx.new(|cx| InputState::new(window, cx).default_value(row.marker.name.clone()));
-    let frame =
-        cx.new(|cx| InputState::new(window, cx).default_value(row.marker.frame.to_string()));
-    let color = cx
-        .new(|cx| InputState::new(window, cx).default_value(format!("#{:06X}", row.marker.color)));
-    let view = cx.new(|_| Form {
-        player,
-        at,
-        row,
-        name: name.clone(),
-        frame,
-        color,
-        pending: false,
-        complete: false,
-        feedback: None,
-    });
-    window.open_dialog(cx, move |dialog, _, _| {
-        let form = view.downgrade();
-        dialog
-            .title("Edit Cue Point")
-            .child(view.clone())
-            .on_ok(move |_, _, cx| {
-                let _ = form.update(cx, |form, cx| form.save(false, cx));
-                false
-            })
-    });
-    name.update(cx, |input, cx| {
-        input.focus(window, cx);
-        input.select_all(window, cx);
-    });
-}
-
 impl Form {
+    pub(super) fn open(
+        player: &Entity<Player>,
+        at: MarkerContext,
+        row: ProjectedMarker,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let title = player.read(cx).program.as_ref().unwrap().segments[row.segment]
+            .track
+            .title
+            .clone();
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(row.marker.name.clone()));
+        let frame =
+            cx.new(|cx| InputState::new(window, cx).default_value(row.marker.frame.to_string()));
+        let color = cx.new(|cx| {
+            InputState::new(window, cx).default_value(format!("#{:06X}", row.marker.color))
+        });
+        name.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.new(|cx| {
+            for input in [&name, &frame, &color] {
+                cx.subscribe(input, |form: &mut Self, input, event, cx| match event {
+                    InputEvent::PressEnter { .. } => form.save(false, cx),
+                    InputEvent::Change if input == form.color => cx.notify(),
+                    _ => {}
+                })
+                .detach();
+            }
+            Self {
+                player: player.downgrade(),
+                at,
+                row,
+                title,
+                name,
+                frame,
+                color,
+                pending: false,
+                feedback: None,
+            }
+        })
+    }
+
+    // Sampling is a new, explicit position capture. A seek within this occurrence
+    // can supply its new fence. A replaced queue, program, track or scope cannot.
+    fn playhead(&self, cx: &App) -> Option<(MarkerContext, Position)> {
+        let player = self.player.upgrade()?;
+        let p = player.read(cx);
+        let at = p.marker_context()?;
+        let point = p.marker_playhead()?;
+        (self.at.ticket.is_current(self.at.generation)
+            && at.identity.same_queue_occurrence(self.at.identity)
+            && at.current()
+            && point.segment == self.row.segment)
+            .then_some((at, point))
+    }
+
     fn save(&mut self, remove: bool, cx: &mut Context<Self>) {
-        if self.pending || self.complete {
+        if self.pending {
             return;
         }
         if !self.at.current() {
-            self.feedback =
-                Some("The track or playback position changed. Reopen this cue point.".into());
+            self.feedback = Some(if self.playhead(cx).is_some() {
+                "Playback moved. Choose Use playhead to update the position, or reopen this cue point."
+            } else {
+                "The playback context changed. Reopen this cue point."
+            }.into());
             cx.notify();
             return;
         }
@@ -282,14 +168,10 @@ impl Form {
                     cx.defer(move |cx| {
                         let _ = form.update(cx, |form, cx| {
                             form.pending = false;
-                            form.complete = result.is_ok();
-                            form.feedback = Some(result.err().unwrap_or_else(|| {
-                                if remove {
-                                    "Cue point removed.".into()
-                                } else {
-                                    "Cue point saved.".into()
-                                }
-                            }));
+                            match result {
+                                Ok(()) => cx.emit(Closed),
+                                Err(message) => form.feedback = Some(message),
+                            }
                             cx.notify();
                         });
                     });
@@ -303,42 +185,121 @@ impl Form {
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let blocked = self.pending || self.complete;
+        use crate::theme::{materials, size};
+        let m = *materials(cx);
+        let blocked = self.pending;
         let save = cx.weak_entity();
         let remove = save.clone();
+        let close = save.clone();
+        let sample = cx.weak_entity();
+        let can_sample = self.playhead(cx).is_some();
+        let selected = self.color.read(cx).value();
+        let mut swatches = h_flex().gap_1();
+        for &(name, color) in crate::store::markers::CUE_COLORS {
+            let input = self.color.clone();
+            let hex = format!("#{color:06X}");
+            swatches = swatches.child(action_button(
+                Button::new(("cue-color", color as u64))
+                    .ghost()
+                    .small()
+                    .size(px(26.))
+                    .selected(selected.eq_ignore_ascii_case(&hex))
+                    .toggled(selected.eq_ignore_ascii_case(&hex))
+                    .accessibility_label(format!("{name} cue color"))
+                    .tooltip(name)
+                    .child(div().size(px(14.)).rounded_full().bg(rgb(color))),
+                blocked,
+                move |w, cx| {
+                    input.update(cx, |input, cx| input.replace_all(hex.clone(), w, cx));
+                },
+            ));
+        }
+        let label = |text| {
+            div()
+                .text_size(px(size::LABEL))
+                .text_color(m.text_muted)
+                .child(text)
+        };
         v_flex()
+            .id("cue-point-editor")
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(size::INSET))
             .gap_2()
-            .child("Name")
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Edit cue point"),
+            )
+            .child(label(self.title.clone()))
+            .child(label("Name".into()))
             .child(
                 Input::new(&self.name)
                     .aria_label("Cue point name")
                     .disabled(blocked),
             )
-            .child("Source frame")
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(label("Source frame".into()))
+                    .child(action_button(
+                        Button::new("cue-use-playhead")
+                            .ghost()
+                            .xsmall()
+                            .label("Use playhead"),
+                        blocked || !can_sample,
+                        move |w, cx| {
+                            let _ = sample.update(cx, |form, cx| {
+                                if let Some((at, point)) = form.playhead(cx) {
+                                    form.at = at;
+                                    form.feedback = None;
+                                    form.frame.update(cx, |input, cx| {
+                                        input.replace_all(point.frame.to_string(), w, cx)
+                                    });
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    )),
+            )
             .child(
                 Input::new(&self.frame)
                     .aria_label("Source frame")
                     .disabled(blocked),
             )
-            .child("Color (RGB)")
+            .child(label("Color".into()))
+            .child(swatches)
             .child(
                 Input::new(&self.color)
                     .aria_label("Cue point color")
                     .disabled(blocked),
             )
-            .when_some(self.feedback.clone(), |v, message| v.child(message))
+            .when_some(self.feedback.clone(), |v, message| {
+                v.child(div().text_color(m.warning).child(message))
+            })
             .child(
                 h_flex()
-                    .gap_2()
-                    .justify_end()
+                    .gap_1()
                     .child(action_button(
                         Button::new("remove-cue-point")
                             .ghost()
                             .small()
-                            .label("Remove"),
+                            .label("Remove")
+                            .text_color(m.danger),
                         blocked,
                         move |_, cx| {
                             let _ = remove.update(cx, |form, cx| form.save(true, cx));
+                        },
+                    ))
+                    .child(div().flex_1())
+                    .child(action_button(
+                        Button::new("close-cue-point")
+                            .small()
+                            .label("Cancel")
+                            .accessibility_label("Cancel cue point edit"),
+                        blocked,
+                        move |_, cx| {
+                            let _ = close.update(cx, |_, cx| cx.emit(Closed));
                         },
                     ))
                     .child(action_button(
@@ -350,14 +311,6 @@ impl Render for Form {
                         move |_, cx| {
                             let _ = save.update(cx, |form, cx| form.save(false, cx));
                         },
-                    ))
-                    .child(action_button(
-                        Button::new("close-cue-point")
-                            .small()
-                            .label("Close")
-                            .accessibility_label("Close cue point editor"),
-                        false,
-                        |w, cx| w.close_dialog(cx),
                     )),
             )
     }

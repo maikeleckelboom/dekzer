@@ -367,6 +367,7 @@ impl Player {
         self.camera = Default::default();
         self.full_cd = full_cd;
         self.markers.invalidate_actions();
+        cx.emit(PlayerEvent::WaveChanged);
         self.scrub = None;
         cx.notify();
     }

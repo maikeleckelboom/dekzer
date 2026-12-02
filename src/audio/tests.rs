@@ -1797,9 +1797,8 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
         segment,
         snapshot.segments[0].as_ref().unwrap(),
         MarkerEdit::Create {
-            name: "Break".into(),
             frame: 8000,
-            color: 0,
+            label: Some(("Break".into(), 0)),
         },
         &|| true,
     )?;

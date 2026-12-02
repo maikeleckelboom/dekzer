@@ -80,6 +80,12 @@ pub(crate) struct PlaybackIdentity {
 }
 
 impl PlaybackIdentity {
+    pub(crate) fn same_queue_occurrence(self, other: Self) -> bool {
+        self.entry == other.entry
+            && self.occurrence == other.occurrence
+            && self.queue == other.queue
+    }
+
     /// A queue occurrence preserves position across pause or output recovery.
     /// Adjacent CUE occurrences can also continue on the same physical voice.
     pub(crate) fn continues(self, previous: Self) -> bool {

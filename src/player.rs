@@ -70,6 +70,7 @@ pub enum PlayerEvent {
     WaveEvidence,
     /// The current program's personal marker snapshot was invalidated or published.
     MarkersChanged,
+    ShowCuePoints,
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
 }

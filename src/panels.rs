@@ -115,6 +115,7 @@ pub static TYPES: &[&PanelType] = &[
     &listening::HISTORY,
     &listening::STATISTICS,
     &waveform::TYPE,
+    &crate::player::markers::TYPE,
     &artwork::TYPE,
     &spectrum::TYPE,
     &instruments::SPECTROGRAM,

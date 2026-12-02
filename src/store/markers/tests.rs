@@ -18,8 +18,7 @@ fn create(store: &mut Store, p: &Program, index: usize, frame: usize) -> Result<
         binding,
         MarkerEdit::Create {
             frame,
-            name: "Break".into(),
-            color: 0x4267AF,
+            label: Some(("Break".into(), 0x4267AF)),
         },
         &|| true,
     )
@@ -224,9 +223,8 @@ fn first_marker_rechecks_the_file_captured_before_the_action() -> Result<()> {
         .open(&path)?
         .set_modified(modified)?;
     let create = MarkerEdit::Create {
-        name: "Break".into(),
         frame: 100,
-        color: 0,
+        label: Some(("Break".into(), 0)),
     };
     assert!(
         store

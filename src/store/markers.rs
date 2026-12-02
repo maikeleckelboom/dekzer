@@ -10,6 +10,15 @@ use anyhow::{Context, Result, ensure};
 use media_core::AudioRevision;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+pub(crate) const CUE_COLORS: &[(&str, u32)] = &[
+    ("Amber", 0xe7ab46),
+    ("Aqua", 0x54c5be),
+    ("Rose", 0xe159aa),
+    ("Blue", 0x73a6eb),
+    ("Violet", 0xab86dd),
+    ("Green", 0x91c773),
+];
+
 const PER_TRACK: usize = 256;
 
 fn check_queue_owner(expected: Option<TrackId>, current: Option<TrackId>) -> Result<()> {
@@ -73,8 +82,8 @@ pub(crate) struct ProgramMarkers {
 pub(crate) enum MarkerEdit {
     Create {
         frame: usize,
-        name: String,
-        color: u32,
+        /// None allocates a numbered name and palette color in the write transaction.
+        label: Option<(String, u32)>,
     },
     Update {
         expected: SavedMarker,
@@ -265,15 +274,20 @@ impl Store {
         edit: MarkerEdit,
         alive: &dyn Fn() -> bool,
     ) -> Result<()> {
-        if let MarkerEdit::Create { frame, name, color }
-        | MarkerEdit::Update {
-            frame, name, color, ..
-        } = &edit
+        let frame = match &edit {
+            MarkerEdit::Create { frame, .. } | MarkerEdit::Update { frame, .. } => Some(frame),
+            MarkerEdit::Remove { .. } => None,
+        };
+        ensure!(
+            frame.is_none_or(|f| segment.frames.contains(f)),
+            "Marker lies outside its track"
+        );
+        if let MarkerEdit::Create {
+            label: Some((name, color)),
+            ..
+        }
+        | MarkerEdit::Update { name, color, .. } = &edit
         {
-            ensure!(
-                segment.frames.contains(frame),
-                "Marker lies outside its track"
-            );
             ensure!(
                 !name.trim().is_empty()
                     && name.chars().count() <= 128
@@ -314,7 +328,7 @@ impl Store {
             );
         }
         match edit {
-            MarkerEdit::Create { frame, name, color } => {
+            MarkerEdit::Create { frame, label } => {
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM musical_markers WHERE track_id=?1",
                     [track_id],
@@ -324,6 +338,10 @@ impl Store {
                     count < PER_TRACK as i64,
                     "This track already has {PER_TRACK} cue points"
                 );
+                let (name, color) = match label {
+                    Some(label) => label,
+                    None => default_label(&tx, track_id, count as usize)?,
+                };
                 let b = lease.frames();
                 tx.execute(
                     "INSERT INTO musical_markers(track_id,audio_scheme,audio_digest,stream_id,sample_rate,source_frames,first_frame,end_frame,frame,name,color)
@@ -363,6 +381,23 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Choose defaults inside the write transaction, including sibling edits the UI
+/// has not observed yet. The number is a label, independent of order and identity.
+fn default_label(tx: &Transaction<'_>, owner: TrackId, count: usize) -> Result<(String, u32)> {
+    let mut query = tx.prepare_cached("SELECT name FROM musical_markers WHERE track_id=?1")?;
+    let used = query
+        .query_map([owner], |r| r.get::<_, String>(0))?
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    let mut number = count + 1;
+    while used.contains(&format!("Cue {number}")) {
+        number += 1;
+    }
+    Ok((
+        format!("Cue {number}"),
+        CUE_COLORS[(number - 1) % CUE_COLORS.len()].1,
+    ))
 }
 
 #[cfg(test)]

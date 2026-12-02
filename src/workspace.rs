@@ -118,7 +118,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             "space",
             PlayPause,
-            Some("Dekzer && !Input && !NavigationRow && !TransportControl && !PanelIconButton"),
+            Some("Dekzer && !Input && !NavigationRow && !TransportControl && !PanelIconButton && !CuePointControl"),
         ),
         KeyBinding::new("enter", PlaySelected, Some("DataTable && !PanelIconButton")),
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
@@ -462,6 +462,9 @@ impl Workspace {
                     }
                     s.update_system(cx);
                     s.schedule_save(cx);
+                }
+                PlayerEvent::ShowCuePoints => {
+                    s.open_panel(&crate::player::markers::TYPE, None, w, cx);
                 }
                 PlayerEvent::Notice(text) => {
                     w.push_notification(text.clone(), cx);

@@ -20,7 +20,9 @@ use gpui_kit::{
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 mod editor;
+mod panel;
 pub(crate) use editor::bind_keys;
+pub(crate) use panel::TYPE;
 
 pub(super) struct Markers {
     store: Option<Handle>,
@@ -133,6 +135,14 @@ impl Player {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let p = player.read(cx);
+        let weak = player.downgrade();
+        menu = menu
+            .separator()
+            .item(
+                PopupMenuItem::new("Show Cue Points").on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |_, cx| cx.emit(PlayerEvent::ShowCuePoints));
+                }),
+            );
         let Some(at) = p.marker_context() else {
             return menu;
         };
@@ -143,13 +153,9 @@ impl Player {
                 None => "Cue point storage unavailable".into(),
             });
         };
-        let scope = if p.disc_view() {
-            0..snapshot.segments.len()
-        } else {
-            let Some(i) = p.segment else { return menu };
-            i..i + 1
+        let Some(scope) = p.marker_scope() else {
+            return menu;
         };
-        let rows = row_range(snapshot, scope.clone());
         let here = p.marker_playhead();
         let weak = player.downgrade();
         menu = menu.separator();
@@ -173,22 +179,7 @@ impl Player {
                                 Some(position)
                             };
                             if let Some(point) = point {
-                                let edit = MarkerEdit::Create {
-                                    frame: point.frame,
-                                    name: "Cue Point".into(),
-                                    color: 0xe7ab46,
-                                };
-                                p.submit_marker_edit(
-                                    at.clone(),
-                                    point.segment,
-                                    edit,
-                                    move |result, cx| {
-                                        if let Err(message) = result {
-                                            cx.emit(PlayerEvent::Notice(message));
-                                        }
-                                    },
-                                    cx,
-                                );
+                                p.add_cue_point(at.clone(), point, cx);
                             }
                         });
                     }),
@@ -209,22 +200,36 @@ impl Player {
                 },
             ));
         }
-        let player = player.downgrade();
-        let total = rows.len();
         if let Some((_, reason)) = snapshot.unavailable.iter().find(|(i, _)| scope.contains(i)) {
             menu = menu.label(format!("Some cue points unavailable · {reason}"));
         }
-        menu.item(
-            PopupMenuItem::new(format!("Saved Cue Points ({total})…"))
-                .disabled(total == 0)
-                .on_click(move |_, window, cx| {
-                    if let Some(player) = player.upgrade()
-                        && at.current()
-                    {
-                        editor::list(player, window, cx);
-                    }
-                }),
-        )
+        menu
+    }
+
+    fn marker_scope(&self) -> Option<Range<usize>> {
+        let i = self.segment?;
+        Some(if self.disc_view() {
+            0..self.program.as_ref()?.segments.len()
+        } else {
+            i..i + 1
+        })
+    }
+
+    fn add_cue_point(&mut self, at: MarkerContext, position: Position, cx: &mut Context<Self>) {
+        self.submit_marker_edit(
+            at,
+            position.segment,
+            MarkerEdit::Create {
+                frame: position.frame,
+                label: None,
+            },
+            |result, cx| {
+                if let Err(message) = result {
+                    cx.emit(PlayerEvent::Notice(message));
+                }
+            },
+            cx,
+        );
     }
 
     pub(super) fn refresh_markers(&mut self, cx: &mut Context<Self>) {
@@ -252,8 +257,14 @@ impl Player {
             let _ = player.update(cx, |p, cx| {
                 if ticket.is_current(generation) {
                     match result {
-                        Ok(markers) => p.markers.snapshot = Some(Arc::new(markers)),
-                        Err(error) => p.markers.error = Some(error.to_string()),
+                        Ok(markers) => {
+                            p.markers.snapshot = Some(Arc::new(markers));
+                            p.markers.error = None;
+                        }
+                        Err(error) => {
+                            p.markers.snapshot = None;
+                            p.markers.error = Some(error.to_string());
+                        }
                     }
                     cx.emit(PlayerEvent::MarkersChanged);
                     cx.notify();
@@ -556,7 +567,22 @@ impl Overlay {
                     size(thickness, bounds.size.height),
                 )
             };
-            window.paint_quad(fill(line.intersect(&bounds), rgb(marker.marker.color)));
+            let color = rgb(marker.marker.color);
+            window.paint_quad(fill(line.intersect(&bounds), color));
+            let head = px(7. / scale);
+            let edge = px(4. / scale);
+            let cap = if view.axis.vertical() {
+                Bounds::new(
+                    point(bounds.left(), line.center().y - head / 2.),
+                    size(edge, head),
+                )
+            } else {
+                Bounds::new(
+                    point(line.center().x - head / 2., bounds.top()),
+                    size(head, edge),
+                )
+            };
+            window.paint_quad(fill(cap.intersect(&bounds), color));
         }
     }
 }
