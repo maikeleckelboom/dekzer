@@ -11,6 +11,8 @@ Run these commands from PowerShell against a release folder or a disposable curr
 
 Both modes call the same bounded observer. It reads names and file types in the established owner directories and recognized artwork folders. The manifest contains release-relative paths, suggested roles, release or disc associations, printed page spans and coverage issues. Equal encoded content at different paths retains every occurrence. A scanned spread occupies one booklet entry. TIFFs and PDFs can be inventoried as attachments. The thumbnail renderer accepts JPEG and PNG.
 
+The reader recognizes printed page ranges such as `Inlay page 3-4`. Front and back scans with the same name prefix in that folder belong to the booklet. Inside a recognized artwork folder, bare numbers such as `7` and `3-4` also identify pages. A single CD can use `cd` and `cd back` for its label and reverse.
+
 ## Conventions
 
 An optional profile-local file named `artwork-conventions.json` holds a JSON array of scoped rules. In folder mode the active Dekzer profile supplies the configuration. In catalog mode it comes from beside the selected database. Rules name absolute folder scopes. The nearest applicable scope for each field wins. Omit a field to inherit it and supply an empty array to disable it. Match folder names and front filename stems case-insensitively. Rule validation rejects traversal, path separators and duplicate scopes.

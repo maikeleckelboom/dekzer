@@ -19,6 +19,7 @@
 //! Adding a panel type is a new module with a `PanelType` and a
 //! [`PaneContent`] implementation, plus one line in [`TYPES`]. The workspace
 //! creates, places, closes, saves and restores it without knowing the type.
+pub(crate) mod artwork;
 pub mod browser;
 pub mod header;
 mod instruments;
@@ -114,6 +115,7 @@ pub static TYPES: &[&PanelType] = &[
     &listening::HISTORY,
     &listening::STATISTICS,
     &waveform::TYPE,
+    &artwork::TYPE,
     &spectrum::TYPE,
     &instruments::SPECTROGRAM,
     &instruments::STEREO_FIELD,
@@ -498,6 +500,8 @@ pub enum RouterEvent {
     Beside(Destination),
     /// Show the active browser where it sits in the dock.
     Reveal(EntityId),
+    /// Keep a release in an Artwork panel.
+    ShowArtwork(artwork::Pin),
 }
 
 /// The active Music Browser, which navigation panels, the address bar and

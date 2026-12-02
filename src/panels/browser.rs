@@ -140,6 +140,7 @@ impl BrowserPane {
         let address = cx.new(|cx| LocationBar::new(browser.clone(), window, cx));
         browser.update(cx, |b, cx| {
             b.address = Some(address.downgrade());
+            b.router = Some(services.router.clone());
             b.tree.update(cx, |t, _| {
                 t.delegate_mut().router = Some(services.router.clone())
             });
@@ -409,6 +410,23 @@ fn browser_menu(
                     )
                 }),
         );
+    let artwork = b.is_page().then(|| b.artwork.is_some());
+    let toggle = browser.clone();
+    let menu = menu.when_some(artwork, |menu, shown| {
+        menu.item(
+            PopupMenuItem::new(if shown { "Show Tracks" } else { "Show Artwork" }).on_click(
+                move |_, w, cx| {
+                    toggle.update(cx, |b, cx| {
+                        if shown {
+                            b.close_artwork(w, cx)
+                        } else {
+                            b.show_artwork(w, cx)
+                        }
+                    })
+                },
+            ),
+        )
+    });
     let menu = go_submenu(menu, window, cx).separator();
     match location {
         Location::Folder(_) => menu
@@ -490,9 +508,16 @@ impl PaneContent for BrowserPane {
         serde_json::to_value(BrowserPane::state(self.browser.read(cx), cx)).unwrap_or_default()
     }
     fn set_presented(&self, presented: bool, cx: &mut App) {
-        let table = self.browser.read(cx).table.clone();
-        table.update(cx, |t, cx| {
-            t.delegate_mut().present_thumbnails(presented, cx);
+        self.browser.update(cx, |b, cx| {
+            b.presented = presented;
+            if let Some(reader) = &b.artwork {
+                reader
+                    .viewer
+                    .update(cx, |v, cx| v.set_presented(presented, cx));
+            }
+            b.table.update(cx, |t, cx| {
+                t.delegate_mut().present_thumbnails(presented, cx)
+            });
         });
     }
     fn focused(&self, _: &mut Window, cx: &mut App) {
@@ -1217,6 +1242,14 @@ impl Browser {
             .on_click(move |_, _, cx| {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_all(true, cx));
             });
+        let browser = cx.weak_entity();
+        let show_artwork = super::header::icon_button("release-artwork-button")
+            .icon(IconName::Images)
+            .accessibility_label("Artwork")
+            .tooltip("Artwork")
+            .on_click(move |_, w, cx| {
+                let _ = browser.update(cx, |b, cx| b.show_artwork(w, cx));
+            });
         let actions = h_flex()
             .items_center()
             .gap(px(size::GAP))
@@ -1229,14 +1262,15 @@ impl Browser {
                     .key_context("PanelIconButton")
                     .icon(Icon::default().path(crate::assets::PLAY_FILL))
                     .label(action)
-                    .on_click(play.clone()),
+                    .on_click(play),
             )
             .child(
                 h_flex()
                     .items_center()
                     .gap(px(CONTROL_GAP))
                     .child(shuffle)
-                    .child(add),
+                    .child(add)
+                    .child(show_artwork),
             );
         let full_title = title.clone();
         let name = div()
@@ -1255,10 +1289,11 @@ impl Browser {
             .text_size(px(title_size))
             .line_height(px(title_size + if side { 5. } else { 2. }))
             .child(title);
+        let open_artwork = cx.listener(|b, _: &ClickEvent, w, cx| b.show_artwork(w, cx));
         let artwork = div()
             .id("release-artwork")
             .role(Role::Button)
-            .aria_label(format!("Play {}", first.release_title()))
+            .aria_label(format!("Artwork of {}", first.release_title()))
             .key_context("PanelIconButton")
             .focusable()
             .tab_stop(true)
@@ -1268,7 +1303,10 @@ impl Browser {
             .border_color(transparent_black())
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
-            .on_click(play)
+            .tooltip(|w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Show Artwork").build(w, cx)
+            })
+            .on_click(open_artwork)
             .child(crate::table::cover_tile(edge, art, cx));
         let credit = [
             first.album_artist().map(str::to_owned),
@@ -1460,7 +1498,7 @@ impl Render for Browser {
         // Rows follow the Cover column, also while its boundary is dragged:
         // the table's changes re-render this view.
         let table = self.table.clone();
-        let tracks = !self.listing_shelf() && !self.listing_tree();
+        let tracks = self.artwork.is_none() && !self.listing_shelf() && !self.listing_tree();
         let row_height = table.update(cx, |t, cx| {
             t.delegate_mut().show_track_thumbnails(tracks, cx);
             crate::table::MusicTable::sync_rows(t)
@@ -1607,6 +1645,12 @@ impl Render for Browser {
                     )
                     .children(focus_outline(focused, &m)),
             );
+        }
+        if self.is_page()
+            && let Some(viewer) = self.artwork.as_ref().map(|a| a.viewer.clone())
+        {
+            self.open_artwork(cx);
+            return view.child(div().flex_1().min_h_0().child(viewer));
         }
         let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);

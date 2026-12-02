@@ -7,7 +7,7 @@ use super::{
     picture::{self, Descriptor, PictureLocator, VerifiedImage},
 };
 use crate::{
-    release::artwork::{self, Budget, Issue, Owner, Role},
+    release::artwork::{self, Budget, Issue, Owner, Role, Scope},
     store::{
         AlbumId, PictureSources, Store,
         artwork_edits::{Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex},
@@ -96,16 +96,22 @@ pub(crate) struct DiscOwner {
     pub owner: Option<i64>,
 }
 
+/// One release's artwork. A catalog member supplies an owner whose saved
+/// covers, roles and booklet order apply. A release read directly from its
+/// folders has no owner: it shows the same inventory and accepts no edits,
+/// so browsing a folder never imports it.
 #[derive(Clone, Serialize)]
 pub(crate) struct Gallery {
     #[serde(skip)]
-    database: PathBuf,
+    database: Option<PathBuf>,
     #[serde(skip)]
     inventory: std::sync::Arc<[artwork::Candidate]>,
     #[serde(skip)]
     disc: u32,
-    pub member: AlbumId,
-    pub binding: Binding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<AlbumId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<Binding>,
     pub folder: PathBuf,
     pub discs: Vec<DiscOwner>,
     pub assets: Vec<Asset>,
@@ -156,9 +162,9 @@ impl Gallery {
         let manifest = artwork::inventory(&scope, &rules, Budget::default(), active);
         ensure!(active(), "Gallery request canceled");
         let mut gallery = Self {
-            database: database.into(),
-            member,
-            binding,
+            database: Some(database.into()),
+            member: Some(member),
+            binding: Some(binding),
             inventory: manifest.assets.into(),
             disc,
             folder: scope.root().into(),
@@ -174,6 +180,50 @@ impl Gallery {
         Ok(gallery)
     }
 
+    /// The artwork of a release read directly from its folders. Names come
+    /// from the same bounded observer and the profile's conventions. Without
+    /// a catalog owner there are no saved edits and nothing can be saved.
+    pub fn open_folder(scope: &Scope, active: &dyn Fn() -> bool) -> Result<Self> {
+        let rules =
+            crate::profile::location().map(|p| p.with_file_name("artwork-conventions.json"));
+        let rules = policy(rules.as_deref())?;
+        let manifest = artwork::inventory(scope, &rules, Budget::default(), active);
+        ensure!(active(), "Gallery request canceled");
+        let mut gallery = Self {
+            database: None,
+            member: None,
+            binding: None,
+            inventory: manifest.assets.into(),
+            disc: scope.first_disc(),
+            folder: scope.root().into(),
+            discs: vec![],
+            assets: vec![],
+            issues: manifest.issues,
+            picture_sources: PictureSources::default(),
+            enumerated_files: vec![],
+            detached_edits: vec![],
+            booklet: vec![],
+        };
+        gallery.project(vec![], active)?;
+        Ok(gallery)
+    }
+
+    /// Whether this gallery has a catalog owner whose artwork can be edited.
+    pub fn editable(&self) -> bool {
+        self.binding.is_some()
+    }
+
+    fn kind(&self) -> OwnerKind {
+        self.binding.as_ref().map_or(OwnerKind::Release, |b| b.kind)
+    }
+
+    fn catalog(&self) -> Result<(&Path, AlbumId, &Binding)> {
+        match (&self.database, self.member, &self.binding) {
+            (Some(database), Some(member), Some(binding)) => Ok((database, member, binding)),
+            _ => bail!("Add this folder to the Library to edit its artwork"),
+        }
+    }
+
     /// A cheap catalog checkpoint, suitable for rejecting a late publication.
     /// Filesystem changes within the same scan require explicit inventory refresh.
     pub fn check_current(&self) -> Result<()> {
@@ -185,15 +235,20 @@ impl Gallery {
     }
 
     pub fn observe(&self) -> Result<Observation> {
-        let db = Store::open_inventory_reader(&self.database)?;
-        let Some(binding) = db.observed_artwork_binding(self.member, self.binding.kind)? else {
+        if !self.editable() {
+            // Files read directly are verified when they are opened.
+            return Ok(Observation::Current);
+        }
+        let (database, member, current) = self.catalog()?;
+        let db = Store::open_inventory_reader(database)?;
+        let Some(binding) = db.observed_artwork_binding(member, current.kind)? else {
             return Ok(Observation::Unavailable);
         };
-        Ok(if binding == self.binding {
+        Ok(if binding == *current {
             Observation::Current
-        } else if binding.catalog == self.binding.catalog
-            && binding.owner == self.binding.owner
-            && binding.generation == self.binding.generation
+        } else if binding.catalog == current.catalog
+            && binding.owner == current.owner
+            && binding.generation == current.generation
         {
             Observation::EditsChanged
         } else {
@@ -204,18 +259,22 @@ impl Gallery {
     /// Refresh durable edits without reading directories again. Consume the old
     /// snapshot so failed or canceled projection cannot partially update a view.
     pub fn refresh_edits(mut self, active: &dyn Fn() -> bool) -> Result<Self> {
-        let db = Store::open_inventory_reader(&self.database)?;
+        if !self.editable() {
+            return Ok(self);
+        }
+        let (database, member, current) = self.catalog()?;
+        let db = Store::open_inventory_reader(database)?;
         let tx = db.artwork_snapshot()?;
-        let binding = db.artwork_binding(self.member, self.binding.kind)?;
+        let binding = db.artwork_binding(member, current.kind)?;
         ensure!(
-            binding.catalog == self.binding.catalog
-                && binding.owner == self.binding.owner
-                && binding.generation == self.binding.generation,
+            binding.catalog == current.catalog
+                && binding.owner == current.owner
+                && binding.generation == current.generation,
             "Gallery membership changed. Reload the inventory."
         );
         let edits = db.artwork_edits(&binding)?;
         tx.commit()?;
-        self.binding = binding;
+        self.binding = Some(binding);
         self.project(edits, active)?;
         Ok(self)
     }
@@ -228,15 +287,16 @@ impl Gallery {
             return Ok(self);
         }
         let source = self.picture_file(file)?;
-        let db = Store::open_inventory_reader(&self.database)?;
+        let (database, member, binding) = self.catalog()?;
+        let db = Store::open_inventory_reader(database)?;
         let pictures = picture::enumerate(source, Some(file), None, active, |src| {
-            db.check_picture_source(self.member, self.binding.kind, file, src)
+            db.check_picture_source(member, binding.kind, file, src)
         })?;
         ensure!(
             self.assets.iter().filter(|a| a.picture.is_some()).count() + pictures.len() <= 1024,
             "Gallery embedded picture limit reached"
         );
-        let owner = db.picture_association(self.binding.owner, file)?;
+        let owner = db.picture_association(binding.owner, file)?;
         let external_count = self.assets.partition_point(|a| a.picture.is_none());
         for descriptor in pictures {
             self.assets.push(Asset {
@@ -260,6 +320,32 @@ impl Gallery {
         });
         self.enumerated_files.push(file);
         self.refresh_edits(active)
+    }
+
+    pub fn picture_files(&self) -> impl Iterator<Item = &crate::store::PictureSource> {
+        self.picture_sources.files.iter().filter(|source| {
+            source
+                .path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("flac"))
+        })
+    }
+
+    pub fn thumbnail(&self, asset: &Asset) -> Option<super::ThumbnailSource> {
+        if !matches!(asset.delivery, DeliveryKind::Image) {
+            return None;
+        }
+        let Some(picture) = &asset.picture else {
+            return super::ThumbnailSource::scoped(&self.folder, &asset.path);
+        };
+        let (database, member, binding) = self.catalog().ok()?;
+        Some(super::ThumbnailSource::GalleryPicture {
+            database: database.into(),
+            member,
+            binding: binding.clone(),
+            source: self.picture_file(picture.file?).ok()?.into(),
+            location: asset.path.clone(),
+        })
     }
 
     fn picture_file(&self, id: i64) -> Result<&Path> {
@@ -293,14 +379,15 @@ impl Gallery {
             .find(|a| a.path == path)
             .context("Occurrence is outside this gallery")?;
         let image = if let Some(locator) = PictureLocator::parse(path)? {
+            let (database, member, binding) = self.catalog()?;
             let image = VerifiedImage::observed_picture(
                 self.picture_file(locator.file)?,
                 &locator,
                 active,
             )?;
-            Store::open_inventory_reader(&self.database)?.check_picture_source(
-                self.member,
-                self.binding.kind,
+            Store::open_inventory_reader(database)?.check_picture_source(
+                member,
+                binding.kind,
                 locator.file,
                 image.source(),
             )?;
@@ -328,8 +415,9 @@ impl Gallery {
     /// A UI commits against the binding it displayed. All filesystem work
     /// precedes the short SQLite transaction and runs on the caller's worker.
     pub fn commit(&self, request: &EditRequest, active: &dyn Fn() -> bool) -> Result<()> {
+        let (database, member, binding) = self.catalog()?;
         ensure!(
-            request.binding == self.binding,
+            request.binding == *binding,
             "Artwork owner changed. Refresh its inventory before editing."
         );
         self.check_current()?;
@@ -348,19 +436,14 @@ impl Gallery {
             binding: request.binding.clone(),
             change,
         };
-        let mut store = Store::open_artwork_writer(&self.database)?;
+        let mut store = Store::open_artwork_writer(database)?;
         let image = if let Some((path, digest)) = request.change.location() {
             let image = if let Some(locator) = PictureLocator::parse(path)? {
                 let file = store
-                    .picture_source(self.member, self.binding.kind, locator.file)?
+                    .picture_source(member, binding.kind, locator.file)?
                     .context("Embedded picture source is outside the selected owner")?;
                 let image = VerifiedImage::embedded_while(&file, &locator, digest, active)?;
-                store.check_picture_source(
-                    self.member,
-                    self.binding.kind,
-                    locator.file,
-                    image.source(),
-                )?;
+                store.check_picture_source(member, binding.kind, locator.file, image.source())?;
                 image
             } else {
                 ensure!(
@@ -394,7 +477,7 @@ impl Gallery {
             None
         };
         ensure!(active(), "Gallery request canceled");
-        store.apply_artwork_change(self.member, &request, image.as_ref())
+        store.apply_artwork_change(member, &request, image.as_ref())
     }
 
     fn project(&mut self, edits: Vec<Edit>, active: &dyn Fn() -> bool) -> Result<()> {
@@ -403,11 +486,12 @@ impl Gallery {
             .split_off(self.assets.partition_point(|a| a.picture.is_none()));
         self.assets.clear();
         let saved: HashSet<_> = edits.iter().map(|e| e.path.as_path()).collect();
+        let kind = self.kind();
         self.assets.extend(
             self.inventory
                 .iter()
                 .filter(|a| {
-                    self.binding.kind == OwnerKind::Release
+                    kind == OwnerKind::Release
                         || !matches!(a.owner,Owner::Disc(n) if n!=self.disc)
                         || saved.contains(a.path.as_path())
                 })
@@ -437,8 +521,20 @@ impl Gallery {
             .map(|(i, a)| (a.path.clone(), i))
             .collect();
         let mut ambiguous = HashSet::new();
-        let db = Store::open_inventory_reader(&self.database)?;
+        let catalog = if edits.is_empty() {
+            None
+        } else {
+            let (database, member, binding) = self.catalog()?;
+            Some((
+                Store::open_inventory_reader(database)?,
+                member,
+                binding.kind,
+            ))
+        };
         for edit in edits {
+            let Some((db, member, kind)) = &catalog else {
+                unreachable!("saved edits require a catalog owner")
+            };
             ensure!(active(), "Gallery request canceled");
             let resolved = (|| -> Result<usize> {
                 let path = if let Some(locator) = PictureLocator::parse(&edit.path)? {
@@ -449,12 +545,7 @@ impl Gallery {
                     );
                     let image =
                         VerifiedImage::embedded_while(source, &locator, &edit.digest, active)?;
-                    db.check_picture_source(
-                        self.member,
-                        self.binding.kind,
-                        locator.file,
-                        image.source(),
-                    )?;
+                    db.check_picture_source(*member, *kind, locator.file, image.source())?;
                     image
                         .current_picture_location(locator.file)
                         .context("Missing picture location")?

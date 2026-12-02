@@ -322,6 +322,20 @@ pub(crate) struct SavedVisit {
         deserialize_with = "read_or_default"
     )]
     reveal: Option<RowKey>,
+    /// The page showed its artwork instead of its tracks.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_or_default"
+    )]
+    pub(crate) artwork: Option<ArtworkVisit>,
+}
+
+/// The image a release page's artwork showed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct ArtworkVisit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
 }
 
 impl SavedVisit {
@@ -340,6 +354,7 @@ impl SavedVisit {
             tree_closed: Vec::new(),
             tree_links: Vec::new(),
             reveal: None,
+            artwork: None,
         }
     }
 }
@@ -582,6 +597,9 @@ impl Browser {
             tree_closed: expansion.closed,
             tree_links: expansion.links,
             reveal: self.pending.as_ref().and_then(|p| p.target.clone()),
+            artwork: self.artwork.as_ref().map(|a| ArtworkVisit {
+                path: a.viewer.read(cx).current_path().or_else(|| a.path.clone()),
+            }),
         }
     }
 
@@ -690,6 +708,7 @@ impl Browser {
                 visit
             })
         };
+        visit.artwork = None;
         // Names may change between visits to the same destination.
         let previous = visit.route.explicit_file.take();
         visit.route = route;
@@ -753,6 +772,7 @@ impl Browser {
             .history
             .find(&route)
             .unwrap_or_else(|| SavedVisit::new(route, mode));
+        visit.artwork = None;
         if visit.mode != mode {
             visit.mode = mode;
             visit.bookmark = Bookmark::default();
@@ -795,6 +815,7 @@ impl Browser {
     ) {
         self.navigation_trace.begin();
         let had_list_focus = self.list_focus(cx).is_focused(window);
+        let artwork = visit.artwork.take();
         self.cancel_pending(cx);
         if let Some(Reveal::Select(path) | Reveal::Play(path, _)) = &file {
             visit.route.admit(path);
@@ -930,11 +951,48 @@ impl Browser {
                 self.finish_listing(cx);
             }
         }
-        if had_list_focus {
+        match artwork {
+            Some(artwork) if self.is_page() => self.enter_artwork(artwork.path, window, cx),
+            _ => self.artwork = None,
+        }
+        if had_list_focus && self.presented {
             self.list_focus(cx).focus(window, cx);
         }
         cx.emit(ViewChanged);
         cx.notify();
+    }
+
+    /// Show the page's artwork in place of its tracks. Back returns to them.
+    pub(crate) fn show_artwork(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.artwork.is_some() || !self.is_page() {
+            return;
+        }
+        let current = self.saved_visit(cx);
+        self.history.record(current);
+        self.enter_artwork(None, window, cx);
+        cx.emit(ViewChanged);
+        cx.notify();
+    }
+
+    /// Return to the tracks: back to the visit that opened the artwork, or
+    /// in place when the artwork was restored without one.
+    pub(crate) fn close_artwork(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.artwork.is_none() {
+            return;
+        }
+        let route = self.route();
+        if self
+            .history
+            .destination(false)
+            .is_some_and(|visit| visit.artwork.is_none() && visit.route.same(&route))
+        {
+            self.back(window, cx);
+        } else {
+            self.artwork = None;
+            self.list_focus(cx).focus(window, cx);
+            cx.emit(ViewChanged);
+            cx.notify();
+        }
     }
 
     pub(crate) fn history_label(&self, forward: bool, cx: &App) -> Option<String> {

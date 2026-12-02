@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import ctypes as C
+from ctypes import wintypes as W
 import subprocess
 import sys
 import traceback
@@ -10,11 +12,12 @@ import traceback
 from PIL import Image
 from capture_interface import control_rects
 from capture_music_presentation import scenarios, seed, settings
-from capture_reference_workspaces import resize
+from capture_reference_workspaces import named_controls, resize
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, wait_for
 from qualify_release_page import artwork_pixels
+from qualify_spectrum import print_window
 
 
 def journey(exe, test_exe, output):
@@ -28,10 +31,11 @@ def journey(exe, test_exe, output):
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
-        click(app, "Play Live Set")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
-        controls = ["Play Live Set", "Go to Playing Track"]
+        controls = ["Artwork of Live Set", "Go to Playing Track"]
         rects = control_rects(hwnd, controls)
         baseline = [artwork_pixels(hwnd, rect) for rect in rects]
         def gallery_report():
@@ -69,8 +73,64 @@ def journey(exe, test_exe, output):
         until(lambda: all(artwork_pixels(hwnd, r) == before for r, before in zip(rects, baseline)),
               message="original automatic covers after clearing the selection")
         wait_for(app, "Live Set · Paused")
+        # Two tiny scans exercise ordering, late menu activation and native-size rendering.
+        first = file.with_name("booklet page 1.png")
+        second = file.with_name("booklet page 2.png")
+        Image.new("RGB", (96, 64), (125, 35, 210)).save(first)
+        marker = (19, 186, 233)
+        Image.new("RGB", (96, 64), marker).save(second)
+        click(app, controls[0])
+        page = "Booklet, Booklet page 2"
+        click(app, page)
+        wait_for(app, "Fit")
+        click(app, "Fit")
+        wait_for(app, "100%")
+
+        frame = W.RECT()
+        assert C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)) == 0
+        top = control_rects(hwnd, ["100%"])[0]
+        bottom = control_rects(hwnd, [page])[0][1] - frame.top
+        def stage_width():
+            pixels = print_window(hwnd).convert("RGB")
+            stage = pixels.crop((0, top[1] + top[3] - frame.top, pixels.width, bottom))
+            return max((list(stage.crop((0, y, stage.width, y + 1)).getdata()).count(marker)
+                        for y in range(0, stage.height, 8)), default=0)
+
+        try:
+            until(lambda: stage_width() == 96, message="96 source pixels at native device size")
+        except RuntimeError:
+            print_window(hwnd).save(output / "actual-size.png")
+            raise AssertionError(f"Native marker width was {stage_width()} pixels")
+        click(app, "Artwork menu")
+        click(app, "Append to Ordered Pages")
+        def ordered_paths():
+            report = gallery_report()
+            return [report["assets"][i]["path"] for i in report["booklet"]]
+        until(lambda: ordered_paths()[:2] == [second.name, first.name], message="saved booklet order")
+
+        # Keep a Set as Cover menu open while another writer changes the gallery.
+        click(app, "Artwork menu")
+        wait_for(app, "Set as Cover")
+        commit(dict(operation="set_role", path=first.name, digest=hashlib.sha256(first.read_bytes()).hexdigest(),
+                    role="inlay"))
+        until(lambda: "Booklet, Booklet page 1" not in {c["name"] for c in named_controls(hwnd)},
+              message="reader installed the changed gallery")
+        revision = gallery_report()["binding"]["edit"]
+        click(app, "Set as Cover")
+        until(lambda: "Set as Cover" not in {c["name"] for c in named_controls(hwnd)},
+              message="stale cover menu dismissed")
+        click(app, "Artwork menu")
+        click(app, "Restore Printed Order")
+        until(lambda: not any((a.get("edit") or {}).get("booklet_order") is not None
+                              for a in gallery_report()["assets"]), message="cleared manual order")
+
+        # A successful edit from the fresh menu fences the stale edit at the store.
+        final = gallery_report()
+        assert final["binding"]["edit"] == revision + 1
+        assert not any((a.get("edit") or {}).get("primary") for a in final["assets"])
         (output / "result.json").write_text(json.dumps(dict(dpi=dpi, controls=controls,
-            selected_pixel_fractions=fractions, restored=True, paused=True), indent=2))
+            selected_pixel_fractions=fractions, restored=True, paused=True,
+            actual_size_device_width=96, stale_menu_rejected=True, booklet_order_restored=True), indent=2))
     finally:
         close(app)
 

@@ -400,6 +400,7 @@ impl Workspace {
                         s.reveal_active_browser(w, cx);
                     }
                 }
+                RouterEvent::ShowArtwork(pin) => s.show_artwork(pin.clone(), w, cx),
             }),
             // Favorites can change anywhere; the player shows the playing
             // recording's.
@@ -635,6 +636,31 @@ impl Workspace {
             .values()
             .find(|t| t.pane.read(cx).id == id)
             .map(|t| t.pane.clone())
+    }
+    /// Keep a release in the first Artwork panel, opening one if needed.
+    fn show_artwork(
+        &mut self,
+        pin: panels::artwork::Pin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ty = &panels::artwork::TYPE;
+        let pane = match self.pane_of_type(ty, cx) {
+            Some(pane) => {
+                self.reveal(&pane, window, cx);
+                pane
+            }
+            None => self.open_panel(ty, None, window, cx),
+        };
+        let panel = pane
+            .read(cx)
+            .content
+            .as_any()
+            .downcast_ref::<Entity<panels::artwork::ArtworkPanel>>()
+            .cloned();
+        if let Some(panel) = panel {
+            panel.update(cx, |p, cx| p.pin(pin, cx));
+        }
     }
     fn pane_of_type(&self, ty: &PanelType, cx: &App) -> Option<Entity<Pane>> {
         self.ordered(cx).into_iter().find(|p| p.read(cx).ty == ty)

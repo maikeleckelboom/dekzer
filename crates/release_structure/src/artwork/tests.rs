@@ -151,3 +151,115 @@ fn convention_scope_uses_windows_component_case_and_boundaries() {
     };
     assert!(Conventions::from_rules(vec![alias, rule]).is_err());
 }
+
+#[test]
+fn printed_pages_under_any_name_read_as_one_booklet() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["CD1", "CD2", "Covers", "Artwork", "Scans"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    for path in [
+        // A booklet named for its insert, with its own covers.
+        "Covers/Inlay front.jpg",
+        "Covers/Inlay page 3-4.jpg",
+        "Covers/Inlay page 1-2.jpg",
+        "Covers/Inlay back.jpg",
+        // A misspelled family still reads as printed pages.
+        "Covers/Booket page 5-6.jpg",
+        // The tray card's outer and inner sides.
+        "Covers/Front of back.jpg",
+        "Covers/Back of back.jpg",
+        // Bare page numbers inside an artwork folder.
+        "Artwork/1-2.jpg",
+        "Artwork/3-4.jpg",
+        "Scans/7.jpg",
+        // A bare number beside the music is not a page.
+        "01.jpg",
+        // Without paged siblings an inlay keeps its tray role.
+        "Scans/Inlay front.jpg",
+    ] {
+        fs::write(root.join(path), b"scan").unwrap();
+    }
+    let scope = Scope::from_discs([(1, root.join("CD1")), (2, root.join("CD2"))]).unwrap();
+    let manifest = inventory(&scope, &Conventions::default(), Budget::default(), || true);
+    let role = |path: &str| {
+        manifest
+            .assets
+            .iter()
+            .find(|a| a.path == Path::new(path))
+            .unwrap_or_else(|| panic!("{path} missing"))
+            .role
+            .clone()
+    };
+    let page = |first, last| Role::BookletPage { first, last };
+    assert_eq!(role("Covers/Inlay front.jpg"), Role::BookletFront);
+    assert_eq!(role("Covers/Inlay back.jpg"), Role::BookletBack);
+    assert_eq!(role("Covers/Inlay page 1-2.jpg"), page(1, 2));
+    assert_eq!(role("Covers/Booket page 5-6.jpg"), page(5, 6));
+    assert_eq!(role("Covers/Front of back.jpg"), Role::Back);
+    assert_eq!(role("Covers/Back of back.jpg"), Role::Inlay);
+    assert_eq!(role("Artwork/1-2.jpg"), page(1, 2));
+    assert_eq!(role("Artwork/3-4.jpg"), page(3, 4));
+    assert_eq!(role("Scans/7.jpg"), page(7, 7));
+    assert_eq!(role("01.jpg"), Role::Unclassified);
+    assert_eq!(role("Scans/Inlay front.jpg"), Role::Inlay);
+    // The booklet keeps its covers around its pages in printed order.
+    let booklet: Vec<_> = manifest
+        .assets
+        .iter()
+        .filter(|a| a.path.starts_with("Covers"))
+        .filter(|a| {
+            matches!(
+                a.role,
+                Role::BookletFront | Role::BookletPage { .. } | Role::BookletBack
+            )
+        })
+        .map(|a| a.path.clone())
+        .collect();
+    let expected: Vec<_> = [
+        "Inlay front.jpg",
+        "Inlay page 1-2.jpg",
+        "Inlay page 3-4.jpg",
+        "Booket page 5-6.jpg",
+        "Inlay back.jpg",
+    ]
+    .into_iter()
+    .map(|name| Path::new("Covers").join(name))
+    .collect();
+    assert_eq!(booklet, expected);
+}
+
+#[test]
+fn a_single_cd_names_its_label_and_reverse_without_a_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("CD")).unwrap();
+    fs::create_dir_all(root.join("Covers")).unwrap();
+    for path in ["Covers/cd.jpg", "Covers/cd back.jpg"] {
+        fs::write(root.join(path), b"scan").unwrap();
+    }
+    // A literal CD folder shares the packaging beside it.
+    let mut single = Scope::from_discs([(1, root.join("CD"))]).unwrap();
+    single.include_exclusive_parent(root);
+    let scan =
+        |scope: &Scope| inventory(scope, &Conventions::default(), Budget::default(), || true);
+    let manifest = scan(&single);
+    let found = |m: &Manifest, path: &str| {
+        let a = m.assets.iter().find(|a| a.path == Path::new(path)).unwrap();
+        (a.owner.clone(), a.role.clone())
+    };
+    assert_eq!(
+        found(&manifest, "Covers/cd.jpg"),
+        (Owner::Disc(1), Role::DiscLabel)
+    );
+    assert_eq!(
+        found(&manifest, "Covers/cd back.jpg"),
+        (Owner::Disc(1), Role::DiscReverse)
+    );
+    // Beside several CDs the same names do not say which one they show.
+    fs::create_dir_all(root.join("CD2")).unwrap();
+    let both = Scope::from_discs([(1, root.join("CD")), (2, root.join("CD2"))]).unwrap();
+    let manifest = scan(&both);
+    assert_eq!(found(&manifest, "Covers/cd.jpg").1, Role::Unclassified);
+}

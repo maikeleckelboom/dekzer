@@ -1,11 +1,13 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
 pub(crate) mod cover;
 pub(crate) mod delivery;
+pub(crate) mod edition;
 pub(crate) mod gallery;
 pub mod identity;
 mod inspection;
 mod inventory;
 pub(crate) mod picture;
+pub(crate) mod subject;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 
@@ -72,6 +74,13 @@ pub enum ThumbnailSource {
         pin: Box<CoverPin>,
         revision: u64,
     },
+    GalleryPicture {
+        database: PathBuf,
+        member: crate::store::AlbumId,
+        binding: crate::store::artwork_edits::Binding,
+        source: PathBuf,
+        location: PathBuf,
+    },
     Embedded {
         path: PathBuf,
         revision: u64,
@@ -107,7 +116,7 @@ impl ThumbnailSource {
         path
     }
 
-    fn scoped(root: &Path, location: &Path) -> Option<Self> {
+    pub(crate) fn scoped(root: &Path, location: &Path) -> Option<Self> {
         let stamp = crate::cache::Stamp::read(&root.join(location))?;
         Some(Self::External {
             root: root.into(),
@@ -142,6 +151,32 @@ impl ThumbnailSource {
                 picture::VerifiedImage::external(source).thumbnail(edge)
             }
             Self::Pinned { pin, .. } => pin.thumbnail(edge, active),
+            Self::GalleryPicture {
+                database,
+                member,
+                binding,
+                source,
+                location,
+            } => {
+                let db = crate::store::Store::open_inventory_reader(database).ok()?;
+                let current = || {
+                    db.observed_artwork_binding(*member, binding.kind)
+                        .ok()
+                        .flatten()
+                        .as_ref()
+                        == Some(binding)
+                };
+                if !current() {
+                    return None;
+                }
+                let locator = picture::PictureLocator::parse(location).ok()??;
+                let image =
+                    picture::VerifiedImage::observed_picture(source, &locator, active).ok()?;
+                db.check_picture_source(*member, binding.kind, locator.file, image.source())
+                    .ok()?;
+                let thumb = image.thumbnail(edge)?;
+                (active() && current()).then_some(thumb)
+            }
             Self::Embedded { path, roles, .. } => {
                 if let Some(result) = picture::corrected_thumbnail(roles, edge, active) {
                     return result;

@@ -34,6 +34,37 @@ pub(crate) fn direct_disc_cover(
         .context("No unambiguous artwork owner for the track")
 }
 
+/// A playing track can arrive without its browser's release scope. A disc
+/// folder suggests where to look. Only the ordinary release grouping may
+/// admit its shared packaging, and the playing disc must be a member.
+pub(crate) fn playing_release(
+    folder: &Path,
+    track: &library::Track,
+    active: &dyn Fn() -> bool,
+) -> Result<(std::sync::Arc<Scope>, String)> {
+    let numbered = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(crate::release::disc_folder)
+        .is_some();
+    if let Some(parent) = crate::release::artwork::single_disc_parent(folder)
+        .or_else(|| folder.parent().filter(|_| numbered))
+        && parent.parent().is_some()
+        && let Ok((release, discs)) = observe_release(parent, true, active)
+        && release.scope.root() == parent
+        && let Some(disc) = discs.iter().find(|disc| disc.id.contains(track))
+    {
+        return Ok((release.scope.into(), disc.release_title().to_owned()));
+    }
+    ensure!(active(), "Artwork request canceled");
+    let (release, discs) = observe_release(folder, false, active)?;
+    let disc = discs
+        .iter()
+        .find(|disc| disc.id.contains(track))
+        .context("No artwork owner for the track")?;
+    Ok((release.scope.into(), disc.release_title().to_owned()))
+}
+
 fn observe_release(
     root: &Path,
     recursive: bool,
@@ -205,10 +236,23 @@ mod tests {
         let observe =
             |scope| artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let direct = observe(direct_scope(&music, &|| true).unwrap());
+        let disc = music.join("CD2");
+        let track = library::browse(&disc).unwrap().tracks.remove(0);
+        let (scope, title) = playing_release(&disc, &track, &|| true).unwrap();
+        assert_eq!(scope.root(), music);
+        assert_eq!(title, "Volume");
         assert_eq!(direct, observe(indexed_scope(&store, album).unwrap()));
         assert!(direct.issues.is_empty());
         assert_eq!(direct.assets.len(), 2);
         assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
+        // A second edition in the parent removes its shared authority.
+        crate::audio::tests::fixture(&music.join("unrelated.wav"), 32000, 64000);
+        fs::write(music.join("unrelated.cue"),
+            "TITLE \"Unrelated\"\nFILE \"unrelated.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
+        assert_eq!(
+            playing_release(&disc, &track, &|| true).unwrap().0.root(),
+            disc
+        );
     }
     /// Explicit Windows acceptance against a supplied release. All generated
     /// catalog state belongs to this test and media are only opened for reading.

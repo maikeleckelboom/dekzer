@@ -135,7 +135,7 @@ fn observe(
                     continue;
                 }
                 let (owner, role, rule_origin) =
-                    classify(stem, ext, &owner, scope, policy, &folder);
+                    classify(stem, ext, &owner, scope, policy, &folder, depth > 0);
                 result.assets.push(Candidate {
                     path: relative,
                     encoded_length: edited
@@ -150,8 +150,54 @@ fn observe(
             }
         }
     }
+    booklet_covers(&mut result.assets);
     result.sort();
     result
+}
+
+/// A word that names paged scans in a folder, such as `Inlay` in
+/// `Inlay page 3-4`, names that folder's booklet. Its `front` and `back`
+/// are the booklet's covers rather than a tray card's sides.
+fn booklet_covers(assets: &mut [Candidate]) {
+    let family = |path: &Path| -> Option<(PathBuf, Vec<String>)> {
+        let mut words = words(path.file_stem()?.to_str()?);
+        let page = words.iter().position(|w| w == "page" || w == "pages")?;
+        words.truncate(page);
+        (!words.is_empty()).then(|| (path.parent().unwrap_or(Path::new("")).to_owned(), words))
+    };
+    let families: std::collections::HashSet<_> = assets
+        .iter()
+        .filter(|a| matches!(a.role, Role::BookletPage { .. }))
+        .filter_map(|a| family(&a.path))
+        .collect();
+    if families.is_empty() {
+        return;
+    }
+    for asset in assets
+        .iter_mut()
+        .filter(|a| matches!(a.role, Role::Inlay | Role::Unclassified))
+    {
+        let Some(mut words) = asset.path.file_stem().and_then(|s| s.to_str()).map(words) else {
+            continue;
+        };
+        let role = match words.pop().as_deref() {
+            Some("front") => Role::BookletFront,
+            Some("back") => Role::BookletBack,
+            _ => continue,
+        };
+        let folder = asset.path.parent().unwrap_or(Path::new("")).to_owned();
+        if families.contains(&(folder, words)) {
+            asset.role = role;
+        }
+    }
+}
+
+fn words(stem: &str) -> Vec<String> {
+    stem.to_ascii_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn safe_directory(root: &Path, relative: &Path) -> bool {
@@ -230,6 +276,8 @@ fn natural(left: &str, right: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
+/// `artwork_folder` is a recognized artwork folder below the release or a
+/// disc, where bare printed page numbers such as `3-4` name booklet scans.
 fn classify(
     stem: &str,
     ext: &str,
@@ -237,13 +285,16 @@ fn classify(
     scope: &Scope,
     policy: &Conventions,
     folder: &Path,
+    artwork_folder: bool,
 ) -> (Owner, Role, Option<PathBuf>) {
     let (front, origin) = policy.front(folder, stem);
-    let lower = stem.to_ascii_lowercase();
-    let words: Vec<_> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let words = words(stem);
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    let numeric = |w: &str| w.bytes().all(|b| b.is_ascii_digit());
+    // A lone CD of a release names its label and reverse without a number.
+    let only_disc = (scope.discs.len() == 1)
+        .then(|| scope.first_disc())
+        .filter(|n| *owner == Owner::Release || *owner == Owner::Disc(*n));
     let mut target = owner.clone();
     let mut evidence = None;
     let role = if ext.eq_ignore_ascii_case("pdf") {
@@ -276,14 +327,27 @@ fn classify(
         } else {
             Role::Unclassified
         }
+    } else if let (Some(disc), ["cd" | "disc" | "disk", side @ ..]) = (only_disc, words.as_slice())
+    {
+        target = Owner::Disc(disc);
+        match side {
+            [] => Role::DiscLabel,
+            ["back"] => Role::DiscReverse,
+            _ => Role::Unclassified,
+        }
     } else {
         match words.as_slice() {
-            ["back"] => Role::Back,
+            // A tray card's outer and inner sides.
+            ["back"] | ["front", "of", "back"] => Role::Back,
+            ["back", "of", "back"] => Role::Inlay,
+            // Printed pages under any name: Booklet, Inlay or Insert.
+            [.., "page" | "pages", a] if numeric(a) => page(a, a),
+            [.., "page" | "pages", a, b] if numeric(a) && numeric(b) => page(a, b),
             ["inlay", ..] | ["tray", "card", ..] => Role::Inlay,
             ["booklet", "front"] => Role::BookletFront,
             ["booklet", "back"] => Role::BookletBack,
-            ["booklet", "page", a] => page(a, a),
-            ["booklet", "page", a, b] => page(a, b),
+            [a] if artwork_folder && numeric(a) => page(a, a),
+            [a, b] if artwork_folder && numeric(a) && numeric(b) => page(a, b),
             _ => Role::Unclassified,
         }
     };
