@@ -28,10 +28,11 @@ def journey(exe, test_exe, output):
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
-        click(app, "Play Live Set")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
-        controls = ["Play Live Set", "Go to Playing Track"]
+        controls = ["Artwork of Live Set", "Go to Playing Track"]
         rects = control_rects(hwnd, controls)
         baseline = [artwork_pixels(hwnd, rect) for rect in rects]
         def gallery_report():

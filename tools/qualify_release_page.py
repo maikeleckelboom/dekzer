@@ -1,4 +1,4 @@
-"""Exercise release-page scrolling, the disc navigator, Favorite disclosure and artwork playback on a private desktop."""
+"""Exercise release-page scrolling, the disc navigator, Favorite disclosure and the artwork reader on a private desktop."""
 import argparse
 import ctypes as C
 from ctypes import wintypes as W
@@ -114,8 +114,8 @@ def review_navigation(app, hwnd, art, output):
     wait_for(app, "Pause")
     # Return to the cover with playback well below the visible range.
     wheel(hwnd, .66, .64, 2400)
-    wait_for(app, "Play Live Set")
-    assert control_rects(hwnd, ["Play Live Set"])[0] == art
+    wait_for(app, "Artwork of Live Set")
+    assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
 
 
 def disc_navigator(app, hwnd, output):
@@ -124,7 +124,7 @@ def disc_navigator(app, hwnd, output):
     The CD keeps the release's place: the identity stays where it was, the
     CD's own rows replace the release's, and Back or All CDs return to the
     release with CD 2 selected. The scrolled viewport is restored by Back."""
-    art = control_rects(hwnd, ["Play Live Set"])[0]
+    art = control_rects(hwnd, ["Artwork of Live Set"])[0]
     choices = [c for c in named_controls(hwnd)
                if c["kind"] == "Button" and c["name"] in ("All 2 CDs", "CD 1", "CD 2")]
     assert [c["name"] for c in choices] == ["All 2 CDs", "CD 1", "CD 2"], choices
@@ -134,7 +134,7 @@ def disc_navigator(app, hwnd, output):
     wait_for(app, "Play CD")
     until(lambda: not any(c["name"].startswith("CD 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
           message="CD 2 lists only its own rows")
-    assert control_rects(hwnd, ["Play Live Set"])[0] == art
+    assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
     capture(hwnd, output / "navigator-cd2.png")
     history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2))
     until(lambda: "Play CD" not in {c["name"] for c in named_controls(hwnd)}, message="Back to the release")
@@ -175,7 +175,7 @@ def long_credits(exe, profile, root, albums, output):
         hwnd = wait_for(app)
         dpi = resize(hwnd, 970, 820)
         wait_for(app, "Play CD")
-        wait_for(app, "Play " + title)
+        wait_for(app, "Artwork of " + title)
         grid, = control_rects(hwnd, ["Track list"])
         heading, play, add = control_rects(hwnd, [title, "Play CD", "Add to Playlist"], min_y=grid[1])
         assert abs(grid[2] * 96 / dpi - 286) <= 1, grid
@@ -216,7 +216,7 @@ def journey(exe, test_exe, output):
         dpi = resize(hwnd, 1240, 670)
         wait_for(app, "Remove from Favorites")
         toolbar, art, add, heart = control_rects(
-            hwnd, ["Location", "Play Live Set", "Add to Playlist", "Remove from Favorites"])
+            hwnd, ["Location", "Artwork of Live Set", "Add to Playlist", "Remove from Favorites"])
         play = control_rects(hwnd, ["Play"], min_y=add[1])[0]
         assert play[1] == add[1] and play[3] == add[3] and add[2] == add[3], (play, add)
         hover(hwnd, toolbar[0] + 8, toolbar[1] + 8)
@@ -253,17 +253,20 @@ def journey(exe, test_exe, output):
         wait_for(app, "Live Set · Paused")
         assert artwork_pixels(hwnd, art) == baseline, "cover changed on pause"
         capture(hwnd, output / "paused-artwork.png")
-        control_rects(hwnd, ["Play Live Set"], focus=True)
-        press(hwnd, 0x0D)
-        wait_for(app, "Pause")
-        capture(hwnd, output / "keyboard-artwork.png")
-        wait_for(app, "Live Set · Now playing")
-        current_art, = control_rects(hwnd, ["Play Live Set"])
-        assert current_art == art, (current_art, art)
-        assert artwork_pixels(hwnd, art) == baseline, "cover changed on keyboard activation"
-        click(app, "Pause")
+        for key in (0x0D, 0x20):
+            control_rects(hwnd, ["Artwork of Live Set"], focus=True)
+            press(hwnd, key)
+            wait_for(app, "Close Artwork")
+            click(app, "Close Artwork")
+            wait_for(app, "Live Set · Paused")
+        click(app, "Artwork of Live Set")
+        wait_for(app, "Close Artwork")
+        capture(hwnd, output / "artwork-reader.png")
+        press(hwnd, 0x1B)
         wait_for(app, "Live Set · Paused")
-        click(app, "Play Live Set")
+        assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
+        assert artwork_pixels(hwnd, art) == baseline, "cover changed after reading"
+        click(app, "Play", min_y=add[1])
         wait_for(app, "Live Set · Now playing")
         target = screen_point(hwnd, .66, .64)
         hover(hwnd, target.x, target.y)
@@ -273,7 +276,7 @@ def journey(exe, test_exe, output):
         until(lambda: next(c["name"] for c in named_controls(hwnd)
                            if c["kind"] == "DataItem" and c["name"]) != first_row,
               message="tracks scrolled beside the identity")
-        assert control_rects(hwnd, ["Play Live Set"])[0] == art
+        assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
         assert control_rects(hwnd, ["Location"])[0] == toolbar
         capture(hwnd, output / "scrolled.png")
         cds = disc_navigator(app, hwnd, output)
@@ -288,7 +291,7 @@ def journey(exe, test_exe, output):
     app = launch(exe, profile)
     try:
         hwnd, _ = wait_for(app, visible_row)
-        assert "Play Live Set" in {c["name"] for c in named_controls(hwnd)}
+        assert "Artwork of Live Set" in {c["name"] for c in named_controls(hwnd)}
     finally:
         close(app)
     restored = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
