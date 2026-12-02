@@ -29,6 +29,33 @@ The design specification tracks acceptance, implementation status, verify/refine
 
 At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll return before PR #77 and 16 of 16 ready with its correction. The saved-layout regression also uses a current-schema fixture, so the resize correction applies regardless of upgrade history. The `--playlist-return-only` option in `tools/qualify_waveform_library.py` exercises the focused resize, scroll, navigation and restart sequence.
 
+## Release surface mission
+
+**Branch** `code/dekzer-frontend-ownership-e4eecf` · **Code revision** `fa62729` on `0bf0f3f` · **Status** ready for review, not integrated.
+
+**Objective.** Make a release and its CDs one coherent place in the Music Browser, starting from the multi-disc and CUE-backed releases in the listener's collection.
+
+**Findings that set the scope.** On *Thunderdome – Hardcore Will Never Die 'The Best Of'* (three CUE CDs, 85 tracks) a 1,190-pixel page showed 100-pixel artwork and eight two-line rows; CD 3 began about 2,400 pixels down. A CD page reused the release header and offered its sibling CDs only through the breadcrumb menu, the Go submenu and Alt+Page shortcuts. The previous redesign changed sizes and labels inside the same structure. The Releases list cut release times to `2:26...`. Space on any scope choice reached the global play and pause.
+
+**Decisions.**
+
+- A release and its CDs share one identity with a scope row: **All CDs**, **CD 1**, … It uses `panels::header::scope_choice`, reads the projection behind the breadcrumb's CD menu and Next CD (`Browser::disc_choices`), and opens routes through `open_breadcrumb`, so history, reveal and shelf origin are unchanged. A vertical list was tried in the column and rejected: it read as loose text rather than one control, and it pushed the CDs below a short page.
+- From 720 logical pixels the identity is a column beside the tracks (`table::release_list::side_width`). The artwork fills the column and yields to the measured text, actions and CDs on a short page (`side_art`). Narrower pages keep the stacked introduction.
+- A CD names itself in the extent line, not on a line of its own, so the identity has the same height in every scope and the artwork never jumps.
+- Compilation rows use an artist column from a 520-pixel list and two lines below it. Rows are 36 pixels; CD dividers are 48 with space above instead of a rule.
+
+**Evidence.** [Release surface comparisons and native checks](releases.md#release-surface-comparisons). Local checks on the final source: `cargo fmt --check`, `cargo test --locked` (333 passed, 31 ignored), warnings-denied Clippy across all targets and features, `tools/check_names.py` and `typos` 1.52.2. The production build of `fa62729` (tree `43fcf76`) succeeded. The optimized qualification build passed `tools/qualify_release_page.py` on the seeded indexed fixture and a navigator journey on the listener's folder release at 150 %; 100 % was captured DPI-unaware. Hosted CI was not run.
+
+**Open items.**
+
+- **Booklet and gallery.** The identity is where artwork browsing belongs: front, back, disc labels and booklet pages for an indexed release, opening a reader view in the browser rather than a dialog. The gallery and delivery contracts exist; no frontend uses them yet. This is the proposed next mission.
+- **Sub-second lead-ins.** EAC rips carry a 32-frame `INDEX 00`, listed as `Disc lead-in 0:00` on every CD. Hiding lead-ins shorter than a second from listings, while Play CD still plays them, needs a decision because it changes what rows a CD lists.
+- **Reveal position.** **All CDs** from a CD selects its divider at the nearest edge of the view; the top would read better.
+- **Playlist pages** lead with their own header. Whether they adopt the identity column needs a decision.
+- Physical 96 and 120 DPI displays remain unverified; the divider and dock journeys were not rerun.
+
+**Next action.** Review the captures and decide on the open items; then plan the booklet reader against [the gallery contract](marker-artwork-frontend.md#open-an-edition-or-disc).
+
 ## Evidence
 
 Native captures at 150 % on a private desktop with the seeded fixture and silent output: [before](evidence/interface-refinement/before-listening.webp) and [after](evidence/interface-refinement/after-listening.webp) Listening, [Library](evidence/interface-refinement/after-library.webp), [Analysis](evidence/interface-refinement/after-analysis.webp), [player](evidence/interface-refinement/slice-player.webp), [sidebar](evidence/interface-refinement/slice-sidebar.webp), [sheets](evidence/interface-refinement/slice-sheets-and-tabs.webp), [application menu](evidence/interface-refinement/menu-application.webp), [Go submenu](evidence/interface-refinement/menu-panel-go.webp) and [tab menu](evidence/interface-refinement/menu-tab.webp). `tools/capture_design_slices.py` repeats the slices, menus and hover states; its run opened every menu and playback continued. A selected Locations folder was checked natively and not kept as evidence because it shows a personal path.
