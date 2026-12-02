@@ -94,7 +94,7 @@ pub(crate) fn open(request: Request, active: &dyn Fn() -> bool) -> Result<Opened
                     let folder: PathBuf = anchor(&track)
                         .context("This recording has no folder")?
                         .to_owned();
-                    super::inventory::direct_disc_cover(&folder, &track, active)?.scope
+                    super::inventory::playing_scope(&folder, &track, active)?
                 }
             };
             folder(scope)

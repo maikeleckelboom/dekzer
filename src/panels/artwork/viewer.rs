@@ -18,7 +18,10 @@ use crate::{
     catalog::{Catalog, CatalogEvent},
     panels::header::{self, icon_button, panel_header},
     release::artwork::Role as ArtworkRole,
-    store::artwork_edits::{Change, EditRequest},
+    store::{
+        Ticket,
+        artwork_edits::{Change, EditRequest},
+    },
     theme::{materials, size},
 };
 use anyhow::Context as _;
@@ -147,7 +150,7 @@ pub(crate) struct ArtworkViewer {
     edition: Option<Arc<Edition>>,
     status: Status,
     opening: Option<Task<()>>,
-    generation: u64,
+    generation: Ticket,
     current: usize,
     start: Start,
     stage: Stage,
@@ -171,8 +174,11 @@ impl ArtworkViewer {
                 v.refresh(cx);
             }
         });
-        cx.on_release(|v: &mut Self, cx| v.release_images(cx))
-            .detach();
+        cx.on_release(|v: &mut Self, cx| {
+            v.generation.next();
+            v.release_images(cx);
+        })
+        .detach();
         Self {
             chrome,
             focus: cx.focus_handle(),
@@ -182,7 +188,7 @@ impl ArtworkViewer {
             edition: None,
             status: Status::Idle("".into()),
             opening: None,
-            generation: 0,
+            generation: Ticket::default(),
             current: 0,
             start: Start::Front,
             stage: Stage {
@@ -277,7 +283,7 @@ impl ArtworkViewer {
     }
 
     pub fn clear(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.generation += 1;
+        self.generation.next();
         self.opening = None;
         self.request = None;
         self.subject = None;
@@ -290,8 +296,9 @@ impl ArtworkViewer {
     }
 
     fn load(&mut self, request: Request, cx: &mut Context<Self>) {
-        self.generation += 1;
-        let generation = self.generation;
+        let ticket = self.generation.clone();
+        let generation = ticket.next();
+        self.subject = None;
         self.status = Status::Opening(Instant::now());
         self.release_images(cx);
         self.edition = None;
@@ -299,7 +306,9 @@ impl ArtworkViewer {
         self.opening = Some(cx.spawn(async move |this, cx| {
             let alive = this.clone();
             let notice = cx.background_executor().timer(OPENING_NOTICE);
-            let open = cx.background_spawn(async move { subject::open(request, &|| true) });
+            let open = cx.background_spawn(async move {
+                subject::open(request, &|| ticket.is_current(generation))
+            });
             notice.await;
             let _ = alive.update(cx, |_, cx| cx.notify());
             let opened = open.await;
@@ -309,7 +318,7 @@ impl ArtworkViewer {
     }
 
     fn opened(&mut self, generation: u64, opened: anyhow::Result<Opened>, cx: &mut Context<Self>) {
-        if generation != self.generation {
+        if !self.generation.is_current(generation) {
             return;
         }
         self.opening = None;
@@ -359,7 +368,7 @@ impl ArtworkViewer {
             return;
         }
         let path = self.current_path();
-        let generation = self.generation;
+        let generation = self.generation.current();
         let request = self.request.clone();
         self.opening = Some(cx.spawn(async move |this, cx| {
             let gallery = edition.gallery.clone();
@@ -379,7 +388,7 @@ impl ArtworkViewer {
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
-                if generation != v.generation {
+                if !v.generation.is_current(generation) {
                     return;
                 }
                 v.opening = None;
@@ -813,7 +822,7 @@ impl ArtworkViewer {
         let Some(path) = edition.items.get(index).map(|i| i.path.clone()) else {
             return;
         };
-        let generation = self.generation;
+        let generation = self.generation.current();
         let current = self.current_path();
         cx.spawn_in(window, async move |this, cx| {
             let gallery = edition.gallery.clone();
@@ -836,7 +845,7 @@ impl ArtworkViewer {
                 })
                 .await;
             let _ = this.update_in(cx, |v, window, cx| match result {
-                Ok(edition) if generation == v.generation => {
+                Ok(edition) if v.generation.is_current(generation) => {
                     let start = current
                         .as_deref()
                         .and_then(|p| edition.position(p))
@@ -856,7 +865,7 @@ impl ArtworkViewer {
         let Some(edition) = self.edition.clone() else {
             return;
         };
-        let generation = self.generation;
+        let generation = self.generation.current();
         cx.spawn_in(window, async move |this, cx| {
             let gallery = edition.gallery.clone();
             let result = cx
@@ -874,7 +883,7 @@ impl ArtworkViewer {
                 })
                 .await;
             let _ = this.update_in(cx, |v, window, cx| match result {
-                Ok(edition) if generation == v.generation => {
+                Ok(edition) if v.generation.is_current(generation) => {
                     let start = v
                         .current_path()
                         .and_then(|p| edition.position(&p))
