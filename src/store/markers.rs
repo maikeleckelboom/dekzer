@@ -89,11 +89,40 @@ impl SavedMarker {
     }
 }
 
+/// An automatic name is the numbered form Dekzer assigns, `Cue 7`. It shows
+/// the cue's current number, so it follows the cue's chronological position.
+/// Any other name was authored and is shown as saved.
+pub(crate) fn automatic_name(name: &str) -> bool {
+    name.strip_prefix("Cue ").is_some_and(|n| {
+        !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectedMarker {
     pub segment: usize,
     pub marker: SavedMarker,
     pub time: u64,
+    /// The cue's chronological position in its own track, counted from one.
+    /// Track and Full CD show the same number for a cue. Numbers are
+    /// positions, not saved slots.
+    pub number: usize,
+}
+
+impl ProjectedMarker {
+    /// The name shown everywhere a cue is named. An automatic name takes the
+    /// cue's number. An authored name is never rewritten.
+    pub(crate) fn name(&self) -> std::borrow::Cow<'_, str> {
+        if automatic_name(&self.marker.name) {
+            format!("Cue {}", self.number).into()
+        } else {
+            self.marker.name.as_str().into()
+        }
+    }
+
+    pub(crate) fn authored(&self) -> bool {
+        !automatic_name(&self.marker.name)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -107,7 +136,7 @@ pub(crate) struct ProgramMarkers {
 pub(crate) enum MarkerEdit {
     Create {
         frame: usize,
-        /// None allocates a numbered name and palette color in the write transaction.
+        /// None allocates an automatic name and palette color in the write transaction.
         label: Option<(String, u32)>,
     },
     Update {
@@ -230,12 +259,16 @@ impl Store {
                     ));
                 }
                 if let Some(id) = track_id {
+                    // Saved rows arrive in frame order, so the count numbers them.
+                    let mut number = 0;
                     for marker in saved {
                         if marker.track_id == id && marker.frames == frames {
+                            number += 1;
                             result.markers.push(ProjectedMarker {
                                 time: segment.at(marker.frame),
                                 segment: index,
                                 marker,
+                                number,
                             });
                         }
                     }
@@ -381,7 +414,7 @@ impl Store {
                 );
                 let (name, color) = match label {
                     Some(label) => label,
-                    None => default_label(&tx, track_id, count as usize)?,
+                    None => default_label(count as usize),
                 };
                 let b = lease.frames();
                 tx.execute(
@@ -424,21 +457,15 @@ impl Store {
     }
 }
 
-/// Choose defaults inside the write transaction, including sibling edits the UI
-/// has not observed yet. The number is a label, independent of order and identity.
-fn default_label(tx: &Transaction<'_>, owner: TrackId, count: usize) -> Result<(String, u32)> {
-    let mut query = tx.prepare_cached("SELECT name FROM musical_markers WHERE track_id=?1")?;
-    let used = query
-        .query_map([owner], |r| r.get::<_, String>(0))?
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    let mut number = count + 1;
-    while used.contains(&format!("Cue {number}")) {
-        number += 1;
-    }
-    Ok((
-        format!("Cue {number}"),
-        CUE_COLORS[(number - 1) % CUE_COLORS.len()].1,
-    ))
+/// An automatic name and the next palette color, chosen inside the write
+/// transaction so sibling edits the UI has not observed yet count. The saved
+/// number is immaterial: presentation shows the cue's chronological number.
+/// The color stays with the cue as it moves.
+fn default_label(count: usize) -> (String, u32) {
+    (
+        format!("Cue {}", count + 1),
+        CUE_COLORS[count % CUE_COLORS.len()].1,
+    )
 }
 
 #[cfg(test)]

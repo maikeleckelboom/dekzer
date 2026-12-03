@@ -435,11 +435,7 @@ impl Player {
                 .as_ref()
                 .map_or(0, |p| p.segments[row.segment].time.start)
         };
-        format!(
-            "{} · {}",
-            row.marker.name,
-            editor::timestamp(row.time - start)
-        )
+        format!("{} · {}", row.name(), editor::timestamp(row.time - start))
     }
 
     pub(super) fn strip_cue(&self, position: Point<Pixels>) -> Option<&ProjectedMarker> {
@@ -1028,14 +1024,6 @@ impl Player {
     }
 }
 
-/// A cue's display number: its chronological position in its own track,
-/// counted from one. Track and Full CD show the same number for a cue, as
-/// default names do. Numbers are positions, not saved slots.
-pub(crate) fn cue_number(snapshot: &ProgramMarkers, index: usize) -> usize {
-    let segment = snapshot.markers[index].segment;
-    index - snapshot.markers.partition_point(|m| m.segment < segment) + 1
-}
-
 /// A cue placed on a waveform surface. `stem` is in device pixels along the
 /// surface's time dimension. `lane` stacks detail flags that would overlap.
 #[derive(Clone, Copy, Debug)]
@@ -1057,11 +1045,6 @@ pub(crate) struct Overlay {
 impl Overlay {
     pub(crate) fn rows(&self) -> &[ProjectedMarker] {
         &self.snapshot.markers[self.range.clone()]
-    }
-
-    /// The display number of `rows()[i]`.
-    pub(crate) fn number(&self, i: usize) -> usize {
-        cue_number(&self.snapshot, self.range.start + i)
     }
 
     /// The same published rows.
@@ -1095,18 +1078,17 @@ impl Overlay {
             CueStyle::Overview => {
                 let reach = (locator::TICK_HALF + locator::KEYLINE + 1.) * scale;
                 rows.iter()
-                    .enumerate()
-                    .filter(|(_, m)| (-reach..=length + reach).contains(&time(m)))
-                    .map(|(i, m)| Placed {
+                    .filter(|m| (-reach..=length + reach).contains(&time(m)))
+                    .map(|m| Placed {
                         stem: stem(m),
                         color: rgb(m.marker.color),
-                        number: self.number(i),
+                        number: m.number,
                         lane: 0,
                     })
                     .collect()
             }
             CueStyle::Detail => {
-                let numbers: Vec<usize> = (0..rows.len()).map(|i| self.number(i)).collect();
+                let numbers: Vec<usize> = rows.iter().map(|m| m.number).collect();
                 let stack = lanes(
                     rows.iter()
                         .zip(&numbers)

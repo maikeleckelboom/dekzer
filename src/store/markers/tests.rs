@@ -313,3 +313,76 @@ fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_marke
     }
     Ok(())
 }
+
+/// Cues added out of time order are numbered by position. Automatic names
+/// follow the number, an authored name stays as written, and each new cue
+/// takes the next palette color, which stays with it.
+#[test]
+fn cues_added_out_of_order_take_their_chronological_numbers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.wav");
+    fixture(&path, 48000, 96000);
+    let p = program(Track::file(path))?;
+    let mut store = Store::open(&dir.path().join("trial/library.sqlite3"))?;
+    let add = |store: &mut Store, frame| -> Result<()> {
+        let rows = store.program_markers(&p, &|| true)?;
+        store.edit_marker(
+            &p.segments[0],
+            rows.segments[0].as_ref().context("missing binding")?,
+            MarkerEdit::Create { frame, label: None },
+            &|| true,
+        )
+    };
+    // After, before and between the first cue.
+    for frame in [60000, 10000, 30000] {
+        add(&mut store, frame)?;
+    }
+    let rows = store.program_markers(&p, &|| true)?;
+    let shown = |rows: &ProgramMarkers| -> Vec<(usize, usize, String, bool)> {
+        rows.markers
+            .iter()
+            .map(|r| {
+                (
+                    r.marker.frame,
+                    r.number,
+                    r.name().into_owned(),
+                    r.authored(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        shown(&rows),
+        [
+            (10000, 1, "Cue 1".into(), false),
+            (30000, 2, "Cue 2".into(), false),
+            (60000, 3, "Cue 3".into(), false),
+        ]
+    );
+    let colors: Vec<u32> = rows.markers.iter().map(|r| r.marker.color).collect();
+    assert_eq!(colors, [CUE_COLORS[1].1, CUE_COLORS[2].1, CUE_COLORS[0].1]);
+    // Name the middle cue, then add one before it.
+    let middle = rows.markers[1].marker.clone();
+    store.edit_marker(
+        &p.segments[0],
+        rows.segments[0].as_ref().unwrap(),
+        MarkerEdit::Update {
+            frame: middle.frame,
+            name: "Breakdown".into(),
+            color: middle.color,
+            expected: middle,
+        },
+        &|| true,
+    )?;
+    add(&mut store, 20000)?;
+    assert_eq!(
+        shown(&store.program_markers(&p, &|| true)?),
+        [
+            (10000, 1, "Cue 1".into(), false),
+            (20000, 2, "Cue 2".into(), false),
+            (30000, 3, "Breakdown".into(), true),
+            (60000, 4, "Cue 4".into(), false),
+        ]
+    );
+    Ok(())
+}

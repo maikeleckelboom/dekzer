@@ -506,10 +506,10 @@ impl Waveform {
             shown.layout.axis,
             CueStyle::Detail,
             pointer,
-            |i, m| {
+            |_, m| {
                 (
                     (m.marker.frame as f64 - shown.viewport.first) / shown.viewport.span,
-                    marks.number(i),
+                    m.number,
                 )
             },
         )

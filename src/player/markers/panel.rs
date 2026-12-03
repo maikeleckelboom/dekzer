@@ -4,19 +4,19 @@
 //! one is edited.
 use super::{
     editor::{Form, action_button, timestamp},
-    locator::ink_on,
     *,
 };
+use crate::store::markers::automatic_name;
 use crate::{
     panels::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, header},
     theme::{Materials, materials, size},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ElementExt, Selectable, Sizable,
+    Selectable, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
-    menu::{ContextMenuExt, DropdownMenu},
+    menu::ContextMenuExt,
     v_flex,
 };
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
@@ -40,6 +40,15 @@ const PAD_HEIGHT: f32 = 50.;
 const NARROW_PAD: f32 = 84.;
 const NARROW_PAD_HEIGHT: f32 = 44.;
 const PAD_GAP: f32 = 6.;
+/// The inset of a pad's content from its edges.
+const PAD_INSET: f32 = 8.;
+/// The space between a cue's number and its name.
+const NUMERAL_GAP: f32 = 6.;
+/// The list's number column, wide enough for three digits.
+const NUMBER_COLUMN: f32 = 22.;
+/// A list row's width around its name and time: the row insets and gap, the
+/// edit button, the row button's padding, the number column and two gaps.
+const ROW_CHROME: f32 = 8. + 4. + 24. + 20. + NUMBER_COLUMN + 16.;
 const STATUS_HEIGHT: f32 = 28.;
 /// Below this content height an open editor takes the space of the status
 /// line and the cues, so its fields stay usable at the dock minimum.
@@ -80,7 +89,7 @@ struct CuePoints {
     focus: FocusHandle,
     form: Option<Entity<Form>>,
     edit_focus: Rc<crate::disclosure::VirtualFocus<i64>>,
-    /// The pad area's width, for what a pad has room to show.
+    /// The panel's width, for what a pad or row has room to show.
     width: Rc<Cell<f32>>,
     /// The bank of pads in view and the scope it pages through.
     bank: usize,
@@ -117,6 +126,8 @@ struct Entry {
     key: u64,
     number: Option<usize>,
     name: SharedString,
+    /// The listener named this cue. An automatic name restates its number.
+    authored: bool,
     color: Option<u32>,
     /// Program time in nanoseconds.
     time: u64,
@@ -149,8 +160,9 @@ fn entries<'a>(
                 row: Some(row.clone()),
                 segment: row.segment,
                 key: row.marker.id as u64,
-                number: Some(cue_number(snapshot, i)),
-                name: row.marker.name.clone().into(),
+                number: Some(row.number),
+                name: row.name().into_owned().into(),
+                authored: row.authored(),
                 color: Some(row.marker.color),
                 time: row.time,
                 status: if arming == Some((row.segment, row.marker.id)) {
@@ -179,6 +191,7 @@ fn entries<'a>(
                     key: u64::MAX - created,
                     number: None,
                     name: "Adding…".into(),
+                    authored: false,
                     color: None,
                     time: at(*frame),
                     status: Status::Adding,
@@ -191,7 +204,10 @@ fn entries<'a>(
                 color,
             } => {
                 if let Some(entry) = find(&mut list, *id) {
-                    entry.name = name.clone().into();
+                    entry.authored = !automatic_name(name);
+                    if entry.authored {
+                        entry.name = name.clone().into();
+                    }
                     entry.color = Some(*color);
                     entry.time = at(*frame);
                     entry.status = Status::Saving;
@@ -219,37 +235,38 @@ fn mix(base: Hsla, ink: Hsla, amount: f32) -> Hsla {
     .into()
 }
 
-/// The cue's number on its color, as its flag in the detailed waveform.
-fn badge(entry: &Entry, m: &Materials) -> Div {
-    let (fill, ink, text) = match (entry.color, entry.number) {
-        (Some(color), Some(number)) => (
-            Hsla::from(rgb(color)),
-            Hsla::from(ink_on(rgb(color))),
-            number.to_string(),
-        ),
-        _ => (m.control_line, m.text_muted, "+".into()),
-    };
-    h_flex()
+/// The cue's number set in its color, the number and color its waveform
+/// flag carries, lifted slightly to read on the pad's tint. A cue still
+/// being added has no number yet.
+fn numeral(entry: &Entry, m: &Materials) -> Div {
+    let text = entry.number.map_or("·".into(), |n| n.to_string());
+    div()
         .flex_shrink_0()
-        .justify_center()
-        .h(px(16.))
-        .min_w(px(16.))
-        .px(px(4.))
-        .rounded(px(3.))
-        .bg(fill)
-        .text_color(ink)
-        .text_size(px(11.))
-        .line_height(px(16.))
+        .text_color(
+            entry
+                .color
+                .map_or(m.text_faint, |c| mix(rgb(c).into(), m.text, 0.15)),
+        )
+        .text_size(px(size::TEXT_SMALL))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(crate::theme::tabular())
         .child(text)
 }
 
-fn chapter_label(segment: &crate::timeline::Segment) -> String {
-    match segment.track.display_number() {
-        Some(n) => format!("{n:02} · {}", segment.track.title),
-        None => segment.track.title.clone(),
-    }
+/// Whether `text` overflows `room` logical pixels and so is cut short.
+fn cut_short(
+    text: &SharedString,
+    text_size: f32,
+    weight: FontWeight,
+    room: f32,
+    w: &Window,
+) -> bool {
+    f32::from(crate::theme::label_width_weighted(
+        text.clone(),
+        px(text_size),
+        weight,
+        w,
+    )) > room
 }
 
 /// Banks page through the cues eight at a time in time order. The last bank
@@ -488,6 +505,7 @@ fn editable(
 
 struct Shown<'a> {
     m: &'a Materials,
+    window: &'a Window,
     full: bool,
     program: &'a crate::timeline::Program,
     lit: Option<u64>,
@@ -521,15 +539,28 @@ impl Shown<'_> {
         }
     }
 
+    /// A write in flight is the exceptional state a tooltip explains.
+    fn exceptional(entry: &Entry) -> bool {
+        matches!(
+            entry.status,
+            Status::Adding | Status::Saving | Status::Removing
+        )
+    }
+
+    /// An occupied pad. Its content is anchored to the upper left: the
+    /// number in the cue's color with an authored name beside it, and the
+    /// time beneath. An automatic name restates the number, so the pad shows
+    /// the number alone. `width` is the pad's width in logical pixels.
     fn pad(
         &self,
         entry: &Entry,
         focus: Option<FocusHandle>,
-        narrow: bool,
+        width: f32,
         panel: &WeakEntity<CuePoints>,
         cx: &App,
     ) -> AnyElement {
         let m = self.m;
+        let narrow = width < NARROW_PAD;
         let tint = entry.color.map_or(m.text_faint, |c| rgb(c).into());
         let lit = self.lit == Some(entry.key);
         let editing = entry.id().is_some() && entry.id() == self.editing;
@@ -537,75 +568,97 @@ impl Shown<'_> {
         let variant = ButtonCustomVariant::new(cx)
             .color(tint)
             .foreground(m.text)
-            .hover(mix(m.canvas, tint, 0.34))
+            .hover(mix(m.canvas, tint, 0.3))
             .active(pressed);
+        // A pad at rest is its color alone. The current section and the cue
+        // being edited take an outline.
         let border = if editing {
             m.text
         } else if lit {
             tint
         } else {
-            tint.opacity(0.32)
+            transparent_black()
         };
         let segment = &self.program.segments[entry.segment];
-        let time = div()
-            .text_size(px(size::LABEL))
-            .text_color(m.text_muted)
-            .font_features(crate::theme::tabular())
-            .child(pad_time(self.elapsed(entry)));
-        // A narrow pad keeps its number and time. The name stays in its
-        // tooltip, its accessible name and the list.
-        let content = if narrow {
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(px(3.))
-                .child(badge(entry, m))
-                .child(time)
-        } else {
-            // The name has the whole first line. The number and time share the
-            // second, and Full CD adds the chapter that numbers the cue.
-            let chapter = self.full.then(|| segment.track.display_number()).flatten();
-            v_flex()
-                .size_full()
-                .min_w_0()
-                .justify_between()
-                .py(px(6.))
-                .px(px(8.))
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(size::TEXT_SMALL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(entry.name.clone()),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(px(6.))
-                        .child(badge(entry, m))
-                        .child(time)
-                        .when_some(chapter, |row, n| {
-                            row.child(
-                                div()
-                                    .ml_auto()
-                                    .text_size(px(size::LABEL))
-                                    .text_color(m.text_faint)
-                                    .font_features(crate::theme::tabular())
-                                    .child(format!("{n:02}")),
-                            )
-                        }),
-                )
+        let chapter = self.full.then(|| segment.track.display_number()).flatten();
+        let named = (entry.authored && !narrow) || entry.status == Status::Adding;
+        let truncated = named && {
+            let number = entry.number.map_or(0., |n| {
+                let n = SharedString::from(n.to_string());
+                f32::from(crate::theme::label_width_weighted(
+                    n,
+                    px(size::TEXT_SMALL),
+                    FontWeight::SEMIBOLD,
+                    self.window,
+                )) + NUMERAL_GAP
+            });
+            cut_short(
+                &entry.name,
+                size::TEXT_SMALL,
+                FontWeight::MEDIUM,
+                width - 2. * PAD_INSET - 2. - number,
+                self.window,
+            )
         };
-        let tooltip = if self.full {
-            format!("{} · {}", chapter_label(segment), self.description(entry))
+        let content = v_flex()
+            .size_full()
+            .min_w_0()
+            .items_start()
+            .justify_between()
+            .py(px(if narrow { 5. } else { 6. }))
+            .px(px(if narrow { PAD_INSET - 1. } else { PAD_INSET }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(NUMERAL_GAP))
+                    .when(entry.number.is_some(), |line| line.child(numeral(entry, m)))
+                    .when(named, |line| {
+                        line.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(size::TEXT_SMALL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .when(entry.status == Status::Adding, |name| {
+                                    name.text_color(m.text_muted)
+                                })
+                                .child(entry.name.clone()),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .text_size(px(size::LABEL))
+                    .font_features(crate::theme::tabular())
+                    .child(
+                        div()
+                            .text_color(m.text_muted)
+                            .child(pad_time(self.elapsed(entry))),
+                    )
+                    // Full CD numbers cues by chapter, so the pad names it.
+                    .when_some(chapter.filter(|_| !narrow), |row, n| {
+                        row.child(
+                            div()
+                                .ml_auto()
+                                .text_color(m.text_faint)
+                                .child(format!("{n:02}")),
+                        )
+                    }),
+            );
+        // The pad shows its number, name and time. A tooltip carries only what
+        // it cannot: a name it hides or cuts short, or a write in flight.
+        let tooltip = if Self::exceptional(entry) {
+            Some(self.description(entry))
+        } else if entry.authored && (narrow || truncated) {
+            Some(entry.name.to_string())
         } else {
-            self.description(entry)
+            None
         };
         let label = match &entry.row {
-            Some(row) if entry.playable() => format!("Play {}", row.marker.name),
+            Some(_) if entry.playable() => format!("Play {}", entry.name),
             _ => self.description(entry),
         };
         let button = Button::new(("cue-pad", entry.key))
@@ -629,54 +682,24 @@ impl Shown<'_> {
             .when(entry.status == Status::Removing, |b| b.opacity(0.38))
             .when_some(focus, |b, focus| b.track_focus(&focus))
             .accessibility_label(label)
-            .tooltip(tooltip)
+            .when_some(tooltip, |b, tooltip| b.tooltip(tooltip))
             .child(content);
         let Some(row) = entry.row.clone().filter(|_| entry.playable()) else {
             return pressable(button, false, |_, _| {}).into_any_element();
         };
         let press = on_press(self.player, self.at, &row);
-        let (player, menu_player, menu_row) =
-            (self.strong.clone(), self.strong.clone(), row.clone());
-        let group = SharedString::from(format!("cue-pad-{}", entry.key));
-        // The pad's menu also opens from a button that appears beside the name
-        // on hover. It sits over the pad and blocks the press beneath it, so a
-        // narrow pad, whose center it would cover, leaves it out.
-        let options = div()
-            .absolute()
-            .top(px(5.))
-            .right(px(5.))
-            .occlude()
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .child(
-                Button::new(("cue-pad-options", entry.key))
-                    .ghost()
-                    .xsmall()
-                    .tab_stop(false)
-                    .icon(IconName::ChevronDown)
-                    .tooltip("Cue options")
-                    .accessibility_label(format!("{} options", row.marker.name))
-                    .dropdown_menu(move |menu, window, cx| {
-                        Player::cue_context_menu(&menu_player, menu, &menu_row, window, cx)
-                    }),
-            );
-        div()
-            .relative()
-            .group(group)
-            .child(
-                editable(
-                    pressable(button, self.at.is_some(), press),
-                    panel,
-                    self.at,
-                    &row,
-                )
-                .id(("cue-pad-menu", entry.key))
-                .context_menu(move |menu, window, cx| {
-                    Player::cue_context_menu(&player, menu, &row, window, cx)
-                }),
-            )
-            .when(!narrow, |pad| pad.child(options))
-            .into_any_element()
+        let player = self.strong.clone();
+        editable(
+            pressable(button, self.at.is_some(), press),
+            panel,
+            self.at,
+            &row,
+        )
+        .id(("cue-pad-menu", entry.key))
+        .context_menu(move |menu, window, cx| {
+            Player::cue_context_menu(&player, menu, &row, window, cx)
+        })
+        .into_any_element()
     }
 
     /// An unoccupied pad. A press adds a cue at the playhead, where the
@@ -718,10 +741,14 @@ impl Shown<'_> {
         .into_any_element()
     }
 
+    /// A list row: the number in a column of its own, the name, and the time
+    /// in milliseconds. An automatic name is set quieter than an authored one.
+    /// `width` is the list's width in logical pixels.
     fn row(
         &self,
         entry: &Entry,
         height: f32,
+        width: f32,
         edit: Option<FocusHandle>,
         panel: &WeakEntity<CuePoints>,
     ) -> AnyElement {
@@ -729,11 +756,35 @@ impl Shown<'_> {
         let lit = self.lit == Some(entry.key);
         let editing = entry.id().is_some() && entry.id() == self.editing;
         let segment = &self.program.segments[entry.segment];
+        let time = SharedString::from(self.time(entry));
+        // The row's insets, the edit button, the button padding, the number
+        // column and the gaps around the name.
+        let room = width
+            - ROW_CHROME
+            - f32::from(crate::theme::label_width(
+                time.clone(),
+                px(size::TEXT_SMALL),
+                self.window,
+            ));
+        let title = SharedString::from(segment.track.title.clone());
+        let truncated = cut_short(
+            &entry.name,
+            size::TEXT,
+            FontWeight::NORMAL,
+            room,
+            self.window,
+        ) || (self.full
+            && cut_short(&title, size::LABEL, FontWeight::NORMAL, room, self.window));
         let content = h_flex()
             .w_full()
             .min_w_0()
             .gap(px(8.))
-            .child(badge(entry, m))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .w(px(NUMBER_COLUMN))
+                    .child(numeral(entry, m)),
+            )
             .child(
                 v_flex()
                     .min_w_0()
@@ -743,6 +794,7 @@ impl Shown<'_> {
                             .w_full()
                             .truncate()
                             .text_size(px(size::TEXT))
+                            .when(!entry.authored, |name| name.text_color(m.text_muted))
                             .child(entry.name.clone()),
                     )
                     .when(self.full, |v| {
@@ -752,7 +804,7 @@ impl Shown<'_> {
                                 .truncate()
                                 .text_size(px(size::LABEL))
                                 .text_color(m.text_muted)
-                                .child(segment.track.title.clone()),
+                                .child(title.clone()),
                         )
                     }),
             )
@@ -762,8 +814,17 @@ impl Shown<'_> {
                     .text_size(px(size::TEXT_SMALL))
                     .text_color(m.text_muted)
                     .font_features(crate::theme::tabular())
-                    .child(self.time(entry)),
+                    .child(time),
             );
+        let tooltip = if Self::exceptional(entry) {
+            Some(self.description(entry))
+        } else if truncated && self.full {
+            Some(format!("{} · {}", entry.name, title))
+        } else if truncated {
+            Some(entry.name.to_string())
+        } else {
+            None
+        };
         let name = &entry.name;
         let go = Button::new(("go-cue-point", entry.key))
             .ghost()
@@ -781,11 +842,7 @@ impl Shown<'_> {
             } else {
                 self.description(entry)
             })
-            .tooltip(format!(
-                "{} · {}",
-                segment.track.title,
-                self.description(entry)
-            ))
+            .when_some(tooltip, |b, tooltip| b.tooltip(tooltip))
             .child(content);
         let go = match entry.row.clone().filter(|_| entry.playable()) {
             Some(row) => editable(
@@ -813,7 +870,7 @@ impl Shown<'_> {
                     .ghost()
                     .small()
                     .icon(IconName::Ellipsis)
-                    .tooltip(format!("Edit {name}"))
+                    .tooltip("Edit cue point")
                     .accessibility_label(format!("Edit {name}")),
                 at.is_none() || !entry.playable(),
                 move |w, cx| {
@@ -837,9 +894,9 @@ impl Shown<'_> {
 }
 
 impl Render for CuePoints {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
-        let measured = self.height.clone();
+        let (measured, measured_width) = (self.height.clone(), self.width.clone());
         let panel = cx.weak_entity();
         let root = v_flex()
             .relative()
@@ -853,7 +910,10 @@ impl Render for CuePoints {
                     move |bounds, window, _| {
                         let height = f32::from(bounds.size.height);
                         let was = measured.replace(height) < COMPACT_EDIT_HEIGHT;
-                        if was != (height < COMPACT_EDIT_HEIGHT) {
+                        // What a pad or row has room to show follows the width.
+                        let width = f32::from(bounds.size.width);
+                        let resized = measured_width.replace(width) != width;
+                        if resized || was != (height < COMPACT_EDIT_HEIGHT) {
                             window.on_next_frame(move |_, cx| {
                                 let _ = panel.update(cx, |_, cx| cx.notify());
                             });
@@ -1045,6 +1105,7 @@ impl Render for CuePoints {
         let weak = self.player.downgrade();
         let shown = Shown {
             m: &m,
+            window,
             full,
             program: &program,
             lit,
@@ -1110,7 +1171,7 @@ impl Render for CuePoints {
                     .iter()
                     .map(|entry| {
                         let edit = entry.id().map(|id| self.edit_focus.handle(id, cx));
-                        shown.row(entry, height, edit, &panel)
+                        shown.row(entry, height, self.width.get(), edit, &panel)
                     })
                     .collect();
                 div()
@@ -1134,7 +1195,7 @@ impl Render for CuePoints {
                 .take(BANK_PADS)
                 .map(|entry| {
                     let focus = entry.id().map(|id| self.edit_focus.handle(id, cx));
-                    shown.pad(entry, focus, narrow, &panel, cx)
+                    shown.pad(entry, focus, pad_width, &panel, cx)
                 })
                 .collect();
             for index in first + pads.len()..first + BANK_PADS {
@@ -1190,7 +1251,6 @@ impl Render for CuePoints {
                         .child(format!("Bank {label}")),
                 )
                 .child(page(true));
-            let measured = self.width.clone();
             div()
                 .id("cue-pads")
                 .flex_1()
@@ -1202,17 +1262,6 @@ impl Render for CuePoints {
                 .overflow_y_scroll()
                 .px(px(size::INSET))
                 .py(px(PAD_GAP + 2.))
-                .on_prepaint(
-                    move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
-                        let width = f32::from(bounds.size.width);
-                        if measured.replace(width) != width {
-                            let panel = panel.clone();
-                            window.on_next_frame(move |_, cx| {
-                                let _ = panel.update(cx, |_, cx| cx.notify());
-                            });
-                        }
-                    },
-                )
                 .child(
                     div()
                         .grid()
@@ -1281,27 +1330,31 @@ impl PaneContent for Entity<CuePoints> {
 #[cfg(test)]
 mod tests {
     use super::{
-        PendingChange, ProgramMarkers, ProjectedMarker, Settings, Status, bank_count, bank_label,
-        entries, pad_time,
+        PendingChange, ProgramMarkers, ProjectedMarker, Settings, Status, automatic_name,
+        bank_count, bank_label, entries, pad_time,
     };
     use crate::store::markers::SavedMarker;
+
+    fn row(segment: usize, id: i64, frame: usize, number: usize) -> ProjectedMarker {
+        ProjectedMarker {
+            segment,
+            time: frame as u64,
+            marker: SavedMarker::fixture(id, frame),
+            number,
+        }
+    }
 
     /// Accepted writes show provisionally in place, never as playable cues,
     /// and published numbers stay with their cues until the snapshot changes.
     #[test]
     fn pending_writes_show_in_program_order_without_becoming_playable() {
-        let row = |segment, id, frame| ProjectedMarker {
-            segment,
-            time: frame as u64,
-            marker: SavedMarker::fixture(id, frame),
-        };
         let snapshot = ProgramMarkers {
             segments: vec![None, None],
             markers: vec![
-                row(0, 1, 100),
-                row(0, 2, 200),
-                row(0, 3, 300),
-                row(1, 4, 50),
+                row(0, 1, 100, 1),
+                row(0, 2, 200, 2),
+                row(0, 3, 300, 3),
+                row(1, 4, 50, 1),
             ],
             unavailable: Vec::new(),
         };
@@ -1343,7 +1396,63 @@ mod tests {
         let chapter = entries(&snapshot, &(1..2), None, std::iter::empty(), |_, f| {
             f as u64
         });
-        assert_eq!(chapter[0].number, Some(1));
+        assert_eq!(
+            (chapter[0].number, chapter[0].name.as_ref()),
+            (Some(1), "Cue 1")
+        );
+    }
+
+    /// A cue added between others takes its chronological number, and an
+    /// automatic name follows it. An authored name is left as written, also
+    /// while a write that keeps it automatic is pending.
+    #[test]
+    fn automatic_names_follow_position_and_authored_names_stay() {
+        let mut authored = row(0, 2, 300, 3);
+        authored.marker.name = "Cue 12 outro".into();
+        let snapshot = ProgramMarkers {
+            segments: vec![None],
+            // Cue 3 was added last, between the two earlier cues.
+            markers: vec![
+                row(0, 1, 100, 1),
+                row(0, 3, 200, 2),
+                authored,
+                row(0, 4, 400, 4),
+            ],
+            unavailable: Vec::new(),
+        };
+        let pending = [(
+            0,
+            PendingChange::Update {
+                id: 4,
+                frame: 400,
+                name: "Cue 4".into(),
+                color: 0x54c5be,
+            },
+        )];
+        let list = entries(
+            &snapshot,
+            &(0..1),
+            None,
+            pending.iter().map(|(s, c)| (*s, c)),
+            |_, frame| frame as u64,
+        );
+        let shown: Vec<_> = list
+            .iter()
+            .map(|e| (e.number, e.name.as_ref(), e.authored))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Some(1), "Cue 1", false),
+                (Some(2), "Cue 2", false),
+                (Some(3), "Cue 12 outro", true),
+                (Some(4), "Cue 4", false),
+            ]
+        );
+        assert!(automatic_name("Cue 7") && automatic_name("Cue 128"));
+        for name in ["Cue", "Cue ", "Cue 07", "cue 7", "Cue 7 ", "Cue 7b", "Drop"] {
+            assert!(!automatic_name(name), "{name}");
+        }
     }
 
     /// Banks hold eight pads and always end with an empty one, as far as the

@@ -152,7 +152,10 @@ impl Form {
         let time = cx.new(|cx| {
             InputState::new(window, cx).default_value(timestamp(row.time - segment.time.start))
         });
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(row.marker.name.clone()));
+        // An automatic name opens as the cue's current one. Keeping it keeps
+        // the name automatic, so it goes on following the cue's position.
+        let shown = row.name().into_owned();
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(shown));
         let frame =
             cx.new(|cx| InputState::new(window, cx).default_value(row.marker.frame.to_string()));
         let color = cx.new(|cx| {
