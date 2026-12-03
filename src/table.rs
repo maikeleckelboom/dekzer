@@ -1,6 +1,7 @@
 //! The track table shared by folder listings, collections, Favorites and
 //! playlists. Columns, selection, menus and the like and rating cells are the
 //! same everywhere; only where rows come from differs.
+mod analysis_cells;
 mod columns;
 mod layout;
 mod playback;
@@ -128,6 +129,7 @@ pub enum Field {
     /// resizable up to a large cover, that never sorts.
     Cover,
     Waveform,
+    Analysis,
     Title,
     Artist,
     Album,
@@ -143,10 +145,11 @@ pub enum Field {
     Favorite,
 }
 impl Field {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Number,
         Self::Cover,
         Self::Waveform,
+        Self::Analysis,
         Self::Title,
         Self::Artist,
         Self::Album,
@@ -167,6 +170,7 @@ impl Field {
             Self::Count => "Tracks",
             Self::Cover => "Cover",
             Self::Waveform => "Waveform",
+            Self::Analysis => "Analysis",
             Self::Title => "Title",
             Self::Artist => "Artist",
             Self::Album => "Album",
@@ -201,6 +205,7 @@ impl Field {
         match self {
             Self::Cover => COVER_WIDTH,
             Self::Waveform => 128.,
+            Self::Analysis => 172.,
             Self::Number => 36.,
             Self::Count => 68.,
             Self::Favorite => FAVORITE_WIDTH,
@@ -254,7 +259,9 @@ impl Field {
                 .display_number()
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
-            Self::Waveform | Self::Cover | Self::Favorite | Self::Count => String::new(),
+            Self::Analysis | Self::Waveform | Self::Cover | Self::Favorite | Self::Count => {
+                String::new()
+            }
             Self::Title => t.title.clone(),
             Self::Artist => t.artist.clone(),
             Self::Album => t.album.clone(),
@@ -291,7 +298,9 @@ impl Field {
     fn order(self) -> Option<store::Order> {
         use store::Order as O;
         Some(match self {
-            Self::Waveform | Self::Cover | Self::Favorite | Self::Count => return None,
+            Self::Analysis | Self::Waveform | Self::Cover | Self::Favorite | Self::Count => {
+                return None;
+            }
             Self::Number => O::Number,
             Self::Title => O::Title,
             Self::Artist => O::Artist,
@@ -346,6 +355,7 @@ pub(crate) fn key(t: &Track) -> RowKey {
 /// The rows of a library view: every key, and the rows near the visible
 /// range, fetched page by page from the library worker.
 struct Paged {
+    catalog: Option<[u8; 16]>,
     scope: Scope,
     search: String,
     keys: Arc<[i64]>,
@@ -377,7 +387,7 @@ enum Contents {
         original: TrackList,
         sorted: TrackList,
     },
-    Library(Paged),
+    Library(Box<Paged>),
 }
 /// How a track listing introduces its groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -829,6 +839,7 @@ pub struct MusicTable {
     page_ticket: Ticket,
     visible: Range<usize>,
     thumbnails: thumbnails::WindowDemand,
+    analysis: analysis_cells::AnalysisCells,
     release_layout: release_list::ReleaseLayout,
     /// Bumps when the table switches views; late results are dropped.
     view: u64,
@@ -981,10 +992,15 @@ fn program_actions(
     let table = b.table.downgrade();
     let source = b.playlist_source(&page);
     let catalog = b.catalog.clone();
+    let prepare = crate::musical_analysis::presentation::Preparation::program(
+        catalog.read(cx).instance,
+        &page,
+        name.clone(),
+    );
     let menu = menu.item(PopupMenuItem::new(play).on_click(move |_, _, cx| {
         let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
     }));
-    match source {
+    let menu = match source {
         Some(source) => {
             let destinations = PopupMenu::build(window, cx, |m, _, cx| {
                 crate::panels::library::playlist_destinations(m, &catalog, source, name, cx)
@@ -992,7 +1008,8 @@ fn program_actions(
             menu.item(PopupMenuItem::submenu(add, destinations))
         }
         None => menu.item(PopupMenuItem::new(add).disabled(true)),
-    }
+    };
+    menu.when_some(prepare, |menu, p| p.items(menu.separator(), window, cx))
 }
 
 pub fn disc_menu(
@@ -1155,6 +1172,7 @@ impl MusicTable {
             page_ticket: Ticket::default(),
             visible: 0..0,
             thumbnails: Default::default(),
+            analysis: Default::default(),
             release_layout: Default::default(),
             view: 0,
         }
@@ -1241,14 +1259,14 @@ impl MusicTable {
     }
     /// The playlist shown in its own order, which drag and drop may change.
     fn reorderable(&self) -> Option<PlaylistId> {
-        match &self.rows.data {
-            Contents::Library(Paged {
-                scope: Scope::Playlist(id),
-                search,
-                ..
-            }) if search.is_empty() && self.sort.is_none() => Some(*id),
-            _ => None,
+        if let Contents::Library(p) = &self.rows.data
+            && let Scope::Playlist(id) = p.scope
+            && p.search.is_empty()
+            && self.sort.is_none()
+        {
+            return Some(id);
         }
+        None
     }
     fn mark(&self, ix: usize, cx: &App) -> Mark {
         let catalog = self.catalog.read(cx);
@@ -1300,7 +1318,8 @@ impl MusicTable {
             self.clear_marks();
             self.page_discs = Arc::default();
             self.rows.sections = Sections::default();
-            self.rows.data = Contents::Library(Paged {
+            self.rows.data = Contents::Library(Box::new(Paged {
+                catalog: None,
                 scope,
                 search,
                 keys: Arc::default(),
@@ -1312,7 +1331,7 @@ impl MusicTable {
                 refresh_metadata: true,
                 playlist_edit: None,
                 grouped,
-            });
+            }));
         }
         self.query(cx);
     }
@@ -1456,13 +1475,18 @@ impl MusicTable {
             } else {
                 Arc::default()
             };
-            Ok((listing, Sections::new(groups, grouping), discs))
+            Ok((
+                listing,
+                Sections::new(groups, grouping),
+                discs,
+                Some(s.catalog_instance()?),
+            ))
         });
         let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
             let mut result = listing.await;
             let mut prepared = Vec::new();
-            if !refresh_metadata && let Ok((listing, _, _)) = &result {
+            if !refresh_metadata && let Ok((listing, _, _, _)) = &result {
                 let rows = this.update(cx, |t, cx| {
                     let d = t.delegate();
                     if d.view != view || !d.keys_ticket.is_current(generation) {
@@ -1482,7 +1506,7 @@ impl MusicTable {
                 if t.delegate().view != view || !t.delegate().keys_ticket.is_current(generation) {
                     return None;
                 }
-                let (listing, sections, discs) = match result {
+                let (listing, sections, discs, catalog) = match result {
                     Ok(listing) => listing,
                     Err(e) if store::is_canceled(&e) => return None,
                     Err(e) => {
@@ -1523,7 +1547,7 @@ impl MusicTable {
                 }
                 t.delegate_mut().selection.ordered.take();
                 if let Contents::Library(p) = &mut t.delegate_mut().rows.data {
-                    if refresh_metadata {
+                    if refresh_metadata || p.catalog != catalog {
                         p.cache.clear();
                     } else if p.playlist_edit.is_some() {
                         let keep: HashSet<_> = listing
@@ -1544,6 +1568,7 @@ impl MusicTable {
                     p.child_row = listing.child_row;
                     p.requested_child = None;
                     p.loaded = true;
+                    p.catalog = catalog;
                     p.refresh_metadata = false;
                     p.playlist_edit = None;
                     if let Some(window) = &playlist_window {
@@ -1955,6 +1980,25 @@ impl MusicTable {
     /// What an action applies to: the selection, unless `clicked` is a row
     /// outside it, which then stands alone.
     pub fn targets(&self, clicked: Option<usize>, selected: Option<usize>) -> Targets {
+        let indices = self.target_indices(clicked, selected);
+        match &self.rows.data {
+            Contents::Folder { sorted, .. } => Targets::Tracks(
+                indices
+                    .into_iter()
+                    .filter_map(|i| sorted.get(i).cloned())
+                    .collect(),
+            ),
+            Contents::Library(p) => Targets::Keys(
+                p.scope,
+                indices
+                    .into_iter()
+                    .filter_map(|i| p.keys.get(i).copied())
+                    .collect(),
+            ),
+        }
+    }
+
+    fn target_indices(&self, clicked: Option<usize>, selected: Option<usize>) -> Vec<usize> {
         let marked = &self.selection.marked;
         let lone = match clicked {
             Some(ix) => self
@@ -1972,25 +2016,10 @@ impl MusicTable {
                 .filter(|&i| self.rows.key(i).is_some_and(|k| marked.contains(&k)))
                 .collect(),
         };
-        let indices: Vec<_> = indices
+        indices
             .into_iter()
             .filter_map(|i| self.rows.sections.data_index(i))
-            .collect();
-        match &self.rows.data {
-            Contents::Folder { sorted, .. } => Targets::Tracks(
-                indices
-                    .iter()
-                    .filter_map(|&i| sorted.get(i).cloned())
-                    .collect(),
-            ),
-            Contents::Library(p) => Targets::Keys(
-                p.scope,
-                indices
-                    .iter()
-                    .filter_map(|&i| p.keys.get(i).copied())
-                    .collect(),
-            ),
-        }
+            .collect()
     }
     fn single_target(&self, row: usize) -> Targets {
         let Some(row) = self.rows.sections.data_index(row) else {
@@ -2606,12 +2635,15 @@ impl TableDelegate for MusicTable {
                 format!("{} · {}", t.title, playback.label()).into()
             });
         }
+        if field == Field::Analysis {
+            return Some(self.analysis_label(row, cx).into());
+        }
         if field == Field::Waveform {
             let available = self.rows.row(row).is_none_or(|r| r.available)
                 && !self.unreadable.contains(&t.source);
             return Some(
                 self.thumbnails
-                    .label(t, self.rows.row(row), available, cx)
+                    .label(t, self.catalog_row(row), available, cx)
                     .into(),
             );
         }
@@ -2683,9 +2715,11 @@ impl TableDelegate for MusicTable {
                         }),
                 )
                 .into_any_element(),
-            Field::Waveform => self
-                .thumbnails
-                .cell(&t, self.rows.row(row), available, playing, cx),
+            Field::Analysis => self.analysis_cell(row, &t, window, cx),
+            Field::Waveform => {
+                self.thumbnails
+                    .cell(&t, self.catalog_row(row), available, playing, cx)
+            }
             Field::Rating => cell
                 .child(self.render_rating(row, mark, cx))
                 .into_any_element(),
@@ -2935,10 +2969,9 @@ impl TableDelegate for MusicTable {
         // the kind of place being shown.
         let icon = match &self.rows.data {
             _ if self.empty.as_ref() == NO_MATCHES => Icon::new(IconName::ListFilter),
-            Contents::Library(Paged {
-                scope: Scope::Liked,
-                ..
-            }) => Icon::default().path(crate::assets::HEART_FILL),
+            Contents::Library(p) if p.scope == Scope::Liked => {
+                Icon::default().path(crate::assets::HEART_FILL)
+            }
             Contents::Library(_) => Icon::new(IconName::Music2),
             _ => Icon::new(IconName::FolderOpen),
         };
@@ -3010,6 +3043,7 @@ impl TableDelegate for MusicTable {
             return menu;
         };
         let targets = self.targets(Some(ix), None);
+        let prepare = self.analysis_selection(ix, &track.title);
         let count = targets.len();
         let (player, catalog) = (self.player.clone(), self.catalog.clone());
         let send = {
@@ -3156,6 +3190,7 @@ impl TableDelegate for MusicTable {
             )
         })
         .separator()
+        .when_some(prepare, |menu, p| p.items(menu, window, cx))
         .item(
             PopupMenuItem::new("Reveal in Folder").on_click(move |_, window, cx| {
                 let _ = browser.update(cx, |b, cx| {
@@ -3497,7 +3532,8 @@ mod tests {
                 .collect();
             Rows {
                 sections,
-                data: Contents::Library(super::Paged {
+                data: Contents::Library(Box::new(super::Paged {
+                    catalog: None,
                     scope,
                     search: query.search,
                     keys: listing.keys.into(),
@@ -3509,7 +3545,7 @@ mod tests {
                     refresh_metadata: false,
                     playlist_edit: None,
                     grouped: order.is_none(),
-                }),
+                })),
             }
         };
         let grouped = project("", None);
@@ -3529,10 +3565,11 @@ mod tests {
     fn playing_recording_in_an_unhydrated_playlist_uses_its_first_displayed_occurrence() {
         let rows = Rows {
             sections: Sections::default(),
-            data: Contents::Library(super::Paged {
+            data: Contents::Library(Box::new(super::Paged {
                 scope: crate::store::Scope::Playlist(3),
                 search: String::new(),
                 keys: [11, 12, 13].into(),
+                catalog: None,
                 playlist_tracks: vec![12, 41, 41],
                 requested_child: None,
                 child_row: None,
@@ -3541,7 +3578,7 @@ mod tests {
                 refresh_metadata: false,
                 playlist_edit: None,
                 grouped: false,
-            }),
+            })),
         };
         let track = Track::file("recording.wav".into());
         assert_eq!(rows.track_key(&track, Some(41)), Some(RowKey::Key(12)));

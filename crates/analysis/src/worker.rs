@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use media_core::{AudioReader, MediaSource, VerifiedSource};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::{io, sync::atomic::Ordering, time::Duration};
+use std::{cell::RefCell, io, rc::Rc, sync::atomic::Ordering, time::Duration};
 
 pub(crate) struct Job {
     pub id: i64,
@@ -29,6 +29,29 @@ impl std::fmt::Display for Outdated {
 }
 impl std::error::Error for Outdated {}
 
+#[derive(Debug)]
+struct StorageDenied {
+    job: i64,
+    bytes: i64,
+    reason: &'static str,
+}
+
+impl std::fmt::Display for StorageDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason)
+    }
+}
+impl std::error::Error for StorageDenied {}
+
+pub(crate) fn storage_blocked(db: &Connection) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM storage_denials d
+        WHERE EXISTS(SELECT 1 FROM needed WHERE job=d.job) LIMIT 1",
+        )?
+        .exists([])?)
+}
+
 type Candidate = (i64, [u8; 32], String);
 
 // A canceled or paused request can leave many jobs queued without active
@@ -36,7 +59,8 @@ type Candidate = (i64, [u8; 32], String);
 fn explicit_page(db: &Connection, after: &mut i64) -> Result<Option<Candidate>> {
     let mut statement = db.prepare(
         "SELECT j.id,j.source,j.engine,EXISTS(SELECT 1 FROM runnable r WHERE r.job=j.id)
-         FROM jobs j WHERE j.state='queued' AND j.id>? ORDER BY j.id LIMIT 128",
+         FROM jobs j WHERE j.state='queued' AND j.id>? AND NOT EXISTS(SELECT 1 FROM jobs busy
+             WHERE busy.source=j.source AND busy.engine=j.engine AND busy.state='running') ORDER BY j.id LIMIT 128",
     )?;
     let mut rows = statement.query([*after])?;
     while let Some(row) = rows.next()? {
@@ -48,14 +72,47 @@ fn explicit_page(db: &Connection, after: &mut i64) -> Result<Option<Candidate>> 
     Ok(None)
 }
 
-fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
+fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option<Batch>> {
+    let _admission = crate::timing::start(crate::timing::Stage::Admission);
     let mut after = 0;
     loop {
-        if inner.stop.load(Ordering::Acquire) || inner.pressure.load(Ordering::Acquire) {
+        if inner.stop.load(Ordering::Acquire)
+            || inner.disk.cooling()
+            || inner.pressure.load(Ordering::Acquire)
+            || (lane != 0 && !inner.parallel.load(Ordering::Acquire))
+        {
             return Ok(None);
         }
         let mut db = inner.db();
         let tx = db.transaction()?;
+        // A failed exact reservation parks discretionary admission until it fits,
+        // its owners withdraw, or the listener changes the limit. Foreground
+        // leases retain their independent path through the publication check.
+        let blocked = if storage_blocked(&tx)? {
+            let budget = inner.storage_bytes.load(Ordering::Acquire) as i64;
+            let smallest: i64 = tx.query_row(
+                "SELECT min(d.bytes) FROM storage_denials d
+                WHERE EXISTS(SELECT 1 FROM needed WHERE job=d.job)",
+                [],
+                |r| r.get(0),
+            )?;
+            let headroom = inner.disk.headroom(inner, smallest as u64);
+            if headroom < smallest as u64 {
+                return Ok(None);
+            }
+            make_room(inner, &tx, smallest)?;
+            let changed = tx.prepare_cached("UPDATE jobs SET state='queued',detail=NULL
+                WHERE id IN (SELECT job FROM storage_denials WHERE bytes <= min(?2, ?1-(SELECT bytes FROM usage)))")?
+                .execute([budget, headroom.min(i64::MAX as u64) as i64])?;
+            if changed > 0 {
+                tx.commit()?;
+                inner.notify();
+                continue;
+            }
+            true
+        } else {
+            false
+        };
         let first = tx.query_row(
             "SELECT j.id,j.source,j.engine FROM visible_runnable r CROSS JOIN jobs j ON j.id=r.job
              WHERE j.state='queued'
@@ -65,24 +122,52 @@ fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         ).optional()?;
         let visible = first.is_some();
+        if !visible && blocked {
+            tx.commit()?;
+            return Ok(None);
+        }
+        let paused = inner.paused.load(Ordering::Acquire);
+        // Three preferred admissions leave a turn for the oldest ordinary work.
+        let priority = if first.is_none()
+            && !paused
+            && after == 0
+            && inner.priority_turns.load(Ordering::Relaxed) < 3
+        {
+            tx.query_row("SELECT j.id,j.source,j.engine FROM preferred_runnable p
+                JOIN jobs j ON j.id=p.job WHERE j.state='queued'
+                AND NOT EXISTS(SELECT 1 FROM jobs busy WHERE busy.source=j.source AND busy.engine=j.engine AND busy.state='running')
+                ORDER BY j.id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?
+        } else {
+            None
+        };
         let candidate = if let Some(first) = first {
             first
-        } else if shorter_than.is_some() {
+        } else if let Some(priority) = priority {
+            inner.priority_turns.fetch_add(1, Ordering::Relaxed);
+            priority
+        } else if shorter_than.is_some() || paused {
             return Ok(None);
         } else {
             let previous = after;
             match explicit_page(&tx, &mut after)? {
-                Some(first) => first,
+                Some(first) => {
+                    inner.priority_turns.store(0, Ordering::Relaxed);
+                    first
+                }
                 None if after > previous => continue,
                 None => return Ok(None),
             }
         };
+        // Check before starting a decoder even on a fresh profile with no denial.
+        if inner.disk.headroom(inner, 1) == 0 {
+            return Ok(None);
+        }
         return Ok(Some(claim_batch(
             inner,
             tx,
             candidate,
             visible,
-            shorter_than.is_some(),
+            shorter_than.is_some() || paused,
         )?));
     }
 }
@@ -149,25 +234,46 @@ fn claim_batch(
     })
 }
 
-pub(crate) fn run(inner: &Inner) -> Result<()> {
+pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
+    // Bridge adjacent chapter batches only while this lane is doing PCM work.
+    // Media Core reopens each locator and owns the strong lease reuse policy.
+    let pin = RefCell::new(None);
     loop {
         let seq = inner.sequence();
         if inner.stop.load(Ordering::Acquire) {
             return Ok(());
         }
         if inner.pressure.load(Ordering::Acquire) {
+            pin.borrow_mut().take();
             inner.wait(seq, Duration::from_secs(60));
             continue;
         }
-        let Some(batch) = claim(inner, None)? else {
+        let next = match claim(inner, None, lane) {
+            Err(e) if crate::storage::disk_full(&e) => {
+                inner.disk.write_failed(inner);
+                None
+            }
+            other => other?,
+        };
+        let Some(batch) = next else {
+            pin.borrow_mut().take();
             inner.wait(seq, Duration::from_secs(60));
             continue;
         };
-        drive(inner, batch, true)?;
+        if batch.engine.pcm == crate::PcmAccess::None {
+            pin.borrow_mut().take();
+        }
+        drive(inner, batch, true, lane, &pin)?;
     }
 }
 
-fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
+fn drive(
+    inner: &Inner,
+    batch: Batch,
+    may_yield: bool,
+    lane: usize,
+    pin: &RefCell<Option<Rc<VerifiedSource>>>,
+) -> Result<()> {
     inner.notify();
     if batch.jobs.is_empty() {
         return Ok(());
@@ -175,18 +281,24 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
     let current = || {
-        if inner.stop.load(Ordering::Acquire) {
+        if !wanted.get() || inner.stop.load(Ordering::Acquire) {
             return false;
         }
         let epoch = inner.generation.load(Ordering::Acquire);
         if epoch != observed.get() {
             let db = inner.db();
-            wanted.set(
-                batch
-                    .jobs
-                    .iter()
-                    .any(|job| permitted(&db, job).unwrap_or(false)),
-            );
+            wanted.set(batch.jobs.iter().any(|job| {
+                permitted(&db, job).unwrap_or(false)
+                    && (!inner.paused.load(Ordering::Acquire)
+                        || (batch.jobs.len() == 1
+                            && db
+                                .query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM visible_runnable WHERE job=?)",
+                                    [job.id],
+                                    |r| r.get::<_, bool>(0),
+                                )
+                                .unwrap_or(false)))
+            }));
             observed.set(epoch);
         }
         wanted.get()
@@ -201,15 +313,25 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
         current()
     };
     let execution = Execution {
+        pin,
         inner,
         engine: batch.engine,
         alive: &alive,
         may_yield,
+        lane,
     };
     let result = batch.engine.execute(&execution, &batch.jobs);
-    let (state, message) = if !current() {
+    let denied = result
+        .as_ref()
+        .err()
+        .and_then(|e| e.downcast_ref::<StorageDenied>());
+    let disk_full = result.as_ref().is_err_and(crate::storage::disk_full);
+    if disk_full {
+        inner.disk.write_failed(inner);
+    }
+    let (state, message) = if disk_full || !current() {
         ("queued", None)
-    } else if let Err(e) = result {
+    } else if let Err(e) = &result {
         let state = if e.is::<Outdated>() {
             "outdated"
         } else if e.downcast_ref::<io::Error>().is_some_and(|e| {
@@ -229,20 +351,53 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     } else {
         ("queued", None)
     };
-    let mut db = inner.db();
-    let tx = db.transaction()?;
-    for job in &batch.jobs {
-        tx.execute(
+    // A competing writer can consume the reserve after admission. Keep the
+    // admitted attempts until their cleanup commits, including after SQLITE_FULL.
+    let settle = || -> Result<()> {
+        let mut db = inner.db();
+        let tx = db.transaction()?;
+        for job in &batch.jobs {
+            let collateral = denied.is_some_and(|d| d.job != job.id);
+            let state = if collateral { "queued" } else { state };
+            let detail = if collateral { None } else { message.as_deref() };
+            let changed = tx.execute(
             "UPDATE jobs SET state=?1, detail=?2 WHERE id=?3 AND attempt=?4 AND state='running'",
-            params![state, message, job.id, job.attempt],
+            params![state, detail, job.id, job.attempt],
         )?;
+            if changed != 0
+                && state == "failed"
+                && let Some(d) = denied
+            {
+                tx.execute(
+                    "INSERT OR REPLACE INTO storage_denials VALUES(?,?)",
+                    [job.id, d.bytes],
+                )?;
+            }
+        }
+        for job in &batch.jobs {
+            tx.execute("INSERT OR IGNORE INTO dirty VALUES(?)", [job.id])?;
+        }
+        store::reclaim(&tx, inner.limits.cache_bytes)?;
+        crate::requests::retire_priority(&tx)?;
+        tx.commit()?;
+        Ok(())
+    };
+    loop {
+        match settle() {
+            Err(e) if crate::storage::disk_full(&e) => {
+                inner.disk.write_failed(inner);
+                inner.disk.wait_after_failure(inner);
+                if inner.stop.load(Ordering::Acquire) {
+                    // Store recovery requeues unfinished attempts at next open.
+                    return Ok(());
+                }
+            }
+            other => {
+                other?;
+                break;
+            }
+        }
     }
-    for job in &batch.jobs {
-        tx.execute("INSERT OR IGNORE INTO dirty VALUES(?)", [job.id])?;
-    }
-    store::reclaim(&tx, inner.limits.cache_bytes)?;
-    tx.commit()?;
-    drop(db);
     inner.notify();
     Ok(())
 }
@@ -263,7 +418,11 @@ fn open(
         let Some((raw, container)) = entry else { break };
         let path = decode_path(raw.clone())?;
         after = raw;
-        let verified = match VerifiedSource::open_while(&path, alive) {
+        let opened = {
+            let _verification = crate::timing::start(crate::timing::Stage::Verify);
+            VerifiedSource::open_while(&path, alive)
+        };
+        let verified = match opened {
             Ok(v) => v,
             Err(e) => {
                 last_error = Some(e);
@@ -277,6 +436,7 @@ fn open(
             replaced = true;
             continue;
         }
+        let _opening = crate::timing::start(crate::timing::Stage::Open);
         let source = MediaSource::from_file_while(verified.reader()?, alive)?;
         let codec = source
             .streams()
@@ -311,24 +471,62 @@ fn wants(db: &Connection, job: i64, output: Output) -> Result<bool> {
 fn permitted(db: &Connection, job: &Job) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND attempt=? AND state='running' AND EXISTS(SELECT 1 FROM needed WHERE job=jobs.id))",params![job.id,job.attempt],|r|r.get(0))?)
 }
-fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: usize) -> Result<()> {
+/// Evict only eligible results, and only if eviction could satisfy the reservation.
+fn make_room(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: i64) -> Result<bool> {
+    let budget = inner.storage_bytes.load(Ordering::Acquire) as i64;
+    if budget == crate::UNLIMITED_STORAGE as i64 {
+        return Ok(true);
+    }
     let used = || db.query_row("SELECT bytes FROM usage", [], |r| r.get::<_, i64>(0));
-    if u64::try_from(used()?)?.saturating_add(bytes as u64) > inner.limits.storage_bytes {
-        store::reclaim(db, 0)?;
-        ensure!(
-            u64::try_from(used()?)?.saturating_add(bytes as u64) <= inner.limits.storage_bytes,
-            "Analysis storage budget exhausted"
-        );
+    if bytes <= budget - used()? {
+        return Ok(true);
+    }
+    store::reclaim(db, inner.limits.cache_bytes)?;
+    let free = budget - used()?;
+    if bytes <= free {
+        return Ok(true);
+    }
+    let eligible: i64 =
+        db.query_row("SELECT coalesce(sum(bytes),0) FROM reclaimable", [], |r| {
+            r.get(0)
+        })?;
+    let deficit = bytes.saturating_sub(free);
+    if deficit > eligible {
+        return Ok(false);
+    }
+    store::reclaim(db, (eligible - deficit) as u64)?;
+    Ok(bytes <= budget - used()?)
+}
+
+fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, job: i64, bytes: usize) -> Result<()> {
+    let bytes = i64::try_from(bytes)?;
+    if bytes > 0 && inner.disk.headroom(inner, bytes as u64) < bytes as u64 {
+        return Err(StorageDenied {
+            job,
+            bytes,
+            reason: crate::DRIVE_SPACE_LOW,
+        }
+        .into());
+    }
+    if bytes > 0 && !make_room(inner, db, bytes)? {
+        return Err(StorageDenied {
+            job,
+            bytes,
+            reason: crate::STORAGE_EXHAUSTED,
+        }
+        .into());
     }
     Ok(())
 }
 /// Scoped authority for one admitted batch. The coordinator owns demand checks,
 /// storage reservation, attempt fencing, source validation and atomic publication.
 pub(crate) struct Execution<'a> {
+    pin: &'a RefCell<Option<Rc<VerifiedSource>>>,
     pub(crate) inner: &'a Inner,
     engine: &'a Engine,
     pub(crate) alive: &'a dyn Fn() -> bool,
     may_yield: bool,
+    lane: usize,
 }
 
 /// Digest-verified database input, scoped to the job that requested it.
@@ -344,13 +542,16 @@ impl ArtifactInput {
 }
 
 impl Execution<'_> {
-    pub fn pcm(&self, spec: &Spec, first: u64) -> Result<(VerifiedSource, Cursor)> {
+    pub fn pcm(&self, spec: &Spec, first: u64) -> Result<(Rc<VerifiedSource>, Cursor)> {
         ensure!(
             self.engine.pcm != crate::PcmAccess::None,
             "Adapter did not declare PCM input"
         );
         let (source, reader, seek_exact) = open(self.inner, spec, self.alive)?;
+        let _positioning = crate::timing::start(crate::timing::Stage::Open);
         let cursor = Cursor::new(&source, reader, seek_exact, first, self.alive)?;
+        let source = Rc::new(source);
+        *self.pin.borrow_mut() = Some(source.clone());
         Ok((source, cursor))
     }
 
@@ -392,10 +593,10 @@ impl Execution<'_> {
 
     pub fn yield_shorter(&self, remaining_frames: u64) -> Result<()> {
         if self.may_yield
-            && let Some(short) = claim(self.inner, Some(remaining_frames))?
+            && let Some(short) = claim(self.inner, Some(remaining_frames), self.lane)?
         {
             // Park the decoder and accumulators. Only one nested pass uses the lane.
-            drive(self.inner, short, false)?;
+            drive(self.inner, short, false, self.lane, &RefCell::new(None))?;
         }
         Ok(())
     }
@@ -411,7 +612,7 @@ impl Execution<'_> {
         let mut db = self.inner.db();
         let tx = db.transaction()?;
         ensure!(permitted(&tx, job)?, "Checkpoint demand withdrawn");
-        reserve(self.inner, &tx, bytes)?;
+        reserve(self.inner, &tx, job.id, bytes)?;
         write(&tx)?;
         tx.commit()?;
         self.inner.notify();
@@ -446,6 +647,7 @@ impl Execution<'_> {
         source: Option<&VerifiedSource>,
         products: Vec<(Output, Vec<u8>)>,
     ) -> Result<()> {
+        let _publication = crate::timing::start(crate::timing::Stage::Publish);
         ensure!((self.alive)(), "Analysis interrupted");
         for (product, data) in &products {
             ensure!(
@@ -462,11 +664,19 @@ impl Execution<'_> {
         if !permitted(&tx, job)? {
             return Ok(());
         }
+        let mut wanted = Vec::new();
         for (product, data) in products {
-            if !wants(&tx, job.id, product)? {
-                continue;
+            if wants(&tx, job.id, product)? {
+                wanted.push((product, data));
             }
-            reserve(self.inner, &tx, data.len())?;
+        }
+        reserve(
+            self.inner,
+            &tx,
+            job.id,
+            wanted.iter().map(|(_, data)| data.len()).sum(),
+        )?;
+        for (product, data) in wanted {
             let digest: [u8; 32] = Sha256::digest(&data).into();
             tx.execute(
                 "INSERT INTO artifacts(job,product,digest,data) VALUES(?,?,?,?)",
@@ -478,6 +688,7 @@ impl Execution<'_> {
             THEN 'queued' ELSE 'ready' END WHERE id=? AND attempt=?",
             params![job.id, job.attempt],
         )?;
+        crate::requests::retire_priority(&tx)?;
         tx.commit()?;
         self.inner.notify();
         Ok(())
@@ -502,10 +713,12 @@ mod tests {
                 ..spectral_summary::ENGINE
             };
             let execution = Execution {
+                pin: &RefCell::new(None),
                 inner: coordinator.inner(),
                 engine: &engine,
                 alive: &|| true,
                 may_yield: false,
+                lane: 0,
             };
             let err = engine.execute(&execution, &[]).unwrap_err();
             assert!(

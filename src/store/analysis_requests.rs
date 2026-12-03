@@ -37,7 +37,17 @@ pub(crate) fn catalog_instance(profile: &Path) -> Result<[u8; 16]> {
 }
 
 pub(crate) fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
-    let (db, _) = catalog(profile)?;
+    owner_in_catalog(profile, catalog_instance(profile)?, album, release)
+}
+
+pub(crate) fn owner_in_catalog(
+    profile: &Path,
+    expected: [u8; 16],
+    album: i64,
+    release: bool,
+) -> Result<i64> {
+    let (db, id) = catalog(profile)?;
+    ensure!(id == expected, "The Library changed");
     musical_owners::current_owner(
         &db,
         album,
@@ -50,6 +60,53 @@ pub(crate) fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
     .context("No current owner for this catalog album")
 }
 
+impl super::Store {
+    pub(crate) fn analysis_titles(
+        &self,
+        catalog: [u8; 16],
+        ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, String>> {
+        ensure!(
+            ids.len() <= analysis_core::REQUEST_OBSERVATION_PAGE,
+            "Analysis track page is too large"
+        );
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            schema::catalog_instance(&tx)? == catalog,
+            "The Library changed"
+        );
+        let mut query = tx.prepare_cached("SELECT id,title FROM tracks WHERE id=?")?;
+        let mut titles = std::collections::HashMap::new();
+        for id in ids {
+            use rusqlite::OptionalExtension;
+            if let Some((id, title)) = query
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+            {
+                titles.insert(id, title);
+            }
+        }
+        Ok(titles)
+    }
+}
+
+impl super::Store {
+    /// Present tracks in registered collections: the Library scope.
+    pub(crate) fn analysis_library_tracks(&self, catalog: [u8; 16]) -> Result<u64> {
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            schema::catalog_instance(&tx)? == catalog,
+            "The Library changed"
+        );
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM tracks WHERE root_id IS NOT NULL AND present=1",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count as u64)
+    }
+}
+
 enum Membership<'a> {
     Scope(&'a Scope),
     Retry(&'a Coordinator, RequestId),
@@ -60,17 +117,19 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
     let scope = match membership {
         Membership::Scope(scope) => scope,
         Membership::Retry(coordinator, id) => {
-            let mut cursor = None;
-            loop {
-                ensure!(alive(), "Analysis resolution interrupted");
-                let page = coordinator.activity(id, cursor, PAGE)?;
-                let Some(last) = page.last() else {
-                    break;
-                };
-                cursor = Some(last.recording);
-                for member in page {
-                    if member.needs_reconciliation {
-                        add.execute([member.recording])?;
+            for id in coordinator.workload_requests(id)? {
+                let mut cursor = None;
+                loop {
+                    ensure!(alive(), "Analysis resolution interrupted");
+                    let page = coordinator.activity(id, cursor, PAGE)?;
+                    let Some(last) = page.last() else {
+                        break;
+                    };
+                    cursor = Some(last.recording);
+                    for member in page {
+                        if member.needs_reconciliation {
+                            add.execute([member.recording])?;
+                        }
                     }
                 }
             }
@@ -173,6 +232,8 @@ fn fill(
         "The request belongs to a different catalog"
     );
     snapshot(&mut db, Membership::Scope(&info.scope), alive)?;
+    let discovered: i64 = db.query_row("SELECT count(*) FROM locators", [], |r| r.get(0))?;
+    coordinator.note_discovered(submission, discovered as u64)?;
     resolve(&db, &info.scope, info.output, alive, |page| {
         coordinator.append_page(submission, page)
     })?;
@@ -184,6 +245,7 @@ fn fill(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn submit(
     profile: &Path,
     coordinator: &Coordinator,
@@ -227,15 +289,9 @@ pub(crate) fn resume(
     alive: &dyn Fn() -> bool,
 ) -> Result<()> {
     coordinator.control(info.id, Control::Resume)?;
-    if !info.sealed {
-        submit_in_catalog(
-            profile,
-            coordinator,
-            (info.catalog, &info.token),
-            info.scope.clone(),
-            info.output,
-            alive,
-        )?;
+    if !info.sealed && !coordinator.paused() {
+        let submission = coordinator.restart_resolution(&coordinator.request(info.id)?)?;
+        complete(profile, coordinator, submission, alive)?;
     }
     Ok(())
 }
@@ -270,23 +326,33 @@ pub(crate) fn retry(
     alive: &dyn Fn() -> bool,
 ) -> Result<()> {
     let info = coordinator.request(id)?;
-    let (mut db, catalog_id) = catalog(profile)?;
     ensure!(
-        info.catalog == catalog_id,
+        catalog_instance(profile)? == info.catalog,
         "The request belongs to a different catalog"
     );
-    if !info.sealed {
-        coordinator.control(id, Control::Retry)?;
-        submit_in_catalog(
-            profile,
-            coordinator,
-            (info.catalog, &info.token),
-            info.scope,
-            info.output,
-            alive,
-        )?;
+    coordinator.queue_retry(id)?;
+    if coordinator.paused() {
         return Ok(());
     }
+    let current = coordinator.request(id)?;
+    if current.sealed {
+        reconcile_pending(profile, coordinator, &current, alive)
+    } else {
+        let submission = coordinator.restart_resolution(&current)?;
+        complete(profile, coordinator, submission, alive)
+    }
+}
+
+pub(crate) fn reconcile_pending(
+    profile: &Path,
+    coordinator: &Coordinator,
+    info: &analysis_core::RequestInfo,
+    alive: &dyn Fn() -> bool,
+) -> Result<()> {
+    ensure!(alive(), "Analysis retry interrupted");
+    let (mut db, catalog_id) = catalog(profile)?;
+    ensure!(info.catalog == catalog_id, "The Library changed");
+    let id = info.id;
     if info.scope != Scope::BoundMembers {
         snapshot(&mut db, Membership::Retry(coordinator, id), alive)?;
         resolve(&db, &info.scope, info.output, alive, |page| {
@@ -294,10 +360,15 @@ pub(crate) fn retry(
                 catalog_instance(profile)? == catalog_id,
                 "Catalog replaced during analysis retry"
             );
-            coordinator.reconcile_page(id, catalog_id, page)
+            for id in coordinator.workload_requests(id)? {
+                ensure!(alive(), "Analysis retry interrupted");
+                coordinator.reconcile_if_current(id, catalog_id, page, info.generation)?;
+            }
+            Ok(())
         })?;
     }
-    coordinator.control(id, Control::Retry)
+    ensure!(alive(), "Analysis retry interrupted");
+    coordinator.finish_retry(id, info.generation)
 }
 
 pub(crate) fn recover_pending(
@@ -316,21 +387,23 @@ pub(crate) fn recover_pending(
         };
         cursor = Some(last.id);
         for info in page {
-            if info.sealed || info.control != "active" || info.resolution_error.is_some() {
+            if info.batch.is_some_and(|id| id != info.id)
+                || (info.sealed && !info.retry_pending)
+                || info.control != "active"
+                || info.resolution_error.is_some()
+            {
                 continue;
             }
             if catalog_id.is_none() {
                 catalog_id = Some(catalog_instance(profile)?);
             }
             if Some(info.catalog) == catalog_id
-                && let Err(error) = submit_in_catalog(
-                    profile,
-                    coordinator,
-                    (info.catalog, &info.token),
-                    info.scope,
-                    info.output,
-                    alive,
-                )
+                && let Err(error) = if info.sealed {
+                    reconcile_pending(profile, coordinator, &info, alive)
+                } else {
+                    let submission = coordinator.restart_resolution(&info)?;
+                    complete(profile, coordinator, submission, alive)
+                }
             {
                 first_error.get_or_insert(error);
             }

@@ -124,6 +124,7 @@ impl Measurement {
     }
     pub fn finish(self, preview: bool, overview: bool) -> Result<Vec<(Output, Vec<u8>)>> {
         let key = self.spec.thumbnail_key()?;
+        let _encoding = crate::timing::start(crate::timing::Stage::Encode);
         let page = self.analyzer.finish()?;
         let mut products = Vec::new();
         if preview {
@@ -168,6 +169,7 @@ pub(crate) fn measure(
                 let from = origin.max(m.spec.first);
                 let until = last.min(m.spec.end);
                 if from < until {
+                    let _extraction = crate::timing::start(crate::timing::Stage::Extract);
                     m.analyzer
                         .push(&chunk[(from - origin) as usize..(until - origin) as usize])?;
                 }

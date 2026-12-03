@@ -300,6 +300,7 @@ pub enum CatalogEvent {
 impl EventEmitter<CatalogEvent> for Catalog {}
 
 pub struct Catalog {
+    pub(crate) instance: Option<[u8; 16]>,
     store: Option<Handle>,
     /// Applies catalog snapshots and write acknowledgements in library-worker order.
     publication: Option<Task<()>>,
@@ -323,8 +324,8 @@ pub struct Catalog {
     listening: Arc<HashMap<TrackId, crate::listening::Totals>>,
     listening_locations: Arc<HashMap<Locator, TrackId>>,
     listening_keys: HashMap<TrackId, Locator>,
-    scanning: Option<(RootId, Arc<AtomicBool>)>,
-    pending: VecDeque<RootId>,
+    scanning: Option<(RootId, store::ScanMode, Arc<AtomicBool>)>,
+    pending: VecDeque<(RootId, store::ScanMode)>,
     pub loaded: bool,
     playing_lookup: store::Ticket,
     playing_track: Option<Arc<Track>>,
@@ -340,6 +341,7 @@ impl Catalog {
     pub(crate) fn open(path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let cache_dir = path.as_ref().map(|p| p.with_file_name("Cache"));
         let mut this = Self {
+            instance: None,
             store: path.map(Handle::spawn),
             publication: None,
             availability: None,
@@ -515,8 +517,16 @@ impl Catalog {
         }
         self.request(
             cx,
-            |s| Ok((s.list_subjects()?, s.marks()?, s.artwork_revision()?)),
-            move |c, (listing, marks, artwork_revision), cx| {
+            |s| {
+                Ok((
+                    s.list_subjects()?,
+                    s.marks()?,
+                    s.artwork_revision()?,
+                    s.catalog_instance()?,
+                ))
+            },
+            move |c, (listing, marks, artwork_revision, instance), cx| {
+                c.instance = Some(instance);
                 let subjects = Arc::new(ListedSubjects::from(&listing));
                 let paths: Vec<_> = listing
                     .roots
@@ -552,7 +562,7 @@ impl Catalog {
                                 }
                                 collection.online = online;
                                 if rescan && online {
-                                    c.rescan(id, cx);
+                                    c.queue_scan(id, store::ScanMode::Discover, cx);
                                 }
                             }
                         }
@@ -1050,25 +1060,26 @@ impl Catalog {
         }
     }
 
-    pub(crate) fn folder_preview_rows(
+    pub(crate) fn folder_catalog_rows(
         &self,
         tracks: Vec<Arc<Track>>,
         ticket: &store::Ticket,
         generation: u64,
-    ) -> impl Future<Output = anyhow::Result<Vec<Option<Row>>>> + use<> {
-        let pending = self
-            .store
-            .as_ref()
-            .map(|store| store.query(ticket, generation, move |store| store.preview_rows(&tracks)));
+    ) -> impl Future<Output = anyhow::Result<([u8; 16], Vec<Option<Row>>)>> + use<> {
+        let pending = self.store.as_ref().map(|store| {
+            store.query(ticket, generation, move |s| {
+                Ok((s.catalog_instance()?, s.preview_rows(&tracks)?))
+            })
+        });
         let offline = self.offline_roots();
         async move {
-            let mut rows = pending
+            let (catalog, mut rows) = pending
                 .ok_or_else(|| anyhow::anyhow!("The library is unavailable."))?
                 .await?;
             for row in rows.iter_mut().flatten() {
                 row.available = Self::catalog_available(row, &offline);
             }
-            Ok(rows)
+            Ok((catalog, rows))
         }
     }
 
@@ -1256,8 +1267,8 @@ impl Catalog {
         );
     }
     pub fn remove_root(&mut self, id: RootId, cx: &mut Context<Self>) {
-        self.pending.retain(|r| *r != id);
-        if let Some((root, alive)) = &self.scanning
+        self.pending.retain(|(r, _)| *r != id);
+        if let Some((root, _, alive)) = &self.scanning
             && *root == id
         {
             alive.store(false, Ordering::SeqCst);
@@ -1282,15 +1293,29 @@ impl Catalog {
         );
     }
     pub fn is_scanning(&self, id: RootId) -> bool {
-        self.scanning.as_ref().is_some_and(|(r, _)| *r == id) || self.pending.contains(&id)
+        self.scanning.as_ref().is_some_and(|(r, _, _)| *r == id)
+            || self.pending.iter().any(|(r, _)| *r == id)
     }
     /// Queues a scan. Scans run one at a time on their own thread and
     /// connection; the interface stays responsive and browsable throughout.
     pub fn rescan(&mut self, id: RootId, cx: &mut Context<Self>) {
-        if self.is_scanning(id) {
+        self.queue_scan(id, store::ScanMode::Verify, cx);
+    }
+
+    fn queue_scan(&mut self, id: RootId, mode: store::ScanMode, cx: &mut Context<Self>) {
+        if let Some((_, queued)) = self.pending.iter_mut().find(|(root, _)| *root == id) {
+            if mode == store::ScanMode::Verify {
+                *queued = mode;
+            }
             return;
         }
-        self.pending.push_back(id);
+        if let Some((active, active_mode, _)) = &self.scanning
+            && *active == id
+            && (*active_mode == store::ScanMode::Verify || mode == store::ScanMode::Discover)
+        {
+            return;
+        }
+        self.pending.push_back((id, mode));
         if let Some(c) = self.collections.iter_mut().find(|c| c.root.id == id) {
             c.status = Some("Waiting to scan".into());
         }
@@ -1301,11 +1326,11 @@ impl Catalog {
         if self.scanning.is_some() {
             return;
         }
-        let (Some(id), Some(store)) = (self.pending.pop_front(), self.store.clone()) else {
+        let (Some((id, mode)), Some(store)) = (self.pending.pop_front(), self.store.clone()) else {
             return;
         };
         let alive = Arc::new(AtomicBool::new(true));
-        self.scanning = Some((id, alive.clone()));
+        self.scanning = Some((id, mode, alive.clone()));
         let path = store.path().to_owned();
         let cache_dir = self.cache_dir.clone();
         let (tx, rx) =
@@ -1316,10 +1341,11 @@ impl Catalog {
                 let result = (|| {
                     let mut store = Store::open(&path)?;
                     let cache = cache_dir.and_then(|d| Cache::open(&d).ok());
-                    store::index_root(
+                    store::scan_root(
                         &mut store,
                         id,
                         cache.as_ref(),
+                        mode,
                         &|| alive.load(Ordering::SeqCst),
                         &mut |p| {
                             let _ = tx.send_blocking(Ok(p));
@@ -1402,7 +1428,7 @@ impl Catalog {
 
 impl Drop for Catalog {
     fn drop(&mut self) {
-        if let Some((_, active)) = &self.scanning {
+        if let Some((_, _, active)) = &self.scanning {
             active.store(false, Ordering::SeqCst);
         }
     }

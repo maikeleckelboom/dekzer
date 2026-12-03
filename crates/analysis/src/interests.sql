@@ -1,12 +1,12 @@
 -- Ephemeral presentation demand. An observation transaction copies this bounded
 -- table from the executor before releasing the writer to make progress.
-CREATE TEMP TABLE leases(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, product INTEGER NOT NULL);
+CREATE TEMP TABLE leases(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, product INTEGER NOT NULL, interactive INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX temp.lease_jobs ON leases(job,product);
 
 -- Only roots with an unfinished product need their prerequisite bytes. A
 -- paused request keeps a retention interest, but supplies no execution demand.
 CREATE TEMP VIEW owners(job,product,active) AS
-    SELECT m.job,r.product,r.control='active' AND r.sealed FROM members m JOIN requests r ON r.id=m.request
+    SELECT m.job,r.product,r.control='active' AND r.sealed AND NOT EXISTS(SELECT 1 FROM request_retries WHERE request=r.id) FROM members m JOIN requests r ON r.id=m.request
     WHERE m.canceled=0 AND m.job IS NOT NULL
     UNION ALL SELECT job,product,1 FROM leases;
 

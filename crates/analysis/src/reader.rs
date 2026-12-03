@@ -87,9 +87,17 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     let app: u32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     ensure!(
-        app == store::APP_ID && version == store::VERSION,
+        app == store::APP_ID && matches!(version, store::VERSION | store::SINGLE_PRODUCT_VERSION),
         "Unsupported analysis database"
     );
+    // A read-only client can inspect a v3 store before the executor has
+    // installed the additive workload metadata.
+    if version == store::SINGLE_PRODUCT_VERSION {
+        db.execute_batch(
+            "CREATE TEMP TABLE request_batches(request INTEGER PRIMARY KEY,batch INTEGER);
+            CREATE TEMP TABLE request_retries(request INTEGER PRIMARY KEY)",
+        )?;
+    }
     db.execute_batch(store::MEMBER_STATUS)?;
     Ok(db)
 }

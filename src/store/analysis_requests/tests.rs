@@ -86,14 +86,25 @@ fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()
         ("set", Scope::Collection(f.root), 130),
         ("everything", Scope::Library, 130),
     ] {
-        let id = submit(profile, &c, name, scope, Output::SpectralPreview, &|| true)?;
-        let status = c.status(id)?;
+        let submission = c.begin_all(name, catalog_instance(profile)?, scope.clone())?;
+        complete(profile, &c, submission, &|| true)?;
+        let ids = c.workload_requests(submission.id)?;
+        assert_eq!(ids.len(), analysis_core::TRACK_PRODUCTS.len());
+        for (id, output) in ids.into_iter().zip(analysis_core::TRACK_PRODUCTS) {
+            let status = c.status(id)?;
+            assert_eq!(
+                (status.total, status.queued),
+                (count, count),
+                "{name}: {status:?}"
+            );
+            let info = c.request(id)?;
+            assert_eq!(info.output, output);
+            assert!(info.sealed);
+        }
         assert_eq!(
-            (status.total, status.queued),
-            (count, count),
-            "{name}: {status:?}"
+            c.begin_all(name, catalog_instance(profile)?, scope)?.id,
+            submission.id
         );
-        assert!(c.request(id)?.sealed);
     }
     // A numeric ID in the other owner namespace is not a different release.
     assert!(

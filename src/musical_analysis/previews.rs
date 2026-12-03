@@ -42,6 +42,7 @@ pub(crate) async fn deliver(
     }
     while alive() && !pending.is_empty() {
         let sequence = coordinator.sequence();
+        let on_demand = *policy == PreviewPolicy::OnDemand && !coordinator.paused();
         let mut keys = Vec::new();
         let mut by_key = Vec::new();
         for &index in &pending {
@@ -84,11 +85,11 @@ pub(crate) async fn deliver(
         for index in pending.drain(..) {
             let demand = &tracks[index];
             if demand.row.is_none()
-                && (*policy == PreviewPolicy::OnDemand
+                && (on_demand
                     || coordinator.has_candidate(&demand.track.source, Output::SpectralPreview)?)
             {
                 loose.push_back(index);
-            } else if *policy == PreviewPolicy::OnDemand {
+            } else if on_demand {
                 cold.push_back(index);
             } else {
                 send.send((index, Preview::Unanalyzed)).await?;
@@ -108,9 +109,7 @@ pub(crate) async fn deliver(
                     Ok(Binding::Stored(preview)) => {
                         send.send((index, Preview::Ready(preview))).await?
                     }
-                    Ok(Binding::Cold(_)) if *policy == PreviewPolicy::OnDemand => {
-                        cold.push_back(index)
-                    }
+                    Ok(Binding::Cold(_)) if on_demand => cold.push_back(index),
                     Ok(Binding::Cold(_)) => {
                         send.send((index, Preview::Unanalyzed)).await?;
                         misses.push(index);
@@ -147,7 +146,7 @@ pub(crate) async fn deliver(
                         Ok(Binding::Stored(preview)) => {
                             send.send((index, Preview::Ready(preview))).await?
                         }
-                        Ok(Binding::Cold(target)) if *policy == PreviewPolicy::OnDemand => {
+                        Ok(Binding::Cold(target)) if on_demand => {
                             targets.push(target);
                             indices.push(index);
                         }

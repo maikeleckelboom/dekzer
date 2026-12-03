@@ -60,6 +60,7 @@ impl Cursor {
         }
         while self.position < range.end {
             if self.offset == self.block.len() {
+                let _decoding = crate::timing::start(crate::timing::Stage::Decode);
                 let block = self
                     .reader
                     .next_block_while(alive)?

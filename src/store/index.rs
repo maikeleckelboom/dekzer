@@ -12,6 +12,9 @@
 //!    changed files in small batches, after the collection is browsable.
 //!
 //! Nothing here writes to music files or sheets.
+#[cfg(windows)]
+mod journal;
+
 use super::{AlbumId, RootId, Store, now, path_key};
 use crate::{
     cache::{Cache, Stamp},
@@ -65,8 +68,9 @@ struct FileInfo {
     size: i64,
     modified: i64,
     evidence: Evidence,
-    container: media_core::ContainerRevision,
-    audio: media_core::AudioRevision,
+    container: [u8; 32],
+    audio_scheme: String,
+    audio: [u8; 32],
     /// The collection whose folder contains the file.
     owner: Option<RootId>,
 }
@@ -91,8 +95,9 @@ impl FileInfo {
         binding.revalidate_while(alive).ok()?;
         Some(Self {
             evidence,
-            container: binding.revision(),
-            audio: binding.audio_revision(),
+            container: *binding.revision().as_bytes(),
+            audio_scheme: binding.audio_revision().scheme().to_owned(),
+            audio: *binding.audio_revision().as_bytes(),
             name: library::folder_name(path),
             path: path.to_owned(),
             key,
@@ -104,11 +109,20 @@ impl FileInfo {
     }
 }
 
+type ScanCache<'a> = Option<(&'a Connection, &'a Cache, ScanMode)>;
+
+enum SheetAudio {
+    Verified(media_core::VerifiedSource),
+    #[cfg(windows)]
+    Journal(Box<FileInfo>, std::fs::File),
+}
+
 fn read_sheet(
     reader: &mut crate::cue::SheetReader<'_>,
     path: &Path,
     owner: Option<(&str, RootId)>,
     files: &mut HashMap<PathBuf, FileInfo>,
+    scan: ScanCache<'_>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(crate::cue::SheetProgram, FileInfo)> {
     ensure!(
@@ -119,13 +133,23 @@ fn read_sheet(
     // Keep an exceptional filename recovery tied to the exact audio whose
     // recording tags and selected timeline corroborated the association.
     let mut candidate = None;
+    #[cfg(not(windows))]
+    let _ = scan;
     let program = reader.read_from(
         path,
         source.reader()?,
         |path| {
+            #[cfg(windows)]
+            if let Some((db, cache, ScanMode::Discover)) = scan
+                && let Some((info, pin)) = journal::cached(db, cache, path, owner)
+            {
+                let input = pin.try_clone()?;
+                candidate = Some((path.to_owned(), SheetAudio::Journal(Box::new(info), pin)));
+                return Ok(input);
+            }
             let pin = media_core::VerifiedSource::open_while(path, alive)?;
             let input = pin.reader()?;
-            candidate = Some((path.to_owned(), pin));
+            candidate = Some((path.to_owned(), SheetAudio::Verified(pin)));
             Ok(input)
         },
         alive,
@@ -133,8 +157,25 @@ fn read_sheet(
     if let Some((path, pin)) = candidate
         && program.tracks.first().is_some_and(|t| t.source == path)
     {
-        let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
-            .context("The recovered CUE recording changed during verification")?;
+        let info = match pin {
+            SheetAudio::Verified(pin) => {
+                let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
+                    .context("The recovered CUE recording changed during verification")?;
+                #[cfg(windows)]
+                if let Some((_, cache, _)) = scan {
+                    journal::remember(cache, &info, &pin);
+                }
+                info
+            }
+            #[cfg(windows)]
+            SheetAudio::Journal(info, pin) => {
+                ensure!(
+                    journal::same_locator(&pin, &path),
+                    "The recovered CUE recording moved during verification"
+                );
+                *info
+            }
+        };
         ensure!(
             files
                 .get(&path)
@@ -248,6 +289,7 @@ fn scan_transaction<'db>(
 
 /// Indexes a registered collection. `alive` turning false cancels the scan;
 /// a canceled or partly unreadable scan never marks anything missing.
+#[cfg(test)]
 pub fn index_root(
     store: &mut Store,
     root: RootId,
@@ -255,16 +297,39 @@ pub fn index_root(
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Summary> {
-    index_from_walk(store, root, cache, alive, progress, walk)
+    scan_root(store, root, cache, ScanMode::Verify, alive, progress)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ScanMode {
+    Discover,
+    Verify,
+}
+
+pub fn scan_root(
+    store: &mut Store,
+    root: RootId,
+    cache: Option<&Cache>,
+    mode: ScanMode,
+    alive: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Summary> {
+    index_from_walk(store, root, cache, mode, alive, progress, walk)
 }
 
 fn index_from_walk(
     store: &mut Store,
     root: RootId,
     cache: Option<&Cache>,
+    mode: ScanMode,
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
-    discover: impl FnOnce(&Path, Option<(&str, RootId)>, &dyn Fn() -> bool) -> Option<Found>,
+    discover: impl FnOnce(
+        &Path,
+        Option<(&str, RootId)>,
+        &dyn Fn() -> bool,
+        ScanCache<'_>,
+    ) -> Option<Found>,
 ) -> Result<Summary> {
     let db = &mut store.db;
     let (path, root_key): (String, String) = db
@@ -283,7 +348,8 @@ fn index_from_walk(
     )?;
     progress(Progress::Walking);
     let owner = Some((root_key.as_str(), root));
-    let mut found = discover(&path, owner, alive).ok_or(super::worker::Canceled)?;
+    let mut found = discover(&path, owner, alive, cache.map(|c| (&*db, c, mode)))
+        .ok_or(super::worker::Canceled)?;
     let mut uncertain = found.failed_sheets;
     // Every file the walk found, with its size and time.
     let groups = groups(found.tracks);
@@ -301,7 +367,17 @@ fn index_from_walk(
                 continue;
             }
             let observation = match found.observations.remove(p) {
-                None if kind == AUDIO => FileInfo::audio(p, owner, alive),
+                None if kind == AUDIO => {
+                    #[cfg(windows)]
+                    {
+                        journal::audio(db, cache, mode, p, owner, alive)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = mode;
+                        FileInfo::audio(p, owner, alive)
+                    }
+                }
                 known => known,
             };
             if let Some(info) = observation {
@@ -411,7 +487,7 @@ fn index_from_walk(
                             .prepare_cached(
                                 "SELECT 1 FROM files WHERE id=? AND verified_container=?",
                             )?
-                            .exists(params![old.id, info.container.as_bytes()])?;
+                            .exists(params![old.id, info.container])?;
                     matches.push((key.clone(), old.id, old.path.clone(), e.clone(), verified));
                 }
                 _ => ambiguous += 1,
@@ -525,6 +601,9 @@ fn index_from_walk(
             "UPDATE roots SET scanned_at = ?2 WHERE id = ?1",
             params![root, now()],
         )?;
+        // A collection can disconnect after enumeration. Roll back the missing
+        // transitions and keep the last completed reconciliation in that case.
+        ensure!(path.is_dir(), "{} is not available", path.display());
         tx.commit()?;
     }
     let after: i64 = db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))?;
@@ -568,7 +647,12 @@ struct Found {
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
 }
-fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Found> {
+fn walk(
+    root: &Path,
+    owner: Option<(&str, RootId)>,
+    alive: &dyn Fn() -> bool,
+    scan: ScanCache<'_>,
+) -> Option<Found> {
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
@@ -600,8 +684,14 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
         &mut |dir| {
             let mut reader = crate::cue::SheetReader::new(dir);
             library::browse_with(dir, alive, |sheet| {
-                let (program, info) =
-                    read_sheet(&mut reader, sheet, owner, &mut found.observations, alive)?;
+                let (program, info) = read_sheet(
+                    &mut reader,
+                    sheet,
+                    owner,
+                    &mut found.observations,
+                    scan,
+                    alive,
+                )?;
                 found.observations.insert(sheet.to_owned(), info);
                 Ok(program)
             })
@@ -627,7 +717,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
              LEFT JOIN artists credit ON credit.id = t.album_artist_id
              WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
-        .query_row(params![source.key, source.modified, source.container.as_bytes()], |r| {
+        .query_row(params![source.key, source.modified, source.container], |r| {
             let mut t = (**t).clone();
             t.title = r.get(0)?;
             t.artist = r.get(1)?;
@@ -688,21 +778,13 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             verified_container = ?4 OR (audio_scheme = ?2 AND verified_audio = ?3)
             FROM files WHERE path_key = ?1",
         )?
-        .query_row(
-            params![
-                f.key,
-                f.audio.scheme(),
-                f.audio.as_bytes(),
-                f.container.as_bytes()
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    Revision::columns(r, 1)?,
-                    r.get::<_, Option<bool>>(7)?,
-                ))
-            },
-        )
+        .query_row(params![f.key, f.audio_scheme, f.audio, f.container], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Revision::columns(r, 1)?,
+                r.get::<_, Option<bool>>(7)?,
+            ))
+        })
         .optional()?;
     if let Some((id, old, equivalent)) = existing
         && f.kind == AUDIO
@@ -727,7 +809,7 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END
          RETURNING id",
     )?.query_row(params![f.path.to_str(), f.key, f.name, f.kind, f.owner, f.size, f.modified,
-        e.volume, e.index, e.digest, e.sample, generation, f.container.as_bytes(), f.audio.scheme(), f.audio.as_bytes()], |r| r.get(0))?)
+        e.volume, e.index, e.digest, e.sample, generation, f.container, f.audio_scheme, f.audio], |r| r.get(0))?)
 }
 
 /// A CUE program is its own disc. Tagged files group by folder, album and
@@ -1022,7 +1104,8 @@ pub(super) fn adopt(
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) = read_sheet(&mut reader, &d.sheet, None, &mut sources, alive)?;
+            let (program, anchor) =
+                read_sheet(&mut reader, &d.sheet, None, &mut sources, None, alive)?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1076,6 +1159,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disconnect_before_reconciliation_keeps_the_saved_collection() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        crate::audio::tests::fixture(&folder.join("track.wav"), 32000, 64000);
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        let result = index_from_walk(
+            &mut store,
+            root,
+            None,
+            ScanMode::Discover,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive, cache| {
+                let mut found = walk(dir, owner, alive, cache)?;
+                std::fs::rename(dir, temp.path().join("disconnected")).unwrap();
+                found.tracks.clear();
+                Some(found)
+            },
+        );
+        assert!(result.is_err());
+        assert!(
+            store
+                .db
+                .prepare("SELECT 1 FROM tracks WHERE present")?
+                .exists([])?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn stale_reference_records_the_audio_that_corroborated_the_sheet() -> Result<()> {
         use lofty::{
             config::WriteOptions,
@@ -1102,10 +1218,11 @@ mod tests {
             &mut store,
             root,
             None,
+            ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive| {
-                let found = walk(dir, owner, alive)?;
+            |dir, owner, alive, cache| {
+                let found = walk(dir, owner, alive, cache)?;
                 // Same path, different timeline and no corroborating title.
                 crate::audio::tests::fixture(&audio, 32000, 32000);
                 Some(found)
@@ -1138,10 +1255,11 @@ mod tests {
             &mut store,
             root,
             None,
+            ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive| {
-                let found = walk(dir, owner, alive)?;
+            |dir, owner, alive, cache| {
+                let found = walk(dir, owner, alive, cache)?;
                 std::fs::write(&sheet, &second).unwrap();
                 Some(found)
             },

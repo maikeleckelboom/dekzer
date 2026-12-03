@@ -19,7 +19,7 @@ Use the design specification for the current interface. This handoff records the
 
 The design specification tracks acceptance, implementation status, verify/refine items and deferred work. Use the linked contracts for analysis, Cue Points and artwork. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Analysis observation](analysis-observation-frontend.md) · [Cue Points and release artwork](marker-artwork-frontend.md)
 
-**Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
+**Analysis.** The optional status column shows each track’s state in the row and opens a row-anchored inspector. Track, selection, filtered, CD, release, playlist, collection and library scopes share one **Analyze** command and its **Next** variant. The Analysis panel pages unfinished work and unresolved problems independently, counts all workloads, and follows the selected workload when its order changes. Each entry has one phase line, one progress line, measured throughput, remaining time and next and stop controls. The header pauses or resumes all analysis. Workloads have independent pause controls when several are open, and an individually paused workload always retains its Resume action. Finished work leaves the panel, and request numbers and storage diagnostics are gone. An explicit navigation change wakes the observer immediately. A hidden viewport releases its subscription. The workbench keeps analysis controls out of the transport and waveform. [Interaction, measurements and evaluation](analysis-experience.md)
 
 ## Music Browser corrections
 
@@ -89,7 +89,7 @@ The optional docked panel follows the playing Track or Full CD. It opens on bank
 
 **Pad presentation.** A paused pad now settles after its final visual update. The Windows frame scheduler previously sustained a clean scene for a full second after rapid button input. Continuous pointer motion retains the display-rate behavior. [Trace and native comparison](musical-markers-ui.md#presentation-after-rapid-pad-presses)
 
-**Next action.** Analysis Experience is the next feature mission.
+The owner accepted the Analysis Experience. Native qualification covers workload and global pause, keyboard recovery, exact-row inspection and storage recovery. Automatic catalog reconciliation preserves explicit Rescan. [Analysis limitations and follow-ups](analysis-experience.md#limitations-and-systems-follow-ups) � [Catalog qualification](catalog-startup.md)
 
 ## Evidence
 
