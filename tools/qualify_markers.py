@@ -261,7 +261,9 @@ def standalone(exe, output):
                 click(app, "Go to Cue 1")
                 until(lambda: any(r[4] == created for r in native.stage("cue_execute", activated)),
                       "the newly created cue to execute on the paused mixer")
-        labels = ["Go to Cue 2", "Go to Cue 3", "Go to Cue 1"]
+        # Cues created after, before and between take their numbers, and their
+        # automatic names, from their positions in time.
+        labels = ["Go to Cue 1", "Go to Cue 2", "Go to Cue 3"]
         bounds = control_rects(hwnd, labels)
         assert bounds[0][1] < bounds[1][1] < bounds[2][1], bounds
         rows = saved_rows(db)
@@ -326,8 +328,9 @@ def standalone(exe, output):
         click(app, "Add cue at playhead")
         added = until(lambda: (r := saved_rows(db)) and len(r) == 10 and r[-1], "the empty pad's cue")
         wait_for(app, "Bank A of 2")
-        wait_for(app, "Play " + added[1])
         assert added[3] < min(r[3] for r in saved_rows(db)[:-1]), added
+        # Its automatic name follows its number, whatever the count when it was made.
+        wait_for(app, "Play Cue 1")
         click(app, "Show cue list")
         wait_for(app, "Go to Kick enters")
 
