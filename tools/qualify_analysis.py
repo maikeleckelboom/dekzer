@@ -9,7 +9,7 @@ import sys
 import time
 import traceback
 
-from capture_interface import press
+from capture_interface import control_rects, press
 from capture_reference_workspaces import named_controls, resize
 from private_desktop import run, verify_worker
 from qualify_cue_latency import process_memory
@@ -175,6 +175,9 @@ def journey(args):
         time.sleep(1)
         assert rows("SELECT count(*) FROM requests") == [(3,)]
         wait_for(app, "Show Preparation session", role="Button")
+        wait_for(app, "Resume All Analysis", role="Button")
+        assert not any(c["name"] in ("Pause Preparation session", "Resume Preparation session")
+                       for c in named_controls(hwnd))
         # Move one track of the queued playlist ahead without stopping it.
         click(app, anchor, role="Button")
         click(app, f"Analyze {title} next", role="Button")
@@ -187,9 +190,28 @@ def journey(args):
         click(app, f"Resume {title}", role="Button")
         until(lambda: rows("SELECT control FROM requests WHERE id=4") == [("active",)], message="workload resume")
         assert rows("SELECT paused FROM execution_policy") == [(1,)]
+        click(app, "Pause Preparation session", role="Button")
+        wait_for(app, "Resume Preparation session", role="Button")
         timed_action(f"Stop analyzing {title}", "Button",
                      lambda: rows("SELECT control FROM requests WHERE id=4") == [("canceled",)])
-        assert rows("SELECT control FROM requests WHERE id=1") == [("active",)]
+        # A hold on the surviving workload outlives both its neighbor and a global resume.
+        control_rects(hwnd, ["Resume All Analysis"], focus=True)
+        press(hwnd, 0x0D)
+        wait_for(app, "1 paused")
+        wait_for(app, "Resume Preparation session", role="Button")
+        screenshot(hwnd, out / "single-held.png")
+        assert rows("SELECT control FROM requests WHERE id=1") == [("paused",)]
+        click(app, "Pause All Analysis", role="Button")
+        wait_for(app, "Resume All Analysis", role="Button")
+        control_rects(hwnd, ["Resume Preparation session"], focus=True)
+        press(hwnd, 0x20)
+        until(lambda: rows("SELECT control FROM requests WHERE id=1") == [("active",)],
+              message="resuming the last independently paused workload")
+        until(lambda: all(c["name"] not in ("Pause Preparation session", "Resume Preparation session")
+                          for c in named_controls(hwnd)), message="single global pause control")
+        wait_for(app, "Play", role="Button")
+        screenshot(hwnd, out / "single-global.png")
+        assert rows("SELECT paused FROM execution_policy") == [(1,)]
         click(app, anchor, role="Button")
         click(app, f"Analyze {title} next", role="Button")
         until(lambda: rows("SELECT next_request FROM execution_policy") == [(7,)], message="renewed priority")

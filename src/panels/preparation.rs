@@ -537,18 +537,20 @@ fn remaining(seconds: f64) -> String {
 fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
     let p = &w.progress;
     let r = &w.request;
+    let pause = if r.control == "paused" {
+        Some("Workload paused")
+    } else {
+        s.paused.then_some("All analysis paused")
+    };
     if !r.sealed {
-        if r.control == "paused" || s.paused {
-            return format!("Paused · {} found", count(p.bound));
+        if let Some(reason) = pause {
+            return format!("{reason} · {} found", count(p.bound));
         }
         return match p.discovered {
             Some(total) => format!("Finding tracks · {} of {}", count(p.bound), count(total)),
             None if p.bound > 0 => format!("Finding tracks · {} found", count(p.bound)),
             None => "Finding tracks…".into(),
         };
-    }
-    if r.retry_pending {
-        return "Checking files again…".into();
     }
     // Products finish in passes: waveforms first, summaries in pages behind
     // them. The share of finished products moves steadily; whole tracks
@@ -558,8 +560,10 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
         tracks(p.tracks),
         (fraction(p, true) * 100.).floor() as u32
     );
-    if r.control == "paused" || s.paused {
-        format!("Paused · {done}")
+    if let Some(reason) = pause {
+        format!("{reason} · {done}")
+    } else if r.retry_pending {
+        "Checking files again…".into()
     } else if p.running > 0 {
         format!("Analyzing {done}")
     } else if s.storage_blocked {
@@ -668,9 +672,17 @@ fn link(
         .focus_visible(|d| d.border_color(line))
 }
 
+fn pause_icon(paused: bool) -> Icon {
+    Icon::default().path(if paused {
+        crate::assets::PLAYBACK_PLAY
+    } else {
+        crate::assets::PLAYBACK_PAUSE
+    })
+}
+
 fn icon_action(
     id: impl Into<ElementId>,
-    icon: IconName,
+    icon: impl Into<Icon>,
     label: impl Into<SharedString>,
     disabled: bool,
     m: &Materials,
@@ -735,34 +747,30 @@ impl Panel {
                 control(RequestAction::Prioritize),
             ));
         }
-        controls = controls
-            .child(if paused {
-                icon_action(
-                    ("analysis-resume", id),
-                    IconName::Play,
-                    format!("Resume {name}"),
-                    self.pending,
-                    &m,
-                    control(RequestAction::Resume),
-                )
+        // Global resume leaves individually paused requests on hold.
+        if s.open_page.total > 1 || paused {
+            let (verb, action) = if paused {
+                ("Resume", RequestAction::Resume)
             } else {
-                icon_action(
-                    ("analysis-pause", id),
-                    IconName::Pause,
-                    format!("Pause {name}"),
-                    self.pending,
-                    &m,
-                    control(RequestAction::Pause),
-                )
-            })
-            .child(icon_action(
-                ("analysis-cancel", id),
-                IconName::X,
-                format!("Stop analyzing {name}"),
+                ("Pause", RequestAction::Pause)
+            };
+            controls = controls.child(icon_action(
+                ("analysis-workload-pause", id),
+                pause_icon(paused),
+                format!("{verb} {name}"),
                 self.pending,
                 &m,
-                control(RequestAction::Cancel),
+                control(action),
             ));
+        }
+        controls = controls.child(icon_action(
+            ("analysis-cancel", id),
+            IconName::X,
+            format!("Stop analyzing {name}"),
+            self.pending,
+            &m,
+            control(RequestAction::Cancel),
+        ));
         let focus = (r.catalog, r.id);
         let open = panel.clone();
         let title = div()
@@ -1087,7 +1095,7 @@ impl Panel {
         let m = *materials(cx);
         let (summary, detail) = match s {
             None => ("Analysis".to_owned(), String::new()),
-            Some(s) if s.paused => ("Paused".into(), String::new()),
+            Some(s) if s.paused => ("All analysis paused".into(), String::new()),
             Some(s) if s.open_page.total == 0 => ("Nothing in progress".into(), String::new()),
             Some(s) => (
                 {
@@ -1125,13 +1133,9 @@ impl Panel {
             .child(
                 header::icon_button("analysis-pause-all")
                     .icon(
-                        Icon::new(if paused {
-                            IconName::Play
-                        } else {
-                            IconName::Pause
-                        })
-                        .size(px(size::ICON))
-                        .text_color(m.text_muted),
+                        pause_icon(paused)
+                            .size(px(size::ICON))
+                            .text_color(m.text_muted),
                     )
                     .accessibility_label(pause_label)
                     .tooltip(pause_label)
