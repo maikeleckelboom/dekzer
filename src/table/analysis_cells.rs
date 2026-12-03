@@ -205,6 +205,8 @@ impl MusicTable {
                 && self.folder_lookup_done(row)
             {
                 "Outside catalog"
+            } else if self.folder_lookup_failed() {
+                "Catalog lookup unavailable"
             } else {
                 "Reading…"
             }
@@ -436,62 +438,78 @@ impl Render for Inspector {
                 body = body.child("A regional audio checkpoint is retained.");
             }
         }
-        for output in presentation::TRACK_PRODUCTS {
-            let target = target.clone();
+        let observed = match self.history.read(cx).state() {
+            State::Ready(s) => match &s.data {
+                Snapshot::Tracks(rows) => rows.first(),
+                _ => None,
+            },
+            State::Unavailable(detail) => {
+                body = body.child(detail.clone());
+                None
+            }
+            _ => None,
+        };
+        let mut ids = Vec::new();
+        let mut missing = false;
+        for output in analysis_core::TRACK_PRODUCTS {
+            let lead = observed.and_then(|row| row.products.iter().find(|r| r.output == output));
+            let state = lead.map(|r| presentation::state(r, summary.is_some_and(|s| s.paused)));
             let retained = summary.is_some_and(|s| s.retained.contains(&output));
-            let pending = summary
-                .and_then(|s| s.lead.as_ref().map(|r| (r, s.paused)))
-                .filter(|(r, _)| r.output == output)
-                .map(|(r, paused)| presentation::state(r, paused))
-                .filter(|s| matches!(*s, "resolving" | "running" | "paused" | "queued"));
+            let busy = matches!(state, Some("resolving" | "running" | "paused" | "queued"));
+            let ready_to_request = observed.is_some() && summary.is_some() && !busy && !retained;
+            missing |= ready_to_request;
+            if let Some(r) = lead {
+                ids.push((r.request, r.output));
+            }
+            let target = target.clone();
+            let status = match (state, retained) {
+                (Some("fulfilled") | None, true) => "Retained".to_owned(),
+                (Some(s), true) => format!("{} · Retained", presentation::state_name(s)),
+                (Some("fulfilled"), false) => "Previously completed".into(),
+                (Some(s), false) => presentation::state_name(s).into(),
+                (None, false) if ready_to_request => String::new(),
+                _ => "Reading…".into(),
+            };
             body = body.child(
                 h_flex()
                     .min_h(px(26.))
                     .gap(px(6.))
                     .child(div().flex_1().child(product(output)))
-                    .child(if retained || pending.is_some() || summary.is_none() {
-                        let status = if retained {
-                            "Retained"
-                        } else {
-                            pending.map_or("Reading…", presentation::state_name)
-                        };
-                        div()
-                            .id(("product-status", output as usize))
-                            .role(Role::Label)
-                            .aria_value(format!("{} · {status}", product(output)))
-                            .text_color(m.text)
-                            .child(status)
-                            .into_any_element()
-                    } else {
-                        action(
+                    .when(!status.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id(("product-status", output as usize))
+                                .role(Role::Label)
+                                .aria_value(format!("{} · {status}", product(output)))
+                                .child(status),
+                        )
+                    })
+                    .when(ready_to_request, |d| {
+                        d.child(action(
                             ("prepare-product", output as usize),
                             "Prepare",
                             format!("Prepare {}", product(output)),
                             false,
                             move |w, cx| target.submit(output, false, w, cx),
-                        )
-                        .into_any_element()
+                        ))
                     }),
             );
         }
-        let mut ids = Vec::new();
-        if let Some(r) = summary.and_then(|s| s.lead.as_ref()) {
-            ids.push((r.request, r.output));
+        if missing {
+            body = body.child(action(
+                "analyze-all-track",
+                "Analyze All",
+                format!("Analyze all products for {}", self.title),
+                false,
+                move |w, cx| target.analyze_all(w, cx),
+            ));
         }
-        match self.history.read(cx).state() {
-            State::Ready(s) => {
-                if let Snapshot::Tracks(rows) = &s.data
-                    && let Some(row) = rows.first()
-                {
-                    for r in &row.requests {
-                        if !ids.iter().any(|(id, _)| *id == r.request) {
-                            ids.push((r.request, r.output));
-                        }
-                    }
+        if let Some(row) = observed {
+            for r in &row.requests {
+                if !ids.iter().any(|(id, _)| *id == r.request) {
+                    ids.push((r.request, r.output));
                 }
             }
-            State::Unavailable(detail) => body = body.child(detail.clone()),
-            _ => {}
         }
         for (request, output) in ids {
             let panel = weak.clone();

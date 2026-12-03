@@ -311,7 +311,7 @@ impl Panel {
             let key = (info.catalog, info.id);
             let panel = cx.weak_entity();
             let title = label.clone().unwrap_or_else(|| scope_name(&info.scope));
-            let request = format!("Request {} · {}", info.id.0, product(info.output));
+            let request = product_request(info);
             let state = request_state(info, status);
             body = body.child(
                 v_flex()
@@ -329,7 +329,7 @@ impl Panel {
                     ))
                     .child(format!(
                         "{request} · {state}{}",
-                        if s.priority == Some(info.id)
+                        if s.priority == Some(info.batch.unwrap_or(info.id))
                             && (!info.sealed || status.fulfilled < status.total)
                         {
                             " · Next"
@@ -388,7 +388,13 @@ impl Panel {
                     .text_color(m.text)
                     .child(s.label.clone().unwrap_or_else(|| scope_name(&info.scope))),
             )
-            .child(format!("{} · Request {}", product(info.output), info.id.0))
+            .child(product_request(info))
+            .when_some(s.batch_progress, |d, (completed, total)| {
+                d.child(format!("{completed} of {total} products completed"))
+            })
+            .when(info.batch.is_some(), |d| {
+                d.child("Controls apply to all products in this batch.")
+            })
             .child(if info.sealed {
                 format!(
                     "{} · {} of {} tracks completed",
@@ -409,7 +415,9 @@ impl Panel {
         }
         let mut controls = h_flex().flex_wrap().gap(px(4.));
         let active = info.control == "active";
-        let unfinished = !info.sealed
+        let unfinished = info.retry_pending
+            || s.batch_unfinished
+            || !info.sealed
             || s.status.queued + s.status.running + s.status.paused + s.status.resolving > 0;
         let attention = info.resolution_error.is_some()
             || s.status.failed + s.status.unavailable + s.status.outdated > 0;
@@ -427,7 +435,8 @@ impl Panel {
             (
                 "Retry",
                 RequestAction::Retry,
-                attention || info.control == "canceled",
+                (attention && (!info.retry_pending || info.resolution_error.is_some()))
+                    || info.control == "canceled",
             ),
             (
                 "Cancel",
@@ -511,6 +520,13 @@ impl Panel {
     }
 }
 
+fn product_request(info: &RequestInfo) -> String {
+    match info.batch {
+        Some(id) => format!("Analyze All {} · {}", id.0, product(info.output)),
+        None => format!("Request {} · {}", info.id.0, product(info.output)),
+    }
+}
+
 fn bytes(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
@@ -532,6 +548,9 @@ fn request_state(r: &RequestInfo, s: &Status) -> String {
     }
     if r.control == "paused" {
         return "Paused".into();
+    }
+    if r.retry_pending {
+        return "Reconciling".into();
     }
     if !r.sealed {
         return "Resolving".into();

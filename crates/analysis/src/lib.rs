@@ -2,7 +2,7 @@
 //! computations and artifacts are shared by verified stream interpretation and interval.
 mod dependencies;
 mod engine;
-pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess};
+pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
     GlobalObservation, MemberCount, MemberObservation, Observation, REQUEST_OBSERVATION_PAGE,
@@ -296,6 +296,26 @@ impl Coordinator {
         self.change_control(id, control, None)
     }
 
+    /// Record the retry intent before returning the control surface to the listener.
+    pub fn queue_retry(&self, id: RequestId) -> Result<()> {
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        for request in requests::group(&tx, id)? {
+            tx.execute(
+                "INSERT OR IGNORE INTO request_retries SELECT id FROM requests WHERE id=? AND sealed",
+                [request.0],
+            )?;
+            let changed = tx.execute(
+                "UPDATE requests SET control='active',generation=generation+1,resolution_error=NULL WHERE id=?",
+                [request.0],
+            )?;
+            ensure!(changed == 1, "Unknown request");
+        }
+        tx.commit()?;
+        self.inner().notify();
+        Ok(())
+    }
+
     /// Finish source reconciliation only while the initiating control is current.
     pub fn finish_retry(&self, id: RequestId, generation: i64) -> Result<()> {
         self.change_control(id, Control::Retry, Some(generation))
@@ -314,42 +334,47 @@ impl Coordinator {
             Control::Cancel => "canceled",
             Control::Resume | Control::Retry => "active",
         };
-        ensure!(
-            tx.execute(
+        for id in requests::group(&tx, id)? {
+            if matches!(control, Control::Cancel | Control::Retry) {
+                tx.execute("DELETE FROM request_retries WHERE request=?", [id.0])?;
+            }
+            let changed = tx.execute(
                 "UPDATE requests SET control=?1,generation=generation+1 WHERE id=?2 AND (?3 IS NULL OR generation=?3)",
-                params![state, id.0, generation]
-            )? == 1,
-            "Request was released or superseded"
-        );
-        match control {
-            Control::Cancel => {
-                tx.execute("UPDATE members SET canceled=1 WHERE request=? AND NOT EXISTS (
+                params![state, id.0, generation],
+            )?;
+            ensure!(changed == 1, "Request was released or superseded");
+            match control {
+                Control::Cancel => {
+                    tx.execute("UPDATE members SET canceled=1 WHERE request=? AND NOT EXISTS (
                     SELECT 1 FROM artifacts a JOIN requests r ON r.id=members.request AND r.product=a.product WHERE a.job=members.job
                 )", [id.0])?;
-                store::reclaim(&tx, self.inner().limits.cache_bytes)?;
+                }
+                Control::Retry | Control::Resume => {
+                    tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
+                }
+                Control::Pause => {}
             }
-            Control::Retry | Control::Resume => {
-                tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
-            }
-            Control::Pause => {}
-        }
-        if matches!(control, Control::Retry) {
-            ensure!(
-                !tx.prepare(
-                    "SELECT 1 FROM members m JOIN jobs j ON m.job=j.id
+            if matches!(control, Control::Retry) {
+                ensure!(
+                    !tx.prepare(
+                        "SELECT 1 FROM members m JOIN jobs j ON m.job=j.id
                 WHERE m.request=? AND j.obsolete=1"
-                )?
-                .exists([id.0])?,
-                "Reconcile obsolete members with current verified targets before retry"
-            );
-            tx.execute(
-                "WITH RECURSIVE targets(id) AS (
+                    )?
+                    .exists([id.0])?,
+                    "Reconcile obsolete members with current verified targets before retry"
+                );
+                tx.execute(
+                    "WITH RECURSIVE targets(id) AS (
                 SELECT job FROM members WHERE request=?1
                 UNION SELECT d.prerequisite FROM job_dependencies d JOIN targets t ON t.id=d.job
             ) UPDATE jobs SET state='queued',detail=NULL WHERE id IN targets AND obsolete=0
             AND state IN ('failed','unavailable','outdated')",
-                [id.0],
-            )?;
+                    [id.0],
+                )?;
+            }
+        }
+        if matches!(control, Control::Cancel) {
+            store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         }
         tx.commit()?;
         self.inner().update_interest(&db)
@@ -358,10 +383,12 @@ impl Coordinator {
     pub fn release(&self, id: RequestId) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        ensure!(
-            tx.execute("DELETE FROM requests WHERE id=?", [id.0])? == 1,
-            "Unknown request"
-        );
+        for id in requests::group(&tx, id)? {
+            ensure!(
+                tx.execute("DELETE FROM requests WHERE id=?", [id.0])? == 1,
+                "Unknown request"
+            );
+        }
         store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         tx.commit()?;
         self.inner().update_interest(&db)
@@ -399,7 +426,7 @@ impl Coordinator {
     pub fn prioritize(&self, id: RequestId) -> Result<()> {
         let inner = self.inner();
         let db = inner.db();
-        ensure!(db.execute("UPDATE execution_policy SET next_request=(SELECT id FROM requests WHERE id=?1) WHERE EXISTS(SELECT 1 FROM requests WHERE id=?1 AND control='active')", [id.0])? == 1, "Only active requests can be prioritized");
+        ensure!(db.execute("UPDATE execution_policy SET next_request=coalesce((SELECT batch FROM request_batches WHERE request=?1),?1) WHERE EXISTS(SELECT 1 FROM requests WHERE id=?1 AND control='active')", [id.0])? == 1, "Only active requests can be prioritized");
         inner.priority_turns.store(0, Ordering::Release);
         inner.notify();
         Ok(())

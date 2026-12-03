@@ -29,6 +29,7 @@ pub struct Observation<T> {
 #[derive(Debug)]
 pub struct TrackObservation {
     pub key: TrackKey,
+    pub products: Vec<TrackRequest>,
     pub requests: Vec<TrackRequest>,
     pub next_before: Option<RequestId>,
 }
@@ -74,6 +75,8 @@ pub struct WorkIdentity {
 
 #[derive(Debug)]
 pub struct RequestObservation {
+    pub batch_unfinished: bool,
+    pub batch_progress: Option<(u64, u64)>,
     pub paused: bool,
     pub prioritized: bool,
     pub label: Option<String>,
@@ -193,7 +196,7 @@ pub(crate) fn declare_tracks(
 ) -> Result<()> {
     if let Some(tracks) = scope.explicit_tracks() {
         let mut insert = db.prepare_cached(
-            "INSERT INTO track_requests(catalog,recording,request,declared) VALUES(?,?,?,1)
+            "INSERT INTO track_requests(catalog,recording,request,declared,product) SELECT ?1,?2,?3,1,product FROM requests WHERE id=?3
              ON CONFLICT(catalog,recording,request) DO UPDATE SET declared=1",
         )?;
         for track in tracks {
@@ -364,8 +367,19 @@ impl Coordinator {
                             .query_row(params![request.request.0, track], member)
                             .optional()?;
                     }
+                    let mut products=Vec::new();
+                    let mut product_lead=db.prepare_cached("SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
+                        FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND recording=? AND product=?
+                        ORDER BY rank,request DESC LIMIT 1)")?;
+                    for output in crate::TRACK_PRODUCTS {
+                        if let Some(mut lead)=product_lead.query_row(params![catalog,track,output as i64],request_row).optional()? {
+                            lead.member=activity.query_row(params![lead.request.0,track],member).optional()?;
+                            products.push(lead);
+                        }
+                    }
                     Ok(TrackObservation {
                         key: TrackKey { catalog, track },
+                        products,
                         requests,
                         next_before,
                     })
@@ -467,9 +481,24 @@ impl Coordinator {
             let next_after = next_page(&mut members, REQUEST_OBSERVATION_PAGE, |row| {
                 row.activity.recording
             });
+            let mut batch_unfinished = false;
+            let mut batch_progress = None;
+            if let Some(batch) = request.batch {
+                let (done, total, pending): (i64, i64, bool) = db.query_row(
+                    "SELECT count(*) FILTER(WHERE s.state='fulfilled'),count(*),
+                        count(*) FILTER(WHERE s.state IN ('queued','running','resolving','paused'))>0
+                    FROM request_batches b JOIN member_status s ON s.request=b.request WHERE b.batch=?",
+                    [batch.0],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                batch_unfinished = pending;
+                batch_progress = request.sealed.then_some((done as u64, total as u64));
+            }
             Ok(RequestObservation {
+                batch_progress,
+                batch_unfinished,
                 paused: self.paused(),
-                prioritized: db.query_row("SELECT next_request IS ? FROM execution_policy", [id.0], |r| r.get(0))?,
+                prioritized: db.query_row("SELECT next_request IS ? FROM execution_policy", [request.batch.unwrap_or(id).0], |r| r.get(0))?,
                 label: request_label(db, id)?,
                 request,
                 status,
@@ -628,6 +657,7 @@ mod tests {
     fn track_page_cost_is_bounded_by_its_page_even_with_other_catalog_history() -> Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(include_str!("schema.sql"))?;
+        db.execute_batch("CREATE TABLE request_retries(request INTEGER PRIMARY KEY)")?;
         db.execute_batch(store::MEMBER_STATUS)?;
         install(&db)?;
         let catalog = [1_u8; 16];

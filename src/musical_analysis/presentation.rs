@@ -10,12 +10,6 @@ use gpui_kit::{
     *,
 };
 
-pub(crate) const TRACK_PRODUCTS: [Output; 3] = [
-    Output::SpectralPreview,
-    Output::WaveformOverview,
-    Output::SpectralSummary,
-];
-
 pub(crate) fn product(output: Output) -> &'static str {
     match output {
         Output::SpectralPreview => "Waveform preview",
@@ -119,6 +113,14 @@ impl Preparation {
         ))
     }
     pub fn submit(&self, output: Output, next: bool, w: &mut Window, cx: &mut App) {
+        self.request(Some(output), next, w, cx);
+    }
+
+    pub fn analyze_all(&self, w: &mut Window, cx: &mut App) {
+        self.request(None, false, w, cx);
+    }
+
+    fn request(&self, output: Option<Output>, next: bool, w: &mut Window, cx: &mut App) {
         let task = observation::admit(self.clone(), output, next, cx);
         let name = self.name.clone();
         w.spawn(cx, async move |cx| {
@@ -127,7 +129,9 @@ impl Preparation {
                     .id::<Preparation>()
                     .message(format!(
                         "Requested {} for {name}.",
-                        product(output).to_lowercase()
+                        output
+                            .map_or("all analysis products", product)
+                            .to_lowercase()
                     ))
                     .placement(Anchor::BottomLeft)
                     .autohide(true),
@@ -141,7 +145,14 @@ impl Preparation {
     pub fn menu(&self, menu: PopupMenu, title: String, w: &mut Window, cx: &mut App) -> PopupMenu {
         let choices = self.clone();
         let submenu = PopupMenu::build(w, cx, move |mut menu, _, _| {
-            for output in TRACK_PRODUCTS {
+            let all = choices.clone();
+            menu = menu
+                .item(
+                    PopupMenuItem::new("Analyze All")
+                        .on_click(move |_, w, cx| all.analyze_all(w, cx)),
+                )
+                .separator();
+            for output in analysis_core::TRACK_PRODUCTS {
                 let target = choices.clone();
                 menu = menu.item(
                     PopupMenuItem::new(product(output))

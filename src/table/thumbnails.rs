@@ -40,6 +40,7 @@ struct FolderRows {
     source: Option<TrackList>,
     revision: (u64, u64, Option<[u8; 16]>),
     visible: Range<usize>,
+    failed: bool,
     rows: HashMap<usize, Option<store::Row>>,
     catalog: Option<[u8; 16]>,
     ticket: Ticket,
@@ -113,6 +114,10 @@ impl MusicTable {
             .is_some_and(|i| self.thumbnails.folder.rows.contains_key(&i))
     }
 
+    pub(super) fn folder_lookup_failed(&self) -> bool {
+        self.thumbnails.folder.failed
+    }
+
     fn sync_folder_rows(&mut self, presented: bool, cx: &mut Context<TableState<Self>>) {
         let needed = presented
             && (self.layout().has(Field::Waveform)
@@ -142,6 +147,7 @@ impl MusicTable {
         }
         let generation = folder.ticket.next();
         folder.task.take();
+        folder.failed = false;
         if !same {
             folder.rows.clear();
             folder.catalog = None;
@@ -179,6 +185,7 @@ impl MusicTable {
             if !ticket.is_current(generation) {
                 return;
             }
+            let failed = result.is_err();
             let _ = table.update(cx, |table, cx| {
                 let d = table.delegate_mut();
                 let folder = &mut d.thumbnails.folder;
@@ -186,11 +193,24 @@ impl MusicTable {
                     folder.catalog = Some(catalog);
                     folder.rows.extend(missing.into_iter().zip(rows));
                 } else {
-                    folder.rows.extend(missing.into_iter().map(|i| (i, None)));
+                    folder.failed = true;
                 }
                 d.sync_thumbnails(cx);
                 cx.notify();
             });
+            if failed {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                if ticket.is_current(generation) {
+                    let _ = table.update(cx, |table, cx| {
+                        let d = table.delegate_mut();
+                        d.thumbnails.folder.visible = 0..0;
+                        d.sync_thumbnails(cx);
+                        cx.notify();
+                    });
+                }
+            }
         }));
     }
 
@@ -209,7 +229,7 @@ impl MusicTable {
                 .take(PREVIEW_WINDOW)
                 .filter_map(|index| {
                     let track = self.rows.track(index)?;
-                    let row = self.rows.row(index);
+                    let row = self.catalog_row(index);
                     if matches!(self.rows.data, Contents::Folder { .. })
                         && !self.folder_lookup_done(index)
                     {
@@ -220,9 +240,7 @@ impl MusicTable {
                         return None;
                     }
                     let key = PreviewKey::new(track, row);
-                    wanted
-                        .insert(key.clone())
-                        .then_some((key, track, self.catalog_row(index)))
+                    wanted.insert(key.clone()).then_some((key, track, row))
                 })
                 .collect()
         } else {

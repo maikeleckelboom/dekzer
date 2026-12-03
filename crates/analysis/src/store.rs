@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(crate) const APP_ID: u32 = 0x444b414e; // DKAN
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const SINGLE_PRODUCT_VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 pub(crate) const MEMBER_STATUS: &str = include_str!("member_status.sql");
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
@@ -23,10 +24,9 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
         ensure!(empty, "Unrecognized analysis database");
         tx.execute_batch(include_str!("schema.sql"))?;
         tx.pragma_update(None, "application_id", APP_ID)?;
-        tx.pragma_update(None, "user_version", VERSION)?;
     } else {
         ensure!(
-            app == APP_ID && version == VERSION,
+            app == APP_ID && matches!(version, SINGLE_PRODUCT_VERSION | VERSION),
             "Unsupported analysis database"
         );
     }
@@ -37,6 +37,9 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
         parallel INTEGER NOT NULL, next_request INTEGER REFERENCES requests(id) ON DELETE SET NULL
     ) STRICT;
     INSERT OR IGNORE INTO execution_policy VALUES(1,0,0,NULL);
+    CREATE TABLE IF NOT EXISTS request_batches(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE, batch INTEGER NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS batch_requests ON request_batches(batch,request);
+    CREATE TABLE IF NOT EXISTS request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
     CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;")?;
     tx.execute_batch(
         "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
@@ -69,6 +72,11 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
          ) WHERE obsolete=0 AND json_valid(spec)
            AND json_extract(spec,'$.explicit_stream') IS NULL",
     )?;
+    // Older executors must refuse the store: they cannot honor linked controls
+    // or a pending sealed retry. All v3 payloads and owners keep their keys.
+    if version != VERSION {
+        tx.pragma_update(None, "user_version", VERSION)?;
+    }
     tx.commit()?;
     // Exact aggregate reads use a second connection without blocking executor
     // writes. Only accepted analysis stores reach this journal-mode change.

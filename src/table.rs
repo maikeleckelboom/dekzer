@@ -2643,7 +2643,7 @@ impl TableDelegate for MusicTable {
                 && !self.unreadable.contains(&t.source);
             return Some(
                 self.thumbnails
-                    .label(t, self.rows.row(row), available, cx)
+                    .label(t, self.catalog_row(row), available, cx)
                     .into(),
             );
         }
@@ -2716,9 +2716,10 @@ impl TableDelegate for MusicTable {
                 )
                 .into_any_element(),
             Field::Analysis => self.analysis_cell(row, &t, window, cx),
-            Field::Waveform => self
-                .thumbnails
-                .cell(&t, self.rows.row(row), available, playing, cx),
+            Field::Waveform => {
+                self.thumbnails
+                    .cell(&t, self.catalog_row(row), available, playing, cx)
+            }
             Field::Rating => cell
                 .child(self.render_rating(row, mark, cx))
                 .into_any_element(),

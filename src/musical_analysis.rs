@@ -57,7 +57,6 @@ struct State {
     opening: Mutex<()>,
     foreground: Mutex<usize>,
     active: AtomicBool,
-    command: Mutex<()>,
     observers: Mutex<Vec<async_channel::WeakSender<()>>>,
     resolvers: [(async_channel::Sender<()>, async_channel::Receiver<()>); 2],
     resolving: Mutex<[Option<analysis_core::RequestId>; 2]>,
@@ -77,7 +76,6 @@ impl AnalysisHost {
             opening: Mutex::new(()),
             foreground: Mutex::new(0),
             active: AtomicBool::new(true),
-            command: Mutex::new(()),
             observers: Mutex::default(),
             resolvers: std::array::from_fn(|_| async_channel::bounded(1)),
             resolving: Mutex::default(),
@@ -170,32 +168,50 @@ impl AnalysisHost {
 
     fn resolve_one(&self, c: &Coordinator, info: analysis_core::RequestInfo) -> Result<()> {
         use crate::store::analysis_requests;
-        let submission = c.begin_scope(&info.token, info.catalog, info.scope, info.output)?;
+        let submission = match c.restart_resolution(&info) {
+            Ok(submission) => submission,
+            Err(_)
+                if !c
+                    .request(info.id)
+                    .is_ok_and(|r| r.generation == info.generation) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         let checked = std::cell::Cell::new(std::time::Instant::now());
         let stopped = std::cell::Cell::new(false);
-        let alive =
-            || {
-                while self.0.active.load(Ordering::Acquire) && !c.paused() && c.foreground_busy() {
-                    let seq = c.sequence();
-                    if c.foreground_busy() {
-                        let _ = c.wait_for_change(seq, std::time::Duration::from_millis(50));
-                    }
-                }
+        let alive = || {
+            loop {
                 if stopped.get() || !self.0.active.load(Ordering::Acquire) || c.paused() {
                     stopped.set(true);
                     return false;
                 }
                 if checked.get().elapsed() >= std::time::Duration::from_millis(50) {
                     checked.set(std::time::Instant::now());
-                    stopped.set(!c.request(info.id).is_ok_and(|r| {
+                    if !c.request(info.id).is_ok_and(|r| {
                         r.control == "active" && r.generation == submission.generation
-                    }));
+                    }) {
+                        stopped.set(true);
+                        return false;
+                    }
                 }
-                !stopped.get()
-            };
+                let seq = c.sequence();
+                if !c.foreground_busy() {
+                    break;
+                }
+                let _ = c.wait_for_change(seq, std::time::Duration::from_millis(50));
+            }
+            !stopped.get()
+        };
         // A real error is recorded against this generation. An interruption
         // leaves the durable scope eligible to take a fresh snapshot.
-        if let Err(error) = analysis_requests::complete(&self.0.profile, c, submission, &alive)
+        let result = if info.retry_pending {
+            analysis_requests::reconcile_pending(&self.0.profile, c, &info, &alive)
+        } else {
+            analysis_requests::complete(&self.0.profile, c, submission, &alive)
+        };
+        if let Err(error) = result
             && alive()
             && c.request(info.id).is_ok_and(|r| {
                 r.resolution_error.is_none()
@@ -203,7 +219,11 @@ impl AnalysisHost {
                     && r.generation == submission.generation
             })
         {
-            return Err(error);
+            let detail = error.to_string();
+            c.resolution_error(
+                submission,
+                &detail[..detail.floor_char_boundary(detail.len().min(4096))],
+            )?;
         }
         Ok(())
     }
@@ -308,6 +328,65 @@ impl PinnedStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sealed_retry_yields_to_playback_and_newer_controls() -> Result<()> {
+        use analysis_core::{Control, ResolvedMember, Scope};
+        use std::{sync::mpsc, time::Duration};
+        let profile = tempfile::tempdir()?;
+        let store = crate::store::Store::open(&profile.path().join("library.sqlite3"))?;
+        let catalog = store.catalog_instance()?;
+        let host = AnalysisHost::new(profile.path().to_owned());
+        let c = host.coordinator()?;
+        let held = host.foreground();
+        let s = c.begin_all("batch", catalog, Scope::Track(17))?;
+        c.append_page(
+            s,
+            &[ResolvedMember::Unavailable {
+                recording: 17,
+                detail: "offline".into(),
+            }],
+        )?;
+        c.seal(s)?;
+        let independent = c.begin_scope(
+            "other",
+            catalog,
+            Scope::Track(17),
+            analysis_core::Output::SpectralPreview,
+        )?;
+        let siblings = c.workload_requests(s.id)?;
+        c.queue_retry(siblings[1])?;
+        for global in [true, false] {
+            let info = c.pending_scope(catalog, false, None)?.unwrap();
+            assert!(info.retry_pending);
+            let worker = host.clone();
+            let (done, completed) = mpsc::channel();
+            let join = std::thread::spawn(move || {
+                let result = worker.resolve_one(worker.coordinator().unwrap(), info);
+                done.send(result).unwrap();
+            });
+            assert!(matches!(
+                completed.recv_timeout(Duration::from_millis(120)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            if global {
+                c.set_paused(true)?;
+            } else {
+                c.control(siblings[2], Control::Cancel)?;
+            }
+            completed.recv_timeout(Duration::from_secs(2))??;
+            join.join().unwrap();
+            for id in &siblings {
+                let r = c.request(*id)?;
+                assert_eq!(r.retry_pending, global);
+                assert!(r.resolution_error.is_none());
+            }
+            c.set_paused(false)?;
+        }
+        assert_eq!(c.request(independent.id)?.control, "active");
+        drop(held);
+        Ok(())
+    }
 
     #[test]
     fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {

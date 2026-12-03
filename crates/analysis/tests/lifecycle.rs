@@ -79,6 +79,26 @@ fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Resul
     let newer = submit(&c, "newer", 7, &target, Output::WaveformOverview)?;
     wait(&c, newer, |s| s.fulfilled == 1)?;
     drop(lease);
+    let preview = submit(&c, "older-preview", 7, &target, Output::SpectralPreview)?;
+    for i in 0..5 {
+        submit(
+            &c,
+            &format!("new-overview-{i}"),
+            7,
+            &target,
+            Output::WaveformOverview,
+        )?;
+    }
+    let observed = c.observe_tracks(CATALOG, &[7], None, 4)?.data.remove(0);
+    assert!(
+        observed
+            .requests
+            .iter()
+            .all(|r| r.output == Output::WaveformOverview)
+    );
+    assert!(observed.products.iter().any(|r| r.request == old));
+    assert!(observed.products.iter().any(|r| r.request == preview));
+    c.release(preview)?;
     c.set_pressure(true);
     c.set_pressure(false);
     let inspect = |c: &Coordinator| -> Result<_> {

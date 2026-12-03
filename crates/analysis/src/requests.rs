@@ -71,6 +71,8 @@ pub struct Submission {
 #[derive(Clone, Debug, Serialize)]
 pub struct RequestInfo {
     pub id: RequestId,
+    pub batch: Option<RequestId>,
+    pub retry_pending: bool,
     pub token: String,
     pub catalog: [u8; 16],
     pub scope: Scope,
@@ -124,7 +126,9 @@ impl ResolvedMember {
 }
 
 const COLUMNS: &str =
-    "id,token,catalog,scope,product,sealed,generation,control,snapshot_millis,resolution_error";
+    "id,token,catalog,scope,product,sealed,generation,control,snapshot_millis,resolution_error,
+    (SELECT batch FROM request_batches WHERE request=requests.id),
+    EXISTS(SELECT 1 FROM request_retries WHERE request=requests.id)";
 fn from_row(r: &Row<'_>) -> rusqlite::Result<RequestInfo> {
     let stored: String = r.get(3)?;
     let scope = serde_json::from_str(&stored).map_err(|error| {
@@ -135,6 +139,8 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<RequestInfo> {
         Output::from_stored(product).ok_or(rusqlite::Error::IntegralValueOutOfRange(4, product))?;
     Ok(RequestInfo {
         id: RequestId(r.get(0)?),
+        batch: r.get::<_, Option<i64>>(10)?.map(RequestId),
+        retry_pending: r.get(11)?,
         token: r.get(1)?,
         catalog: r.get(2)?,
         scope,
@@ -156,7 +162,38 @@ pub(crate) fn info(db: &Connection, id: RequestId) -> Result<RequestInfo> {
     .context("Unknown request")
 }
 
+fn restart(tx: &rusqlite::Transaction<'_>, r: &RequestInfo) -> Result<Submission> {
+    if !r.sealed {
+        ensure!(r.control != "canceled", "Request was canceled");
+        for id in group(tx, r.id)? {
+            tx.execute("DELETE FROM members WHERE request=?", [id.0])?;
+            tx.execute("UPDATE requests SET generation=generation+1,resolution_error=NULL,snapshot_millis=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE id=?", [id.0])?;
+        }
+    }
+    Ok(Submission {
+        id: r.id,
+        generation: r.generation + i64::from(!r.sealed),
+        sealed: r.sealed,
+    })
+}
+
+/// Every batch mutation uses the stored product membership, including after restart.
+pub(crate) fn group(db: &Connection, id: RequestId) -> Result<Vec<RequestId>> {
+    let mut statement = db.prepare_cached(
+        "SELECT request FROM request_batches
+        WHERE batch=(SELECT batch FROM request_batches WHERE request=?1)
+        UNION SELECT ?1 ORDER BY 1",
+    )?;
+    Ok(statement
+        .query_map([id.0], |row| Ok(RequestId(row.get(0)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 impl Coordinator {
+    pub fn workload_requests(&self, id: RequestId) -> Result<Vec<RequestId>> {
+        group(&self.inner().db(), id)
+    }
+
     pub fn request(&self, id: RequestId) -> Result<RequestInfo> {
         info(&self.inner().db(), id)
     }
@@ -172,7 +209,9 @@ impl Coordinator {
         excluded: Option<RequestId>,
     ) -> Result<Option<RequestInfo>> {
         let db = self.inner().db();
-        Ok(db.query_row(&format!("SELECT {COLUMNS} FROM requests WHERE catalog=?1 AND NOT sealed AND id IS NOT ?3
+        Ok(db.query_row(&format!("SELECT {COLUMNS} FROM requests WHERE catalog=?1 AND (NOT sealed OR EXISTS(SELECT 1 FROM request_retries WHERE request=requests.id))
+            AND NOT EXISTS(SELECT 1 FROM request_batches WHERE request=requests.id AND batch<>request)
+            AND id IS NOT ?3
             AND (NOT ?2 OR id=(SELECT next_request FROM execution_policy)) AND control='active' AND resolution_error IS NULL
             ORDER BY id IS (SELECT next_request FROM execution_policy) DESC,id LIMIT 1"),
             params![catalog,preferred_only,excluded.map(|id|id.0)], from_row).optional()?)
@@ -180,10 +219,15 @@ impl Coordinator {
 
     pub fn label_request(&self, id: RequestId, label: &str) -> Result<()> {
         let label = &label[..label.floor_char_boundary(label.len().min(1024))];
-        self.inner().db().execute(
-            "INSERT OR IGNORE INTO request_labels VALUES(?,?)",
-            params![id.0, label],
-        )?;
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        for member in group(&tx, id)? {
+            tx.execute(
+                "INSERT OR IGNORE INTO request_labels VALUES(?,?)",
+                params![member.0, label],
+            )?;
+        }
+        tx.commit()?;
         self.inner().notify();
         Ok(())
     }
@@ -194,8 +238,50 @@ impl Coordinator {
         &self,
         token: &str,
         catalog: [u8; 16],
-        mut scope: Scope,
+        scope: Scope,
         output: Output,
+    ) -> Result<Submission> {
+        self.begin_products(token, catalog, scope, &[output], false)
+    }
+
+    pub fn begin_all(&self, token: &str, catalog: [u8; 16], scope: Scope) -> Result<Submission> {
+        ensure!(
+            !matches!(scope, Scope::Region { .. }),
+            "Analyze All requires whole tracks"
+        );
+        self.begin_products(token, catalog, scope, &crate::TRACK_PRODUCTS, false)
+    }
+
+    /// Repeated track activations before an observer refresh reuse pending intent.
+    pub fn admit_preparation(
+        &self,
+        token: &str,
+        catalog: [u8; 16],
+        scope: Scope,
+        output: Option<Output>,
+    ) -> Result<Submission> {
+        ensure!(
+            !matches!(scope, Scope::Region { .. }),
+            "Preparation requires whole tracks"
+        );
+        self.begin_products(
+            token,
+            catalog,
+            scope,
+            output
+                .as_ref()
+                .map_or(&crate::TRACK_PRODUCTS[..], std::slice::from_ref),
+            true,
+        )
+    }
+
+    fn begin_products(
+        &self,
+        token: &str,
+        catalog: [u8; 16],
+        mut scope: Scope,
+        products: &[Output],
+        coalesce: bool,
     ) -> Result<Submission> {
         ensure!(
             !token.is_empty() && token.len() <= 1024,
@@ -204,41 +290,64 @@ impl Coordinator {
         scope.normalize()?;
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        let existing: Option<i64> = tx
+        let stored = serde_json::to_string(&scope)?;
+        if coalesce && let Scope::Track(track) = &scope {
+            let pending = tx
+                .query_row(
+                    "SELECT t.request FROM track_requests t JOIN requests r ON r.id=t.request
+                WHERE t.catalog=?1 AND t.recording=?2 AND t.rank<=2 AND r.scope=?5 AND (?4 OR t.product=?3)
+                  AND ?4 = EXISTS(SELECT 1 FROM request_batches b WHERE b.request=t.request)
+                ORDER BY t.rank,t.request DESC LIMIT 1",
+                    params![catalog, track, products[0] as i64, products.len() > 1,stored],
+                    |r| Ok(RequestId(r.get(0)?)),
+                )
+                .optional()?;
+            if let Some(id) = pending {
+                let info = info(&tx, id)?;
+                return Ok(Submission {
+                    id: info.batch.unwrap_or(id),
+                    generation: info.generation,
+                    sealed: info.sealed,
+                });
+            }
+        }
+        let existing = tx
             .query_row(
                 "SELECT id FROM requests WHERE token=? AND catalog=?",
                 params![token, catalog],
-                |r| r.get(0),
+                |r| Ok(RequestId(r.get(0)?)),
             )
             .optional()?;
         let submission = if let Some(id) = existing {
-            let record = info(&tx, RequestId(id))?;
+            let r = info(&tx, id)?;
             ensure!(
-                record.scope == scope && record.output == output,
+                r.scope == scope
+                    && match r.batch {
+                        Some(batch) => products.len() > 1 && batch == id,
+                        None => products == [r.output],
+                    },
                 "Request token already names a different scope or output"
             );
-            if record.sealed {
-                Submission {
-                    id: record.id,
-                    generation: record.generation,
-                    sealed: true,
-                }
-            } else {
-                ensure!(record.control != "canceled", "Request was canceled");
-                tx.execute("DELETE FROM members WHERE request=?", [id])?;
-                tx.execute("UPDATE requests SET generation=generation+1,resolution_error=NULL,snapshot_millis=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE id=?",[id])?;
-                Submission {
-                    id: record.id,
-                    generation: record.generation + 1,
-                    sealed: false,
-                }
-            }
+            restart(&tx, &r)?
         } else {
-            let id = store::next_request_id(&tx)?;
-            tx.execute("INSERT INTO requests(id,token,catalog,product,scope,sealed,generation) VALUES(?,?,?,?,?,0,1)",params![id,token,catalog,output as i64,serde_json::to_string(&scope)?])?;
-            crate::observation::declare_tracks(&tx, catalog, RequestId(id), &scope)?;
+            let mut first = None;
+            for &output in products {
+                let id = store::next_request_id(&tx)?;
+                let batch = *first.get_or_insert(id);
+                let key = if batch == id {
+                    token.to_owned()
+                } else {
+                    format!("batch-{batch}-product-{id}")
+                };
+                tx.execute("INSERT INTO requests(id,token,catalog,product,scope,sealed,generation) VALUES(?,?,?,?,?,0,1)",
+                    params![id,key,catalog,output as i64,stored])?;
+                if products.len() > 1 {
+                    tx.execute("INSERT INTO request_batches VALUES(?,?)", [id, batch])?;
+                }
+                crate::observation::declare_tracks(&tx, catalog, RequestId(id), &scope)?;
+            }
             Submission {
-                id: RequestId(id),
+                id: RequestId(first.expect("Nonempty product plan")),
                 generation: 1,
                 sealed: false,
             }
@@ -248,19 +357,39 @@ impl Coordinator {
         Ok(submission)
     }
 
+    pub fn restart_resolution(&self, info: &RequestInfo) -> Result<Submission> {
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        let current = self::info(&tx, info.batch.unwrap_or(info.id))?;
+        ensure!(
+            current.generation == info.generation && current.control == "active",
+            "Scope resolution was superseded"
+        );
+        let s = restart(&tx, &current)?;
+        tx.commit()?;
+        self.inner().notify();
+        Ok(s)
+    }
+
     /// Keep a failed scope lookup visible without sealing its partial membership.
     pub fn resolution_error(&self, submission: Submission, detail: &str) -> Result<()> {
         ensure!(
             !detail.is_empty() && detail.len() <= 4096,
             "Invalid resolver diagnostic"
         );
-        ensure!(
-            self.inner().db().execute(
-                "UPDATE requests SET resolution_error=? WHERE id=? AND generation=? AND sealed=0",
-                params![detail, submission.id.0, submission.generation]
-            )? == 1,
-            "Scope resolution was superseded"
-        );
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        for id in group(&tx, submission.id)? {
+            ensure!(
+                tx.execute(
+                    "UPDATE requests SET resolution_error=? WHERE id=? AND generation=? AND
+                (sealed=0 OR EXISTS(SELECT 1 FROM request_retries WHERE request=requests.id))",
+                    params![detail, id.0, submission.generation]
+                )? == 1,
+                "Scope resolution was superseded"
+            );
+        }
+        tx.commit()?;
         self.inner().notify();
         Ok(())
     }
@@ -272,29 +401,31 @@ impl Coordinator {
         );
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        let r = info(&tx, submission.id)?;
-        ensure!(
-            !r.sealed
-                && r.generation == submission.generation
-                && r.control != "canceled"
-                && r.resolution_error.is_none(),
-            "Scope resolution was superseded"
-        );
-        for member in members {
-            let item = member.binding(&tx, r.output)?;
+        for id in group(&tx, submission.id)? {
+            let r = info(&tx, id)?;
             ensure!(
-                r.scope.admits(item.recording),
-                "Track falls outside the explicit selection"
+                !r.sealed
+                    && r.generation == submission.generation
+                    && r.control != "canceled"
+                    && r.resolution_error.is_none(),
+                "Scope resolution was superseded"
             );
-            let changed=tx.execute("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
+            for member in members {
+                let item = member.binding(&tx, r.output)?;
+                ensure!(
+                    r.scope.admits(item.recording),
+                    "Track falls outside the explicit selection"
+                );
+                let changed=tx.execute("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
                 ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
                 WHERE members.job IS excluded.job AND members.binding_state IS excluded.binding_state
                   AND members.binding_detail IS excluded.binding_detail",
                 params![r.id.0,item.recording,item.job,item.state,item.detail])?;
-            ensure!(
-                changed == 1,
-                "Conflicting track observations in one snapshot"
-            );
+                ensure!(
+                    changed == 1,
+                    "Conflicting track observations in one snapshot"
+                );
+            }
         }
         tx.commit()?;
         self.inner().notify();
@@ -304,26 +435,28 @@ impl Coordinator {
     pub fn seal(&self, submission: Submission) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        let r = info(&tx, submission.id)?;
-        ensure!(
-            r.generation == submission.generation
-                && r.control != "canceled"
-                && r.resolution_error.is_none(),
-            "Scope resolution was superseded"
-        );
-        if !r.sealed {
-            if let Some(tracks) = r.scope.explicit_tracks() {
-                let count: i64 = tx.query_row(
-                    "SELECT count(*) FROM members WHERE request=?",
-                    [r.id.0],
-                    |row| row.get(0),
-                )?;
-                ensure!(
-                    count == tracks.len() as i64,
-                    "Explicit selection has unresolved membership"
-                );
+        for id in group(&tx, submission.id)? {
+            let r = info(&tx, id)?;
+            ensure!(
+                r.generation == submission.generation
+                    && r.control != "canceled"
+                    && r.resolution_error.is_none(),
+                "Scope resolution was superseded"
+            );
+            if !r.sealed {
+                if let Some(tracks) = r.scope.explicit_tracks() {
+                    let count: i64 = tx.query_row(
+                        "SELECT count(*) FROM members WHERE request=?",
+                        [r.id.0],
+                        |row| row.get(0),
+                    )?;
+                    ensure!(
+                        count == tracks.len() as i64,
+                        "Explicit selection has unresolved membership"
+                    );
+                }
+                tx.execute("UPDATE requests SET sealed=1 WHERE id=?", [r.id.0])?;
             }
-            tx.execute("UPDATE requests SET sealed=1 WHERE id=?", [r.id.0])?;
         }
         tx.commit()?;
         self.inner().notify();

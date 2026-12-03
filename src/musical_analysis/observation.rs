@@ -120,10 +120,7 @@ impl Observer {
                     failed = false;
                 }
                 let interval = query.interval();
-                if failed {
-                    if changes.recv().await.is_err() { break; }
-                    continue;
-                }
+                let interval = if failed { Duration::from_secs(2) } else { interval };
                 let host = host.clone();
                 let worker_ticket = ticket.clone();
                 let result: Result<Option<Observation<Snapshot>>> = cx
@@ -149,6 +146,7 @@ impl Observer {
                 }
                 let state = match result {
                     Ok(Some(snapshot)) => {
+                        failed = false;
                         seen = Some(snapshot.sequence);
                         Some(State::Ready(Box::new(snapshot)))
                     }
@@ -266,7 +264,7 @@ pub fn submit_track(
 
 pub(crate) fn admit(
     target: super::presentation::Preparation,
-    output: Output,
+    output: Option<Output>,
     next: bool,
     cx: &App,
 ) -> Task<Result<RequestId>> {
@@ -289,7 +287,7 @@ pub(crate) fn admit(
                 }
             }
         };
-        let s = c.begin_scope(&token, catalog, scope, output)?;
+        let s = c.admit_preparation(&token, catalog, scope, output)?;
         c.label_request(s.id, &target.name)?;
         if next {
             c.prioritize(s.id)?;
@@ -318,7 +316,7 @@ pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
 /// Call from a request surface after showing the scope of the whole request.
 pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -> Task<Result<()>> {
     let (catalog, id, token) = (request.catalog, request.id, request.token.clone());
-    command(cx, move |host, coordinator, alive| {
+    command(cx, move |host, coordinator, _| {
         let profile = &host.0.profile;
         let info = coordinator.request(id)?;
         ensure!(
@@ -342,19 +340,10 @@ pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -
                 Ok(())
             }
             RequestAction::Cancel => coordinator.control(id, Control::Cancel),
-            RequestAction::Retry if !info.sealed => {
-                coordinator.control(id, Control::Resume)?;
-                coordinator.begin_scope(&token, catalog, info.scope, info.output)?;
+            RequestAction::Retry => {
+                coordinator.queue_retry(id)?;
                 host.wake_resolver();
                 Ok(())
-            }
-            RequestAction::Retry => {
-                let _slot = host
-                    .0
-                    .command
-                    .try_lock()
-                    .map_err(|_| anyhow::anyhow!("Another request is being retried"))?;
-                analysis_requests::retry(profile, coordinator, id, alive)
             }
             RequestAction::Release => coordinator.release(id),
         }

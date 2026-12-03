@@ -25,8 +25,8 @@ CREATE TEMP VIEW visible_runnable(job,product) AS
 -- committed intermediate cuts off the traversal under the same ownership.
 CREATE TEMP VIEW preferred_runnable(job,product) AS
     WITH RECURSIVE preferred(job,product) AS (
-        SELECT m.job,r.product FROM execution_policy p JOIN requests r ON r.id=p.next_request
-        JOIN members m ON m.request=r.id WHERE r.sealed AND r.control='active'
+        SELECT m.job,r.product FROM execution_policy p JOIN requests r ON r.id IN (SELECT p.next_request UNION ALL SELECT request FROM request_batches WHERE batch=p.next_request AND request<>batch)
+        JOIN members m ON m.request=r.id WHERE r.sealed AND r.control='active' AND NOT EXISTS(SELECT 1 FROM request_retries WHERE request=r.id)
         AND NOT m.canceled AND m.job IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=m.job AND a.product=r.product)
         UNION
