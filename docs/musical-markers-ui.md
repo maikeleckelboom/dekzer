@@ -70,3 +70,25 @@ The closeout added eleven cues out of time order to the same track at 144 DPI, f
 Run the same command with `--partial-cd` to remove one neighboring source before the first scan. With Full CD unavailable, the current chapter keeps its verified sheet revision. At 144 DPI both a paused Next and a playing Previous landed at 12 seconds, frame 384,000 of the available 32 kHz recording. A changed chapter boundary invalidates the original chapter's sheet evidence.
 
 Run with `--quit-during-save` to hold an accepted cue point edit behind a SQLite writer lock while closing the native window. It checks that Quit rejects a later edit, waits for the accepted edit, and restores the saved cue point after reopening.
+
+## Presentation after rapid pad presses
+
+A cue fires on mouse-down. A pad can also change appearance on hover, press and release. In GPUI 0.1.17, six invalidating input dispatches within 100 ms arm a one-second high-rate display policy. A pair of closely spaced move/down/up sequences can cross that threshold. On Windows, presenting a frame used to request the next compositor tick. With the GPUI scene already clean, those ticks kept presenting it until the policy expired. In the repeated baseline burst the waveform requested zero frames, yet the window presented 434 times.
+
+The pinned Windows backend now ends that speculative sequence when the latest input is a mouse-button transition. Explicit scene invalidations, retained waveform requests and next-frame callbacks wake the window independently. Continuous input can still sustain the display rate.
+
+An optimized Windows qualification build ran on a private desktop at 144 DPI and 240 Hz with silent audio. A paused standalone FLAC supplied two cues. Each burst alternated twelve presses 80 ms apart, followed by 1.3 seconds with the pointer stationary. The table gives the first burst and its repeat in execution order. CPU is process CPU time divided by wall time across the burst and observation period.
+
+| Measurement | Integrated main | Updated backend |
+| --- | ---: | ---: |
+| Window presentations | 432 / 434 | 28 / 23 |
+| GPUI draws | 14 / 12 | 14 / 12 |
+| Presentations 100–850 ms after final cue input | 179 / 180 | 0 / 0 |
+| Final cue input to last presentation | 999.9 / 999.5 ms | 12.8 / 11.2 ms |
+| Average CPU cores | 0.479 / 0.279 | 0.222 / 0.079 |
+
+All twelve triggers were admitted and committed in each burst. A separate 200 ms hold triggered and presented before release, then redrew on release. Overview triangles produced twelve presentations for twelve presses on both builds. A continuous-motion control produced 180 presentations in the same post-input interval on both. DXGI reported the private desktop as occluded throughout. The counts measure native presentation calls and the CPU they consumed. Physical scanout, energy and acoustic latency were outside the measurement.
+
+The standalone and cross-source CD cue journeys checked 72 rendered stereo frames against linear FFmpeg decodes with zero sample error or underruns. In the standalone 24-trigger playing burst, p95 handler-to-admission was 0.016 ms on main and 0.018 ms with the fix. Posted-input-to-first-PCM p95 was 10.88 and 10.01 ms respectively. The waveform journey exercised fitted and zoomed dragging, playback following, capture loss and rapid regrabs.
+
+Run `python -B tools/qualify_cue_presentation.py <qualification-exe> <standalone-audio> <new-output-folder>`. Use `--measure-only` for the integrated baseline. The journey records performance-counter intervals, presentation stages and process CPU alongside its assertions.

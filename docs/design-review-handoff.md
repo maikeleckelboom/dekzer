@@ -87,6 +87,8 @@ The optional docked panel follows the playing Track or Full CD. It opens on bank
 
 **Closeout qualification.** The Rust tree of `e059306` (tree `e72fb52`) passed `cargo test --workspace --locked` (402 passed, 34 opt-in ignored), `cargo clippy --workspace --locked --all-targets --all-features -- -D warnings`, formatting, source naming, American English on tracked files and the Python regressions. The production release player built with rustc 1.99.1 (SHA-256 `ABA18B5F…5CA2`, 56,402,432 bytes) and contains the refined pad strings. The later revisions change only documentation and a qualification script. On the qualification build at 144 DPI, the ordering journey, the Track, Full CD, narrow and short-dock reviews, and the mixed-rate and standalone `qualify_markers.py` journeys passed. The standalone journey now expects chronological names. The cue latency and pad-press activity measurements, `--partial-cd` and `--quit-during-save` were not rerun: the trigger, preparation and save paths are unchanged.
 
+**Pad presentation.** A paused pad now settles after its final visual update. The Windows frame scheduler previously sustained a clean scene for a full second after rapid button input. Continuous pointer motion retains the display-rate behavior. [Trace and native comparison](musical-markers-ui.md#presentation-after-rapid-pad-presses)
+
 **Next action.** Analysis Experience is the next feature mission.
 
 ## Evidence
@@ -97,7 +99,6 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
-- **Systems refinement for Astra.** Rapid pad presses keep the window presenting at the display rate, about 224 frames per second with about 8 GPUI draws, until about half a second after the last press. A paused 12-press burst used 0.5 cores against 0.1 for overview triangles on the same cues and 0.05 at idle. Trigger latency is unaffected. The frame request has not been traced. These figures predate the closeout's pad refinement and were not remeasured; the refinement does not change what a press requests.
 - A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a schema version and a conversion of existing profiles.
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
