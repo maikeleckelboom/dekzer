@@ -110,15 +110,13 @@ impl Edition {
     }
 }
 
-/// An image's pixel size from its header: an embedded picture's declared
-/// size, or a file's own header read within the release's scope.
+/// Read intrinsic size from the encoded image within its verified source range.
 fn source_dims(gallery: &Gallery, asset: &Asset, active: &dyn Fn() -> bool) -> Option<(u32, u32)> {
     if !active() {
         return None;
     }
     if let Some(picture) = &asset.picture {
-        let declared = (picture.declared_width, picture.declared_height);
-        return (declared.0 > 0 && declared.1 > 0).then_some(declared);
+        return picture.dimensions;
     }
     let path = super::inspection::scoped_path(&gallery.folder, &asset.path).ok()?;
     let file = std::fs::File::open(path).ok()?;

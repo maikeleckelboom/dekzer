@@ -12,6 +12,7 @@ import argparse
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,7 +26,9 @@ from capture_reference_workspaces import mouse, named_controls, resize
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, wait_for
-from qualify_spectrum import click_control, print_window
+from qualify_spectrum import click_control, kernel, print_window, sample as process_sample
+from qualify_waveform import counter_frequency, performance_counter
+from qualify_waveform_motion import intervals_ms, quantiles, records
 
 user32 = C.windll.user32
 ORANGE = (236, 112, 18)
@@ -106,6 +109,28 @@ def sample(hwnd, start):
     return time.monotonic() - start, orange_mask(image), image.getchannel("G")
 
 
+def timed_navigation(app, hwnd):
+    kernel.OpenThread.restype = W.HANDLE
+    thread = kernel.OpenThread(0x0800, False, user32.GetWindowThreadProcessId(hwnd, None))
+    if not thread:
+        raise C.WinError()
+    try:
+        before = process_sample(app, thread)
+        start = performance_counter()
+        for key in (0x21, 0x22) * 8:
+            press(hwnd, key)
+            time.sleep(0.16)
+        end = performance_counter()
+        after = process_sample(app, thread)
+    finally:
+        kernel.CloseHandle(W.HANDLE(thread))
+    seconds = after[0] - before[0]
+    return dict(start=start, end=end, seconds=seconds,
+                process_cpu_cores=(after[1] - before[1]) / seconds,
+                ui_cpu_cores=(after[2] - before[2]) / seconds,
+                private_mib=[before[3], after[3]])
+
+
 def journey(exe, test_exe, output):
     verify_worker()
     profile = output / "profile"
@@ -113,6 +138,8 @@ def journey(exe, test_exe, output):
     library = profile / "Presentation Library"
     write_scans(library / "Live Set")
     current, prefs, _ = scenarios(root, albums, library)["release-cue"]
+    stages = output / "stages.csv"
+    os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     app = launch(exe, profile, settings(current, prefs))
     result = {}
     try:
@@ -129,6 +156,10 @@ def journey(exe, test_exe, output):
             return report.returncode == 0
 
         until(scanned, timeout=60, message="completed startup collection scan")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
+        click(app, "Pause")
+        wait_for(app, "Live Set · Paused")
         # 1. Progressive delivery keeps one rectangle. Every frame is sampled
         # while the reader opens, then a few a second until the cover shows
         # its stripes: a 19-megapixel scan takes seconds to decode in an
@@ -311,6 +342,28 @@ def journey(exe, test_exe, output):
         press(hwnd, VK_DOWN)
         expect_position(hwnd, before + 1, "Down steps forward in a vertical sequence")
         print_window(hwnd).save(output / "vertical.png")
+
+        # Keep the audio renderer and transport running while retargeting the
+        # warmed carousel. Measure submitted frames independently of UIA.
+        click(app, "Play")
+        wait_for(app, "Pause")
+        click_control(hwnd, screen(hwnd, *center))
+        start_page = position(hwnd)
+        result["motion"] = timed_navigation(app, hwnd)
+        expect_position(hwnd, start_page, "rapid retargets preserve the final page")
+        wait_for(app, "Pause")
+        click(app, "Pause")
+        click_control(hwnd, screen(hwnd, *center))
+        press(hwnd, 0x23)
+        expect_position(hwnd, 4, "End reaches the final page")
+        click(app, "Start Slideshow")
+        until(lambda: position(hwnd) == 1, timeout=16, message="the slideshow wraps to the cover")
+        click(app, "Stop Slideshow")
+        result["slideshow_wrap"] = True
+        time.sleep(1.5)
+        idle_start = performance_counter()
+        time.sleep(1)
+        idle_end = performance_counter()
     except BaseException:
         if app.poll() is None and (hwnd := wait_for(app)):
             print_window(hwnd).save(output / "failure.png")
@@ -322,6 +375,25 @@ def journey(exe, test_exe, output):
     readers = [state["reader"] for state in find_states(saved) if "reader" in state]
     assert {"orientation": "vertical", "filmstrip": False} in readers, readers
     result["saved_reader"] = readers
+    phase = result["motion"]
+    frequency = counter_frequency()
+    trace = records(stages)
+    observed = [r for r in trace if phase["start"] <= r.qpc <= phase["end"]]
+    # DXGI reports STATUS_OCCLUDED on a private desktop. Renderer activity
+    # and display presentation are separate observations.
+    presents = [r for r in observed if r.stage == "present"]
+    frames = sorted(r.qpc for r in presents)
+    poses = sorted(r.qpc for r in observed if r.stage == "artwork_prepaint")
+    phase["present_status"] = {hex(status): sum(r.detail == status for r in presents)
+                               for status in sorted({r.detail for r in presents})}
+    phase["artwork_interval_ms"] = quantiles(intervals_ms(poses, frequency))
+    phase["audio_callbacks"] = sum(r.stage == "audio_callback" for r in observed)
+    phase["idle_artwork_frames_per_second"] = sum(r.stage == "artwork_prepaint" and
+        idle_start <= r.qpc < idle_end for r in trace) * frequency / (idle_end - idle_start)
+    artwork = [r.ticks * 1000 / frequency for r in observed if r.stage == "artwork_prepaint"]
+    phase.update(presents=len(frames), present_interval_ms=quantiles(intervals_ms(frames, frequency)),
+                 artwork_prepaint_ms=quantiles(artwork))
+    assert len(frames) > 2 and artwork and phase["audio_callbacks"], "missing motion or audio samples"
     (output / "result.json").write_text(json.dumps(result, indent=2))
 
 

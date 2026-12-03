@@ -5,7 +5,7 @@
 //! Positions are fractional indexes, so travel between images, a drag and
 //! a slideshow all move the same value. A looping sequence repeats every
 //! `count` indexes, which lets a slideshow carry on forward from the last
-//! image to the first instead of travelling back through the release.
+//! image to the first instead of traveling back through the release.
 use crate::artwork::edition::{Frame, MARGIN};
 use serde::{Deserialize, Serialize};
 
@@ -314,7 +314,7 @@ impl Track {
     }
 
     /// The sequence index for `item` nearest a position: in a looping
-    /// sequence, the copy in the lap travelled to.
+    /// sequence, the copy in the lap traveled to.
     pub fn nearest_index(&self, item: usize, position: f32) -> isize {
         let n = self.count() as isize;
         if !self.looping || n == 0 {

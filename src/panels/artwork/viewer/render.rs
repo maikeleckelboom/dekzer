@@ -289,6 +289,7 @@ impl ArtworkViewer {
             .and_then(|s| s.raster.as_ref())
             .map(|r| r.image.clone());
         let image = raster.or_else(|| {
+            self.dims_of(item)?;
             entry
                 .thumbnail
                 .as_ref()
@@ -317,7 +318,7 @@ impl ArtworkViewer {
             .role(Role::Image)
             .aria_label(name);
         let layer = match image {
-            Some(image) => layer.child(img(image).size_full().object_fit(ObjectFit::Fill)),
+            Some(image) => layer.child(img(image).size_full().object_fit(ObjectFit::Contain)),
             None => layer
                 .rounded(px(4.))
                 .bg(m.control)
@@ -417,6 +418,7 @@ impl ArtworkViewer {
         // draws a frame for its earlier size.
         let images = canvas(
             move |bounds, window, cx| {
+                let start = crate::diagnostics::begin_stage();
                 let mut images = painter
                     .update(cx, |v, cx| v.stage_images(bounds, window, cx))
                     .ok()?;
@@ -426,6 +428,7 @@ impl ArtworkViewer {
                     window,
                     cx,
                 );
+                crate::diagnostics::stage(start, "artwork_prepaint", 0, 0);
                 Some(images)
             },
             |_, images, window, cx| {
@@ -550,14 +553,10 @@ impl ArtworkViewer {
                     )
                 };
                 let extent = if vertical { height } else { width };
-                // Only visible FLAC cells and their immediate neighbors need payloads.
+                // Prepare thumbnails only within a small overscan of the strip.
                 let visible = at >= -THUMB * 3. && at <= viewport + THUMB;
                 at += extent;
-                let embedded = matches!(
-                    item.thumbnail,
-                    Some(crate::artwork::ThumbnailSource::GalleryPicture { .. })
-                );
-                let thumb = (self.strip_ready && (!embedded || visible))
+                let thumb = (self.strip_ready && visible)
                     .then_some(item.thumbnail.as_ref())
                     .flatten()
                     .and_then(|source| CoverThumbnail::get(source, THUMB * 2., window, cx))

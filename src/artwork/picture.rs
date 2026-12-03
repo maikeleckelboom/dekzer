@@ -271,6 +271,8 @@ pub(crate) struct Descriptor {
     pub inferred_role: crate::release::artwork::Role,
     pub mime: String,
     pub description: String,
+    #[serde(skip)]
+    pub dimensions: Option<(u32, u32)>,
     pub declared_width: u32,
     pub declared_height: u32,
     pub encoded_length: u32,
@@ -352,7 +354,16 @@ pub(super) fn enumerate(
         } else {
             None
         };
+        let dimensions = if p.mime.eq_ignore_ascii_case("image/png")
+            || p.mime.eq_ignore_ascii_case("image/jpeg")
+        {
+            let (file, offset, length) = source.open_flac_picture(&p)?.into_range();
+            artwork_image::dimensions(file, offset, length, active)
+        } else {
+            None
+        };
         out.push(Descriptor {
+            dimensions,
             file: id,
             inferred_role: match p.picture_type {
                 3 => crate::release::artwork::Role::FrontCover,
@@ -406,7 +417,7 @@ mod tests {
                 pic.extend((text.len() as u32).to_be_bytes());
                 pic.extend(text)
             }
-            for n in [32, 16, 24, 0, image.len() as u32] {
+            for n in [0, 100, 24, 0, image.len() as u32] {
                 pic.extend(n.to_be_bytes())
             }
             pic.extend(*image);
@@ -503,6 +514,8 @@ mod tests {
         ];
         let descriptors = inspect(args).unwrap();
         assert_eq!(descriptors.len(), 2);
+        assert_eq!(descriptors[0].dimensions, Some((32, 16)));
+        assert_eq!(descriptors[0].declared_width, 0);
         assert!(descriptors[0].verified_sha256.is_none());
         let target = &descriptors[1];
         assert_eq!(target.picture_type, 3);

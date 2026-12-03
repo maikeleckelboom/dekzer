@@ -202,7 +202,7 @@ enum Motion {
 /// Where the sequence is and where it is going.
 #[derive(Default)]
 struct Travel {
-    /// The sequence index travelled to. Outside the release only while a
+    /// The sequence index traveled to. Outside the release only while a
     /// looping slideshow crosses from its last image to its first.
     index: isize,
     /// A position the pointer or a touchpad holds the sequence at.
@@ -440,6 +440,21 @@ impl ArtworkViewer {
 
     pub fn set_association(&mut self, association: Option<Association>, cx: &mut Context<Self>) {
         if self.association != association {
+            // A cross-disc lookup can still be resolving while the previous
+            // edition is visible. An explicit choice keeps the visible edition.
+            if self.association == Some(Association::Following)
+                && matches!(
+                    association,
+                    Some(Association::Exploring | Association::Pinned)
+                )
+                && matches!(self.start, Start::Following { .. })
+                && let Some(subject) = self.subject.clone()
+            {
+                self.generation.next();
+                self.opening = None;
+                self.request = Some(Request::Subject(subject));
+                self.start = Start::Front;
+            }
             self.association = association;
             cx.notify();
         }
@@ -635,11 +650,9 @@ impl ArtworkViewer {
     fn same_items(&self, edition: &Edition) -> bool {
         self.edition.as_ref().is_some_and(|shown| {
             shown.items.len() == edition.items.len()
-                && shown
-                    .items
-                    .iter()
-                    .zip(&edition.items)
-                    .all(|(a, b)| a.path == b.path)
+                && shown.items.iter().zip(&edition.items).all(|(a, b)| {
+                    a.path == b.path && a.dims == b.dims && a.thumbnail == b.thumbnail
+                })
         })
     }
 
@@ -871,7 +884,7 @@ impl ArtworkViewer {
         cx.notify();
     }
 
-    /// Settle a held or travelling sequence on the image it is nearest.
+    /// Settle a held or traveling sequence on the image it is nearest.
     fn release_travel(&mut self, index: f32, cx: &mut Context<Self>) {
         let n = self.count() as isize;
         let mut index = index.round() as isize;
@@ -889,6 +902,7 @@ impl ArtworkViewer {
     }
 
     fn release_stage(&mut self, cx: &mut App) {
+        self.stage.track = None;
         self.stage.ahead.cancel();
         self.stage.ahead_item = None;
         self.stage._ahead_task = None;
@@ -1035,6 +1049,14 @@ impl ArtworkViewer {
     /// Lay the sequence out for the stage as it is now.
     fn layout_track(&mut self, stage: (f32, f32), device: f32) -> Rc<Track> {
         let axis = self.stage.axis.unwrap_or(Axis::Horizontal);
+        if let Some(track) = &self.stage.track
+            && track.frame.stage == stage
+            && track.frame.device == device
+            && track.axis == axis
+            && track.looping == self.looping()
+        {
+            return track.clone();
+        }
         let dims: Vec<_> = (0..self.count()).map(|i| self.dims_of(i)).collect();
         let track = Rc::new(Track::new(axis, stage, device, &dims, self.looping()));
         self.stage.track = Some(track.clone());
@@ -1239,8 +1261,12 @@ impl ArtworkViewer {
                     .as_ref()
                     .and_then(|e| e.items.get(item))
                     .and_then(|i| i.dims);
-                if declared != Some((w, h)) && w > 0 && h > 0 {
-                    self.stage.measured.insert(item, measured);
+                if declared != Some((w, h))
+                    && w > 0
+                    && h > 0
+                    && self.stage.measured.insert(item, measured) != Some(measured)
+                {
+                    self.stage.track = None;
                 }
                 if item == current {
                     self.strip_ready = true;
