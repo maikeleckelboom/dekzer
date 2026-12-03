@@ -126,6 +126,27 @@ def journey(exe, test_exe, output):
         hwnd = wait_for(app)
         wait_for(app, "Return to Playing", timeout=30)
         expect_position(hwnd, 3, "the examined page returns after a restart")
+
+        # Open and play another release in the browser. The independent panel
+        # keeps its page until the listener explicitly returns to playback.
+        click(app, "Artwork", role="Button")
+        click(app, "Long Form · Front cover", timeout=30)
+        click(app, "Artwork menu")
+        click(app, "Go to Release")
+        wait_for(app, "Artwork of Long Form")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
+        click(app, "Pause")
+        wait_for(app, "Long Form · Paused")
+        expect_position(hwnd, 3, "playing a different release preserves the examined page")
+        click(app, "Return to Playing")
+        wait_for(app, "Following, keep this release")
+        until(lambda: not try_rects(hwnd, "Booklet page 2, 3 of 4"), timeout=15,
+              message="the previous release leaves the following panel")
+        click(app, "Artwork menu")
+        click(app, "Browse Release Artwork")
+        wait_for(app, "Long Form · Front cover")
+        result["cross_release_return"] = True
     except BaseException:
         if app.poll() is None and (hwnd := wait_for(app)):
             print_window(hwnd).save(output / "restart-failure.png")
