@@ -254,6 +254,7 @@ impl ArtworkViewer {
     fn fit(&mut self, cx: &mut Context<Self>) {
         if !self.stage.view.is_fit() {
             self.stage.view = View::default();
+            self.sync_slideshow(cx);
             cx.notify();
         }
     }

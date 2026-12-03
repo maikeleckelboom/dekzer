@@ -444,6 +444,9 @@ impl Workspace {
                         w.push_notification("Open a Music Browser to show this track.", cx);
                     }
                 }
+                PlayerEvent::ShowArtwork { full_window } => {
+                    s.show_playing_artwork(*full_window, w, cx)
+                }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
                     Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
                     None => crate::browser::continue_cd(
@@ -695,37 +698,77 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use panels::artwork::{ArtworkPanel, Association};
-        let ty = &panels::artwork::TYPE;
-        let panel_of = |pane: &Entity<Pane>, cx: &App| {
-            pane.read(cx)
-                .content
-                .as_any()
-                .downcast_ref::<Entity<ArtworkPanel>>()
-                .cloned()
-        };
-        let candidates: Vec<_> = self
-            .ordered(cx)
-            .into_iter()
-            .filter_map(|pane| Some((panel_of(&pane, cx)?, pane)))
-            .collect();
+        use panels::artwork::Association;
+        let candidates = self.artwork_panels(cx);
         let showing = candidates
             .iter()
             .find(|(panel, _)| panel.read(cx).shows(&pin.subject, cx));
         let following = candidates
             .iter()
             .find(|(panel, _)| panel.read(cx).association() == Association::Following);
-        let pane = match showing.or(following) {
+        let shown = showing.or(following).cloned();
+        if let Some(panel) = self.reveal_artwork(shown, window, cx) {
+            panel.update(cx, |p, cx| p.pin(pin, cx));
+        }
+    }
+    /// Show the playing release's artwork in an Artwork panel following
+    /// playback, else a new one, optionally in the full-window view. A panel
+    /// keeping or examining a release is left as it is.
+    fn show_playing_artwork(
+        &mut self,
+        full_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use panels::artwork::Association;
+        let following = self
+            .artwork_panels(cx)
+            .into_iter()
+            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
+        if let Some(panel) = self.reveal_artwork(following, window, cx) {
+            let viewer = panel.read(cx).viewer.clone();
+            if full_window {
+                viewer.update(cx, |v, cx| v.enter_immersive(window, cx));
+            } else {
+                viewer.read(cx).focus_handle().focus(window, cx);
+            }
+        }
+    }
+    /// The Artwork panels, in workspace order, with their panes.
+    fn artwork_panels(
+        &self,
+        cx: &App,
+    ) -> Vec<(Entity<panels::artwork::ArtworkPanel>, Entity<Pane>)> {
+        self.ordered(cx)
+            .into_iter()
+            .filter_map(|pane| Some((Self::artwork_panel_of(&pane, cx)?, pane)))
+            .collect()
+    }
+    fn artwork_panel_of(
+        pane: &Entity<Pane>,
+        cx: &App,
+    ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
+        pane.read(cx)
+            .content
+            .as_any()
+            .downcast_ref::<Entity<panels::artwork::ArtworkPanel>>()
+            .cloned()
+    }
+    /// Bring a chosen Artwork panel forward, or open a new one.
+    fn reveal_artwork(
+        &mut self,
+        chosen: Option<(Entity<panels::artwork::ArtworkPanel>, Entity<Pane>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
+        let pane = match chosen {
             Some((_, pane)) => {
-                let pane = pane.clone();
                 self.reveal(&pane, window, cx);
                 pane
             }
-            None => self.open_panel(ty, None, window, cx),
+            None => self.open_panel(&panels::artwork::TYPE, None, window, cx),
         };
-        if let Some(panel) = panel_of(&pane, cx) {
-            panel.update(cx, |p, cx| p.pin(pin, cx));
-        }
+        Self::artwork_panel_of(&pane, cx)
     }
     fn pane_of_type(&self, ty: &PanelType, cx: &App) -> Option<Entity<Pane>> {
         self.ordered(cx).into_iter().find(|p| p.read(cx).ty == ty)

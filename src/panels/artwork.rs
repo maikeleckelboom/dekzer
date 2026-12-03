@@ -120,10 +120,14 @@ impl ArtworkPanel {
         if association != Association::Following && self.viewer.read(cx).pin().is_none() {
             return;
         }
+        let returning =
+            association == Association::Following && self.association != Association::Following;
         self.association = association;
         self.viewer
             .update(cx, |v, cx| v.set_association(Some(association), cx));
-        if association == Association::Following {
+        if returning {
+            self.return_to_playing(cx);
+        } else if association == Association::Following {
             self.follow_playback(cx);
         }
         cx.notify();
@@ -152,6 +156,16 @@ impl ArtworkPanel {
                 return;
             };
             v.follow_track(track, cx);
+        });
+    }
+
+    /// Asked to follow playback again, show the playing release from its
+    /// first image rather than the one examined.
+    fn return_to_playing(&mut self, cx: &mut Context<Self>) {
+        let track = self.player.read(cx).status.track.clone();
+        self.viewer.update(cx, |v, cx| match track {
+            Some(track) => v.return_to_playing(track, cx),
+            None => v.clear("Play a release to see its artwork.", cx),
         });
     }
 

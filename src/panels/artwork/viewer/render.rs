@@ -96,22 +96,35 @@ impl ArtworkViewer {
             );
         }
         if let Some(association) = self.association {
-            let (label, action, target, selected) = match association {
-                Association::Following => {
-                    ("Following", "Keep this release", Association::Pinned, false)
-                }
+            // A state names what pressing it does; the name read out begins
+            // with the words shown.
+            let (label, name, action, target, selected) = match association {
+                Association::Following => (
+                    "Following",
+                    "Following, keep this release",
+                    "Keep this release",
+                    Association::Pinned,
+                    false,
+                ),
                 Association::Exploring => (
+                    "Return to Playing",
                     "Return to Playing",
                     "Show the playing release again",
                     Association::Following,
                     false,
                 ),
-                Association::Pinned => ("Pinned", "Follow playback", Association::Following, true),
+                Association::Pinned => (
+                    "Pinned",
+                    "Pinned, follow playback",
+                    "Follow playback",
+                    Association::Following,
+                    true,
+                ),
             };
             let viewer = viewer.downgrade();
             row = row.child(
                 header::scope_choice("artwork-association", label, selected, &m)
-                    .accessibility_label(action)
+                    .accessibility_label(name)
                     .tooltip(action)
                     .disabled(target == Association::Pinned && self.subject.is_none())
                     .tab_stop(true)
@@ -283,6 +296,13 @@ impl ArtworkViewer {
                 .flatten()
         });
         let neighbor = item != self.current;
+        // The image shown says where it is in the release.
+        let count = self.count();
+        let name = if neighbor || count < 2 {
+            entry.caption.clone()
+        } else {
+            format!("{}, {} of {count}", entry.caption, item + 1)
+        };
         let layer = div()
             .id(ElementId::NamedInteger(
                 "artwork-image".into(),
@@ -295,7 +315,7 @@ impl ArtworkViewer {
             .h(px(extent.1))
             .opacity(opacity)
             .role(Role::Image)
-            .aria_label(entry.caption.clone());
+            .aria_label(name);
         let layer = match image {
             Some(image) => layer.child(img(image).size_full().object_fit(ObjectFit::Fill)),
             None => layer

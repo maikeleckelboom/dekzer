@@ -65,10 +65,12 @@ pub(crate) enum Start {
     Front,
     Disc(u32),
     Path(PathBuf),
-    /// Preserve the page only if playback resolves to the same edition.
+    /// Preserve the page only if playback resolves to the same edition, or
+    /// with `front`, travel from it to the edition's first image.
     Following {
         subject: Subject,
         path: PathBuf,
+        front: bool,
     },
 }
 
@@ -384,10 +386,53 @@ impl ArtworkViewer {
             return;
         }
         let start = match (self.subject.clone(), self.current_path()) {
-            (Some(subject), Some(path)) => Start::Following { subject, path },
+            (Some(subject), Some(path)) => Start::Following {
+                subject,
+                path,
+                front: false,
+            },
             _ => self.start.clone(),
         };
         self.open(Request::Track { track, scope: None }, "", start, cx);
+    }
+
+    /// Show the playing release from its first image, as following it
+    /// began. The release shown travels back there with its pixels kept;
+    /// another one is replaced by the playing release.
+    pub fn return_to_playing(&mut self, track: Arc<crate::library::Track>, cx: &mut Context<Self>) {
+        if let Some(Request::Track {
+            track: previous, ..
+        }) = &self.request
+            && crate::collection::DiscId::of(previous).contains(&track)
+            && self.edition.is_some()
+        {
+            self.travel_to_front(cx);
+            return;
+        }
+        let start = match (self.subject.clone(), self.current_path()) {
+            (Some(subject), Some(path)) => Start::Following {
+                subject,
+                path,
+                front: true,
+            },
+            _ => Start::Front,
+        };
+        self.open(Request::Track { track, scope: None }, "", start, cx);
+    }
+
+    fn travel_to_front(&mut self, cx: &mut Context<Self>) {
+        let Some(edition) = self.edition.clone() else {
+            return;
+        };
+        let item = edition.start(None);
+        let index = match &self.stage.track {
+            Some(track) if track.looping => track.nearest_index(item, self.stage.travel.target()),
+            _ => item as isize,
+        };
+        self.go_index(index, Motion::Travel, cx);
+        if self.preferences.slideshow {
+            self.sync_slideshow(cx);
+        }
     }
 
     pub fn set_association(&mut self, association: Option<Association>, cx: &mut Context<Self>) {
@@ -538,17 +583,25 @@ impl ArtworkViewer {
                     Start::Following {
                         subject: previous,
                         path,
+                        front,
                     } if same_release(&previous) => {
                         if self.same_items(&edition) {
                             // The same release as shown: keep everything.
                             self.subject = Some(subject);
                             self.status = Status::Ready;
                             self.edition = Some(Arc::new(edition));
+                            if front {
+                                self.travel_to_front(cx);
+                            }
                             cx.emit(ViewerEvent::Changed);
                             cx.notify();
                             return;
                         }
-                        edition.position(&path).unwrap_or(0)
+                        if front {
+                            edition.start(None)
+                        } else {
+                            edition.position(&path).unwrap_or(0)
+                        }
                     }
                     Start::Following { .. } => edition.start(None),
                     Start::Path(path) => edition
@@ -559,6 +612,9 @@ impl ArtworkViewer {
                 self.status = Status::Ready;
                 self.release_stage(cx);
                 self.install_edition(Arc::new(edition), start, cx);
+                if self.immersive.is_some() {
+                    self.examined(cx);
+                }
             }
             Err(error) => {
                 self.release_stage(cx);
@@ -901,11 +957,21 @@ impl ArtworkViewer {
         if self.immersive.is_some() {
             self.exit_immersive(window, cx);
         } else if self.presented && self.edition.is_some() {
-            let restore = window.focused(cx).filter(|f| *f != self.focus);
-            self.immersive = Some(Immersive { restore });
-            self.focus.focus(window, cx);
-            cx.notify();
+            self.enter_immersive(window, cx);
         }
+    }
+
+    /// Show the reader in the full-window view. Asked for before the
+    /// release has opened, the view shows its progress until it has.
+    pub fn enter_immersive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.immersive.is_some() {
+            return;
+        }
+        let restore = window.focused(cx).filter(|f| *f != self.focus);
+        self.immersive = Some(Immersive { restore });
+        self.examined(cx);
+        self.focus.focus(window, cx);
+        cx.notify();
     }
 
     fn exit_immersive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
