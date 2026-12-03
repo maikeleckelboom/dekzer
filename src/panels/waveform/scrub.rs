@@ -15,7 +15,7 @@ pub(super) struct Press {
     at: Instant,
     gesture: Arc<Gesture>,
     #[cfg(windows)]
-    capture: gpui_windows_gpu::CaptureHoverPause,
+    capture: crate::pointer_capture::PointerCapture,
 }
 
 impl Press {
@@ -108,8 +108,10 @@ impl Waveform {
             let (anchor, was_playing) = (shown.anchor.clone(), track.playing);
             let frames_per_pixel = shown.viewport.span / width;
             #[cfg(windows)]
-            let Some(capture) = gpui_windows_gpu::pause_hover_during_capture(window)
-                .filter(|capture| capture.has_capture_at(scale))
+            let Some(capture) =
+                crate::pointer_capture::PointerCapture::acquire(window, cx, |deck, window, cx| {
+                    deck.cancel_press(window, cx);
+                })
             else {
                 return;
             };
@@ -138,36 +140,6 @@ impl Waveform {
         }
         self.focus.focus(window, cx);
         cx.stop_propagation();
-        #[cfg(windows)]
-        {
-            let panel = cx.weak_entity();
-            self.capture_watch = Some(window.spawn(cx, async move |cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(24))
-                        .await;
-                    let keep = cx
-                        .update(|window, cx| {
-                            panel
-                                .update(cx, |deck, cx| {
-                                    let Some(press) = &deck.press else {
-                                        return false;
-                                    };
-                                    if press.has_capture() {
-                                        return true;
-                                    }
-                                    deck.cancel_press(window, cx);
-                                    false
-                                })
-                                .unwrap_or(false)
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
-        }
     }
 
     fn move_press(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -216,7 +188,6 @@ impl Waveform {
         let Some(press) = self.press.take() else {
             return;
         };
-        self.capture_watch = None;
         // Releasing resumes playback when it was playing and leaves it paused
         // otherwise. A press that never moved continues where it held.
         press.gesture.finish(ScrubEnd::Release);
@@ -225,7 +196,6 @@ impl Waveform {
     }
 
     pub(super) fn cancel_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.capture_watch = None;
         let canceled = self.press.take().is_some();
         if canceled && self.presented {
             self.motion.request(cx.weak_entity(), window);

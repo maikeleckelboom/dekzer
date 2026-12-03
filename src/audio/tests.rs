@@ -1717,6 +1717,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     let stamp = crate::cache::Stamp::read(&path).unwrap();
     let seek = |origin, seconds| {
         Command::SeekProgram(Box::new(ProgramSeek {
+            overview_series: None,
             marker: None,
             origin,
             program: tracks.clone(),
@@ -1747,6 +1748,29 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     );
     assert_eq!(e.queue.entries.len(), 2, "the queued chapter is reused");
     assert!(e.device.is_none() && e.voice.is_none());
+
+    // Two releases can arrive before the first chapter change reaches the
+    // player. Only the same uninterrupted overview series can use that owner.
+    for (second_series, expected) in [(42, 0.375), (43, 0.125)] {
+        e.queue.replace(tracks.clone().into(), 0);
+        e.select(Some(0), 0.);
+        e.refresh_flags();
+        let origin = e.status.entry.unwrap();
+        for (series, seconds) in [(42, 0.125), (second_series, 0.375)] {
+            let Command::SeekProgram(mut target) = seek(origin, seconds) else {
+                unreachable!()
+            };
+            target.overview_series = Some(series);
+            e.apply_pending(Pending {
+                preparation: 0,
+                entry: Some(origin),
+                command: Command::SeekProgram(target),
+            })
+            .unwrap();
+            e.refresh_flags();
+        }
+        assert_eq!(e.status.position, expected);
+    }
 
     // Play Only This Track: the next chapter is not queued, yet reachable.
     e.queue.replace(tracks[..1].iter().cloned().collect(), 0);
@@ -1824,6 +1848,7 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
     };
     let (commands, rx) = Commands::channel(Arc::new(Mutex::new(shared)), 3);
     let verified = ProgramSeek {
+        overview_series: None,
         marker: Some(MarkerSeek {
             identity,
             preparation: commands.preparation_revision(),

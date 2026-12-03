@@ -20,7 +20,9 @@ use gpui_kit::{
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 mod editor;
+mod layer;
 mod locator;
+pub(crate) use layer::CueLayer;
 use locator::paint_cue;
 pub(crate) use locator::{CueHover, cue_at};
 mod panel;

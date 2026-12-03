@@ -2,14 +2,20 @@
 use super::*;
 use std::rc::Rc;
 
+pub(super) const STEM_DEVICE_PIXELS: f32 = 2.;
+pub(super) const STEM_RIM: f32 = 1.;
+pub(super) const STEM_BACKING_ALPHA: f32 = 0.7;
+pub(super) const WEDGE_BACKING_ALPHA: f32 = 0.85;
+pub(super) const WEDGE_STROKE: f32 = 1.4;
+
 /// Keep the colored shoulders exposed beyond the neutral stem at coincidence.
-struct Wedge {
-    inset: f32,
-    depth: f32,
-    half_width: f32,
+pub(super) struct Wedge {
+    pub(super) inset: f32,
+    pub(super) depth: f32,
+    pub(super) half_width: f32,
 }
 impl Wedge {
-    fn for_height(height: f32) -> Self {
+    pub(super) fn for_height(height: f32) -> Self {
         let depth = (height * 0.20).min(5.5);
         Self {
             inset: (height * 0.10).min(8.),
@@ -118,16 +124,12 @@ pub(super) fn paint_cue(
             point(stem + along, bounds.top() + across)
         }
     };
-    let backing = if color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722 < 0.30 {
-        white()
-    } else {
-        black()
-    };
-    let hair = px(2. / w.scale_factor());
+    let backing = backing_color(color);
+    let hair = px(STEM_DEVICE_PIXELS / w.scale_factor());
     let line = |width: Pixels| Bounds::from_corners(at(-width / 2., px(0.)), at(width / 2., cross));
     w.paint_quad(fill(
-        line(hair + px(1.)).intersect(&bounds),
-        backing.opacity(0.7),
+        line(hair + px(STEM_RIM)).intersect(&bounds),
+        backing.opacity(STEM_BACKING_ALPHA),
     ));
     w.paint_quad(fill(line(hair).intersect(&bounds), color));
     for (edge, direction) in [(px(wedge.inset), 1.), (cross - px(wedge.inset), -1.)] {
@@ -140,9 +142,9 @@ pub(super) fn paint_cue(
         body.line_to(tip);
         body.close();
         if let Ok(path) = body.build() {
-            w.paint_path(path, backing.opacity(0.85));
+            w.paint_path(path, backing.opacity(WEDGE_BACKING_ALPHA));
         }
-        let mut outline = PathBuilder::stroke(px(1.4));
+        let mut outline = PathBuilder::stroke(px(WEDGE_STROKE));
         outline.move_to(left);
         outline.line_to(right);
         outline.line_to(tip);
@@ -150,5 +152,13 @@ pub(super) fn paint_cue(
         if let Ok(path) = outline.build() {
             w.paint_path(path, color);
         }
+    }
+}
+
+pub(super) fn backing_color(color: Rgba) -> Hsla {
+    if color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722 < 0.30 {
+        white()
+    } else {
+        black()
     }
 }

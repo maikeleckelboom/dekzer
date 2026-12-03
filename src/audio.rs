@@ -56,6 +56,8 @@ pub struct Status {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub queue_revision: u64,
+    /// Preparation ticket processed by the transport, including rejected seeks.
+    pub settled_preparation: u64,
     occurrence_revision: u64,
     seek_revision: u64,
     pub(crate) presentation: Option<Presentation>,
@@ -131,6 +133,8 @@ pub(crate) struct WaveSeekAnchor {
 /// reconciles the queue only when the destination is committed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProgramSeek {
+    /// Consecutive overview releases awaiting the same UI reconciliation.
+    pub overview_series: Option<u64>,
     pub marker: Option<MarkerSeek>,
     /// The queue entry that was active when the seek was requested.
     pub origin: u64,
@@ -426,22 +430,23 @@ impl Commands {
     }
     pub fn play_if_current(&self, command: Command, generation: u64) -> Result<bool> {
         self.enqueue(command, None, Some(generation))
+            .map(|accepted| accepted.is_some())
     }
     fn enqueue(
         &self,
         command: Command,
         entry: Option<u64>,
         generation: Option<u64>,
-    ) -> Result<bool> {
+    ) -> Result<Option<u64>> {
         let mut tail = self.tail.lock().unwrap();
         if generation.is_some_and(|g| !self.play_request.is_current(g)) {
-            return Ok(false);
+            return Ok(None);
         }
         if let Command::SeekProgram(seek) = &command
             && let Some(marker) = &seek.marker
             && !self.position_is_current(marker.identity, marker.preparation)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let supersedes = command.supersedes_play();
         let interrupts = command.interrupts_preparation();
@@ -460,8 +465,9 @@ impl Commands {
                 if interrupts {
                     pending.preparation = self.preparation.next();
                 }
+                let ticket = pending.preparation;
                 *last = Some(pending);
-                return Ok(true);
+                return Ok(Some(ticket));
             }
         }
         let slot = CommandSlot::new(pending, coalescing);
@@ -486,7 +492,7 @@ impl Commands {
         if supersedes {
             self.play_request.next();
         }
-        Ok(true)
+        Ok(Some(accepted.as_ref().unwrap().preparation))
     }
 }
 pub struct Transport {
@@ -598,6 +604,7 @@ impl Transport {
                             engine.preparation_generation = pending.preparation;
                             engine.seeking = slot.is_seek().then_some(slot);
                             let result = engine.apply_pending(pending);
+                            engine.status.settled_preparation = engine.preparation_generation;
                             engine.seeking = None;
                             result
                         }
@@ -648,6 +655,15 @@ impl Transport {
     pub fn send(&self, command: Command, entry: Option<u64>) -> Result<()> {
         self.tx.send_for(command, entry)
     }
+    pub fn send_overview_seek(&self, command: Command, entry: Option<u64>) -> Result<u64> {
+        self.tx
+            .enqueue(command, entry, None)?
+            .context("Overview seek was superseded")
+    }
+
+    pub fn preparation_revision(&self) -> u64 {
+        self.tx.preparation_revision()
+    }
     pub fn sender(&self) -> Commands {
         self.tx.clone()
     }
@@ -678,8 +694,15 @@ impl std::fmt::Display for SourceFailure {
     }
 }
 
+struct OverviewCommit {
+    series: u64,
+    identity: PlaybackIdentity,
+    program: crate::library::TrackList,
+}
+
 #[derive(Default)]
 struct Engine {
+    last_overview: Option<OverviewCommit>,
     analysis_host: Option<crate::musical_analysis::AnalysisHost>,
     preparation: crate::store::Ticket,
     preparation_generation: u64,
@@ -1159,6 +1182,7 @@ impl Engine {
         self.end_voice(End::Stopped);
     }
     fn end_voice(&mut self, reason: End) {
+        self.last_overview = None;
         self.deferred_voice = None;
         self.close_scrub();
         self.detach_voice();
@@ -1722,7 +1746,21 @@ impl Engine {
         self.credit_output();
         self.flush_occurrence();
     }
-    fn apply_pending(&mut self, pending: Pending) -> Result<()> {
+    fn apply_pending(&mut self, mut pending: Pending) -> Result<()> {
+        // A second release can enter the FIFO before the UI observes that
+        // the first selected a different chapter. Only successive overview
+        // seeks in that series may continue from its exact committed owner.
+        if let Some(previous) = self.last_overview.take()
+            && let Command::SeekProgram(seek) = &mut pending.command
+            && seek.marker.is_none()
+            && seek.overview_series == Some(previous.series)
+            && self.status.playback_identity() == Some(previous.identity)
+            && self.queue.revision == previous.identity.queue
+            && seek.program == previous.program
+        {
+            seek.origin = previous.identity.entry;
+            pending.entry = Some(seek.origin);
+        }
         if pending.applies_to(self.status.entry) {
             if matches!(pending.command, Command::Snapshot(_))
                 && self.deferred_voice.take().is_some()
@@ -1973,6 +2011,7 @@ impl Engine {
     /// seek as one transport operation. A stale or changed destination is
     /// rejected before the queue changes.
     fn seek_program(&mut self, seek: &ProgramSeek) -> Result<()> {
+        let started = crate::diagnostics::begin_stage();
         if let Some(marker) = &seek.marker
             && (self.status.playback_identity() != Some(marker.identity)
                 || self.queue.revision != marker.identity.queue)
@@ -2018,6 +2057,24 @@ impl Engine {
             self.status.duration_advisory = false;
             self.status.position = seek.seconds;
         }
+        if let Some(series) = seek.overview_series
+            && seek.marker.is_none()
+            && let Some(mut identity) = self.status.playback_identity()
+        {
+            // refresh_flags publishes the new queue revision after this command.
+            identity.queue = self.queue.revision;
+            self.last_overview = Some(OverviewCommit {
+                series,
+                identity,
+                program: seek.program.clone(),
+            });
+        }
+        crate::diagnostics::stage(
+            started,
+            "wave_program_commit",
+            seek.seconds.to_bits(),
+            self.status.entry.unwrap_or(0),
+        );
         Ok(())
     }
 

@@ -373,11 +373,12 @@ struct Waveform {
     focus: FocusHandle,
     layout: Rc<Cell<Option<Layout>>>,
     displayed: Rc<RefCell<Option<Displayed>>>,
-    marker_lines_visible: Rc<Cell<bool>>,
+    cues: crate::player::markers::CueLayer,
     cue_hover: crate::player::markers::CueHover,
     inspection_locator: Rc<RefCell<crate::player::cursor::Locator>>,
     position: DeckPosition,
     coverage: Option<&'static str>,
+    evidence_pending: bool,
     presented: bool,
     texture: Texture,
     input_at: Option<Instant>,
@@ -385,7 +386,6 @@ struct Waveform {
     zoom_focus: FocusHandle,
     zoom_editor: Option<Entity<zoom::InputState>>,
     press: Option<Press>,
-    capture_watch: Option<Task<()>>,
 }
 
 impl Waveform {
@@ -424,6 +424,18 @@ impl Waveform {
                     if let Some(d) = crate::diagnostics::get() {
                         d.wave_invalidations.fetch_add(1, Relaxed);
                     }
+                    #[cfg(windows)]
+                    if matches!(event, PlayerEvent::WaveEvidence)
+                        && panel.displayed.borrow().is_some()
+                        && !panel.texture.unavailable()
+                        && !panel.texture.limited()
+                    {
+                        // A resident paused or inspected view can refine its
+                        // evidence on the same presentation as pointer motion.
+                        panel.evidence_pending = true;
+                        panel.motion.request(cx.weak_entity(), window);
+                        return;
+                    }
                     cx.notify();
                 }
             },
@@ -437,11 +449,12 @@ impl Waveform {
             focus: cx.focus_handle(),
             layout: Rc::default(),
             displayed: Rc::default(),
-            marker_lines_visible: Rc::default(),
+            cues: Default::default(),
             cue_hover: Default::default(),
             inspection_locator: Default::default(),
             position: DeckPosition::default(),
             coverage: None,
+            evidence_pending: false,
             presented: false,
             texture: Default::default(),
             input_at: None,
@@ -449,7 +462,6 @@ impl Waveform {
             zoom_focus: cx.focus_handle().tab_stop(true),
             zoom_editor: None,
             press: None,
-            capture_watch: None,
         }
     }
 
@@ -647,6 +659,8 @@ impl Waveform {
     }
 
     fn release_surface(&mut self) {
+        self.evidence_pending = false;
+        self.cues.clear();
         self.detail.clear();
         self.texture.clear();
         *self.inspection_locator.borrow_mut() = Default::default();
@@ -656,7 +670,6 @@ impl Waveform {
         self.zoom_editor = None;
         self.input_at = None;
         self.press = None;
-        self.capture_watch = None;
     }
 
     fn animate(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -678,7 +691,9 @@ impl Waveform {
         }
         let grabbed = self.grabbed();
         let moving = self.position.update(&track, now, grabbed);
-        if self.position.inspecting.is_some()
+        let refining = std::mem::take(&mut self.evidence_pending);
+        if !refining
+            && self.position.inspecting.is_some()
             && !grabbed
             && track.scrub_frame.is_none()
             && self
@@ -708,15 +723,8 @@ impl Waveform {
             return false;
         };
         let view = projection.view;
-        // The retained waveform can move independently of the GPUI scene.
-        // Rebuild both together while a marker enters, moves in, or leaves it.
         let marks = self.player.read(cx).marker_overlay(None);
-        let has_lines = marks.as_ref().is_some_and(|overlay| {
-            !overlay
-                .visible(projection, surface.viewport.first)
-                .is_empty()
-        });
-        if (has_lines || self.marker_lines_visible.get())
+        if self.cue_hover.active()
             && self
                 .displayed
                 .borrow()
@@ -740,8 +748,15 @@ impl Waveform {
         {
             let start = crate::diagnostics::begin_stage();
             let ready =
-                self.texture
-                    .repaint(window, cx, projection, &evidence, surface.viewport.first);
+                self.cues
+                    .repaint(marks.as_ref(), projection, surface.viewport.first, window)
+                    && self.texture.repaint(
+                        window,
+                        cx,
+                        projection,
+                        &evidence,
+                        surface.viewport.first,
+                    );
             crate::diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
             if !ready {
                 *self.displayed.borrow_mut() = None;
@@ -834,6 +849,7 @@ impl PaneContent for Entity<Waveform> {
 
 impl Render for Waveform {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.evidence_pending = false;
         let material = *materials(cx);
         let layout = v_flex()
             .size_full()
@@ -897,7 +913,7 @@ impl Render for Waveform {
         let settings = self.settings;
         let menu_panel = cx.weak_entity();
         let markers = self.player.read(cx).marker_overlay(None);
-        let marker_lines_visible = self.marker_lines_visible.clone();
+        let cues = self.cues.clone();
         let input = self.input_at.take();
         let inspecting = self.position.inspecting.is_some() && !grabbed;
         let hover_label = self
@@ -1005,22 +1021,13 @@ impl Render for Waveform {
                                         &evidence,
                                         surface.viewport.first,
                                     );
-                                    let painted = markers.as_ref().is_some_and(|marks| {
-                                        if marks
-                                            .visible(projection, surface.viewport.first)
-                                            .is_empty()
-                                        {
-                                            return false;
-                                        }
-                                        marks.paint(
-                                            projection,
-                                            surface.viewport.first,
-                                            target,
-                                            window,
-                                        );
-                                        true
-                                    });
-                                    marker_lines_visible.set(painted);
+                                    cues.paint(
+                                        markers.as_ref(),
+                                        projection,
+                                        surface.viewport.first,
+                                        target,
+                                        window,
+                                    );
                                     #[cfg(not(windows))]
                                     let ready = {
                                         let _ = &texture;

@@ -442,18 +442,42 @@ impl Decoder {
                 .is_none_or(|(generation, _)| *generation != plan.generation)
             {
                 self.reader = Some((plan.generation, Reader::open(&plan.source, &current)?));
+                crate::diagnostics::stage(
+                    crate::diagnostics::begin_stage(),
+                    "wave_scrub_reader_open",
+                    plan.generation,
+                    plan.id,
+                );
                 if let Some(trace) = crate::diagnostics::get() {
                     trace.scrub_decoder_opens.fetch_add(1, Relaxed);
                 }
             }
+            // A release can arrive halfway through a bounded page. Finish that
+            // read on an idle, still-owned source so the next hold can reuse its
+            // decoder. A competing gesture, source replacement or shutdown
+            // interrupts it immediately. Only the original gesture can publish.
+            let finish_page = || {
+                let id = self.config.id.load(Acquire);
+                !self.config.closed.load(Acquire)
+                    && (id == plan.id || id == 0)
+                    && self.config.source.load(Acquire) == plan.generation
+            };
             self.reader
                 .as_mut()
                 .unwrap()
                 .1
-                .read_into(start, &mut page.frames[..len], &current)
+                .read_into(start, &mut page.frames[..len], &finish_page)
         })();
         if decoded.is_err() || !current() {
-            self.reader = None;
+            if decoded.is_err() {
+                self.reader = None;
+                crate::diagnostics::stage(
+                    crate::diagnostics::begin_stage(),
+                    "wave_scrub_reader_drop",
+                    plan.generation,
+                    plan.id,
+                );
+            }
             if current() {
                 self.config.failed.store(plan.id, Release);
             }

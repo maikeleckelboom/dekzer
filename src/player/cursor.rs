@@ -132,6 +132,10 @@ pub(super) struct Cursor {
 
 #[derive(Default)]
 pub(crate) struct Locator {
+    /// The compact overview's independent seek preview, in screen fractions.
+    preview: Option<(f64, Hsla)>,
+    #[cfg(windows)]
+    drawn_preview: Option<f64>,
     #[cfg(windows)]
     drawn: Option<f64>,
     #[cfg(windows)]
@@ -140,6 +144,7 @@ pub(crate) struct Locator {
 
 #[cfg(windows)]
 struct Target {
+    initialized: bool,
     texture: gpui_windows_gpu::GpuTexture,
     device: windows::Win32::Graphics::Direct3D11::ID3D11Device,
     size: Size<DevicePixels>,
@@ -181,6 +186,10 @@ impl Cursor {
 }
 
 impl Locator {
+    pub(super) fn set_preview(&mut self, preview: Option<f64>, color: Hsla) {
+        self.preview = preview.map(|x| (x, color));
+    }
+
     /// Paints the cursor's target into the scene at `bounds`, drawn at
     /// `fraction`. Returns `false` when the strip must draw the cursor as an
     /// element instead.
@@ -206,7 +215,9 @@ impl Locator {
                     || &target.device != device
             }) {
                 self.drawn = None;
+                self.drawn_preview = None;
                 self.target = Some(Target {
+                    initialized: false,
                     texture: gpui_windows_gpu::GpuTexture::new(device, size)?,
                     device: device.clone(),
                     size,
@@ -223,7 +234,12 @@ impl Locator {
         let Some(target) = &self.target else {
             return false;
         };
-        target.texture.paint(window, bounds).is_ok() && target.texture.written(window).is_ok()
+        if target.texture.paint(window, bounds).is_err() || target.texture.written(window).is_err()
+        {
+            self.target = None;
+            return false;
+        }
+        true
     }
 
     /// Redraws the cursor in the target the scene already shows. Returns
@@ -239,7 +255,7 @@ impl Locator {
             return false;
         }
         let x = fraction.and_then(|fraction| self.device_x(fraction));
-        if x == self.drawn {
+        if x == self.drawn && self.preview_pixel() == self.drawn_preview {
             return true;
         }
         if self.draw(fraction, color, window).is_err() {
@@ -247,6 +263,12 @@ impl Locator {
             return false;
         }
         true
+    }
+
+    #[cfg(windows)]
+    fn preview_pixel(&self) -> Option<f64> {
+        self.preview
+            .and_then(|(fraction, _)| self.device_x(fraction))
     }
 
     #[cfg(windows)]
@@ -277,6 +299,7 @@ impl Locator {
             anyhow::bail!("no cursor target");
         };
         let x = fraction.and_then(|fraction| self.device_x(fraction));
+        let preview = self.preview_pixel();
         let (width, height) = if target.vertical {
             (target.size.height.0, target.size.width.0)
         } else {
@@ -298,6 +321,15 @@ impl Locator {
                     bottom,
                 }
             }
+        };
+        let preview_rect = |x: f64| {
+            let left = (x.round() as i32).clamp(0, width - 1);
+            rect(
+                left,
+                0,
+                (left + target.scale.round().max(1.) as i32).min(width),
+                height,
+            )
         };
         let line = f64::from(WIDTH * target.scale);
         let rgba = Rgba::from(color);
@@ -322,8 +354,12 @@ impl Locator {
                         height,
                     );
                     context.ClearView(&view, &[0.; 4], Some(&[dirty]));
-                } else {
+                } else if !target.initialized {
                     context.ClearView(&view, &[0.; 4], None);
+                }
+                if let Some(previous) = self.drawn_preview {
+                    let dirty = preview_rect(previous);
+                    context.ClearView(&view, &[0.; 4], Some(&[dirty]));
                 }
                 if let Some(x) = x {
                     for (inset, ink) in [
@@ -362,10 +398,19 @@ impl Locator {
                         }
                     }
                 }
+                if let Some((x, (_, color))) = preview.zip(self.preview) {
+                    let ink = Rgba::from(color);
+                    let line = preview_rect(x);
+                    context.ClearView(&view, &[ink.r, ink.g, ink.b, ink.a], Some(&[line]));
+                }
             }
             Ok(())
         })?;
         self.drawn = x;
+        self.drawn_preview = preview;
+        if let Some(target) = &mut self.target {
+            target.initialized = true;
+        }
         Ok(())
     }
 }
