@@ -78,22 +78,23 @@ def measure(args):
         click(app, "Now Playing actions")
         click(app, "Show Cue Points", role="MenuItem")
         scope = "Full CD" if args.disc else "Track"
-        wait_for(app, f"{scope} · 0 points")
+        wait_for(app, f"{scope} · 0 cues")
         left, width = player.bounds()
         memory = {"before_creation": process_memory(app)}
         for i, fraction in enumerate(fractions, 1):
             add_at_pointer(app, player, round(left + fraction * width))
-            wait_for(app, f"{scope} · {i} " + ("point" if i == 1 else "points"))
-        # Select the actual cue rows using their chronological vertical order.
-        # Full CD chapters can independently call their first marker Cue 1.
+            wait_for(app, f"{scope} · {i} " + ("cue" if i == 1 else "cues"))
+        # Press the cue pads by name. Full CD chapters can independently call
+        # their first marker Cue 1.
         saved = saved_rows(out / "library.sqlite3")
         labels = [saved[i][1] for i in chosen]
         if args.dense or labels[0] == labels[1]:
-            # Use the saved stems on the fitted overview in separate chapters.
-            points = [W.POINT(round(left + width * f), player.client.bottom - round(8 * player.dpi))
+            # Press the cue triangles that hang from the fitted overview's upper edge.
+            top, _ = player.rows()
+            points = [W.POINT(round(left + width * f), round(top + 3 * player.dpi))
                       for f in (fractions[i] for i in chosen)]
         else:
-            points = control_centers(hwnd, ["Go to " + name for name in labels])
+            points = control_centers(hwnd, ["Play " + name for name in labels])
             for point in points:
                 user32.ScreenToClient(hwnd, ctypes.byref(point))
         def trigger(i, phase):

@@ -92,7 +92,7 @@ def journey(exe, output):
         wait_for(app, "Play")
         native = NativePlayer(hwnd, stages)
         menu("Show Cue Points")
-        wait_for(app, "Track · 0 points")
+        wait_for(app, "Track · 0 cues")
         click(app, "Add cue point at playhead", role="Button")
         first = until(lambda: rows() or None, "a persistent playhead cue point")[0]
         click(app, "Full CD")
@@ -109,12 +109,13 @@ def journey(exe, output):
                      lambda t: abs((t - 18) * rates[1] - second[3]) < 2, 60)
         wait_for(app, "Play")
 
-        # Track scope singles out the second chapter for keyboard and editor actions.
+        # Track scope singles out the second chapter for keyboard and editor
+        # actions. F2 opens the focused pad's editor.
         click(app, "Track")
-        wait_for(app, "Track · 1 point")
-        hwnd, _ = wait_for(app, "Edit Cue 1")
-        control_rects(hwnd, ["Edit Cue 1"], focus=True)
-        press(hwnd, 0x0D)
+        wait_for(app, "Track · 1 cue")
+        hwnd, _ = wait_for(app, "Play Cue 1")
+        control_rects(hwnd, ["Play Cue 1"], focus=True)
+        press(hwnd, 0x71)
         wait_for(app, "Cue point name")
         replace_text("Cue point name", "Break")
         click(app, "Expand source frame")
@@ -124,13 +125,13 @@ def journey(exe, output):
         click(app, "Save")
         saved = until(lambda: (r := rows()) and r[1][1] == "Break" and r[1], "the edited cue point")
         assert saved == (second[0], "Break", 0xE159AA, second[3] + 150, second[4] + 1), saved
-        wait_for(app, "Go to Break")
+        wait_for(app, "Play Break")
         click(app, "Full CD")
-        wait_for(app, "Full CD · 2 points")
-        wait_for(app, "Go to Cue 1")
+        wait_for(app, "Full CD · 2 cues")
+        wait_for(app, "Play Cue 1")
         screenshot(hwnd, output / "full-cd.webp", attempts=3)
         click(app, "Track")
-        wait_for(app, "Track · 1 point")
+        wait_for(app, "Track · 1 cue")
         # A clean reopen restores the docked panel and the edited point.
         close(app)
         stages = output / "reopened-stages.csv"
@@ -138,7 +139,7 @@ def journey(exe, output):
         app = launch(exe, output)
         hwnd, _ = wait_for(app, "Now Playing actions")
         native = NativePlayer(hwnd, stages)
-        wait_for(app, "Go to Break")
+        wait_for(app, "Play Break")
         # Hide the optional trailing panel to restore the known deck pixel geometry.
         hwnd, tab = wait_for(app, "Cue Points", role="TabItem")
         mouse(hwnd, 0x204, tab, 2)
@@ -190,15 +191,17 @@ def journey(exe, output):
         hwnd, _ = wait_for(app, "Now Playing actions")
         restored = NativePlayer(hwnd, stages)
         menu("Show Cue Points")
-        wait_for(app, "Go to Break")
-        control_rects(hwnd, ["Go to Break"], focus=True)
+        hwnd, pad = wait_for(app, "Play Break")
+        control_rects(hwnd, ["Play Break"], focus=True)
         since = performance_counter()
         press(hwnd, 0x20)
         restored.scene(False, False, 2, 3, since,
                        lambda t: abs(t * rates[1] - saved[3]) < 2, 12)
         wait_for(app, "Play")
-        click(app, "Edit Break")
-        click(app, "Remove")
+        # A pad's menu removes the cue without opening the editor.
+        mouse(hwnd, 0x204, pad, 2)
+        mouse(hwnd, 0x205, pad, 0)
+        click(app, "Remove Cue Point", role="MenuItem")
         until(lambda: len(rows()) == 1, "removal after restart")
     finally:
         close(app)
@@ -229,7 +232,10 @@ def standalone(exe, output):
         wait_for(app, "Play")
         click(app, "Now Playing actions")
         click(app, "Show Cue Points", role="MenuItem")
-        wait_for(app, "Track · 0 points")
+        wait_for(app, "Track · 0 cues")
+        # The chronological list holds the editing and ordering checks. The
+        # choice persists with the panel across the reopen below.
+        click(app, "Show cue list")
         left, width = native.bounds()
         for index, fraction in enumerate((0.80, 0.20, 0.40), 1):
             add_at_pointer(app, native, round(left + fraction * width))
@@ -437,7 +443,7 @@ def quit_during_save(exe, output):
         wait_for(app, "Play")
         click(app, "Now Playing actions")
         click(app, "Show Cue Points", role="MenuItem")
-        wait_for(app, "Go to Cue 1")
+        wait_for(app, "Play Cue 1")
         assert saved_rows(db_path) == saved
     finally:
         close(app)

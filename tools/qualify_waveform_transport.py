@@ -129,6 +129,11 @@ class NativePlayer:
         row = wait_for(lambda: self.stage("wave_compact_bounds") or None, "the painted strip bounds")[-1]
         return real(row[3]), real(row[4])
 
+    def rows(self):
+        """The painted strip's top and height in client pixels."""
+        row = wait_for(lambda: self.stage("wave_compact_rows") or None, "the painted strip rows")[-1]
+        return real(row[3]), real(row[4])
+
     def scene(self, disc, playing, entry, length, since, includes, duration):
         lane = "wave_compact_disc" if disc else "wave_compact_track"
         mode = "wave_compact_playing" if playing else "wave_compact_paused"
