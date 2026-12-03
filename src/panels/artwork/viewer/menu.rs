@@ -159,9 +159,7 @@ pub(super) fn image_actions(
         );
     }
     if !edition.gallery.editable() {
-        return menu
-            .separator()
-            .item(PopupMenuItem::new("Covers and Roles Need a Library Release").disabled(true));
+        return menu;
     }
     let is_cover = asset.edit.as_ref().is_some_and(|e| e.is_cover);
     let has_cover = edition
@@ -255,7 +253,30 @@ pub(super) fn reader_menu(
     let several = v.count() > 1;
     let immersive = v.immersive.is_some();
     let target = v.edition.clone();
-    let mut menu = image_actions(viewer, target.clone(), current, menu, window, cx).separator();
+    let mut menu = menu;
+    if let Some(edition) = target.clone() {
+        let subject = viewer.clone();
+        let image = edition.clone();
+        menu = menu.submenu("Image Actions", window, cx, move |menu, w, cx| {
+            image_actions(&subject, Some(image.clone()), current, menu, w, cx)
+        });
+        if edition.gallery.editable()
+            && (!edition.gallery.booklet.is_empty()
+                || edition
+                    .gallery
+                    .assets
+                    .iter()
+                    .any(|a| a.edit.as_ref().is_some_and(|e| e.booklet_order.is_some())))
+        {
+            let view = viewer.downgrade();
+            menu = menu.item(
+                PopupMenuItem::new("Arrange Booklet").on_click(move |_, w, cx| {
+                    let _ = view.update(cx, |v, cx| v.begin_arrangement(&edition, w, cx));
+                }),
+            );
+        }
+        menu = menu.separator();
+    }
     if let Some(edition) = target
         .clone()
         .filter(|e| e.gallery.picture_files().next().is_some())

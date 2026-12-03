@@ -10,6 +10,7 @@
 //! stage holds pixels only for the images in view: the current one at the
 //! smallest delivered size that covers its displayed pixels, its neighbors
 //! at a preview at most. Pan and zoom move the held raster.
+mod arrangement;
 mod input;
 mod menu;
 mod render;
@@ -303,6 +304,7 @@ pub(crate) struct ArtworkViewer {
     /// An Artwork panel's relation to playback, shown in its header.
     association: Option<Association>,
     immersive: Option<Immersive>,
+    arrangement: Option<arrangement::Arrangement>,
     /// The reader's whole size, which decides what its header and strip show.
     frame: Rc<Cell<Option<Bounds<Pixels>>>>,
     _catalog: Subscription,
@@ -341,6 +343,7 @@ impl ArtworkViewer {
             presented: false,
             association: None,
             immersive: None,
+            arrangement: None,
             frame: Rc::default(),
             _catalog: subscription,
         }
@@ -516,6 +519,7 @@ impl ArtworkViewer {
         self.generation.next();
         self.opening = None;
         self.request = None;
+        self.arrangement = None;
         self.subject = None;
         self.title = SharedString::default();
         self.release_stage(cx);
@@ -531,6 +535,7 @@ impl ArtworkViewer {
         let ticket = self.generation.clone();
         let generation = ticket.next();
         if !keep {
+            self.arrangement = None;
             self.subject = None;
             self.status = Status::Opening(Instant::now());
             self.release_stage(cx);
@@ -906,7 +911,11 @@ impl ArtworkViewer {
 
     fn sync_slideshow(&mut self, cx: &mut Context<Self>) {
         self.slide_timer = None;
-        if !self.preferences.slideshow || !self.presented || self.count() < 2 {
+        if !self.preferences.slideshow
+            || !self.presented
+            || self.arrangement.is_some()
+            || self.count() < 2
+        {
             return;
         }
         let interval = Duration::from_secs(self.preferences.interval.max(1));

@@ -480,6 +480,39 @@ impl Gallery {
         store.apply_artwork_change(member, &request, image.as_ref())
     }
 
+    /// The printed sequence ignores ranks while retaining role corrections.
+    pub fn printed_booklet(&self) -> Vec<usize> {
+        let mut pages = self.booklet.clone();
+        pages.sort_by_key(|&i| (printed_page(&self.assets[i]), i));
+        pages
+    }
+
+    pub fn arrange_booklet(
+        &self,
+        order: &[usize],
+        printed: bool,
+        active: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let (database, member, binding) = self.catalog()?;
+        let mut expected = self.booklet.clone();
+        expected.sort_unstable();
+        let mut actual = order.to_vec();
+        actual.sort_unstable();
+        ensure!(actual == expected, "The booklet pages changed");
+        self.check_current()?;
+        let mut pages = Vec::new();
+        if !printed {
+            for &i in order {
+                let asset = &self.assets[i];
+                let image = self.open_asset(&asset.path, u64::MAX, active)?;
+                let key = asset.edit.as_ref().map_or(&asset.path, |edit| &edit.path);
+                pages.push((key.clone(), image));
+            }
+        }
+        ensure!(active(), "Arrangement canceled");
+        Store::open_artwork_writer(database)?.replace_booklet_order(member, binding, &pages)
+    }
+
     fn project(&mut self, edits: Vec<Edit>, active: &dyn Fn() -> bool) -> Result<()> {
         let embedded = self
             .assets
@@ -615,14 +648,18 @@ impl Gallery {
 // Explicit positions form an ordered prefix. Inferred entries follow in printed
 // order, retaining the natural order of inventory occurrences for equal spans.
 fn booklet_key(asset: &Asset) -> Option<(bool, u32, u32, u32, u32)> {
-    let (kind, first, last) = match asset.role() {
+    let (kind, first, last) = printed_page(asset)?;
+    let order = asset.edit.as_ref().and_then(|e| e.booklet_order);
+    Some((order.is_none(), order.unwrap_or(0), kind, first, last))
+}
+
+fn printed_page(asset: &Asset) -> Option<(u32, u32, u32)> {
+    Some(match asset.role() {
         Role::BookletFront => (0, 0, 0),
         Role::BookletPage { first, last } => (1, *first, *last),
         Role::BookletBack => (2, 0, 0),
         _ => return None,
-    };
-    let order = asset.edit.as_ref().and_then(|e| e.booklet_order);
-    Some((order.is_none(), order.unwrap_or(0), kind, first, last))
+    })
 }
 
 #[derive(Serialize)]

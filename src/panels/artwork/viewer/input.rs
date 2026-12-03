@@ -346,6 +346,14 @@ impl ArtworkViewer {
     }
 
     pub(super) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.arrangement.is_some() {
+            if e.keystroke.key == "escape" {
+                self.cancel_arrangement(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         let modifiers = e.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return;

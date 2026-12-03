@@ -762,11 +762,13 @@ impl Render for ArtworkViewer {
         let (width, height) = measured.unwrap_or((800., 600.));
         let frame = self.frame.clone();
         let weak = cx.entity().downgrade();
-        let header = self.header(width, cx);
+        let header = self.arrangement.is_none().then(|| self.header(width, cx));
         // The stage and filmstrip are arranged for the reader's measured
         // area, which the first frame does not know yet.
         let body = if !self.presented || measured.is_none() {
             div().flex_1().into_any_element()
+        } else if self.arrangement.is_some() {
+            self.arrangement_element(cx)
         } else if self.immersive.is_some() {
             div()
                 .flex_1()
@@ -818,7 +820,7 @@ impl Render for ArtworkViewer {
                     });
                 }
             })
-            .child(header)
+            .children(header)
             .child(body)
             .children(full_window)
     }

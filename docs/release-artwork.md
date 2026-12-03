@@ -98,6 +98,8 @@ $verified = & $player --artwork-gallery $database $albumId release --verify $rel
 
 `set_role` with `{"booklet_page":{"first":7,"last":8}}` associates one scan with both printed pages. Use equal positive endpoints for a single page. `set_booklet_order` takes the same occurrence and digest plus an unsigned `position`. Explicitly ranked entries form an ordered prefix, followed by entries in inferred printed order. Clearing an order leaves the role and page association intact. Equal ranks use the printed sequence and stable occurrence order. Reopening retains verified corrections. The originals stay on their medium.
 
+The reader arranges all visible booklet entries in a draft. Saving verifies the occurrences and writes their ranks in a single owner-fenced transaction. Restoring printed order clears the owner’s ranks, including detached ranks. Cover choices and roles have independent storage.
+
 The owner binding changes after a committed role, cover or sequence edit. Current snapshots can refresh their edits against the retained inventory. A rescan or a change to the set of physical files requires an inventory reload. The application observes the shared catalog publication revision every two seconds and publishes `CatalogEvent::ArtworkChanged`.
 
 External JPEG/PNG and native FLAC pictures have bounded image delivery. TIFF/PDF images remain inventoried attachments. Users can stream-verify an attachment to correct its role or page association. For a uniquely reattached embedded image, the original saved edit key is in `asset.edit.path`. Use that key when clearing a detached or recovered edit from the headless interface. [Frontend integration, sizes and resource limits](marker-artwork-frontend.md)

@@ -194,28 +194,14 @@ impl Store {
         .collect()
     }
 
-    /// The caller derived the location from this owner's current inventory and
-    /// keeps the verified reader alive until this transaction commits.
-    pub(crate) fn apply_artwork_change(
+    fn begin_artwork_edit(
         &mut self,
         member: AlbumId,
-        request: &EditRequest,
-        source: Option<&VerifiedImage>,
-    ) -> Result<()> {
-        if let Change::SetRole {
-            role: Role::BookletPage { first, last },
-            ..
-        } = &request.change
-        {
-            ensure!(
-                *first > 0 && last >= first,
-                "Invalid printed booklet page span"
-            );
-        }
+        b: &Binding,
+    ) -> Result<rusqlite::Transaction<'_>> {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let b = &request.binding;
         ensure!(
             super::musical_owners::current_album(&tx, b.owner, b.kind)?.is_some(),
             "Artwork owner is unavailable"
@@ -241,6 +227,75 @@ impl Store {
             changed == 1,
             "Artwork owner changed. Refresh its inventory before editing."
         );
+        Ok(tx)
+    }
+
+    fn publish_artwork_edit(tx: rusqlite::Transaction<'_>) -> Result<()> {
+        tx.execute(
+            "UPDATE artwork_publication SET revision=revision+1 WHERE id=1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replace the owner's sequence as one revision. A printed-order reset also
+    /// releases ranks on pages that have since been reclassified or detached.
+    pub(crate) fn replace_booklet_order(
+        &mut self,
+        member: AlbumId,
+        binding: &Binding,
+        pages: &[(PathBuf, VerifiedImage)],
+    ) -> Result<()> {
+        let tx = self.begin_artwork_edit(member, binding)?;
+        if pages.is_empty() {
+            tx.execute("DELETE FROM artwork_booklet_order WHERE owner=?1", [binding.owner])?;
+        }
+        for (position, (path, image)) in pages.iter().enumerate() {
+            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(path)? {
+                super::artwork::check_picture_source(
+                    &tx,
+                    member,
+                    binding.kind,
+                    locator.file,
+                    image.source(),
+                )?;
+            }
+            image.revalidate()?;
+            tx.execute(
+                "INSERT INTO artwork_booklet_order(owner,path,digest,position) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(owner,path,digest) DO UPDATE SET position=excluded.position",
+                params![
+                    binding.owner,
+                    path.to_str().context("Unsupported artwork path encoding")?,
+                    image.digest().as_slice(),
+                    u32::try_from(position)?
+                ],
+            )?;
+        }
+        Self::publish_artwork_edit(tx)
+    }
+
+    /// The caller derived the location from this owner's current inventory and
+    /// keeps the verified reader alive until this transaction commits.
+    pub(crate) fn apply_artwork_change(
+        &mut self,
+        member: AlbumId,
+        request: &EditRequest,
+        source: Option<&VerifiedImage>,
+    ) -> Result<()> {
+        if let Change::SetRole {
+            role: Role::BookletPage { first, last },
+            ..
+        } = &request.change
+        {
+            ensure!(
+                *first > 0 && last >= first,
+                "Invalid printed booklet page span"
+            );
+        }
+        let b = &request.binding;
+        let tx = self.begin_artwork_edit(member, b)?;
         if matches!(request.change, Change::SetCover { .. } | Change::ResetCover) {
             tx.execute(
                 "DELETE FROM artwork_edits WHERE owner=?1 AND chosen=1 AND role IS NULL",
@@ -300,11 +355,6 @@ impl Store {
             }
             src.revalidate()?;
         }
-        tx.execute(
-            "UPDATE artwork_publication SET revision=revision+1 WHERE id=1",
-            [],
-        )?;
-        tx.commit()?;
-        Ok(())
+        Self::publish_artwork_edit(tx)
     }
 }

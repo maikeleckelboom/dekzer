@@ -43,7 +43,7 @@ Click the cover or choose **Artwork** on a release or CD page. A release opens a
 
 Choose **Show in Artwork Panel** in the reader menu to keep the current image beside the tracks. **Follow playback** switches the panel to the playing release. The reader also opens artwork from an unregistered folder. The panel header shows **Pinned** or **Following**. A hidden reader pauses its slideshow and resumes when shown.
 
-For a Library release, choose **Embedded Artwork** in the reader menu and select a FLAC file to see its pictures alongside the external scans. Each file opens on demand. A page’s menu can set the cover, change the artwork role, or **Append to Ordered Pages**. Append pages in the desired reading order. Those pages appear first, followed by the printed sequence. **Restore Printed Order** removes the selected page from the manual sequence.
+For a Library release, choose **Embedded Artwork** in the reader menu and select a FLAC file to see its pictures alongside the external scans. Each file opens on demand. Right-click an image to set it as the cover or correct its role. Choose **Arrange Booklet** from the reader menu to drag pages into reading order. Each row also has controls to move the page earlier or later. **Save** applies the whole sequence. **Cancel** returns to the reader. Choose **Printed Order** and save to restore the inferred sequence.
 
 ## Release surface comparisons
 
