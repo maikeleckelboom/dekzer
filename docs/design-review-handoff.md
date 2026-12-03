@@ -85,6 +85,8 @@ The optional docked panel follows the playing Track or Full CD. It opens on bank
 
 **Reference.** djay Pro's cue workflow informed Alt-click placement. At the owner's direction the pads follow the traditional two-row, four-column bank: eight pads per bank, empty pads that add at the playhead, and bank paging instead of a taller grid. Cues still fill the banks in time order rather than keeping fixed slots, and manual sorting and a separate edit mode were not adopted. Alt-drag moving, beat-snapped placement, section names and cue loops wait for an accurate beat grid. Analysis Experience does not deliver beat grids: exceptionally accurate beat grids and other extended musical analysis engines receive their own dedicated future sprints.
 
+**Closeout qualification.** The Rust tree of `e059306` (tree `e72fb52`) passed `cargo test --workspace --locked` (402 passed, 34 opt-in ignored), `cargo clippy --workspace --locked --all-targets --all-features -- -D warnings`, formatting, source naming, American English on tracked files and the Python regressions. The production release player built with rustc 1.99.1 (SHA-256 `ABA18B5F…5CA2`, 56,402,432 bytes) and contains the refined pad strings. The later revisions change only documentation and a qualification script. On the qualification build at 144 DPI, the ordering journey, the Track, Full CD, narrow and short-dock reviews, and the mixed-rate and standalone `qualify_markers.py` journeys passed. The standalone journey now expects chronological names. The cue latency and pad-press activity measurements, `--partial-cd` and `--quit-during-save` were not rerun: the trigger, preparation and save paths are unchanged.
+
 **Next action.** Analysis Experience is the next feature mission.
 
 ## Evidence
