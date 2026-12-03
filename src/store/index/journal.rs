@@ -219,13 +219,22 @@ mod tests {
 
     #[test]
     fn unchanged_audio_reuses_only_a_current_verified_journal_receipt() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
+        let fixture_volume = std::env::var_os("DEKZER_TEST_JOURNAL_DIR");
+        let temp = match &fixture_volume {
+            Some(dir) => tempfile::tempdir_in(dir)?,
+            None => tempfile::tempdir()?,
+        };
         let root_path = temp.path().join("collection");
         std::fs::create_dir(&root_path)?;
         let path = root_path.join("track.wav");
         crate::audio::tests::fixture(&path, 32000, 160000);
         // Unsupported filesystems always take the full verification path.
         if witness(&File::open(&path)?).is_none() {
+            anyhow::ensure!(
+                fixture_volume.is_none(),
+                "Expected an NTFS journal witness at {}",
+                path.display()
+            );
             eprintln!("Journal witness unavailable on the fixture volume");
             return Ok(());
         }
@@ -234,13 +243,23 @@ mod tests {
         let id = store.add_root(&root_path)?;
         crate::store::index_root(&mut store, id, Some(&cache), &|| true, &mut |_| {})?;
         let (before, _) = cached(&store.db, &cache, &path, None).expect("unchanged verified audio");
-        let timestamp = path.metadata()?.modified()?;
+        eprintln!(
+            "Reused the initial verified audio receipt at {}",
+            path.display()
+        );
+        let original = path.metadata()?;
+        let timestamp = original.modified()?;
         let mut file = OpenOptions::new().write(true).open(&path)?;
         file.seek(SeekFrom::Start(128 << 10))?;
         file.write_all(b"changed audio")?;
         file.set_modified(timestamp)?;
         drop(file);
+        assert_eq!(path.metadata()?.len(), original.len());
+        assert_eq!(path.metadata()?.modified()?, timestamp);
         assert!(cached(&store.db, &cache, &path, None).is_none());
+        eprintln!(
+            "Rejected the stale receipt after a same-size interior write with restored mtime"
+        );
         crate::store::scan_root(
             &mut store,
             id,
@@ -252,10 +271,12 @@ mod tests {
         let (after, _) = cached(&store.db, &cache, &path, None).expect("updated verified audio");
         assert_ne!(before.container, after.container);
         assert_ne!(before.audio, after.audio);
+        eprintln!("Discovery produced changed container and audio identities");
         cache
             .0
             .execute("UPDATE catalog_verification SET witness=zeroblob(16)", [])?;
         assert!(cached(&store.db, &cache, &path, None).is_none());
+        eprintln!("Rejected the invalid witness");
         Ok(())
     }
 }
