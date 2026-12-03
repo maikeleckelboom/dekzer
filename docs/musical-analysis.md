@@ -45,6 +45,6 @@ Use `requests`, `request`, `status` and paged `activity` for monitoring. Each me
 
 Capture `sequence` before reading a snapshot, then `wait_for_change` on a worker. Progress notifications coalesce. A subscriber can reread authoritative state after a sequence gap.
 
-Unattended catalog-wide policy triggers remain future work. Mounted source changes are handled through fresh catalog evidence or retry. Storage limits charge encoded payload bytes, including incomplete regional audio. SQLite page overhead, write-ahead logs and filesystem free space remain separate from this logical budget.
+Unattended catalog-wide policy triggers remain future work. Mounted source changes are handled through fresh catalog evidence or retry. Persistent preparation has no application-imposed payload cap by default. A listener-selected limit charges encoded products and incomplete regional audio. Unowned caches have a separate allowance. Admission and publication check free space on the analysis volume with headroom for SQLite pages and its write-ahead log. The writer preserves retained owners under either type of storage pressure. [Storage behavior and placement](analysis-experience.md#storage-ownership-free-space-and-placement)
 
 Run `cargo test --locked -p analysis-core` for the headless lifecycle, CUE equivalence, AAC reconstruction, resource pressure, restart, source replacement, rollback and regional coverage regressions.

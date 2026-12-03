@@ -1,31 +1,122 @@
-# Preparing music in Dekzer
+# Analyzing music in Dekzer
 
-In a Music Browser Tracks table, open a column header menu and enable **Analysis**. Click a status cell, or focus it and press Enter or Space, to inspect that track. Escape closes the inspector. The track can be paused, playing elsewhere or present twice in the same playlist. Opening the inspector reads metadata and leaves the transport alone.
+Analysis prepares each track’s waveform preview, waveform overview and spectral summary before the listener needs them. **Analyze** always prepares all three and reuses every result that is still valid. Track rows show each track’s state. The Analysis panel shows only work in progress and problems that need the listener. Finished work leaves the panel and its results stay with the tracks. [Current product contracts](musical-analysis.md)
 
-The row names the product and shows the producer’s percentage when it has a total. A short line represents the same fraction. Resolving, queued, paused and attention states use text. A retained product can appear even after its original request has been released. The inspector identifies the waveform preview, waveform overview and spectral summary separately. A regional center/residual request appears in its history and can have a partial checkpoint. That separator accepts a bounded region through the analysis CLI. [Current product contracts](musical-analysis.md)
+## In the track row
 
-## Preparing a scope
+In a Music Browser Tracks table, open a column header menu and enable **Analysis**.
 
-| Intent | Where to act | Membership |
+| Cell | Meaning |
+| --- | --- |
+| – | Not analyzed |
+| Faint check mark | All three products are ready |
+| Partly analyzed | Some products are ready and nothing is pending |
+| Waiting, Paused | Requested and not running now |
+| Analyzing 42% with a short line | Running. The percentage appears when the producer reports a total |
+| Warning mark and reason | Storage limit reached, File unavailable, File changed or Could not be analyzed |
+
+Click the cell, or focus it and press Enter or Space, to inspect that track. The inspector is nonmodal and stays anchored to the activated row occurrence. Escape closes it. It names each product with its state, keeps the stored diagnostic as a tooltip and accessible description, and offers **Analyze**, **Analyze Next**, **Retry** and **Show in Analysis** when they apply. Opening it reads status only. It creates no work and leaves the transport alone. The track can be paused, playing elsewhere or present twice in the same playlist.
+
+## Choosing what to analyze
+
+| Music | Command | Where |
 | --- | --- | --- |
-| Prepare one track or a selection | Track context menu or the row inspector | Stable catalog TrackIds. Duplicate playlist occurrences share the recording’s result. |
-| Prepare the filtered set | Music Browser panel menu in a filtered Tracks table | The captured result listing, up to 4,096 displayed rows. |
-| Prepare an entire CD, release, playlist, collection or library | The named scope’s menu | Its catalog identity. A search or collapsed group leaves the complete named scope intact. |
-| Prepare something next | **Prepare Preview Next** in a preparation menu, or **Prepare next** in an unfinished request | The selected request and any missing prerequisite. |
+| A track or a selection | **Analyze Track**, **Analyze 12 Tracks**, and each with **Next** | Track context menu, row inspector |
+| The filtered result | **Analyze 37 Filtered Tracks** | Music Browser panel menu while a filter is active, up to 4,096 tracks |
+| A CD or release | **Analyze CD**, **Analyze Release**, and each with **Next** | The CD or release menu |
+| A playlist or collection | **Analyze Playlist**, **Analyze Collection**, and each with **Next** | Music Browser panel menu |
+| The library | **Analyze Library** | Analysis panel, or the Music Browser panel menu at the library root |
 
-Choose **Analyze All** in the intended scope’s preparation menu, or in the inspector for one track. It requests waveform preview, waveform overview and spectral summary. Each batch freezes its product list at admission and binds one catalog snapshot. The Analysis panel shows a request for each product with the batch number. Open one to see completed products across the sealed batch. Its controls act on the batch. An independently submitted request keeps its own controls and retention. Individual products remain available in the same menus. **Prepare** uses the current source, exact interval and engine recipe and reuses compatible results. **Retry** records durable intent and returns control to the panel while the resolver rechecks failed or outdated members of the sealed request. Global pause and playback pressure also govern this work. A request pause preserves a pending retry through restart. Cancel withdraws it. Deliberately rerunning an identical, valid computation and protecting future user-authored analysis corrections are separate future capabilities.
+**Choose Product for …** in a scope menu prepares waveform preview, waveform overview or spectral summary independently. **Analyze** prepares all three. The command names its scope, so it runs at once without a confirmation. A notification confirms it, for example “Analyzing Library.” A named scope binds one catalog snapshot. A later playlist edit, search or closed browser leaves its membership intact. Duplicate playlist occurrences share one result. Repeating a command for music that is still being analyzed joins the existing work instead of starting a second copy.
 
-A new request gets a durable receipt before source binding. A named scope resolves on a worker from a consistent catalog snapshot. Membership freezes when the request seals. An interrupted, unsealed scope can take a fresh snapshot after restart. Once sealed, a later playlist edit or a closed browser leaves its membership intact. The resolver currently finishes binding a scope before admitting its jobs. Large uncached scopes can therefore spend appreciable time resolving before the first chapter appears.
+## The Analysis panel
 
-## Managing work
+Open **Analysis** from the workspace panel menu, or choose **Show in Analysis** in a row inspector.
 
-Open **Analysis** from the workspace panel menu or **Manage analysis** from a row. The dock opens the most recent requests first. A request shows the product, scope, completed-member count, current member page and available actions. A member’s name reveals the exact track in the active Music Browser. A dedicated CD or release page retains its listening layout. Configurable physical-folder tables can show retained evidence for tracks the catalog recognizes.
+- **Header.** “2 in progress”, “1 in progress · 1 paused”, “Nothing in progress” or “Paused”, with **Pause All Analysis**. On a machine with more than one analysis lane, the options menu holds **Use More Processor Cores**.
+- **Library.** The track count, a note that analyzed tracks are reused, and **Analyze Library**. When the retained results would exceed the storage limit, an estimate says so before the command is used. While the library is being analyzed, its progress takes this place.
+- **In progress.** One entry for each piece of music the listener asked for, with its name, phase, one progress line and controls: **Analyze Next**, **Pause** or **Resume**, and **Stop**. A prioritized entry is marked **Next**. Beneath it are the ready, reused and problem counts, the measured rate, the remaining time and the track being analyzed now.
+- **Needs attention.** Finished work with tracks that could not be analyzed, with **Retry** and **Dismiss**. Selecting one lists those tracks with their reasons. Each track name reveals the track in the active Music Browser.
+- **Storage.** Analysis payload space used, with **No limit** selected by default. **Limit** offers optional 2–100 GB budgets. A selected limit adds a usage bar.
 
-A track in two requests counts twice in request totals. The separate active computation count counts jobs, including individual chapters in one decoder pass. **Cancel** withdraws one request’s unfinished interests. **Release request** relinquishes its durable pins. Other requests, prerequisites and presentation leases keep their own ownership. The storage line charges encoded products and retained regional audio. Reclaimable bytes are the subset eligible for cache eviction. SQLite pages, WAL space, original audio and authored cues have separate lifetimes. The default logical payload budget is 2 GiB and the unowned cache allowance is 32 MiB.
+The phase distinguishes binding from execution. “Finding tracks · 1,200 of 2,317” counts bound tracks against the catalog snapshot’s total. Once the scope is sealed, “Analyzing 2,317 tracks · 4%” names its size and the share of products that can still be made. Products finish in passes, waveforms first and spectral summaries in pages behind them, so whole tracks lag the products. The percentage moves with every product, and whole tracks appear in the facts beneath it, for example “312 ready · 92 need attention · 110 tracks/min · about 18 min left.” Tracks that cannot be analyzed count as problems, not remaining work.
 
-**Pause analysis** persists across restarts. It stops discretionary source resolution, background execution and cold visible-preview admission at checked boundaries. New requests are still acknowledged, cached results still display, and an interactive playback overview can acquire its own lease. A user pause survives the release of foreground pressure. Request-specific pause and cancellation affect only the selected owner.
+The rate averages finished products over the last two minutes. It appears after 20 seconds of running and disappears when nothing has finished for 20 seconds. The remaining time divides outstanding products by it. Both disappear while the work is paused or waiting for playback, and the phase reads “Paused” or “Waiting for playback” instead. When the storage limit stops results from being kept, the entry says **Storage is full** with **Raise Limit**, which raises the limit and retries the affected tracks. Opening an entry shows up to four tracks in progress, each product’s ready count and the problem tracks.
 
-The default admits one preparation batch at a time. **Prepare in parallel** adds a second CPU lane within the profile limit. Ordinary waveform batches on one source share a decoder and retain chapter-specific accumulators. A completed chapter publishes before longer siblings finish. A long spectral pass can park at a checked boundary for interactive or promoted work. After three preferred admissions, ordinary FIFO work has a turn. An independent resolver slot can accept a promoted scope while a large earlier request is binding. No analysis work was added to the audio callback. [Coordinator and observation contracts](analysis-observation-frontend.md)
+Request numbers, per-product requests, batch numbers, completed history, reclaimable bytes, cache allowances and database storage are not shown. The track rows already show what finished, and none of these could be acted on.
+
+## Priority, pause and recovery
+
+**Analyze … Next** moves music ahead of other background analysis without canceling, pausing or restarting it. The coordinator gives the prioritized request three preferred admissions and then lets ordinary work take a turn, and a long spectral pass can park at a checked boundary. Interactive and playback-critical work still comes first. The library workload keeps its membership, finished results and progress. There is one priority slot, so the most recent **Next** wins.
+
+**Pause** holds one piece of work. **Pause All Analysis** persists across restarts and stops discretionary binding and execution at checked boundaries. New commands are still acknowledged, retained results still display, and an interactive playback overview can still acquire its own lease. **Stop** withdraws unfinished work. Finished results stay. A sealed workload continues where it left off after a restart. A workload that is still finding tracks starts finding again from a fresh snapshot.
+
+If an exact publication or regional checkpoint cannot fit, the coordinator records the required bytes with the affected job. Discretionary admissions wait. A running lane may finish its current batch and interactive waveform leases keep their own admission path. The Analysis panel shows **Storage is full** and **Raise Limit**. Releasing eligible cache space or raising the limit lets the job resume once it fits. The storage setting persists with the profile. **No limit** removes the optional cap and keeps prepared products. Missing sources retain their original diagnostics and can be retried independently.
+
+### Storage ownership, free space and placement
+
+The default places no application cap on intentionally retained preparation. Requests pin their products and shared prerequisites. Completed work leaving the panel releases presentation state only. The 32 MiB default disposable allowance applies to unowned artifacts. Lowering a user limit can put existing usage above it. Owned products remain available while subsequent admissions wait for room.
+
+The coordinator checks space available to the current account on the analysis database volume before starting a decoder and immediately before each serialized publication or regional checkpoint. The default leaves 256 MiB free, plus 1 MiB for page overhead and room for both the encoded write and its WAL checkpoint. Operators can adjust `limits.free_space_reserve_bytes` in the profile's `analysis-settings.json`. Actual SQLite allocation depends on page reuse and concurrent writes by other processes. If SQLite returns `SQLITE_FULL` despite preflight, the uncommitted attempt rolls back, queued demand survives, and discretionary execution backs off. A timer rechecks pressure. The panel asks the listener to free space on the analysis drive. A larger logical limit can resolve a user cap, but only filesystem headroom resolves drive pressure.
+
+Analysis data, its SQLite journal, and its exclusive writer lock currently share the profile directory. A new profile can be placed on another volume with `DEKZER_PROFILE_DIR`. Independent relocation of an existing analysis store remains a separate settings and migration change. It needs a durable profile-to-store association, a closed-writer snapshot, space for both copies and explicit handling of a disconnected destination. A path preference alone would risk opening an empty second store and losing sight of existing owners.
+
+## Limitations and systems follow-ups
+
+- **Time to the first result.** The resolver captures catalog locators in a file-backed SQLite snapshot and shares verified sources across consecutive chapters. Named workloads wait for the full snapshot to bind. A separate resolver handles explicit priority while a library is binding. A durable, generation-owned snapshot of locators would allow page-by-page execution and restart at a known cursor. Admitting the current temporary pages would allow products from an abandoned snapshot to escape before sealing.
+- **Priority.** The most recent **Next** owns a persisted slot through restart. Settling, canceling or failing resolution releases it. The three-to-one policy counts admissions. Chapter groups and summary jobs cost different amounts, so the ratio does not predict elapsed throughput. The individual-track and release measurements below cover this machine.
+- **Capacity.** A first attempt can discover that an encoded result is too large during publication. The stored denial parks ordinary admission, including smaller discretionary jobs that might otherwise fit. Writes serialize their exact checks. Eviction uses eligible unowned results and preserves retained products and regional checkpoints with owners.
+- **Observation.** The writer rebuilds temporary counters on open. The panel reads up to 24 active and 24 attention workloads per snapshot. An earlier sealed request keeps its problems until resolved or dismissed, even if a newer request uses the same named scope. Pausing an owner can take precedence over a member diagnostic until resume.
+
+## Whole-library measurements before the takeover corrections
+
+The optimized qualification build analyzed a 2,317-track library with a fresh analysis store, one analysis lane and the then-default 2 GB limit, on a private desktop with silent output. The machine is described under [Original Windows measurements](#original-windows-measurements). Ninety-two cataloged tracks were unavailable. They finished under **Needs attention** as File unavailable, and **Retry** and **Dismiss** handled them.
+
+| Phase | Time after observed receipt |
+| --- | ---: |
+| First bound page | 5.0 s |
+| Scope sealed | 73.0 s |
+| First artifact | 73.4 s |
+| At least three artifacts | 73.9 s |
+| All available tracks complete (two-second sampling) | 1,062.4 s |
+
+The fine-grained sampler started before the click. It first saw a receipt at 1.20 s on its own clock. Its three-artifact threshold could include products from different tracks.
+
+The library holds 139.6 hours of available music in 210 files, mostly FLAC CD images with CUE chapters. Execution took 16.5 minutes for 6,675 products, 135 tracks per minute on one lane or about 500 times real time. At 3.4 minutes in, the panel estimated about 15 minutes remaining. The work finished 14.3 minutes later. The process averaged 1.04 cores, peaked at 222.6 MiB working set and 193.5 MiB private bytes, and ended at 148.6 MiB. Its launch peak before any request was already 204.8 MiB. The next 40 idle seconds accumulated about 0.01 GiB of logical reads.
+
+Windows process counters recorded 101.5 GiB during binding, which overlapped the launch scan, and 403.3 GiB between sealing and completion. These are aggregate logical reads, including filesystem-cache hits and SQLite I/O. The measured source files total 63.6 GiB. Those totals cannot identify six complete reads of every audio file or measure physical disk traffic.
+
+**Prioritizing under load.** While the library ran, **Analyze Release Next** on a 40-track release sealed its scope 2 s after the command, and its first track started at once. All 120 of its products were ready 56 s after the command. The library added 261 products in the same minute and kept its membership, results and progress. **Analyze Track Next** finished a track 2.1 s after the command. A 36-track playlist spent 18.5 s verifying its files and 40 s analyzing. Nothing was canceled, restarted or lost.
+
+**Interruption and recovery.** Pausing one workload or all analysis brought running jobs to zero at the next checked boundary. A sealed library workload continued after the app restarted. In a run with the profile's limit set to 100 MB, the tracks beyond it failed with Storage limit reached and the workload said **Storage is full**. **Raise Limit** to 5 GB saved the setting, retried those tracks and completed the library. All 2,225 available tracks retain 948 MB, about 437 KB each.
+
+**Reuse.** The saved repeat-run sampler saw 6,675 artifacts before submission, 2,317 members at sealing and zero additional artifacts. Receipt to sealing took 67.64 s. The sampler did not record per-file I/O for that interval.
+
+**Scale.** The ignored store test binds 50,000 tracks for all three products, a tenth of them unavailable, in about 30 s. Its slowest workload read takes 1.3–2.0 ms and a page of problem tracks 0.9 ms. Before binding kept its statements prepared, 2,000 tracks took 24.6 s to bind and 50,000 took over 12 minutes. [Library run, samples and priority timings](evidence/analysis-experience/library.json)
+
+## Takeover qualification
+
+Two optimized Windows qualifiers prepared the same 18 tracks (71.4 minutes of MP3 and FLAC, including CUE chapters). Each used two lanes, a fresh isolated profile, Analyze All and separate processes for submission and execution. All 54 payload digests matched both the recovered qualifier and the original engineering closeout. Each store recorded 36 attempts through restart.
+
+| Measured phase | Recovered qualifier | Takeover qualifier |
+| --- | ---: | ---: |
+| Submit through sealed scope | 1.144 s | 1.031 s |
+| Logical bytes read during submission | 906 MB | 906 MB |
+| Execution through final result and exit | 6.421 s | 6.077 s |
+| Logical bytes read during execution | 1,929 MB | 1,287 MB |
+| Inclusive worker verification time | 2.004 s | 1.253 s |
+| Repeat submission through sealed scope | 1.098 s | 1.049 s |
+| Repeat executor wall time | 64 ms | 65 ms |
+
+The desktop catalog performs its own startup reconciliation. These CLI runs excluded it. Binding verifies the container and audio revisions, opens the selected stream and resolves chapter boundaries. The executor acquires a verified source for a PCM batch. A worker now holds that source across adjacent chapter batches while Media Core checks each actual locator against its live Windows pin. Decoder initialization, exact positioning and PCM extraction still take place. Lossy input can require reconstruction from the start. Waveform preview and overview share PCM work, and the spectral summary consumes retained waveform evidence. Publication checks the source again. A positively identified pinned Windows stream needs an object and stream check there. A stream without reliable native identity can require a full digest. The stage timer includes work on both lanes, and the process counter includes cache hits, decoder and database reads.
+
+On a private desktop at 144 DPI the native journey submitted from the playlist, prepared one spectral summary independently, inspected duplicate occurrences, recovered a folder lookup, reused a filtered track and dismissed an unavailable track. With a two-byte budget, one of six jobs attempted publication. The remaining five stayed at zero attempts through restart. Raising the budget to 5 GB produced all nine available products and preserved the unavailable track's diagnostic. Choosing **No limit** kept those nine products after another restart. In the separate volume-reserve journey all six jobs remained queued at attempt zero. Restoring headroom completed all nine products. A third regression forced SQLite itself to reject publication at its page limit and recovered the original request on restart. [Measured results and build digests](evidence/analysis-experience/takeover.json) · [Optional limit reached](evidence/analysis-experience/storage-wait.webp) · [Analysis drive needs space](evidence/analysis-experience/drive-space.webp)
+
+The synthetic 50,000-track workload bound in 52.95 s during a concurrent release build. Its slowest of 20 workload reads was 1.275 ms and its problem page took 0.815 ms. The fixture verifies database behavior without decoding a music library. Hardware contention and source changes prevent attributing the difference from the earlier 30 s run to a single cause.
+
+The uncapped storage implementation also ran the private waveform and prepared-cue journeys with 96 background CUE chapters. All seven waveform gestures committed with zero seeks during the hold. A 24-trigger burst reached renderer PCM in 10.56 ms at p95 and 11.20 ms at maximum. All 34 checked stereo frames matched, with zero cue underruns, endpoint xruns and dropped trace events. A subsequent change exposed the storage banner to Windows accessibility and passed the targeted native journeys again.
+
+The independent catalog change addresses automatic launch-time verification and preserves explicit Rescan. The Analysis branch retains its original catalog behavior pending integration. [Catalog reconciliation PR](https://github.com/maikeleckelboom/dekzer/pull/88)
 
 ## Engineering closeout
 
