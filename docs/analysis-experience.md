@@ -39,6 +39,8 @@ Open **Analysis** from the workspace panel menu, or choose **Show in Analysis** 
 - **Needs attention.** Finished work with tracks that could not be analyzed, with **Retry** and **Dismiss**. Selecting one lists those tracks with their reasons. Each track name reveals the track in the active Music Browser.
 - **Storage.** Analysis payload space used, with **No limit** selected by default. **Limit** offers optional 2–100 GB budgets. A selected limit adds a usage bar.
 
+When either group has more than 24 workloads, **Previous** and **Next** page through that group. The header counts work across all pages. An open detail follows its workload as its priority, progress or problem state changes.
+
 The phase distinguishes binding from execution. “Finding tracks · 1,200 of 2,317” counts bound tracks against the catalog snapshot’s total. Once the scope is sealed, “Analyzing 2,317 tracks · 4%” names its size and the share of products that can still be made. Products finish in passes, waveforms first and spectral summaries in pages behind them, so whole tracks lag the products. The percentage moves with every product, and whole tracks appear in the facts beneath it, for example “312 ready · 92 need attention · 110 tracks/min · about 18 min left.” Tracks that cannot be analyzed count as problems, not remaining work.
 
 The rate averages finished products over the last two minutes. It appears after 20 seconds of running and disappears when nothing has finished for 20 seconds. The remaining time divides outstanding products by it. Both disappear while the work is paused or waiting for playback, and the phase reads “Paused” or “Waiting for playback” instead. When the storage limit stops results from being kept, the entry says **Storage is full** with **Raise Limit**, which raises the limit and retries the affected tracks. Opening an entry shows up to four tracks in progress, each product’s ready count and the problem tracks.
@@ -176,6 +178,7 @@ Use a separate release target for the qualification executable and an unused out
 ```powershell
 python -B tools/benchmark_analysis.py $exe $fixtureCatalog $newProfile 1 2 3 --product all --lanes 2
 python -B tools/qualify_analysis.py $qualifier $fixtureCatalog $newJourney 1 2 3
+python -B tools/qualify_workload_pages.py $qualifier $newPagingJourney
 python -B tools/qualify_cue_latency.py $qualifier $multiFileCue $cueJourney --disc --cross-source --count 10 --burst --analysis-catalog $fixtureCatalog --analysis-tracks $loadTrackIds
 python -B tools/qualify_overview_latency.py $qualifier $multiFileCue $waveJourney --disc --analysis-catalog $fixtureCatalog --analysis-tracks $loadTrackIds
 ```

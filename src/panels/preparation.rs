@@ -12,7 +12,8 @@ use crate::{
     theme::{Materials, materials, size},
 };
 use analysis_core::{
-    ProblemTrack, RequestId, Scope, WorkloadObservation, WorkloadProgress, WorkloadsObservation,
+    FocusedWorkload, ProblemTrack, RequestId, Scope, WorkloadObservation, WorkloadPage,
+    WorkloadProgress, WorkloadQuery, WorkloadsObservation,
 };
 use gpui_kit::{
     assets::IconName,
@@ -163,14 +164,29 @@ impl Rate {
     }
 }
 
+#[derive(Clone, Copy)]
+enum WorkloadGroup {
+    Open,
+    Attention,
+}
+
+impl WorkloadGroup {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Open => "work in progress",
+            Self::Attention => "work needing attention",
+        }
+    }
+}
+
 struct Panel {
     catalog: Entity<Catalog>,
     router: Entity<Router>,
     focus: FocusHandle,
     workloads: Option<(Entity<Observer>, Subscription)>,
     problems: Option<(Entity<Observer>, Subscription)>,
-    /// The workload shown on its own, with its problem tracks.
-    focused: Option<([u8; 16], RequestId)>,
+    /// Overview pages and the workload selected for detail.
+    query: WorkloadQuery,
     problems_after: Option<i64>,
     pending: bool,
     notice: Option<String>,
@@ -194,7 +210,7 @@ impl Panel {
             focus: cx.focus_handle(),
             workloads: None,
             problems: None,
-            focused: None,
+            query: WorkloadQuery::default(),
             problems_after: None,
             pending: false,
             notice: None,
@@ -221,8 +237,13 @@ impl Panel {
             self.library_changes.take();
             return;
         }
-        if self.workloads.is_none() {
-            let o = Observer::open(Query::Workloads, cx);
+        let query = Query::Workloads(self.query);
+        if let Some((o, _)) = &self.workloads {
+            if o.read(cx).query() != Some(&query) {
+                o.update(cx, |o, cx| o.replace(query, cx));
+            }
+        } else {
+            let o = Observer::open(query, cx);
             let sub = cx.observe(&o, |panel, _, cx| {
                 panel.observed(cx);
                 cx.notify();
@@ -241,7 +262,7 @@ impl Panel {
             ));
             self.count_library(cx);
         }
-        match self.focused {
+        match self.query.focused {
             Some((_, workload)) => {
                 let query = Query::Problems {
                     workload,
@@ -266,7 +287,7 @@ impl Panel {
     }
 
     fn focus_workload(&mut self, workload: Option<([u8; 16], RequestId)>, cx: &mut Context<Self>) {
-        self.focused = workload;
+        self.query.focused = workload;
         self.problems_after = None;
         self.notice = None;
         self.refresh(cx);
@@ -299,7 +320,11 @@ impl Panel {
         let now = Instant::now();
         let mut live = Vec::new();
         if let Some(s) = self.snapshot(cx) {
-            for w in &s.open {
+            let focused = match &s.focused {
+                Some(FocusedWorkload::Open(w)) => Some(w),
+                _ => None,
+            };
+            for w in s.open.iter().chain(s.library.as_ref()).chain(focused) {
                 let r = &w.request;
                 if r.sealed
                     && r.control == "active"
@@ -311,6 +336,16 @@ impl Panel {
                     live.push((r.id.0, w.progress.results));
                 }
             }
+        }
+        live.sort_unstable();
+        live.dedup();
+        if let Some(s) = self.snapshot(cx)
+            && (self.query.open_page, self.query.attention_page)
+                != (s.open_page.index, s.attention_page.index)
+        {
+            (self.query.open_page, self.query.attention_page) =
+                (s.open_page.index, s.attention_page.index);
+            self.refresh(cx);
         }
         self.rates.retain(|id, _| live.iter().any(|(l, _)| l == id));
         for (id, results) in live {
@@ -679,19 +714,10 @@ impl Panel {
         let panel = cx.weak_entity();
         let control = |action: RequestAction| {
             let panel = panel.clone();
-            let id = r.id;
+            let (catalog, id) = (r.catalog, r.id);
             move |_: &mut Window, cx: &mut App| {
                 let _ = panel.update(cx, |p, cx| {
-                    let found = p.snapshot(cx).and_then(|s| {
-                        s.open
-                            .iter()
-                            .chain(&s.attention)
-                            .find(|w| w.request.id == id)
-                            .map(|w| (w.request.catalog, w.request.id))
-                    });
-                    if let Some((catalog, id)) = found
-                        && !p.pending
-                    {
+                    if !p.pending {
                         let task = observe::control_request(catalog, id, action, cx);
                         p.run(task, cx);
                     }
@@ -939,6 +965,7 @@ impl Panel {
                             open.update(cx, |p, cx| p.focus_workload(Some((catalog, request)), cx));
                     },
                 )
+                .aria_description(n.clone())
                 .child(div().truncate().text_color(m.text).child(name.clone()))
                 .child(div().truncate().text_size(px(size::LABEL)).child(n)),
             )
@@ -963,11 +990,7 @@ impl Panel {
     /// The whole-library command, or the library workload while it runs.
     fn library(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
-        if let Some(w) = s
-            .open
-            .iter()
-            .find(|w| w.request.scope == Scope::Library && w.request.batch.is_some())
-        {
+        if let Some(w) = &s.library {
             return self.workload(w, s, false, cx);
         }
         let panel = cx.weak_entity();
@@ -1065,15 +1088,11 @@ impl Panel {
         let (summary, detail) = match s {
             None => ("Analysis".to_owned(), String::new()),
             Some(s) if s.paused => ("Paused".into(), String::new()),
-            Some(s) if s.open.is_empty() => ("Nothing in progress".into(), String::new()),
+            Some(s) if s.open_page.total == 0 => ("Nothing in progress".into(), String::new()),
             Some(s) => (
                 {
-                    let held = s
-                        .open
-                        .iter()
-                        .filter(|w| w.request.control == "paused")
-                        .count();
-                    match (s.open.len() - held, held) {
+                    let held = s.paused_total;
+                    match (s.open_page.total - held, held) {
                         (active, 0) => format!("{active} in progress"),
                         (0, held) => format!("{held} paused"),
                         (active, held) => format!("{active} in progress · {held} paused"),
@@ -1096,7 +1115,12 @@ impl Panel {
             "Pause All Analysis"
         };
         header::panel_header()
-            .child(header::summary(summary, &m))
+            .child(
+                header::summary(summary.clone(), &m)
+                    .id("analysis-summary")
+                    .role(Role::Label)
+                    .aria_value(summary),
+            )
             .child(header::detail(detail, &m))
             .child(
                 header::icon_button("analysis-pause-all")
@@ -1145,15 +1169,55 @@ impl Panel {
             })
     }
 
+    fn page_controls(&self, page: WorkloadPage, group: WorkloadGroup, cx: &Context<Self>) -> Div {
+        let label = group.label();
+        let change = |index| {
+            let panel = cx.weak_entity();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = panel.update(cx, |p, cx| {
+                    match group {
+                        WorkloadGroup::Open => p.query.open_page = index,
+                        WorkloadGroup::Attention => p.query.attention_page = index,
+                    }
+                    p.refresh(cx);
+                });
+            }
+        };
+        h_flex()
+            .gap(px(size::GAP))
+            .child(action(
+                (label, 0usize),
+                "Previous",
+                format!("Previous page of {label}"),
+                page.index == 0,
+                change(page.index.saturating_sub(1)),
+            ))
+            .child(format!("{} / {}", page.index + 1, page.pages))
+            .child(action(
+                (label, 1usize),
+                "Next",
+                format!("Next page of {label}"),
+                page.index + 1 >= page.pages,
+                change(page.index + 1),
+            ))
+    }
+
     fn overview(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
         let others: Vec<_> = s
             .open
             .iter()
-            .filter(|w| w.request.scope != Scope::Library || w.request.batch.is_none())
+            .filter(|w| {
+                s.library
+                    .as_ref()
+                    .is_none_or(|library| library.request.id != w.request.id)
+            })
             .collect();
-        let section = |label: &str| {
+        let section = |id: &'static str, label: &str| {
             div()
+                .id(id)
+                .role(Role::Heading)
+                .aria_label(label.to_owned())
                 .pt(px(size::SECTION - size::GAP))
                 .text_size(px(size::LABEL))
                 .text_color(m.text_faint)
@@ -1163,8 +1227,11 @@ impl Panel {
         if s.storage_blocked {
             body = body.child(self.storage_warning(s, cx));
         }
-        if !others.is_empty() {
-            body = body.child(section("In progress"));
+        if !others.is_empty() || s.open_page.pages > 1 {
+            body = body.child(section("analysis-in-progress", "In progress"));
+            if s.open_page.pages > 1 {
+                body = body.child(self.page_controls(s.open_page, WorkloadGroup::Open, cx));
+            }
             for w in others {
                 body = body.child(
                     div()
@@ -1175,7 +1242,14 @@ impl Panel {
             }
         }
         if !s.attention.is_empty() {
-            body = body.child(section("Needs attention"));
+            body = body.child(section(
+                "analysis-needs-attention",
+                &format!("Needs attention · {}", s.attention_page.total),
+            ));
+            if s.attention_page.pages > 1 {
+                body =
+                    body.child(self.page_controls(s.attention_page, WorkloadGroup::Attention, cx));
+            }
             for w in &s.attention {
                 body = body.child(self.attention(w, cx));
             }
@@ -1186,7 +1260,7 @@ impl Panel {
 
     /// One workload on its own: its progress and the tracks that need the
     /// listener, with their reasons.
-    fn detail(&self, s: &WorkloadsObservation, id: RequestId, cx: &Context<Self>) -> Div {
+    fn detail(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
         let panel = cx.weak_entity();
         let back = leading_action(
@@ -1199,21 +1273,31 @@ impl Panel {
                 let _ = panel.update(cx, |p, cx| p.focus_workload(None, cx));
             },
         );
-        let found = s
-            .open
-            .iter()
-            .chain(&s.attention)
-            .find(|w| w.request.id == id);
         let mut body = v_flex().gap(px(4.)).child(h_flex().child(back));
-        let Some(w) = found else {
-            return body.child("This work is finished.");
+        let w = match &s.focused {
+            Some(FocusedWorkload::Open(w)) => {
+                body = body.child(self.workload(w, s, true, cx));
+                w
+            }
+            Some(FocusedWorkload::Attention(w)) => {
+                body = body.child(self.attention(w, cx));
+                w
+            }
+            state => {
+                let message = if state.is_some() {
+                    "This work is finished."
+                } else {
+                    "This workload is unavailable."
+                };
+                return body.child(
+                    div()
+                        .id("analysis-detail-status")
+                        .role(Role::Status)
+                        .aria_label(message)
+                        .child(message),
+                );
+            }
         };
-        let open = s.open.iter().any(|o| o.request.id == id);
-        body = body.child(if open {
-            self.workload(w, s, true, cx)
-        } else {
-            self.attention(w, cx)
-        });
         // Products finish in passes, so a track count alone can stand still
         // while waveforms or summaries advance.
         if w.request.sealed {
@@ -1320,8 +1404,8 @@ impl Render for Panel {
         let state = self.workloads.as_ref().map(|(o, _)| o.read(cx).state());
         let snapshot = self.snapshot(cx);
         let content = match (state, snapshot) {
-            (_, Some(s)) => match self.focused {
-                Some((_, id)) => self.detail(s, id, cx),
+            (_, Some(s)) => match self.query.focused {
+                Some(_) => self.detail(s, cx),
                 None => self.overview(s, cx),
             },
             (Some(State::Unavailable(error)), _) => {

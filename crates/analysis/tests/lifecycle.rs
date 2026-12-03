@@ -1111,6 +1111,72 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
 }
 
 #[test]
+fn workload_pages_keep_totals_and_follow_the_inspected_request() -> Result<()> {
+    use analysis_core::{
+        FocusedWorkload, Scope, WORKLOAD_OBSERVATION_LIMIT as LIMIT, WorkloadQuery,
+    };
+
+    let d = tempfile::tempdir()?;
+    let c = Coordinator::open(d.path(), Default::default())?;
+    let mut open = Vec::new();
+    let mut failures = Vec::new();
+    for n in 0..=LIMIT {
+        let scope = Scope::Playlist(n as i64);
+        open.push(c.begin_all(&format!("open-{n}"), CATALOG, scope.clone())?);
+        let failure = c.begin_all(&format!("failed-{n}"), CATALOG, scope)?;
+        c.resolution_error(failure, "Playlist is unavailable")?;
+        failures.push(failure.id);
+    }
+    let library = c.begin_all("library", CATALOG, Scope::Library)?;
+    let inspected = open[LIMIT - 1];
+    c.control(open[LIMIT].id, Control::Pause)?;
+    let mut query = WorkloadQuery {
+        focused: Some((CATALOG, inspected.id)),
+        ..Default::default()
+    };
+    let first = c.observe_workload_page(query)?.data;
+    assert_eq!((first.open_page.total, first.paused_total), (LIMIT + 2, 1));
+    assert_eq!(first.attention_page.total, LIMIT + 1);
+    assert_eq!((first.open.len(), first.attention.len()), (LIMIT, LIMIT));
+    assert_eq!(first.library.unwrap().request.id, library.id);
+    assert_eq!(first.open.last().unwrap().request.id, inspected.id);
+
+    c.prioritize(library.id)?;
+    let moved = c.observe_workload_page(query)?.data;
+    assert_eq!(moved.open[0].request.id, library.id);
+    assert!(moved.open.iter().all(|w| w.request.id != inspected.id));
+    assert!(
+        matches!(moved.focused, Some(FocusedWorkload::Open(w)) if w.request.id == inspected.id)
+    );
+
+    query.open_page = usize::MAX;
+    query.attention_page = 1;
+    let last = c.observe_workload_page(query)?.data;
+    assert_eq!(last.open_page.index, 1);
+    assert_eq!(
+        last.open.iter().map(|w| w.request.id).collect::<Vec<_>>(),
+        [inspected.id, open[LIMIT].id]
+    );
+    assert_eq!(last.attention.len(), 1);
+    assert_eq!(last.attention[0].request.id, failures[0]);
+
+    c.seal(inspected)?;
+    assert!(matches!(
+        c.observe_workload_page(query)?.data.focused,
+        Some(FocusedWorkload::Settled)
+    ));
+    query.attention_page = 0;
+    query.focused = Some((CATALOG, failures[0]));
+    let failed = c.observe_workload_page(query)?.data;
+    assert!(failed.attention.iter().all(|w| w.request.id != failures[0]));
+    assert!(matches!(failed.focused, Some(FocusedWorkload::Attention(w))
+        if w.request.resolution_error.as_deref() == Some("Playlist is unavailable")));
+    query.focused = Some(([255; 16], failures[0]));
+    assert!(c.observe_workload_page(query)?.data.focused.is_none());
+    Ok(())
+}
+
+#[test]
 fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
     let d = tempfile::tempdir()?;
     let path = d.path().join("song.au");

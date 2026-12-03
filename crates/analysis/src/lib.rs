@@ -5,11 +5,12 @@ mod engine;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
-    GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack, ProductProgress,
-    REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount, RequestObservation,
-    RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey, TrackObservation,
-    TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount, WorkIdentity,
-    WorkloadObservation, WorkloadProgress, WorkloadsObservation,
+    FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack,
+    ProductProgress, REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount,
+    RequestObservation, RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
+    TrackObservation, TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount,
+    WorkIdentity, WorkloadObservation, WorkloadPage, WorkloadProgress, WorkloadQuery,
+    WorkloadsObservation,
 };
 mod pcm;
 mod previews;

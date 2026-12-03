@@ -157,6 +157,43 @@ pub struct RunningTrack {
     pub total: Option<u64>,
 }
 
+/// Independent, zero-based pages and an optional catalog-scoped detail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkloadQuery {
+    pub open_page: usize,
+    pub attention_page: usize,
+    pub focused: Option<([u8; 16], RequestId)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkloadPage {
+    pub index: usize,
+    pub pages: usize,
+    pub total: usize,
+}
+
+impl WorkloadPage {
+    fn new(index: usize, total: usize) -> Self {
+        let pages = total.div_ceil(WORKLOAD_OBSERVATION_LIMIT);
+        Self {
+            index: index.min(pages.saturating_sub(1)),
+            pages,
+            total,
+        }
+    }
+
+    fn offset(self) -> usize {
+        self.index * WORKLOAD_OBSERVATION_LIMIT
+    }
+}
+
+#[derive(Debug)]
+pub enum FocusedWorkload {
+    Open(WorkloadObservation),
+    Attention(WorkloadObservation),
+    Settled,
+}
+
 /// What the listener can act on now. Settled work without problems is
 /// history and is not part of this observation.
 #[derive(Debug)]
@@ -171,8 +208,14 @@ pub struct WorkloadsObservation {
     pub storage_budget: u64,
     /// Unfinished workloads in execution order, the prioritized one first.
     pub open: Vec<WorkloadObservation>,
+    pub open_page: WorkloadPage,
+    pub paused_total: usize,
+    /// The whole-library batch stays reachable on every page.
+    pub library: Option<WorkloadObservation>,
+    pub focused: Option<FocusedWorkload>,
     /// Settled workloads that still have tracks needing attention, newest first.
     pub attention: Vec<WorkloadObservation>,
+    pub attention_page: WorkloadPage,
     pub running: Vec<RunningTrack>,
 }
 
@@ -779,6 +822,13 @@ impl Coordinator {
     /// Reads event-maintained counters, so cost follows the number of
     /// workloads rather than their size.
     pub fn observe_workloads(&self) -> Result<Observation<WorkloadsObservation>> {
+        self.observe_workload_page(WorkloadQuery::default())
+    }
+
+    pub fn observe_workload_page(
+        &self,
+        query: WorkloadQuery,
+    ) -> Result<Observation<WorkloadsObservation>> {
         let sequence = self.sequence();
         let inner = self.inner();
         inner.healthy()?;
@@ -795,32 +845,72 @@ impl Coordinator {
                 .collect::<rusqlite::Result<_>>()?;
             Ok(rows)
         }
-        let limit = WORKLOAD_OBSERVATION_LIMIT as i64;
-        // Both lists start from the few workloads with live or problem
-        // counters, so long request histories do not enlarge the read.
-        let open = leaders(
-            &db,
-            "SELECT r.id FROM requests r WHERE r.id IN (
+        // Both totals and page membership use the same live counter predicates.
+        const OPEN: &str = "FROM requests r WHERE r.id IN (
                     SELECT leader FROM pending_workloads
                     UNION SELECT id FROM requests WHERE NOT sealed AND resolution_error IS NULL
                     UNION SELECT t.request FROM request_retries t JOIN requests q ON q.id=t.request
                         WHERE q.resolution_error IS NULL)
                 AND r.control<>'canceled' AND r.resolution_error IS NULL
-                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
-            ORDER BY r.id IS ?1 DESC,r.id LIMIT ?2",
-            params![priority, limit],
-        )?;
-        let attention = leaders(
-            &db,
-            "SELECT r.id FROM requests r WHERE r.id IN (
+                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)";
+        const ATTENTION: &str = "FROM requests r WHERE r.id IN (
                 SELECT leader FROM workload_tracks WHERE state=3 AND tracks>0
                 UNION SELECT id FROM requests WHERE resolution_error IS NOT NULL)
                 AND r.control<>'canceled'
                 AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
                 AND (r.resolution_error IS NOT NULL OR (r.sealed AND r.id NOT IN (SELECT leader FROM pending_workloads)
-                    AND NOT EXISTS(SELECT 1 FROM request_retries t WHERE t.request=r.id)))
-            ORDER BY r.id DESC LIMIT ?1",
-            [limit],
+                    AND NOT EXISTS(SELECT 1 FROM request_retries t WHERE t.request=r.id)))";
+        let focused = match query.focused {
+            Some((catalog, id)) => db
+                .prepare_cached(
+                    "SELECT coalesce(b.batch,r.id) FROM requests r
+                     LEFT JOIN request_batches b ON b.request=r.id WHERE r.id=? AND r.catalog=?",
+                )?
+                .query_row(params![id.0, catalog], |r| r.get::<_, i64>(0))
+                .optional()?,
+            None => None,
+        };
+        let open_counts = format!(
+            "SELECT count(*), count(*) FILTER (WHERE r.control='paused'),
+             min(r.id) FILTER (WHERE r.scope=?1 AND EXISTS(SELECT 1 FROM request_batches b WHERE b.batch=r.id)),
+             count(*) FILTER (WHERE r.id=?2) {OPEN}"
+        );
+        let library_scope = serde_json::to_string(&Scope::Library)?;
+        let (open_total, paused_total, library_id, focused_open) = db
+            .prepare_cached(&open_counts)?
+            .query_row(params![library_scope, focused], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as usize,
+                    r.get::<_, i64>(1)? as usize,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })?;
+        let attention_counts =
+            format!("SELECT count(*), count(*) FILTER (WHERE r.id=?) {ATTENTION}");
+        let (attention_total, focused_attention) = db
+            .prepare_cached(&attention_counts)?
+            .query_row([focused], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, bool>(1)?))
+            })?;
+        let open_page = WorkloadPage::new(query.open_page, open_total);
+        let attention_page = WorkloadPage::new(query.attention_page, attention_total);
+        let open = leaders(
+            &db,
+            &format!("SELECT r.id {OPEN} ORDER BY r.id IS ?1 DESC,r.id LIMIT ?2 OFFSET ?3"),
+            params![
+                priority,
+                WORKLOAD_OBSERVATION_LIMIT as i64,
+                open_page.offset() as i64
+            ],
+        )?;
+        let attention = leaders(
+            &db,
+            &format!("SELECT r.id {ATTENTION} ORDER BY r.id DESC LIMIT ?1 OFFSET ?2"),
+            params![
+                WORKLOAD_OBSERVATION_LIMIT as i64,
+                attention_page.offset() as i64
+            ],
         )?;
         let discovered = inner.discovered.lock().unwrap();
         let workload = |id: i64| -> Result<WorkloadObservation> {
@@ -901,6 +991,13 @@ impl Coordinator {
             .into_iter()
             .map(workload)
             .collect::<Result<Vec<_>>>()?;
+        let library = library_id.map(workload).transpose()?;
+        let focused = match focused {
+            Some(id) if focused_open => Some(FocusedWorkload::Open(workload(id)?)),
+            Some(id) if focused_attention => Some(FocusedWorkload::Attention(workload(id)?)),
+            Some(_) => Some(FocusedWorkload::Settled),
+            None => None,
+        };
         let mut running = db.prepare_cached(
             "SELECT r.catalog,m.recording,coalesce(b.batch,r.id),r.product,j.completed,j.total
             FROM jobs j JOIN members m ON m.job=j.id JOIN requests r ON r.id=m.request
@@ -938,7 +1035,12 @@ impl Coordinator {
                 payload_bytes: payload_bytes.max(0) as u64,
                 storage_budget: self.storage_budget(),
                 open,
+                open_page,
+                paused_total,
+                library,
+                focused,
                 attention,
+                attention_page,
                 running,
             },
         })

@@ -25,7 +25,7 @@ pub enum Query {
         page_size: usize,
     },
     /// Unfinished work, settled problems and the tracks computing now.
-    Workloads,
+    Workloads(analysis_core::WorkloadQuery),
     /// One page of tracks in a workload that need attention.
     Problems {
         workload: RequestId,
@@ -36,7 +36,7 @@ pub enum Query {
 pub enum Snapshot {
     Summary(Vec<analysis_core::TrackSummary>),
     Tracks(Vec<TrackObservation>),
-    Workloads(WorkloadsObservation),
+    Workloads(Box<WorkloadsObservation>),
     Problems(Vec<ProblemTrack>, Option<TrackId>),
 }
 
@@ -88,6 +88,10 @@ impl Observer {
         self.query = None;
         self.state = State::Idle;
         cx.notify();
+    }
+
+    pub fn query(&self) -> Option<&Query> {
+        self.query.as_deref()
     }
 
     pub fn replace(&mut self, query: Query, cx: &mut Context<Self>) {
@@ -186,7 +190,7 @@ impl Query {
         match self {
             Self::Tracks { .. } | Self::Summary { .. } => Duration::from_millis(200),
             // Event-maintained counters keep a library-wide workload cheap.
-            Self::Workloads => Duration::from_secs(1),
+            Self::Workloads(_) => Duration::from_secs(1),
             Self::Problems { .. } => Duration::from_secs(2),
         }
     }
@@ -215,7 +219,9 @@ impl Query {
                 coordinator.observe_tracks(*catalog, tracks, *before, *page_size)?,
                 Snapshot::Tracks,
             ),
-            Self::Workloads => project(coordinator.observe_workloads()?, Snapshot::Workloads),
+            Self::Workloads(query) => project(coordinator.observe_workload_page(*query)?, |page| {
+                Snapshot::Workloads(Box::new(page))
+            }),
             Self::Problems { workload, after } => project(
                 coordinator.observe_problems(*workload, *after)?,
                 |(rows, next)| Snapshot::Problems(rows, next),
