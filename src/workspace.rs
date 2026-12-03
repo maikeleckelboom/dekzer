@@ -1138,11 +1138,12 @@ impl Workspace {
     }
     fn reveal_active_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.active_browser_pane(cx);
-        if let Some(pane) = pane
-            && !self.is_displayed(&pane, cx)
-        {
-            let id = Self::panel_id(&pane);
-            self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+        if let Some(pane) = pane {
+            if !self.is_displayed(&pane, cx) {
+                let id = Self::panel_id(&pane);
+                self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+            }
+            self.show_region_of(&pane, window, cx);
         }
     }
     /// Closing is one recoverable layout edit.

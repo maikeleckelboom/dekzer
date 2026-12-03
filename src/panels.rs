@@ -41,6 +41,7 @@ use crate::{
 };
 use gpui_kit::{
     component::{
+        ElementExt,
         dock::{BasePanel, PanelEvent, PanelInfo, PanelState, TabGroup},
         input::{InputEvent, InputState},
         menu::PopupMenu,
@@ -214,6 +215,7 @@ pub struct Pane {
     pub toolbar_hidden: bool,
     presented: bool,
     pub content: Rc<dyn PaneContent>,
+    reveal_scroll: Option<ScrollHandle>,
     /// The tab group holding the pane, as the dock last reported it.
     pub group: Option<WeakEntity<TabGroup>>,
     /// The tab's name field while the listener renames it.
@@ -253,6 +255,7 @@ impl Pane {
             id,
             name: record.name.clone().filter(|n| !n.trim().is_empty()),
             presented: false,
+            reveal_scroll: None,
             toolbar_hidden: record.toolbar_hidden,
             content,
             group: None,
@@ -263,6 +266,10 @@ impl Pane {
             active: false,
             _subscriptions: subscriptions,
         }
+    }
+    pub(crate) fn reveal_in(&mut self, scroll: ScrollHandle, cx: &mut Context<Self>) {
+        self.reveal_scroll = Some(scroll);
+        cx.notify();
     }
     pub fn record(&self, cx: &App) -> PanelRecord {
         PanelRecord {
@@ -415,6 +422,24 @@ impl BasePanel for Pane {
 impl Render for Pane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .when_some(self.reveal_scroll.take(), |pane, scroll| {
+                pane.on_prepaint(move |bounds, window, _| {
+                    let viewport = scroll.bounds();
+                    // Preserve manual scrolling when the selected pane is already visible.
+                    let dx = if bounds.size.width > viewport.size.width
+                        || bounds.left() < viewport.left()
+                    {
+                        viewport.left() - bounds.left()
+                    } else {
+                        (viewport.right() - bounds.right()).min(px(0.))
+                    };
+                    if dx != px(0.) {
+                        let offset = scroll.offset();
+                        scroll.set_offset(point(offset.x + dx, offset.y));
+                        window.refresh();
+                    }
+                })
+            })
             .track_focus(&self.focus)
             // Seen before the content handles the press, so a click anywhere in
             // the panel makes it the one the workspace addresses.

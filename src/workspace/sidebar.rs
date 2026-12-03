@@ -176,6 +176,7 @@ impl Workspace {
         {
             self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
         }
+        pane.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
     }
 
     /// The Library sidebar's button, at the title bar's leading edge. It
