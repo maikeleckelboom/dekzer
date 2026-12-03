@@ -205,9 +205,10 @@ fn entries<'a>(
             } => {
                 if let Some(entry) = find(&mut list, *id) {
                     entry.authored = !automatic_name(name);
-                    if entry.authored {
-                        entry.name = name.clone().into();
-                    }
+                    entry.name = match entry.number {
+                        Some(n) if !entry.authored => format!("Cue {n}").into(),
+                        _ => name.clone().into(),
+                    };
                     entry.color = Some(*color);
                     entry.time = at(*frame);
                     entry.status = Status::Saving;
@@ -1409,23 +1410,21 @@ mod tests {
     fn automatic_names_follow_position_and_authored_names_stay() {
         let mut authored = row(0, 2, 300, 3);
         authored.marker.name = "Cue 12 outro".into();
+        let mut renamed = row(0, 4, 400, 4);
+        renamed.marker.name = "Drop".into();
         let snapshot = ProgramMarkers {
             segments: vec![None],
             // Cue 3 was added last, between the two earlier cues.
-            markers: vec![
-                row(0, 1, 100, 1),
-                row(0, 3, 200, 2),
-                authored,
-                row(0, 4, 400, 4),
-            ],
+            markers: vec![row(0, 1, 100, 1), row(0, 3, 200, 2), authored, renamed],
             unavailable: Vec::new(),
         };
+        // Renaming "Drop" back to the automatic form shows its number at once.
         let pending = [(
             0,
             PendingChange::Update {
                 id: 4,
                 frame: 400,
-                name: "Cue 4".into(),
+                name: "Cue 9".into(),
                 color: 0x54c5be,
             },
         )];
