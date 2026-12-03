@@ -53,15 +53,16 @@ pub(crate) struct Edition {
 
 impl Edition {
     /// Observes thumbnail stamps and reads image headers, so build it on a
-    /// worker. A canceled build leaves the remaining sizes unknown.
-    pub fn new(gallery: Arc<Gallery>, active: &dyn Fn() -> bool) -> Self {
+    /// worker. Stop before probing further files when the owner cancels.
+    pub fn new(gallery: Arc<Gallery>, active: &dyn Fn() -> bool) -> anyhow::Result<Self> {
         let order = order(&gallery.assets, &gallery.booklet);
         let items = order
             .into_iter()
             .map(|(i, section)| {
+                anyhow::ensure!(active(), "Artwork request canceled");
                 let asset = &gallery.assets[i];
                 let image = matches!(asset.delivery, DeliveryKind::Image);
-                Item {
+                Ok(Item {
                     path: asset.path.clone(),
                     section,
                     caption: caption(asset),
@@ -70,20 +71,20 @@ impl Edition {
                     dims: image
                         .then(|| source_dims(&gallery, asset, active))
                         .flatten(),
-                }
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let mut sections: Vec<(Section, usize)> = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if sections.last().is_none_or(|(s, _)| *s != item.section) {
                 sections.push((item.section, index));
             }
         }
-        Self {
+        Ok(Self {
             gallery,
             items,
             sections,
-        }
+        })
     }
 
     pub fn position(&self, path: &std::path::Path) -> Option<usize> {

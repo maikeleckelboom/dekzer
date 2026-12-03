@@ -703,7 +703,7 @@ impl ArtworkViewer {
                         Observation::Current => Ok(None),
                         Observation::EditsChanged => {
                             let gallery = (*gallery).clone().refresh_edits(&active)?;
-                            Ok(Some(Edition::new(Arc::new(gallery), &active)))
+                            Edition::new(Arc::new(gallery), &active).map(Some)
                         }
                         Observation::MembershipChanged | Observation::Unavailable => {
                             anyhow::bail!("membership")
@@ -765,8 +765,7 @@ impl ArtworkViewer {
                 .background_spawn(async move {
                     let active = || ticket.is_current(generation);
                     let gallery = (*gallery).clone().with_pictures(file, &active)?;
-                    anyhow::ensure!(active(), "Artwork request canceled");
-                    Ok::<_, anyhow::Error>(Edition::new(Arc::new(gallery), &active))
+                    Edition::new(Arc::new(gallery), &active)
                 })
                 .await;
             let _ = this.update_in(cx, |v, window, cx| {

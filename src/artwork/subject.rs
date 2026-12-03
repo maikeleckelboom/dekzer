@@ -68,7 +68,7 @@ pub(crate) fn catalog_edition(
         Some(file) => gallery.with_pictures(file, active)?,
         None => with_embedded(gallery, selected, active)?,
     };
-    Ok(Edition::new(Arc::new(gallery), active))
+    Edition::new(Arc::new(gallery), active)
 }
 
 pub(crate) fn open(
@@ -89,7 +89,7 @@ pub(crate) fn open(
         Ok(Opened {
             subject: Subject::Folder(scope),
             title,
-            edition: Edition::new(Arc::new(gallery), active),
+            edition: Edition::new(Arc::new(gallery), active)?,
         })
     };
     match request {

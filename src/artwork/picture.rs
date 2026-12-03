@@ -460,7 +460,9 @@ mod tests {
             gallery = gallery.with_pictures(id, &|| true)?;
             assert_eq!(gallery.assets.len(), 1 + 2 * gallery.enumerated_files.len());
         }
-        let edition = Edition::new(gallery.into(), &|| true);
+        let gallery = std::sync::Arc::new(gallery);
+        assert!(Edition::new(gallery.clone(), &|| false).is_err());
+        let edition = Edition::new(gallery, &|| true)?;
         for item in &edition.items {
             let Some(locator) = PictureLocator::parse(&item.path)? else {
                 continue;
