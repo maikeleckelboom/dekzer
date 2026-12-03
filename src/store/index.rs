@@ -109,11 +109,20 @@ impl FileInfo {
     }
 }
 
+type ScanCache<'a> = Option<(&'a Connection, &'a Cache, ScanMode)>;
+
+enum SheetAudio {
+    Verified(media_core::VerifiedSource),
+    #[cfg(windows)]
+    Journal(Box<FileInfo>, std::fs::File),
+}
+
 fn read_sheet(
     reader: &mut crate::cue::SheetReader<'_>,
     path: &Path,
     owner: Option<(&str, RootId)>,
     files: &mut HashMap<PathBuf, FileInfo>,
+    scan: ScanCache<'_>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(crate::cue::SheetProgram, FileInfo)> {
     ensure!(
@@ -124,13 +133,23 @@ fn read_sheet(
     // Keep an exceptional filename recovery tied to the exact audio whose
     // recording tags and selected timeline corroborated the association.
     let mut candidate = None;
+    #[cfg(not(windows))]
+    let _ = scan;
     let program = reader.read_from(
         path,
         source.reader()?,
         |path| {
+            #[cfg(windows)]
+            if let Some((db, cache, ScanMode::Discover)) = scan
+                && let Some((info, pin)) = journal::cached(db, cache, path, owner)
+            {
+                let input = pin.try_clone()?;
+                candidate = Some((path.to_owned(), SheetAudio::Journal(Box::new(info), pin)));
+                return Ok(input);
+            }
             let pin = media_core::VerifiedSource::open_while(path, alive)?;
             let input = pin.reader()?;
-            candidate = Some((path.to_owned(), pin));
+            candidate = Some((path.to_owned(), SheetAudio::Verified(pin)));
             Ok(input)
         },
         alive,
@@ -138,8 +157,25 @@ fn read_sheet(
     if let Some((path, pin)) = candidate
         && program.tracks.first().is_some_and(|t| t.source == path)
     {
-        let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
-            .context("The recovered CUE recording changed during verification")?;
+        let info = match pin {
+            SheetAudio::Verified(pin) => {
+                let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
+                    .context("The recovered CUE recording changed during verification")?;
+                #[cfg(windows)]
+                if let Some((_, cache, _)) = scan {
+                    journal::remember(cache, &info, &pin);
+                }
+                info
+            }
+            #[cfg(windows)]
+            SheetAudio::Journal(info, pin) => {
+                ensure!(
+                    journal::same_locator(&pin, &path),
+                    "The recovered CUE recording moved during verification"
+                );
+                *info
+            }
+        };
         ensure!(
             files
                 .get(&path)
@@ -288,7 +324,12 @@ fn index_from_walk(
     mode: ScanMode,
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
-    discover: impl FnOnce(&Path, Option<(&str, RootId)>, &dyn Fn() -> bool) -> Option<Found>,
+    discover: impl FnOnce(
+        &Path,
+        Option<(&str, RootId)>,
+        &dyn Fn() -> bool,
+        ScanCache<'_>,
+    ) -> Option<Found>,
 ) -> Result<Summary> {
     let db = &mut store.db;
     let (path, root_key): (String, String) = db
@@ -307,7 +348,8 @@ fn index_from_walk(
     )?;
     progress(Progress::Walking);
     let owner = Some((root_key.as_str(), root));
-    let mut found = discover(&path, owner, alive).ok_or(super::worker::Canceled)?;
+    let mut found = discover(&path, owner, alive, cache.map(|c| (&*db, c, mode)))
+        .ok_or(super::worker::Canceled)?;
     let mut uncertain = found.failed_sheets;
     // Every file the walk found, with its size and time.
     let groups = groups(found.tracks);
@@ -605,7 +647,12 @@ struct Found {
     incomplete: Vec<String>,
     failed_sheets: HashSet<String>,
 }
-fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Found> {
+fn walk(
+    root: &Path,
+    owner: Option<(&str, RootId)>,
+    alive: &dyn Fn() -> bool,
+    scan: ScanCache<'_>,
+) -> Option<Found> {
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
@@ -637,8 +684,14 @@ fn walk(root: &Path, owner: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) ->
         &mut |dir| {
             let mut reader = crate::cue::SheetReader::new(dir);
             library::browse_with(dir, alive, |sheet| {
-                let (program, info) =
-                    read_sheet(&mut reader, sheet, owner, &mut found.observations, alive)?;
+                let (program, info) = read_sheet(
+                    &mut reader,
+                    sheet,
+                    owner,
+                    &mut found.observations,
+                    scan,
+                    alive,
+                )?;
                 found.observations.insert(sheet.to_owned(), info);
                 Ok(program)
             })
@@ -1051,7 +1104,8 @@ pub(super) fn adopt(
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) = read_sheet(&mut reader, &d.sheet, None, &mut sources, alive)?;
+            let (program, anchor) =
+                read_sheet(&mut reader, &d.sheet, None, &mut sources, None, alive)?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1120,8 +1174,8 @@ mod tests {
             ScanMode::Discover,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive| {
-                let mut found = walk(dir, owner, alive)?;
+            |dir, owner, alive, cache| {
+                let mut found = walk(dir, owner, alive, cache)?;
                 std::fs::rename(dir, temp.path().join("disconnected")).unwrap();
                 found.tracks.clear();
                 Some(found)
@@ -1167,8 +1221,8 @@ mod tests {
             ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive| {
-                let found = walk(dir, owner, alive)?;
+            |dir, owner, alive, cache| {
+                let found = walk(dir, owner, alive, cache)?;
                 // Same path, different timeline and no corroborating title.
                 crate::audio::tests::fixture(&audio, 32000, 32000);
                 Some(found)
@@ -1204,8 +1258,8 @@ mod tests {
             ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive| {
-                let found = walk(dir, owner, alive)?;
+            |dir, owner, alive, cache| {
+                let found = walk(dir, owner, alive, cache)?;
                 std::fs::write(&sheet, &second).unwrap();
                 Some(found)
             },

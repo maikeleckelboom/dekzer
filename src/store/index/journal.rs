@@ -96,12 +96,12 @@ fn witness(file: &File) -> Option<Vec<u8>> {
     Some(key)
 }
 
-fn cached(
+pub(super) fn cached(
     db: &Connection,
     cache: &Cache,
     path: &Path,
     owner: Option<(&str, RootId)>,
-) -> Option<FileInfo> {
+) -> Option<(FileInfo, File)> {
     // Deny writes and replacement while sampling the path and its journal.
     let pin = OpenOptions::new()
         .read(true)
@@ -149,19 +149,22 @@ fn cached(
     if witness(&current)? != token {
         return None;
     }
-    Some(FileInfo {
-        path: path.into(),
-        owner: owner.and_then(|(prefix, id)| inside(prefix, &key).then_some(id)),
-        key,
-        name: library::folder_name(path),
-        kind: AUDIO,
-        size: stamp.bytes,
-        modified: stamp.modified,
-        evidence,
-        container,
-        audio,
-        audio_scheme,
-    })
+    Some((
+        FileInfo {
+            path: path.into(),
+            owner: owner.and_then(|(prefix, id)| inside(prefix, &key).then_some(id)),
+            key,
+            name: library::folder_name(path),
+            kind: AUDIO,
+            size: stamp.bytes,
+            modified: stamp.modified,
+            evidence,
+            container,
+            audio,
+            audio_scheme,
+        },
+        pin,
+    ))
 }
 
 pub(super) fn audio(
@@ -176,12 +179,22 @@ pub(super) fn audio(
         return FileInfo::audio(path, owner, alive);
     };
     if mode == ScanMode::Discover
-        && let Some(info) = cached(db, cache, path, owner)
+        && let Some((info, _)) = cached(db, cache, path, owner)
     {
         return Some(info);
     }
     let verified = media_core::VerifiedSource::open_while(path, alive).ok()?;
     let info = FileInfo::from_verified(path, &verified, AUDIO, owner, alive)?;
+    remember(cache, &info, &verified);
+    Some(info)
+}
+
+pub(super) fn same_locator(pin: &File, path: &Path) -> bool {
+    let a = witness(pin);
+    a.is_some() && File::open(path).ok().and_then(|f| witness(&f)) == a
+}
+
+pub(super) fn remember(cache: &Cache, info: &FileInfo, verified: &media_core::VerifiedSource) {
     if let Some(token) = verified.reader().ok().and_then(|f| witness(&f)) {
         let _ = cache
             .0
@@ -191,13 +204,12 @@ pub(super) fn audio(
             )
             .and_then(|mut s| {
                 s.execute(params![
-                    path.as_os_str().as_encoded_bytes(),
+                    info.path.as_os_str().as_encoded_bytes(),
                     token,
                     info.container
                 ])
             });
     }
-    Some(info)
 }
 
 #[cfg(test)]
@@ -221,7 +233,7 @@ mod tests {
         let mut store = crate::store::Store::open(&temp.path().join("profile/library.sqlite3"))?;
         let id = store.add_root(&root_path)?;
         crate::store::index_root(&mut store, id, Some(&cache), &|| true, &mut |_| {})?;
-        let before = cached(&store.db, &cache, &path, None).expect("unchanged verified audio");
+        let (before, _) = cached(&store.db, &cache, &path, None).expect("unchanged verified audio");
         let timestamp = path.metadata()?.modified()?;
         let mut file = OpenOptions::new().write(true).open(&path)?;
         file.seek(SeekFrom::Start(128 << 10))?;
@@ -237,7 +249,7 @@ mod tests {
             &|| true,
             &mut |_| {},
         )?;
-        let after = cached(&store.db, &cache, &path, None).expect("updated verified audio");
+        let (after, _) = cached(&store.db, &cache, &path, None).expect("updated verified audio");
         assert_ne!(before.container, after.container);
         assert_ne!(before.audio, after.audio);
         cache
