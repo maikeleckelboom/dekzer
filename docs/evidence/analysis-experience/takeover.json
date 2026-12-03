@@ -1,0 +1,402 @@
+{
+  "implementation_commit": "6300627d4ab825a627c859d4f550e86a1fd5883d",
+  "implementation_tree": "1e945e4c8fd7801720cf3380e0fc004369456b70",
+  "production_sha256": "c07f8d2a2a6d33adbf7e78fa7be369d7b204c654219d69dcbc08566efcf206d3",
+  "qualification_sha256": "9d681a8cd43c531ec4178d31ab4d544cb6d14e8254fdb45e49af77c584ab1acd",
+  "recovered_qualification_sha256": "61b918dfdd4dbf832544451228db94495c082a802bf6967ae5b4b0561cdaa026",
+  "native": {
+    "dpi": 144,
+    "control_ms": {
+      "Analyze Playlist": 17.0,
+      "Stop analyzing 06 - Hip Hop Track": 20.7,
+      "Pause All Analysis": 43.5,
+      "Dismiss problems in Preparation session": 26.2
+    },
+    "filtered_batch_reused_tracks": 1,
+    "single_product": "Spectral summary",
+    "memory": {
+      "working_set": 118706176,
+      "peak_working_set": 141156352,
+      "private_bytes": 174968832
+    },
+    "attempts": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        3,
+        2
+      ],
+      [
+        4,
+        2
+      ],
+      [
+        5,
+        1
+      ],
+      [
+        6,
+        1
+      ]
+    ],
+    "reveal_of_missing_track": "declined; location kept",
+    "folder_lookup_recovered": true,
+    "tracks": 3
+  },
+  "storage": {
+    "dpi": 144,
+    "held_attempts": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        3,
+        0
+      ],
+      [
+        4,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        6,
+        0
+      ]
+    ],
+    "artifacts": 9,
+    "raised_budget_gib": 5,
+    "final_limit": null
+  },
+  "equivalent_work": {
+    "tracks": 18,
+    "audio_seconds": 4284.574693877551,
+    "lanes": 2,
+    "process_io": "Windows logical read-transfer bytes, including cache hits",
+    "cli": "fresh isolated profile for each binary; separate submit and run processes; no desktop catalog scan",
+    "before": {
+      "cold": {
+        "attempts": 36,
+        "submit": {
+          "wall_ms": 1144,
+          "cpu_ms": 1094,
+          "read_bytes": 905984699,
+          "worker_us": null
+        },
+        "run": {
+          "wall_ms": 6421,
+          "cpu_ms": 9078,
+          "read_bytes": 1929229305,
+          "worker_us": {
+            "admission": 238662,
+            "verify": 2004230,
+            "open": 26214,
+            "decode_mix": 3672402,
+            "extract": 2652442,
+            "encode": 7611,
+            "publish": 246924
+          }
+        }
+      },
+      "restart": {
+        "attempts": 36,
+        "submit": {
+          "wall_ms": 1098,
+          "cpu_ms": 1047,
+          "read_bytes": 905939643,
+          "worker_us": null
+        },
+        "run": {
+          "wall_ms": 64,
+          "cpu_ms": 47,
+          "read_bytes": 188644,
+          "worker_us": {
+            "admission": 0,
+            "verify": 0,
+            "open": 0,
+            "decode_mix": 0,
+            "extract": 0,
+            "encode": 0,
+            "publish": 0
+          }
+        }
+      }
+    },
+    "after": {
+      "cold": {
+        "attempts": 36,
+        "submit": {
+          "wall_ms": 1031,
+          "cpu_ms": 1016,
+          "read_bytes": 905984699,
+          "worker_us": null
+        },
+        "run": {
+          "wall_ms": 6077,
+          "cpu_ms": 8547,
+          "read_bytes": 1287197196,
+          "worker_us": {
+            "admission": 314960,
+            "verify": 1252708,
+            "open": 26332,
+            "decode_mix": 4020139,
+            "extract": 2999756,
+            "encode": 9812,
+            "publish": 288722
+          }
+        }
+      },
+      "restart": {
+        "attempts": 36,
+        "submit": {
+          "wall_ms": 1049,
+          "cpu_ms": 1000,
+          "read_bytes": 905939643,
+          "worker_us": null
+        },
+        "run": {
+          "wall_ms": 65,
+          "cpu_ms": 31,
+          "read_bytes": 192740,
+          "worker_us": {
+            "admission": 2387,
+            "verify": 0,
+            "open": 0,
+            "decode_mix": 0,
+            "extract": 0,
+            "encode": 0,
+            "publish": 0
+          }
+        }
+      }
+    },
+    "sorted_artifact_sha256": [
+      "028781c039bd1e7aeb5813fec699076a34cd65b0dba9b66baca6d4222fd8dafe",
+      "0394a209ac6420c75814730c3228d9e1a539eb7e1979f9ba3bfe197218f4ebeb",
+      "04777e0cf54c8cdd29e61eb55ef75784324a1492400fb6b7e5074cce0f9f1568",
+      "101226988f6b6aa56f46ee59d94434c8558ecb1e0aedf7abed992cc56195bf5c",
+      "1417b1a838402c324e08ed32577513518246f7f64e51844cc0cd2c2ce1e6bd50",
+      "16759629471fd837ad9c72ed7cea2b6b07c275f0ad5f0f1e5c32724e127c273b",
+      "1f4100a2ea10ae6060fe156d858dd6df666523afa7063a52605b2a54b490111e",
+      "1f7abf1161cb01b9276d830b9d62aa735fd2ba30d80edbb823b94dcfafedd16f",
+      "20d1d07346c2894f5ae7d13746a628fe06f2cdcb44683d8b720ed46998f6225f",
+      "2197412032509de8ca18908775e8844f91c4d6c8905e2587c1d1ef29be0b4fd1",
+      "21fbcdc7374be0ae4c92d9e9b6d9265f98919a220d92e044223113063057b005",
+      "2ac2703db9f17022d06ee32643c3219ce47aabca049c3004dc2688386897a50f",
+      "2acf897e055310b91585f791fc2504e20f8aa130dcec2871bcc8775323759653",
+      "2d87fdd589ea9582cf7b4634031a73a676402b5708e4ae07b4108d21e75c8248",
+      "2df2b8d37232bf892b07053dd63a6c8d48e7899fff796ee44404ba3f017473ec",
+      "31bf228e7139633a9e188303d8379145a576b32f47ac576973aa5a3e07b11abc",
+      "36dbda671ba462bfd6755bcb5de1d006a3250f9dcdbf2282c6c5584af0aa80c2",
+      "388b90230420f4698109b3ab000ea3593bdfd4dd23dfdbe9c21a1b4ba17cb9d8",
+      "44be3c5796945b22cad87e75c0d1ad845e0fed16c344bded4a5b4458261fc135",
+      "4c6ca8093dbd0af60e81be1eb9ed12004b823413aee2c148b8c3d0a949d39d42",
+      "4ee0c43876c973e264e6fc3a661f8394906fdd1e107ff990506428348c078788",
+      "531572091c04c51d330cd521d2eda4377a41f6ff31e9a2fa7ad811660e7a93d3",
+      "5dfdcd079a196db5f5636248a38fa2320444e6ed31894907e16488ca1755283d",
+      "63b053c2aced3bc59583ce95d1daeb811b291d051001209b8d4de58257e83823",
+      "673210ae1e37d895c50b144d78f704bba89237fdef67fb5031449ebc6f15654c",
+      "6826fb664af32a0145b0551af01585d5713868acd77660b480d1c29479eaf1b2",
+      "6b6dab88e3158ce054e348c61c7339e30acd0d3184ec971237600f082478e694",
+      "71b9187b8d922771ada106b5c1bde03d4853bbd9ce78209d09de8b8f04235a86",
+      "73e47fc95492d2aef033a86bdae46c6442b4f5399313fd3751ed1f7f4b5859ac",
+      "7eac7ce1716fe60ae955234e52c756347bcc887b8c7a9662655c773dd6f7757f",
+      "8bc0d2e852185f6fc769bedafbd4fc218ba7b0ce5d03326305e772abe5285977",
+      "8c93c8504e1709a63768845bf94240b213d85158a86c00994dc89d89e43bd423",
+      "906f62d67d8dec5363666c62d8ce24f6f107a4b37955502582672cc3cbbf288a",
+      "9073b00380e26d9324249b6d17b41419158127062d27121713466c1b33dad897",
+      "99da63d6175d6cc1f840fdcc7ae3cf2b55a099b39de9389f761f51882fbd1e24",
+      "a5b0cbaedcfab8f7f3ebc4a11a83c23d68f39426534801c313603af9c0fbf4fb",
+      "ac8d4b4140dafaa4d3545428fa8fa57eb6dd8e7a02f4caebcf8f3a4fdad79ca4",
+      "af4f2c131b2048ad296dda77bcd1fd2f39ae22f7545d97b8d55fd9f8c842c1af",
+      "b9bb2bda8902e3fcf268c8baedd5f9c5f2201d24943303046e4b668b6f86d86c",
+      "b9edf606b418ba93725cc7cbb7f3640d76da51f058a2ccaec2bba96502ac4f37",
+      "ba875726718cffddf4e532ee17caf2ace20d0dd0c300b2814398b60718d9f8cc",
+      "bbd5847018782bf5621022a78935dd1e6ff51e71f419d9fdf8841b4029a7a072",
+      "c4ec3de6dc2f73b3c16878d32c972f95bc6520536ee0daef8c12dc331a8f4f58",
+      "d00f1306955c16b3dfb435aea9e3a73642a229613ce941809ea2cb64e9bf524a",
+      "d09703d2956579688a21846365a785f98060338248765de168625d9a684c4794",
+      "dbf1311a5d0bcb208fa75fd07c4c1a48da9c80b811ae1c8c2caed8a9470dc0f7",
+      "e1c0e42ae334f04ec3adc2f6176e4b6a2dc34c2d6ade18fd79556a77aa924b23",
+      "e2a074164260059c12fe8d0be262eec4be2bd4940b671c41cb20303193ec3b91",
+      "e63674978400aa3bbcf29ce94c7871c50da99f583bd73f0146bcbe2c7c3c70c0",
+      "e87c6c55fb28a72a21ebcdf2fd43b56fb4e7681e105820f3754712820a95074f",
+      "ed8ebe8bea8f9b3141d9ce3af88ba4a41afd9f2072280aabb183c7c745812c44",
+      "f6e3103ab16b889b2257446be8141731cfc7e38b670a9c6e7d98a3e7389007d7",
+      "f9e266bb9b31b09274ea57ea14ff2a1652e4af14b8236c7217bbc44f77ecf86b",
+      "fcc74bdd8127124d0c76e92f2d2cdff76b127ca4d73d946aabc2be1c85b65337"
+    ]
+  },
+  "store_scale": {
+    "synthetic_tracks": 50000,
+    "products": 3,
+    "unavailable": 5000,
+    "binding_seconds": 52.953,
+    "slowest_observation_ms": 1.275,
+    "problem_page_ms": 0.8151,
+    "conditions": "Optimized scale fixture while the independent catalog build was running. Includes SQLite binding only."
+  },
+  "volume_reserve": {
+    "dpi": 144,
+    "held_attempts": [
+      [
+        0
+      ],
+      [
+        0
+      ],
+      [
+        0
+      ],
+      [
+        0
+      ],
+      [
+        0
+      ],
+      [
+        0
+      ]
+    ],
+    "artifacts": 9,
+    "simulated_reserve": true
+  },
+  "interaction_under_load": {
+    "qualification_sha256": "66aa1905aec96ac075b75e6b798c40df89e8d6eb33825cc9890e6c03a32132c4",
+    "source_difference": "Same storage, scheduler, media and waveform implementation before the accessible status label was added.",
+    "background_chapters": 96,
+    "waveform_median_and_maximum_ms": {
+      "cold-playing": [
+        4.2522,
+        10.447700000000001
+      ],
+      "fitted-paused": [
+        4.1717,
+        8.424800000000001
+      ],
+      "zoomed-following": [
+        4.2084,
+        9.384
+      ],
+      "zoomed-inspecting": [
+        4.1733,
+        9.370800000000001
+      ],
+      "short-0": [
+        4.1388,
+        4.5787
+      ],
+      "short-1": [
+        4.2282,
+        4.4953
+      ],
+      "short-2": [
+        4.2313,
+        4.325200000000001
+      ]
+    },
+    "burst_input_to_pcm": {
+      "n": 24,
+      "ms": [
+        6.3527000000000005,
+        10.5562,
+        11.1971,
+        11.1971
+      ]
+    },
+    "cue": {
+      "violations": [],
+      "validated_stereo_frames": 34,
+      "underruns": 0,
+      "endpoint_xruns": 0,
+      "trace_drops": 0
+    }
+  },
+  "qualification": {
+    "workspace_tests": 411,
+    "ignored": 35,
+    "suite_source": "Final storage implementation before the native status accessibility label. The final change passed the panel tests, all-targets all-features Clippy, release builds and three private desktop journeys.",
+    "sqlite_full": "SQLite page count constrained in test, publication rejected, original owner recovered on restart.",
+    "priority_test": "Six optimized passes of the extended foreground-lease test and the full 24-test Analysis lifecycle suite in the normal test profile. The assertion checks committed artifact order."
+  },
+  "isolated_store_scale": {
+    "synthetic_tracks": 50000,
+    "binding_seconds": 36.049316,
+    "slowest_observation_ms": 1.9333,
+    "problem_page_ms": 0.9895,
+    "page_group_size": 19,
+    "elapsed_seconds_by_page": {
+      "0": 0,
+      "19": 1.6367,
+      "38": 3.7793,
+      "57": 7.5751,
+      "76": 11.5203,
+      "95": 15.0726,
+      "114": 18.4772,
+      "133": 22.2287,
+      "152": 26.0618,
+      "171": 30.3282,
+      "190": 34.8236
+    }
+  },
+  "volume_comparison": {
+    "counter": "GetProcessIoCounters read-transfer bytes per CLI vs raw PhysicalDisk _Total disk read bytes for all processes. Profiles start empty. OS cache is not cleared.",
+    "before": {
+      "cold": {
+        "submit": {
+          "read_bytes": 905984699,
+          "machine_disk_read_bytes": 792142848
+        },
+        "run": {
+          "read_bytes": 1929229305,
+          "machine_disk_read_bytes": 26025984
+        }
+      },
+      "restart": {
+        "submit": {
+          "read_bytes": 905939643,
+          "machine_disk_read_bytes": 5965312
+        },
+        "run": {
+          "read_bytes": 188644,
+          "machine_disk_read_bytes": 1977856
+        }
+      }
+    },
+    "after": {
+      "cold": {
+        "submit": {
+          "read_bytes": 905984699,
+          "machine_disk_read_bytes": 9500672
+        },
+        "run": {
+          "read_bytes": 1287197196,
+          "machine_disk_read_bytes": 1114112
+        }
+      },
+      "restart": {
+        "submit": {
+          "read_bytes": 905939643,
+          "machine_disk_read_bytes": 794624
+        },
+        "run": {
+          "read_bytes": 192740,
+          "machine_disk_read_bytes": 0
+        }
+      }
+    }
+  }
+}

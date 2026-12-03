@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+from benchmark_analysis import load_arguments, load_sample, seed_load
 from private_desktop import run, verify_worker
 from qualify_markers import add_at_pointer, saved_rows
 from qualify_music_browser import click, close, launch, wait_for
@@ -62,7 +63,9 @@ def measure(args):
     os.environ.update(DEKZER_PRESENTATION_STAGES=str(stages), DEKZER_PLAYBACK_TRACE=str(out / "trace.csv"))
     config = settings(args.source, 2)
     config.update(full_cd=args.disc, workspace=dict(player_height=136), collection=dict(mode="tracks", subfolders=[]))
+    seed_load(args)
     app = launch(args.exe, out, config, source=args.source)
+    load = {}
     inputs = []
     phase_end = {}
     cpu = {}
@@ -110,6 +113,7 @@ def measure(args):
             if phase == "playing":
                 click(app, "Play")
                 wait_for(app, "Pause")
+            load[phase] = [load_sample(args)]
             before = (time.perf_counter(), process_cpu(app))
             for n in range(args.count):
                 at = trigger(0 if n < args.count // 3 else n % 2, phase)
@@ -117,7 +121,9 @@ def measure(args):
             time.sleep(.04)
             phase_end[phase] = performance_counter()
             cpu[phase] = (process_cpu(app) - before[1]) / (time.perf_counter() - before[0])
+            load[phase].append(load_sample(args))
         if args.burst:
+            load["burst"] = [load_sample(args)]
             before = (time.perf_counter(), process_cpu(app))
             for n in range(24):
                 trigger(n % 2, "burst")
@@ -126,6 +132,7 @@ def measure(args):
             time.sleep(.04)
             phase_end['burst'] = performance_counter()
             cpu['burst'] = (process_cpu(app) - before[1]) / (time.perf_counter() - before[0])
+            load["burst"].append(load_sample(args))
         time.sleep(.35)
         memory["after_triggers"] = process_memory(app)
     finally:
@@ -134,10 +141,12 @@ def measure(args):
             writer.writerow(("qpc", "cue", "phase"))
             writer.writerows(inputs)
         close(app)
-    metadata = dict(phase_end=phase_end, cpu=cpu, memory=memory, chosen=chosen, fractions=fractions, width=width,
+    metadata = dict(analysis_load=load, phase_end=phase_end, cpu=cpu, memory=memory, chosen=chosen, fractions=fractions, width=width,
                     disc=args.disc, burst=args.burst, cross_source=args.cross_source)
     (out / "phases.json").write_text(json.dumps(metadata))
     summarize(out, inputs, metadata)
+    if args.analysis_tracks:
+        assert all(any(samples) for samples in load.values()), "Missing analysis overlap; inspect phases.json"
 
 
 def summarize(out, inputs, metadata):
@@ -257,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--burst", action="store_true", help="verify every rendered cue against a linear FFmpeg decode")
     parser.add_argument("--cross-source", action="store_true")
     parser.add_argument("--dense", action="store_true")
+    load_arguments(parser)
     parser.add_argument("--desktop-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.desktop_worker:

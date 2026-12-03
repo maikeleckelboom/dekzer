@@ -90,10 +90,11 @@ fn track_observer_replacement_close_and_request_control_keep_their_owners() {
             });
             let info = coordinator.request(single).unwrap();
             let other = coordinator.request(foreign.id).unwrap();
-            let pause = cx.update(|app| control_request(&info, RequestAction::Pause, app));
+            let pause =
+                cx.update(|app| control_request(info.catalog, info.id, RequestAction::Pause, app));
             pause.await.unwrap();
-            let wrong_catalog =
-                cx.update(|app| control_request(&other, RequestAction::Cancel, app));
+            let wrong_catalog = cx
+                .update(|app| control_request(info.catalog, other.id, RequestAction::Cancel, app));
             assert!(wrong_catalog.await.is_err());
             assert_eq!(coordinator.request(foreign.id).unwrap().control, "active");
             assert_eq!(coordinator.request(bulk.id).unwrap().control, "active");

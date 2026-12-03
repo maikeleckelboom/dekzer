@@ -98,6 +98,48 @@ impl ResidentPreviews {
     }
 }
 
+/// Bounded to the keys of a single viewport read. Several chapters reuse one
+/// indexed default-stream manifest even when their interval recipes differ.
+pub(crate) struct CatalogManifests<'a> {
+    stream: rusqlite::CachedStatement<'a>,
+    known: HashMap<(String, [u8; 32]), Option<Stream>>,
+}
+
+impl<'a> CatalogManifests<'a> {
+    pub fn new(db: &'a rusqlite::Connection) -> Result<Self> {
+        Ok(Self {
+            stream: db.prepare_cached("SELECT spec FROM jobs WHERE obsolete=0 AND json_valid(spec)
+                AND json_extract(spec,'$.explicit_stream') IS NULL
+                AND json_extract(spec,'$.stream.scheme')=?1 AND json_extract(spec,'$.stream.audio')=?2 LIMIT 1")?,
+            known: HashMap::new(),
+        })
+    }
+
+    pub fn resolve(&mut self, key: &CatalogPreview) -> Result<Option<Spec>> {
+        let stream = match self.known.entry((key.scheme.clone(), key.audio)) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let manifest = self
+                    .stream
+                    .query_row(
+                        params![key.scheme, serde_json::to_string(&key.audio)?],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?;
+                e.insert(
+                    manifest
+                        .map(|s| serde_json::from_str::<Spec>(&s))
+                        .transpose()?
+                        .map(|s| s.stream),
+                )
+            }
+        };
+        Ok(stream
+            .as_ref()
+            .and_then(|stream| stream.span(key.span).ok()))
+    }
+}
+
 impl Coordinator {
     /// A nonblocking resident lookup for the renderer. The worker serves misses.
     pub fn resident_preview(&self, key: &CatalogPreview) -> Option<Arc<Thumbnail>> {
@@ -139,15 +181,8 @@ impl Coordinator {
         // after acquiring the database so two windows never read the same BLOB.
         let db = inner.db();
         let output = Output::SpectralPreview;
-        let producer = output.engine().producer();
-        let mut stream = db.prepare_cached(
-            "SELECT spec FROM jobs WHERE engine='spectral' AND obsolete=0 AND json_valid(spec)
-             AND json_extract(spec,'$.explicit_stream') IS NULL
-             AND json_extract(spec,'$.stream.scheme')=?1
-             AND json_extract(spec,'$.stream.audio')=?2 AND producer=?3 LIMIT 1",
-        )?;
+        let mut manifests = CatalogManifests::new(&db)?;
         let mut job = db.prepare_cached("SELECT id FROM jobs WHERE key=? AND obsolete=0")?;
-        let mut streams = HashMap::<_, Option<Stream>>::new();
         for (index, key) in misses {
             ensure!(alive(), "Presentation demand withdrawn");
             if let Some(preview) = inner.previews.lock().unwrap().touch(key) {
@@ -155,23 +190,7 @@ impl Coordinator {
                 results[index] = Some(preview);
                 continue;
             }
-            let known = match streams.entry((key.scheme.as_str(), &key.audio)) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let digest = serde_json::to_string(&key.audio)?;
-                    let manifest = stream
-                        .query_row(params![key.scheme, digest, producer], |r| {
-                            r.get::<_, String>(0)
-                        })
-                        .optional()?;
-                    let known = manifest
-                        .map(|spec| serde_json::from_str::<Spec>(&spec))
-                        .transpose()?;
-                    entry.insert(known.map(|spec| spec.stream))
-                }
-            };
-            let Some(known) = known else { continue };
-            let Ok(spec) = known.span(key.span) else {
+            let Some(spec) = manifests.resolve(key)? else {
                 continue;
             };
             let recipe = store::recipe_key(&spec, output)?;

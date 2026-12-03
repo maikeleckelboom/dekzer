@@ -27,6 +27,7 @@ pub mod library;
 pub(crate) mod listening;
 pub mod locations;
 pub mod nav;
+pub(crate) mod preparation;
 pub mod queue;
 pub mod spectrum;
 pub mod waveform;
@@ -112,6 +113,7 @@ pub static TYPES: &[&PanelType] = &[
     &locations::TYPE,
     &queue::QUEUE,
     &queue::HISTORY,
+    &preparation::TYPE,
     &listening::HISTORY,
     &listening::STATISTICS,
     &waveform::TYPE,
@@ -503,6 +505,7 @@ pub enum RouterEvent {
     Reveal(EntityId),
     /// Keep a release in an Artwork panel.
     ShowArtwork(artwork::Pin),
+    Analysis(Option<([u8; 16], analysis_core::RequestId)>),
 }
 
 /// The active Music Browser, which navigation panels, the address bar and
