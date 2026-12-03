@@ -81,9 +81,9 @@ The artwork reader was integrated through PR #83.
 
 ## Cue Points
 
-The optional docked panel now follows the playing Track or Full CD. Its chronological list shares verified edits and seeks with the waveforms. Single-click cue navigation, millisecond timestamps, numbered defaults, color swatches, and in-panel source-frame editing support preparation alongside playback. [Interaction and native qualification](musical-markers-ui.md)
+The optional docked panel now follows the playing Track or Full CD. Its chronological list shares verified edits and seeks with the waveforms. Cue wedges share the playhead’s opposing geometry and retain their colored outlines when both stems coincide. Waveform activation, chronological controls and a time-first editor share the verified marker snapshot. Zooming the compact overview follows playback by default. Deliberate panning starts independent inspection. [Interaction and native qualification](musical-markers-ui.md)
 
-**Next action.** Review the Cue Points PR for integration. Analysis Experience follows integration.
+**Next action.** Try the fitted-to-following transition, marker activation and editor on PR #84 before approving integration. Analysis Experience follows integration.
 
 ## Evidence
 
