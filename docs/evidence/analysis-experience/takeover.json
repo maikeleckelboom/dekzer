@@ -329,6 +329,74 @@
     "workspace_tests": 411,
     "ignored": 35,
     "suite_source": "Final storage implementation before the native status accessibility label. The final change passed the panel tests, all-targets all-features Clippy, release builds and three private desktop journeys.",
-    "sqlite_full": "SQLite page count constrained in test, publication rejected, original owner recovered on restart."
+    "sqlite_full": "SQLite page count constrained in test, publication rejected, original owner recovered on restart.",
+    "priority_test": "Six optimized passes of the extended foreground-lease test and the full 24-test Analysis lifecycle suite in the normal test profile. The assertion checks committed artifact order."
+  },
+  "isolated_store_scale": {
+    "synthetic_tracks": 50000,
+    "binding_seconds": 36.049316,
+    "slowest_observation_ms": 1.9333,
+    "problem_page_ms": 0.9895,
+    "page_group_size": 19,
+    "elapsed_seconds_by_page": {
+      "0": 0,
+      "19": 1.6367,
+      "38": 3.7793,
+      "57": 7.5751,
+      "76": 11.5203,
+      "95": 15.0726,
+      "114": 18.4772,
+      "133": 22.2287,
+      "152": 26.0618,
+      "171": 30.3282,
+      "190": 34.8236
+    }
+  },
+  "volume_comparison": {
+    "counter": "GetProcessIoCounters read-transfer bytes per CLI vs raw PhysicalDisk _Total disk read bytes for all processes. Profiles start empty. OS cache is not cleared.",
+    "before": {
+      "cold": {
+        "submit": {
+          "read_bytes": 905984699,
+          "machine_disk_read_bytes": 792142848
+        },
+        "run": {
+          "read_bytes": 1929229305,
+          "machine_disk_read_bytes": 26025984
+        }
+      },
+      "restart": {
+        "submit": {
+          "read_bytes": 905939643,
+          "machine_disk_read_bytes": 5965312
+        },
+        "run": {
+          "read_bytes": 188644,
+          "machine_disk_read_bytes": 1977856
+        }
+      }
+    },
+    "after": {
+      "cold": {
+        "submit": {
+          "read_bytes": 905984699,
+          "machine_disk_read_bytes": 9500672
+        },
+        "run": {
+          "read_bytes": 1287197196,
+          "machine_disk_read_bytes": 1114112
+        }
+      },
+      "restart": {
+        "submit": {
+          "read_bytes": 905939643,
+          "machine_disk_read_bytes": 794624
+        },
+        "run": {
+          "read_bytes": 192740,
+          "machine_disk_read_bytes": 0
+        }
+      }
+    }
   }
 }

@@ -597,30 +597,44 @@ fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_fai
 
 #[test]
 fn short_visible_work_finishes_while_a_longer_decode_keeps_its_attempt() -> Result<()> {
+    // Publication order is durable even if the long job finishes before the
+    // observer wakes. Only the short lease and the requested long job exist.
+    fn short_first(profile: &Path, long: RequestId) -> Result<bool> {
+        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        Ok(db.query_row(
+            "SELECT job <> (SELECT job FROM members WHERE request=?) FROM artifacts ORDER BY id LIMIT 1",
+            [long.0], |row| row.get(0),
+        )?)
+    }
+
     let dir = tempfile::tempdir()?;
     let long_path = dir.path().join("mix.au");
     let short_path = dir.path().join("single.au");
-    audio(&long_path, 3_000_000, 1)?;
+    // Cross multiple 150 ms progress boundaries in an optimized build.
+    audio(&long_path, 12_000_000, 1)?;
     audio(&short_path, 8000, 3)?;
     let long = Target::bind(&long_path, None, CueSpan::default())?;
     let short = Target::bind(&short_path, None, CueSpan::default())?;
-    let c = Coordinator::open(&dir.path().join("profile"), Default::default())?;
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
     let request = submit(&c, "long mix", 3, &long, Output::SpectralPreview)?;
     wait(&c, request, |s| s.running == 1)?;
     let lease = c.lease(&short, Output::SpectralPreview)?;
     let _ = lease.wait_preview(&|| true)?;
-    let long_status = c.status(request)?;
-    assert_eq!(long_status.running, 1, "{long_status:?}");
+    assert!(short_first(&profile, request)?);
     assert_eq!(c.activity(request, None, 1)?[0].attempt, 1);
     c.control(request, Control::Cancel)?;
     let sibling = BoundSource::open(&long_path, None)?.frames(0, 8000)?;
-    let c = Coordinator::open(&dir.path().join("shared cue profile"), Default::default())?;
+    let profile = dir.path().join("shared cue profile");
+    let c = Coordinator::open(&profile, Default::default())?;
     c.set_pressure(true);
     let request = submit(&c, "whole disc", 3, &long, Output::SpectralPreview)?;
     let lease = c.lease(&sibling, Output::SpectralPreview)?;
     c.set_pressure(false);
     let _ = lease.wait_preview(&|| true)?;
-    assert_eq!(c.status(request)?.running, 1);
+    assert!(short_first(&profile, request)?);
+    wait(&c, request, |s| s.running + s.fulfilled == 1)?;
+    assert_eq!(c.activity(request, None, 1)?[0].attempt, 1);
     c.control(request, Control::Cancel)?;
 
     Ok(())
