@@ -77,7 +77,10 @@ gpui_kit::assets::icon_assets!(
         Gem,
         Skull,
         LayoutGrid,
-        List
+        List,
+        AudioWaveform,
+        ArrowUpToLine,
+        RotateCcw
     ]
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.

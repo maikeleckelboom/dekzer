@@ -997,11 +997,10 @@ fn program_actions(
         &page,
         name.clone(),
     );
-    let menu = menu.when_some(prepare, |m, (p, label)| p.menu(m, label.into(), window, cx));
     let menu = menu.item(PopupMenuItem::new(play).on_click(move |_, _, cx| {
         let _ = table.update(cx, |t, cx| t.delegate().play_page(&page, cx));
     }));
-    match source {
+    let menu = match source {
         Some(source) => {
             let destinations = PopupMenu::build(window, cx, |m, _, cx| {
                 crate::panels::library::playlist_destinations(m, &catalog, source, name, cx)
@@ -1009,7 +1008,8 @@ fn program_actions(
             menu.item(PopupMenuItem::submenu(add, destinations))
         }
         None => menu.item(PopupMenuItem::new(add).disabled(true)),
-    }
+    };
+    menu.when_some(prepare, |menu, p| p.items(menu.separator()))
 }
 
 pub fn disc_menu(
@@ -3044,7 +3044,6 @@ impl TableDelegate for MusicTable {
         };
         let targets = self.targets(Some(ix), None);
         let prepare = self.analysis_selection(ix, &track.title);
-        let menu = menu.when_some(prepare, |menu, (p, label)| p.menu(menu, label, window, cx));
         let count = targets.len();
         let (player, catalog) = (self.player.clone(), self.catalog.clone());
         let send = {
@@ -3191,6 +3190,7 @@ impl TableDelegate for MusicTable {
             )
         })
         .separator()
+        .when_some(prepare, |menu, p| p.items(menu))
         .item(
             PopupMenuItem::new("Reveal in Folder").on_click(move |_, window, cx| {
                 let _ = browser.update(cx, |b, cx| {

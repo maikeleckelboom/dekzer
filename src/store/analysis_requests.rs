@@ -90,6 +90,23 @@ impl super::Store {
     }
 }
 
+impl super::Store {
+    /// Present tracks in registered collections: the Library scope.
+    pub(crate) fn analysis_library_tracks(&self, catalog: [u8; 16]) -> Result<u64> {
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            schema::catalog_instance(&tx)? == catalog,
+            "The Library changed"
+        );
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM tracks WHERE root_id IS NOT NULL AND present=1",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count as u64)
+    }
+}
+
 enum Membership<'a> {
     Scope(&'a Scope),
     Retry(&'a Coordinator, RequestId),
@@ -215,6 +232,8 @@ fn fill(
         "The request belongs to a different catalog"
     );
     snapshot(&mut db, Membership::Scope(&info.scope), alive)?;
+    let discovered: i64 = db.query_row("SELECT count(*) FROM locators", [], |r| r.get(0))?;
+    coordinator.note_discovered(submission, discovered as u64)?;
     resolve(&db, &info.scope, info.output, alive, |page| {
         coordinator.append_page(submission, page)
     })?;

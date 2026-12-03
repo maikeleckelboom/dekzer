@@ -1,24 +1,37 @@
-//! Dockable request management. Closing the pane drops only its observation.
-use super::{Home, Instances, Pane, PaneContent, PanelType, Router, Services};
+//! The Analysis panel: what is being analyzed now, what needs the listener,
+//! and the one whole-library command. Finished work is history and leaves
+//! the panel; each track row keeps its own result. Closing the pane drops
+//! only its observation.
+use super::{Home, Instances, Pane, PaneContent, PanelType, Router, Services, header};
 use crate::{
     analysis_observation::{
         self as observe, Observer, Query, RequestAction, Snapshot, State, WorkloadAction,
     },
-    catalog::Catalog,
-    musical_analysis::presentation::{product, scope_name, state_name},
-    theme::{materials, size},
+    catalog::{Catalog, CatalogEvent},
+    musical_analysis::presentation::{self, Preparation},
+    theme::{Materials, materials, size},
 };
-use analysis_core::{GlobalObservation, RequestId, RequestInfo, RequestObservation, Status};
+use analysis_core::{
+    ProblemTrack, RequestId, Scope, WorkloadObservation, WorkloadProgress, WorkloadsObservation,
+};
 use gpui_kit::{
+    assets::IconName,
     component::{
-        Disableable, Sizable, WindowExt,
+        Disableable, Icon, Selectable, Sizable, WindowExt,
         button::{Button, ButtonVariants},
-        h_flex, v_flex,
+        h_flex,
+        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+        tooltip::Tooltip,
+        v_flex,
     },
     prelude::*,
     *,
 };
-use std::rc::Rc;
+use std::{
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 pub(crate) static TYPE: PanelType = PanelType {
     key: "dekzer.analysis",
@@ -40,8 +53,22 @@ pub(crate) fn bind_keys(cx: &mut App) {
     }
 }
 
+/// A text command that Enter and Space activate even while global
+/// shortcuts are bound.
 pub(crate) fn action(
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    disabled: bool,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    leading_action(id, None, label, description, disabled, run)
+}
+
+/// [`action`] with a leading icon.
+fn leading_action(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
     disabled: bool,
@@ -63,6 +90,9 @@ pub(crate) fn action(
                 .ghost()
                 .xsmall()
                 .key_context("PanelIconButton")
+                .when_some(icon, |b, icon| {
+                    b.icon(Icon::new(icon).size(px(size::ICON_SMALL)))
+                })
                 .label(label)
                 .accessibility_label(description)
                 .disabled(disabled)
@@ -73,7 +103,7 @@ pub(crate) fn action(
         )
 }
 
-pub(crate) fn show(pane: &Entity<Pane>, request: Option<([u8; 16], RequestId)>, cx: &mut App) {
+pub(crate) fn show(pane: &Entity<Pane>, workload: Option<([u8; 16], RequestId)>, cx: &mut App) {
     let panel = pane
         .read(cx)
         .content
@@ -81,7 +111,55 @@ pub(crate) fn show(pane: &Entity<Pane>, request: Option<([u8; 16], RequestId)>, 
         .downcast_ref::<Entity<Panel>>()
         .cloned();
     if let Some(panel) = panel {
-        panel.update(cx, |p, cx| p.navigate(request, None, cx));
+        panel.update(cx, |p, cx| p.focus_workload(workload, cx));
+    }
+}
+
+/// Measured retained payload per analyzed track: a constant-size waveform
+/// overview dominates. Used only for the Library estimate.
+const BYTES_PER_TRACK: u64 = 448 << 10;
+const STORAGE_CHOICES: [u64; 6] = [2, 5, 10, 25, 50, 100];
+/// Rates average over this window so bursts of reuse or short files do not
+/// swing the estimate.
+const RATE_WINDOW: Duration = Duration::from_secs(120);
+const RATE_SETTLE: Duration = Duration::from_secs(20);
+
+/// Completed results of one running workload over time.
+#[derive(Default)]
+struct Rate {
+    samples: VecDeque<(Instant, u64)>,
+    /// When the result count last grew.
+    advanced: Option<Instant>,
+}
+
+impl Rate {
+    fn sample(&mut self, results: u64, now: Instant) {
+        if self.samples.back().is_some_and(|(_, r)| results < *r) {
+            self.samples.clear();
+            self.advanced = None;
+        }
+        if self.samples.back().is_none_or(|(_, r)| results > *r) {
+            self.advanced = Some(now);
+        }
+        self.samples.push_back((now, results));
+        while self
+            .samples
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > RATE_WINDOW)
+            && self.samples.len() > 2
+        {
+            self.samples.pop_front();
+        }
+    }
+
+    /// Results per second, once enough time has passed to be credible and
+    /// only while results keep arriving.
+    fn per_second(&self) -> Option<f64> {
+        let ((t0, r0), (t1, r1)) = (self.samples.front()?, self.samples.back()?);
+        let elapsed = t1.duration_since(*t0);
+        let stalled = t1.duration_since(self.advanced?) > RATE_SETTLE;
+        (elapsed >= RATE_SETTLE && r1 > r0 && !stalled)
+            .then(|| (r1 - r0) as f64 / elapsed.as_secs_f64())
     }
 }
 
@@ -89,15 +167,22 @@ struct Panel {
     catalog: Entity<Catalog>,
     router: Entity<Router>,
     focus: FocusHandle,
-    observer: Option<(Entity<Observer>, Subscription)>,
-    request: Option<([u8; 16], RequestId)>,
-    after: Option<i64>,
+    workloads: Option<(Entity<Observer>, Subscription)>,
+    problems: Option<(Entity<Observer>, Subscription)>,
+    /// The workload shown on its own, with its problem tracks.
+    focused: Option<([u8; 16], RequestId)>,
+    problems_after: Option<i64>,
     pending: bool,
     notice: Option<String>,
     presented: bool,
-    titles: std::collections::HashMap<i64, String>,
-    tracks: Vec<i64>,
+    titles: HashMap<i64, String>,
+    titled: Vec<i64>,
     lookup: Option<Task<()>>,
+    library_tracks: Option<u64>,
+    counting: Option<Task<()>>,
+    /// Counts the library again when its tracks change.
+    library_changes: Option<Subscription>,
+    rates: HashMap<i64, Rate>,
 }
 
 impl Panel {
@@ -106,92 +191,185 @@ impl Panel {
             catalog: services.catalog.clone(),
             router: services.router.clone(),
             focus: cx.focus_handle(),
-            observer: None,
-            request: None,
-            after: None,
+            workloads: None,
+            problems: None,
+            focused: None,
+            problems_after: None,
             pending: false,
             notice: None,
             presented: false,
-            titles: Default::default(),
-            tracks: Vec::new(),
+            titles: HashMap::new(),
+            titled: Vec::new(),
             lookup: None,
+            library_tracks: None,
+            counting: None,
+            library_changes: None,
+            rates: HashMap::new(),
         }
     }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.lookup.take();
-        self.tracks.clear();
-        self.titles.clear();
         if !self.presented {
-            self.observer.take();
+            self.workloads.take();
+            self.problems.take();
+            self.lookup.take();
+            self.counting.take();
+            self.library_changes.take();
             return;
         }
-        let query = match self.request {
-            Some((catalog, id)) => Query::Request {
-                catalog,
-                id,
-                after: self.after,
-            },
-            None => Query::Recent {
-                before: self.after.map(RequestId),
-            },
-        };
-        if let Some((o, _)) = &self.observer {
-            o.update(cx, |o, cx| o.replace(query, cx));
-        } else {
-            let o = Observer::open(query, cx);
-            let sub = cx.observe(&o, |panel, o, cx| {
-                panel.read_titles(o, cx);
+        if self.workloads.is_none() {
+            let o = Observer::open(Query::Workloads, cx);
+            let sub = cx.observe(&o, |panel, _, cx| {
+                panel.observed(cx);
                 cx.notify();
             });
-            self.observer = Some((o, sub));
+            self.workloads = Some((o, sub));
+            self.library_changes = Some(cx.subscribe(
+                &self.catalog.clone(),
+                |panel, _, event: &CatalogEvent, cx| {
+                    if matches!(
+                        event,
+                        CatalogEvent::Content | CatalogEvent::Changed | CatalogEvent::Structure(_)
+                    ) {
+                        panel.count_library(cx);
+                    }
+                },
+            ));
+            self.count_library(cx);
+        }
+        match self.focused {
+            Some((_, workload)) => {
+                let query = Query::Problems {
+                    workload,
+                    after: self.problems_after,
+                };
+                if let Some((o, _)) = &self.problems {
+                    o.update(cx, |o, cx| o.replace(query, cx));
+                } else {
+                    let o = Observer::open(query, cx);
+                    let sub = cx.observe(&o, |panel, _, cx| {
+                        panel.read_titles(cx);
+                        cx.notify();
+                    });
+                    self.problems = Some((o, sub));
+                }
+            }
+            None => {
+                self.problems.take();
+            }
         }
         cx.notify();
     }
-    fn read_titles(&mut self, observer: Entity<Observer>, cx: &mut Context<Self>) {
-        let Some((catalog, id)) = self.request else {
-            return;
-        };
-        let State::Ready(s) = observer.read(cx).state() else {
-            return;
-        };
-        let Snapshot::Request(r) = &s.data else {
-            return;
-        };
-        if r.request.id != id || self.catalog.read(cx).instance != Some(catalog) {
-            return;
+
+    fn focus_workload(&mut self, workload: Option<([u8; 16], RequestId)>, cx: &mut Context<Self>) {
+        self.focused = workload;
+        self.problems_after = None;
+        self.notice = None;
+        self.refresh(cx);
+    }
+
+    fn snapshot<'a>(&'a self, cx: &'a App) -> Option<&'a WorkloadsObservation> {
+        let (o, _) = self.workloads.as_ref()?;
+        match o.read(cx).state() {
+            State::Ready(s) => match &s.data {
+                Snapshot::Workloads(w) => Some(w),
+                _ => None,
+            },
+            _ => None,
         }
-        let ids: Vec<_> = r.members.iter().map(|m| m.activity.recording).collect();
-        if ids == self.tracks {
+    }
+
+    fn problem_page<'a>(&'a self, cx: &'a App) -> Option<(&'a [ProblemTrack], Option<i64>)> {
+        let (o, _) = self.problems.as_ref()?;
+        match o.read(cx).state() {
+            State::Ready(s) => match &s.data {
+                Snapshot::Problems(rows, next) => Some((rows, *next)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Sample throughput for running workloads and look up titles.
+    fn observed(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let mut live = Vec::new();
+        if let Some(s) = self.snapshot(cx) {
+            for w in &s.open {
+                let r = &w.request;
+                if r.sealed && r.control == "active" && !s.paused && !r.retry_pending {
+                    live.push((r.id.0, w.progress.results));
+                }
+            }
+        }
+        self.rates.retain(|id, _| live.iter().any(|(l, _)| l == id));
+        for (id, results) in live {
+            self.rates.entry(id).or_default().sample(results, now);
+        }
+        self.read_titles(cx);
+    }
+
+    fn read_titles(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.read(cx).instance else {
+            return;
+        };
+        let mut ids: Vec<i64> = self
+            .snapshot(cx)
+            .map(|s| {
+                s.running
+                    .iter()
+                    .filter(|r| r.key.catalog == catalog)
+                    .map(|r| r.key.track)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some((rows, _)) = self.problem_page(cx) {
+            ids.extend(rows.iter().map(|p| p.key.track));
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.truncate(analysis_core::REQUEST_OBSERVATION_PAGE);
+        if ids == self.titled || ids.iter().all(|id| self.titles.contains_key(id)) {
             return;
         }
         let Some(store) = self.catalog.read(cx).handle() else {
             return;
         };
-        self.tracks = ids.clone();
+        self.titled = ids.clone();
         let names = store.call(move |s| s.analysis_titles(catalog, &ids));
         self.lookup = Some(cx.spawn(async move |panel, cx| {
             let result = names.await;
             let _ = panel.update(cx, |p, cx| {
                 if let Ok(names) = result {
-                    p.titles = names;
+                    // Keep a small working set: running and shown tracks.
+                    if p.titles.len() > 256 {
+                        p.titles.clear();
+                    }
+                    p.titles.extend(names);
                     cx.notify();
                 }
             });
         }));
     }
 
-    fn navigate(
-        &mut self,
-        request: Option<([u8; 16], RequestId)>,
-        after: Option<i64>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request = request;
-        self.after = after;
-        self.notice = None;
-        self.refresh(cx);
+    fn count_library(&mut self, cx: &mut Context<Self>) {
+        let (Some(catalog), Some(store)) = (
+            self.catalog.read(cx).instance,
+            self.catalog.read(cx).handle(),
+        ) else {
+            return;
+        };
+        let count = store.call(move |s| s.analysis_library_tracks(catalog));
+        self.counting = Some(cx.spawn(async move |panel, cx| {
+            let result = count.await;
+            let _ = panel.update(cx, |p, cx| {
+                p.library_tracks = result.ok();
+                cx.notify();
+            });
+        }));
     }
-    fn control(&mut self, task: Task<anyhow::Result<()>>, cx: &mut Context<Self>) {
+
+    fn run(&mut self, task: Task<anyhow::Result<()>>, cx: &mut Context<Self>) {
         self.pending = true;
         self.notice = None;
         cx.notify();
@@ -202,410 +380,969 @@ impl Panel {
                 if let Err(error) = result {
                     p.notice = Some(format!("{error:#}"));
                 }
-                p.refresh(cx);
+                cx.notify();
             });
         })
         .detach();
     }
 
-    fn pager(&self, next: Option<i64>, cx: &Context<Self>) -> Div {
-        let request = self.request;
-        let mut row = h_flex().flex_wrap().gap(px(4.));
-        for (label, page) in [
-            ("First page", self.after.map(|_| None)),
-            ("Next page", next.map(Some)),
-        ] {
-            if let Some(after) = page {
-                let panel = cx.weak_entity();
-                row = row.child(action(label, label, label, false, move |_, cx| {
-                    let _ = panel.update(cx, |p, cx| p.navigate(request, after, cx));
-                }));
-            }
+    fn workload_setting(&mut self, action: WorkloadAction, cx: &mut Context<Self>) {
+        if !self.pending {
+            let task = observe::workload(action, cx);
+            self.run(task, cx);
         }
-        row
     }
 
-    fn global(&self, s: &GlobalObservation, cx: &Context<Self>) -> Div {
-        let m = *materials(cx);
-        let panel = cx.weak_entity();
-        let paused = s.paused;
-        let parallel = s.parallel;
-        let change = move |mode, cx: &mut App| {
-            let _ = panel.update(cx, |p, cx| {
-                if !p.pending {
-                    let t = observe::workload(mode, cx);
-                    p.control(t, cx);
-                }
-            });
-        };
-        let pause = change.clone();
-        let mode = if parallel {
-            "Prepare one at a time"
-        } else {
-            "Prepare in parallel"
-        };
-        let pause_label = if paused {
-            "Resume analysis"
-        } else {
-            "Pause analysis"
-        };
-        let toggles = h_flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .child(action(
-                "pause-analysis",
-                pause_label,
-                pause_label,
-                self.pending,
-                move |_, cx| pause(WorkloadAction::Pause(!paused), cx),
-            ))
-            .when(s.lane_limit > 1, |d| {
-                d.child(action(
-                    "analysis-effort",
-                    mode,
-                    mode,
-                    self.pending,
-                    move |_, cx| change(WorkloadAction::Parallel(!parallel), cx),
-                ))
-            });
-        let mut counts = Vec::new();
-        for (label, states) in [
-            ("running", &["running"][..]),
-            ("queued", &["queued", "resolving"]),
-            ("paused", &["paused"]),
-            ("need attention", &["failed", "outdated", "unavailable"]),
-            ("completed", &["fulfilled"]),
-        ] {
-            let n: u64 = s
-                .member_counts
-                .iter()
-                .filter(|c| states.contains(&c.state.as_str()))
-                .map(|c| c.members)
-                .sum();
-            if n > 0 {
-                counts.push(format!("{n} {label}"));
-            }
+    /// Change the storage limit. A higher limit also retries the work whose
+    /// tracks could not be kept, so the listener does not have to.
+    fn set_limit(&mut self, bytes: u64, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
         }
-        let heading = if paused {
-            "Background analysis paused"
-        } else if s.foreground_busy {
-            "Waiting for playback"
-        } else if s.requests.is_empty() {
-            "No preparation requests"
-        } else {
-            "Preparation requests"
-        };
-        let mut body = v_flex()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_size(px(size::TITLE))
-                    .text_color(m.text)
-                    .child(heading),
-            )
-            .when(!counts.is_empty(), |d| {
-                d.child(format!("Request tracks · {}", counts.join(" · ")))
+        let retry: Vec<_> = self
+            .snapshot(cx)
+            .filter(|s| bytes > s.storage_budget)
+            .map(|s| {
+                s.open
+                    .iter()
+                    .chain(&s.attention)
+                    .filter(|w| w.request.sealed && w.progress.attention > 0)
+                    .map(|w| (w.request.catalog, w.request.id))
+                    .collect()
             })
-            .child(toggles);
-        for (info, (label, status)) in s.requests.iter().zip(&s.request_details) {
-            let key = (info.catalog, info.id);
-            let panel = cx.weak_entity();
-            let title = label.clone().unwrap_or_else(|| scope_name(&info.scope));
-            let request = product_request(info);
-            let state = request_state(info, status);
-            body = body.child(
-                v_flex()
-                    .border_t_1()
-                    .border_color(m.line)
-                    .pt(px(6.))
-                    .child(action(
-                        ("inspect-request", info.id.0 as u64),
-                        title.clone(),
-                        format!("Open {request} for {title}"),
-                        false,
-                        move |_, cx| {
-                            let _ = panel.update(cx, |p, cx| p.navigate(Some(key), None, cx));
-                        },
-                    ))
-                    .child(format!(
-                        "{request} · {state}{}",
-                        if s.priority == Some(info.batch.unwrap_or(info.id))
-                            && (!info.sealed || status.fulfilled < status.total)
-                        {
-                            " · Next"
-                        } else {
-                            ""
-                        }
-                    )),
-            );
-        }
-        let running_jobs: u64 = s
-            .work_counts
-            .iter()
-            .filter(|w| w.state == "running")
-            .map(|w| w.jobs)
-            .sum();
-        if running_jobs > 0 {
-            body = body.child(format!("Active computations · {running_jobs}"));
-        }
-        if s.requests.is_empty() {
-            body = body.child("Choose Prepare from a track or Music Browser menu.");
-        }
-        body.child(self.pager(s.next_after.map(|id| id.0), cx))
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(m.line)
-                    .pt(px(7.))
-                    .child(format!(
-                        "{} retained · {} reclaimable\n{} logical payload budget",
-                        bytes(s.payload_bytes),
-                        bytes(s.reclaimable_bytes),
-                        bytes(s.storage_budget)
-                    )),
-            )
+            .unwrap_or_default();
+        let limit = observe::workload(WorkloadAction::StorageLimit(bytes), cx);
+        let task = cx.spawn(async move |this, cx| {
+            limit.await?;
+            for (catalog, id) in retry {
+                let retry = this.update(cx, |_, cx| {
+                    observe::control_request(catalog, id, RequestAction::Retry, cx)
+                })?;
+                retry.await?;
+            }
+            anyhow::Ok(())
+        });
+        self.run(task, cx);
     }
 
-    fn detail(&self, s: &RequestObservation, cx: &Context<Self>) -> Div {
-        let m = *materials(cx);
-        let info = &s.request;
-        let local = self.catalog.read(cx).instance == Some(info.catalog);
-        let panel = cx.weak_entity();
-        let mut body = v_flex()
-            .gap(px(7.))
-            .child(action(
-                "all-requests",
-                "All requests",
-                "Show all preparation requests",
-                false,
-                move |_, cx| {
-                    let _ = panel.update(cx, |p, cx| p.navigate(None, None, cx));
-                },
-            ))
-            .child(
-                div()
-                    .text_size(px(size::TITLE))
-                    .text_color(m.text)
-                    .child(s.label.clone().unwrap_or_else(|| scope_name(&info.scope))),
-            )
-            .child(product_request(info))
-            .when_some(s.batch_progress, |d, (completed, total)| {
-                d.child(format!("{completed} of {total} products completed"))
-            })
-            .when(info.batch.is_some(), |d| {
-                d.child("Controls apply to all products in this batch.")
-            })
-            .child(if info.sealed {
-                format!(
-                    "{} · {} of {} tracks completed",
-                    request_state(info, &s.status),
-                    s.status.fulfilled,
-                    s.status.total
-                )
-            } else {
-                format!(
-                    "{} · {} tracks found",
-                    request_state(info, &s.status),
-                    s.status.total
-                )
-            })
-            .when(s.paused, |d| d.child("Background analysis paused"));
-        if let Some(reason) = &info.resolution_error {
-            body = body.child(div().text_color(m.warning).child(reason.clone()));
+    fn analyze_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(catalog) = self.catalog.read(cx).instance {
+            Preparation::catalog(catalog, Scope::Library, "Library".into(), "Library")
+                .analyze(false, w, cx);
         }
-        let mut controls = h_flex().flex_wrap().gap(px(4.));
-        let active = info.control == "active";
-        let unfinished = info.retry_pending
-            || s.batch_unfinished
-            || !info.sealed
-            || s.status.queued + s.status.running + s.status.paused + s.status.resolving > 0;
-        let attention = info.resolution_error.is_some()
-            || s.status.failed + s.status.unavailable + s.status.outdated > 0;
-        if s.prioritized && active && unfinished {
-            body = body.child("Prioritized for preparation");
+    }
+
+    fn reveal(&self, track: i64, catalog: [u8; 16], w: &mut Window, cx: &mut App) {
+        let router = self.router.clone();
+        if let Some(browser) = router.read(cx).active() {
+            browser.update(cx, |b, cx| {
+                b.reveal_track(track, Some(catalog), &router, w, cx)
+            });
+        } else {
+            w.push_notification("Open a Music Browser to show this track.", cx);
         }
-        let choices = [
-            (
-                "Prepare next",
-                RequestAction::Prioritize,
-                active && unfinished && !s.prioritized,
-            ),
-            ("Pause", RequestAction::Pause, active && unfinished),
-            ("Resume", RequestAction::Resume, info.control == "paused"),
-            (
-                "Retry",
-                RequestAction::Retry,
-                (attention && (!info.retry_pending || info.resolution_error.is_some()))
-                    || info.control == "canceled",
-            ),
-            (
-                "Cancel",
-                RequestAction::Cancel,
-                info.control != "canceled" && unfinished,
-            ),
-            (
-                "Release request",
-                RequestAction::Release,
-                !unfinished || info.control == "canceled",
-            ),
-        ];
-        for (label, cmd, shown) in choices {
-            if !shown {
+    }
+}
+
+fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn tracks(n: u64) -> String {
+    if n == 1 {
+        "1 track".into()
+    } else {
+        format!("{} tracks", count(n))
+    }
+}
+
+/// Sizes in the binary units Windows Explorer labels GB and MB.
+fn gigabytes(bytes: u64) -> String {
+    let gb = bytes as f64 / (1u64 << 30) as f64;
+    if gb >= 10. {
+        format!("{gb:.0} GB")
+    } else if gb >= 0.1 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64)
+    }
+}
+
+fn remaining(seconds: f64) -> String {
+    let minutes = (seconds / 60.).round() as u64;
+    if seconds < 60. {
+        "less than a minute left".into()
+    } else if minutes < 60 {
+        format!("about {minutes} min left")
+    } else {
+        let hours = seconds / 3600.;
+        if hours < 10. {
+            format!("about {hours:.1} h left")
+        } else {
+            format!("about {hours:.0} h left")
+        }
+    }
+}
+
+/// The workload's phase, in the listener's terms.
+fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
+    let p = &w.progress;
+    let r = &w.request;
+    if !r.sealed {
+        if r.control == "paused" || s.paused {
+            return format!("Paused · {} found", count(p.tracks));
+        }
+        return match p.discovered {
+            Some(total) => format!("Finding tracks · {} of {}", count(p.tracks), count(total)),
+            None if p.tracks > 0 => format!("Finding tracks · {} found", count(p.tracks)),
+            None => "Finding tracks…".into(),
+        };
+    }
+    if r.retry_pending {
+        return "Checking files again…".into();
+    }
+    // Products finish in passes: waveforms first, summaries in pages behind
+    // them. The share of finished products moves steadily; whole tracks
+    // follow in the facts below.
+    let done = format!(
+        "{} · {}%",
+        tracks(p.tracks),
+        (fraction(p, true) * 100.).floor() as u32
+    );
+    if r.control == "paused" || s.paused {
+        format!("Paused · {done}")
+    } else if p.running > 0 {
+        format!("Analyzing {done}")
+    } else if s.foreground_busy {
+        format!("Waiting for playback · {done}")
+    } else if p.waiting > 0 {
+        format!("Waiting · {done}")
+    } else {
+        done
+    }
+}
+
+/// Whether another analyzed track would still fit.
+fn storage_full(s: &WorkloadsObservation) -> bool {
+    s.payload_bytes.saturating_add(BYTES_PER_TRACK) > s.storage_budget
+}
+
+fn fraction(p: &WorkloadProgress, sealed: bool) -> f32 {
+    if !sealed {
+        return match p.discovered {
+            Some(total) if total > 0 => p.tracks as f32 / total as f32,
+            _ => 0.,
+        };
+    }
+    // Products that cannot be made are problems, not remaining work.
+    let possible = p.results + p.results_pending;
+    if possible == 0 {
+        return 0.;
+    }
+    p.results as f32 / possible as f32
+}
+
+fn bar(f: f32, m: &Materials, tone: Hsla) -> Div {
+    div()
+        .h(px(3.))
+        .w_full()
+        .rounded(px(1.5))
+        .bg(m.control)
+        .child(
+            div()
+                .h_full()
+                .rounded(px(1.5))
+                .w(relative(f.clamp(0., 1.)))
+                .bg(tone),
+        )
+}
+
+/// Storage limits to offer; `above` keeps only those that add room.
+fn limit_menu(
+    panel: WeakEntity<Panel>,
+    budget: u64,
+    above: bool,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |mut menu, _, _| {
+        for gb in STORAGE_CHOICES {
+            let bytes = gb << 30;
+            if above && bytes <= budget {
                 continue;
             }
-            let panel = cx.weak_entity();
-            let info = info.clone();
-            controls = controls.child(action(
-                label,
-                label,
-                format!("{label} for request {}", info.id.0),
-                self.pending || !local,
-                move |_, cx| {
-                    let _ = panel.update(cx, |p, cx| {
-                        if p.pending {
-                            return;
-                        }
-                        let t = observe::control_request(&info, cmd, cx);
-                        if matches!(cmd, RequestAction::Release) {
-                            p.request = None;
-                            p.after = None;
-                        }
-                        p.control(t, cx);
+            let panel = panel.clone();
+            menu = menu.item(
+                PopupMenuItem::new(format!("{gb} GB"))
+                    .checked(budget == bytes)
+                    .on_click(move |_, _, cx| {
+                        let _ = panel.update(cx, |p, cx| p.set_limit(bytes, cx));
+                    }),
+            );
+        }
+        menu
+    }
+}
+
+/// Text that opens something, reachable by Tab and activated by click,
+/// Enter or Space. The transparent border becomes the focus line without
+/// shifting the text.
+fn link(
+    d: Stateful<Div>,
+    label: String,
+    m: &Materials,
+    run: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let run = Rc::new(run);
+    let click = run.clone();
+    let line = m.focus_line();
+    d.role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .key_context("AnalysisControl")
+        .on_action(move |_: &ActivateAnalysisControl, _, cx| {
+            cx.stop_propagation();
+            run(cx);
+        })
+        .on_click(move |_, _, cx| click(cx))
+        .cursor_pointer()
+        .mx(px(-3.))
+        .px(px(2.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(|d| d.border_color(line))
+}
+
+fn icon_action(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    m: &Materials,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .ghost()
+        .size(px(26.))
+        .key_context("PanelIconButton")
+        .icon(
+            Icon::new(icon)
+                .size(px(size::ICON_SMALL))
+                .text_color(m.text_muted),
+        )
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .disabled(disabled)
+        .on_click(move |_, w, cx| {
+            cx.stop_propagation();
+            run(w, cx)
+        })
+}
+
+impl Panel {
+    /// One unfinished workload: its name, phase, progress and controls.
+    fn workload(
+        &self,
+        w: &WorkloadObservation,
+        s: &WorkloadsObservation,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let m = *materials(cx);
+        let p = &w.progress;
+        let r = &w.request;
+        let id = r.id.0 as u64;
+        let name = presentation::workload_name(r, w.label.as_deref());
+        let paused = r.control == "paused";
+        let library = r.scope == Scope::Library;
+        let panel = cx.weak_entity();
+        let control = |action: RequestAction| {
+            let panel = panel.clone();
+            let id = r.id;
+            move |_: &mut Window, cx: &mut App| {
+                let _ = panel.update(cx, |p, cx| {
+                    let found = p.snapshot(cx).and_then(|s| {
+                        s.open
+                            .iter()
+                            .chain(&s.attention)
+                            .find(|w| w.request.id == id)
+                            .map(|w| (w.request.catalog, w.request.id))
                     });
+                    if let Some((catalog, id)) = found
+                        && !p.pending
+                    {
+                        let task = observe::control_request(catalog, id, action, cx);
+                        p.run(task, cx);
+                    }
+                });
+            }
+        };
+        let mut controls = h_flex().flex_shrink_0().gap(px(2.));
+        if !library && !w.prioritized && !paused {
+            controls = controls.child(icon_action(
+                ("analysis-next", id),
+                IconName::ArrowUpToLine,
+                format!("Analyze {name} Next"),
+                self.pending,
+                &m,
+                control(RequestAction::Prioritize),
+            ));
+        }
+        controls = controls
+            .child(if paused {
+                icon_action(
+                    ("analysis-resume", id),
+                    IconName::Play,
+                    format!("Resume {name}"),
+                    self.pending,
+                    &m,
+                    control(RequestAction::Resume),
+                )
+            } else {
+                icon_action(
+                    ("analysis-pause", id),
+                    IconName::Pause,
+                    format!("Pause {name}"),
+                    self.pending,
+                    &m,
+                    control(RequestAction::Pause),
+                )
+            })
+            .child(icon_action(
+                ("analysis-cancel", id),
+                IconName::X,
+                format!("Stop analyzing {name}"),
+                self.pending,
+                &m,
+                control(RequestAction::Cancel),
+            ));
+        let focus = (r.catalog, r.id);
+        let open = panel.clone();
+        let title = div()
+            .id(("analysis-workload", id))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(size::TEXT))
+            .text_color(m.text)
+            .when(!expanded, |d| {
+                link(d, format!("Show {name}"), &m, move |cx| {
+                    let _ = open.update(cx, |p, cx| p.focus_workload(Some(focus), cx));
+                })
+                .hover(|d| d.text_color(m.accent))
+            })
+            .child(name.clone());
+        let mut facts = Vec::new();
+        // Whole tracks lag the products, so a leading zero would contradict
+        // the moving percentage.
+        if r.sealed && p.complete > 0 {
+            facts.push(format!("{} ready", count(p.complete)));
+        }
+        if p.reused > 0 {
+            facts.push(format!("{} reused", count(p.reused)));
+        }
+        if p.attention > 0 {
+            facts.push(format!("{} need attention", count(p.attention)));
+        }
+        // Results that cannot be kept make any estimate meaningless.
+        let full = p.attention > 0 && storage_full(s);
+        let rate = self.rates.get(&r.id.0).and_then(Rate::per_second);
+        if let Some(rate) = rate
+            && !full
+            && r.sealed
+            && !paused
+            && !s.paused
+        {
+            let per_track = w.products.len().max(1) as f64;
+            let pending = p.results_pending;
+            let per_minute = rate * 60. / per_track;
+            facts.push(if per_minute >= 1. {
+                format!("{per_minute:.0} tracks/min")
+            } else {
+                format!("{:.1} tracks/min", per_minute)
+            });
+            if pending > 0 && p.waiting + p.running > 0 {
+                facts.push(remaining(pending as f64 / rate));
+            }
+        }
+        let now: Vec<String> = s
+            .running
+            .iter()
+            .filter(|t| t.workload == r.id)
+            .filter_map(|t| self.titles.get(&t.key.track).cloned())
+            .take(if expanded { 4 } else { 1 })
+            .collect();
+        let tone = if paused || s.paused {
+            m.text_faint
+        } else {
+            m.accent
+        };
+        v_flex()
+            .gap(px(5.))
+            .py(px(size::GAP))
+            .child(
+                h_flex()
+                    .gap(px(size::GAP))
+                    .items_center()
+                    .child(title)
+                    .when(w.prioritized, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(size::LABEL))
+                                .text_color(m.accent)
+                                .child("Next"),
+                        )
+                    })
+                    .child(controls),
+            )
+            .child(div().truncate().child(phase(w, s)))
+            .child(bar(fraction(p, r.sealed), &m, tone))
+            .when(!facts.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(size::LABEL))
+                        .text_color(m.text_faint)
+                        .child(facts.join(" · ")),
+                )
+            })
+            .when(!now.is_empty() && !paused && !s.paused, |d| {
+                d.child(
+                    div()
+                        .truncate()
+                        .text_size(px(size::LABEL))
+                        .text_color(m.text_faint)
+                        .child(format!("Now: {}", now.join(", "))),
+                )
+            })
+            .when(full && !paused && !s.paused, |d| {
+                d.child(self.storage_warning(s, id, cx))
+            })
+            .when_some(r.resolution_error.clone(), |d, reason| {
+                d.child(
+                    div()
+                        .text_color(m.warning)
+                        .child("The music could not be read.")
+                        .id(("analysis-resolution", id))
+                        .tooltip(move |w, cx| Tooltip::new(reason.clone()).build(w, cx)),
+                )
+            })
+    }
+
+    /// Shown on work that is losing results to the storage limit, with the
+    /// command that fixes it.
+    fn storage_warning(&self, s: &WorkloadsObservation, id: u64, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        h_flex()
+            .gap(px(size::GAP))
+            .items_center()
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(size::ICON_SMALL))
+                    .text_color(m.warning),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(m.text)
+                    .child("Storage is full"),
+            )
+            .child(
+                Button::new(("analysis-raise-limit", id))
+                    .ghost()
+                    .xsmall()
+                    .key_context("PanelIconButton")
+                    .label("Raise Limit")
+                    .accessibility_label("Raise the storage limit and retry")
+                    .disabled(self.pending)
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        limit_menu(cx.weak_entity(), s.storage_budget, true),
+                    ),
+            )
+    }
+
+    /// A settled workload with tracks that could not be analyzed.
+    fn attention(&self, w: &WorkloadObservation, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        let r = &w.request;
+        let id = r.id.0 as u64;
+        let name = presentation::workload_name(r, w.label.as_deref());
+        let n = if r.resolution_error.is_some() {
+            "The music could not be read".to_owned()
+        } else {
+            format!("{} could not be analyzed", tracks(w.progress.attention))
+        };
+        let (catalog, request) = (r.catalog, r.id);
+        let panel = cx.weak_entity();
+        let control = move |action: RequestAction| {
+            let panel = panel.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = panel.update(cx, |p, cx| {
+                    if !p.pending {
+                        let task = observe::control_request(catalog, request, action, cx);
+                        p.run(task, cx);
+                    }
+                });
+            }
+        };
+        let open = cx.weak_entity();
+        h_flex()
+            .gap(px(size::GAP))
+            .py(px(6.))
+            .items_center()
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(size::ICON_SMALL))
+                    .text_color(m.warning),
+            )
+            .child(
+                link(
+                    v_flex().id(("analysis-problems", id)).flex_1().min_w_0(),
+                    format!("Show problems in {name}"),
+                    &m,
+                    move |cx| {
+                        let _ =
+                            open.update(cx, |p, cx| p.focus_workload(Some((catalog, request)), cx));
+                    },
+                )
+                .child(div().truncate().text_color(m.text).child(name.clone()))
+                .child(div().truncate().text_size(px(size::LABEL)).child(n)),
+            )
+            .child(icon_action(
+                ("analysis-retry", id),
+                IconName::RotateCcw,
+                format!("Retry {name}"),
+                self.pending,
+                &m,
+                control(RequestAction::Retry),
+            ))
+            .child(icon_action(
+                ("analysis-dismiss", id),
+                IconName::X,
+                format!("Dismiss problems in {name}"),
+                self.pending,
+                &m,
+                control(RequestAction::Cancel),
+            ))
+    }
+
+    /// The whole-library command, or the library workload while it runs.
+    fn library(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        if let Some(w) = s.open.iter().find(|w| w.request.scope == Scope::Library) {
+            return self.workload(w, s, false, cx);
+        }
+        let panel = cx.weak_entity();
+        let estimate = self.library_tracks.map(|n| n * BYTES_PER_TRACK);
+        let over = estimate.is_some_and(|e| e > s.storage_budget);
+        let line = match self.library_tracks {
+            Some(n) => format!("{} · already analyzed tracks are reused", tracks(n)),
+            None => "Prepare every track in your collections.".into(),
+        };
+        v_flex()
+            .gap(px(6.))
+            .py(px(size::GAP))
+            .child(
+                div()
+                    .text_size(px(size::TEXT))
+                    .text_color(m.text)
+                    .child("Library"),
+            )
+            .child(div().child(line))
+            .when_some(estimate.filter(|_| over), |d, e| {
+                d.child(div().text_color(m.warning).child(format!(
+                    "Needs about {}; the storage limit is {}.",
+                    gigabytes(e),
+                    gigabytes(s.storage_budget)
+                )))
+            })
+            .child(
+                h_flex().child(
+                    Button::new("analyze-library")
+                        .small()
+                        .key_context("PanelIconButton")
+                        .icon(Icon::new(IconName::AudioWaveform).size(px(size::ICON_SMALL)))
+                        .label("Analyze Library")
+                        .disabled(self.pending || self.catalog.read(cx).instance.is_none())
+                        .on_click(move |_, w, cx| {
+                            let _ = panel.update(cx, |p, cx| p.analyze_library(w, cx));
+                        }),
+                ),
+            )
+    }
+
+    fn storage(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        let used = s.payload_bytes as f32 / s.storage_budget.max(1) as f32;
+        let full = used >= 0.9;
+        let panel = cx.weak_entity();
+        let budget = s.storage_budget;
+        let label = format!(
+            "Storage · {} of {}",
+            gigabytes(s.payload_bytes),
+            gigabytes(s.storage_budget)
+        );
+        v_flex()
+            .gap(px(4.))
+            .pt(px(size::GAP))
+            .border_t_1()
+            .border_color(m.line)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(size::GAP))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if full { m.warning } else { m.text_faint })
+                            .child(label),
+                    )
+                    .child(
+                        Button::new("analysis-storage-limit")
+                            .ghost()
+                            .xsmall()
+                            .key_context("PanelIconButton")
+                            .label("Limit")
+                            .accessibility_label("Change the storage limit")
+                            .dropdown_menu_with_anchor(
+                                Anchor::TopRight,
+                                limit_menu(panel, budget, false),
+                            ),
+                    ),
+            )
+            .child(bar(used, &m, if full { m.warning } else { m.text_faint }))
+    }
+
+    fn header(&self, s: Option<&WorkloadsObservation>, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        let (summary, detail) = match s {
+            None => ("Analysis".to_owned(), String::new()),
+            Some(s) if s.paused => ("Paused".into(), String::new()),
+            Some(s) if s.open.is_empty() => ("Nothing in progress".into(), String::new()),
+            Some(s) => (
+                {
+                    let held = s
+                        .open
+                        .iter()
+                        .filter(|w| w.request.control == "paused")
+                        .count();
+                    match (s.open.len() - held, held) {
+                        (active, 0) => format!("{active} in progress"),
+                        (0, held) => format!("{held} paused"),
+                        (active, held) => format!("{active} in progress · {held} paused"),
+                    }
+                },
+                if s.foreground_busy {
+                    "Waiting for playback".into()
+                } else {
+                    String::new()
+                },
+            ),
+        };
+        let paused = s.is_some_and(|s| s.paused);
+        let parallel = s.map(|s| (s.parallel, s.lane_limit > 1));
+        let panel = cx.weak_entity();
+        let toggle = panel.clone();
+        let pause_label = if paused {
+            "Resume All Analysis"
+        } else {
+            "Pause All Analysis"
+        };
+        header::panel_header()
+            .child(header::summary(summary, &m))
+            .child(header::detail(detail, &m))
+            .child(
+                header::icon_button("analysis-pause-all")
+                    .icon(
+                        Icon::new(if paused {
+                            IconName::Play
+                        } else {
+                            IconName::Pause
+                        })
+                        .size(px(size::ICON))
+                        .text_color(m.text_muted),
+                    )
+                    .accessibility_label(pause_label)
+                    .tooltip(pause_label)
+                    .selected(paused)
+                    .disabled(s.is_none() || self.pending)
+                    .on_click(move |_, _, cx| {
+                        let _ = toggle.update(cx, |p, cx| {
+                            p.workload_setting(WorkloadAction::Pause(!paused), cx)
+                        });
+                    }),
+            )
+            .when_some(parallel.filter(|(_, possible)| *possible), |d, (on, _)| {
+                d.child(
+                    header::icon_button("analysis-menu")
+                        .icon(
+                            Icon::new(IconName::Ellipsis)
+                                .size(px(size::ICON))
+                                .text_color(m.text_muted),
+                        )
+                        .accessibility_label("Analysis options")
+                        .tooltip("Analysis options")
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                            let panel = panel.clone();
+                            menu.item(
+                                PopupMenuItem::new("Use More Processor Cores")
+                                    .checked(on)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = panel.update(cx, |p, cx| {
+                                            p.workload_setting(WorkloadAction::Parallel(!on), cx)
+                                        });
+                                    }),
+                            )
+                        }),
+                )
+            })
+    }
+
+    fn overview(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        let others: Vec<_> = s
+            .open
+            .iter()
+            .filter(|w| w.request.scope != Scope::Library)
+            .collect();
+        let section = |label: &str| {
+            div()
+                .pt(px(size::SECTION - size::GAP))
+                .text_size(px(size::LABEL))
+                .text_color(m.text_faint)
+                .child(label.to_owned())
+        };
+        let mut body = v_flex().child(self.library(s, cx));
+        if !others.is_empty() {
+            body = body.child(section("In progress"));
+            for w in others {
+                body = body.child(
+                    div()
+                        .border_t_1()
+                        .border_color(m.line)
+                        .child(self.workload(w, s, false, cx)),
+                );
+            }
+        }
+        if !s.attention.is_empty() {
+            body = body.child(section("Needs attention"));
+            for w in &s.attention {
+                body = body.child(self.attention(w, cx));
+            }
+        }
+        body.child(div().h(px(size::SECTION)))
+            .child(self.storage(s, cx))
+    }
+
+    /// One workload on its own: its progress and the tracks that need the
+    /// listener, with their reasons.
+    fn detail(&self, s: &WorkloadsObservation, id: RequestId, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
+        let panel = cx.weak_entity();
+        let back = leading_action(
+            "analysis-back",
+            Some(IconName::ChevronLeft),
+            "All Analysis",
+            "Show all analysis",
+            false,
+            move |_, cx| {
+                let _ = panel.update(cx, |p, cx| p.focus_workload(None, cx));
+            },
+        );
+        let found = s
+            .open
+            .iter()
+            .chain(&s.attention)
+            .find(|w| w.request.id == id);
+        let mut body = v_flex().gap(px(4.)).child(h_flex().child(back));
+        let Some(w) = found else {
+            return body.child("This work is finished.");
+        };
+        let open = s.open.iter().any(|o| o.request.id == id);
+        body = body.child(if open {
+            self.workload(w, s, true, cx)
+        } else {
+            self.attention(w, cx)
+        });
+        // Products finish in passes, so a track count alone can stand still
+        // while waveforms or summaries advance.
+        if w.request.sealed {
+            body = body.child(w.products.iter().fold(
+                v_flex().gap(px(2.)).pb(px(size::GAP)),
+                |list, p| {
+                    list.child(
+                        h_flex()
+                            .gap(px(size::GAP))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(presentation::product(p.output)),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(m.text_faint)
+                                    .child(format!("{} of {}", count(p.ready), count(p.total))),
+                            ),
+                    )
                 },
             ));
         }
-        body = body.child(controls);
-        if !local {
-            body = body.child("This request belongs to another library.");
+        let Some((rows, next)) = self.problem_page(cx) else {
+            return body;
+        };
+        if rows.is_empty() {
+            return body;
         }
-        for member in &s.members {
-            let activity = &member.activity;
-            let track = activity.recording;
-            let catalog = info.catalog;
-            let router = self.router.clone();
+        body = body.child(
+            div()
+                .pt(px(size::GAP))
+                .text_size(px(size::LABEL))
+                .text_color(m.text_faint)
+                .child("Could not be analyzed"),
+        );
+        let local = self.catalog.read(cx).instance == Some(w.request.catalog);
+        for problem in rows {
+            let track = problem.key.track;
+            let catalog = problem.key.catalog;
             let name = self
                 .titles
                 .get(&track)
                 .cloned()
-                .unwrap_or_else(|| format!("Track {track}"));
+                .unwrap_or_else(|| "Reading…".into());
+            let reason = presentation::problem(&problem.state, problem.detail.as_deref());
+            let detail = problem.detail.clone().unwrap_or_default();
+            let panel = cx.weak_entity();
             body = body.child(
                 h_flex()
-                    .gap(px(6.))
-                    .flex_wrap()
+                    .id(("analysis-problem", track as u64))
+                    .gap(px(size::GAP))
+                    .items_center()
                     .border_t_1()
                     .border_color(m.line)
-                    .child(action(
+                    .py(px(2.))
+                    .child(div().flex_1().min_w_0().child(action(
                         ("reveal-analysis", track as u64),
                         name.clone(),
-                        format!("Show {name} in Music Browser"),
+                        format!("Show {name} in the Music Browser"),
                         !local,
                         move |w, cx| {
-                            if let Some(browser) = router.read(cx).active() {
-                                browser.update(cx, |b, cx| {
-                                    b.reveal_track(track, Some(catalog), &router, w, cx)
-                                });
-                            } else {
-                                w.push_notification("Open a Music Browser to show this track.", cx);
-                            }
+                            let _ = panel.update(cx, |p, cx| p.reveal(track, catalog, w, cx));
                         },
-                    ))
-                    .child(state_name(&activity.state)),
+                    )))
+                    .child(
+                        div()
+                            .id(("analysis-reason", track as u64))
+                            .flex_shrink_0()
+                            .text_size(px(size::LABEL))
+                            .text_color(m.text_faint)
+                            .child(reason)
+                            .when(!detail.is_empty(), |d| {
+                                d.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                            }),
+                    ),
             );
-            if let Some(detail) = &activity.detail {
-                body = body.child(detail.clone());
-            }
         }
-        body.child(self.pager(s.next_after, cx))
+        if let Some(after) = next {
+            let panel = cx.weak_entity();
+            body = body.child(h_flex().child(action(
+                "analysis-more-problems",
+                "More",
+                "Show more tracks that could not be analyzed",
+                false,
+                move |_, cx| {
+                    let _ = panel.update(cx, |p, cx| {
+                        p.problems_after = Some(after);
+                        p.refresh(cx);
+                    });
+                },
+            )));
+        }
+        body
     }
-}
-
-fn product_request(info: &RequestInfo) -> String {
-    match info.batch {
-        Some(id) => format!("Analyze All {} · {}", id.0, product(info.output)),
-        None => format!("Request {} · {}", info.id.0, product(info.output)),
-    }
-}
-
-fn bytes(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else if n < 1024 * 1024 {
-        format!("{:.1} KiB", n as f64 / 1024.)
-    } else if n < 1024 * 1024 * 1024 {
-        format!("{:.1} MiB", n as f64 / (1024. * 1024.))
-    } else {
-        format!("{:.1} GiB", n as f64 / (1024. * 1024. * 1024.))
-    }
-}
-
-fn request_state(r: &RequestInfo, s: &Status) -> String {
-    if r.control == "canceled" {
-        return "Canceled".into();
-    }
-    if r.resolution_error.is_some() {
-        return "Resolution failed".into();
-    }
-    if r.control == "paused" {
-        return "Paused".into();
-    }
-    if r.retry_pending {
-        return "Reconciling".into();
-    }
-    if !r.sealed {
-        return "Resolving".into();
-    }
-    if s.failed + s.unavailable + s.outdated > 0 {
-        return "Needs attention".into();
-    }
-    if s.total == 0 {
-        return "Empty scope".into();
-    }
-    if s.fulfilled == s.total {
-        return "Completed".into();
-    }
-    if s.running > 0 {
-        return "Preparing".into();
-    }
-    "Queued".into()
 }
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
-        let state = self.observer.as_ref().map(|(o, _)| o.read(cx).state());
-        let content = match state {
-            Some(State::Ready(s)) => match &s.data {
-                Snapshot::Global(g) => self.global(g, cx),
-                Snapshot::Request(r) => self.detail(r, cx),
-                _ => v_flex(),
+        let state = self.workloads.as_ref().map(|(o, _)| o.read(cx).state());
+        let snapshot = self.snapshot(cx);
+        let content = match (state, snapshot) {
+            (_, Some(s)) => match self.focused {
+                Some((_, id)) => self.detail(s, id, cx),
+                None => self.overview(s, cx),
             },
-            Some(State::Unavailable(error)) => {
+            (Some(State::Unavailable(error)), _) => {
                 let panel = cx.weak_entity();
-                v_flex().child(error.clone()).child(action(
-                    "refresh-analysis",
-                    "Refresh",
-                    "Refresh analysis status",
-                    false,
-                    move |_, cx| {
-                        let _ = panel.update(cx, |p, cx| p.refresh(cx));
-                    },
-                ))
+                let error = error.clone();
+                v_flex()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id("analysis-unavailable")
+                            .child("Analysis is unavailable.")
+                            .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx)),
+                    )
+                    .child(h_flex().child(action(
+                        "refresh-analysis",
+                        "Try Again",
+                        "Read analysis status again",
+                        false,
+                        move |_, cx| {
+                            let _ = panel.update(cx, |p, cx| {
+                                p.workloads.take();
+                                p.refresh(cx);
+                            });
+                        },
+                    )))
             }
-            _ => v_flex().child("Reading preparation requests…"),
+            _ => v_flex().child("Reading…"),
         };
         v_flex()
-            .id("analysis-content")
+            .id("analysis-panel")
             .track_focus(&self.focus)
             .size_full()
             .min_h_0()
-            .overflow_y_scroll()
             .bg(m.canvas)
-            .p(px(size::INSET))
             .text_size(px(size::TEXT_SMALL))
             .text_color(m.text_muted)
-            .children(self.notice.clone())
-            .child(content)
+            .child(self.header(snapshot, cx))
+            .child(
+                v_flex()
+                    .id("analysis-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(size::INSET))
+                    .pb(px(size::INSET))
+                    .child(
+                        // A dedicated workspace keeps lines short enough to read.
+                        v_flex()
+                            .w_full()
+                            .max_w(px(560.))
+                            .children(
+                                self.notice
+                                    .clone()
+                                    .map(|n| div().py(px(4.)).text_color(m.warning).child(n)),
+                            )
+                            .child(content),
+                    ),
+            )
     }
 }
 
@@ -629,5 +1366,33 @@ impl PaneContent for Entity<Panel> {
                 p.refresh(cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Instant, Rate, count, gigabytes, remaining, tracks};
+
+    #[test]
+    fn numbers_and_estimates_read_plainly() {
+        assert_eq!(count(1234567), "1,234,567");
+        assert_eq!(tracks(1), "1 track");
+        assert_eq!(gigabytes(2 << 30), "2.0 GB");
+        assert_eq!(gigabytes(22 << 30), "22 GB");
+        assert_eq!(remaining(30.), "less than a minute left");
+        assert_eq!(remaining(185.), "about 3 min left");
+        assert_eq!(remaining(5400.), "about 1.5 h left");
+        let mut rate = Rate::default();
+        let start = Instant::now();
+        rate.sample(0, start);
+        assert_eq!(rate.per_second(), None);
+        rate.sample(60, start + Duration::from_secs(30));
+        assert_eq!(rate.per_second(), Some(2.));
+        // Results that stop arriving withdraw the estimate.
+        rate.sample(60, start + Duration::from_secs(55));
+        assert_eq!(rate.per_second(), None);
+        // A restarted workload starts a new estimate.
+        rate.sample(10, start + Duration::from_secs(56));
+        assert_eq!(rate.per_second(), None);
     }
 }

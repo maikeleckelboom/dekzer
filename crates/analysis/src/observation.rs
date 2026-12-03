@@ -681,23 +681,8 @@ impl Coordinator {
         &self,
         after: Option<RequestId>,
     ) -> Result<Observation<GlobalObservation>> {
-        self.global_page(after, false)
-    }
-
-    pub fn observe_recent(
-        &self,
-        before: Option<RequestId>,
-    ) -> Result<Observation<GlobalObservation>> {
-        self.global_page(before, true)
-    }
-
-    fn global_page(
-        &self,
-        cursor: Option<RequestId>,
-        newest: bool,
-    ) -> Result<Observation<GlobalObservation>> {
         self.aggregate_observation(true, |db| {
-            let mut requests = requests::page(db, cursor, REQUEST_OBSERVATION_PAGE + 1,newest)?;
+            let mut requests = requests::list(db, after, REQUEST_OBSERVATION_PAGE + 1)?;
             let next_after = next_page(&mut requests, REQUEST_OBSERVATION_PAGE, |row| row.id);
             let request_counts = db
                 .prepare_cached(

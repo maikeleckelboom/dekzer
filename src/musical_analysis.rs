@@ -46,6 +46,31 @@ impl Settings {
     }
 }
 
+/// Record a new storage limit in the profile's settings, keeping every other
+/// setting as written. The file is replaced atomically.
+fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
+    let path = profile.join("analysis-settings.json");
+    Settings::read(profile)?;
+    let mut value = match std::fs::read(&path) {
+        Ok(text) => serde_json::from_slice(&text)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => return Err(error).with_context(|| path.display().to_string()),
+    };
+    let settings = value
+        .as_object_mut()
+        .context("Analysis settings must be an object")?;
+    let limits = settings
+        .entry("limits")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .context("Analysis limits must be an object")?;
+    limits.insert("storage_bytes".into(), bytes.into());
+    let staged = profile.join("analysis-settings.json.next");
+    std::fs::write(&staged, serde_json::to_vec_pretty(&value)?)?;
+    std::fs::rename(&staged, &path)?;
+    Ok(())
+}
+
 pub(crate) fn limits(profile: &Path) -> Result<Limits> {
     Ok(Settings::read(profile)?.limits)
 }
@@ -406,5 +431,15 @@ mod tests {
         assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
         std::fs::write(&file, b"{\"unknown\":true}").unwrap();
         assert!(Settings::read(profile.path()).is_err());
+        std::fs::write(
+            &file,
+            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
+        )
+        .unwrap();
+        persist_storage_limit(profile.path(), 5 << 30).unwrap();
+        let settings = Settings::read(profile.path()).unwrap();
+        assert_eq!(settings.limits.storage_bytes, 5 << 30);
+        assert_eq!(settings.limits.chapter_window, 1);
+        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
     }
 }

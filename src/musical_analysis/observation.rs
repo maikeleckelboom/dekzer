@@ -5,8 +5,8 @@ mod tests;
 use super::AnalysisHost;
 use crate::store::{Ticket, TrackId, analysis_requests};
 use analysis_core::{
-    Control, Coordinator, GlobalObservation, Observation, Output, RequestId, RequestInfo,
-    RequestObservation, Scope, TrackKey, TrackObservation,
+    Control, Coordinator, Observation, Output, ProblemTrack, RequestId, Scope, TrackKey,
+    TrackObservation, WorkloadsObservation,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Task};
@@ -24,15 +24,11 @@ pub enum Query {
         before: Option<RequestId>,
         page_size: usize,
     },
-    Recent {
-        before: Option<RequestId>,
-    },
-    Global {
-        after: Option<RequestId>,
-    },
-    Request {
-        catalog: [u8; 16],
-        id: RequestId,
+    /// Unfinished work, settled problems and the tracks computing now.
+    Workloads,
+    /// One page of tracks in a workload that need attention.
+    Problems {
+        workload: RequestId,
         after: Option<TrackId>,
     },
 }
@@ -40,8 +36,8 @@ pub enum Query {
 pub enum Snapshot {
     Summary(Vec<analysis_core::TrackSummary>),
     Tracks(Vec<TrackObservation>),
-    Global(GlobalObservation),
-    Request(RequestObservation),
+    Workloads(WorkloadsObservation),
+    Problems(Vec<ProblemTrack>, Option<TrackId>),
 }
 
 pub enum State {
@@ -189,8 +185,9 @@ impl Query {
     fn interval(&self) -> Duration {
         match self {
             Self::Tracks { .. } | Self::Summary { .. } => Duration::from_millis(200),
-            Self::Request { .. } => Duration::from_secs(1),
-            Self::Global { .. } | Self::Recent { .. } => Duration::from_secs(3),
+            // Event-maintained counters keep a library-wide workload cheap.
+            Self::Workloads => Duration::from_secs(1),
+            Self::Problems { .. } => Duration::from_secs(2),
         }
     }
 
@@ -218,15 +215,10 @@ impl Query {
                 coordinator.observe_tracks(*catalog, tracks, *before, *page_size)?,
                 Snapshot::Tracks,
             ),
-            Self::Recent { before } => {
-                project(coordinator.observe_recent(*before)?, Snapshot::Global)
-            }
-            Self::Global { after } => {
-                project(coordinator.observe_global(*after)?, Snapshot::Global)
-            }
-            Self::Request { catalog, id, after } => project(
-                coordinator.observe_request(*catalog, *id, *after)?,
-                Snapshot::Request,
+            Self::Workloads => project(coordinator.observe_workloads()?, Snapshot::Workloads),
+            Self::Problems { workload, after } => project(
+                coordinator.observe_problems(*workload, *after)?,
+                |(rows, next)| Snapshot::Problems(rows, next),
             ),
         })
     }
@@ -238,7 +230,6 @@ pub enum RequestAction {
     Resume,
     Cancel,
     Retry,
-    Release,
     Prioritize,
 }
 
@@ -264,7 +255,6 @@ pub fn submit_track(
 
 pub(crate) fn admit(
     target: super::presentation::Preparation,
-    output: Option<Output>,
     next: bool,
     cx: &App,
 ) -> Task<Result<RequestId>> {
@@ -287,8 +277,12 @@ pub(crate) fn admit(
                 }
             }
         };
-        let s = c.admit_preparation(&token, catalog, scope, output)?;
+        let s = c.admit_preparation(&token, catalog, scope, None)?;
         c.label_request(s.id, &target.name)?;
+        // Asking again for paused work continues it rather than starting over.
+        if c.request(s.id)?.control == "paused" {
+            c.control(s.id, Control::Resume)?;
+        }
         if next {
             c.prioritize(s.id)?;
         }
@@ -300,6 +294,8 @@ pub(crate) fn admit(
 pub enum WorkloadAction {
     Pause(bool),
     Parallel(bool),
+    /// Persist and apply the payload budget for analysis results.
+    StorageLimit(u64),
 }
 
 pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
@@ -307,25 +303,31 @@ pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
         match action {
             WorkloadAction::Pause(value) => c.set_paused(value)?,
             WorkloadAction::Parallel(value) => c.set_parallel(value)?,
+            WorkloadAction::StorageLimit(bytes) => {
+                c.set_storage_budget(bytes)?;
+                super::persist_storage_limit(&host.0.profile, bytes)?;
+            }
         }
         host.wake_resolver();
         Ok(())
     })
 }
 
-/// Call from a request surface after showing the scope of the whole request.
-pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -> Task<Result<()>> {
-    let (catalog, id, token) = (request.catalog, request.id, request.token.clone());
+/// Control a whole workload by its first request, from a surface that
+/// showed its scope.
+pub fn control_request(
+    catalog: [u8; 16],
+    id: RequestId,
+    action: RequestAction,
+    cx: &App,
+) -> Task<Result<()>> {
     command(cx, move |host, coordinator, _| {
         let profile = &host.0.profile;
         let info = coordinator.request(id)?;
-        ensure!(
-            info.catalog == catalog && info.token == token,
-            "The analysis request changed"
-        );
+        ensure!(info.catalog == catalog, "The analysis work changed");
         ensure!(
             analysis_requests::catalog_instance(profile)? == catalog,
-            "The request belongs to a different Library"
+            "This work belongs to a different Library"
         );
         match action {
             RequestAction::Pause => coordinator.control(id, Control::Pause),
@@ -345,7 +347,6 @@ pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -
                 host.wake_resolver();
                 Ok(())
             }
-            RequestAction::Release => coordinator.release(id),
         }
     })
 }

@@ -288,50 +288,30 @@ fn browser_menu(
         .collections
         .iter()
         .any(|c| b.path.starts_with(&c.root.path));
-    use crate::musical_analysis::presentation::{Preparation, TargetScope};
+    use crate::musical_analysis::presentation::Preparation;
     let instance = catalog.read(cx).instance;
     let name = b.title(cx);
     let prepare = b
         .program_page()
         .and_then(|page| Preparation::program(instance, &page, name.clone()))
         .or_else(|| {
-            let (scope, label) = match location {
-                Location::Playlist(id) => (
-                    analysis_core::Scope::Playlist(id),
-                    "Prepare Entire Playlist",
-                ),
-                Location::Library(Some(id)) => (
-                    analysis_core::Scope::Collection(id),
-                    "Prepare Entire Collection",
-                ),
-                Location::Library(None) => {
-                    (analysis_core::Scope::Library, "Prepare Entire Library")
-                }
+            let (scope, noun) = match location {
+                Location::Playlist(id) => (analysis_core::Scope::Playlist(id), "Playlist"),
+                Location::Library(Some(id)) => (analysis_core::Scope::Collection(id), "Collection"),
+                Location::Library(None) => (analysis_core::Scope::Library, "Library"),
                 _ => return None,
             };
-            Some((
-                Preparation {
-                    catalog: instance?,
-                    target: TargetScope::Catalog(scope),
-                    name,
-                },
-                label,
-            ))
+            Some(Preparation::catalog(instance?, scope, name, noun))
         });
+    let filtered = (!b.listing_tree())
+        .then(|| table.filtered_preparation())
+        .flatten();
     let go = browser.clone();
     let go_submenu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         let go = go.clone();
         menu.separator()
             .submenu("Go", window, cx, move |menu, _, cx| go_menu(&go, menu, cx))
     };
-    if !b.listing_tree() {
-        menu = menu.when_some(table.filtered_preparation(), |menu, (p, label)| {
-            p.menu(menu, label, window, cx)
-        });
-    }
-    menu = menu.when_some(prepare, |menu, (p, label)| {
-        p.menu(menu, label.into(), window, cx)
-    });
     let b = browser.read(cx);
     let table = b.table.read(cx).delegate();
     if b.listing_tree() {
@@ -467,6 +447,28 @@ fn browser_menu(
             ),
         )
     });
+    // Analysis is an occasional command: after listening, before navigation.
+    let menu = if filtered.is_some() || prepare.is_some() {
+        let menu = menu.separator();
+        let menu = match filtered {
+            Some(p) => menu.item(
+                PopupMenuItem::new(p.analyze_label())
+                    .on_click(move |_, w, cx| p.analyze(false, w, cx)),
+            ),
+            None => menu,
+        };
+        match prepare {
+            // A whole library has nothing to move ahead of.
+            Some(p) if p.noun == "Library" => menu.item(
+                PopupMenuItem::new(p.analyze_label())
+                    .on_click(move |_, w, cx| p.analyze(false, w, cx)),
+            ),
+            Some(p) => p.items(menu),
+            None => menu,
+        }
+    } else {
+        menu
+    };
     let menu = go_submenu(menu, window, cx).separator();
     match location {
         Location::Folder(_) => menu

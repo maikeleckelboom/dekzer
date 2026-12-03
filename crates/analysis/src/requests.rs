@@ -622,31 +622,14 @@ pub(crate) fn list(
     after: Option<RequestId>,
     limit: usize,
 ) -> Result<Vec<RequestInfo>> {
-    page(db, after, limit, false)
-}
-
-pub(crate) fn page(
-    db: &Connection,
-    cursor: Option<RequestId>,
-    limit: usize,
-    newest: bool,
-) -> Result<Vec<RequestInfo>> {
     ensure!(
         (1..=MEMBER_PAGE).contains(&limit),
         "Invalid request page size"
     );
-    let (comparison, order, initial) = if newest {
-        ("<", "DESC", i64::MAX)
-    } else {
-        (">", "ASC", 0)
-    };
     let mut stmt = db.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM requests WHERE id{comparison}? ORDER BY id {order} LIMIT ?"
+        "SELECT {COLUMNS} FROM requests WHERE id>? ORDER BY id LIMIT ?"
     ))?;
     Ok(stmt
-        .query_map(
-            params![cursor.map_or(initial, |v| v.0), limit as i64],
-            from_row,
-        )?
+        .query_map(params![after.map_or(0, |v| v.0), limit as i64], from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
