@@ -19,7 +19,7 @@ use gpui_kit::component::{
     menu::{ContextMenuExt, DropdownMenu},
     v_flex,
 };
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 pub(crate) static TYPE: PanelType = PanelType {
     key: "dekzer.cue-points",
@@ -32,11 +32,14 @@ pub(crate) static TYPE: PanelType = PanelType {
     },
 };
 
-/// The narrowest pad. Pads share each row equally above it.
-const PAD_WIDTH: f32 = 92.;
+/// A bank is two rows of four pads, as on a performance pad controller.
+const BANK_COLUMNS: usize = 4;
+const BANK_PADS: usize = 2 * BANK_COLUMNS;
 const PAD_HEIGHT: f32 = 50.;
+/// A pad narrower than this shows its number and time without its name.
+const NARROW_PAD: f32 = 84.;
+const NARROW_PAD_HEIGHT: f32 = 44.;
 const PAD_GAP: f32 = 6.;
-const MAX_COLUMNS: usize = 8;
 const STATUS_HEIGHT: f32 = 28.;
 /// Below this content height an open editor takes the space of the status
 /// line and the cues, so its fields stay usable at the dock minimum.
@@ -77,8 +80,15 @@ struct CuePoints {
     focus: FocusHandle,
     form: Option<Entity<Form>>,
     edit_focus: Rc<crate::disclosure::VirtualFocus<i64>>,
-    /// The pad area's width, for its column count.
+    /// The pad area's width, for what a pad has room to show.
     width: Rc<Cell<f32>>,
+    /// The bank of pads in view and the scope it pages through.
+    bank: usize,
+    bank_scope: Option<(PathBuf, Range<usize>)>,
+    /// Set once the view has moved to an accepted create's bank.
+    followed_create: bool,
+    /// A cue whose bank the next render brings into view.
+    reveal: Option<i64>,
     /// The panel's content height, for the compact editor.
     height: Rc<Cell<f32>>,
     /// Redraws the current section when playback reaches the next cue.
@@ -242,6 +252,34 @@ fn chapter_label(segment: &crate::timeline::Segment) -> String {
     }
 }
 
+/// Banks page through the cues eight at a time in time order. The last bank
+/// always has an empty pad, so a full bank is followed by an empty one.
+fn bank_count(pads: usize) -> usize {
+    pads / BANK_PADS + 1
+}
+
+/// A, B, … Z, AA, AB, …
+fn bank_label(bank: usize) -> String {
+    let mut n = bank + 1;
+    let mut letters = Vec::new();
+    while n > 0 {
+        n -= 1;
+        letters.push(char::from(b'A' + (n % 26) as u8));
+        n /= 26;
+    }
+    letters.iter().rev().collect()
+}
+
+/// Pads show whole seconds. The list, tooltips and editor keep milliseconds.
+fn pad_time(nanos: u64) -> String {
+    let s = nanos / 1_000_000_000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 impl CuePoints {
     fn new(player: &Entity<Player>, settings: Settings, cx: &mut Context<Self>) -> Self {
         cx.subscribe(player, |_, _, e, cx| {
@@ -263,7 +301,11 @@ impl CuePoints {
             focus: cx.focus_handle(),
             form: None,
             edit_focus: Default::default(),
-            width: Default::default(),
+            width: Rc::new(Cell::new(f32::INFINITY)),
+            bank: 0,
+            bank_scope: None,
+            followed_create: false,
+            reveal: None,
             height: Rc::new(Cell::new(f32::INFINITY)),
             crossing: None,
         }
@@ -293,6 +335,7 @@ impl CuePoints {
                 return;
             }
         }
+        self.reveal = Some(row.marker.id);
         let restore = self.edit_focus.handle(row.marker.id, cx);
         let form = Form::open(&self.player, at, row, window, cx);
         cx.subscribe_in(
@@ -455,12 +498,17 @@ struct Shown<'a> {
 }
 
 impl Shown<'_> {
-    fn time(&self, entry: &Entry) -> String {
-        timestamp(if self.full {
+    /// Disc time in Full CD, otherwise time from the track start.
+    fn elapsed(&self, entry: &Entry) -> u64 {
+        if self.full {
             entry.time
         } else {
             entry.time - self.program.segments[entry.segment].time.start
-        })
+        }
+    }
+
+    fn time(&self, entry: &Entry) -> String {
+        timestamp(self.elapsed(entry))
     }
 
     fn description(&self, entry: &Entry) -> String {
@@ -477,6 +525,7 @@ impl Shown<'_> {
         &self,
         entry: &Entry,
         focus: Option<FocusHandle>,
+        narrow: bool,
         panel: &WeakEntity<CuePoints>,
         cx: &App,
     ) -> AnyElement {
@@ -497,35 +546,64 @@ impl Shown<'_> {
         } else {
             tint.opacity(0.32)
         };
-        let content = v_flex()
-            .size_full()
-            .min_w_0()
-            .justify_between()
-            .py(px(6.))
-            .px(px(7.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .child(badge(entry, m))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(size::TEXT_SMALL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(entry.name.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(size::LABEL))
-                    .text_color(m.text_muted)
-                    .font_features(crate::theme::tabular())
-                    .child(self.time(entry)),
-            );
+        let segment = &self.program.segments[entry.segment];
+        let time = div()
+            .text_size(px(size::LABEL))
+            .text_color(m.text_muted)
+            .font_features(crate::theme::tabular())
+            .child(pad_time(self.elapsed(entry)));
+        // A narrow pad keeps its number and time. The name stays in its
+        // tooltip, its accessible name and the list.
+        let content = if narrow {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(3.))
+                .child(badge(entry, m))
+                .child(time)
+        } else {
+            // The name has the whole first line. The number and time share the
+            // second, and Full CD adds the chapter that numbers the cue.
+            let chapter = self.full.then(|| segment.track.display_number()).flatten();
+            v_flex()
+                .size_full()
+                .min_w_0()
+                .justify_between()
+                .py(px(6.))
+                .px(px(8.))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(size::TEXT_SMALL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(entry.name.clone()),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(px(6.))
+                        .child(badge(entry, m))
+                        .child(time)
+                        .when_some(chapter, |row, n| {
+                            row.child(
+                                div()
+                                    .ml_auto()
+                                    .text_size(px(size::LABEL))
+                                    .text_color(m.text_faint)
+                                    .font_features(crate::theme::tabular())
+                                    .child(format!("{n:02}")),
+                            )
+                        }),
+                )
+        };
+        let tooltip = if self.full {
+            format!("{} · {}", chapter_label(segment), self.description(entry))
+        } else {
+            self.description(entry)
+        };
         let label = match &entry.row {
             Some(row) if entry.playable() => format!("Play {}", row.marker.name),
             _ => self.description(entry),
@@ -533,7 +611,11 @@ impl Shown<'_> {
         let button = Button::new(("cue-pad", entry.key))
             .custom(variant)
             .w_full()
-            .h(px(PAD_HEIGHT))
+            .h(px(if narrow {
+                NARROW_PAD_HEIGHT
+            } else {
+                PAD_HEIGHT
+            }))
             .p_0()
             .rounded(px(size::RADIUS))
             .border_1()
@@ -547,7 +629,7 @@ impl Shown<'_> {
             .when(entry.status == Status::Removing, |b| b.opacity(0.38))
             .when_some(focus, |b, focus| b.track_focus(&focus))
             .accessibility_label(label)
-            .tooltip(self.description(entry))
+            .tooltip(tooltip)
             .child(content);
         let Some(row) = entry.row.clone().filter(|_| entry.playable()) else {
             return pressable(button, false, |_, _| {}).into_any_element();
@@ -557,7 +639,8 @@ impl Shown<'_> {
             (self.strong.clone(), self.strong.clone(), row.clone());
         let group = SharedString::from(format!("cue-pad-{}", entry.key));
         // The pad's menu also opens from a button that appears beside the name
-        // on hover. It sits over the pad, so it blocks the pad's press.
+        // on hover. It sits over the pad and blocks the press beneath it, so a
+        // narrow pad, whose center it would cover, leaves it out.
         let options = div()
             .absolute()
             .top(px(5.))
@@ -592,29 +675,45 @@ impl Shown<'_> {
                     Player::cue_context_menu(&player, menu, &row, window, cx)
                 }),
             )
-            .child(options)
+            .when(!narrow, |pad| pad.child(options))
             .into_any_element()
     }
 
-    /// The empty pad after the cues adds one at the playhead, where the
-    /// listener's hand already is.
-    fn add_pad(&self, add: Action) -> AnyElement {
+    /// An unoccupied pad. A press adds a cue at the playhead, where the
+    /// listener's hand already is, and the cue takes its place in time order.
+    fn empty_pad(&self, index: usize, narrow: bool, add: Option<Action>, cx: &App) -> AnyElement {
         let m = self.m;
+        let enabled = add.is_some();
+        let variant = ButtonCustomVariant::new(cx)
+            .color(m.canvas)
+            .foreground(m.text_faint)
+            .hover(m.hover)
+            .active(m.selected);
         pressable(
-            Button::new("cue-pad-add")
-                .ghost()
+            Button::new(("cue-pad-empty", index as u64))
+                .custom(variant)
                 .w_full()
-                .h(px(PAD_HEIGHT))
+                .h(px(if narrow {
+                    NARROW_PAD_HEIGHT
+                } else {
+                    PAD_HEIGHT
+                }))
                 .rounded(px(size::RADIUS))
                 .border_1()
-                .border_dashed()
-                .border_color(m.control_line)
+                .border_color(m.line)
                 .icon(IconName::Plus)
-                .text_color(m.text_muted)
-                .tooltip("Add a cue point at the playhead")
-                .accessibility_label("Add cue at playhead"),
-            true,
-            move |w, cx| add(w, cx),
+                .when(enabled, |b| b.tooltip("Add a cue point at the playhead"))
+                .accessibility_label(if enabled {
+                    "Add cue at playhead"
+                } else {
+                    "Empty cue pad"
+                }),
+            enabled,
+            move |w, cx| {
+                if let Some(add) = &add {
+                    add(w, cx);
+                }
+            },
         )
         .into_any_element()
     }
@@ -954,113 +1053,144 @@ impl Render for CuePoints {
             player: &weak,
             strong: &strong,
         };
-        let adding = (playable && at.is_some() && !self.settings.list).then(|| add_cue.clone());
-        let content = if list.is_empty() {
-            let hint = if playable {
-                "Add a cue at the playhead to mark a moment to return to. Alt-click a waveform to add one where you point."
-            } else {
-                "This track has no cue points."
-            };
-            div()
-                .id("cue-points-empty")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .when_some(adding, |d, add| {
-                    d.child(
-                        div()
-                            .px(px(size::INSET))
-                            .pt(px(PAD_GAP + 2.))
-                            .w(px(PAD_WIDTH + 2. * size::INSET))
-                            .child(shown.add_pad(add)),
-                    )
-                })
-                .child(note(hint.into()))
-                .into_any_element()
-        } else if self.settings.list {
-            let panel = cx.weak_entity();
-            let height = if full {
-                size::ROW + size::SECTION
-            } else {
-                size::ROW + 6.
-            };
-            let rows: Vec<AnyElement> = list
-                .iter()
-                .map(|entry| {
-                    let edit = entry.id().map(|id| self.edit_focus.handle(id, cx));
-                    shown.row(entry, height, edit, &panel)
-                })
-                .collect();
-            div()
-                .id("cue-point-list")
-                .flex_1()
-                .min_h(px(if editing.is_some() { 0. } else { height }))
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element()
+        let adding = (playable && at.is_some()).then(|| add_cue.clone());
+        let hint = if playable {
+            "Add a cue at the playhead to mark a moment to return to. Alt-click a waveform to add one where you point."
         } else {
-            let width = self.width.get();
-            let columns = (((width - 2. * size::INSET + PAD_GAP) / (PAD_WIDTH + PAD_GAP)).floor()
-                as usize)
-                .clamp(1, MAX_COLUMNS);
-            let panel = cx.weak_entity();
-            let mut sections: Vec<AnyElement> = Vec::new();
-            let mut start = 0;
-            while start < list.len() {
-                let segment = list[start].segment;
-                let end = start
-                    + list[start..]
-                        .iter()
-                        .take_while(|e| e.segment == segment)
-                        .count();
-                if full {
-                    sections.push(
-                        div()
-                            .pt(px(if start == 0 { 2. } else { 8. }))
-                            .pb(px(4.))
-                            .truncate()
-                            .text_size(px(size::LABEL))
-                            .text_color(m.text_muted)
-                            .child(chapter_label(&program.segments[segment]))
-                            .into_any_element(),
-                    );
-                }
-                let mut pads: Vec<AnyElement> = list[start..end]
+            "This track has no cue points."
+        };
+        // Banks page through the cues in time order. A new cue's bank comes
+        // into view when the cue is accepted, and so does the bank of a cue
+        // opened for editing. Otherwise only the listener changes banks, so
+        // the pads stay under the hand while playback moves on.
+        let banks = bank_count(list.len());
+        let bank_scope = (
+            program.segments[scope.start].track.source.clone(),
+            scope.clone(),
+        );
+        if self.bank_scope.as_ref() != Some(&bank_scope) {
+            self.bank_scope = Some(bank_scope);
+            self.bank = lit
+                .and_then(|key| list.iter().position(|e| e.key == key))
+                .map_or(0, |i| i / BANK_PADS);
+        }
+        match list.iter().position(|e| e.status == Status::Adding) {
+            Some(i) if !self.followed_create => {
+                self.bank = i / BANK_PADS;
+                self.followed_create = true;
+            }
+            Some(_) => {}
+            None => self.followed_create = false,
+        }
+        if let Some(i) = self
+            .reveal
+            .take()
+            .and_then(|id| list.iter().position(|e| e.id() == Some(id)))
+        {
+            self.bank = i / BANK_PADS;
+        }
+        self.bank = self.bank.min(banks - 1);
+        let content = if self.settings.list {
+            if list.is_empty() {
+                div()
+                    .id("cue-points-empty")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(note(hint.into()))
+                    .into_any_element()
+            } else {
+                let panel = cx.weak_entity();
+                let height = if full {
+                    size::ROW + size::SECTION
+                } else {
+                    size::ROW + 6.
+                };
+                let rows: Vec<AnyElement> = list
                     .iter()
                     .map(|entry| {
-                        let focus = entry.id().map(|id| self.edit_focus.handle(id, cx));
-                        shown.pad(entry, focus, &panel, cx)
+                        let edit = entry.id().map(|id| self.edit_focus.handle(id, cx));
+                        shown.row(entry, height, edit, &panel)
                     })
                     .collect();
-                if end == list.len()
-                    && !full
-                    && let Some(add) = adding.clone()
-                {
-                    pads.push(shown.add_pad(add));
-                }
-                sections.push(
-                    div()
-                        .grid()
-                        .grid_cols(columns as u16)
-                        .gap(px(PAD_GAP))
-                        .children(pads)
-                        .into_any_element(),
-                );
-                start = end;
+                div()
+                    .id("cue-point-list")
+                    .flex_1()
+                    .min_h(px(if editing.is_some() { 0. } else { height }))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
             }
-            if full && let Some(add) = adding {
-                sections.push(
-                    div()
-                        .pt(px(8.))
-                        .grid()
-                        .grid_cols(columns as u16)
-                        .gap(px(PAD_GAP))
-                        .child(shown.add_pad(add))
-                        .into_any_element(),
-                );
-            }
-            let measured = self.width.clone();
+        } else {
+            let pad_width =
+                (self.width.get() - 2. * size::INSET - (BANK_COLUMNS - 1) as f32 * PAD_GAP)
+                    / BANK_COLUMNS as f32;
+            let narrow = pad_width < NARROW_PAD;
+            let first = self.bank * BANK_PADS;
             let panel = cx.weak_entity();
+            let mut pads: Vec<AnyElement> = list
+                .iter()
+                .skip(first)
+                .take(BANK_PADS)
+                .map(|entry| {
+                    let focus = entry.id().map(|id| self.edit_focus.handle(id, cx));
+                    shown.pad(entry, focus, narrow, &panel, cx)
+                })
+                .collect();
+            for index in first + pads.len()..first + BANK_PADS {
+                pads.push(shown.empty_pad(index, narrow, adding.clone(), cx));
+            }
+            let label = bank_label(self.bank);
+            let page = |forward: bool| {
+                let (id, name, icon) = if forward {
+                    ("cue-bank-next", "Next cue bank", IconName::ChevronRight)
+                } else {
+                    (
+                        "cue-bank-previous",
+                        "Previous cue bank",
+                        IconName::ChevronLeft,
+                    )
+                };
+                let target = if forward {
+                    self.bank + 1
+                } else {
+                    self.bank.wrapping_sub(1)
+                };
+                let panel = panel.clone();
+                action_button(
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .icon(icon)
+                        .tooltip(name)
+                        .accessibility_label(name),
+                    target >= banks,
+                    move |_, cx| {
+                        let _ = panel.update(cx, |p, cx| {
+                            p.bank = target;
+                            cx.notify();
+                        });
+                    },
+                )
+            };
+            let paging = h_flex()
+                .flex_shrink_0()
+                .justify_end()
+                .pt(px(PAD_GAP))
+                .child(page(false))
+                .child(
+                    h_flex()
+                        .id("cue-bank")
+                        .role(Role::Status)
+                        .aria_label(format!("Bank {label} of {banks}"))
+                        .justify_center()
+                        .min_w(px(52.))
+                        .text_size(px(size::LABEL))
+                        .text_color(m.text_muted)
+                        .child(format!("Bank {label}")),
+                )
+                .child(page(true));
+            let measured = self.width.clone();
             div()
                 .id("cue-pads")
                 .flex_1()
@@ -1083,7 +1213,23 @@ impl Render for CuePoints {
                         }
                     },
                 )
-                .children(sections)
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(BANK_COLUMNS as u16)
+                        .gap(px(PAD_GAP))
+                        .children(pads),
+                )
+                .child(paging)
+                .when(list.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .pt_2()
+                            .text_size(px(size::TEXT_SMALL))
+                            .text_color(m.text_muted)
+                            .child(hint),
+                    )
+                })
                 .into_any_element()
         };
         self.follow_crossing(crossing, cx);
@@ -1134,7 +1280,10 @@ impl PaneContent for Entity<CuePoints> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PendingChange, ProgramMarkers, ProjectedMarker, Settings, Status, entries};
+    use super::{
+        PendingChange, ProgramMarkers, ProjectedMarker, Settings, Status, bank_count, bank_label,
+        entries, pad_time,
+    };
     use crate::store::markers::SavedMarker;
 
     /// Accepted writes show provisionally in place, never as playable cues,
@@ -1195,6 +1344,19 @@ mod tests {
             f as u64
         });
         assert_eq!(chapter[0].number, Some(1));
+    }
+
+    /// Banks hold eight pads and always end with an empty one, as far as the
+    /// labels need to go.
+    #[test]
+    fn banks_page_eight_pads_and_end_with_an_empty_pad() {
+        assert_eq!([0, 7, 8, 15, 16, 256].map(bank_count), [1, 1, 2, 2, 3, 33]);
+        assert_eq!(
+            [0, 1, 25, 26, 27, 32].map(bank_label),
+            ["A", "B", "Z", "AA", "AB", "AG"]
+        );
+        assert_eq!(pad_time(13_999_999_999), "0:13");
+        assert_eq!(pad_time(3_725_000_000_000), "1:02:05");
     }
 
     #[test]
