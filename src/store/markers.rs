@@ -235,6 +235,7 @@ impl Store {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(crate) fn verify_marker(
         &self,
         segment: &Segment,
@@ -242,7 +243,21 @@ impl Store {
         marker: &SavedMarker,
         alive: &dyn Fn() -> bool,
     ) -> Result<MarkerLease> {
-        let lease = MarkerLease::open(segment, binding, alive)?;
+        self.marker_reader(segment, binding, marker, alive)
+            .map(|(lease, _)| lease)
+    }
+
+    pub(crate) fn marker_reader(
+        &self,
+        segment: &Segment,
+        binding: &MarkerBinding,
+        marker: &SavedMarker,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<(MarkerLease, crate::playback_reader::PlaybackReader)> {
+        let open = crate::diagnostics::begin_stage();
+        let (lease, reader) = MarkerLease::open(segment, binding, alive)?;
+        crate::diagnostics::stage(open, "cue_verify_media", marker.id as u64, 0);
+        let check = crate::diagnostics::begin_stage();
         let tx = self.db.unchecked_transaction()?;
         ensure!(
             self.marker_catalog()? == binding.catalog,
@@ -264,7 +279,8 @@ impl Store {
         ensure!(current, "Marker changed");
         lease.validate(alive)?;
         tx.commit()?;
-        Ok(lease)
+        crate::diagnostics::stage(check, "cue_verify_catalog", marker.id as u64, 0);
+        Ok((lease, reader))
     }
 
     pub(crate) fn edit_marker(
@@ -296,7 +312,7 @@ impl Store {
             );
             ensure!(*color <= 0xFFFFFF, "Invalid marker color");
         }
-        let lease = MarkerLease::open(segment, binding, alive)?;
+        let (lease, _) = MarkerLease::open(segment, binding, alive)?;
         ensure!(
             self.marker_catalog()? == binding.catalog,
             "Marker catalog changed"

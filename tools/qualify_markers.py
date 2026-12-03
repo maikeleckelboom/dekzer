@@ -234,6 +234,12 @@ def standalone(exe, output):
         for index, fraction in enumerate((0.80, 0.20, 0.40), 1):
             add_at_pointer(app, native, round(left + fraction * width))
             wait_for(app, f"Go to Cue {index}")
+            if index == 1:
+                created = saved_rows(db)[0][3]
+                activated = performance_counter()
+                click(app, "Go to Cue 1")
+                until(lambda: any(r[4] == created for r in native.stage("cue_execute", activated)),
+                      "the newly created cue to execute on the paused mixer")
         labels = ["Go to Cue 2", "Go to Cue 3", "Go to Cue 1"]
         bounds = control_rects(hwnd, labels)
         assert bounds[0][1] < bounds[1][1] < bounds[2][1], bounds
@@ -261,7 +267,11 @@ def standalone(exe, output):
         click(app, "Save")
         moved = until(lambda: (r := saved_rows(db))[1][3] == expected and r[1], "the sampled playhead frame")
         assert moved[0] == rows[1][0]
-        wait_for(app, "Go to Kick enters")
+        activated = performance_counter()
+        click(app, "Go to Kick enters")
+        until(lambda: any(r[4] == expected for r in native.stage("cue_execute", activated)),
+              "the moved cue to execute on the paused mixer")
+        assert not native.stage("cue_pcm", activated), "moving a paused cue started playback"
         bounds = control_rects(hwnd, ["Go to Kick enters", "Go to Bass enters", "Go to Breakdown"])
         assert bounds[1][1] < bounds[2][1] < bounds[0][1], bounds
         # Cancel returns keyboard focus to the cue that opened the editor.

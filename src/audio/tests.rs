@@ -82,6 +82,121 @@ fn read_all(dec: &mut PlaybackReader) -> Vec<Frame> {
 }
 
 #[test]
+fn prepared_cues_switch_on_the_next_mix_block_and_continue_from_exact_source_frames() -> Result<()>
+{
+    use crate::store::{Store, Ticket, markers::MarkerEdit};
+    let temp = tempfile::tempdir()?;
+    let mut store = Store::memory();
+    let ticket = Ticket::default();
+    let mut cues = Vec::new();
+    for (rate, frame) in [(48_000, 1103), (24_000, 2345)] {
+        let path = temp.path().join(format!("{rate}.wav"));
+        fixture(&path, rate, 100_000);
+        let track = Arc::new(Track::file(path));
+        let p = crate::timeline::Program::resolve(&track, DiscContext::default(), None)?;
+        let segment = &p.segments[0];
+        let snapshot = store.program_markers(&p, &|| true)?;
+        store.edit_marker(
+            segment,
+            snapshot.segments[0].as_ref().unwrap(),
+            MarkerEdit::Create { frame, label: None },
+            &|| true,
+        )?;
+        let snapshot = store.program_markers(&p, &|| true)?;
+        let (lease, reader) = store.marker_reader(
+            segment,
+            snapshot.segments[0].as_ref().unwrap(),
+            &snapshot.markers[0].marker,
+            &|| true,
+        )?;
+        cues.push(prepared::Region::prepare(
+            segment.source.clone(),
+            frame,
+            lease,
+            reader,
+            ticket.clone(),
+            ticket.current(),
+            &|| true,
+        )?);
+    }
+    // Invalidate a decoder mid-operation, then resume on the same verified file.
+    let resume_frame = cues[0].frame + 32_768;
+    let checks = std::cell::Cell::new(0);
+    let mut scratch = vec![kira::Frame::ZERO; 16_384];
+    assert!(
+        cues[0]
+            .read_ahead(resume_frame, &mut scratch, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() < 4
+            })
+            .is_err()
+    );
+    cues[0].read_ahead(resume_frame, &mut scratch, &|| true)?;
+    for (offset, sample) in scratch.iter().enumerate() {
+        assert_eq!(
+            [sample.left, sample.right],
+            samples(resume_frame + offset).map(|s| f32::from(s) / 32768.)
+        );
+    }
+    let mut device = AudioManager::<Capture>::new(Default::default()).unwrap();
+    let mut output = prepared::Output::install(&mut device)?;
+    let mut block = [0.; 256];
+    render(&mut device, &mut block);
+    // More inputs than output blocks must leave the last destination available.
+    for i in 0..64 {
+        let cue = &cues[i % 2];
+        let _superseded = output.start(cue.clone(), 0..cue.source.frames, 1., false, None, None)?;
+    }
+    let mut previous = None;
+    for (i, paused) in [(0, false), (0, false), (1, false), (0, true), (0, false)] {
+        drop(previous.take());
+        let cue = &cues[i];
+        let voice = output
+            .start(cue.clone(), 0..cue.source.frames, 1., paused, None, None)?
+            .unwrap();
+        render(&mut device, &mut block);
+        if paused {
+            assert_eq!(block, [0.; 256]);
+            assert_eq!(voice.state.cursor.load(Ordering::Acquire), cue.frame);
+        } else {
+            for (offset, pair) in block.as_chunks::<2>().0.iter().copied().enumerate() {
+                let frame = cue.frame + offset * cue.source.rate as usize / 48_000;
+                // Check integer phases at both rates directly against the WAV bytes.
+                if i == 0 || offset % 2 == 0 {
+                    assert_eq!(pair, samples(frame).map(|s| f32::from(s) / 32768.));
+                }
+            }
+        }
+        previous = Some(voice);
+    }
+    // Render through the immutable prefix into read-ahead, then wrap its ring.
+    // Stay within the endpoint rate so the decoder gets its normal refill budget.
+    for index in 1..460 {
+        render(&mut device, &mut block);
+        for (offset, pair) in block.as_chunks::<2>().0.iter().copied().enumerate() {
+            let frame = cues[0].frame + index * 128 + offset;
+            assert_eq!(
+                pair,
+                samples(frame).map(|s| f32::from(s) / 32768.),
+                "source frame {frame}"
+            );
+        }
+        if index % 20 == 0 {
+            std::thread::sleep(Duration::from_millis(45));
+        }
+    }
+    cues[1].revoke();
+    assert!(cues[0].current() && !cues[1].current());
+    ticket.next();
+    assert!(
+        output
+            .start(cues[0].clone(), 0..100_000, 1., false, None, None)?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn scrub_renders_decoded_pcm_in_both_directions_and_reaches_silence() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("scrub.wav");
@@ -1852,7 +1967,7 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
         marker: Some(MarkerSeek {
             identity,
             preparation: commands.preparation_revision(),
-            media: lease,
+            audio: CueAudio::Verified(lease),
         }),
         origin,
         program: vec![track].into(),

@@ -369,7 +369,7 @@ impl Render for CuePoints {
                             .border_color(m.line)
                             .child(
                                 action_button(go, at.is_none(), move |_, cx| {
-                                    if let Some(at) = go_at.as_ref().filter(|at| at.current()) {
+                                    if let Some(at) = go_at.as_ref() {
                                         let _ = player.update(cx, |p, cx| {
                                             p.go_to_marker(at.clone(), &go_row, cx)
                                         });

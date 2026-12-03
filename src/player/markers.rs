@@ -1,7 +1,7 @@
 //! The playing program's marker observation and captured native actions.
 use super::{Player, PlayerEvent};
 use crate::{
-    audio::{Command, Commands, PlaybackIdentity},
+    audio::{Commands, PlaybackIdentity},
     catalog::{Catalog, CatalogEvent},
     store::{
         Canceled, Handle, Ticket,
@@ -31,6 +31,10 @@ pub(crate) use panel::{TYPE, edit_in_panel};
 
 pub(super) struct Markers {
     store: Option<Handle>,
+    preparer: Option<Handle>,
+    readiness: Ticket,
+    ready: hashlink::LinkedHashMap<(usize, i64), PreparedCue>,
+    priority: Option<(usize, usize)>,
     reads: Ticket,
     actions: Ticket,
     navigation: Ticket,
@@ -39,6 +43,12 @@ pub(super) struct Markers {
     edits_closed: bool,
     edit_sequence: u64,
     pending_edits: BTreeMap<u64, async_channel::Receiver<Option<String>>>,
+}
+
+struct PreparedCue {
+    row: crate::store::markers::SavedMarker,
+    seek: Box<crate::audio::ProgramSeek>,
+    region: Arc<crate::audio::prepared::Region>,
 }
 
 impl Markers {
@@ -59,6 +69,13 @@ impl Markers {
                 .read(cx)
                 .handle()
                 .map(|h| Handle::spawn(h.path().into())),
+            preparer: catalog
+                .read(cx)
+                .handle()
+                .map(|h| Handle::spawn(h.path().into())),
+            readiness: Default::default(),
+            ready: Default::default(),
+            priority: None,
             reads: Default::default(),
             actions: Default::default(),
             navigation: Default::default(),
@@ -75,7 +92,27 @@ impl Markers {
         self.navigation.next();
     }
 
+    fn retain_cue(&mut self, segment: usize, cue: PreparedCue) {
+        let key = (segment, cue.row.id);
+        if self.ready.len() == crate::audio::prepared::MAX_REGIONS
+            && !self.ready.contains_key(&key)
+            && let Some((_, oldest)) = self.ready.pop_front()
+        {
+            oldest.region.revoke();
+        }
+        if let Some(old) = self.ready.insert(key, cue) {
+            old.region.revoke();
+        }
+    }
+
+    fn invalidate_ready(&mut self) {
+        self.readiness.next();
+        self.ready.clear();
+    }
+
     pub(super) fn reset(&mut self) {
+        self.invalidate_ready();
+        self.priority = None;
         self.reads.next();
         self.invalidate_actions();
         self.snapshot = None;
@@ -196,7 +233,7 @@ impl Player {
             menu = menu.item(PopupMenuItem::new(label).disabled(!enabled).on_click(
                 move |_, _, cx| {
                     let _ = weak.update(cx, |p, cx| {
-                        if at.current()
+                        if at.ticket.is_current(at.generation)
                             && let Some(marker) = p.adjacent_marker(scope.clone(), next).cloned()
                         {
                             p.go_to_marker(at.clone(), &marker, cx);
@@ -362,6 +399,7 @@ impl Player {
                         Ok(markers) => {
                             p.markers.snapshot = Some(Arc::new(markers));
                             p.markers.error = None;
+                            p.prepare_cues(cx);
                         }
                         Err(error) => {
                             p.markers.snapshot = None;
@@ -374,6 +412,117 @@ impl Player {
             });
         })
         .detach();
+    }
+
+    fn prepare_cues(&mut self, cx: &mut Context<Self>) {
+        use crate::audio::prepared::{MAX_REGIONS, Region};
+        // The Windows lease pins the opened audio and sheet against writes
+        // and replacement. Other platforms retain the verified cold path.
+        if !cfg!(windows) || !self.markers.pending_edits.is_empty() {
+            return;
+        }
+        let Some((program, snapshot)) = self.program.clone().zip(self.markers.snapshot.clone())
+        else {
+            return;
+        };
+        let Some(worker) = self.markers.preparer.clone() else {
+            return;
+        };
+        let context = self.markers.readiness.clone();
+        let epoch = context.current();
+        let ticket = self.markers.reads.clone();
+        let generation = ticket.current();
+        let priority = self.markers.priority.take();
+        let current = self.segment;
+        let urgent = |row: &ProjectedMarker| Some((row.segment, row.marker.frame)) == priority;
+        let rows = &snapshot.markers;
+        let jobs: Vec<_> = rows
+            .iter()
+            .filter(|r| urgent(r))
+            .chain(
+                rows.iter()
+                    .filter(|r| !urgent(r) && Some(r.segment) == current),
+            )
+            .chain(
+                rows.iter()
+                    .filter(|r| !urgent(r) && Some(r.segment) != current),
+            )
+            .filter(|r| !self.markers.ready.contains_key(&(r.segment, r.marker.id)))
+            .take((MAX_REGIONS - self.markers.ready.len()).max(usize::from(priority.is_some())))
+            .filter_map(|row| {
+                let binding = snapshot.segments[row.segment].clone()?;
+                let seek = self.cue_destination(&program, row).ok()?;
+                Some((row.clone(), binding, seek))
+            })
+            .collect();
+        cx.spawn(async move |player, cx| {
+            for (row, binding, seek) in jobs {
+                if !ticket.is_current(generation) {
+                    break;
+                }
+                let active = ticket.clone();
+                let program = program.clone();
+                let marker = row.marker.clone();
+                let index = row.segment;
+                let context = context.clone();
+                let result = worker
+                    .query(&ticket, generation, move |store| {
+                        let started = crate::diagnostics::begin_stage();
+                        let alive = || active.is_current(generation);
+                        let segment = &program.segments[index];
+                        let (lease, decoder) =
+                            store.marker_reader(segment, &binding, &marker, &alive)?;
+                        let region = Region::prepare(
+                            segment.source.clone(),
+                            marker.frame,
+                            lease,
+                            decoder,
+                            context,
+                            epoch,
+                            &alive,
+                        )?;
+                        crate::diagnostics::stage(
+                            started,
+                            "cue_prepared",
+                            marker.id as u64,
+                            region.bytes() as u64,
+                        );
+                        Ok(region)
+                    })
+                    .await;
+                if !ticket.is_current(generation) {
+                    break;
+                }
+                if let Ok(region) = result {
+                    let _ = player.update(cx, |p, _| {
+                        if ticket.is_current(generation)
+                            && !p.markers.ready.contains_key(&(index, row.marker.id))
+                        {
+                            p.markers.retain_cue(
+                                index,
+                                PreparedCue {
+                                    row: row.marker,
+                                    seek,
+                                    region,
+                                },
+                            );
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn cue_destination(
+        &self,
+        program: &Program,
+        row: &ProjectedMarker,
+    ) -> Result<Box<crate::audio::ProgramSeek>, &'static str> {
+        let mut seek = self.target_frame(program, row.segment, row.marker.frame)?;
+        let destination = &mut Arc::make_mut(&mut seek.program)[row.segment];
+        Arc::make_mut(destination).library_id = Some(row.marker.track_id);
+        Ok(seek)
     }
 
     pub(crate) fn marker_context(&self) -> Option<MarkerContext> {
@@ -484,6 +633,20 @@ impl Player {
             );
             return;
         };
+        let store = store.clone();
+        self.markers.reads.next();
+        self.markers.navigation.next();
+        if let MarkerEdit::Update { expected, .. } | MarkerEdit::Remove { expected } = &edit
+            && let Some(old) = self.markers.ready.remove(&(segment, expected.id))
+        {
+            old.region.revoke();
+        }
+        self.markers.priority = match &edit {
+            MarkerEdit::Create { frame, .. } | MarkerEdit::Update { frame, .. } => {
+                Some((segment, *frame))
+            }
+            MarkerEdit::Remove { .. } => None,
+        };
         let edit = store.call(move |store| {
             // Media verification can wrap an interrupted read in a source
             // error. Record whether it actually observed a superseded context.
@@ -518,9 +681,7 @@ impl Player {
             let _ = saved.try_send(save_error);
             let _ = player.update(cx, |player, cx| {
                 player.markers.pending_edits.remove(&sequence);
-                if result.is_ok() {
-                    // Acknowledging an edit does not invalidate another captured
-                    // edit. The store compares each edited row's own revision.
+                if player.markers.pending_edits.is_empty() {
                     player.read_markers(cx);
                 }
                 done(result, cx);
@@ -563,41 +724,81 @@ impl Player {
         marker: &ProjectedMarker,
         cx: &mut Context<Self>,
     ) {
-        let Some(program) = self.program.clone() else {
-            return;
-        };
-        let Some(store) = self.markers.store.as_ref() else {
-            return;
-        };
         let segment = marker.segment;
-        let row = marker.marker.clone();
+        let row = &marker.marker;
+        let trigger = crate::diagnostics::begin_stage();
+        crate::diagnostics::stage(trigger, "cue_input", row.id as u64, row.frame as u64);
+        if !at.ticket.is_current(at.generation) {
+            return;
+        }
+        let navigation = self.markers.navigation.clone();
+        let request = navigation.next();
+        if let Some(prepared) = self.markers.ready.to_back(&(segment, row.id))
+            && prepared.row == *row
+            && prepared.region.current()
+        {
+            let mut seek = prepared.seek.clone();
+            seek.origin = at.identity.entry_id();
+            seek.marker = Some(crate::audio::MarkerSeek {
+                identity: at.identity,
+                preparation: at.preparation,
+                audio: crate::audio::CueAudio::Prepared(prepared.region.clone()),
+            });
+            match self.transport.send_marker(seek) {
+                Ok(true) => crate::diagnostics::stage(trigger, "cue_admit", row.id as u64, 1),
+                Ok(false) => {}
+                Err(error) => cx.emit(PlayerEvent::Notice(error.to_string())),
+            }
+            return;
+        }
+        if !at.current() {
+            return;
+        }
+        let Some((program, store)) = self.program.clone().zip(self.markers.store.as_ref()) else {
+            return;
+        };
         let Some(binding) = self
             .markers
             .snapshot
             .as_ref()
             .and_then(|s| s.segments.get(segment))
-            .and_then(Option::as_ref)
             .cloned()
+            .flatten()
         else {
             return;
         };
+        let row = row.clone();
         let checked = at.clone();
-        let Ok(mut seek) = self.target_frame(&program, segment, row.frame) else {
+        let Ok(mut seek) = self.cue_destination(&program, marker) else {
             cx.emit(PlayerEvent::Notice("This cue point is unavailable.".into()));
             return;
         };
-        // A queue occurrence at this locator may still name a retired catalog
-        // recording. Give transport the actual owner before it reconciles the queue.
-        let destination = &mut Arc::make_mut(&mut seek.program)[segment];
-        Arc::make_mut(destination).library_id = Some(row.track_id);
-        let navigation = self.markers.navigation.clone();
-        let request = navigation.next();
         let active = navigation.clone();
+        let marker_id = row.id as u64;
+        let readiness = self.markers.readiness.clone();
+        let generation = readiness.current();
         let verify = store.query(&navigation, request, move |store| {
+            crate::diagnostics::stage(trigger, "cue_worker_wait", row.id as u64, row.frame as u64);
             anyhow::ensure!(checked.current(), Canceled);
-            store.verify_marker(&program.segments[segment], &binding, &row, &|| {
-                active.is_current(request) && checked.current()
-            })
+            let alive = || {
+                readiness.is_current(generation) && active.is_current(request) && checked.current()
+            };
+            let segment = &program.segments[segment];
+            let (lease, reader) = store.marker_reader(segment, &binding, &row, &alive)?;
+            let audio = if cfg!(windows) {
+                crate::audio::CueAudio::Prepared(crate::audio::prepared::Region::prepare(
+                    segment.source.clone(),
+                    row.frame,
+                    lease,
+                    reader,
+                    readiness.clone(),
+                    generation,
+                    &alive,
+                )?)
+            } else {
+                crate::audio::CueAudio::Verified(lease)
+            };
+            Ok((row, audio))
         });
         cx.spawn(async move |player, cx| {
             let result = verify.await;
@@ -606,13 +807,32 @@ impl Player {
                     return;
                 }
                 match result {
-                    Ok(lease) => {
+                    Ok((row, audio)) => {
+                        if let crate::audio::CueAudio::Prepared(region) = &audio {
+                            if !region.current() {
+                                return;
+                            }
+                            p.markers.retain_cue(
+                                segment,
+                                PreparedCue {
+                                    row,
+                                    seek: seek.clone(),
+                                    region: region.clone(),
+                                },
+                            );
+                        }
                         seek.marker = Some(crate::audio::MarkerSeek {
                             identity: at.identity,
                             preparation: at.preparation,
-                            media: lease,
+                            audio,
                         });
-                        p.command(Command::SeekProgram(seek), cx);
+                        match p.transport.send_marker(seek) {
+                            Ok(true) => {
+                                crate::diagnostics::stage(trigger, "cue_admit", marker_id, 0)
+                            }
+                            Ok(false) => {}
+                            Err(error) => cx.emit(PlayerEvent::Notice(error.to_string())),
+                        }
                     }
                     Err(e) => cx.emit(PlayerEvent::Notice(e.to_string())),
                 }

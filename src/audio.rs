@@ -25,6 +25,7 @@ use std::{
 
 mod clock;
 mod output;
+pub(crate) mod prepared;
 mod routing;
 
 pub(crate) use output::{ActiveOutput, Endpoint};
@@ -82,6 +83,10 @@ pub(crate) struct PlaybackIdentity {
 }
 
 impl PlaybackIdentity {
+    pub(crate) fn entry_id(self) -> u64 {
+        self.entry
+    }
+
     pub(crate) fn same_queue_occurrence(self, other: Self) -> bool {
         self.entry == other.entry
             && self.occurrence == other.occurrence
@@ -155,7 +160,13 @@ pub(crate) struct MarkerSeek {
     /// Captured before asynchronous media verification.
     pub preparation: u64,
     /// Keep verified media open through queue reconciliation and voice creation.
-    pub media: crate::store::markers::MarkerLease,
+    pub audio: CueAudio,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CueAudio {
+    Verified(crate::store::markers::MarkerLease),
+    Prepared(Arc<prepared::Region>),
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -438,15 +449,31 @@ impl Commands {
         entry: Option<u64>,
         generation: Option<u64>,
     ) -> Result<Option<u64>> {
-        let mut tail = self.tail.lock().unwrap();
+        let marker = match &command {
+            Command::SeekProgram(seek) => seek.marker.as_ref(),
+            _ => None,
+        };
+        let prepared = marker.is_some_and(|m| matches!(m.audio, CueAudio::Prepared(_)));
+        let busy = || anyhow::anyhow!("Playback controls are busy. Try the action again.");
+        let mut tail = if prepared {
+            self.tail.try_lock().map_err(|_| busy())?
+        } else {
+            self.tail.lock().unwrap()
+        };
         if generation.is_some_and(|g| !self.play_request.is_current(g)) {
             return Ok(None);
         }
-        if let Command::SeekProgram(seek) = &command
-            && let Some(marker) = &seek.marker
-            && !self.position_is_current(marker.identity, marker.preparation)
-        {
-            return Ok(None);
+        if let Some(marker) = marker {
+            let shared = if prepared {
+                self.shared.try_lock().map_err(|_| busy())?
+            } else {
+                self.shared.lock().unwrap()
+            };
+            if !self.preparation.is_current(marker.preparation)
+                || shared.status.playback_identity() != Some(marker.identity)
+            {
+                return Ok(None);
+            }
         }
         let supersedes = command.supersedes_play();
         let interrupts = command.interrupts_preparation();
@@ -459,16 +486,20 @@ impl Commands {
         let previous = tail
             .upgrade()
             .filter(|s| coalescing.is_some() && s.coalescing == coalescing);
-        if let Some(slot) = &previous {
-            let mut last = slot.pending.lock().unwrap();
-            if last.is_some() {
-                if interrupts {
-                    pending.preparation = self.preparation.next();
-                }
-                let ticket = pending.preparation;
-                *last = Some(pending);
-                return Ok(Some(ticket));
+        if let Some(slot) = &previous
+            && let Some(mut last) = if prepared {
+                slot.pending.try_lock().ok()
+            } else {
+                Some(slot.pending.lock().unwrap())
             }
+            && last.is_some()
+        {
+            if interrupts {
+                pending.preparation = self.preparation.next();
+            }
+            let ticket = pending.preparation;
+            *last = Some(pending);
+            return Ok(Some(ticket));
         }
         let slot = CommandSlot::new(pending, coalescing);
         let mut accepted = slot.pending.lock().unwrap();
@@ -655,6 +686,13 @@ impl Transport {
     pub fn send(&self, command: Command, entry: Option<u64>) -> Result<()> {
         self.tx.send_for(command, entry)
     }
+    pub(crate) fn send_marker(&self, seek: Box<ProgramSeek>) -> Result<bool> {
+        let origin = seek.origin;
+        Ok(self
+            .tx
+            .enqueue(Command::SeekProgram(seek), Some(origin), None)?
+            .is_some())
+    }
     pub fn send_overview_seek(&self, command: Command, entry: Option<u64>) -> Result<u64> {
         self.tx
             .enqueue(command, entry, None)?
@@ -714,6 +752,7 @@ struct Engine {
     voice: Option<OutputVoice>,
     scrub_control: Arc<scrub::Control>,
     scrub_output: Option<scrub::Output>,
+    prepared_output: Option<prepared::Output>,
     scrubbing: Option<ActiveScrub>,
     listening: Option<listening::Writer>,
     credit: Option<VoiceCredit>,
@@ -1362,7 +1401,21 @@ impl Engine {
         self.start_voice(index, position, None)
     }
     fn start_voice(&mut self, index: usize, position: f64, fade_in: Option<Tween>) -> Result<()> {
-        let _priority = self.analysis_host.as_ref().map(|host| host.foreground());
+        self.start_at(index, position, fade_in, None)
+    }
+
+    fn start_at(
+        &mut self,
+        index: usize,
+        position: f64,
+        fade_in: Option<Tween>,
+        ready: Option<(&Arc<prepared::Region>, bool)>,
+    ) -> Result<()> {
+        let _priority = self
+            .analysis_host
+            .as_ref()
+            .filter(|_| ready.is_none())
+            .map(|host| host.foreground());
         self.deferred_voice = None;
         let entry = self
             .queue
@@ -1370,10 +1423,12 @@ impl Engine {
             .get(index)
             .context("Track is unavailable")?
             .clone();
-        if self.seeking.is_some() && self.status.entry == Some(entry.id) {
-            self.status.position = position;
-        } else {
-            self.select(Some(index), position);
+        if ready.is_none() {
+            if self.seeking.is_some() && self.status.entry == Some(entry.id) {
+                self.status.position = position;
+            } else {
+                self.select(Some(index), position);
+            }
         }
         if self.routes.is_some() && self.status.output.active.is_none() {
             self.status.playing = true;
@@ -1386,7 +1441,12 @@ impl Engine {
         }];
         if self.queue.repeat != Repeat::One {
             while let Some(next) = self.queue.entries.get(last + 1) {
-                if !contiguous(&self.queue.entries[last].track, &next.track) {
+                if !contiguous(&self.queue.entries[last].track, &next.track)
+                    || ready.is_some_and(|(r, _)| {
+                        crate::playback_reader::disc_frame(disc_start(&next.track), r.source.rate)
+                            >= r.source.frames
+                    })
+                {
                     break;
                 }
                 group.push(Chapter {
@@ -1410,107 +1470,142 @@ impl Engine {
                     .as_ref()
                     .is_none_or(|s| !s.superseded.load(Ordering::Acquire))
         };
-        let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
-        let grouped = open(end).and_then(|reader| {
-            let rate = reader.sample_rate();
-            let offset = crate::playback_reader::disc_frame(
-                disc_start(&self.queue.entries[last].track),
-                rate,
-            )
-            .saturating_sub(crate::playback_reader::disc_frame(
-                disc_start(&entry.track),
-                rate,
-            ));
-            anyhow::ensure!(
-                offset < reader.num_frames(),
-                "A CUE track begins beyond the source"
-            );
-            Ok(reader)
-        });
-        // A malformed later chapter must not make an earlier playable one fail.
-        let reader = match grouped {
-            Err(_) if last != index && current() => {
-                group.truncate(1);
-                end = entry.track.disc.as_ref().and_then(|d| d.end);
-                open(end)
-            }
-            result => result,
-        };
-        let prepared = reader
-            .and_then(|mut reader| {
+        let cold = if ready.is_none() {
+            let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
+            let decoder_at = crate::diagnostics::begin_stage();
+            let grouped = open(end).and_then(|reader| {
                 let rate = reader.sample_rate();
-                let chapter_frames = entry
-                    .track
-                    .disc
-                    .as_ref()
-                    .and_then(|d| {
-                        d.end.map(|end| {
-                            crate::playback_reader::disc_frame(end, rate)
-                                .saturating_sub(crate::playback_reader::disc_frame(d.start, rate))
+                let offset = crate::playback_reader::disc_frame(
+                    disc_start(&self.queue.entries[last].track),
+                    rate,
+                )
+                .saturating_sub(crate::playback_reader::disc_frame(
+                    disc_start(&entry.track),
+                    rate,
+                ));
+                anyhow::ensure!(
+                    offset < reader.num_frames(),
+                    "A CUE track begins beyond the source"
+                );
+                Ok(reader)
+            });
+            // A malformed later chapter must not make an earlier playable one fail.
+            let reader = match grouped {
+                Err(_) if last != index && current() => {
+                    group.truncate(1);
+                    end = entry.track.disc.as_ref().and_then(|d| d.end);
+                    open(end)
+                }
+                result => result,
+            };
+            let prepared = reader
+                .and_then(|mut reader| {
+                    let rate = reader.sample_rate();
+                    let chapter_frames = entry
+                        .track
+                        .disc
+                        .as_ref()
+                        .and_then(|d| {
+                            d.end.map(|end| {
+                                crate::playback_reader::disc_frame(end, rate).saturating_sub(
+                                    crate::playback_reader::disc_frame(d.start, rate),
+                                )
+                            })
                         })
-                    })
-                    .unwrap_or(reader.num_frames())
-                    .min(reader.num_frames());
-                // A saved endpoint replays this occurrence. An underestimated catalog
-                // duration must preserve a saved position within the measured interval.
-                let start = if position >= chapter_frames as f64 / f64::from(rate) {
-                    0
-                } else {
-                    ((position * f64::from(rate)).round() as usize)
-                        .min(chapter_frames.saturating_sub(1))
-                };
-                reader.seek_while(start, &current)?;
-                Ok((reader, start))
-            })
-            .with_context(|| SourceFailure(entry.track.title.clone()));
-        let prepared = prepared.and_then(|voice| {
-            if current() {
-                self.ensure_output()?;
-            }
-            Ok(voice)
-        });
+                        .unwrap_or(reader.num_frames())
+                        .min(reader.num_frames());
+                    // A saved endpoint replays this occurrence. An underestimated catalog
+                    // duration must preserve a saved position within the measured interval.
+                    let start = if position >= chapter_frames as f64 / f64::from(rate) {
+                        0
+                    } else {
+                        ((position * f64::from(rate)).round() as usize)
+                            .min(chapter_frames.saturating_sub(1))
+                    };
+                    reader.seek_while(start, &current)?;
+                    Ok((reader, start))
+                })
+                .with_context(|| SourceFailure(entry.track.title.clone()));
+            crate::diagnostics::stage(decoder_at, "voice_open_position", entry.id, 0);
+            Some(prepared)
+        } else {
+            None
+        };
+        if current() {
+            self.ensure_output()?;
+        }
         // FIFO selection and queue edits above still take effect. A superseded
         // preparation never creates a voice or enters damaged-source recovery.
         if !current() {
-            self.deferred_voice = Some((entry.id, position, fade_in));
+            if ready.is_some() {
+                return Ok(());
+            }
             self.status.playing = true;
+            self.deferred_voice = self.status.playing.then_some((entry.id, position, fade_in));
             return Ok(());
         }
-        let (mut reader, start) = prepared?;
-        if let Some(d) = crate::diagnostics::get() {
+        let reader = cold.transpose()?;
+        let (stamp, object, rate, frame_count, start) = if let Some((region, _)) = ready {
+            let source = &region.source;
+            let first = crate::playback_reader::disc_frame(disc_start(&entry.track), source.rate);
+            let stop = end.map_or(source.frames, |tick| {
+                crate::playback_reader::disc_frame(tick, source.rate).min(source.frames)
+            });
+            anyhow::ensure!(
+                first <= region.frame && region.frame < stop && stop <= source.frames,
+                "Prepared cue outside playback run"
+            );
+            (
+                Some(source.stamp.clone()),
+                source.object,
+                source.rate,
+                stop - first,
+                region.frame - first,
+            )
+        } else {
+            let (reader, start) = reader.as_ref().expect("conventional reader");
+            (
+                reader.stamp.clone(),
+                reader.object,
+                reader.sample_rate(),
+                reader.num_frames(),
+                *start,
+            )
+        };
+        let mut reader = reader.map(|(reader, _)| reader);
+        if let Some(reader) = &mut reader
+            && let Some(d) = crate::diagnostics::get()
+        {
             d.opens.fetch_add(1, Ordering::Relaxed);
             reader.playback_probe = Some(std::time::Instant::now());
         }
-        self.status.source_revision = reader.stamp.clone();
-        self.status.source_object = reader.object;
-        self.rate = reader.sample_rate();
-        let first = crate::playback_reader::disc_frame(disc_start(&entry.track), self.rate);
+        let first = crate::playback_reader::disc_frame(disc_start(&entry.track), rate);
         for (chapter, queued) in group.iter_mut().zip(&self.queue.entries[index..]) {
-            let frame = crate::playback_reader::disc_frame(disc_start(&queued.track), self.rate);
-            chapter.offset = (frame - first) as f64 / f64::from(self.rate);
+            let frame = crate::playback_reader::disc_frame(disc_start(&queued.track), rate);
+            chapter.offset = (frame - first) as f64 / f64::from(rate);
         }
-        self.decoder_end = end;
-        self.length = reader.num_frames() as f64 / f64::from(reader.sample_rate());
-        let frame_count = reader.num_frames();
-        self.signal.reset();
-        let device = self.device.as_mut().unwrap();
-        let progress = if self.listening.is_some() {
+        let (credit, progress) = if self.listening.is_some() {
             let activity_at = listening::timestamp();
             let (publish, progress) = rtrb::RingBuffer::new(PROGRESS_BLOCKS);
-            let source_object = reader.object;
-            let sheet_file = entry
-                .track
-                .disc
-                .as_ref()
-                .and_then(|disc| std::fs::File::open(&disc.sheet).ok());
-            let sheet = sheet_file
-                .as_ref()
-                .and_then(|f| f.metadata().ok())
-                .and_then(|m| crate::cache::Stamp::from_metadata(&m));
-            let sheet_object = sheet_file.as_ref().and_then(crate::store::NativeFile::of);
-            self.credit = Some(VoiceCredit {
+            let source_object = object;
+            let (sheet, sheet_object) = if let Some((region, _)) = ready {
+                region.lease.sheet_identity()
+            } else {
+                let sheet_file = entry
+                    .track
+                    .disc
+                    .as_ref()
+                    .and_then(|disc| std::fs::File::open(&disc.sheet).ok());
+                let sheet = sheet_file
+                    .as_ref()
+                    .and_then(|f| f.metadata().ok())
+                    .and_then(|m| crate::cache::Stamp::from_metadata(&m));
+                let sheet_object = sheet_file.as_ref().and_then(crate::store::NativeFile::of);
+                (sheet, sheet_object)
+            };
+            let credit = VoiceCredit {
                 progress,
-                cursor: position_us(start as f64 / f64::from(self.rate)),
+                cursor: position_us(start as f64 / f64::from(rate)),
                 activity_at,
                 segments: group
                     .iter()
@@ -1520,31 +1615,71 @@ impl Engine {
                         start: position_us(chapter.offset),
                         recording: listening::Recording {
                             track: entry.track.clone(),
-                            source: self.status.source_revision.clone(),
+                            source: stamp.clone(),
                             sheet: sheet.clone(),
                             source_object,
                             sheet_object,
                         },
                     })
                     .collect(),
-            });
-            Some(publish)
+            };
+            (Some(credit), Some(publish))
         } else {
-            None
+            (None, None)
         };
-        let played = device.play(ObservedData {
-            reader,
-            start,
-            volume: self.volume,
-            fade_in,
-            progress,
-        });
-        let voice = played.map_err(|e| match e {
-            kira::PlaySoundError::IntoSoundError(e) => {
-                anyhow::Error::new(e).context(SourceFailure(entry.track.title.clone()))
+        self.signal.reset();
+        let voice = if let Some((region, paused)) = ready {
+            let Some(voice) = self
+                .prepared_output
+                .as_mut()
+                .expect("installed with output")
+                .start(
+                    region.clone(),
+                    first..first + frame_count,
+                    self.volume,
+                    paused,
+                    progress,
+                    self.voice.as_ref(),
+                )?
+            else {
+                return Ok(());
+            };
+            crate::diagnostics::stage(
+                crate::diagnostics::begin_stage(),
+                "cue_switch",
+                region.frame as u64,
+                0,
+            );
+            if self.queue.current == Some(index) {
+                self.detach_voice();
+                self.flush_occurrence();
+            } else {
+                self.end_voice(End::Replaced);
             }
-            other => anyhow::Error::new(other).context("Cannot start the output voice"),
-        })?;
+            self.select(Some(index), position);
+            self.status.seek_revision += 1;
+            voice
+        } else {
+            let played = self.device.as_mut().unwrap().play(ObservedData {
+                reader: reader.expect("conventional reader"),
+                start,
+                volume: self.volume,
+                fade_in,
+                progress,
+            });
+            played.map_err(|e| match e {
+                kira::PlaySoundError::IntoSoundError(e) => {
+                    anyhow::Error::new(e).context(SourceFailure(entry.track.title.clone()))
+                }
+                other => anyhow::Error::new(other).context("Cannot start the output voice"),
+            })?
+        };
+        self.credit = credit;
+        self.status.source_revision = stamp;
+        self.status.source_object = object;
+        self.rate = rate;
+        self.decoder_end = end;
+        self.length = frame_count as f64 / f64::from(rate);
         self.voice_id += 1;
         self.status.presentation = Some(Presentation {
             id: self.voice_id,
@@ -1559,7 +1694,7 @@ impl Engine {
         self.group = group;
         self.chapter = 0;
         self.limit = self.length;
-        self.status.playing = true;
+        self.status.playing = !ready.is_some_and(|(_, paused)| paused);
         self.update_position(start as f64 / f64::from(self.rate));
         Ok(())
     }
@@ -2021,24 +2156,47 @@ impl Engine {
         let Some(target) = seek.program.get(seek.chapter) else {
             return Ok(());
         };
-        let sheet_unchanged = match (&target.disc, &seek.sheet_revision) {
-            (Some(disc), Some(stamp)) => {
-                crate::cache::Stamp::read(&disc.sheet).as_ref() == Some(stamp)
-            }
-            (None, None) => true,
-            _ => false,
+        let ready = match seek.marker.as_ref().map(|m| &m.audio) {
+            Some(CueAudio::Prepared(region)) => Some(region),
+            _ => None,
         };
+        if ready.is_some_and(|r| {
+            !r.current()
+                || r.source.path != target.source
+                || r.source.stamp != seek.source_revision
+                || r.lease.sheet_identity().0 != seek.sheet_revision
+        }) {
+            return Ok(());
+        }
+        let pinned = cfg!(windows) && ready.is_some();
+        let sheet_unchanged = pinned
+            || match (&target.disc, &seek.sheet_revision) {
+                (Some(disc), Some(stamp)) => {
+                    crate::cache::Stamp::read(&disc.sheet).as_ref() == Some(stamp)
+                }
+                (None, None) => true,
+                _ => false,
+            };
         if self.queue.current_entry().map(|e| e.id) != Some(seek.origin)
-            || crate::cache::Stamp::read(&target.source).as_ref() != Some(&seek.source_revision)
+            || (!pinned
+                && crate::cache::Stamp::read(&target.source).as_ref()
+                    != Some(&seek.source_revision))
             || !sheet_unchanged
             || !(0. ..seek.duration).contains(&seek.seconds)
         {
             return Ok(());
         }
+        let reconcile = crate::diagnostics::begin_stage();
         let Some(i) = self.queue.program_destination(&seek.program, seek.chapter) else {
             return Ok(());
         };
-        if self.status.playing {
+        crate::diagnostics::stage(reconcile, "seek_reconcile", i as u64, 0);
+        if let Some(region) = ready
+            && self.device.is_some()
+            && self.status.output.active.is_some()
+        {
+            self.start_at(i, seek.seconds, None, Some((region, !self.status.playing)))?;
+        } else if self.status.playing {
             if self.queue.current == Some(i) {
                 self.seek_to(seek.seconds)?;
             } else {
@@ -2109,16 +2267,16 @@ impl Engine {
 
     fn ensure_output(&mut self) -> Result<()> {
         if self.device.is_none() {
-            self.device = Some(
-                AudioManager::new(AudioManagerSettings {
-                    backend_settings: output::OutputSettings {
-                        signal: self.signal.clone(),
-                        silent: cfg!(test) || silent_qualification(),
-                    },
-                    ..Default::default()
-                })
-                .context("Windows audio output is unavailable")?,
-            );
+            let mut device = AudioManager::new(AudioManagerSettings {
+                backend_settings: output::OutputSettings {
+                    signal: self.signal.clone(),
+                    silent: cfg!(test) || silent_qualification(),
+                },
+                ..Default::default()
+            })
+            .context("Windows audio output is unavailable")?;
+            self.prepared_output = Some(prepared::Output::install(&mut device)?);
+            self.device = Some(device);
         }
         Ok(())
     }
@@ -2419,6 +2577,9 @@ impl Engine {
     }
 
     fn tick(&mut self) -> Result<()> {
+        if let Some(output) = &mut self.prepared_output {
+            output.collect();
+        }
         #[cfg(all(windows, feature = "qualification"))]
         self.trace_audio();
         self.poll_routes()?;

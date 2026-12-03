@@ -31,6 +31,10 @@ pub struct Reader {
 impl Reader {
     pub(crate) fn open(s: &Source, current: &dyn Fn() -> bool) -> Result<Self> {
         let decoder = PlaybackReader::open_while(&Track::file(s.path.clone()), None, current)?;
+        Self::from_decoder(s, decoder)
+    }
+
+    pub(crate) fn from_decoder(s: &Source, decoder: PlaybackReader) -> Result<Self> {
         ensure!(
             decoder.stamp.as_ref() == Some(&s.stamp)
                 && decoder.stream_key == s.stream_key
