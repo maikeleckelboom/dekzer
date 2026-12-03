@@ -626,6 +626,19 @@ impl Player {
         cx.notify();
     }
 
+    /// The source position under the pointer in the compact strip.
+    pub(super) fn strip_position(&self, pointer: Point<Pixels>) -> Option<markers::Position> {
+        let bounds = self.seek_bounds.get();
+        let width = f32::from(bounds.size.width);
+        let (program, active) = self.program.as_ref().zip(self.segment)?;
+        let x = f64::from(f32::from(pointer.x - bounds.left())) / f64::from(width);
+        let fraction = self.camera.view.frame_at(x);
+        ((0. ..=1.).contains(&fraction) && width > 0.)
+            .then(|| Self::locate_fraction(program, active, fraction, self.disc_view()))
+            .flatten()
+            .map(|(segment, frame)| markers::Position { segment, frame })
+    }
+
     fn listen_for_overview_seek(player: &WeakEntity<Player>, window: &mut Window) {
         let moving = player.clone();
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
@@ -960,6 +973,16 @@ impl Player {
                     if e.button != MouseButton::Left {
                         return;
                     }
+                    // Alt-click marks the position under the pointer without seeking.
+                    if e.modifiers.alt {
+                        if let Some((at, position)) =
+                            p.marker_context().zip(p.strip_position(e.position))
+                        {
+                            p.add_cue_point(at, position, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
                     if let Some(row) = p.strip_cue(e.position).cloned() {
                         if let Some(at) = p.marker_context() {
                             p.go_to_marker(at, &row, cx);
@@ -1014,26 +1037,7 @@ impl Player {
                 } else {
                     menu
                 };
-                let p = player.read(cx);
-                let bounds = p.seek_bounds.get();
-                let x = window.mouse_position().x - bounds.left();
-                let width = f32::from(bounds.size.width);
-                let selected = p
-                    .program
-                    .as_ref()
-                    .zip(p.segment)
-                    .and_then(|(program, active)| {
-                        let fraction = p
-                            .camera
-                            .view
-                            .frame_at(f64::from(f32::from(x)) / f64::from(width));
-                        ((0. ..=1.).contains(&fraction) && width > 0.)
-                            .then(|| {
-                                Self::locate_fraction(program, active, fraction, p.disc_view())
-                            })
-                            .flatten()
-                    })
-                    .map(|(segment, frame)| markers::Position { segment, frame });
+                let selected = player.read(cx).strip_position(window.mouse_position());
                 Self::marker_menu(&player, menu, selected, cx).separator()
             } else {
                 menu

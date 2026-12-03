@@ -60,6 +60,17 @@ impl Waveform {
         if !self.presented || self.press.is_some() || self.player.read(cx).waveform_grabbed() {
             return;
         }
+        // Alt-click marks the position under the pointer without moving playback.
+        if event.modifiers.alt {
+            let position = self.pointer_position(event.position, cx);
+            self.player.update(cx, |p, cx| {
+                if let Some((at, position)) = p.marker_context().zip(position) {
+                    p.add_cue_point(at, position, cx);
+                }
+            });
+            cx.stop_propagation();
+            return;
+        }
         if let Some(row) = self.cue_at(event.position, cx) {
             self.player.update(cx, |p, cx| {
                 if let Some(at) = p.marker_context() {

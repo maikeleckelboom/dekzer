@@ -16,7 +16,7 @@ use gpui_kit::component::{
     ElementExt, Selectable, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
-    menu::ContextMenuExt,
+    menu::{ContextMenuExt, DropdownMenu},
     v_flex,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -396,6 +396,9 @@ fn on_press(
     }
 }
 
+/// A shared control action.
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A cue control that plays on press rather than on release.
 fn pressable(
     button: Button,
@@ -550,17 +553,69 @@ impl Shown<'_> {
             return pressable(button, false, |_, _| {}).into_any_element();
         };
         let press = on_press(self.player, self.at, &row);
-        let player = self.strong.clone();
-        editable(
-            pressable(button, self.at.is_some(), press),
-            panel,
-            self.at,
-            &row,
+        let (player, menu_player, menu_row) =
+            (self.strong.clone(), self.strong.clone(), row.clone());
+        let group = SharedString::from(format!("cue-pad-{}", entry.key));
+        // The pad's menu also opens from a button that appears beside the name
+        // on hover. It sits over the pad, so it blocks the pad's press.
+        let options = div()
+            .absolute()
+            .top(px(5.))
+            .right(px(5.))
+            .occlude()
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .child(
+                Button::new(("cue-pad-options", entry.key))
+                    .ghost()
+                    .xsmall()
+                    .tab_stop(false)
+                    .icon(IconName::ChevronDown)
+                    .tooltip("Cue options")
+                    .accessibility_label(format!("{} options", row.marker.name))
+                    .dropdown_menu(move |menu, window, cx| {
+                        Player::cue_context_menu(&menu_player, menu, &menu_row, window, cx)
+                    }),
+            );
+        div()
+            .relative()
+            .group(group)
+            .child(
+                editable(
+                    pressable(button, self.at.is_some(), press),
+                    panel,
+                    self.at,
+                    &row,
+                )
+                .id(("cue-pad-menu", entry.key))
+                .context_menu(move |menu, window, cx| {
+                    Player::cue_context_menu(&player, menu, &row, window, cx)
+                }),
+            )
+            .child(options)
+            .into_any_element()
+    }
+
+    /// The empty pad after the cues adds one at the playhead, where the
+    /// listener's hand already is.
+    fn add_pad(&self, add: Action) -> AnyElement {
+        let m = self.m;
+        pressable(
+            Button::new("cue-pad-add")
+                .ghost()
+                .w_full()
+                .h(px(PAD_HEIGHT))
+                .rounded(px(size::RADIUS))
+                .border_1()
+                .border_dashed()
+                .border_color(m.control_line)
+                .icon(IconName::Plus)
+                .text_color(m.text_muted)
+                .tooltip("Add a cue point at the playhead")
+                .accessibility_label("Add cue at playhead"),
+            true,
+            move |w, cx| add(w, cx),
         )
-        .id(("cue-pad-menu", entry.key))
-        .context_menu(move |menu, window, cx| {
-            Player::cue_context_menu(&player, menu, &row, window, cx)
-        })
         .into_any_element()
     }
 
@@ -752,6 +807,15 @@ impl Render for CuePoints {
         } else {
             track.title.clone()
         };
+        let add_cue: Action = Rc::new(move |_, cx| {
+            let _ = player.update(cx, |p, cx| {
+                if let Some(at) = captured.as_ref().filter(|at| at.current())
+                    && let Some(point) = p.marker_playhead()
+                {
+                    p.add_cue_point(at.clone(), point, cx);
+                }
+            });
+        });
         let add = pressable(
             Button::new("add-cue-at-playhead")
                 .small()
@@ -760,14 +824,9 @@ impl Render for CuePoints {
                 .tooltip("Add a cue point at the playhead")
                 .accessibility_label("Add cue point at playhead"),
             playable && at.is_some(),
-            move |_, cx| {
-                let _ = player.update(cx, |p, cx| {
-                    if let Some(at) = captured.as_ref().filter(|at| at.current())
-                        && let Some(point) = p.marker_playhead()
-                    {
-                        p.add_cue_point(at.clone(), point, cx);
-                    }
-                });
+            {
+                let add_cue = add_cue.clone();
+                move |w, cx| add_cue(w, cx)
             },
         );
         let views = self.view_choice(cx);
@@ -895,9 +954,10 @@ impl Render for CuePoints {
             player: &weak,
             strong: &strong,
         };
+        let adding = (playable && at.is_some() && !self.settings.list).then(|| add_cue.clone());
         let content = if list.is_empty() {
             let hint = if playable {
-                "Add a cue at the playhead to mark a moment to return to. Right-click a waveform to add one where you point."
+                "Add a cue at the playhead to mark a moment to return to. Alt-click a waveform to add one where you point."
             } else {
                 "This track has no cue points."
             };
@@ -906,6 +966,15 @@ impl Render for CuePoints {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when_some(adding, |d, add| {
+                    d.child(
+                        div()
+                            .px(px(size::INSET))
+                            .pt(px(PAD_GAP + 2.))
+                            .w(px(PAD_WIDTH + 2. * size::INSET))
+                            .child(shown.add_pad(add)),
+                    )
+                })
                 .child(note(hint.into()))
                 .into_any_element()
         } else if self.settings.list {
@@ -956,13 +1025,19 @@ impl Render for CuePoints {
                             .into_any_element(),
                     );
                 }
-                let pads: Vec<AnyElement> = list[start..end]
+                let mut pads: Vec<AnyElement> = list[start..end]
                     .iter()
                     .map(|entry| {
                         let focus = entry.id().map(|id| self.edit_focus.handle(id, cx));
                         shown.pad(entry, focus, &panel, cx)
                     })
                     .collect();
+                if end == list.len()
+                    && !full
+                    && let Some(add) = adding.clone()
+                {
+                    pads.push(shown.add_pad(add));
+                }
                 sections.push(
                     div()
                         .grid()
@@ -972,6 +1047,17 @@ impl Render for CuePoints {
                         .into_any_element(),
                 );
                 start = end;
+            }
+            if full && let Some(add) = adding {
+                sections.push(
+                    div()
+                        .pt(px(8.))
+                        .grid()
+                        .grid_cols(columns as u16)
+                        .gap(px(PAD_GAP))
+                        .child(shown.add_pad(add))
+                        .into_any_element(),
+                );
             }
             let measured = self.width.clone();
             let panel = cx.weak_entity();

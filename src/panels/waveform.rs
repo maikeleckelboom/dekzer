@@ -465,6 +465,29 @@ impl Waveform {
         }
     }
 
+    /// The playable source position under the pointer in the displayed deck.
+    fn pointer_position(
+        &self,
+        pointer: Point<Pixels>,
+        cx: &App,
+    ) -> Option<crate::player::markers::Position> {
+        let displayed = self.displayed.borrow();
+        let shown = displayed.as_ref()?;
+        let p = self.player.read(cx);
+        let track = p.wave_track()?;
+        if track.seek.as_ref() != Some(&shown.anchor) {
+            return None;
+        }
+        let frame = shown
+            .viewport
+            .frame_at(shown.layout.fraction(pointer))
+            .round();
+        if frame < 0. || !track.navigable.contains(&(frame as usize)) {
+            return None;
+        }
+        p.marker_source_position(frame as usize)
+    }
+
     fn cue_at(
         &self,
         pointer: Point<Pixels>,
@@ -1169,22 +1192,8 @@ impl Render for Waveform {
                             if let Some(row) = panel.read(cx).cue_at(window.mouse_position(), cx) {
                                 menu = Player::cue_context_menu(&player, menu, &row, window, cx);
                             }
-                            let panel = panel.read(cx);
-                            let p = player.read(cx);
-                            let selected = panel.displayed.borrow().as_ref().and_then(|shown| {
-                                let track = p.wave_track()?;
-                                if track.seek.as_ref() != Some(&shown.anchor) {
-                                    return None;
-                                }
-                                let frame = shown
-                                    .viewport
-                                    .frame_at(shown.layout.fraction(window.mouse_position()))
-                                    .round();
-                                if frame < 0. || !track.navigable.contains(&(frame as usize)) {
-                                    return None;
-                                }
-                                p.marker_source_position(frame as usize)
-                            });
+                            let selected =
+                                panel.read(cx).pointer_position(window.mouse_position(), cx);
                             menu = Player::marker_menu(&player, menu, selected, cx).separator();
                         }
                         for (label, vertical, checked) in [
