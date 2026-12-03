@@ -305,6 +305,32 @@ def standalone(exe, output):
         press(hwnd, 0x1B)
         wait_for(app, "Edit Kick enters")
 
+        # Pads page through banks of eight in time order. Six more cues fill
+        # bank A and push the latest, Kick enters, to bank B.
+        click(app, "Show cue pads")
+        y = native.client.bottom - round(14 * native.dpi)
+        for count, fraction in enumerate((0.05, 0.15, 0.25, 0.5, 0.6, 0.7), 4):
+            x = round(left + fraction * width)
+            with held_modifier(hwnd, 0x12):
+                for message, buttons in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                    user32.PostMessageW(hwnd, message, buttons, (y << 16) | x)
+            wait_for(app, f"Track · {count} cues")
+        wait_for(app, "Bank A of 2")
+        assert not accessibility(hwnd, ["Play Kick enters"]), "bank A shows a ninth cue"
+        click(app, "Next cue bank")
+        wait_for(app, "Bank B of 2")
+        wait_for(app, "Play Kick enters")
+        # An empty pad on bank B adds a cue at an early playhead. The cue lands
+        # first in time, and its bank comes into view.
+        native.click_x(round(left + width * 0.02))
+        click(app, "Add cue at playhead")
+        added = until(lambda: (r := saved_rows(db)) and len(r) == 10 and r[-1], "the empty pad's cue")
+        wait_for(app, "Bank A of 2")
+        wait_for(app, "Play " + added[1])
+        assert added[3] < min(r[3] for r in saved_rows(db)[:-1]), added
+        click(app, "Show cue list")
+        wait_for(app, "Go to Kick enters")
+
         def camera():
             row = native.stage("wave_compact_camera")[-1]
             return real(row[3]), real(row[4])
