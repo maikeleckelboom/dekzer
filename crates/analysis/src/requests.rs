@@ -167,6 +167,7 @@ fn restart(tx: &rusqlite::Transaction<'_>, r: &RequestInfo) -> Result<Submission
         ensure!(r.control != "canceled", "Request was canceled");
         for id in group(tx, r.id)? {
             tx.execute("DELETE FROM members WHERE request=?", [id.0])?;
+            tx.execute("DELETE FROM request_reuse WHERE request=?", [id.0])?;
             tx.execute("UPDATE requests SET generation=generation+1,resolution_error=NULL,snapshot_millis=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE id=?", [id.0])?;
         }
     }
@@ -291,6 +292,17 @@ impl Coordinator {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
         let stored = serde_json::to_string(&scope)?;
+        if coalesce
+            && !matches!(scope, Scope::Track(_))
+            && let Some(id) = unfinished_scope(&tx, catalog, &stored, products)?
+        {
+            let info = info(&tx, id)?;
+            return Ok(Submission {
+                id,
+                generation: info.generation,
+                sealed: info.sealed,
+            });
+        }
         if coalesce && let Scope::Track(track) = &scope {
             let pending = tx
                 .query_row(
@@ -427,7 +439,58 @@ impl Coordinator {
                 );
             }
         }
+        // A track counts as reused when every product of the workload was
+        // already committed for its binding before this request computed it.
+        // Unsealed members supply no execution demand, so nothing here ran.
+        let leader = group(&tx, submission.id)?[0];
+        let mut reused = 0_i64;
+        {
+            let mut complete = tx.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM members m JOIN requests r ON r.id=m.request
+                LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product
+                WHERE m.recording=?2 AND a.id IS NULL AND m.request IN (
+                    SELECT request FROM request_batches WHERE batch=?1 UNION SELECT ?1))",
+            )?;
+            for member in members {
+                let recording = match member {
+                    ResolvedMember::Bound(m) => m.recording,
+                    _ => continue,
+                };
+                if complete.query_row(params![leader.0, recording], |r| r.get::<_, bool>(0))? {
+                    reused += 1;
+                }
+            }
+        }
+        if reused > 0 {
+            tx.execute(
+                "INSERT INTO request_reuse VALUES(?1,?2)
+                ON CONFLICT(request) DO UPDATE SET tracks=tracks+excluded.tracks",
+                params![leader.0, reused],
+            )?;
+        }
         tx.commit()?;
+        self.inner().notify();
+        Ok(())
+    }
+
+    /// Report the size of a scope's catalog snapshot before its pages arrive,
+    /// so observers can distinguish source binding from analysis.
+    pub fn note_discovered(&self, submission: Submission, tracks: u64) -> Result<()> {
+        let leader = {
+            let db = self.inner().db();
+            let ids = group(&db, submission.id)?;
+            let r = info(&db, ids[0])?;
+            ensure!(
+                !r.sealed && r.generation == submission.generation,
+                "Scope resolution was superseded"
+            );
+            ids[0]
+        };
+        self.inner()
+            .discovered
+            .lock()
+            .unwrap()
+            .insert(leader.0, (submission.generation, tracks));
         self.inner().notify();
         Ok(())
     }
@@ -457,6 +520,7 @@ impl Coordinator {
                 }
                 tx.execute("UPDATE requests SET sealed=1 WHERE id=?", [r.id.0])?;
             }
+            self.inner().discovered.lock().unwrap().remove(&id.0);
         }
         tx.commit()?;
         self.inner().notify();
@@ -526,6 +590,31 @@ impl Coordinator {
         tx.commit()?;
         self.inner().update_interest(&db)
     }
+}
+
+/// The newest unfinished workload for exactly this scope and product plan.
+/// Repeating Analyze Library or Analyze CD while it is still underway
+/// returns that workload instead of binding the same scope again.
+fn unfinished_scope(
+    tx: &rusqlite::Transaction<'_>,
+    catalog: [u8; 16],
+    scope: &str,
+    products: &[Output],
+) -> Result<Option<RequestId>> {
+    let batch = products.len() > 1;
+    Ok(tx
+        .query_row(
+            "SELECT r.id FROM requests r
+            WHERE r.catalog=?1 AND r.scope=?2 AND r.control<>'canceled' AND r.resolution_error IS NULL
+              AND (CASE WHEN ?3 THEN EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch=r.id)
+                   ELSE r.product=?4 AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id) END)
+              AND (NOT r.sealed OR EXISTS(SELECT 1 FROM request_retries t WHERE t.request=r.id)
+                   OR r.id IN (SELECT leader FROM workload_tracks WHERE state IN (0,1,2) AND tracks>0))
+            ORDER BY r.id DESC LIMIT 1",
+            params![catalog, scope, batch, products[0] as i64],
+            |r| Ok(RequestId(r.get(0)?)),
+        )
+        .optional()?)
 }
 
 pub(crate) fn list(

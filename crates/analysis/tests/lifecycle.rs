@@ -928,3 +928,226 @@ fn separate_readers_observe_the_executor_and_limits_have_strict_profile_defaults
     assert_eq!(reader.status(id)?.fulfilled, 1);
     Ok(())
 }
+
+#[test]
+fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> {
+    use analysis_core::{ResolvedMember as M, Scope, WorkloadProgress};
+    let d = tempfile::tempdir()?;
+    let paths = (0..3)
+        .map(|n| {
+            let path = d.path().join(format!("track-{n}.au"));
+            audio(&path, 6000, n)?;
+            Ok(Target::bind(&path, None, CueSpan::default())?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let profile = d.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    let page = |library| -> Result<()> {
+        let mut members = paths
+            .iter()
+            .enumerate()
+            .map(|(n, t)| {
+                M::Bound(Member {
+                    recording: n as i64 + 1,
+                    target: t.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        members.push(M::Unavailable {
+            recording: 9,
+            detail: "Disconnected volume".into(),
+        });
+        c.append_page(library, &members)
+    };
+    let progress = |id: RequestId| -> Result<Option<WorkloadProgress>> {
+        let o = c.observe_workloads()?.data;
+        Ok(o.open
+            .iter()
+            .chain(&o.attention)
+            .find(|w| w.request.id == id)
+            .map(|w| w.progress))
+    };
+    c.set_paused(true)?;
+    let library = c.admit_preparation("first", CATALOG, Scope::Library, None)?;
+    // Repeating Analyze Library while it is underway names the same workload.
+    assert_eq!(
+        c.admit_preparation("again", CATALOG, Scope::Library, None)?
+            .id,
+        library.id
+    );
+    c.note_discovered(library, 4)?;
+    assert_eq!(progress(library.id)?.unwrap().discovered, Some(4));
+    page(library)?;
+    let bound = progress(library.id)?.unwrap();
+    assert_eq!(
+        (bound.tracks, bound.waiting, bound.results_total),
+        (4, 4, 12)
+    );
+    c.seal(library)?;
+    let sealed = progress(library.id)?.unwrap();
+    assert_eq!(sealed.discovered, None);
+    assert_eq!((sealed.waiting, sealed.attention, sealed.reused), (3, 1, 0));
+    c.set_paused(false)?;
+    let start = Instant::now();
+    let done = loop {
+        let o = c.observe_workloads()?.data;
+        if o.open.is_empty() {
+            break o;
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(60),
+            "Timed out: {o:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    let settled = &done.attention[0];
+    assert_eq!(settled.request.id, library.id);
+    // Each product is ready for the three available tracks of four.
+    assert_eq!(
+        settled
+            .products
+            .iter()
+            .map(|p| (p.output, p.ready, p.total))
+            .collect::<Vec<_>>(),
+        analysis_core::TRACK_PRODUCTS
+            .iter()
+            .map(|&o| (o, 3, 4))
+            .collect::<Vec<_>>()
+    );
+    let p = settled.progress;
+    assert_eq!((p.tracks, p.complete, p.attention), (4, 3, 1));
+    assert_eq!((p.results, p.results_total), (9, 12));
+    let (problems, next) = c.observe_problems(library.id, None)?.data;
+    assert_eq!(next, None);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(
+        (problems[0].key.track, problems[0].state.as_str()),
+        (9, "unavailable")
+    );
+
+    // A later Analyze Library reuses every retained track.
+    let second = c.admit_preparation("second", CATALOG, Scope::Library, None)?;
+    assert_ne!(second.id, library.id);
+    page(second)?;
+    c.seal(second)?;
+    let reused = progress(second.id)?.unwrap();
+    assert_eq!(
+        (reused.reused, reused.complete, reused.attention),
+        (3, 3, 1)
+    );
+    // The newer Library workload supersedes the earlier one's problems.
+    let attention = c.observe_workloads()?.data.attention;
+    assert_eq!(attention.len(), 1);
+    assert_eq!(attention[0].request.id, second.id);
+    // Dismissing problems cancels only missing products and keeps results.
+    c.control(second.id, Control::Cancel)?;
+    assert!(progress(second.id)?.is_none());
+    assert_eq!(c.status(second.id)?.fulfilled, 3);
+
+    // Restarting an unsealed workload discards its partial counts.
+    let third = c.begin_all("third", CATALOG, Scope::Collection(4))?;
+    page(third)?;
+    assert_eq!(progress(third.id)?.unwrap().tracks, 4);
+    let restarted = c.restart_resolution(&c.request(third.id)?)?;
+    let empty = progress(third.id)?.unwrap();
+    assert_eq!((empty.tracks, empty.results_total), (0, 0));
+    page(restarted)?;
+    c.release(third.id)?;
+    assert!(progress(third.id)?.is_none());
+    drop(c);
+
+    // The counters are rebuilt from durable membership after a restart.
+    let c = Coordinator::open(&profile, Default::default())?;
+    // Dismissed and superseded problems stay out of the panel after restart.
+    let o = c.observe_workloads()?.data;
+    assert!(o.open.is_empty() && o.attention.is_empty(), "{o:?}");
+    assert_eq!(c.status(second.id)?.fulfilled, 3);
+    Ok(())
+}
+
+#[test]
+fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("song.au");
+    audio(&path, 8000, 3)?;
+    let t = Target::bind(&path, None, CueSpan::default())?;
+    let limits = Limits::default();
+    let c = Coordinator::open(&d.path().join("profile"), limits.clone())?;
+    assert_eq!(c.storage_budget(), limits.storage_bytes);
+    assert!(c.set_storage_budget(limits.cache_bytes - 1).is_err());
+    c.set_storage_budget(limits.cache_bytes)?;
+    assert_eq!(c.storage_budget(), limits.cache_bytes);
+    c.set_storage_budget(limits.storage_bytes * 2)?;
+    let id = submit(&c, "one", 1, &t, Output::SpectralPreview)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert_eq!(
+        c.observe_workloads()?.data.storage_budget,
+        limits.storage_bytes * 2
+    );
+    Ok(())
+}
+
+/// Run with `--release --ignored` to measure observation at library scale.
+#[test]
+#[ignore = "scale measurement"]
+fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Result<()> {
+    use analysis_core::{MEMBER_PAGE, ResolvedMember as M, Scope};
+    let tracks: usize = std::env::var("DEKZER_SCALE_TRACKS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(50_000);
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("disc.au");
+    audio(&path, tracks as u32 + 100, 7)?;
+    // Every track gets its own interval, so each has its own jobs as in a
+    // real library.
+    let source = BoundSource::open(&path, None)?;
+    let c = Coordinator::open(&d.path().join("profile"), Default::default())?;
+    c.set_paused(true)?;
+    let library = c.begin_all("library", CATALOG, Scope::Library)?;
+    let start = Instant::now();
+    let pages = tracks / MEMBER_PAGE + 1;
+    for page in 0..pages {
+        if page % (pages / 10).max(1) == 0 {
+            eprintln!("page {page} of {pages}: {:?}", start.elapsed());
+        }
+        let entries = (page * MEMBER_PAGE..((page + 1) * MEMBER_PAGE).min(tracks))
+            .map(|n| {
+                Ok(if n % 10 == 0 {
+                    M::Unavailable {
+                        recording: n as i64,
+                        detail: "Offline".into(),
+                    }
+                } else {
+                    M::Bound(Member {
+                        recording: n as i64,
+                        target: source.frames(n as u64, n as u64 + 100)?,
+                    })
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !entries.is_empty() {
+            c.append_page(library, &entries)?;
+        }
+    }
+    let binding = start.elapsed();
+    c.seal(library)?;
+    let mut slowest = Duration::ZERO;
+    for _ in 0..20 {
+        let start = Instant::now();
+        let o = c.observe_workloads()?.data;
+        slowest = slowest.max(start.elapsed());
+        let p = o.open[0].progress;
+        assert_eq!(p.tracks, tracks as u64);
+        assert_eq!(p.attention, tracks as u64 / 10);
+    }
+    let start = Instant::now();
+    let problems = c.observe_problems(library.id, None)?.data.0;
+    let problem_page = start.elapsed();
+    assert_eq!(problems.len(), analysis_core::REQUEST_OBSERVATION_PAGE);
+    eprintln!(
+        "binding {tracks} tracks: {binding:?}; slowest workload observation: {slowest:?}; problem page: {problem_page:?}"
+    );
+    ensure!(slowest < Duration::from_millis(50), "{slowest:?}");
+    Ok(())
+}

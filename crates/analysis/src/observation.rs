@@ -105,6 +105,84 @@ pub struct GlobalObservation {
     pub next_after: Option<RequestId>,
 }
 
+/// Track-level progress of one workload: a scope with one or more products.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WorkloadProgress {
+    /// Catalog snapshot size reported while the scope is still being bound.
+    pub discovered: Option<u64>,
+    /// Bound or declared tracks.
+    pub tracks: u64,
+    pub complete: u64,
+    pub running: u64,
+    pub waiting: u64,
+    pub paused: u64,
+    pub attention: u64,
+    pub canceled: u64,
+    /// Tracks whose products were all retained before this workload bound them.
+    pub reused: u64,
+    /// Committed, still pending and requested product results.
+    pub results: u64,
+    pub results_pending: u64,
+    pub results_total: u64,
+}
+
+#[derive(Debug)]
+pub struct WorkloadObservation {
+    /// The workload's first request, which names it in every control.
+    pub request: RequestInfo,
+    /// Each product the workload prepares, in admission order.
+    pub products: Vec<ProductProgress>,
+    pub label: Option<String>,
+    pub prioritized: bool,
+    pub progress: WorkloadProgress,
+}
+
+/// One product of a workload: tracks with the product ready, of its bound
+/// tracks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProductProgress {
+    pub output: Output,
+    pub ready: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct RunningTrack {
+    pub key: TrackKey,
+    pub workload: RequestId,
+    pub output: Output,
+    pub completed: u64,
+    pub total: Option<u64>,
+}
+
+/// What the listener can act on now. Settled work without problems is
+/// history and is not part of this observation.
+#[derive(Debug)]
+pub struct WorkloadsObservation {
+    pub foreground_busy: bool,
+    pub paused: bool,
+    pub parallel: bool,
+    pub lane_limit: usize,
+    pub payload_bytes: u64,
+    pub storage_budget: u64,
+    /// Unfinished workloads in execution order, the prioritized one first.
+    pub open: Vec<WorkloadObservation>,
+    /// Settled workloads that still have tracks needing attention, newest first.
+    pub attention: Vec<WorkloadObservation>,
+    pub running: Vec<RunningTrack>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ProblemTrack {
+    pub key: TrackKey,
+    pub output: Output,
+    pub state: String,
+    pub detail: Option<String>,
+}
+
+pub const WORKLOAD_OBSERVATION_LIMIT: usize = 24;
+pub const RUNNING_OBSERVATION_LIMIT: usize = 8;
+
 #[derive(Debug)]
 pub struct RequestCount {
     pub control: String,
@@ -131,8 +209,96 @@ pub struct WorkCount {
     pub needed_jobs: u64,
 }
 
+/// Event-maintained progress counters for workloads. Each rank change
+/// recomputes one track from its workload's rows with bounded key seeks and
+/// moves it between stored states, so the result is independent of trigger
+/// order and a library-wide workload is observed without scanning members.
+fn install_workload_counters(db: &Connection) -> Result<()> {
+    let combined = |rank: &str| {
+        format!(
+            "CASE WHEN max({rank}=3) THEN 3 WHEN max({rank}=0) THEN 0 WHEN max({rank}=1) THEN 1
+            WHEN max({rank}=2) THEN 2 WHEN max({rank}=6) THEN 6 ELSE 5 END"
+        )
+    };
+    db.execute_batch(&format!(
+        "CREATE TEMP TABLE request_progress (
+            request INTEGER NOT NULL, rank INTEGER NOT NULL, members INTEGER NOT NULL,
+            PRIMARY KEY (request, rank)) WITHOUT ROWID;
+        CREATE TEMP TABLE workload_track_states (
+            leader INTEGER NOT NULL, catalog BLOB NOT NULL, recording INTEGER NOT NULL,
+            state INTEGER NOT NULL, PRIMARY KEY (leader, catalog, recording)) WITHOUT ROWID;
+        CREATE TEMP TABLE workload_tracks (
+            leader INTEGER NOT NULL, state INTEGER NOT NULL, tracks INTEGER NOT NULL,
+            PRIMARY KEY (leader, state)) WITHOUT ROWID;
+        CREATE INDEX temp.workload_states ON workload_tracks(state, leader);
+        CREATE INDEX temp.track_requests_by_rank ON track_requests(request, rank, recording);
+        INSERT INTO request_progress SELECT request,rank,count(*) FROM track_requests GROUP BY 1,2;
+        INSERT INTO workload_track_states
+            SELECT coalesce(b.batch,t.request),t.catalog,t.recording,{}
+            FROM track_requests t LEFT JOIN request_batches b ON b.request=t.request GROUP BY 1,2,3;
+        INSERT INTO workload_tracks SELECT leader,state,count(*) FROM workload_track_states GROUP BY 1,2;
+        CREATE TEMP TRIGGER workload_request_removed AFTER DELETE ON requests BEGIN
+            DELETE FROM request_progress WHERE request=old.id;
+            DELETE FROM workload_track_states WHERE leader=old.id;
+            DELETE FROM workload_tracks WHERE leader=old.id;
+        END;",
+        combined("t.rank")
+    ))?;
+    let track = |row: &str| {
+        let leader = format!(
+            "coalesce((SELECT batch FROM request_batches WHERE request={row}.request),{row}.request)"
+        );
+        let key =
+            format!("leader={leader} AND catalog={row}.catalog AND recording={row}.recording");
+        format!(
+            "INSERT INTO workload_tracks(leader,state,tracks)
+                SELECT leader,state,-1 FROM workload_track_states WHERE {key}
+                ON CONFLICT(leader,state) DO UPDATE SET tracks=tracks-1;
+            DELETE FROM workload_track_states WHERE {key};
+            INSERT INTO workload_track_states(leader,catalog,recording,state)
+                SELECT g.leader,{row}.catalog,{row}.recording,{} FROM (SELECT {leader} AS leader) g
+                JOIN track_requests t ON t.catalog={row}.catalog AND t.recording={row}.recording
+                WHERE t.request IN (SELECT request FROM request_batches WHERE batch=g.leader UNION SELECT g.leader)
+                GROUP BY g.leader;
+            INSERT INTO workload_tracks(leader,state,tracks)
+                SELECT leader,state,1 FROM workload_track_states WHERE {key}
+                ON CONFLICT(leader,state) DO UPDATE SET tracks=tracks+1;",
+            combined("t.rank")
+        )
+    };
+    let count = |rank: &str, delta: i64| {
+        format!(
+            "INSERT INTO request_progress VALUES({rank},{delta})
+            ON CONFLICT(request,rank) DO UPDATE SET members=members+excluded.members;"
+        )
+    };
+    db.execute_batch(&format!(
+        "CREATE TEMP TRIGGER workload_member_added AFTER INSERT ON track_requests BEGIN
+            {} {}
+        END;
+        CREATE TEMP TRIGGER workload_member_changed AFTER UPDATE OF rank ON track_requests
+        WHEN old.rank<>new.rank BEGIN
+            {} {} {}
+        END;
+        -- A released request removes its counters with the request itself.
+        CREATE TEMP TRIGGER workload_member_removed AFTER DELETE ON track_requests
+        WHEN EXISTS(SELECT 1 FROM requests WHERE id=old.request) BEGIN
+            {} {}
+        END;",
+        count("new.request,new.rank", 1),
+        track("new"),
+        count("new.request,old.rank", -1),
+        count("new.request,new.rank", 1),
+        track("new"),
+        count("old.request,old.rank", -1),
+        track("old"),
+    ))?;
+    Ok(())
+}
+
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("observation.sql"))?;
+    install_workload_counters(db)?;
     // Each event targets a PK or indexed fan-out. Reuse the same projection
     // at bootstrap and on changes. Never query request history during paint.
     // A changed input can make its dependent request actionable again.
@@ -593,7 +759,7 @@ impl Coordinator {
             Ok(GlobalObservation {
                 foreground_busy:self.foreground_busy(), request_details, reclaimable_bytes: reclaimable_bytes as u64,
                 paused, parallel, priority, lane_limit: self.inner().limits.cpu_lanes,
-                payload_bytes: payload_bytes as u64, storage_budget: self.inner().limits.storage_bytes,
+                payload_bytes: payload_bytes as u64, storage_budget: self.storage_budget(),
                 request_counts,
                 member_counts,
                 work_counts,
@@ -601,6 +767,238 @@ impl Coordinator {
                 requests,
                 next_after,
             })
+        })
+    }
+}
+
+impl Coordinator {
+    /// Unfinished workloads, settled problems and the tracks computing now.
+    /// Reads event-maintained counters, so cost follows the number of
+    /// workloads rather than their size.
+    pub fn observe_workloads(&self) -> Result<Observation<WorkloadsObservation>> {
+        let sequence = self.sequence();
+        let inner = self.inner();
+        inner.healthy()?;
+        let db = inner.db();
+        let (paused, parallel, priority): (bool, bool, Option<i64>) = db.query_row(
+            "SELECT paused,parallel,next_request FROM execution_policy",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        fn leaders(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<i64>> {
+            let mut query = db.prepare_cached(sql)?;
+            let rows = query
+                .query_map(params, |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        }
+        let limit = WORKLOAD_OBSERVATION_LIMIT as i64;
+        // Both lists start from the few workloads with live or problem
+        // counters, so long request histories do not enlarge the read.
+        let open = leaders(
+            &db,
+            "SELECT r.id FROM requests r WHERE r.id IN (
+                    SELECT leader FROM workload_tracks WHERE state IN (0,1,2) AND tracks>0
+                    UNION SELECT id FROM requests WHERE NOT sealed AND resolution_error IS NULL
+                    UNION SELECT t.request FROM request_retries t JOIN requests q ON q.id=t.request
+                        WHERE q.resolution_error IS NULL)
+                AND r.control<>'canceled'
+                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
+            ORDER BY r.id IS ?1 DESC,r.id LIMIT ?2",
+            params![priority, limit],
+        )?;
+        let attention = leaders(
+            &db,
+            "WITH problems AS MATERIALIZED (
+                SELECT r.id,r.catalog,r.scope,r.product,
+                    EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id) AS batch
+                FROM requests r WHERE r.id IN (
+                        SELECT leader FROM workload_tracks WHERE state=3 AND tracks>0
+                        UNION SELECT id FROM requests WHERE resolution_error IS NOT NULL)
+                    AND r.control<>'canceled'
+                    AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
+                    AND r.id NOT IN (SELECT leader FROM workload_tracks WHERE state IN (0,1,2) AND tracks>0))
+            SELECT p.id FROM problems p
+            -- A later workload for the same music supersedes these problems.
+            WHERE NOT EXISTS(SELECT 1 FROM requests n WHERE n.catalog=p.catalog AND n.scope=p.scope
+                AND n.product=p.product AND n.id>p.id
+                AND EXISTS(SELECT 1 FROM request_batches b WHERE b.request=n.id AND b.batch=n.id)=p.batch
+                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=n.id AND b.batch<>n.id))
+            ORDER BY p.id DESC LIMIT ?1",
+            [limit],
+        )?;
+        let discovered = inner.discovered.lock().unwrap().clone();
+        let workload = |id: i64| -> Result<WorkloadObservation> {
+            let request = requests::info(&db, RequestId(id))?;
+            let group = requests::group(&db, request.id)?;
+            let mut products = Vec::with_capacity(group.len());
+            let mut progress = WorkloadProgress::default();
+            for member in &group {
+                let info = requests::info(&db, *member)?;
+                let mut product = ProductProgress {
+                    output: info.output,
+                    ready: 0,
+                    total: 0,
+                };
+                let mut counts =
+                    db.prepare_cached("SELECT rank,members FROM request_progress WHERE request=?")?;
+                for row in counts.query_map([member.0], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })? {
+                    let (rank, members) = row?;
+                    let members = members.max(0) as u64;
+                    progress.results_total += members;
+                    product.total += members;
+                    match rank {
+                        5 => {
+                            progress.results += members;
+                            product.ready += members;
+                        }
+                        0..=2 => progress.results_pending += members,
+                        _ => {}
+                    }
+                }
+                products.push(product);
+            }
+            let mut states = db.prepare_cached(
+                "SELECT state,tracks FROM workload_tracks WHERE leader=? AND tracks>0",
+            )?;
+            for row in states.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+                let (state, tracks) = row?;
+                let tracks = tracks as u64;
+                progress.tracks += tracks;
+                match state {
+                    0 => progress.running += tracks,
+                    1 => progress.waiting += tracks,
+                    2 => progress.paused += tracks,
+                    3 => progress.attention += tracks,
+                    5 => progress.complete += tracks,
+                    _ => progress.canceled += tracks,
+                }
+            }
+            progress.reused = db
+                .prepare_cached("SELECT tracks FROM request_reuse WHERE request=?")?
+                .query_row([id], |r| r.get::<_, i64>(0))
+                .optional()?
+                .unwrap_or(0) as u64;
+            progress.discovered = discovered
+                .get(&id)
+                .filter(|(generation, _)| !request.sealed && *generation == request.generation)
+                .map(|(_, tracks)| *tracks);
+            Ok(WorkloadObservation {
+                prioritized: priority == Some(id),
+                label: request_label(&db, request.id)?,
+                products,
+                progress,
+                request,
+            })
+        };
+        let open = open.into_iter().map(workload).collect::<Result<Vec<_>>>()?;
+        let attention = attention
+            .into_iter()
+            .map(workload)
+            .collect::<Result<Vec<_>>>()?;
+        let mut running = db.prepare_cached(
+            "SELECT r.catalog,m.recording,coalesce(b.batch,r.id),r.product,j.completed,j.total
+            FROM jobs j JOIN members m ON m.job=j.id JOIN requests r ON r.id=m.request
+            LEFT JOIN request_batches b ON b.request=r.id
+            LEFT JOIN artifacts a ON a.job=j.id AND a.product=r.product
+            WHERE j.state='running' AND m.canceled=0 AND a.id IS NULL AND r.control='active'
+            ORDER BY j.id,r.id LIMIT ?",
+        )?;
+        let running = running
+            .query_map([RUNNING_OBSERVATION_LIMIT as i64], |r| {
+                Ok(RunningTrack {
+                    key: TrackKey {
+                        catalog: r.get(0)?,
+                        track: r.get(1)?,
+                    },
+                    workload: RequestId(r.get(2)?),
+                    output: output(r, 3)?,
+                    completed: r.get::<_, i64>(4)? as u64,
+                    total: r.get::<_, Option<i64>>(5)?.map(|n| n as u64),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let payload_bytes: i64 = db.query_row("SELECT bytes FROM usage", [], |r| r.get(0))?;
+        Ok(Observation {
+            sequence,
+            data: WorkloadsObservation {
+                foreground_busy: self.foreground_busy(),
+                paused,
+                parallel,
+                lane_limit: inner.limits.cpu_lanes,
+                payload_bytes: payload_bytes.max(0) as u64,
+                storage_budget: self.storage_budget(),
+                open,
+                attention,
+                running,
+            },
+        })
+    }
+
+    /// One page of tracks in a workload that need attention, by catalog order.
+    pub fn observe_problems(
+        &self,
+        workload: RequestId,
+        after: Option<i64>,
+    ) -> Result<Observation<(Vec<ProblemTrack>, Option<i64>)>> {
+        let sequence = self.sequence();
+        self.inner().healthy()?;
+        let db = self.inner().db();
+        let group = requests::group(&db, workload)?;
+        let mut tracks = Vec::new();
+        {
+            let mut page = db.prepare_cached(
+                "SELECT DISTINCT recording FROM track_requests
+                WHERE request=?1 AND rank=3 AND recording>?2 ORDER BY recording LIMIT ?3",
+            )?;
+            for request in &group {
+                for track in page.query_map(
+                    params![
+                        request.0,
+                        after.unwrap_or(i64::MIN),
+                        (REQUEST_OBSERVATION_PAGE + 1) as i64
+                    ],
+                    |r| r.get::<_, i64>(0),
+                )? {
+                    tracks.push(track?);
+                }
+            }
+        }
+        tracks.sort_unstable();
+        tracks.dedup();
+        let next_after = next_page(&mut tracks, REQUEST_OBSERVATION_PAGE, |t| *t);
+        let mut detail = db.prepare_cached(
+            "SELECT r.catalog,s.product,s.state,s.detail FROM member_status s JOIN requests r ON r.id=s.request
+            WHERE s.request=?1 AND s.recording=?2 AND s.state IN ('unavailable','failed','outdated')",
+        )?;
+        let mut problems = Vec::new();
+        for track in tracks {
+            // One reason per track: the first product in the workload's plan.
+            for request in &group {
+                if let Some(problem) = detail
+                    .query_row(params![request.0, track], |r| {
+                        Ok(ProblemTrack {
+                            key: TrackKey {
+                                catalog: r.get(0)?,
+                                track,
+                            },
+                            output: output(r, 1)?,
+                            state: r.get(2)?,
+                            detail: r.get(3)?,
+                        })
+                    })
+                    .optional()?
+                {
+                    problems.push(problem);
+                    break;
+                }
+            }
+        }
+        Ok(Observation {
+            sequence,
+            data: (problems, next_after),
         })
     }
 }
@@ -659,7 +1057,10 @@ mod tests {
     fn track_page_cost_is_bounded_by_its_page_even_with_other_catalog_history() -> Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(include_str!("schema.sql"))?;
-        db.execute_batch("CREATE TABLE request_retries(request INTEGER PRIMARY KEY)")?;
+        db.execute_batch(
+            "CREATE TABLE request_retries(request INTEGER PRIMARY KEY);
+            CREATE TABLE request_batches(request INTEGER PRIMARY KEY, batch INTEGER NOT NULL);",
+        )?;
         db.execute_batch(store::MEMBER_STATUS)?;
         install(&db)?;
         let catalog = [1_u8; 16];

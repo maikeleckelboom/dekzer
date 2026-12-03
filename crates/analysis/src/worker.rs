@@ -350,11 +350,12 @@ fn permitted(db: &Connection, job: &Job) -> Result<bool> {
 }
 fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: usize) -> Result<()> {
     let used = || db.query_row("SELECT bytes FROM usage", [], |r| r.get::<_, i64>(0));
-    if u64::try_from(used()?)?.saturating_add(bytes as u64) > inner.limits.storage_bytes {
+    let budget = inner.storage_bytes.load(Ordering::Acquire);
+    if u64::try_from(used()?)?.saturating_add(bytes as u64) > budget {
         store::reclaim(db, 0)?;
         ensure!(
-            u64::try_from(used()?)?.saturating_add(bytes as u64) <= inner.limits.storage_bytes,
-            "Analysis storage budget exhausted"
+            u64::try_from(used()?)?.saturating_add(bytes as u64) <= budget,
+            crate::STORAGE_EXHAUSTED
         );
     }
     Ok(())

@@ -5,9 +5,11 @@ mod engine;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
-    GlobalObservation, MemberCount, MemberObservation, Observation, REQUEST_OBSERVATION_PAGE,
-    RequestCount, RequestObservation, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
-    TrackObservation, TrackRequest, TrackSummary, WorkCount, WorkIdentity,
+    GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack, ProductProgress,
+    REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount, RequestObservation,
+    RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey, TrackObservation,
+    TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount, WorkIdentity,
+    WorkloadObservation, WorkloadProgress, WorkloadsObservation,
 };
 mod pcm;
 mod previews;
@@ -68,6 +70,9 @@ impl Default for Limits {
         }
     }
 }
+/// The diagnostic of work that could not reserve room within the budget.
+pub const STORAGE_EXHAUSTED: &str = "Analysis storage budget exhausted";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestId(pub i64);
 pub struct Member {
@@ -116,6 +121,11 @@ struct Inner {
     observation_db: Mutex<Option<Connection>>,
     profile: PathBuf,
     limits: Limits,
+    /// The listener can raise or lower the payload budget while work runs.
+    storage_bytes: AtomicU64,
+    /// Catalog snapshot sizes reported by scope resolvers, keyed by the
+    /// workload's first request and fenced by its resolution generation.
+    discovered: Mutex<std::collections::HashMap<i64, (i64, u64)>>,
     _profile_lock: File,
     stop: AtomicBool,
     pressure: AtomicBool,
@@ -210,6 +220,8 @@ impl Coordinator {
             observation_db: Mutex::new(None),
             profile: profile.to_owned(),
             limits,
+            storage_bytes: limits.storage_bytes.into(),
+            discovered: Mutex::default(),
             _profile_lock: lock,
             stop: false.into(),
             pressure: busy.into(),
@@ -412,6 +424,25 @@ impl Coordinator {
         db.execute("UPDATE execution_policy SET paused=?", [paused])?;
         inner.paused.store(paused, Ordering::Release);
         inner.update_interest(&db)
+    }
+
+    /// Current logical payload budget. Retained output beyond a lowered budget
+    /// stays until eviction can reclaim it; new work then fails to reserve.
+    pub fn storage_budget(&self) -> u64 {
+        self.inner().storage_bytes.load(Ordering::Acquire)
+    }
+
+    /// Apply a new payload budget to subsequent reservations. The caller
+    /// persists the profile setting; the cache allowance must still fit.
+    pub fn set_storage_budget(&self, bytes: u64) -> Result<()> {
+        let inner = self.inner();
+        ensure!(
+            bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
+            "Invalid analysis storage budget"
+        );
+        inner.storage_bytes.store(bytes, Ordering::Release);
+        inner.notify();
+        Ok(())
     }
 
     pub fn set_parallel(&self, parallel: bool) -> Result<()> {

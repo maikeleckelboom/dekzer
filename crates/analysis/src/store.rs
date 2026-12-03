@@ -43,7 +43,9 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS request_batches(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE, batch INTEGER NOT NULL) STRICT;
     CREATE INDEX IF NOT EXISTS batch_requests ON request_batches(batch,request);
     CREATE TABLE IF NOT EXISTS request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
-    CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;")?;
+    CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS request_reuse(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, tracks INTEGER NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS requests_by_scope ON requests(catalog,scope,product,id);")?;
     tx.execute_batch(
         "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
         UPDATE requests SET generation=generation+1 WHERE sealed=0;",
