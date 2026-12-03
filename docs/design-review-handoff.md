@@ -93,7 +93,7 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
-- PR #84 awaits hands-on review of overview seeking. The compact and detailed waveforms share retained cue geometry and native capture. The overview keeps the confirmed transport and the temporary seek feedback independent. [Latency measurements and outstanding limits](waveform-overview-latency.md)
+- PR #84 awaits hands-on evaluation of prepared cue triggering and overview response against the dedicated waveform. Both waveforms retain cue geometry and native pointer capture. The overview shows its preview independently of the confirmed transport. Cue Points layout, pad interactions and playhead geometry await Claude’s design pass after engineering acceptance. [Performance evidence and remaining limits](prepared-navigation.md)
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
