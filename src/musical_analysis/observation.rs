@@ -12,12 +12,20 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Task};
 use std::{sync::Arc, sync::atomic::Ordering, time::Duration};
 
+#[derive(Clone, PartialEq, Eq)]
 pub enum Query {
+    Summary {
+        catalog: [u8; 16],
+        tracks: Vec<(TrackId, Option<analysis_core::CatalogPreview>)>,
+    },
     Tracks {
         catalog: [u8; 16],
         tracks: Vec<TrackId>,
         before: Option<RequestId>,
         page_size: usize,
+    },
+    Recent {
+        before: Option<RequestId>,
     },
     Global {
         after: Option<RequestId>,
@@ -30,6 +38,7 @@ pub enum Query {
 }
 
 pub enum Snapshot {
+    Summary(Vec<analysis_core::TrackSummary>),
     Tracks(Vec<TrackObservation>),
     Global(GlobalObservation),
     Request(RequestObservation),
@@ -49,16 +58,24 @@ pub struct Observer {
     query: Option<Arc<Query>>,
     ticket: Ticket,
     task: Option<Task<()>>,
+    wake: async_channel::Sender<()>,
+    changes: async_channel::Receiver<()>,
 }
 
 impl Observer {
     pub fn open(query: Query, app: &mut App) -> Entity<Self> {
         app.new(|cx| {
+            let (wake, changes) = async_channel::bounded(1);
+            if let Some(host) = cx.try_global::<AnalysisHost>() {
+                host.observe_commands(&wake);
+            }
             let mut observer = Self {
                 state: State::Idle,
                 query: None,
                 ticket: Ticket::default(),
                 task: None,
+                wake,
+                changes,
             };
             observer.replace(query, cx);
             observer
@@ -83,8 +100,11 @@ impl Observer {
         self.state = State::Loading;
         cx.notify();
         if self.task.is_some() {
+            let _ = self.wake.try_send(());
             return;
         }
+        let changes = self.changes.clone();
+        let wake = self.wake.clone();
 
         let host = cx.try_global::<AnalysisHost>().cloned();
         let ticket = self.ticket.clone();
@@ -101,7 +121,7 @@ impl Observer {
                 }
                 let interval = query.interval();
                 if failed {
-                    cx.background_executor().timer(interval).await;
+                    if changes.recv().await.is_err() { break; }
                     continue;
                 }
                 let host = host.clone();
@@ -141,6 +161,10 @@ impl Observer {
                 if let Some(state) = state
                     && observer
                         .update(cx, |this, cx| {
+                            if let (State::Ready(old), State::Ready(new)) = (&this.state, &state)
+                                && matches!((&old.data,&new.data),(Snapshot::Summary(a),Snapshot::Summary(b)) if a==b) {
+                                return;
+                            }
                             this.state = state;
                             cx.notify();
                         })
@@ -148,7 +172,10 @@ impl Observer {
                 {
                     break;
                 }
-                cx.background_executor().timer(interval).await;
+                let timer = cx.background_executor().timer(interval);
+                let signal = wake.clone();
+                let _timer = cx.background_spawn(async move { timer.await; let _ = signal.try_send(()); });
+                if changes.recv().await.is_err() { break; }
             }
         }));
     }
@@ -163,9 +190,9 @@ impl Drop for Observer {
 impl Query {
     fn interval(&self) -> Duration {
         match self {
-            Self::Tracks { .. } => Duration::from_millis(200),
+            Self::Tracks { .. } | Self::Summary { .. } => Duration::from_millis(200),
             Self::Request { .. } => Duration::from_secs(1),
-            Self::Global { .. } => Duration::from_secs(3),
+            Self::Global { .. } | Self::Recent { .. } => Duration::from_secs(3),
         }
     }
 
@@ -180,6 +207,10 @@ impl Query {
             }
         }
         Ok(match self {
+            Self::Summary { catalog, tracks } => project(
+                coordinator.observe_summary(*catalog, tracks)?,
+                Snapshot::Summary,
+            ),
             Self::Tracks {
                 catalog,
                 tracks,
@@ -189,6 +220,9 @@ impl Query {
                 coordinator.observe_tracks(*catalog, tracks, *before, *page_size)?,
                 Snapshot::Tracks,
             ),
+            Self::Recent { before } => {
+                project(coordinator.observe_recent(*before)?, Snapshot::Global)
+            }
             Self::Global { after } => {
                 project(coordinator.observe_global(*after)?, Snapshot::Global)
             }
@@ -207,6 +241,7 @@ pub enum RequestAction {
     Cancel,
     Retry,
     Release,
+    Prioritize,
 }
 
 /// An explicit submission from a track surface has exactly one track owner.
@@ -229,6 +264,57 @@ pub fn submit_track(
     })
 }
 
+pub(crate) fn admit(
+    target: super::presentation::Preparation,
+    output: Output,
+    next: bool,
+    cx: &App,
+) -> Task<Result<RequestId>> {
+    let catalog = target.catalog;
+    let token = format!("desktop-{:032x}", fastrand::u128(..));
+    command(cx, move |host, c, _| {
+        ensure!(
+            analysis_requests::catalog_instance(&host.0.profile)? == catalog,
+            "The Library changed"
+        );
+        let scope = match target.target {
+            super::presentation::TargetScope::Catalog(scope) => scope,
+            super::presentation::TargetScope::Album { album, release } => {
+                let owner =
+                    analysis_requests::owner_in_catalog(&host.0.profile, catalog, album, release)?;
+                if release {
+                    Scope::Release(owner)
+                } else {
+                    Scope::Disc(owner)
+                }
+            }
+        };
+        let s = c.begin_scope(&token, catalog, scope, output)?;
+        c.label_request(s.id, &target.name)?;
+        if next {
+            c.prioritize(s.id)?;
+        }
+        host.wake_resolver();
+        Ok(s.id)
+    })
+}
+
+pub enum WorkloadAction {
+    Pause(bool),
+    Parallel(bool),
+}
+
+pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
+    command(cx, move |host, c, _| {
+        match action {
+            WorkloadAction::Pause(value) => c.set_paused(value)?,
+            WorkloadAction::Parallel(value) => c.set_parallel(value)?,
+        }
+        host.wake_resolver();
+        Ok(())
+    })
+}
+
 /// Call from a request surface after showing the scope of the whole request.
 pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -> Task<Result<()>> {
     let (catalog, id, token) = (request.catalog, request.id, request.token.clone());
@@ -245,9 +331,31 @@ pub fn control_request(request: &RequestInfo, action: RequestAction, cx: &App) -
         );
         match action {
             RequestAction::Pause => coordinator.control(id, Control::Pause),
-            RequestAction::Resume => analysis_requests::resume(profile, coordinator, &info, alive),
+            RequestAction::Resume => {
+                coordinator.control(id, Control::Resume)?;
+                host.wake_resolver();
+                Ok(())
+            }
+            RequestAction::Prioritize => {
+                coordinator.prioritize(id)?;
+                host.wake_resolver();
+                Ok(())
+            }
             RequestAction::Cancel => coordinator.control(id, Control::Cancel),
-            RequestAction::Retry => analysis_requests::retry(profile, coordinator, id, alive),
+            RequestAction::Retry if !info.sealed => {
+                coordinator.control(id, Control::Resume)?;
+                coordinator.begin_scope(&token, catalog, info.scope, info.output)?;
+                host.wake_resolver();
+                Ok(())
+            }
+            RequestAction::Retry => {
+                let _slot = host
+                    .0
+                    .command
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("Another request is being retried"))?;
+                analysis_requests::retry(profile, coordinator, id, alive)
+            }
             RequestAction::Release => coordinator.release(id),
         }
     })
@@ -264,14 +372,11 @@ fn command<T: Send + 'static>(
         .spawn(async move {
             let result = (|| {
                 let host = host.context("Analysis storage is unavailable")?;
-                let _slot = host
-                    .0
-                    .command
-                    .try_lock()
-                    .map_err(|_| anyhow::anyhow!("Another analysis command is in progress"))?;
                 let alive = || host.0.active.load(Ordering::Acquire);
                 ensure!(alive(), "Analysis is shutting down");
-                work(&host, host.coordinator()?, &alive)
+                let result = work(&host, host.coordinator()?, &alive);
+                host.command_finished();
+                result
             })();
             let _ = send.try_send(result);
         })

@@ -1,5 +1,6 @@
 //! Profile service shared by durable requests, visible track rows and the player.
 pub mod observation;
+pub(crate) mod presentation;
 pub(crate) mod previews;
 
 use analysis_core::{BoundSource, Coordinator, Limits, Target};
@@ -57,6 +58,9 @@ struct State {
     foreground: Mutex<usize>,
     active: AtomicBool,
     command: Mutex<()>,
+    observers: Mutex<Vec<async_channel::WeakSender<()>>>,
+    resolvers: [(async_channel::Sender<()>, async_channel::Receiver<()>); 2],
+    resolving: Mutex<[Option<analysis_core::RequestId>; 2]>,
     preview_binding: async_lock::Semaphore,
 }
 
@@ -74,6 +78,9 @@ impl AnalysisHost {
             foreground: Mutex::new(0),
             active: AtomicBool::new(true),
             command: Mutex::new(()),
+            observers: Mutex::default(),
+            resolvers: std::array::from_fn(|_| async_channel::bounded(1)),
+            resolving: Mutex::default(),
             preview_binding: async_lock::Semaphore::new(2),
         }))
     }
@@ -88,32 +95,117 @@ impl AnalysisHost {
         let quitting = host.clone();
         cx.on_app_quit(move |_| {
             quitting.0.active.store(false, Ordering::Release);
+            for (sender, _) in &quitting.0.resolvers {
+                sender.close();
+            }
             async {}
         })
         .detach();
         // Recover explicit work even when no waveform column or player is open.
-        cx.background_executor()
-            .spawn(async move {
-                let alive = || host.0.active.load(Ordering::Acquire);
-                let _command = host.0.command.lock().unwrap();
-                let startup = host.coordinator();
-                if let Err(error) = &startup {
-                    let _ = host.0.startup_error.set(format!("{error:#}"));
+        for lane in 0..2 {
+            let host = host.clone();
+            let (wake, pending) = host.0.resolvers[lane].clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = host.coordinator() {
+                        let _ = host.0.startup_error.set(format!("{error:#}"));
+                        return;
+                    }
+                    let _ = wake.try_send(());
+                    while pending.recv().await.is_ok() && host.0.active.load(Ordering::Acquire) {
+                        if let Err(error) = host.resolve_pending(lane) {
+                            eprintln!("Resolve musical analysis: {error:#}");
+                        }
+                    }
+                })
+                .detach();
+        }
+    }
+
+    fn observe_commands(&self, wake: &async_channel::Sender<()>) {
+        let mut observers = self.0.observers.lock().unwrap();
+        observers.retain(|channel| channel.upgrade().is_some());
+        observers.push(wake.downgrade());
+    }
+
+    fn command_finished(&self) {
+        self.0.observers.lock().unwrap().retain(|weak| {
+            let Some(wake) = weak.upgrade() else {
+                return false;
+            };
+            let _ = wake.try_send(());
+            true
+        });
+    }
+
+    fn wake_resolver(&self) {
+        for (sender, _) in &self.0.resolvers {
+            let _ = sender.try_send(());
+        }
+    }
+
+    fn resolve_pending(&self, lane: usize) -> Result<()> {
+        use crate::store::analysis_requests;
+        let c = self.coordinator()?;
+        // A newly created profile need not have opened its library yet.
+        if !self.0.profile.join("library.sqlite3").is_file() {
+            return Ok(());
+        }
+        let catalog = analysis_requests::catalog_instance(&self.0.profile)?;
+        while self.0.active.load(Ordering::Acquire) && !c.paused() {
+            let info = {
+                let mut claimed = self.0.resolving.lock().unwrap();
+                let Some(info) = c.pending_scope(catalog, lane == 1, claimed[1 - lane])? else {
+                    break;
+                };
+                claimed[lane] = Some(info.id);
+                info
+            };
+            let result = self.resolve_one(c, info);
+            self.0.resolving.lock().unwrap()[lane] = None;
+            result?;
+        }
+        Ok(())
+    }
+
+    fn resolve_one(&self, c: &Coordinator, info: analysis_core::RequestInfo) -> Result<()> {
+        use crate::store::analysis_requests;
+        let submission = c.begin_scope(&info.token, info.catalog, info.scope, info.output)?;
+        let checked = std::cell::Cell::new(std::time::Instant::now());
+        let stopped = std::cell::Cell::new(false);
+        let alive =
+            || {
+                while self.0.active.load(Ordering::Acquire) && !c.paused() && c.foreground_busy() {
+                    let seq = c.sequence();
+                    if c.foreground_busy() {
+                        let _ = c.wait_for_change(seq, std::time::Duration::from_millis(50));
+                    }
                 }
-                let recovery = startup.and_then(|coordinator| {
-                    crate::store::analysis_requests::recover_pending(
-                        &host.0.profile,
-                        coordinator,
-                        &alive,
-                    )
-                });
-                if let Err(error) = recovery
-                    && alive()
-                {
-                    eprintln!("Recover musical analysis: {error:#}");
+                if stopped.get() || !self.0.active.load(Ordering::Acquire) || c.paused() {
+                    stopped.set(true);
+                    return false;
                 }
+                if checked.get().elapsed() >= std::time::Duration::from_millis(50) {
+                    checked.set(std::time::Instant::now());
+                    stopped.set(!c.request(info.id).is_ok_and(|r| {
+                        r.control == "active" && r.generation == submission.generation
+                    }));
+                }
+                !stopped.get()
+            };
+        // A real error is recorded against this generation. An interruption
+        // leaves the durable scope eligible to take a fresh snapshot.
+        if let Err(error) = analysis_requests::complete(&self.0.profile, c, submission, &alive)
+            && alive()
+            && c.request(info.id).is_ok_and(|r| {
+                r.resolution_error.is_none()
+                    && r.control == "active"
+                    && r.generation == submission.generation
             })
-            .detach();
+        {
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Opening a profile and recovering its journal require a worker.
@@ -144,7 +236,7 @@ impl AnalysisHost {
             return Ok(runtime);
         }
         let settings = Settings::read(&self.0.profile)?;
-        let coordinator = Coordinator::open(&self.0.profile, settings.limits)?;
+        let coordinator = Coordinator::open_with_pressure(&self.0.profile, settings.limits, true)?;
         let foreground = self.0.foreground.lock().unwrap();
         coordinator.set_pressure(*foreground != 0);
         Ok(self

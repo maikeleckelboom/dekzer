@@ -158,6 +158,7 @@ fn main() {
             artwork::identity::bind_keys(cx);
             location::bind_keys(cx);
             panels::queue::bind_keys(cx);
+            panels::preparation::bind_keys(cx);
             panels::listening::bind_keys(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

@@ -288,12 +288,52 @@ fn browser_menu(
         .collections
         .iter()
         .any(|c| b.path.starts_with(&c.root.path));
+    use crate::musical_analysis::presentation::{Preparation, TargetScope};
+    let instance = catalog.read(cx).instance;
+    let name = b.title(cx);
+    let prepare = b
+        .program_page()
+        .and_then(|page| Preparation::program(instance, &page, name.clone()))
+        .or_else(|| {
+            let (scope, label) = match location {
+                Location::Playlist(id) => (
+                    analysis_core::Scope::Playlist(id),
+                    "Prepare Entire Playlist",
+                ),
+                Location::Library(Some(id)) => (
+                    analysis_core::Scope::Collection(id),
+                    "Prepare Entire Collection",
+                ),
+                Location::Library(None) => {
+                    (analysis_core::Scope::Library, "Prepare Entire Library")
+                }
+                _ => return None,
+            };
+            Some((
+                Preparation {
+                    catalog: instance?,
+                    target: TargetScope::Catalog(scope),
+                    name,
+                },
+                label,
+            ))
+        });
     let go = browser.clone();
     let go_submenu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         let go = go.clone();
         menu.separator()
             .submenu("Go", window, cx, move |menu, _, cx| go_menu(&go, menu, cx))
     };
+    if !b.listing_tree() {
+        menu = menu.when_some(table.filtered_preparation(), |menu, (p, label)| {
+            p.menu(menu, label, window, cx)
+        });
+    }
+    menu = menu.when_some(prepare, |menu, (p, label)| {
+        p.menu(menu, label.into(), window, cx)
+    });
+    let b = browser.read(cx);
+    let table = b.table.read(cx).delegate();
     if b.listing_tree() {
         let targets = b.tree_visible_tracks(cx);
         let empty = targets.is_empty();

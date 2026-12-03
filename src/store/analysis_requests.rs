@@ -37,7 +37,17 @@ pub(crate) fn catalog_instance(profile: &Path) -> Result<[u8; 16]> {
 }
 
 pub(crate) fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
-    let (db, _) = catalog(profile)?;
+    owner_in_catalog(profile, catalog_instance(profile)?, album, release)
+}
+
+pub(crate) fn owner_in_catalog(
+    profile: &Path,
+    expected: [u8; 16],
+    album: i64,
+    release: bool,
+) -> Result<i64> {
+    let (db, id) = catalog(profile)?;
+    ensure!(id == expected, "The Library changed");
     musical_owners::current_owner(
         &db,
         album,
@@ -48,6 +58,36 @@ pub(crate) fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
         },
     )?
     .context("No current owner for this catalog album")
+}
+
+impl super::Store {
+    pub(crate) fn analysis_titles(
+        &self,
+        catalog: [u8; 16],
+        ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, String>> {
+        ensure!(
+            ids.len() <= analysis_core::REQUEST_OBSERVATION_PAGE,
+            "Analysis track page is too large"
+        );
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            schema::catalog_instance(&tx)? == catalog,
+            "The Library changed"
+        );
+        let mut query = tx.prepare_cached("SELECT id,title FROM tracks WHERE id=?")?;
+        let mut titles = std::collections::HashMap::new();
+        for id in ids {
+            use rusqlite::OptionalExtension;
+            if let Some((id, title)) = query
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+            {
+                titles.insert(id, title);
+            }
+        }
+        Ok(titles)
+    }
 }
 
 enum Membership<'a> {
@@ -294,10 +334,10 @@ pub(crate) fn retry(
                 catalog_instance(profile)? == catalog_id,
                 "Catalog replaced during analysis retry"
             );
-            coordinator.reconcile_page(id, catalog_id, page)
+            coordinator.reconcile_if_current(id, catalog_id, page, info.generation)
         })?;
     }
-    coordinator.control(id, Control::Retry)
+    coordinator.finish_retry(id, info.generation)
 }
 
 pub(crate) fn recover_pending(
