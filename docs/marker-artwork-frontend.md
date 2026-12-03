@@ -28,11 +28,11 @@ Use the `booklet` index list for previous and next. Its indexes belong to one sn
 
 ## Request pixels
 
-Share one `artwork::delivery::ImageDelivery` per open profile. Own one `ImageView` for each displayed image slot. Pass its retained `Arc<Gallery>`, occurrence path and one of the following sizes to `request`. Run `ticket.receive_on_worker()` on the background executor. In the foreground entity update, consume `receipt.publish()` immediately to install the pixels for the current view. An unread ticket holds a weak raster reference. If that raster was evicted, request the visible image again.
+The visual index, filmstrip and cover identities use the shared [thumbnail residency policy](release-artwork.md#thumbnail-residency). For detail in the reader, share one `artwork::delivery::ImageDelivery` per open profile. Own one `ImageView` for each displayed image slot. Pass its retained `Arc<Gallery>`, occurrence path and one of the following sizes to `request`. Run `ticket.receive_on_worker()` on the background executor. In the foreground entity update, consume `receipt.publish()` immediately to install the pixels for the current view. An unread ticket holds a weak raster reference. If that raster was evicted, request the visible image again.
 
 | Size | Longest edge | Intended use |
 | --- | ---: | --- |
-| Thumbnail | 256 px | Visible gallery cells |
+| Thumbnail | 256 px | Explicit gallery rendition requests |
 | Preview | 1,600 px | Selected image or fitted booklet |
 | Fullscreen | 3,840 px | Large fitted presentation |
 | Original | Source dimensions within admission limits | Booklet detail |

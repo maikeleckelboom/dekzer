@@ -10,6 +10,7 @@ import traceback
 
 from PIL import Image
 
+from capture_design_slices import window_origin
 from capture_interface import press
 from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import named_controls, resize
@@ -21,6 +22,10 @@ from qualify_playback_indicator import set_filter
 from qualify_spectrum import print_window
 
 
+def page_color(number):
+    return tuple(40 + number * step % 180 for step in (17, 47, 71))
+
+
 def embedded_release(library):
     folder = library / "Scan Archive"
     folder.mkdir(parents=True)
@@ -30,7 +35,7 @@ def embedded_release(library):
     pixels.save(encoded, format="PNG")
     image = encoded.getvalue()
     for number in range(1, 97):
-        (folder / f"booklet page {number}.png").write_bytes(image)
+        Image.new("RGB", (240, 160), page_color(number)).save(folder / f"booklet page {number}.png")
     # A native FLAC back-cover block, deliberately omitting declared geometry.
     picture = struct.pack(">II", 4, 9) + b"image/png" + struct.pack(">6I", 0, 0, 0, 24, 0, len(image)) + image
     fixture = Path(__file__).resolve().parents[1] / "crates/media_core/tests/fixtures/impulses.flac"
@@ -45,6 +50,27 @@ def embedded_release(library):
     (folder / "Archive.flac").write_bytes(audio[:at] + bytes([134]) + len(picture).to_bytes(3, "big") + picture + audio[at:])
     (folder / "Archive.cue").write_text('TITLE "Scan Archive"\nFILE "Archive.flac" WAVE\n'
                                         '  TRACK 01 AUDIO\n    TITLE "Archive"\n    INDEX 01 00:00:00\n')
+
+
+def dense_pages(hwnd):
+    # Every sampled center belongs to a different file. Exclude the last
+    # partially clipped row above the transport, using native screen pixels.
+    controls = named_controls(hwnd)
+    play = next(c for c in controls if c["name"] in ("Play", "Pause") and c["kind"] == "Button")
+    left, top = window_origin(hwnd)
+    points = []
+    for c in controls:
+        if c["kind"] != "Button" or not c["name"].startswith("Scan Archive · Booklet page "):
+            continue
+        x, y = c["x"] + c["width"] // 2, c["y"] + c["height"] // 3
+        if y < play["y"] - play["height"]:
+            points.append(((x - left, y - top), page_color(int(c["name"].split()[-1]))))
+    if len(points) < 30:
+        return None
+    image = print_window(hwnd)
+    if all(image.getpixel(point) == color for point, color in points):
+        return len(points)
+    return None
 
 
 def journey(exe, test_exe, output):
@@ -101,6 +127,9 @@ def journey(exe, test_exe, output):
         wait_for(app, "Scan Archive · Booklet page 1")
         visible = sum(c["name"].startswith("Scan Archive · Booklet page ") for c in named_controls(hwnd))
         assert 0 < visible < 96, f"unbounded artwork grid: {visible} pages"
+        resize(hwnd, 1940, 1120)
+        dense = until(lambda: dense_pages(hwnd), timeout=30, message="every visible booklet scan at wide size")
+        resize(hwnd, 1320, 780)
         if not any(c["name"] == "Filter this view" and c["kind"] == "Edit" for c in named_controls(hwnd)):
             click(app, "Filter this view", role="Button")
         set_filter(app, "page 96")
@@ -122,7 +151,7 @@ def journey(exe, test_exe, output):
         click(app, "Close Artwork")
         until(embedded_tile, timeout=30, message="return to the selected FLAC source")
         result = dict(dpi=dpi, scoped_booklet=True, history=True, panel_to_music=True, embedded=True,
-                      panel_to_library=True, visible_of_96_pages=visible)
+                      panel_to_library=True, visible_of_96_pages=visible, dense_page_colors=dense)
         (output / "result.json").write_text(json.dumps(result, indent=2))
     except BaseException:
         if app.poll() is None and (hwnd := wait_for(app)):

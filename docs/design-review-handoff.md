@@ -13,6 +13,10 @@ The branch is `worktree-artwork-experience`. Product revision `77eaab8` includes
 
 The independent review compared the delivery head `3d2391e` with its base on `main`. On `integrate/artwork-experience`, both title-bar buttons and shortcuts now control their own dock. Alt+Q reveals the existing Queue. Canceled edition builds also stop before probing the remaining thumbnail files. The optimized reader evidence above still applies. The two affected workspace journeys passed on a private Windows desktop at 144 DPI with silent output, including a main-area Queue, a selected Artwork sheet, both shortcuts, layout undo and restart. The first selection probe matched the Library destination also named Artwork. Querying the TabItem role verified the sheet before and after toggling. The integration evidence and optimized evaluation build are under `artwork-experience/integration` in the mission evidence directory. Owner acceptance and merge authorization are pending.
 
+### Dense artwork browsing
+
+The owner’s Thunderdome workspace reproduced the seven-to-nine-column failure at 144 DPI. The old allocator evicted pending and displayed thumbnails in the same pass. All 36 scans and three sidebar playlist mosaics disappeared. Frame-owned rendition leases, fitted resolution buckets and a separate idle-raster budget restored the complete view. The deep return journey also exercised verified disk rehydration after the idle raster pool filled. The private evidence, before-and-after captures and optimized evaluation player are under `artwork-experience/residency-closeout`. [Delivery and resource limits](release-artwork.md#thumbnail-residency)
+
 ## Decisions
 
 Use the design specification for the current interface. This handoff records the decisions from the shell review and links to later refinements where they changed the interface.
