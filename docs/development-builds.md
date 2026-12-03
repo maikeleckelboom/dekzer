@@ -71,3 +71,19 @@ For the engine library edit, Cargo separated front-end time (1.16 s before, 0.54
 Use `cargo build --locked --timings` to examine the unit graph, fresh units, and dirty units. Cargo writes a timestamped report in `cargo-timings` below the active target. The Dekzer binary unit has no separate code-generation or linking sections in this toolchain's HTML. During the controlled edits, 100 ms polling observed the Windows linker in 27, 26 and 45 samples respectively for previous dev, incremental dev and app-optimized dev. These are approximate linker occupancy observations. Front-end work, code generation, incremental serialization and other overhead share the remaining unit time. [Cargo timing reports](https://doc.rust-lang.org/cargo/reference/timings.html)
 
 The shared target already supplied every dependency on each measured edit. The remaining Dekzer unit invokes the system linker, which sccache excludes. An sccache benchmark would be relevant for a workload with frequent cold targets and repeated cacheable library compilations. No speedup from sccache is assumed in these measurements. [sccache Rust support](https://github.com/mozilla/sccache/blob/main/docs/Rust.md)
+
+## December 2026 integration baseline
+
+These single Windows x64 samples used the canonical checkout, Rust 1.99.1 and a Ryzen 7 8845HS with 32 GiB of RAM. Local times are wall time. Both release builds and some checks overlapped, so the timings include contention. The first three measurements use the final Analysis refinement. The test measurement adds catalog reconciliation.
+
+| Measurement | Reproduce with warm artifacts | Elapsed |
+| --- | --- | ---: |
+| Compiler feedback after the panel change | `cargo check --locked` | 24.13 s |
+| Same compiler check, no source changes | `cargo check --locked` | 3.32 s |
+| Production build after the panel change | `cargo build --locked --release --timings` | 139.68 s |
+| Compiled workspace suite, 414 passed and 35 ignored | `cargo test --workspace --locked --no-run`, then time `cargo test --workspace --locked` | 20.28 s |
+| Hosted Windows verification, 412 passed and 35 ignored | Job start to finish on the refined Analysis PR | 9 min 8 s |
+
+The panel edit rebuilt one of 656 production units. Adding the catalog's Windows features rebuilt 20 units and reused 636. Cargo timing reports distinguish a dependency change from an unexpectedly cold target. For a small UI edit, check how many units rebuilt before investigating link time. [Hosted Analysis job](https://github.com/maikeleckelboom/dekzer/actions/runs/47180838760/job/144519347586)
+
+Across the Analysis and catalog builds the canonical target grew from 35.69 to 39.22 GB and its separate qualification target from 2.63 to 3.45 GB. The catalog worktree already held 8.25 GB of build output. The earlier consumer campaign had another 4.88 GB in its evidence target. These are decimal sums of file lengths and can count linked artifacts more than once. Compare the same paths before and after a mission, keep each feature/profile target warm, and retain provenance with archived binaries when retiring worktrees.
