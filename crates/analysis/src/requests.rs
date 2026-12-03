@@ -416,11 +416,11 @@ impl Coordinator {
                     r.scope.admits(item.recording),
                     "Track falls outside the explicit selection"
                 );
-                let changed=tx.execute("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
+                let changed=tx.prepare_cached("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
                 ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
                 WHERE members.job IS excluded.job AND members.binding_state IS excluded.binding_state
-                  AND members.binding_detail IS excluded.binding_detail",
-                params![r.id.0,item.recording,item.job,item.state,item.detail])?;
+                  AND members.binding_detail IS excluded.binding_detail")?
+                .execute(params![r.id.0,item.recording,item.job,item.state,item.detail])?;
                 ensure!(
                     changed == 1,
                     "Conflicting track observations in one snapshot"

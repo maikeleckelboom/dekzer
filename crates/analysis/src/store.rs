@@ -11,6 +11,9 @@ pub(crate) const MEMBER_STATUS: &str = include_str!("member_status.sql");
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
     let mut db = Connection::open(profile.join("analysis.sqlite3"))?;
+    // Binding repeats a few statements per track. Preparing one compiles the
+    // observation triggers it fires, so keep them prepared.
+    db.set_prepared_statement_cache_capacity(64);
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "recursive_triggers", true)?;
     let tx = db.transaction()?;
@@ -112,29 +115,32 @@ pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Resu
     // Keep selection provenance outside the recipe. A default and explicit
     // selection of the same stream still name one computation.
     let spec_json = serde_json::to_string(spec)?;
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO jobs(key,source,spec,engine,producer) VALUES(?1,?2,
             CASE WHEN ?6 THEN ?3 ELSE json_set(?3,'$.explicit_stream',1) END,?4,?5)
          ON CONFLICT(key) DO UPDATE SET spec=excluded.spec
          WHERE ?6 AND json_extract(jobs.spec,'$.explicit_stream') IS NOT NULL",
-        params![
-            key,
-            source,
-            spec_json,
-            output.engine().name,
-            producer,
-            target.default_stream
-        ],
-    )?;
-    let id = tx.query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))?;
+    )?
+    .execute(params![
+        key,
+        source,
+        spec_json,
+        output.engine().name,
+        producer,
+        target.default_stream
+    ])?;
+    let id = tx
+        .prepare_cached("SELECT id FROM jobs WHERE key=?")?
+        .query_row([key], |r| r.get(0))?;
     for &product in output.engine().dependencies {
         let prerequisite = job(tx, target, product)?;
-        tx.execute("INSERT INTO job_dependencies(job,product,prerequisite) VALUES(?,?,?) ON CONFLICT(job,product) DO NOTHING",
-            params![id, product as i64, prerequisite])?;
+        tx.prepare_cached("INSERT INTO job_dependencies(job,product,prerequisite) VALUES(?,?,?) ON CONFLICT(job,product) DO NOTHING")?
+            .execute(params![id, product as i64, prerequisite])?;
     }
-    tx.execute("INSERT INTO locations(source,path,container) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET container=excluded.container",
-        params![source, path_bytes(&target.path), target.container])?;
-    tx.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND state IN ('unavailable','outdated') AND producer=?", params![id, producer])?;
+    tx.prepare_cached("INSERT INTO locations(source,path,container) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET container=excluded.container")?
+        .execute(params![source, path_bytes(&target.path), target.container])?;
+    tx.prepare_cached("UPDATE jobs SET state='queued',detail=NULL WHERE id=? AND state IN ('unavailable','outdated') AND producer=?")?
+        .execute(params![id, producer])?;
     if let Err(reason) = output.validate(target) {
         tx.execute(
             "UPDATE jobs SET state='failed',detail=? WHERE id=?",

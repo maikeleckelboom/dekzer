@@ -136,10 +136,12 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
     // Each event targets a PK or indexed fan-out. Reuse the same projection
     // at bootstrap and on changes. Never query request history during paint.
     // A changed input can make its dependent request actionable again.
+    // CROSS JOIN keeps the changed jobs as the outer loop. Otherwise the
+    // planner can scan every member for each job event.
     let affected = |job| {
         format!("(request,recording) IN (
         WITH RECURSIVE changed(id) AS (SELECT {job} UNION SELECT d.job FROM job_dependencies d JOIN changed c ON d.prerequisite=c.id)
-        SELECT m.request,m.recording FROM changed c JOIN members m ON m.job=c.id)")
+        SELECT m.request,m.recording FROM changed c CROSS JOIN members m ON m.job=c.id)")
     };
     let (work, committed, withdrawn) =
         (affected("new.id"), affected("new.job"), affected("old.job"));
