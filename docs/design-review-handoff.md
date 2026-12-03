@@ -89,7 +89,7 @@ The optional docked panel follows the playing Track or Full CD. It opens on bank
 
 **Pad presentation.** A paused pad now settles after its final visual update. The Windows frame scheduler previously sustained a clean scene for a full second after rapid button input. Continuous pointer motion retains the display-rate behavior. [Trace and native comparison](musical-markers-ui.md#presentation-after-rapid-pad-presses)
 
-The owner accepted the Analysis Experience. Native qualification covers workload and global pause, keyboard recovery, exact-row inspection and storage recovery. Automatic catalog reconciliation preserves explicit Rescan. [Analysis limitations and follow-ups](analysis-experience.md#limitations-and-systems-follow-ups) · [Catalog qualification](catalog-startup.md)
+The owner accepted the Analysis Experience. Native qualification covers workload and global pause, keyboard recovery, exact-row inspection and storage recovery. Automatic catalog reconciliation preserves explicit Rescan. [Analysis limitations and follow-ups](analysis-experience.md#limitations-and-systems-follow-ups) Â· [Catalog qualification](catalog-startup.md)
 
 ## Evidence
 

@@ -120,7 +120,7 @@ A separate paired run measured the physical disk for the machine during each CLI
 
 The uncapped storage implementation also ran the private waveform and prepared-cue journeys with 96 background CUE chapters. All seven waveform gestures committed with zero seeks during the hold. A 24-trigger burst reached renderer PCM in 10.56 ms at p95 and 11.20 ms at maximum. All 34 checked stereo frames matched, with zero cue underruns, endpoint xruns and dropped trace events. A subsequent change exposed the storage banner to Windows accessibility and passed the targeted native journeys again.
 
-The independent catalog change addresses automatic launch-time verification and preserves explicit Rescan. The Analysis branch retains its original catalog behavior pending integration. [Catalog reconciliation PR](https://github.com/maikeleckelboom/dekzer/pull/88)
+The Analysis measurements above used the earlier startup path. Automatic catalog reconciliation now reuses verified observations on supported NTFS volumes. Explicit Rescan still verifies the recordings in full. [Catalog reconciliation and measurements](catalog-startup.md)
 
 ## Engineering closeout
 
