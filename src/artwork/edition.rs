@@ -38,9 +38,10 @@ pub(crate) struct Item {
     pub image: bool,
     /// A revision-bound source for the shared thumbnail cache.
     pub thumbnail: Option<ThumbnailSource>,
-    /// Width over height before the pixels arrive: a spread of two pages is
-    /// wide, most other scans are close to square.
-    pub aspect: f32,
+    /// The source's own pixels, read from its header before anything is
+    /// decoded, so the reader lays the image out once. `None` for an
+    /// attachment or a source whose header could not be read.
+    pub dims: Option<(u32, u32)>,
 }
 
 pub(crate) struct Edition {
@@ -51,8 +52,9 @@ pub(crate) struct Edition {
 }
 
 impl Edition {
-    /// Observes thumbnail stamps, so build it on a worker.
-    pub fn new(gallery: Arc<Gallery>) -> Self {
+    /// Observes thumbnail stamps and reads image headers, so build it on a
+    /// worker. A canceled build leaves the remaining sizes unknown.
+    pub fn new(gallery: Arc<Gallery>, active: &dyn Fn() -> bool) -> Self {
         let order = order(&gallery.assets, &gallery.booklet);
         let items = order
             .into_iter()
@@ -65,16 +67,9 @@ impl Edition {
                     caption: caption(asset),
                     image,
                     thumbnail: gallery.thumbnail(asset),
-                    aspect: match &asset.picture {
-                        Some(p) if p.declared_width > 0 && p.declared_height > 0 => {
-                            p.declared_width as f32 / p.declared_height as f32
-                        }
-                        _ => match asset.role() {
-                            Role::BookletPage { first, last } if last > first => 2.,
-                            Role::Back | Role::Inlay => 1.25,
-                            _ => 1.,
-                        },
-                    },
+                    dims: image
+                        .then(|| source_dims(&gallery, asset, active))
+                        .flatten(),
                 }
             })
             .collect::<Vec<_>>();
@@ -113,6 +108,22 @@ impl Edition {
         disc.and_then(|n| self.first_of(Section::Disc(n)))
             .unwrap_or(0)
     }
+}
+
+/// An image's pixel size from its header: an embedded picture's declared
+/// size, or a file's own header read within the release's scope.
+fn source_dims(gallery: &Gallery, asset: &Asset, active: &dyn Fn() -> bool) -> Option<(u32, u32)> {
+    if !active() {
+        return None;
+    }
+    if let Some(picture) = &asset.picture {
+        let declared = (picture.declared_width, picture.declared_height);
+        return (declared.0 > 0 && declared.1 > 0).then_some(declared);
+    }
+    let path = super::inspection::scoped_path(&gallery.folder, &asset.path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    artwork_image::dimensions(file, 0, length, active)
 }
 
 /// The assets of one edition in reading order, each with its section.
@@ -281,42 +292,70 @@ pub(crate) struct Placement {
     pub size: (f32, f32),
 }
 
+/// Where images are shown: the stage, the box a fitted image fills within
+/// it, and the display's device pixels per logical pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Frame {
+    pub stage: (f32, f32),
+    pub room: (f32, f32),
+    pub device: f32,
+}
+
+impl Frame {
+    /// A stage that shows one image, keeping the margin on every side.
+    #[cfg(test)]
+    pub fn whole(stage: (f32, f32), device: f32) -> Self {
+        Self {
+            stage,
+            room: (
+                (stage.0 - 2. * MARGIN).max(1.),
+                (stage.1 - 2. * MARGIN).max(1.),
+            ),
+            device,
+        }
+    }
+
+    /// Logical pixels per source pixel for a fitted image: it fills the room
+    /// unless that would enlarge a small source past [`ENLARGE`].
+    pub fn fit_scale(&self, image: (f32, f32)) -> f32 {
+        (self.room.0 / image.0.max(1.))
+            .min(self.room.1 / image.1.max(1.))
+            .min(ENLARGE / self.device)
+    }
+
+    /// A fitted image's size, which every placement starts from.
+    pub fn fitted(&self, image: (f32, f32)) -> (f32, f32) {
+        let scale = self.fit_scale(image);
+        (image.0 * scale, image.1 * scale)
+    }
+
+    pub fn max_zoom(&self, image: (f32, f32)) -> f32 {
+        (MAGNIFY / self.device / self.fit_scale(image)).max(2.)
+    }
+
+    /// The zoom that shows one source pixel on one device pixel.
+    pub fn actual(&self, image: (f32, f32)) -> f32 {
+        1. / self.device / self.fit_scale(image)
+    }
+}
+
 impl View {
     pub fn is_fit(&self) -> bool {
         self.zoom == Zoom::Fit
     }
 
-    /// Logical pixels per source pixel for a fitted image.
-    pub fn fit_scale(image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
-        let room = (
-            (stage.0 - 2. * MARGIN).max(1.),
-            (stage.1 - 2. * MARGIN).max(1.),
-        );
-        (room.0 / image.0.max(1.))
-            .min(room.1 / image.1.max(1.))
-            .min(ENLARGE / device)
-    }
-
-    pub fn max_zoom(image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
-        (MAGNIFY / device / Self::fit_scale(image, stage, device)).max(2.)
-    }
-
-    /// The zoom that shows one source pixel on one device pixel.
-    pub fn actual(image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
-        1. / device / Self::fit_scale(image, stage, device)
-    }
-
-    fn scale(&self, image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
+    fn scale(&self, image: (f32, f32), frame: &Frame) -> f32 {
         match self.zoom {
-            Zoom::Fit => Self::fit_scale(image, stage, device),
-            Zoom::Actual => 1. / device,
-            Zoom::Relative(factor) => Self::fit_scale(image, stage, device) * factor,
+            Zoom::Fit => frame.fit_scale(image),
+            Zoom::Actual => 1. / frame.device,
+            Zoom::Relative(factor) => frame.fit_scale(image) * factor,
         }
     }
 
-    pub fn place(&self, image: (f32, f32), stage: (f32, f32), device: f32) -> Placement {
-        let scale = self.scale(image, stage, device);
+    pub fn place(&self, image: (f32, f32), frame: &Frame) -> Placement {
+        let scale = self.scale(image, frame);
         let size = (image.0 * scale, image.1 * scale);
+        let stage = frame.stage;
         let center = clamp_center(self.center, size, stage);
         Placement {
             origin: (
@@ -328,43 +367,28 @@ impl View {
     }
 
     /// Zoom by `factor` keeping the image point under `pointer` in place.
-    pub fn zoom_at(
-        &mut self,
-        factor: f32,
-        pointer: (f32, f32),
-        image: (f32, f32),
-        stage: (f32, f32),
-        device: f32,
-    ) {
-        let fit = Self::fit_scale(image, stage, device);
-        let relative = (self.scale(image, stage, device) / fit * factor).clamp(
-            Self::actual(image, stage, device).min(1.),
-            Self::max_zoom(image, stage, device),
-        );
+    pub fn zoom_at(&mut self, factor: f32, pointer: (f32, f32), image: (f32, f32), frame: &Frame) {
+        let fit = frame.fit_scale(image);
+        let relative = (self.scale(image, frame) / fit * factor)
+            .clamp(frame.actual(image).min(1.), frame.max_zoom(image));
         let zoom = if (relative - 1.).abs() < 0.0001 {
             Zoom::Fit
         } else {
             Zoom::Relative(relative)
         };
-        self.set_zoom(zoom, pointer, image, stage, device);
+        self.set_zoom(zoom, pointer, image, frame);
     }
 
-    pub fn set_zoom(
-        &mut self,
-        zoom: Zoom,
-        pointer: (f32, f32),
-        image: (f32, f32),
-        stage: (f32, f32),
-        device: f32,
-    ) {
-        let before = self.place(image, stage, device);
+    pub fn set_zoom(&mut self, zoom: Zoom, pointer: (f32, f32), image: (f32, f32), frame: &Frame) {
+        let before = self.place(image, frame);
         let under = (
             (pointer.0 - before.origin.0) / before.size.0,
             (pointer.1 - before.origin.1) / before.size.1,
         );
         self.zoom = zoom;
-        let scale = self.scale(image, stage, device);
+        let scale = self.scale(image, frame);
         let size = (image.0 * scale, image.1 * scale);
+        let stage = frame.stage;
         self.center = clamp_center(
             (
                 under.0 - (pointer.0 - stage.0 / 2.) / size.0,
@@ -376,22 +400,22 @@ impl View {
     }
 
     /// Move the image with the pointer by `delta` logical pixels.
-    pub fn pan_by(&mut self, delta: (f32, f32), image: (f32, f32), stage: (f32, f32), device: f32) {
-        let size = self.place(image, stage, device).size;
+    pub fn pan_by(&mut self, delta: (f32, f32), image: (f32, f32), frame: &Frame) {
+        let size = self.place(image, frame).size;
         self.center = clamp_center(
             (
                 self.center.0 - delta.0 / size.0,
                 self.center.1 - delta.1 / size.1,
             ),
             size,
-            stage,
+            frame.stage,
         );
     }
 
     /// The device pixels the longest edge of the placed image covers.
-    pub fn device_edge(&self, image: (f32, f32), stage: (f32, f32), device: f32) -> f32 {
-        let size = self.place(image, stage, device).size;
-        size.0.max(size.1) * device
+    pub fn device_edge(&self, image: (f32, f32), frame: &Frame) -> f32 {
+        let size = self.place(image, frame).size;
+        size.0.max(size.1) * frame.device
     }
 }
 
@@ -500,10 +524,9 @@ mod tests {
     #[test]
     fn zoom_keeps_the_point_under_the_pointer_and_never_shows_past_an_edge() {
         let image = (5700., 2800.);
-        let stage = (1000., 600.);
-        let device = 1.5;
+        let frame = Frame::whole((1000., 600.), 1.5);
         let mut view = View::default();
-        let fit = view.place(image, stage, device);
+        let fit = view.place(image, &frame);
         // Fitted and centered, inside the margin.
         assert!((fit.size.0 - (1000. - 2. * MARGIN)).abs() < 0.5);
         assert!((fit.origin.1 + fit.size.1 / 2. - 300.).abs() < 1.);
@@ -515,39 +538,60 @@ mod tests {
             )
         };
         let before = under(fit);
-        view.zoom_at(3., pointer, image, stage, device);
-        let after = under(view.place(image, stage, device));
+        view.zoom_at(3., pointer, image, &frame);
+        let after = under(view.place(image, &frame));
         assert!((before.0 - after.0).abs() < 0.002 && (before.1 - after.1).abs() < 0.002);
         // Panning far past the image stops at its edge.
-        view.pan_by((-100_000., -100_000.), image, stage, device);
-        let placed = view.place(image, stage, device);
-        assert!((placed.origin.0 + placed.size.0 - stage.0).abs() < 1.);
-        assert!((placed.origin.1 + placed.size.1 - stage.1).abs() < 1.);
+        view.pan_by((-100_000., -100_000.), image, &frame);
+        let placed = view.place(image, &frame);
+        assert!((placed.origin.0 + placed.size.0 - 1000.).abs() < 1.);
+        assert!((placed.origin.1 + placed.size.1 - 600.).abs() < 1.);
         // Zoom is bounded on both ends.
-        view.zoom_at(1e6, pointer, image, stage, device);
-        assert_eq!(
-            view.zoom,
-            Zoom::Relative(View::max_zoom(image, stage, device))
-        );
-        view.zoom_at(1e-6, pointer, image, stage, device);
+        view.zoom_at(1e6, pointer, image, &frame);
+        assert_eq!(view.zoom, Zoom::Relative(frame.max_zoom(image)));
+        view.zoom_at(1e-6, pointer, image, &frame);
         assert!(view.is_fit());
-        assert_eq!(view.place(image, stage, device), fit);
+        assert_eq!(view.place(image, &frame), fit);
         // Actual pixels shows one source pixel per device pixel.
         let actual = View {
             zoom: Zoom::Actual,
             ..View::default()
         };
-        assert!((actual.device_edge(image, stage, device) - 5700.).abs() < 1.);
+        assert!((actual.device_edge(image, &frame) - 5700.).abs() < 1.);
         // A small scan is enlarged at most twofold in device pixels.
-        let label = View::default().place((500., 500.), (1400., 900.), 1.);
-        assert_eq!(label.size, (868., 868.));
-        let label = View::default().place((300., 300.), (1400., 900.), 1.);
-        assert_eq!(label.size, (600., 600.));
+        let wide = Frame::whole((1400., 900.), 1.);
+        assert_eq!(
+            View::default().place((500., 500.), &wide).size,
+            (868., 868.)
+        );
+        assert_eq!(
+            View::default().place((300., 300.), &wide).size,
+            (600., 600.)
+        );
         for device in [1., 1.25, 1.5, 2.] {
-            assert_eq!(
-                actual.device_edge((300., 200.), (1400., 900.), device),
-                300.
-            );
+            let frame = Frame::whole((1400., 900.), device);
+            assert_eq!(actual.device_edge((300., 200.), &frame), 300.);
         }
+    }
+
+    /// A carousel narrows the room; the fitted image fills it, centered in
+    /// the stage, and zooming starts from exactly that placement.
+    #[test]
+    fn a_narrower_room_fits_the_image_and_zoom_continues_from_it() {
+        let frame = Frame {
+            stage: (1200., 800.),
+            room: (700., 760.),
+            device: 1.5,
+        };
+        let image = (3000., 2000.);
+        let fit = View::default().place(image, &frame);
+        assert_eq!(fit.size, frame.fitted(image));
+        assert!((fit.size.0 - 700.).abs() < 0.01);
+        assert_eq!(fit.origin, (250., 167.));
+        let mut view = View::default();
+        view.zoom_at(1.0001, (600., 400.), image, &frame);
+        let zoomed = view.place(image, &frame);
+        assert!((zoomed.size.0 - fit.size.0).abs() < 0.2);
+        assert!((zoomed.origin.0 - fit.origin.0).abs() <= 1.);
     }
 }

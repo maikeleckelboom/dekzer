@@ -81,6 +81,9 @@ pub struct BrowserState {
     pub layouts: Option<Layouts>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub filter_open: bool,
+    /// How the artwork reader presents a release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reader: Option<crate::panels::artwork::Preferences>,
 }
 fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -134,6 +137,7 @@ impl BrowserPane {
             b.restore_history(state.back, state.forward, state.recent);
             b.restore_visit(current, window, cx);
             b.filter_open = state.filter_open;
+            b.reader = state.reader.unwrap_or_default();
             b
         });
         // Each browser edits its own path, in its own header.
@@ -168,6 +172,7 @@ impl BrowserPane {
             prefs: Some(browser.prefs.clone()),
             layouts: Some(browser_layouts(browser, cx)),
             filter_open: browser.filter_open,
+            reader: (browser.reader != Default::default()).then_some(browser.reader),
         }
     }
     pub fn new_tab_state(browser: &Browser, cx: &App) -> BrowserState {

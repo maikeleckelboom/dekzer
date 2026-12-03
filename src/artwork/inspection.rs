@@ -64,6 +64,19 @@ pub(super) fn open_scoped_with_limit(
     limit: u64,
     active: &dyn Fn() -> bool,
 ) -> Result<VerifiedSource> {
+    let full = scoped_path(root, path)?;
+    let source = VerifiedSource::open_bounded_while(&full, limit, active)?;
+    ensure!(
+        full.canonicalize()?.starts_with(root.canonicalize()?),
+        "Artwork source left the release"
+    );
+    source.revalidate_while(active)?;
+    Ok(source)
+}
+
+/// A release-relative artwork path made absolute, refusing links and
+/// junctions on the way, so nothing outside the release is reached.
+pub(super) fn scoped_path(root: &Path, path: &Path) -> Result<std::path::PathBuf> {
     ensure!(
         root.is_absolute() && !path.as_os_str().is_empty(),
         "Missing artwork scope"
@@ -93,13 +106,7 @@ pub(super) fn open_scoped_with_limit(
         full.push(name);
         ordinary(&full)?;
     }
-    let source = VerifiedSource::open_bounded_while(&full, limit, active)?;
-    ensure!(
-        full.canonicalize()?.starts_with(root.canonicalize()?),
-        "Artwork source left the release"
-    );
-    source.revalidate_while(active)?;
-    Ok(source)
+    Ok(full)
 }
 
 #[derive(Serialize)]

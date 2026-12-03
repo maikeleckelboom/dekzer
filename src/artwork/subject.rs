@@ -68,7 +68,7 @@ pub(crate) fn open(
         Ok(Opened {
             subject: Subject::Catalog(member),
             title,
-            edition: Edition::new(Arc::new(with_embedded(gallery, selected, active)?)),
+            edition: Edition::new(Arc::new(with_embedded(gallery, selected, active)?), active),
         })
     };
     let folder = |scope: Arc<Scope>, title: Option<String>| -> Result<Opened> {
@@ -76,7 +76,7 @@ pub(crate) fn open(
         Ok(Opened {
             subject: Subject::Folder(scope),
             title,
-            edition: Edition::new(Arc::new(gallery)),
+            edition: Edition::new(Arc::new(gallery), active),
         })
     };
     match request {

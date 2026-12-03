@@ -449,7 +449,7 @@ mod tests {
             gallery = gallery.with_pictures(id, &|| true)?;
             assert_eq!(gallery.assets.len(), 1 + 2 * gallery.enumerated_files.len());
         }
-        let edition = Edition::new(gallery.into());
+        let edition = Edition::new(gallery.into(), &|| true);
         for item in &edition.items {
             let Some(locator) = PictureLocator::parse(&item.path)? else {
                 continue;

@@ -686,28 +686,44 @@ impl Workspace {
             .find(|t| t.pane.read(cx).id == id)
             .map(|t| t.pane.clone())
     }
-    /// Keep a release in the first Artwork panel, opening one if needed.
+    /// Keep a release in an Artwork panel: one already showing it, else one
+    /// following playback, else a new one. A panel keeping or examining
+    /// another release is left as it is.
     fn show_artwork(
         &mut self,
         pin: panels::artwork::Pin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use panels::artwork::{ArtworkPanel, Association};
         let ty = &panels::artwork::TYPE;
-        let pane = match self.pane_of_type(ty, cx) {
-            Some(pane) => {
+        let panel_of = |pane: &Entity<Pane>, cx: &App| {
+            pane.read(cx)
+                .content
+                .as_any()
+                .downcast_ref::<Entity<ArtworkPanel>>()
+                .cloned()
+        };
+        let candidates: Vec<_> = self
+            .ordered(cx)
+            .into_iter()
+            .filter_map(|pane| Some((panel_of(&pane, cx)?, pane)))
+            .collect();
+        let showing = candidates
+            .iter()
+            .find(|(panel, _)| panel.read(cx).shows(&pin.subject, cx));
+        let following = candidates
+            .iter()
+            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
+        let pane = match showing.or(following) {
+            Some((_, pane)) => {
+                let pane = pane.clone();
                 self.reveal(&pane, window, cx);
                 pane
             }
             None => self.open_panel(ty, None, window, cx),
         };
-        let panel = pane
-            .read(cx)
-            .content
-            .as_any()
-            .downcast_ref::<Entity<panels::artwork::ArtworkPanel>>()
-            .cloned();
-        if let Some(panel) = panel {
+        if let Some(panel) = panel_of(&pane, cx) {
             panel.update(cx, |p, cx| p.pin(pin, cx));
         }
     }

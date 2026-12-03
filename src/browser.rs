@@ -211,6 +211,9 @@ pub struct Browser {
     pub(crate) router: Option<Entity<crate::panels::Router>>,
     /// The page's artwork, shown in place of its tracks.
     pub(crate) artwork: Option<Artwork>,
+    /// How this browser's artwork reader presents a release, kept across
+    /// the pages it opens on.
+    pub(crate) reader: crate::panels::artwork::Preferences,
     pub(crate) presented: bool,
 }
 
@@ -584,6 +587,7 @@ impl Browser {
             pane: None,
             router: None,
             artwork: None,
+            reader: Default::default(),
             presented: false,
         }
     }
@@ -756,10 +760,19 @@ impl Browser {
                     router.update(cx, |_, cx| cx.emit(RouterEvent::ShowArtwork(pin)));
                 }
             }
-            ViewerEvent::Changed => cx.emit(ViewChanged),
-            ViewerEvent::Follow(_) => {}
+            ViewerEvent::Changed => {
+                if let Some(artwork) = &b.artwork {
+                    b.reader = artwork.viewer.read(cx).preferences();
+                }
+                cx.emit(ViewChanged)
+            }
+            ViewerEvent::Associate(_) | ViewerEvent::Examined => {}
         });
-        viewer.update(cx, |v, cx| v.set_presented(self.presented, cx));
+        let reader = self.reader;
+        viewer.update(cx, |v, cx| {
+            v.set_preferences(reader, cx);
+            v.set_presented(self.presented, cx)
+        });
         if self.presented {
             viewer.read(cx).focus_handle().focus(window, cx);
         }
