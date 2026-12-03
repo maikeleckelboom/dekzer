@@ -154,10 +154,10 @@ impl Rate {
 
     /// Results per second, once enough time has passed to be credible and
     /// only while results keep arriving.
-    fn per_second(&self) -> Option<f64> {
+    fn per_second(&self, now: Instant) -> Option<f64> {
         let ((t0, r0), (t1, r1)) = (self.samples.front()?, self.samples.back()?);
         let elapsed = t1.duration_since(*t0);
-        let stalled = t1.duration_since(self.advanced?) > RATE_SETTLE;
+        let stalled = now.saturating_duration_since(self.advanced?) >= RATE_SETTLE;
         (elapsed >= RATE_SETTLE && r1 > r0 && !stalled)
             .then(|| (r1 - r0) as f64 / elapsed.as_secs_f64())
     }
@@ -183,6 +183,7 @@ struct Panel {
     /// Counts the library again when its tracks change.
     library_changes: Option<Subscription>,
     rates: HashMap<i64, Rate>,
+    rate_expiry: Option<Task<()>>,
 }
 
 impl Panel {
@@ -205,11 +206,14 @@ impl Panel {
             counting: None,
             library_changes: None,
             rates: HashMap::new(),
+            rate_expiry: None,
         }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.presented {
+            self.rate_expiry.take();
+            self.rates.clear();
             self.workloads.take();
             self.problems.take();
             self.lookup.take();
@@ -297,7 +301,13 @@ impl Panel {
         if let Some(s) = self.snapshot(cx) {
             for w in &s.open {
                 let r = &w.request;
-                if r.sealed && r.control == "active" && !s.paused && !r.retry_pending {
+                if r.sealed
+                    && r.control == "active"
+                    && !s.paused
+                    && !s.foreground_busy
+                    && !s.storage_blocked
+                    && !r.retry_pending
+                {
                     live.push((r.id.0, w.progress.results));
                 }
             }
@@ -306,7 +316,31 @@ impl Panel {
         for (id, results) in live {
             self.rates.entry(id).or_default().sample(results, now);
         }
+        self.expire_rates(cx);
         self.read_titles(cx);
+    }
+
+    fn expire_rates(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        // One deadline for the panel, including when worker events cease.
+        self.rate_expiry = self
+            .rates
+            .values()
+            .filter_map(|rate| {
+                (rate.per_second(now).is_some()).then_some(rate.advanced? + RATE_SETTLE)
+            })
+            .min()
+            .map(|deadline| {
+                cx.spawn(async move |panel, cx| {
+                    cx.background_executor()
+                        .timer(deadline.saturating_duration_since(Instant::now()))
+                        .await;
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.expire_rates(cx);
+                        cx.notify();
+                    });
+                })
+            });
     }
 
     fn read_titles(&mut self, cx: &mut Context<Self>) {
@@ -393,36 +427,8 @@ impl Panel {
         }
     }
 
-    /// Change the storage limit. A higher limit also retries the work whose
-    /// tracks could not be kept, so the listener does not have to.
     fn set_limit(&mut self, bytes: u64, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        let retry: Vec<_> = self
-            .snapshot(cx)
-            .filter(|s| bytes > s.storage_budget)
-            .map(|s| {
-                s.open
-                    .iter()
-                    .chain(&s.attention)
-                    .filter(|w| w.request.sealed && w.progress.attention > 0)
-                    .map(|w| (w.request.catalog, w.request.id))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let limit = observe::workload(WorkloadAction::StorageLimit(bytes), cx);
-        let task = cx.spawn(async move |this, cx| {
-            limit.await?;
-            for (catalog, id) in retry {
-                let retry = this.update(cx, |_, cx| {
-                    observe::control_request(catalog, id, RequestAction::Retry, cx)
-                })?;
-                retry.await?;
-            }
-            anyhow::Ok(())
-        });
-        self.run(task, cx);
+        self.workload_setting(WorkloadAction::StorageLimit(bytes), cx);
     }
 
     fn analyze_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -448,7 +454,7 @@ fn count(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -498,11 +504,11 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
     let r = &w.request;
     if !r.sealed {
         if r.control == "paused" || s.paused {
-            return format!("Paused · {} found", count(p.tracks));
+            return format!("Paused · {} found", count(p.bound));
         }
         return match p.discovered {
-            Some(total) => format!("Finding tracks · {} of {}", count(p.tracks), count(total)),
-            None if p.tracks > 0 => format!("Finding tracks · {} found", count(p.tracks)),
+            Some(total) => format!("Finding tracks · {} of {}", count(p.bound), count(total)),
+            None if p.bound > 0 => format!("Finding tracks · {} found", count(p.bound)),
             None => "Finding tracks…".into(),
         };
     }
@@ -521,6 +527,8 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
         format!("Paused · {done}")
     } else if p.running > 0 {
         format!("Analyzing {done}")
+    } else if s.storage_blocked {
+        format!("Waiting for storage · {done}")
     } else if s.foreground_busy {
         format!("Waiting for playback · {done}")
     } else if p.waiting > 0 {
@@ -530,15 +538,10 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
     }
 }
 
-/// Whether another analyzed track would still fit.
-fn storage_full(s: &WorkloadsObservation) -> bool {
-    s.payload_bytes.saturating_add(BYTES_PER_TRACK) > s.storage_budget
-}
-
 fn fraction(p: &WorkloadProgress, sealed: bool) -> f32 {
     if !sealed {
         return match p.discovered {
-            Some(total) if total > 0 => p.tracks as f32 / total as f32,
+            Some(total) if total > 0 => p.bound as f32 / total as f32,
             _ => 0.,
         };
     }
@@ -753,8 +756,11 @@ impl Panel {
             facts.push(format!("{} need attention", count(p.attention)));
         }
         // Results that cannot be kept make any estimate meaningless.
-        let full = p.attention > 0 && storage_full(s);
-        let rate = self.rates.get(&r.id.0).and_then(Rate::per_second);
+        let full = s.storage_blocked;
+        let rate = self
+            .rates
+            .get(&r.id.0)
+            .and_then(|rate| rate.per_second(Instant::now()));
         if let Some(rate) = rate
             && !full
             && r.sealed
@@ -823,7 +829,7 @@ impl Panel {
                         .child(format!("Now: {}", now.join(", "))),
                 )
             })
-            .when(full && !paused && !s.paused, |d| {
+            .when(full && expanded && !paused && !s.paused, |d| {
                 d.child(self.storage_warning(s, id, cx))
             })
             .when_some(r.resolution_error.clone(), |d, reason| {
@@ -940,7 +946,11 @@ impl Panel {
     /// The whole-library command, or the library workload while it runs.
     fn library(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
-        if let Some(w) = s.open.iter().find(|w| w.request.scope == Scope::Library) {
+        if let Some(w) = s
+            .open
+            .iter()
+            .find(|w| w.request.scope == Scope::Library && w.request.batch.is_some())
+        {
             return self.workload(w, s, false, cx);
         }
         let panel = cx.weak_entity();
@@ -1116,7 +1126,7 @@ impl Panel {
         let others: Vec<_> = s
             .open
             .iter()
-            .filter(|w| w.request.scope != Scope::Library)
+            .filter(|w| w.request.scope != Scope::Library || w.request.batch.is_none())
             .collect();
         let section = |label: &str| {
             div()
@@ -1126,6 +1136,9 @@ impl Panel {
                 .child(label.to_owned())
         };
         let mut body = v_flex().child(self.library(s, cx));
+        if s.storage_blocked {
+            body = body.child(self.storage_warning(s, 0, cx));
+        }
         if !others.is_empty() {
             body = body.child(section("In progress"));
             for w in others {
@@ -1385,14 +1398,14 @@ mod tests {
         let mut rate = Rate::default();
         let start = Instant::now();
         rate.sample(0, start);
-        assert_eq!(rate.per_second(), None);
+        assert_eq!(rate.per_second(start + Duration::from_secs(0)), None);
         rate.sample(60, start + Duration::from_secs(30));
-        assert_eq!(rate.per_second(), Some(2.));
+        assert_eq!(rate.per_second(start + Duration::from_secs(30)), Some(2.));
         // Results that stop arriving withdraw the estimate.
         rate.sample(60, start + Duration::from_secs(55));
-        assert_eq!(rate.per_second(), None);
+        assert_eq!(rate.per_second(start + Duration::from_secs(55)), None);
         // A restarted workload starts a new estimate.
         rate.sample(10, start + Duration::from_secs(56));
-        assert_eq!(rate.per_second(), None);
+        assert_eq!(rate.per_second(start + Duration::from_secs(56)), None);
     }
 }

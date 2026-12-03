@@ -51,7 +51,10 @@ def journey(args):
     browser["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
     center["children"] = [center["children"][1], tabs(panel("analysis", 5))]
     center["info"]["stack"]["sizes"] = [650, 330]
-    (out / "analysis-settings.json").write_text(json.dumps({"visible_previews": "analyzed_only"}))
+    settings = {"visible_previews": "analyzed_only"}
+    if args.storage_pressure:
+        settings["limits"] = {"storage_bytes": 2, "cache_bytes": 0}
+    (out / "analysis-settings.json").write_text(json.dumps(settings))
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(out / "trace.csv")
     analysis = out / "analysis.sqlite3"
     distinct = len(set(args.ids))
@@ -89,6 +92,31 @@ def journey(args):
         screenshot(hwnd, out / "inspector.png")
         assert rows("SELECT count(*) FROM requests") == [(0,)]
         assert rows("SELECT count(*) FROM jobs") == [(0,)]
+        if args.storage_pressure:
+            close_inspector(hwnd)
+            click(app, "Panel menu", role="Button")
+            click(app, "Analyze Playlist", role="MenuItem")
+            wait_for(app, "Raise the storage limit and retry", role="Button", timeout=90)
+            screenshot(hwnd, out / "storage-wait.png")
+            assert rows("SELECT count(*) FROM storage_denials")[0][0] > 0
+            attempts = rows("SELECT id,attempt FROM jobs ORDER BY id")
+            assert any(attempt == 0 for _, attempt in attempts)
+            close(app)
+            app = launch(args.exe, out)
+            wait_for(app, "Raise the storage limit and retry", role="Button")
+            assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
+            click(app, "Raise the storage limit and retry", role="Button")
+            click(app, "5 GB", role="MenuItem")
+            until(lambda: rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)], timeout=120,
+                  message="storage recovery without source reconciliation")
+            assert rows("SELECT count(*) FROM storage_denials") == [(0,)]
+            assert rows("SELECT count(*) FROM request_retries") == [(0,)]
+            assert json.loads((out / "analysis-settings.json").read_text())["limits"]["storage_bytes"] == 5 << 30
+            if missing:
+                wait_for(app, "Show problems in Preparation session", role="Button")
+            report.update(held_attempts=attempts, artifacts=3 * distinct, budget_gib=5)
+            (out / "result.json").write_text(json.dumps(report, indent=2))
+            return
         if args.capture_progress:
             click(app, f"Analyze {title} next", role="Button")
             close_inspector(hwnd)
@@ -175,6 +203,13 @@ def journey(args):
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
         assert rows("SELECT tracks FROM request_reuse WHERE request=10") == [(1,)]
         report["filtered_batch_reused_tracks"] = 1
+        click(app, "Panel menu", role="Button")
+        click(app, "Choose Product for Playlist", role="MenuItem")
+        click(app, "Spectral summary", role="MenuItem")
+        until(lambda: rows("SELECT product,sealed FROM requests WHERE id>12") == [(4, 1)],
+              timeout=60, message="one independent playlist product")
+        assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
+        report["single_product"] = "Spectral summary"
         screenshot(hwnd, out / "panel.png")
         resize(hwnd, 920, 660)
         wait_for(app, "Analyze Library", role="Button")
@@ -252,6 +287,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("ids", nargs="+", type=int)
     parser.add_argument("--missing", type=int, help="A further track whose source the journey marks unavailable")
+    parser.add_argument("--storage-pressure", action="store_true", help="Exercise capacity admission and recovery across restart")
     parser.add_argument("--capture-progress", action="store_true", help="Capture live determinate progress on one long track")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()

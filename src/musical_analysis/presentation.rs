@@ -3,6 +3,7 @@
 //! request numbers or storage diagnostics.
 use super::observation;
 use analysis_core::{Output, RequestInfo, Scope, TrackRequest, TrackSummary};
+use gpui::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
         WindowExt,
@@ -37,10 +38,12 @@ pub(crate) fn scope_noun(scope: &Scope) -> String {
 }
 
 pub(crate) fn workload_name(request: &RequestInfo, label: Option<&str>) -> String {
-    if request.scope == Scope::Library {
-        return "Library".into();
+    let name = label.map_or_else(|| scope_noun(&request.scope), str::to_owned);
+    if request.batch.is_none() {
+        format!("{name} · {}", product(request.output))
+    } else {
+        name
     }
-    label.map_or_else(|| scope_noun(&request.scope), str::to_owned)
 }
 
 /// A short reason a listener can act on. The stored diagnostic stays
@@ -190,7 +193,11 @@ impl Preparation {
     /// Prepare every missing product and reuse retained results. Next moves
     /// this music ahead of other background analysis without stopping it.
     pub fn analyze(&self, next: bool, w: &mut Window, cx: &mut App) {
-        let task = observation::admit(self.clone(), next, cx);
+        self.prepare(None, next, w, cx);
+    }
+
+    fn prepare(&self, output: Option<Output>, next: bool, w: &mut Window, cx: &mut App) {
+        let task = observation::admit(self.clone(), output, next, cx);
         let name = self.name.clone();
         w.spawn(cx, async move |cx| {
             let notice = match task.await {
@@ -215,16 +222,37 @@ impl Preparation {
     }
 
     /// The two analysis commands at the end of a menu's group.
-    pub fn items(&self, menu: PopupMenu) -> PopupMenu {
+    pub fn items(&self, menu: PopupMenu, window: &mut Window, cx: &mut App) -> PopupMenu {
         let (now, next) = (self.clone(), self.clone());
-        menu.item(
-            PopupMenuItem::new(self.analyze_label())
-                .on_click(move |_, w, cx| now.analyze(false, w, cx)),
-        )
-        .item(
-            PopupMenuItem::new(format!("Analyze {} Next", self.noun))
-                .on_click(move |_, w, cx| next.analyze(true, w, cx)),
-        )
+        let menu = menu
+            .item(
+                PopupMenuItem::new(self.analyze_label())
+                    .on_click(move |_, w, cx| now.analyze(false, w, cx)),
+            )
+            .when(
+                !matches!(self.target, TargetScope::Catalog(Scope::Library)),
+                |menu| {
+                    menu.item(
+                        PopupMenuItem::new(format!("Analyze {} Next", self.noun))
+                            .on_click(move |_, w, cx| next.analyze(true, w, cx)),
+                    )
+                },
+            );
+        let target = self.clone();
+        let products = PopupMenu::build(window, cx, move |mut menu, _, _| {
+            for output in analysis_core::TRACK_PRODUCTS {
+                let target = target.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(product(output))
+                        .on_click(move |_, w, cx| target.prepare(Some(output), false, w, cx)),
+                );
+            }
+            menu
+        });
+        menu.item(PopupMenuItem::submenu(
+            format!("Choose Product for {}", self.noun),
+            products,
+        ))
     }
 }
 

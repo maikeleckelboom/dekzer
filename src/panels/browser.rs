@@ -450,22 +450,8 @@ fn browser_menu(
     // Analysis is an occasional command: after listening, before navigation.
     let menu = if filtered.is_some() || prepare.is_some() {
         let menu = menu.separator();
-        let menu = match filtered {
-            Some(p) => menu.item(
-                PopupMenuItem::new(p.analyze_label())
-                    .on_click(move |_, w, cx| p.analyze(false, w, cx)),
-            ),
-            None => menu,
-        };
-        match prepare {
-            // A whole library has nothing to move ahead of.
-            Some(p) if p.noun == "Library" => menu.item(
-                PopupMenuItem::new(p.analyze_label())
-                    .on_click(move |_, w, cx| p.analyze(false, w, cx)),
-            ),
-            Some(p) => p.items(menu),
-            None => menu,
-        }
+        let menu = menu.when_some(filtered, |menu, p| p.items(menu, window, cx));
+        menu.when_some(prepare, |menu, p| p.items(menu, window, cx))
     } else {
         menu
     };

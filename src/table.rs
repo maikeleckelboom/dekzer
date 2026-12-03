@@ -1009,7 +1009,7 @@ fn program_actions(
         }
         None => menu.item(PopupMenuItem::new(add).disabled(true)),
     };
-    menu.when_some(prepare, |menu, p| p.items(menu.separator()))
+    menu.when_some(prepare, |menu, p| p.items(menu.separator(), window, cx))
 }
 
 pub fn disc_menu(
@@ -3190,7 +3190,7 @@ impl TableDelegate for MusicTable {
             )
         })
         .separator()
-        .when_some(prepare, |menu, p| p.items(menu))
+        .when_some(prepare, |menu, p| p.items(menu, window, cx))
         .item(
             PopupMenuItem::new("Reveal in Folder").on_click(move |_, window, cx| {
                 let _ = browser.update(cx, |b, cx| {

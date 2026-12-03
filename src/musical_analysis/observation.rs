@@ -255,6 +255,7 @@ pub fn submit_track(
 
 pub(crate) fn admit(
     target: super::presentation::Preparation,
+    output: Option<Output>,
     next: bool,
     cx: &App,
 ) -> Task<Result<RequestId>> {
@@ -277,7 +278,7 @@ pub(crate) fn admit(
                 }
             }
         };
-        let s = c.admit_preparation(&token, catalog, scope, None)?;
+        let s = c.admit_preparation(&token, catalog, scope, output)?;
         c.label_request(s.id, &target.name)?;
         // Asking again for paused work continues it rather than starting over.
         if c.request(s.id)?.control == "paused" {
@@ -304,8 +305,9 @@ pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
             WorkloadAction::Pause(value) => c.set_paused(value)?,
             WorkloadAction::Parallel(value) => c.set_parallel(value)?,
             WorkloadAction::StorageLimit(bytes) => {
-                c.set_storage_budget(bytes)?;
-                super::persist_storage_limit(&host.0.profile, bytes)?;
+                c.set_storage_budget_with(bytes, || {
+                    super::persist_storage_limit(&host.0.profile, bytes)
+                })?;
             }
         }
         host.wake_resolver();
