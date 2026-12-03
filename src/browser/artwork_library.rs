@@ -116,7 +116,7 @@ impl Browser {
                 loading: None,
                 ticket: Ticket::default(),
                 directory: Ticket::default(),
-                directory_loading: false,
+                directory_loading: release.is_none(),
                 notice: None,
                 scroll: UniformListScrollHandle::new(),
                 position,
@@ -130,7 +130,7 @@ impl Browser {
             .detach();
             if let Some((id, title)) = release {
                 l.releases.push(Release { id, title, root });
-            } else {
+            } else if presented {
                 l.list_releases(cx);
             }
             l
@@ -153,6 +153,7 @@ impl ArtworkLibrary {
 
     fn list_releases(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.catalog.read(cx).handle() else {
+            self.directory_loading = false;
             self.notice = Some("The Library is unavailable.".into());
             return;
         };
@@ -192,6 +193,9 @@ impl ArtworkLibrary {
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |l, cx| {
+                if !l.directory.is_current(generation) {
+                    return;
+                }
                 l.directory_loading = false;
                 match result {
                     Ok(rows) => l.releases = rows,
@@ -207,9 +211,13 @@ impl ArtworkLibrary {
         if self.presented != presented {
             self.presented = presented;
             if !presented {
+                self.directory.next();
                 self.ticket.next();
                 self.loading = None;
                 self.previews.clear();
+                self.filtered.clear();
+            } else if self.directory_loading {
+                self.list_releases(cx);
             }
             cx.notify();
         }

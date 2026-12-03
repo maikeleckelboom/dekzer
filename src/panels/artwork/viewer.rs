@@ -913,7 +913,8 @@ impl ArtworkViewer {
         self.stage.travel.held = None;
         for slot in self.stage.slots.drain(..) {
             if let Some(raster) = slot.raster {
-                cx.drop_image(raster.image, None);
+                // During a pane event its window can still be borrowed by GPUI.
+                cx.defer(move |cx| cx.drop_image(raster.image, None));
             }
         }
     }
@@ -1152,7 +1153,7 @@ impl ArtworkViewer {
             if wants.iter().any(|(item, _)| *item == slot.item) {
                 kept.push(slot);
             } else if let Some(raster) = slot.raster {
-                cx.drop_image(raster.image, None);
+                cx.drop_image(raster.image, Some(window));
             }
         }
         self.stage.slots = kept;

@@ -11,6 +11,7 @@ full-window view and the reader's saved choices.
 import argparse
 import ctypes as C
 from ctypes import wintypes as W
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -109,7 +110,68 @@ def sample(hwnd, start):
     return time.monotonic() - start, orange_mask(image), image.getchannel("G")
 
 
-def timed_navigation(app, hwnd):
+def full_window_points(hwnd):
+    controls = named_controls(hwnd)
+    stage = next(c for c in controls if c["name"] == "Artwork, full window")
+    images = [c for c in controls if c["kind"] == "Image"]
+    current = next(c for c in images if " of " in c["name"])
+    center = W.POINT(current["x"] + current["width"] // 2, current["y"] + current["height"] // 2)
+    for y in (0.08, 0.18, 0.35, 0.55, 0.75):
+        for x in (0.3, 0.15, 0.55, 0.7, 0.08, 0.88):
+            point = W.POINT(stage["x"] + round(x * stage["width"]), stage["y"] + round(y * stage["height"]))
+            if all(not (c["x"] - 3 <= point.x <= c["x"] + c["width"] + 3 and
+                        c["y"] - 3 <= point.y <= c["y"] + c["height"] + 3) for c in images):
+                return center, point
+    raise AssertionError("The full-window stage has no exposed backdrop")
+
+
+def sample_wrap(app, hwnd, output):
+    # Capture the spatial handoff independently of the separate input
+    # period used for frame timing. Strip out player and workspace activity.
+    frame = frame_bounds(hwnd)
+    menu, close_button = control_rects(hwnd, ["Artwork menu", "Close Artwork"])
+    art = next(c for c in named_controls(hwnd) if c["name"] == "Artwork" and c["kind"] == "Group")
+    crop = (art["x"] - frame.left, menu[1] + menu[3] - frame.top + 2,
+            close_button[0] + close_button[2] - frame.left,
+            art["y"] + art["height"] - frame.top - 2)
+    history = deque(maxlen=32)
+    frames = []
+    times = []
+    def capture():
+        image = print_window(hwnd).convert("RGB").crop(crop)
+        image.thumbnail((520, 360))
+        return image
+    def middle(image):
+        return image.getpixel((image.width // 2, image.height // 2))
+    def green_center():
+        r, g, b = middle(capture())
+        return g > r + 60 and g > b + 60
+    until(green_center, timeout=4, message="the last green page fills the stage")
+    click(app, "Start Slideshow")
+    deadline = time.monotonic() + 16
+    crossed = None
+    while time.monotonic() < deadline:
+        now = time.monotonic()
+        sample = capture()
+        if crossed is None:
+            history.append((now, sample))
+            r, g, b = middle(sample)
+            if r > b + 60 and g > b + 20 and r > g:
+                crossed = now
+                times, frames = map(list, zip(*history))
+        else:
+            times.append(now)
+            frames.append(sample)
+            if now - crossed >= 0.8:
+                break
+        time.sleep(0.035)
+    assert crossed is not None, "the vertical slideshow did not bring the cover into focus"
+    durations = [round(1000 * (b - a)) for a, b in zip(times, times[1:])] + [450]
+    frames[0].save(output / "slideshow.webp", save_all=True, append_images=frames[1:],
+                   duration=durations, loop=0, lossless=True)
+
+
+def timed_navigation(app, hwnd, navigate=True):
     kernel.OpenThread.restype = W.HANDLE
     thread = kernel.OpenThread(0x0800, False, user32.GetWindowThreadProcessId(hwnd, None))
     if not thread:
@@ -118,7 +180,8 @@ def timed_navigation(app, hwnd):
         before = process_sample(app, thread)
         start = performance_counter()
         for key in (0x21, 0x22) * 8:
-            press(hwnd, key)
+            if navigate:
+                press(hwnd, key)
             time.sleep(0.16)
         end = performance_counter()
         after = process_sample(app, thread)
@@ -268,6 +331,15 @@ def journey(exe, test_exe, output):
             mouse(hwnd, 0x202, path[-1], 0)
             return mid
 
+        # Selection commits before the spring finishes. Compare the drag
+        # against the settled Home geometry used to calculate its distance.
+        stable = 0
+        def cover_at_home():
+            nonlocal stable
+            _, bounds, _ = measure(*sample(hwnd, time.monotonic()))
+            stable = stable + 1 if bounds and max(abs(a - b) for a, b in zip(bounds, box)) <= 1 else 0
+            return stable >= 3
+        until(cover_at_home, timeout=5, message="the cover has settled at Home")
         length = round(distance * 0.7)
         mid = drag_by(length, 12, 0.03, 0.25)
         expect_position(hwnd, 2, "a drag held past halfway settles on the next image")
@@ -281,7 +353,8 @@ def journey(exe, test_exe, output):
             middle = moved[2] + stage_left - (box[2] - box[0]) * depth / 2
             shift = round((box[0] + box[2]) / 2 - middle)
         result["drag"] = dict(length_px=length, cover_shift_px=shift)
-        assert shift is not None and abs(shift - length) <= 3,             f"The cover did not follow the pointer: {length} px drag moved it {shift}"
+        assert shift is not None and abs(shift - length) <= 3, \
+            f"The cover did not follow the pointer: {length} px drag moved it {shift}"
         drag_by(round(distance * 0.12), 4, 0.01, 0)
         expect_position(hwnd, 3, "a quick flick goes one on")
 
@@ -313,17 +386,18 @@ def journey(exe, test_exe, output):
               message="Escape leaves the full-window view")
         click(app, "Full Window")
         wait_for(app, "Exit Full Window")
-        width = frame.right - frame.left
-        backdrop = screen(hwnd, width * 0.3, 60 * scale)
-        far = screen(hwnd, width * 0.3 + 240 * scale, 60 * scale)
-        mouse(hwnd, 0x200, backdrop, 0)
-        mouse(hwnd, 0x201, backdrop, 1)
+        origin, backdrop = full_window_points(hwnd)
+        mouse(hwnd, 0x200, origin, 0)
+        mouse(hwnd, 0x201, origin, 1)
         for i in range(1, 9):
-            mouse(hwnd, 0x200, screen(hwnd, width * 0.3 + 30 * scale * i, 60 * scale), 1)
+            pt = W.POINT(origin.x + (backdrop.x - origin.x) * i // 8,
+                         origin.y + (backdrop.y - origin.y) * i // 8)
+            mouse(hwnd, 0x200, pt, 1)
             time.sleep(0.02)
-        mouse(hwnd, 0x202, far, 0)
+        mouse(hwnd, 0x202, backdrop, 0)
         time.sleep(0.6)
         assert control_rects_or_none(hwnd, "Exit Full Window"), "A drag closed the full window"
+        _, backdrop = full_window_points(hwnd)
         click_control(hwnd, backdrop)
         until(lambda: not control_rects_or_none(hwnd, "Exit Full Window"), timeout=4,
               message="a backdrop click leaves the full-window view")
@@ -337,10 +411,11 @@ def journey(exe, test_exe, output):
         click(app, "Orientation")
         click(app, "Vertical")
         time.sleep(0.4)
-        before = position(hwnd)
         click_control(hwnd, screen(hwnd, *center))
+        press(hwnd, VK_HOME)
+        expect_position(hwnd, 1, "reset to the cover after the full-window drag")
         press(hwnd, VK_DOWN)
-        expect_position(hwnd, before + 1, "Down steps forward in a vertical sequence")
+        expect_position(hwnd, 2, "Down steps forward in a vertical sequence")
         print_window(hwnd).save(output / "vertical.png")
 
         # Keep the audio renderer and transport running while retargeting the
@@ -349,15 +424,19 @@ def journey(exe, test_exe, output):
         wait_for(app, "Pause")
         click_control(hwnd, screen(hwnd, *center))
         start_page = position(hwnd)
+        result["playback_only"] = timed_navigation(app, hwnd, navigate=False)
+        result["first_motion"] = timed_navigation(app, hwnd)
         result["motion"] = timed_navigation(app, hwnd)
         expect_position(hwnd, start_page, "rapid retargets preserve the final page")
         wait_for(app, "Pause")
         click(app, "Pause")
         click_control(hwnd, screen(hwnd, *center))
+        result["paused_motion"] = timed_navigation(app, hwnd)
+        result["paused_idle"] = timed_navigation(app, hwnd, navigate=False)
         press(hwnd, 0x23)
         expect_position(hwnd, 4, "End reaches the final page")
-        click(app, "Start Slideshow")
-        until(lambda: position(hwnd) == 1, timeout=16, message="the slideshow wraps to the cover")
+        sample_wrap(app, hwnd, output)
+        expect_position(hwnd, 1, "the slideshow wraps to the cover")
         click(app, "Stop Slideshow")
         result["slideshow_wrap"] = True
         time.sleep(1.5)
@@ -395,6 +474,13 @@ def journey(exe, test_exe, output):
                  artwork_prepaint_ms=quantiles(artwork))
     assert len(frames) > 2 and artwork and phase["audio_callbacks"], "missing motion or audio samples"
     (output / "result.json").write_text(json.dumps(result, indent=2))
+    def growth(phase):
+        before, after = phase["private_mib"]
+        return after - before
+    # The retained-atlas defect consumed 62–65 MiB on each 16-turn burst.
+    # Allow background playback growth and half that regression on a warm repeat.
+    assert growth(phase) <= max(0, growth(result["playback_only"])) + 32, (
+        f"repeated navigation retained {growth(phase):.1f} MiB")
 
 
 def control_rects_or_none(hwnd, label):
