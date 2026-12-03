@@ -24,6 +24,8 @@ gpui_kit::assets::icon_assets!(
         ListEnd,
         AudioLines,
         Layers,
+        GripVertical,
+        ChevronUp,
         Radar,
         Pause,
         Play,

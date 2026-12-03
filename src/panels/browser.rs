@@ -500,6 +500,7 @@ fn browser_menu(
         | Location::Playlists
         | Location::Artists
         | Location::Artist { .. }
+        | Location::Artwork { .. }
         | Location::Releases => menu,
     }
 }
@@ -543,6 +544,9 @@ impl PaneContent for BrowserPane {
     fn set_presented(&self, presented: bool, cx: &mut App) {
         self.browser.update(cx, |b, cx| {
             b.presented = presented;
+            if let Some(library) = &b.visual_library {
+                library.update(cx, |l, cx| l.set_presented(presented, cx));
+            }
             if let Some(reader) = &b.artwork {
                 reader
                     .viewer
@@ -1531,7 +1535,10 @@ impl Render for Browser {
         // Rows follow the Cover column, also while its boundary is dragged:
         // the table's changes re-render this view.
         let table = self.table.clone();
-        let tracks = self.artwork.is_none() && !self.listing_shelf() && !self.listing_tree();
+        let tracks = self.visual_library.is_none()
+            && self.artwork.is_none()
+            && !self.listing_shelf()
+            && !self.listing_tree();
         let row_height = table.update(cx, |t, cx| {
             t.delegate_mut().show_track_thumbnails(tracks, cx);
             crate::table::MusicTable::sync_rows(t)
@@ -1566,6 +1573,9 @@ impl Render for Browser {
         );
         if let Some(row) = self.filter_row(cx) {
             view = view.child(row);
+        }
+        if let Some(library) = &self.visual_library {
+            return view.child(div().flex_1().min_h_0().child(library.clone()));
         }
         if let Some(message) = status(self, cx) {
             view = view.child(

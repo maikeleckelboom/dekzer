@@ -249,7 +249,10 @@ impl Store {
     ) -> Result<()> {
         let tx = self.begin_artwork_edit(member, binding)?;
         if pages.is_empty() {
-            tx.execute("DELETE FROM artwork_booklet_order WHERE owner=?1", [binding.owner])?;
+            tx.execute(
+                "DELETE FROM artwork_booklet_order WHERE owner=?1",
+                [binding.owner],
+            )?;
         }
         for (position, (path, image)) in pages.iter().enumerate() {
             if let Some(locator) = crate::artwork::picture::PictureLocator::parse(path)? {

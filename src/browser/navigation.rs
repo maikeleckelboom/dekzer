@@ -108,6 +108,16 @@ impl Route {
                         root: br, id: b, ..
                     },
                 ) => a == b && ar == br,
+                (
+                    Location::Artwork {
+                        root: ar,
+                        release: a,
+                    },
+                    Location::Artwork {
+                        root: br,
+                        release: b,
+                    },
+                ) => ar == br && a.as_ref().map(|r| r.0) == b.as_ref().map(|r| r.0),
                 (Location::Artist { id: a, .. }, Location::Artist { id: b, .. }) => a == b,
                 (a, b) => a == b,
             }
@@ -120,6 +130,10 @@ impl Route {
         match &self.location {
             Location::Folder(path) => crate::places::path_key(path).hash(&mut hash),
             Location::Library(root) => root.hash(&mut hash),
+            Location::Artwork { root, release } => {
+                root.hash(&mut hash);
+                release.as_ref().map(|r| r.0).hash(&mut hash);
+            }
             Location::Artist { id, .. } => id.hash(&mut hash),
             Location::Playlist(id) | Location::Album { id, .. } | Location::Release { id, .. } => {
                 id.hash(&mut hash);
@@ -186,6 +200,13 @@ impl Route {
             (Location::Folder(path), None) => path
                 .parent()
                 .is_some_and(|parent| !parent.as_os_str().is_empty()),
+            (
+                Location::Artwork {
+                    release: Some(_), ..
+                }
+                | Location::Artwork { root: Some(_), .. },
+                _,
+            ) => true,
             (Location::Folder(_), Some(_))
             | (Location::Album { .. } | Location::Release { .. } | Location::Artist { .. }, _) => {
                 true
@@ -242,6 +263,27 @@ impl Route {
                 None,
                 Some(RowKey::Link(ShelfLink::Collection(*root))),
             ),
+            (
+                Location::Artwork {
+                    root,
+                    release: Some(_),
+                },
+                _,
+            ) => (
+                Location::Artwork {
+                    root: *root,
+                    release: None,
+                },
+                None,
+                None,
+            ),
+            (
+                Location::Artwork {
+                    root: Some(_),
+                    release: None,
+                },
+                _,
+            ) => (Location::artwork(), None, None),
             (Location::Playlist(id), _) => (
                 Location::Playlists,
                 None,
@@ -329,6 +371,8 @@ pub(crate) struct SavedVisit {
         deserialize_with = "read_or_default"
     )]
     pub(crate) artwork: Option<ArtworkVisit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visual_position: Option<super::artwork_library::Position>,
 }
 
 /// The image a release page's artwork showed.
@@ -355,6 +399,7 @@ impl SavedVisit {
             tree_links: Vec::new(),
             reveal: None,
             artwork: None,
+            visual_position: None,
         }
     }
 }
@@ -413,7 +458,7 @@ impl History {
             .cloned()
     }
 
-    fn record(&mut self, current: SavedVisit) {
+    pub(super) fn record(&mut self, current: SavedVisit) {
         self.remember(current.clone());
         push_bounded(&mut self.back, current);
         self.forward.clear();
@@ -597,6 +642,7 @@ impl Browser {
             tree_closed: expansion.closed,
             tree_links: expansion.links,
             reveal: self.pending.as_ref().and_then(|p| p.target.clone()),
+            visual_position: self.visual_library.as_ref().map(|l| l.read(cx).position()),
             artwork: self.artwork.as_ref().map(|a| ArtworkVisit {
                 path: a.viewer.read(cx).current_path().or_else(|| a.path.clone()),
             }),
@@ -678,11 +724,12 @@ impl Browser {
     ) {
         let current = self.saved_visit(cx);
         let same = current.route.same(&route);
-        if same && matches!(arrival, Arrival::Regular) {
+        if same && current.artwork.is_none() && matches!(arrival, Arrival::Regular) {
             self.begin_navigation(cx);
             return;
         }
         if (!same
+            || current.artwork.is_some()
             || matches!(
                 arrival,
                 Arrival::Row(_) | Arrival::Track(..) | Arrival::File(_)
@@ -816,6 +863,7 @@ impl Browser {
         self.navigation_trace.begin();
         let had_list_focus = self.list_focus(cx).is_focused(window);
         let artwork = visit.artwork.take();
+        self.visual_library = None;
         self.cancel_pending(cx);
         if let Some(Reveal::Select(path) | Reveal::Play(path, _)) = &file {
             visit.route.admit(path);
@@ -951,6 +999,9 @@ impl Browser {
                 self.finish_listing(cx);
             }
         }
+        if let (Some(library), Some(position)) = (&self.visual_library, visit.visual_position) {
+            library.update(cx, |l, _| l.restore(position));
+        }
         match artwork {
             Some(artwork) if self.is_page() => self.enter_artwork(artwork.path, window, cx),
             _ => self.artwork = None,
@@ -974,6 +1025,19 @@ impl Browser {
         cx.notify();
     }
 
+    pub(crate) fn read_visual_asset(
+        &mut self,
+        location: Location,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.history.record(self.saved_visit(cx));
+        let mut visit = SavedVisit::new(Route::new(location, None), self.prefs.mode);
+        visit.artwork = Some(ArtworkVisit { path: Some(path) });
+        self.restore_visit(visit, window, cx);
+    }
+
     /// Return to the tracks: back to the visit that opened the artwork, or
     /// in place when the artwork was restored without one.
     pub(crate) fn close_artwork(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -981,11 +1045,11 @@ impl Browser {
             return;
         }
         let route = self.route();
-        if self
-            .history
-            .destination(false)
-            .is_some_and(|visit| visit.artwork.is_none() && visit.route.same(&route))
-        {
+        if self.history.destination(false).is_some_and(|visit| {
+            visit.artwork.is_none()
+                && (visit.route.same(&route)
+                    || matches!(visit.route.location, Location::Artwork { .. }))
+        }) {
             self.back(window, cx);
         } else {
             self.artwork = None;

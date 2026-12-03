@@ -56,6 +56,21 @@ pub(crate) fn anchor(track: &Track) -> Option<&Path> {
         .parent()
 }
 
+pub(crate) fn catalog_edition(
+    member: AlbumId,
+    selected: Option<&Path>,
+    picture_file: Option<i64>,
+    active: &dyn Fn() -> bool,
+) -> Result<Edition> {
+    let path = Store::location().context("The Library is unavailable")?;
+    let gallery = Gallery::open(&path, member, OwnerKind::Release, active)?;
+    let gallery = match picture_file {
+        Some(file) => gallery.with_pictures(file, active)?,
+        None => with_embedded(gallery, selected, active)?,
+    };
+    Ok(Edition::new(Arc::new(gallery), active))
+}
+
 pub(crate) fn open(
     request: Request,
     selected: Option<&Path>,
@@ -63,12 +78,10 @@ pub(crate) fn open(
 ) -> Result<Opened> {
     let database = Store::location();
     let catalog = |member: AlbumId, title: Option<String>| -> Result<Opened> {
-        let database = database.as_deref().context("The Library is unavailable")?;
-        let gallery = Gallery::open(database, member, OwnerKind::Release, active)?;
         Ok(Opened {
             subject: Subject::Catalog(member),
             title,
-            edition: Edition::new(Arc::new(with_embedded(gallery, selected, active)?), active),
+            edition: catalog_edition(member, selected, None, active)?,
         })
     };
     let folder = |scope: Arc<Scope>, title: Option<String>| -> Result<Opened> {

@@ -10,7 +10,7 @@ use super::{
 use crate::release::artwork::{Owner, Role};
 use std::{path::PathBuf, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Section {
     Cover,
     Booklet,

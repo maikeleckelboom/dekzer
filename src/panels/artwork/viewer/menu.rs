@@ -1,6 +1,6 @@
 //! The reader's menus: actions on one image, and the reader's own choices
 //! of presentation, slideshow and where the release is shown.
-use super::{ArtworkViewer, Association, Chrome, INTERVALS, ViewerEvent};
+use super::{ArtworkViewer, Chrome, INTERVALS, ViewerEvent};
 use crate::{
     artwork::edition::Edition,
     panels::artwork::carousel::Orientation,
@@ -180,24 +180,22 @@ pub(super) fn image_actions(
     };
     let reset_target = edition.clone();
     let reset_viewer = viewer.downgrade();
-    menu = menu
-        .separator()
-        .item(
-            action("Set as Cover", |path, digest| Change::SetCover {
-                path,
-                digest,
-            })
-            .disabled(!item.image || is_cover),
-        )
-        .item(
-            PopupMenuItem::new("Reset Cover")
-                .disabled(!has_cover)
-                .on_click(move |_, window, cx| {
-                    let _ = reset_viewer.update(cx, |v, cx| {
-                        v.commit(reset_target.clone(), |_| Ok(Change::ResetCover), window, cx)
-                    });
-                }),
+    menu = menu.separator();
+    if item.image && !is_cover {
+        menu = menu.item(action("Set as Cover", |path, digest| Change::SetCover {
+            path,
+            digest,
+        }));
+    }
+    if has_cover {
+        menu = menu.item(
+            PopupMenuItem::new("Reset Cover").on_click(move |_, window, cx| {
+                let _ = reset_viewer.update(cx, |v, cx| {
+                    v.commit(reset_target.clone(), |_| Ok(Change::ResetCover), window, cx)
+                });
+            }),
         );
+    }
     let roles = viewer.downgrade();
     let path = item.path.clone();
     menu.submenu("Artwork Role", window, cx, move |mut menu, _, _| {
@@ -230,12 +228,16 @@ pub(super) fn image_actions(
                 .checked(checked),
             );
         }
-        menu.separator().item(
-            occurrence_action("Reset Role", &roles, &edition, &path, |path, digest| {
-                Change::ClearRole { path, digest }
-            })
-            .disabled(!edited_role),
-        )
+        if edited_role {
+            menu = menu.separator().item(occurrence_action(
+                "Reset Role",
+                &roles,
+                &edition,
+                &path,
+                |path, digest| Change::ClearRole { path, digest },
+            ));
+        }
+        menu
     })
 }
 
@@ -248,10 +250,9 @@ pub(super) fn reader_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let v = viewer.read(cx);
-    let (current, chrome, association, pin) = (v.current, v.chrome, v.association, v.pin());
+    let (current, chrome, pin) = (v.current, v.chrome, v.pin());
     let preferences = v.preferences;
     let several = v.count() > 1;
-    let immersive = v.immersive.is_some();
     let target = v.edition.clone();
     let mut menu = menu;
     if let Some(edition) = target.clone() {
@@ -308,65 +309,39 @@ pub(super) fn reader_menu(
     }
     let orientations = viewer.downgrade();
     let filmstrip = viewer.downgrade();
-    let full = viewer.downgrade();
-    menu = menu
-        .submenu("Orientation", window, cx, move |mut menu, _, _| {
-            for (label, choice) in [
-                ("Automatic", Orientation::Automatic),
-                ("Horizontal", Orientation::Horizontal),
-                ("Vertical", Orientation::Vertical),
-            ] {
-                let viewer = orientations.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .checked(preferences.orientation == choice)
-                        .on_click(move |_, _, cx| {
-                            let _ = viewer.update(cx, |v, cx| {
-                                v.update_preferences(|p| p.orientation = choice, cx)
-                            });
-                        }),
-                );
-            }
-            menu
-        })
-        .item(
-            PopupMenuItem::new("Show Filmstrip")
-                .checked(preferences.filmstrip)
-                .disabled(!several)
-                .on_click(move |_, _, cx| {
-                    let _ = filmstrip.update(cx, |v, cx| {
-                        v.update_preferences(|p| p.filmstrip = !p.filmstrip, cx)
-                    });
-                }),
-        )
-        .item(
-            PopupMenuItem::new(if immersive {
-                "Exit Full Window"
-            } else {
-                "Full Window"
-            })
-            .disabled(target.is_none())
-            .on_click(move |_, window, cx| {
-                let _ = full.update(cx, |v, cx| v.toggle_immersive(window, cx));
-            }),
-        );
     if several {
-        let toggle = viewer.downgrade();
+        menu = menu
+            .submenu("Orientation", window, cx, move |mut menu, _, _| {
+                for (label, choice) in [
+                    ("Automatic", Orientation::Automatic),
+                    ("Horizontal", Orientation::Horizontal),
+                    ("Vertical", Orientation::Vertical),
+                ] {
+                    let viewer = orientations.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(preferences.orientation == choice)
+                            .on_click(move |_, _, cx| {
+                                let _ = viewer.update(cx, |v, cx| {
+                                    v.update_preferences(|p| p.orientation = choice, cx)
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .item(
+                PopupMenuItem::new("Show Filmstrip")
+                    .checked(preferences.filmstrip)
+                    .on_click(move |_, _, cx| {
+                        let _ = filmstrip.update(cx, |v, cx| {
+                            v.update_preferences(|p| p.filmstrip = !p.filmstrip, cx)
+                        });
+                    }),
+            );
         let intervals = viewer.downgrade();
         let looping = viewer.downgrade();
-        let playing = preferences.slideshow;
         menu = menu
-            .separator()
-            .item(
-                PopupMenuItem::new(if playing {
-                    "Stop Slideshow"
-                } else {
-                    "Start Slideshow"
-                })
-                .on_click(move |_, _, cx| {
-                    let _ = toggle.update(cx, |v, cx| v.set_slideshow(!playing, cx));
-                }),
-            )
             .submenu("Slideshow Interval", window, cx, move |mut menu, _, _| {
                 for seconds in INTERVALS {
                     let viewer = intervals.clone();
@@ -392,6 +367,47 @@ pub(super) fn reader_menu(
                     }),
             );
     }
+    use crate::{artwork::subject::Subject, browser::Location};
+    let visit = |label: &'static str, location: Location| {
+        let view = viewer.downgrade();
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let _ = view.update(cx, |_, cx| cx.emit(ViewerEvent::Browse(location.clone())));
+        })
+    };
+    menu = menu.separator();
+    if let Some(pin) = &pin {
+        match &pin.subject {
+            Subject::Catalog(member) => {
+                let id = target
+                    .as_ref()
+                    .and_then(|e| e.gallery.discs.first())
+                    .map_or(*member, |d| d.member);
+                menu = menu
+                    .item(visit(
+                        "Go to Release",
+                        Location::Release {
+                            id,
+                            root: None,
+                            title: pin.title.clone(),
+                        },
+                    ))
+                    .item(visit(
+                        "Browse Release Artwork",
+                        Location::Artwork {
+                            root: None,
+                            release: Some((id, pin.title.clone())),
+                        },
+                    ));
+            }
+            Subject::Folder(scope) => {
+                menu = menu.item(visit(
+                    "Go to Release Folder",
+                    Location::Folder(scope.root().to_owned()),
+                ))
+            }
+        }
+    }
+    menu = menu.item(visit("Artwork Library", Location::artwork()));
     match chrome {
         Chrome::Browser => {
             let viewer = viewer.clone();
@@ -405,34 +421,6 @@ pub(super) fn reader_menu(
                     }),
             )
         }
-        Chrome::Panel => {
-            let association = association.unwrap_or_default();
-            let follow = viewer.clone();
-            let keep = viewer.clone();
-            menu.separator()
-                .item(
-                    PopupMenuItem::new(if association == Association::Exploring {
-                        "Return to Playing"
-                    } else {
-                        "Follow Playback"
-                    })
-                    .checked(association == Association::Following)
-                    .on_click(move |_, _, cx| {
-                        follow.update(cx, |_, cx| {
-                            cx.emit(ViewerEvent::Associate(Association::Following))
-                        })
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new("Keep This Release")
-                        .checked(association == Association::Pinned)
-                        .disabled(pin.is_none())
-                        .on_click(move |_, _, cx| {
-                            keep.update(cx, |_, cx| {
-                                cx.emit(ViewerEvent::Associate(Association::Pinned))
-                            })
-                        }),
-                )
-        }
+        Chrome::Panel => menu,
     }
 }

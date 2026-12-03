@@ -154,6 +154,7 @@ pub(crate) enum ViewerEvent {
     Changed,
     /// Show this release in an Artwork panel.
     ShowInPanel(Pin),
+    Browse(crate::browser::Location),
     /// The listener chose how an Artwork panel relates to playback.
     Associate(Association),
     /// The listener turned to an image of their own choosing.

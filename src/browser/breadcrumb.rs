@@ -88,6 +88,7 @@ impl Browser {
                 Location::Library(None),
                 Location::Artists,
                 Location::Releases,
+                Location::artwork(),
                 Location::Collections,
                 Location::Playlists,
                 Location::Liked,

@@ -51,7 +51,7 @@ impl ArtworkPanel {
     fn new(
         services: &Services,
         settings: Settings,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let viewer = cx.new(|cx| {
@@ -59,15 +59,24 @@ impl ArtworkPanel {
             viewer.set_preferences(settings.reader, cx);
             viewer
         });
+        let router = services.router.clone();
         let subscriptions = vec![
             cx.subscribe(&services.player, |panel: &mut Self, _, e, cx| {
                 if matches!(e, PlayerEvent::TrackChanged | PlayerEvent::StateChanged) {
                     panel.follow_playback(cx);
                 }
             }),
-            cx.subscribe(
+            cx.subscribe_in(
                 &viewer,
-                |panel: &mut Self, _, e: &ViewerEvent, cx| match e {
+                window,
+                move |panel: &mut Self, _, e: &ViewerEvent, w, cx| match e {
+                    ViewerEvent::Browse(location) => super::Router::open(
+                        &router,
+                        super::Destination::View(location.clone()),
+                        false,
+                        w,
+                        cx,
+                    ),
                     ViewerEvent::Associate(association) => panel.associate(*association, cx),
                     ViewerEvent::Examined => {
                         if panel.association == Association::Following {

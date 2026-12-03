@@ -343,6 +343,13 @@ impl LibraryPanel {
                 0.,
             ),
             (
+                ("visual-library", "Artwork"),
+                IconName::Images,
+                Location::artwork(),
+                matches!(location, Some(Location::Artwork { .. })),
+                0.,
+            ),
+            (
                 ("artists", "Artists"),
                 IconName::UserRound,
                 Location::Artists,
