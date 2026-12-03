@@ -323,8 +323,8 @@ pub struct Catalog {
     listening: Arc<HashMap<TrackId, crate::listening::Totals>>,
     listening_locations: Arc<HashMap<Locator, TrackId>>,
     listening_keys: HashMap<TrackId, Locator>,
-    scanning: Option<(RootId, Arc<AtomicBool>)>,
-    pending: VecDeque<RootId>,
+    scanning: Option<(RootId, store::ScanMode, Arc<AtomicBool>)>,
+    pending: VecDeque<(RootId, store::ScanMode)>,
     pub loaded: bool,
     playing_lookup: store::Ticket,
     playing_track: Option<Arc<Track>>,
@@ -552,7 +552,7 @@ impl Catalog {
                                 }
                                 collection.online = online;
                                 if rescan && online {
-                                    c.rescan(id, cx);
+                                    c.queue_scan(id, store::ScanMode::Discover, cx);
                                 }
                             }
                         }
@@ -1256,8 +1256,8 @@ impl Catalog {
         );
     }
     pub fn remove_root(&mut self, id: RootId, cx: &mut Context<Self>) {
-        self.pending.retain(|r| *r != id);
-        if let Some((root, alive)) = &self.scanning
+        self.pending.retain(|(r, _)| *r != id);
+        if let Some((root, _, alive)) = &self.scanning
             && *root == id
         {
             alive.store(false, Ordering::SeqCst);
@@ -1282,15 +1282,29 @@ impl Catalog {
         );
     }
     pub fn is_scanning(&self, id: RootId) -> bool {
-        self.scanning.as_ref().is_some_and(|(r, _)| *r == id) || self.pending.contains(&id)
+        self.scanning.as_ref().is_some_and(|(r, _, _)| *r == id)
+            || self.pending.iter().any(|(r, _)| *r == id)
     }
     /// Queues a scan. Scans run one at a time on their own thread and
     /// connection; the interface stays responsive and browsable throughout.
     pub fn rescan(&mut self, id: RootId, cx: &mut Context<Self>) {
-        if self.is_scanning(id) {
+        self.queue_scan(id, store::ScanMode::Verify, cx);
+    }
+
+    fn queue_scan(&mut self, id: RootId, mode: store::ScanMode, cx: &mut Context<Self>) {
+        if let Some((_, queued)) = self.pending.iter_mut().find(|(root, _)| *root == id) {
+            if mode == store::ScanMode::Verify {
+                *queued = mode;
+            }
             return;
         }
-        self.pending.push_back(id);
+        if let Some((active, active_mode, _)) = &self.scanning
+            && *active == id
+            && (*active_mode == store::ScanMode::Verify || mode == store::ScanMode::Discover)
+        {
+            return;
+        }
+        self.pending.push_back((id, mode));
         if let Some(c) = self.collections.iter_mut().find(|c| c.root.id == id) {
             c.status = Some("Waiting to scan".into());
         }
@@ -1301,11 +1315,11 @@ impl Catalog {
         if self.scanning.is_some() {
             return;
         }
-        let (Some(id), Some(store)) = (self.pending.pop_front(), self.store.clone()) else {
+        let (Some((id, mode)), Some(store)) = (self.pending.pop_front(), self.store.clone()) else {
             return;
         };
         let alive = Arc::new(AtomicBool::new(true));
-        self.scanning = Some((id, alive.clone()));
+        self.scanning = Some((id, mode, alive.clone()));
         let path = store.path().to_owned();
         let cache_dir = self.cache_dir.clone();
         let (tx, rx) =
@@ -1316,10 +1330,11 @@ impl Catalog {
                 let result = (|| {
                     let mut store = Store::open(&path)?;
                     let cache = cache_dir.and_then(|d| Cache::open(&d).ok());
-                    store::index_root(
+                    store::scan_root(
                         &mut store,
                         id,
                         cache.as_ref(),
+                        mode,
                         &|| alive.load(Ordering::SeqCst),
                         &mut |p| {
                             let _ = tx.send_blocking(Ok(p));
@@ -1402,7 +1417,7 @@ impl Catalog {
 
 impl Drop for Catalog {
     fn drop(&mut self) {
-        if let Some((_, active)) = &self.scanning {
+        if let Some((_, _, active)) = &self.scanning {
             active.store(false, Ordering::SeqCst);
         }
     }

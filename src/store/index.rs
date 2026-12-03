@@ -12,6 +12,9 @@
 //!    changed files in small batches, after the collection is browsable.
 //!
 //! Nothing here writes to music files or sheets.
+#[cfg(windows)]
+mod journal;
+
 use super::{AlbumId, RootId, Store, now, path_key};
 use crate::{
     cache::{Cache, Stamp},
@@ -65,8 +68,9 @@ struct FileInfo {
     size: i64,
     modified: i64,
     evidence: Evidence,
-    container: media_core::ContainerRevision,
-    audio: media_core::AudioRevision,
+    container: [u8; 32],
+    audio_scheme: String,
+    audio: [u8; 32],
     /// The collection whose folder contains the file.
     owner: Option<RootId>,
 }
@@ -91,8 +95,9 @@ impl FileInfo {
         binding.revalidate_while(alive).ok()?;
         Some(Self {
             evidence,
-            container: binding.revision(),
-            audio: binding.audio_revision(),
+            container: *binding.revision().as_bytes(),
+            audio_scheme: binding.audio_revision().scheme().to_owned(),
+            audio: *binding.audio_revision().as_bytes(),
             name: library::folder_name(path),
             path: path.to_owned(),
             key,
@@ -248,6 +253,7 @@ fn scan_transaction<'db>(
 
 /// Indexes a registered collection. `alive` turning false cancels the scan;
 /// a canceled or partly unreadable scan never marks anything missing.
+#[cfg(test)]
 pub fn index_root(
     store: &mut Store,
     root: RootId,
@@ -255,13 +261,31 @@ pub fn index_root(
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Summary> {
-    index_from_walk(store, root, cache, alive, progress, walk)
+    scan_root(store, root, cache, ScanMode::Verify, alive, progress)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ScanMode {
+    Discover,
+    Verify,
+}
+
+pub fn scan_root(
+    store: &mut Store,
+    root: RootId,
+    cache: Option<&Cache>,
+    mode: ScanMode,
+    alive: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Summary> {
+    index_from_walk(store, root, cache, mode, alive, progress, walk)
 }
 
 fn index_from_walk(
     store: &mut Store,
     root: RootId,
     cache: Option<&Cache>,
+    mode: ScanMode,
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
     discover: impl FnOnce(&Path, Option<(&str, RootId)>, &dyn Fn() -> bool) -> Option<Found>,
@@ -301,7 +325,17 @@ fn index_from_walk(
                 continue;
             }
             let observation = match found.observations.remove(p) {
-                None if kind == AUDIO => FileInfo::audio(p, owner, alive),
+                None if kind == AUDIO => {
+                    #[cfg(windows)]
+                    {
+                        journal::audio(db, cache, mode, p, owner, alive)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = mode;
+                        FileInfo::audio(p, owner, alive)
+                    }
+                }
                 known => known,
             };
             if let Some(info) = observation {
@@ -411,7 +445,7 @@ fn index_from_walk(
                             .prepare_cached(
                                 "SELECT 1 FROM files WHERE id=? AND verified_container=?",
                             )?
-                            .exists(params![old.id, info.container.as_bytes()])?;
+                            .exists(params![old.id, info.container])?;
                     matches.push((key.clone(), old.id, old.path.clone(), e.clone(), verified));
                 }
                 _ => ambiguous += 1,
@@ -525,6 +559,9 @@ fn index_from_walk(
             "UPDATE roots SET scanned_at = ?2 WHERE id = ?1",
             params![root, now()],
         )?;
+        // A collection can disconnect after enumeration. Roll back the missing
+        // transitions and keep the last completed reconciliation in that case.
+        ensure!(path.is_dir(), "{} is not available", path.display());
         tx.commit()?;
     }
     let after: i64 = db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))?;
@@ -627,7 +664,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
              LEFT JOIN artists credit ON credit.id = t.album_artist_id
              WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
-        .query_row(params![source.key, source.modified, source.container.as_bytes()], |r| {
+        .query_row(params![source.key, source.modified, source.container], |r| {
             let mut t = (**t).clone();
             t.title = r.get(0)?;
             t.artist = r.get(1)?;
@@ -688,21 +725,13 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             verified_container = ?4 OR (audio_scheme = ?2 AND verified_audio = ?3)
             FROM files WHERE path_key = ?1",
         )?
-        .query_row(
-            params![
-                f.key,
-                f.audio.scheme(),
-                f.audio.as_bytes(),
-                f.container.as_bytes()
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    Revision::columns(r, 1)?,
-                    r.get::<_, Option<bool>>(7)?,
-                ))
-            },
-        )
+        .query_row(params![f.key, f.audio_scheme, f.audio, f.container], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Revision::columns(r, 1)?,
+                r.get::<_, Option<bool>>(7)?,
+            ))
+        })
         .optional()?;
     if let Some((id, old, equivalent)) = existing
         && f.kind == AUDIO
@@ -727,7 +756,7 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
             present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END
          RETURNING id",
     )?.query_row(params![f.path.to_str(), f.key, f.name, f.kind, f.owner, f.size, f.modified,
-        e.volume, e.index, e.digest, e.sample, generation, f.container.as_bytes(), f.audio.scheme(), f.audio.as_bytes()], |r| r.get(0))?)
+        e.volume, e.index, e.digest, e.sample, generation, f.container, f.audio_scheme, f.audio], |r| r.get(0))?)
 }
 
 /// A CUE program is its own disc. Tagged files group by folder, album and
@@ -1076,6 +1105,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disconnect_before_reconciliation_keeps_the_saved_collection() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("music");
+        std::fs::create_dir(&folder)?;
+        crate::audio::tests::fixture(&folder.join("track.wav"), 32000, 64000);
+        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let root = store.add_root(&folder)?;
+        index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        let result = index_from_walk(
+            &mut store,
+            root,
+            None,
+            ScanMode::Discover,
+            &|| true,
+            &mut |_| {},
+            |dir, owner, alive| {
+                let mut found = walk(dir, owner, alive)?;
+                std::fs::rename(dir, temp.path().join("disconnected")).unwrap();
+                found.tracks.clear();
+                Some(found)
+            },
+        );
+        assert!(result.is_err());
+        assert!(
+            store
+                .db
+                .prepare("SELECT 1 FROM tracks WHERE present")?
+                .exists([])?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn stale_reference_records_the_audio_that_corroborated_the_sheet() -> Result<()> {
         use lofty::{
             config::WriteOptions,
@@ -1102,6 +1164,7 @@ mod tests {
             &mut store,
             root,
             None,
+            ScanMode::Verify,
             &|| true,
             &mut |_| {},
             |dir, owner, alive| {
@@ -1138,6 +1201,7 @@ mod tests {
             &mut store,
             root,
             None,
+            ScanMode::Verify,
             &|| true,
             &mut |_| {},
             |dir, owner, alive| {
