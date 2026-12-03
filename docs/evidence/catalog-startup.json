@@ -1,7 +1,7 @@
 {
-  "implementation_commit": "a40eeab90bee23a39ac93308f66e89990c7cb044",
-  "implementation_tree": "021d1cce5f582ed1ccb04486a83a1f02f91ac647",
-  "qualification_sha256": "aeac2ad1ef1e9805fada41c0ca3015de21dd48ac13213e644e3e90a47871b9ce",
+  "implementation_commit": "cfedf2f092ac9ade5c7ea1a5dfbe50bb33af89ba",
+  "implementation_tree": "0b4bccadd95ec9dd398c33315c0f8757aeb9119c",
+  "qualification_sha256": "8229bb1d9ec665f51ff53bc8adafb6ad7845e5772bf33bf12fe2537646f09058",
   "online_roots": 3,
   "registered_roots": 4,
   "catalog_audio_files": 210,
@@ -13,22 +13,55 @@
     {
       "run": "empty_receipts",
       "online_roots": 3,
-      "ready_s": 0.562,
-      "all_roots_scanned_s": 70.625,
-      "process_logical_read_bytes": 66109168928,
-      "machine_disk_read_bytes": 61006215680,
-      "receipts": 114,
+      "ready_s": 0.844,
+      "all_roots_scanned_s": 70.406,
+      "process_logical_read_bytes": 66109259902,
+      "machine_disk_read_bytes": 59920869888,
+      "receipts": 118,
       "personal_rows_equal": true
     },
     {
       "run": "warm_receipts",
       "online_roots": 3,
       "ready_s": 0.313,
-      "all_roots_scanned_s": 1.813,
-      "process_logical_read_bytes": 696160940,
-      "machine_disk_read_bytes": 166082560,
-      "receipts": 114,
+      "all_roots_scanned_s": 1.313,
+      "process_logical_read_bytes": 118694247,
+      "machine_disk_read_bytes": 99861504,
+      "receipts": 118,
       "personal_rows_equal": true
     }
-  ]
+  ],
+  "initial_implementation": {
+    "implementation_commit": "a40eeab90bee23a39ac93308f66e89990c7cb044",
+    "implementation_tree": "021d1cce5f582ed1ccb04486a83a1f02f91ac647",
+    "qualification_sha256": "aeac2ad1ef1e9805fada41c0ca3015de21dd48ac13213e644e3e90a47871b9ce",
+    "measurements": [
+      {
+        "run": "empty_receipts",
+        "online_roots": 3,
+        "ready_s": 0.562,
+        "all_roots_scanned_s": 70.625,
+        "process_logical_read_bytes": 66109168928,
+        "machine_disk_read_bytes": 61006215680,
+        "receipts": 114,
+        "personal_rows_equal": true
+      },
+      {
+        "run": "warm_receipts",
+        "online_roots": 3,
+        "ready_s": 0.313,
+        "all_roots_scanned_s": 1.813,
+        "process_logical_read_bytes": 696160940,
+        "machine_disk_read_bytes": 166082560,
+        "receipts": 114,
+        "personal_rows_equal": true
+      }
+    ]
+  },
+  "online_audio_files": 118,
+  "offline_audio_files": 92,
+  "exceptional_cue_music_files": 4,
+  "exceptional_cue_source_bytes": 575960024,
+  "unchanged_track_identity_records": 2321,
+  "unchanged_file_revision_records": 322
 }
