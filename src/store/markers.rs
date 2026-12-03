@@ -64,6 +64,31 @@ pub(crate) struct SavedMarker {
     frames: FrameBinding,
 }
 
+#[cfg(test)]
+impl SavedMarker {
+    /// A row for presentation tests that never reaches storage or playback.
+    pub(crate) fn fixture(id: i64, frame: usize) -> Self {
+        Self {
+            catalog: [0; 16],
+            track_id: 1,
+            id,
+            revision: 1,
+            frame,
+            name: format!("Cue {id}"),
+            color: CUE_COLORS[(id.unsigned_abs() as usize) % CUE_COLORS.len()].1,
+            frames: FrameBinding {
+                scheme: String::new(),
+                audio: [0; 32],
+                stream: 0,
+                rate: 44_100,
+                length: frame + 1,
+                first: 0,
+                end: frame + 1,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectedMarker {
     pub segment: usize,

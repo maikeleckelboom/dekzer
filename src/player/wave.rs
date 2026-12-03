@@ -773,6 +773,14 @@ impl Player {
                                 left.to_bits(),
                                 width.to_bits(),
                             );
+                            let top = f64::from(f32::from(b.origin.y) * scale);
+                            let height = f64::from(f32::from(b.size.height) * scale);
+                            crate::diagnostics::stage(
+                                Some(at),
+                                "wave_compact_rows",
+                                top.to_bits(),
+                                height.to_bits(),
+                            );
                             crate::diagnostics::stage(
                                 Some(at),
                                 phase,
@@ -848,7 +856,7 @@ impl Player {
                     part = part.child(
                         canvas(
                             |_, _, _| (),
-                            move |bounds, _, window, _| {
+                            move |bounds, _, window, cx| {
                                 if let Some((target, projection)) = surface.target_on(
                                     bounds,
                                     window.scale_factor(),
@@ -856,10 +864,12 @@ impl Player {
                                 ) {
                                     cues.paint(
                                         Some(&markers),
+                                        markers::CueStyle::Overview,
                                         projection,
                                         surface.viewport.first,
                                         target,
                                         window,
+                                        cx,
                                     );
                                 }
                             },
@@ -999,11 +1009,12 @@ impl Player {
             let follow = menu_player.clone();
             let menu = if let Some(player) = menu_player.upgrade() {
                 let p = player.read(cx);
-                let menu = if let Some(row) = p.strip_cue(window.mouse_position()) {
-                    Self::cue_context_menu(&player, menu, row, cx)
+                let menu = if let Some(row) = p.strip_cue(window.mouse_position()).cloned() {
+                    Self::cue_context_menu(&player, menu, &row, window, cx)
                 } else {
                     menu
                 };
+                let p = player.read(cx);
                 let bounds = p.seek_bounds.get();
                 let x = window.mouse_position().x - bounds.left();
                 let width = f32::from(bounds.size.width);
@@ -1162,6 +1173,7 @@ impl WaveStrip {
         };
         if !image.cues.repaint(
             p.marker_overlay(Some(index)).as_ref(),
+            markers::CueStyle::Overview,
             projection,
             frame.surface.viewport.first,
             window,
@@ -1279,6 +1291,7 @@ impl WaveStrip {
                 let drawn = cursor.locator.paint(
                     bounds,
                     false,
+                    false,
                     visible_cursor.then_some(fraction),
                     color,
                     window,
@@ -1287,7 +1300,7 @@ impl WaveStrip {
                 let drawn = false;
                 retained.set(drawn);
                 if !drawn && visible_cursor {
-                    cursor::paint_locator(bounds, fraction, false, color, window);
+                    cursor::paint_locator(bounds, fraction, false, false, color, window);
                 }
                 if let Some(x) = preview {
                     if !drawn {

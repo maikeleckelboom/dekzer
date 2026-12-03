@@ -70,6 +70,8 @@ pub enum PlayerEvent {
     WaveEvidence,
     /// The current program's personal marker snapshot was invalidated or published.
     MarkersChanged,
+    /// Accepted cue writes or a cold cue activation started or settled.
+    CueActivity,
     ShowCuePoints,
     EditCuePoint(
         Box<(

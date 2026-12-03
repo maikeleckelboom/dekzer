@@ -4,7 +4,7 @@ use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
 use crate::{
     audio::{PlaybackIdentity, WaveSeekAnchor},
     overview::{self, Surface, Texture, Viewport},
-    player::{Player, PlayerEvent, WaveTrack},
+    player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
     theme::materials,
     timeline::Source,
     waveform_detail::{Coverage, View},
@@ -481,8 +481,14 @@ impl Waveform {
             marks.rows(),
             shown.layout.bounds,
             shown.layout.axis,
+            CueStyle::Detail,
             pointer,
-            |m| (m.marker.frame as f64 - shown.viewport.first) / shown.viewport.span,
+            |i, m| {
+                (
+                    (m.marker.frame as f64 - shown.viewport.first) / shown.viewport.span,
+                    marks.number(i),
+                )
+            },
         )
         .cloned()
     }
@@ -747,16 +753,19 @@ impl Waveform {
         #[cfg(windows)]
         {
             let start = crate::diagnostics::begin_stage();
-            let ready =
-                self.cues
-                    .repaint(marks.as_ref(), projection, surface.viewport.first, window)
-                    && self.texture.repaint(
-                        window,
-                        cx,
-                        projection,
-                        &evidence,
-                        surface.viewport.first,
-                    );
+            let ready = self.cues.repaint(
+                marks.as_ref(),
+                CueStyle::Detail,
+                projection,
+                surface.viewport.first,
+                window,
+            ) && self.texture.repaint(
+                window,
+                cx,
+                projection,
+                &evidence,
+                surface.viewport.first,
+            );
             crate::diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
             if !ready {
                 *self.displayed.borrow_mut() = None;
@@ -1023,10 +1032,12 @@ impl Render for Waveform {
                                     );
                                     cues.paint(
                                         markers.as_ref(),
+                                        CueStyle::Detail,
                                         projection,
                                         surface.viewport.first,
                                         target,
                                         window,
+                                        cx,
                                     );
                                     #[cfg(not(windows))]
                                     let ready = {
@@ -1109,6 +1120,7 @@ impl Render for Waveform {
                                     && inspection_locator.borrow_mut().paint(
                                         bounds,
                                         axis.vertical(),
+                                        true,
                                         locator,
                                         material.wave.cursor,
                                         w,
@@ -1121,6 +1133,7 @@ impl Render for Waveform {
                                         bounds,
                                         fraction,
                                         axis.vertical(),
+                                        true,
                                         material.wave.cursor,
                                         w,
                                     );
@@ -1152,12 +1165,12 @@ impl Render for Waveform {
                     .on_mouse_down(MouseButton::Left, cx.listener(Waveform::mouse_down))
                     .context_menu(move |mut menu, window, cx| {
                         if let Some(panel) = menu_panel.upgrade() {
-                            let panel = panel.read(cx);
-                            let player = panel.player.clone();
-                            let p = player.read(cx);
-                            if let Some(row) = panel.cue_at(window.mouse_position(), cx) {
-                                menu = Player::cue_context_menu(&player, menu, &row, cx);
+                            let player = panel.read(cx).player.clone();
+                            if let Some(row) = panel.read(cx).cue_at(window.mouse_position(), cx) {
+                                menu = Player::cue_context_menu(&player, menu, &row, window, cx);
                             }
+                            let panel = panel.read(cx);
+                            let p = player.read(cx);
                             let selected = panel.displayed.borrow().as_ref().and_then(|shown| {
                                 let track = p.wave_track()?;
                                 if track.seek.as_ref() != Some(&shown.anchor) {

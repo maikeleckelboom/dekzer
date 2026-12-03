@@ -1,7 +1,7 @@
-//! In-panel editor. Keep the captured row and draft until the write succeeds.
+//! The cue editor sheet. Keep the captured row and draft until the write succeeds.
 use super::*;
 use gpui_kit::component::{
-    Selectable, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -9,7 +9,7 @@ use gpui_kit::component::{
 };
 use std::rc::Rc;
 
-gpui_kit::actions!(cue_points, [ActivateCuePointControl]);
+gpui_kit::actions!(cue_points, [ActivateCuePointControl, EditCuePointControl]);
 
 pub(crate) fn bind_keys(cx: &mut App) {
     for key in ["enter", "space"] {
@@ -19,6 +19,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
             Some("CuePointControl"),
         )]);
     }
+    // F2 renames on Windows; here it opens the focused cue's editor.
+    cx.bind_keys([KeyBinding::new(
+        "f2",
+        EditCuePointControl,
+        Some("CuePointControl"),
+    )]);
 }
 
 pub(super) fn action_button(
@@ -115,6 +121,23 @@ pub(super) struct Form {
 }
 
 impl Form {
+    /// The saved cue this form edits.
+    pub(super) fn cue(&self) -> i64 {
+        self.row.marker.id
+    }
+
+    pub(super) fn editing(&self, id: i64) -> bool {
+        self.row.marker.id == id && self.save_state == SaveState::Editing
+    }
+
+    pub(super) fn writing(&self) -> bool {
+        self.save_state != SaveState::Editing
+    }
+
+    pub(super) fn focus_name(&self, window: &mut Window, cx: &mut App) {
+        self.name.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub(super) fn open(
         player: &Entity<Player>,
         at: MarkerContext,
@@ -318,6 +341,8 @@ impl Form {
     }
 }
 
+/// The editor is a sheet below the cues: fields on a label column, then a
+/// fixed action row. The cues above it stay playable for auditioning.
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::theme::{materials, size};
@@ -329,56 +354,87 @@ impl Render for Form {
         let sample = cx.weak_entity();
         let can_sample = self.playhead(cx).is_some();
         let selected = self.color.read(cx).value();
-        let mut swatches = h_flex().gap_1();
+        let mut swatches = h_flex().gap(px(2.));
         for &(name, color) in crate::store::markers::CUE_COLORS {
             let input = self.color.clone();
             let hex = format!("#{color:06X}");
+            let chosen = selected.eq_ignore_ascii_case(&hex);
             swatches = swatches.child(action_button(
                 Button::new(("cue-color", color as u64))
                     .ghost()
                     .small()
-                    .size(px(26.))
-                    .selected(selected.eq_ignore_ascii_case(&hex))
-                    .toggled(selected.eq_ignore_ascii_case(&hex))
+                    .w(px(24.))
+                    .h(px(24.))
+                    .p_0()
+                    .toggled(chosen)
                     .accessibility_label(format!("{name} cue color"))
                     .tooltip(name)
-                    .child(div().size(px(14.)).rounded_full().bg(rgb(color))),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(16.))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .when(chosen, |d| d.border_2().border_color(m.text).shadow_sm()),
+                    ),
                 blocked,
                 move |w, cx| {
                     input.update(cx, |input, cx| input.replace_all(hex.clone(), w, cx));
                 },
             ));
         }
-        let label = |text| {
+        let label = |text: &'static str| {
             div()
+                .w(px(44.))
+                .flex_shrink_0()
                 .text_size(px(size::LABEL))
                 .text_color(m.text_muted)
                 .child(text)
         };
+        let field = |name: &'static str, control: AnyElement| {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(size::GAP))
+                .child(label(name))
+                .child(div().flex_1().min_w_0().child(control))
+        };
+        let program_time = self.program_label.map(|scope| {
+            format!(
+                "{scope} {}",
+                self.position
+                    .map(|frame| timestamp(self.segment.at(frame)))
+                    .unwrap_or_else(|| "—".into())
+            )
+        });
         let body = v_flex()
             .id("cue-editor-fields")
             .min_h_0()
             .flex_1()
             .overflow_y_scroll()
-            .p(px(size::INSET))
-            .gap_1()
-            .child(
-                div()
-                    .truncate()
-                    .text_size(px(size::TEXT))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.segment.track.title.clone()),
-            )
-            .child(label("Name".into()))
-            .child(
+            .px(px(size::INSET))
+            .pb(px(size::GAP))
+            .gap(px(6.))
+            .child(field(
+                "Name",
                 Input::new(&self.name)
+                    .small()
                     .aria_label("Cue point name")
-                    .disabled(blocked),
-            )
-            .child(
+                    .disabled(blocked)
+                    .into_any_element(),
+            ))
+            .child(field(
+                "Time",
                 h_flex()
-                    .justify_between()
-                    .child(label("Track time".into()))
+                    .gap_1()
+                    .child(
+                        div().flex_1().min_w(px(84.)).child(
+                            Input::new(&self.time)
+                                .small()
+                                .aria_label("Track time")
+                                .disabled(blocked),
+                        ),
+                    )
                     .child(action_button(
                         Button::new("cue-use-playhead")
                             .ghost()
@@ -397,24 +453,37 @@ impl Render for Form {
                                 }
                             });
                         },
-                    )),
-            )
-            .child(
-                Input::new(&self.time)
-                    .aria_label("Track time")
-                    .disabled(blocked),
-            )
-            .when_some(self.program_label, |v, scope| {
-                v.child(label(format!(
-                    "{scope}   {}",
-                    self.position
-                        .map(|frame| timestamp(self.segment.at(frame)))
-                        .unwrap_or_else(|| "—".into())
-                )))
+                    ))
+                    .into_any_element(),
+            ))
+            .when_some(program_time, |v, text| {
+                v.child(
+                    div()
+                        .pl(px(44. + size::GAP))
+                        .text_size(px(size::LABEL))
+                        .text_color(m.text_muted)
+                        .font_features(crate::theme::tabular())
+                        .child(text),
+                )
             })
+            .child(field(
+                "Color",
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(swatches)
+                    .child(
+                        div().w(px(84.)).child(
+                            Input::new(&self.color)
+                                .xsmall()
+                                .aria_label("Cue point color")
+                                .disabled(blocked),
+                        ),
+                    )
+                    .into_any_element(),
+            ))
             .child(
                 h_flex()
-                    .mt_1()
                     .gap_1()
                     .child(
                         crate::disclosure::Disclosure::new(
@@ -432,33 +501,38 @@ impl Render for Form {
                             }
                         }),
                     )
-                    .child(label("Absolute source frame".into())),
+                    .child(
+                        div()
+                            .text_size(px(size::LABEL))
+                            .text_color(m.text_muted)
+                            .child("Exact source frame"),
+                    ),
             )
             .when(self.precision, |v| {
-                v.child(
+                v.child(field(
+                    "Frame",
                     Input::new(&self.frame)
+                        .small()
                         .aria_label("Source frame")
-                        .disabled(blocked),
-                )
+                        .disabled(blocked)
+                        .into_any_element(),
+                ))
             })
-            .child(div().mt_2().child(label("Cue color".into())))
-            .child(swatches)
-            .child(
-                Input::new(&self.color)
-                    .small()
-                    .aria_label("Cue point color")
-                    .disabled(blocked),
-            )
             .when_some(self.feedback.clone(), |v, message| {
                 v.child(
                     div()
                         .id("cue-edit-feedback")
                         .role(Role::Status)
                         .aria_label(message.clone())
+                        .text_size(px(size::TEXT_SMALL))
                         .text_color(m.warning)
                         .child(message),
                 )
             });
+        let color = u32::from_str_radix(selected.trim().trim_start_matches('#'), 16)
+            .ok()
+            .filter(|_| selected.trim().trim_start_matches('#').len() == 6)
+            .unwrap_or(self.row.marker.color);
         v_flex()
             .id("cue-point-editor")
             .size_full()
@@ -471,10 +545,34 @@ impl Render for Form {
                 }
             }))
             .child(
-                crate::panels::header::panel_header()
-                    .border_b_1()
-                    .border_color(m.line)
-                    .child("Edit cue point"),
+                h_flex()
+                    .flex_shrink_0()
+                    .h(px(size::ROW))
+                    .px(px(size::INSET))
+                    .gap(px(size::GAP))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(10.))
+                            .rounded_full()
+                            .bg(rgb(color)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(size::TEXT_SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Edit cue point"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(size::LABEL))
+                            .text_color(m.text_muted)
+                            .child(self.segment.track.title.clone()),
+                    ),
             )
             .child(body)
             .child(
@@ -483,7 +581,7 @@ impl Render for Form {
                     .border_t_1()
                     .border_color(m.line)
                     .px(px(size::INSET))
-                    .py_2()
+                    .py(px(6.))
                     .gap_1()
                     .child(action_button(
                         Button::new("remove-cue-point")
@@ -499,6 +597,7 @@ impl Render for Form {
                     .child(div().flex_1())
                     .child(action_button(
                         Button::new("close-cue-point")
+                            .ghost()
                             .small()
                             .label("Cancel")
                             .accessibility_label("Cancel cue point edit"),
@@ -511,7 +610,8 @@ impl Render for Form {
                         Button::new("save-cue-point")
                             .primary()
                             .small()
-                            .label("Save"),
+                            .label(if blocked { "Saving…" } else { "Save" })
+                            .accessibility_label("Save"),
                         blocked,
                         move |_, cx| {
                             let _ = save.update(cx, |form, cx| form.save(false, cx));

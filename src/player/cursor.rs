@@ -13,8 +13,10 @@ use std::{sync::Arc, time::Instant};
 /// The cursor's width in logical pixels.
 const WIDTH: f32 = 1.25;
 
-fn wedge_depth(cross: f32) -> f32 {
-    (cross * 0.16).min(7.)
+/// The wedges at both amplitude edges of a detailed deck's playhead. The
+/// compact overview draws only the line, so its cue triangles stay readable.
+fn wedge_depth(cross: f32, caps: bool) -> f32 {
+    if caps { (cross * 0.16).min(7.) } else { 0. }
 }
 
 /// Draw the same neutral locator used by the retained Windows strip.
@@ -22,6 +24,7 @@ pub(crate) fn paint_locator(
     bounds: Bounds<Pixels>,
     fraction: f64,
     vertical: bool,
+    caps: bool,
     color: Hsla,
     window: &mut Window,
 ) {
@@ -42,13 +45,16 @@ pub(crate) fn paint_locator(
         }
     };
     window.with_content_mask(Some(ContentMask { bounds }), |w| {
-        let d = px(wedge_depth(f32::from(cross)));
+        let d = px(wedge_depth(f32::from(cross), caps));
         for (inset, ink) in [(px(1.), black().opacity(0.82)), (px(0.), color)] {
             let half = px(WIDTH * 0.5) + inset;
             w.paint_quad(fill(
                 Bounds::from_corners(at(-half, px(0.)), at(half, cross)),
                 ink,
             ));
+            if !caps {
+                continue;
+            }
             for (edge, direction) in [(px(0.), 1.), (cross, -1.)] {
                 let mut path = PathBuilder::fill();
                 path.move_to(at(-d - inset, edge));
@@ -152,6 +158,7 @@ struct Target {
     size: Size<DevicePixels>,
     scale: f32,
     vertical: bool,
+    caps: bool,
 }
 
 /// Where the cursor is at `at`, and whether playback moves it.
@@ -216,6 +223,7 @@ impl Locator {
         &mut self,
         bounds: Bounds<Pixels>,
         vertical: bool,
+        caps: bool,
         fraction: Option<f64>,
         color: Hsla,
         window: &mut Window,
@@ -229,6 +237,7 @@ impl Locator {
             if self.target.as_ref().is_none_or(|target| {
                 target.size != size
                     || target.vertical != vertical
+                    || target.caps != caps
                     || target.scale != scale
                     || &target.device != device
             }) {
@@ -241,6 +250,7 @@ impl Locator {
                     size,
                     scale,
                     vertical,
+                    caps,
                 });
             }
             Ok(())
@@ -359,7 +369,9 @@ impl Locator {
             // SAFETY: the view belongs to this device and stays alive for the
             // call; every rectangle lies inside the target.
             unsafe {
-                let depth = f64::from(wedge_depth(height as f32 / target.scale) * target.scale);
+                let depth = f64::from(
+                    wedge_depth(height as f32 / target.scale, target.caps) * target.scale,
+                );
                 let rim = f64::from(target.scale);
                 // Only clear the previous locator footprint. New or resized
                 // targets need one full clear before their first presentation.
@@ -398,6 +410,9 @@ impl Locator {
                                 &[ink[0], ink[1], ink[2], ink[3] * covered],
                                 Some(&[rect]),
                             );
+                        }
+                        if !target.caps {
+                            continue;
                         }
                         // Submit both wedges together, using bounded stack storage at every DPI.
                         let mut rects = [RECT::default(); 64];

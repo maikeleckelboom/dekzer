@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{
     component::{
-        Disableable,
+        Disableable, h_flex,
         menu::{PopupMenu, PopupMenuItem},
     },
     prelude::*,
@@ -23,8 +23,8 @@ mod editor;
 mod layer;
 mod locator;
 pub(crate) use layer::CueLayer;
-use locator::paint_cue;
-pub(crate) use locator::{CueHover, cue_at};
+pub(crate) use locator::{CueHover, CueStyle, cue_at};
+use locator::{flag_bounds, flag_extent, lanes, paint_cue, paint_flag};
 mod panel;
 pub(crate) use editor::bind_keys;
 pub(crate) use panel::{TYPE, edit_in_panel};
@@ -43,6 +43,38 @@ pub(super) struct Markers {
     edits_closed: bool,
     edit_sequence: u64,
     pending_edits: BTreeMap<u64, async_channel::Receiver<Option<String>>>,
+    /// Accepted writes the published snapshot does not show yet.
+    pending: Vec<PendingCue>,
+    /// A cold activation verifying and preparing its destination.
+    arming: Option<(u64, usize, i64)>,
+}
+
+/// What an accepted cue write changes, for provisional presentation. The
+/// published snapshot stays authoritative for navigation until it follows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingChange {
+    /// The write allocates the name and color.
+    Create {
+        frame: usize,
+    },
+    Update {
+        id: i64,
+        frame: usize,
+        name: String,
+        color: u32,
+    },
+    Remove {
+        id: i64,
+    },
+}
+
+struct PendingCue {
+    sequence: u64,
+    program: Arc<Program>,
+    segment: usize,
+    change: PendingChange,
+    /// The write committed. The entry leaves with the next published snapshot.
+    written: bool,
 }
 
 struct PreparedCue {
@@ -84,6 +116,8 @@ impl Markers {
             edits_closed: false,
             edit_sequence: 0,
             pending_edits: BTreeMap::new(),
+            pending: Vec::new(),
+            arming: None,
         }
     }
 
@@ -117,6 +151,8 @@ impl Markers {
         self.invalidate_actions();
         self.snapshot = None;
         self.error = None;
+        self.pending.retain(|p| !p.written);
+        self.arming = None;
     }
 }
 
@@ -248,69 +284,147 @@ impl Player {
         menu
     }
 
+    /// Commands for one saved cue, shared by both waveforms and the Cue Points
+    /// panel. Recoloring, moving and removing save at once.
     pub(crate) fn cue_context_menu(
         player: &Entity<Self>,
         menu: PopupMenu,
         row: &ProjectedMarker,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let p = player.read(cx);
         let Some(at) = p.marker_context() else {
             return menu;
         };
-        let weak = player.downgrade();
-        let edit_row = row.clone();
-        let edit_at = at.clone();
-        let sample_row = row.clone();
+        let label = p.cue_label(row);
         let can_sample = p
             .marker_playhead()
             .is_some_and(|point| point.segment == row.segment && point.frame != row.marker.frame);
-        let sample = weak.clone();
-        menu.label(p.cue_label(row))
-            .item(
-                PopupMenuItem::new("Edit Cue Point…").on_click(move |_, _, cx| {
-                    if edit_at.current() {
-                        let _ = weak.update(cx, |_, cx| {
-                            cx.emit(PlayerEvent::EditCuePoint(Box::new((
-                                edit_at.clone(),
-                                edit_row.clone(),
-                            ))))
-                        });
+        let weak = player.downgrade();
+        let edit = {
+            let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                if at.current() {
+                    let _ = weak.update(cx, |_, cx| {
+                        cx.emit(PlayerEvent::EditCuePoint(Box::new((
+                            at.clone(),
+                            row.clone(),
+                        ))))
+                    });
+                }
+            }
+        };
+        let sample = {
+            let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |p, cx| {
+                    if at.current()
+                        && let Some(point) = p
+                            .marker_playhead()
+                            .filter(|point| point.segment == row.segment)
+                    {
+                        let marker = &row.marker;
+                        p.save_cue(
+                            at.clone(),
+                            row.segment,
+                            MarkerEdit::Update {
+                                expected: marker.clone(),
+                                name: marker.name.clone(),
+                                color: marker.color,
+                                frame: point.frame,
+                            },
+                            cx,
+                        );
                     }
-                }),
-            )
+                });
+            }
+        };
+        let remove = {
+            let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |p, cx| {
+                    if at.current() {
+                        p.save_cue(
+                            at.clone(),
+                            row.segment,
+                            MarkerEdit::Remove {
+                                expected: row.marker.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                });
+            }
+        };
+        let recolor = {
+            let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
+            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let mut menu = menu;
+                for &(name, color) in crate::store::markers::CUE_COLORS {
+                    let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            h_flex()
+                                .gap_2()
+                                .child(div().size(px(10.)).rounded_full().bg(rgb(color)))
+                                .child(name)
+                        })
+                        .checked(row.marker.color == color)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |p, cx| {
+                                if at.current() && row.marker.color != color {
+                                    let marker = &row.marker;
+                                    p.save_cue(
+                                        at.clone(),
+                                        row.segment,
+                                        MarkerEdit::Update {
+                                            expected: marker.clone(),
+                                            name: marker.name.clone(),
+                                            color,
+                                            frame: marker.frame,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            });
+                        }),
+                    );
+                }
+                menu
+            }
+        };
+        menu.label(label)
+            .item(PopupMenuItem::new("Edit Cue Point…").on_click(edit))
+            .submenu("Color", window, cx, recolor)
             .item(
                 PopupMenuItem::new("Move Cue to Playhead")
                     .disabled(!can_sample)
-                    .on_click(move |_, _, cx| {
-                        let _ = sample.update(cx, |p, cx| {
-                            if at.current()
-                                && let Some(point) = p
-                                    .marker_playhead()
-                                    .filter(|point| point.segment == sample_row.segment)
-                            {
-                                let marker = &sample_row.marker;
-                                p.submit_marker_edit(
-                                    at.clone(),
-                                    point.segment,
-                                    MarkerEdit::Update {
-                                        expected: marker.clone(),
-                                        name: marker.name.clone(),
-                                        color: marker.color,
-                                        frame: point.frame,
-                                    },
-                                    |result, cx| {
-                                        if let Err(message) = result {
-                                            cx.emit(PlayerEvent::Notice(message));
-                                        }
-                                    },
-                                    cx,
-                                );
-                            }
-                        });
-                    }),
+                    .on_click(sample),
             )
+            .item(PopupMenuItem::new("Remove Cue Point").on_click(remove))
             .separator()
+    }
+
+    /// Save a direct cue command and report only a failure.
+    pub(crate) fn save_cue(
+        &mut self,
+        at: MarkerContext,
+        segment: usize,
+        edit: MarkerEdit,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_marker_edit(
+            at,
+            segment,
+            edit,
+            |result, cx| {
+                if let Err(message) = result {
+                    cx.emit(PlayerEvent::Notice(message));
+                }
+            },
+            cx,
+        );
     }
 
     pub(crate) fn cue_label(&self, row: &ProjectedMarker) -> String {
@@ -339,10 +453,41 @@ impl Player {
             program.segments[scope.start].time.clone()
         };
         let rows = &snapshot.markers[row_range(snapshot, scope)];
-        cue_at(rows, bounds, waveform::TimeAxis::Right, position, |m| {
-            let at = (m.time - interval.start) as f64 / (interval.end - interval.start) as f64;
-            self.camera.screen(at)
-        })
+        cue_at(
+            rows,
+            bounds,
+            waveform::TimeAxis::Right,
+            CueStyle::Overview,
+            position,
+            |_, m| {
+                let at = (m.time - interval.start) as f64 / (interval.end - interval.start) as f64;
+                (self.camera.screen(at), 0)
+            },
+        )
+    }
+
+    /// Accepted creates, updates and removals in the current program that its
+    /// published snapshot does not show yet.
+    pub(crate) fn pending_cues(&self) -> impl Iterator<Item = (usize, &PendingChange)> + '_ {
+        let program = self.program.as_ref();
+        self.markers
+            .pending
+            .iter()
+            .filter(move |p| program.is_some_and(|program| Arc::ptr_eq(program, &p.program)))
+            .map(|p| (p.segment, &p.change))
+    }
+
+    /// A cue whose cold destination is being verified and prepared before the
+    /// transport receives it. A prepared destination never appears here.
+    pub(crate) fn arming_cue(&self) -> Option<(usize, i64)> {
+        self.markers.arming.map(|(_, segment, id)| (segment, id))
+    }
+
+    fn set_arming(&mut self, arming: Option<(u64, usize, i64)>, cx: &mut Context<Self>) {
+        if self.markers.arming != arming {
+            self.markers.arming = arming;
+            cx.emit(PlayerEvent::CueActivity);
+        }
     }
 
     fn marker_scope(&self) -> Option<Range<usize>> {
@@ -354,18 +499,18 @@ impl Player {
         })
     }
 
-    fn add_cue_point(&mut self, at: MarkerContext, position: Position, cx: &mut Context<Self>) {
-        self.submit_marker_edit(
+    pub(crate) fn add_cue_point(
+        &mut self,
+        at: MarkerContext,
+        position: Position,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_cue(
             at,
             position.segment,
             MarkerEdit::Create {
                 frame: position.frame,
                 label: None,
-            },
-            |result, cx| {
-                if let Err(message) = result {
-                    cx.emit(PlayerEvent::Notice(message));
-                }
             },
             cx,
         );
@@ -406,6 +551,8 @@ impl Player {
                             p.markers.error = Some(error.to_string());
                         }
                     }
+                    // This snapshot follows every committed write.
+                    p.markers.pending.retain(|pending| !pending.written);
                     cx.emit(PlayerEvent::MarkersChanged);
                     cx.notify();
                 }
@@ -634,6 +781,21 @@ impl Player {
             return;
         };
         let store = store.clone();
+        let change = match &edit {
+            MarkerEdit::Create { frame, .. } => PendingChange::Create { frame: *frame },
+            MarkerEdit::Update {
+                expected,
+                frame,
+                name,
+                color,
+            } => PendingChange::Update {
+                id: expected.id,
+                frame: *frame,
+                name: name.clone(),
+                color: *color,
+            },
+            MarkerEdit::Remove { expected } => PendingChange::Remove { id: expected.id },
+        };
         self.markers.reads.next();
         self.markers.navigation.next();
         if let MarkerEdit::Update { expected, .. } | MarkerEdit::Remove { expected } = &edit
@@ -641,6 +803,7 @@ impl Player {
         {
             old.region.revoke();
         }
+        let shown = program.clone();
         self.markers.priority = match &edit {
             MarkerEdit::Create { frame, .. } | MarkerEdit::Update { frame, .. } => {
                 Some((segment, *frame))
@@ -669,6 +832,14 @@ impl Player {
         self.markers.edit_sequence += 1;
         let sequence = self.markers.edit_sequence;
         self.markers.pending_edits.insert(sequence, receipt);
+        self.markers.pending.push(PendingCue {
+            sequence,
+            program: shown,
+            segment,
+            change,
+            written: false,
+        });
+        cx.emit(PlayerEvent::CueActivity);
         cx.spawn(async move |player, cx| {
             let (result, save_error) = match edit.await {
                 Ok(EditOutcome::Saved) => (Ok(()), None),
@@ -681,6 +852,14 @@ impl Player {
             let _ = saved.try_send(save_error);
             let _ = player.update(cx, |player, cx| {
                 player.markers.pending_edits.remove(&sequence);
+                let committed = result.is_ok();
+                player.markers.pending.retain_mut(|pending| {
+                    if pending.sequence == sequence {
+                        pending.written = true;
+                    }
+                    pending.sequence != sequence || committed
+                });
+                cx.emit(PlayerEvent::CueActivity);
                 if player.markers.pending_edits.is_empty() {
                     player.read_markers(cx);
                 }
@@ -749,6 +928,9 @@ impl Player {
                 Ok(false) => {}
                 Err(error) => cx.emit(PlayerEvent::Notice(error.to_string())),
             }
+            if self.markers.arming.is_some() {
+                self.set_arming(None, cx);
+            }
             return;
         }
         if !at.current() {
@@ -800,9 +982,13 @@ impl Player {
             };
             Ok((row, audio))
         });
+        self.set_arming(Some((request, segment, marker_id as i64)), cx);
         cx.spawn(async move |player, cx| {
             let result = verify.await;
             let _ = player.update(cx, |p, cx| {
+                if p.markers.arming.is_some_and(|(armed, ..)| armed == request) {
+                    p.set_arming(None, cx);
+                }
                 if !navigation.is_current(request) || !at.current() {
                     return;
                 }
@@ -842,6 +1028,24 @@ impl Player {
     }
 }
 
+/// A cue's display number: its chronological position in its own track,
+/// counted from one. Track and Full CD show the same number for a cue, as
+/// default names do. Numbers are positions, not saved slots.
+pub(crate) fn cue_number(snapshot: &ProgramMarkers, index: usize) -> usize {
+    let segment = snapshot.markers[index].segment;
+    index - snapshot.markers.partition_point(|m| m.segment < segment) + 1
+}
+
+/// A cue placed on a waveform surface. `stem` is in device pixels along the
+/// surface's time dimension. `lane` stacks detail flags that would overlap.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Placed {
+    pub stem: f32,
+    pub color: Rgba,
+    pub number: usize,
+    pub lane: usize,
+}
+
 /// A slice of one program in increasing physical frame order. Adjacent deck
 /// segments must continue in the same file. A new use of a file starts a new run.
 #[derive(Clone)]
@@ -855,32 +1059,115 @@ impl Overlay {
         &self.snapshot.markers[self.range.clone()]
     }
 
-    pub(crate) fn visible(&self, view: waveform::OrientedView, first: f64) -> &[ProjectedMarker] {
-        let bounds = waveform::inspection::visible_frames(&view.view, first);
-        let rows = &self.snapshot.markers[self.range.clone()];
-        let lo = rows.partition_point(|m| (m.marker.frame as u64) < bounds.start);
-        let hi = rows.partition_point(|m| (m.marker.frame as u64) < bounds.end);
-        &rows[lo..hi]
+    /// The display number of `rows()[i]`.
+    pub(crate) fn number(&self, i: usize) -> usize {
+        cue_number(&self.snapshot, self.range.start + i)
     }
 
+    /// The same published rows.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.snapshot, &other.snapshot) && self.range == other.range
+    }
+
+    /// Cues whose ink reaches the surface. Detail lanes are assigned over the
+    /// whole run so a flag keeps its lane while the deck scrolls.
+    pub(crate) fn placed(
+        &self,
+        style: CueStyle,
+        view: waveform::OrientedView,
+        first: f64,
+        scale: f32,
+    ) -> Vec<Placed> {
+        let rows = self.rows();
+        if rows.is_empty() || !first.is_finite() {
+            return Vec::new();
+        }
+        let vertical = view.axis.vertical();
+        let length = view.view.width as f32;
+        let time = |m: &ProjectedMarker| {
+            waveform::inspection::frame_x(&view.view, first, m.marker.frame as u64) as f32
+        };
+        let stem = |m: &ProjectedMarker| {
+            let [x, y] = view.marker_point(first, m.marker.frame as u64, 0.);
+            if vertical { y as f32 } else { x as f32 }
+        };
+        match style {
+            CueStyle::Overview => {
+                let reach = (locator::TICK_HALF + locator::KEYLINE + 1.) * scale;
+                rows.iter()
+                    .enumerate()
+                    .filter(|(_, m)| (-reach..=length + reach).contains(&time(m)))
+                    .map(|(i, m)| Placed {
+                        stem: stem(m),
+                        color: rgb(m.marker.color),
+                        number: self.number(i),
+                        lane: 0,
+                    })
+                    .collect()
+            }
+            CueStyle::Detail => {
+                let numbers: Vec<usize> = (0..rows.len()).map(|i| self.number(i)).collect();
+                let stack = lanes(
+                    rows.iter()
+                        .zip(&numbers)
+                        .map(|(m, &n)| (time(m) / scale, flag_extent(n, vertical)[0])),
+                );
+                rows.iter()
+                    .zip(numbers)
+                    .zip(stack)
+                    .filter(|((m, n), _)| {
+                        let extent = (flag_extent(*n, vertical)[0] + 2.) * scale;
+                        (-extent..=length + 2. * scale).contains(&time(m))
+                    })
+                    .map(|((m, number), lane)| Placed {
+                        stem: stem(m),
+                        color: rgb(m.marker.color),
+                        number,
+                        lane,
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// GPUI's drawing of the same ink as the retained layer.
     pub(crate) fn paint(
         &self,
+        style: CueStyle,
         view: waveform::OrientedView,
         first: f64,
         bounds: Bounds<Pixels>,
         window: &mut Window,
+        cx: &mut App,
     ) {
         let scale = window.scale_factor();
         let axis = view.axis;
-        window.with_content_mask(Some(ContentMask { bounds }), |w| {
-            for marker in self.visible(view, first) {
-                let [x, y] = view.marker_point(first, marker.marker.frame as u64, 0.);
-                let stem = if axis.vertical() {
-                    bounds.top() + px(y as f32 / scale)
+        let placed = self.placed(style, view, first, scale);
+        let along = |stem: f32| {
+            px(stem / scale)
+                + if axis.vertical() {
+                    bounds.top()
                 } else {
-                    bounds.left() + px(x as f32 / scale)
-                };
-                paint_cue(bounds, stem, axis, rgb(marker.marker.color), w);
+                    bounds.left()
+                }
+        };
+        window.with_content_mask(Some(ContentMask { bounds }), |w| {
+            for cue in &placed {
+                paint_cue(bounds, along(cue.stem), axis, style, cue.color, w);
+            }
+            if style == CueStyle::Detail {
+                let lane = Bounds::new(
+                    point(0., 0.),
+                    size(f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                );
+                for cue in &placed {
+                    let flag = flag_bounds(lane, cue.stem / scale, axis, cue.number, cue.lane, 1.);
+                    let flag = Bounds::new(
+                        bounds.origin + point(px(flag.left()), px(flag.top())),
+                        size(px(flag.size.width), px(flag.size.height)),
+                    );
+                    paint_flag(flag, cue.color, cue.number, w, cx);
+                }
             }
         });
     }

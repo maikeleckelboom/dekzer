@@ -75,7 +75,9 @@ gpui_kit::assets::icon_assets!(
         Mountain,
         Rocket,
         Gem,
-        Skull
+        Skull,
+        LayoutGrid,
+        List
     ]
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.

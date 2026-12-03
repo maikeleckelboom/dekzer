@@ -478,6 +478,7 @@ impl Workspace {
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
                 | PlayerEvent::MarkersChanged
+                | PlayerEvent::CueActivity
                 | PlayerEvent::WaveEvidence => {}
             }),
             cx.observe_window_visibility(window, |s: &mut Self, visibility, _, cx| {
