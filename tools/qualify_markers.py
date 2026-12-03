@@ -13,7 +13,7 @@ import traceback
 
 from PIL import Image
 from capture_reference_workspaces import RATE, mouse, write_mix
-from capture_interface import accessibility, control_rects, modified_key, press
+from capture_interface import accessibility, control_rects, held_modifier, modified_key, press
 from private_desktop import run, verify_worker
 from qualify_music_browser import click, close, launch, wait_for
 from qualify_spectrum import click_control, screenshot, user32
@@ -93,7 +93,8 @@ def journey(exe, output):
         native = NativePlayer(hwnd, stages)
         menu("Show Cue Points")
         wait_for(app, "Track · 0 cues")
-        click(app, "Add cue point at playhead", role="Button")
+        # The empty panel offers an add pad where the first cue will appear.
+        click(app, "Add cue at playhead", role="Button")
         first = until(lambda: rows() or None, "a persistent playhead cue point")[0]
         click(app, "Full CD")
         left, width = native.bounds()
@@ -238,8 +239,22 @@ def standalone(exe, output):
         click(app, "Show cue list")
         left, width = native.bounds()
         for index, fraction in enumerate((0.80, 0.20, 0.40), 1):
-            add_at_pointer(app, native, round(left + fraction * width))
+            x = round(left + fraction * width)
+            if index < 3:
+                add_at_pointer(app, native, x)
+            else:
+                # Alt-click marks the pointer's position without a seek.
+                before = native.stage("wave_deck_position")[-1][3]
+                y = native.client.bottom - round(14 * native.dpi)
+                with held_modifier(hwnd, 0x12):
+                    for message, buttons in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                        user32.PostMessageW(hwnd, message, buttons, (y << 16) | x)
             wait_for(app, f"Go to Cue {index}")
+            if index == 3:
+                alt = max(saved_rows(db), key=lambda r: r[0])[3]
+                assert abs(alt - math.floor((x - left) / width * duration * RATE)) <= 1, alt
+                time.sleep(0.3)
+                assert native.stage("wave_deck_position")[-1][3] == before, "Alt-click moved the playhead"
             if index == 1:
                 created = saved_rows(db)[0][3]
                 activated = performance_counter()
