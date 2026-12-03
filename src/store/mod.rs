@@ -47,7 +47,9 @@ mod worker;
 pub use artists::{ArtistId, ArtistRow};
 pub use artwork::ReleaseCoverCandidate;
 pub use identity::NativeFile;
-pub use index::{Progress, Summary, index_root};
+#[cfg(test)]
+pub use index::index_root;
+pub use index::{Progress, ScanMode, Summary, scan_root};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};
 
