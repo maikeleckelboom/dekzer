@@ -81,9 +81,11 @@ The artwork reader was integrated through PR #83.
 
 ## Cue Points
 
-The optional docked panel now follows the playing Track or Full CD. Its chronological list shares verified edits and seeks with the waveforms. Cue wedges share the playhead’s opposing geometry and retain their colored outlines when both stems coincide. Waveform activation, chronological controls and a time-first editor share the verified marker snapshot. Zooming the compact overview follows playback by default. Deliberate panning starts independent inspection. [Interaction and native qualification](musical-markers-ui.md)
+The optional docked panel follows the playing Track or Full CD. It opens on colored cue pads that play on press and wrap to the panel's width, with a chronological list as the alternate view. Numbers are positions within a track, not slots. A dashed add pad follows the last cue, and Alt-click on either waveform places a cue without seeking. Accepted writes and cold preparation show on the cue itself. Menus on pads, rows and waveform cues edit, recolor, move and remove without opening the editor; a hovered pad shows a button for its menu. The editor is a sheet below the cues. The compact overview marks cues with small triangles along its upper edge and draws its playhead as a plain line. The detailed waveform draws rimmed lines with numbered flags that stack when cues crowd. Zooming the compact overview follows playback by default, and deliberate panning starts independent inspection. [Interaction and native qualification](musical-markers-ui.md)
 
-**Next action.** Try the fitted-to-following transition, marker activation and editor on PR #84 before approving integration. Analysis Experience follows integration.
+**Reference.** djay Pro's cue workflow informed the add pad, Alt-click placement and the pad menu button. Its fixed 16-pad banks, manual sorting and edit mode were not adopted: Dekzer numbers cues by time and edits through menus and the sheet. Alt-drag moving, beat-snapped placement, section names and cue loops wait for the beat grid from Analysis Experience.
+
+**Next action.** Add cues from the pad and with Alt-click, play cues from the pads and the overview, then edit, recolor and remove cues on PR #84 before approving integration. Analysis Experience follows integration.
 
 ## Evidence
 
@@ -93,7 +95,8 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
-- PR #84 awaits hands-on evaluation of prepared cue triggering and overview response against the dedicated waveform. Both waveforms retain cue geometry and native pointer capture. The overview shows its preview independently of the confirmed transport. Cue Points layout, pad interactions and playhead geometry await Claude’s design pass after engineering acceptance. [Performance evidence and remaining limits](prepared-navigation.md)
+- PR #84 awaits hands-on evaluation of the Cue Points pads, list, editor sheet and waveform cue geometry, along with prepared cue triggering and overview response. The prepared execution path, native pointer capture and retained cue textures are unchanged. [Performance evidence and remaining limits](prepared-navigation.md)
+- Pad numbers follow time order, so a cue added before others renumbers them while unnamed cues keep their original default names. Decide whether default names should follow position or stay as created.
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
