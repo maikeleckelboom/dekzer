@@ -93,6 +93,8 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
+- PR #84 awaits hands-on review of overview seeking. The compact and detailed waveforms share retained cue geometry and native capture. The overview keeps the confirmed transport and the temporary seek feedback independent. [Latency measurements and outstanding limits](waveform-overview-latency.md)
+
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
 - Tree headings and the Releases table were addressed by the [musical hierarchy](musical-hierarchy.md) work.
