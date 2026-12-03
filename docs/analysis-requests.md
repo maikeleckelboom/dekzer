@@ -34,6 +34,7 @@ Outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the
 - `list [AFTER_REQUEST]`, `status ID`, and `activity ID [AFTER_RECORDING]` open a read-only analysis connection, including while the desktop owns the worker. List and activity pages contain up to 128 rows.
 - `run ID` keeps the headless executor alive while the request has queued or running work. Inspect the returned aggregate for fulfilled, unavailable, outdated, failed, paused or canceled members. A successful command can report a failed track.
 - `pause ID`, `resume ID` and `cancel ID` change durable request state. `retry ID` rechecks unresolved and obsolete members of the sealed snapshot against the same catalog and binds them to current producers. `recover` resolves interrupted active scopes. `release ID` removes the request and its retention pins.
+- `workload pause` and `workload resume` persist the discretionary workload policy. `run ID` returns the current status when globally paused. `workload single` and `workload parallel` choose admission effort within the configured CPU lane limit. `prioritize ID` advances an active request and its missing inputs. Request-specific Pause, Resume and Cancel retain their own ownership.
 - Mutation and execution require the profile's exclusive analysis worker. Close a desktop session using that profile before running a mutating command. The CLI leaves workspace settings and the library database alone.
 
 ## Catalog boundary

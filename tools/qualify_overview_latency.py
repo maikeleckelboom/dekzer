@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 
+from benchmark_analysis import load_arguments, load_sample, seed_load
 from private_desktop import run, verify_worker
 from qualify_markers import add_at_pointer, saved_rows
 from qualify_music_browser import click, close, launch, wait_for
@@ -185,6 +186,7 @@ def measure(args):
             with sqlite3.connect((seed / name).as_uri() + "?mode=ro", uri=True) as src:
                 with sqlite3.connect(out / name) as dst:
                     src.backup(dst)
+    seed_load(args)
     previous_window = user32.GetForegroundWindow() if foreground else None
     probe = None
     hwnd = None
@@ -283,9 +285,14 @@ def measure(args):
         gesture("zoomed-inspecting", .73, .41)
         click(app, "Pause")
         wait_for(app, "Play")
+        under_load = [load_sample(args)]
         for i in range(3):
             gesture(f"short-{i}", .28 + .02 * i, .66 - .02 * i, count=6)
 
+        if args.analysis_tracks:
+            under_load.append(load_sample(args))
+            (out / "analysis-overlap.json").write_text(json.dumps(under_load))
+            assert any(under_load), "The short gestures did not overlap the specified analysis"
         # Verify the actual rendered seek line independently of event counts.
         # PrintWindow readback has its own cost. Keep it outside the pacing run.
         dx, dy = client_offset(hwnd)
@@ -398,6 +405,7 @@ if __name__ == "__main__":
     parser.add_argument("--foreground-probe", type=lambda p: Path(p).resolve(strict=True),
                         help="Brief authorized foreground run with the composed-pixel probe")
     parser.add_argument("--desktop-worker", action="store_true", help=argparse.SUPPRESS)
+    load_arguments(parser)
     args = parser.parse_args()
     if args.desktop_worker:
         measure(args)

@@ -19,7 +19,7 @@ Use the design specification for the current interface. This handoff records the
 
 The design specification tracks acceptance, implementation status, verify/refine items and deferred work. Use the linked contracts for analysis, Cue Points and artwork. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Analysis observation](analysis-observation-frontend.md) · [Cue Points and release artwork](marker-artwork-frontend.md)
 
-**Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
+**Analysis.** A row-anchored inspector, optional status column and dockable request manager are implemented. An explicit navigation change wakes the observer immediately. A hidden viewport releases its subscription. The workbench keeps analysis controls out of the transport and waveform. [Interaction, measurements and evaluation](analysis-experience.md)
 
 ## Music Browser corrections
 
