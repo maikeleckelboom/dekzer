@@ -331,13 +331,8 @@ impl Gallery {
         })
     }
 
-    pub fn thumbnail(&self, asset: &Asset) -> Option<super::ThumbnailSource> {
-        if !matches!(asset.delivery, DeliveryKind::Image) {
-            return None;
-        }
-        let Some(picture) = &asset.picture else {
-            return super::ThumbnailSource::scoped(&self.folder, &asset.path);
-        };
+    pub fn picture_thumbnail(&self, asset: &Asset) -> Option<super::ThumbnailSource> {
+        let picture = asset.picture.as_ref()?;
         let (database, member, binding) = self.catalog().ok()?;
         Some(super::ThumbnailSource::GalleryPicture {
             database: database.into(),
@@ -469,7 +464,7 @@ impl Gallery {
             if matches!(request.change, Change::SetCover { .. }) {
                 let _permit = super::DECODERS.acquire_blocking();
                 image
-                    .thumbnail(128)
+                    .thumbnail(128, active, None)
                     .context("This image cannot be rendered as a primary cover")?;
             }
             Some(image)

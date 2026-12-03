@@ -43,8 +43,14 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     let db = temp.path().join("library.sqlite3");
     let mut store = Store::open(&db)?;
     let color = |plan: Plan| {
-        plan.candidates(None)
-            .find_map(|source| Some(source.render(128, &|| true)?.to_rgb8().get_pixel(0, 0)[0]))
+        plan.candidates(None).find_map(|source| {
+            Some(
+                source
+                    .render(128, &|| true, None)?
+                    .to_rgb8()
+                    .get_pixel(0, 0)[0],
+            )
+        })
     };
     let direct = std::sync::Arc::new(crate::cue::read(&edition.join("CD1/disc.cue"))?.remove(0));
     let (plan, _) =
@@ -266,14 +272,15 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
         panic!("Expected a cover pin")
     };
     assert_eq!(pin.location, Path::new(b));
-    assert!(cover.render(128, &|| true).is_some());
+    let mut cache = crate::cache::Cache::open(&db.with_file_name("Cache"))?;
+    assert!(cover.render(128, &|| true, Some(&mut cache)).is_some());
     let disc = open(OwnerKind::Disc)?;
     assert!(disc.assets.iter().all(|asset| asset.edit.is_none()));
     fs::write(album.join(b), png(220))?;
     let replaced = open(OwnerKind::Release)?;
     assert_eq!(replaced.detached_edits.len(), 1);
     assert_eq!(replaced.detached_edits[0].state, PinState::Changed);
-    assert!(cover.render(128, &|| true).is_none());
+    assert!(cover.render(128, &|| true, Some(&mut cache)).is_none());
     fs::write(album.join(b), &scan)?;
     let recovered = open(OwnerKind::Release)?;
     assert!(recovered.detached_edits.is_empty());
@@ -284,7 +291,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
         recovered_page.role(),
         &Role::BookletPage { first: 7, last: 8 }
     );
-    assert!(cover.render(128, &|| true).is_some());
+    assert!(cover.render(128, &|| true, Some(&mut cache)).is_some());
     Ok(())
 }
 

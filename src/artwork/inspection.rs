@@ -321,7 +321,7 @@ mod tests {
         let [cover] = plan.explicit.as_slice() else {
             panic!("Expected a release cover")
         };
-        assert!(cover.render(128, &|| true).is_some());
+        assert!(cover.render(128, &|| true, None).is_some());
         let original_time = file.metadata().unwrap().modified().unwrap();
         {
             let mut f = fs::OpenOptions::new()
@@ -332,7 +332,7 @@ mod tests {
             f.write_all(&image_bytes(170)).unwrap();
             f.set_modified(original_time).unwrap();
         }
-        assert!(cover.render(128, &|| true).is_none());
+        assert!(cover.render(128, &|| true, None).is_none());
         let refreshed = super::super::cover::album_plan(
             &store,
             &db,
@@ -345,7 +345,7 @@ mod tests {
         assert!(
             refreshed
                 .candidates(None)
-                .all(|cover| cover.render(128, &|| true).is_none())
+                .all(|cover| cover.render(128, &|| true, None).is_none())
         );
         let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
         let edits = store.artwork_edits(&binding).unwrap();

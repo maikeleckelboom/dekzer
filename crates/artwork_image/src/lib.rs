@@ -58,10 +58,20 @@ pub fn from_file(file: File, edge: u32) -> Option<DynamicImage> {
 }
 /// Decode one verified embedded payload without materializing its audio container.
 pub fn from_range(file: File, offset: u64, length: u64, edge: u32) -> Option<DynamicImage> {
+    from_range_while(file, offset, length, edge, &|| true)
+}
+
+pub fn from_range_while(
+    file: File,
+    offset: u64,
+    length: u64,
+    edge: u32,
+    active: &dyn Fn() -> bool,
+) -> Option<DynamicImage> {
     if !(1..=512).contains(&edge) {
         return None;
     }
-    decode_range(file, offset, length, edge, &|| true).map(|result| result.pixels)
+    decode_range(file, offset, length, edge, active).map(|result| result.pixels)
 }
 
 /// The pixel dimensions a rendition of this range reports, read from its

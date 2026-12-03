@@ -24,11 +24,27 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use hashlink::LinkedHashMap;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 const RELEASE_HEIGHT: f32 = 182.;
 const ASSET_ROW_HEIGHT: f32 = 150.;
+const IMAGE_HEIGHT: f32 = 108.;
+// Retain recent metadata independently of frame-owned pixels. Edition
+// discovery is bounded itself, but a booklet may have hundreds of pages.
+const RECENT_RELEASES: usize = 24;
+const RECENT_ITEMS: usize = 1024;
+
+fn tile_edge(width: f32, dimensions: Option<(u32, u32)>) -> f32 {
+    let width = (width - 2.).max(1.); // both tile borders
+    match dimensions {
+        Some((w, h)) if w > 0 && h > 0 => {
+            (width / w as f32).min(IMAGE_HEIGHT / h as f32) * w.max(h) as f32
+        }
+        _ => width.max(IMAGE_HEIGHT),
+    }
+}
 
 #[derive(Clone)]
 struct Release {
@@ -63,7 +79,7 @@ pub(crate) struct ArtworkLibrary {
     single: bool,
     query: String,
     releases: Vec<Release>,
-    previews: HashMap<AlbumId, Result<Arc<Edition>, String>>,
+    previews: LinkedHashMap<AlbumId, Result<Arc<Edition>, String>>,
     loading: Option<(AlbumId, Task<()>)>,
     ticket: Ticket,
     directory: Ticket,
@@ -112,7 +128,7 @@ impl Browser {
                 presented,
                 focus: cx.focus_handle(),
                 releases: Vec::new(),
-                previews: HashMap::new(),
+                previews: LinkedHashMap::new(),
                 loading: None,
                 ticket: Ticket::default(),
                 directory: Ticket::default(),
@@ -229,16 +245,35 @@ impl ArtworkLibrary {
         }
         let wanted = visible.start.saturating_sub(1)..(visible.end + 1).min(self.releases.len());
         let rows = &self.releases[wanted];
-        self.previews
-            .retain(|id, _| rows.iter().any(|r| r.id == *id));
+        for r in rows {
+            self.previews.to_back(&r.id);
+        }
+        // The visible range and one neighbor on either side are at the
+        // back. Bound only the offscreen inventory, even on a tall display.
+        let recent = self
+            .previews
+            .iter()
+            .take_while(|(id, _)| !rows.iter().any(|r| r.id == **id));
+        let (mut count, mut items) = recent.fold((0, 0), |(n, items), (_, e)| {
+            (n + 1, items + e.as_ref().map_or(0, |e| e.items.len()))
+        });
+        while count > RECENT_RELEASES || items > RECENT_ITEMS {
+            let (_, e) = self.previews.pop_front().unwrap();
+            count -= 1;
+            items -= e.as_ref().map_or(0, |e| e.items.len());
+        }
+        let visible = &self.releases[visible];
         if let Some((id, _)) = &self.loading {
-            if rows.iter().any(|r| r.id == *id) {
+            if visible.iter().any(|r| r.id == *id)
+                || (rows.iter().any(|r| r.id == *id)
+                    && visible.iter().all(|r| self.previews.contains_key(&r.id)))
+            {
                 return;
             }
             self.ticket.next();
             self.loading = None;
         }
-        let Some(id) = self.releases[visible]
+        let Some(id) = visible
             .iter()
             .chain(rows.iter())
             .map(|r| r.id)
@@ -254,6 +289,10 @@ impl ArtworkLibrary {
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_spawn(async move {
+                        if let Some(d) = crate::diagnostics::get() {
+                            d.artwork_inventories
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
                         subject::catalog_edition(id, None, file, &|| ticket.is_current(generation))
                             .map(Arc::new)
                             .map_err(|e| format!("{e:#}"))
@@ -327,7 +366,7 @@ impl ArtworkLibrary {
         let source = item
             .thumbnail
             .as_ref()
-            .and_then(|s| CoverThumbnail::get(s, 192., window, cx))
+            .and_then(|s| CoverThumbnail::get(s, tile_edge(width, item.dims), window, cx))
             .flatten();
         let name = format!("{} · {}", release.title, item.caption);
         let target = release.music();
@@ -354,7 +393,7 @@ impl ArtworkLibrary {
             .child(
                 div()
                     .w_full()
-                    .h(px(108.))
+                    .h(px(IMAGE_HEIGHT))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -511,12 +550,19 @@ impl ArtworkLibrary {
                             .min(l.releases.len() - 1);
                         let count =
                             (f32::from(viewport.height) / RELEASE_HEIGHT).ceil() as usize + 1;
-                        l.prepare(first..(first + count).min(l.releases.len()), cx);
+                        let visible = first..(first + count).min(l.releases.len());
+                        l.prepare(visible.clone(), cx);
                         if let Some(r) = l.releases.get(first) {
                             l.position.release = Some(r.id)
                         }
                         range
-                            .map(|i| l.release_row(i, columns, tile_width, w, cx))
+                            .map(|i| {
+                                if visible.contains(&i) {
+                                    l.release_row(i, columns, tile_width, w, cx)
+                                } else {
+                                    div().h(px(RELEASE_HEIGHT)).into_any_element()
+                                }
+                            })
                             .collect()
                     })
                 },
@@ -628,13 +674,15 @@ impl ArtworkLibrary {
             move |range, w, cx| {
                 view.update(cx, |l, cx| {
                     let mut rows = Vec::new();
-                    if let Some(&i) = l
-                        .filtered
-                        .get((-f32::from(scroll.offset().y) / ASSET_ROW_HEIGHT) as usize * columns)
-                    {
+                    let first = (-f32::from(scroll.offset().y) / ASSET_ROW_HEIGHT) as usize;
+                    if let Some(&i) = l.filtered.get(first * columns) {
                         l.position.path = Some(edition.items[i].path.clone());
                     }
                     for row in range {
+                        if row < first {
+                            rows.push(div().h(px(ASSET_ROW_HEIGHT)).into_any_element());
+                            continue;
+                        }
                         let indices = &l.filtered
                             [(row * columns)..((row + 1) * columns).min(l.filtered.len())];
                         rows.push(
@@ -734,5 +782,16 @@ impl Render for ArtworkLibrary {
             .min_h_0()
             .w_full(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tile_edge;
+    #[test]
+    fn tile_requests_the_longest_edge_of_the_contained_scan() {
+        assert_eq!(tile_edge(148., Some((2000, 2000))), 108.);
+        assert!((tile_edge(148., Some((600, 1200))) - 108.).abs() < 0.001);
+        assert_eq!(tile_edge(148., Some((3000, 1000))), 146.);
     }
 }

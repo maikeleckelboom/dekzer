@@ -62,15 +62,28 @@ impl Edition {
                 anyhow::ensure!(active(), "Artwork request canceled");
                 let asset = &gallery.assets[i];
                 let image = matches!(asset.delivery, DeliveryKind::Image);
+                let (thumbnail, dims) = if !image {
+                    (None, None)
+                } else if let Some(picture) = &asset.picture {
+                    (gallery.picture_thumbnail(asset), picture.dimensions)
+                } else if let Some((source, file)) =
+                    ThumbnailSource::scoped_file(&gallery.folder, &asset.path)
+                {
+                    let dims = file
+                        .metadata()
+                        .ok()
+                        .and_then(|m| artwork_image::dimensions(file, 0, m.len(), active));
+                    (Some(source), dims)
+                } else {
+                    (None, None)
+                };
                 Ok(Item {
                     path: asset.path.clone(),
                     section,
                     caption: caption(asset),
                     image,
-                    thumbnail: gallery.thumbnail(asset),
-                    dims: image
-                        .then(|| source_dims(&gallery, asset, active))
-                        .flatten(),
+                    thumbnail,
+                    dims,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -109,20 +122,6 @@ impl Edition {
         disc.and_then(|n| self.first_of(Section::Disc(n)))
             .unwrap_or(0)
     }
-}
-
-/// Read intrinsic size from the encoded image within its verified source range.
-fn source_dims(gallery: &Gallery, asset: &Asset, active: &dyn Fn() -> bool) -> Option<(u32, u32)> {
-    if !active() {
-        return None;
-    }
-    if let Some(picture) = &asset.picture {
-        return picture.dimensions;
-    }
-    let path = super::inspection::scoped_path(&gallery.folder, &asset.path).ok()?;
-    let file = std::fs::File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    artwork_image::dimensions(file, 0, length, active)
 }
 
 /// The assets of one edition in reading order, each with its section.

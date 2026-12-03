@@ -110,8 +110,13 @@ impl CoverPin {
         Ok(source)
     }
 
-    pub fn thumbnail(&self, edge: u32, active: &dyn Fn() -> bool) -> Option<image::DynamicImage> {
-        let image = self.open(active).ok()?.thumbnail(edge)?;
+    pub fn thumbnail(
+        &self,
+        edge: u32,
+        active: &dyn Fn() -> bool,
+        cache: Option<&mut crate::cache::Cache>,
+    ) -> Option<image::DynamicImage> {
+        let image = self.open(active).ok()?.thumbnail(edge, active, cache)?;
         let store = Store::open_inventory_reader(&self.database).ok()?;
         (active() && self.current(&store).ok()?).then_some(image)
     }
