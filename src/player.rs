@@ -29,7 +29,7 @@ use std::{
 };
 
 mod camera;
-mod cursor;
+pub(crate) mod cursor;
 pub(crate) mod markers;
 mod wave;
 use crate::level_meter::LevelMeter;
@@ -71,6 +71,12 @@ pub enum PlayerEvent {
     /// The current program's personal marker snapshot was invalidated or published.
     MarkersChanged,
     ShowCuePoints,
+    EditCuePoint(
+        Box<(
+            markers::MarkerContext,
+            crate::store::markers::ProjectedMarker,
+        )>,
+    ),
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
 }
@@ -484,9 +490,7 @@ impl Player {
             self.sync_meter(cx);
         }
         if track_changed {
-            if !self.disc_view() {
-                self.camera = Default::default();
-            }
+            let previous_segment = self.segment;
             self.segment = self
                 .program
                 .as_ref()
@@ -506,6 +510,11 @@ impl Player {
                     })
                 });
             if let Some(i) = self.segment {
+                // Metadata and queue binding can change on a verified seek. Only
+                // a different displayed chapter changes Track camera coordinates.
+                if !self.disc_view() && previous_segment != Some(i) {
+                    self.camera = Default::default();
+                }
                 self.analysis.focus(i);
                 if let Some((program, track)) =
                     self.program.as_mut().zip(self.status.track.as_deref())
@@ -1099,6 +1108,24 @@ impl Render for Player {
             .gap(px(12.))
             .items_center()
             .justify_end()
+            .when(
+                self.camera.view.span < 1. && !self.camera.following,
+                |row| {
+                    row.child(
+                        Button::new("follow-overview")
+                            .ghost()
+                            .xsmall()
+                            .label("Follow")
+                            .key_context("PanelIconButton")
+                            .accessibility_label("Follow playback in overview")
+                            .tooltip("Recenter the overview on playback")
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.camera.following = true;
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .children(scope)
             .child(volume);
         // The clock frames the transport: where the recording is on the

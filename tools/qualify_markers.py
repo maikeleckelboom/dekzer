@@ -117,6 +117,7 @@ def journey(exe, output):
         press(hwnd, 0x0D)
         wait_for(app, "Cue point name")
         replace_text("Cue point name", "Break")
+        click(app, "Expand source frame")
         replace_text("Source frame", str(second[3] + 150))
         click(app, "Rose cue color")
         screenshot(hwnd, output / "editor.webp", attempts=3)
@@ -170,11 +171,11 @@ def journey(exe, output):
         deck_menu("Vertical Time Axis")
         down = until(lambda: marker_rows("down") or None, "a vertical-axis cue point")
         deck_menu("Reverse Time Axis")
-        up = until(lambda: (r := marker_rows("up")) and min(r) > max(down) and r,
+        up = until(lambda: r if (r := marker_rows("up")) and min(r) > max(down) else None,
                    "the reversed vertical cue point")
         wheel(hwnd, 0.7, 0.4, 120, horizontal=True)
         wait_for(app, "Follow playback")
-        inspecting = until(lambda: (r := marker_rows("inspection")) and r != up and r,
+        inspecting = until(lambda: r if (r := marker_rows("inspection")) and r != up else None,
                            "the cue point in the independent inspection viewport")
     except Exception:
         if hwnd:
@@ -263,6 +264,39 @@ def standalone(exe, output):
         wait_for(app, "Go to Kick enters")
         bounds = control_rects(hwnd, ["Go to Kick enters", "Go to Bass enters", "Go to Breakdown"])
         assert bounds[1][1] < bounds[2][1] < bounds[0][1], bounds
+        # Cancel returns keyboard focus to the cue that opened the editor.
+        click(app, "Edit Kick enters")
+        wait_for(app, "Track time")
+        press(hwnd, 0x1B)
+        wait_for(app, "Edit Kick enters")
+        press(hwnd, 0x0D)
+        wait_for(app, "Cue point name")
+        press(hwnd, 0x1B)
+        wait_for(app, "Edit Kick enters")
+
+        def camera():
+            row = native.stage("wave_compact_camera")[-1]
+            return real(row[3]), real(row[4])
+
+        for _ in range(5):
+            wheel(hwnd, 0.65, 0.98, 120)
+        until(lambda: camera()[1] < 0.5, "a zoomed compact overview")
+        since = performance_counter()
+        click(app, "Go to Bass enters")
+        frame = rows[2][3]
+        native.scene(False, False, 1, 1, since, lambda t: abs(t * RATE - frame) < 2, duration)
+        first, span = camera()
+        assert abs(first + span / 2 - frame / RATE / duration) < 0.0001
+
+        # Inspect without changing the saved frame, then resume by keyboard.
+        wheel(hwnd, 0.65, 0.98, 120, horizontal=True)
+        wait_for(app, "Follow playback in overview")
+        inspected, held_span = camera()
+        assert inspected != first and held_span == span
+        control_rects(hwnd, ["Follow playback in overview"], focus=True)
+        press(hwnd, 0x20)
+        until(lambda: abs(camera()[0] - first) < 0.0001, "Follow to restore the viewport")
+        wait_for(app, "Play")
         tabs = visible_tabs(hwnd)
         deck = tab(tabs, "Waveform")
         drag(hwnd, tab(tabs, "Cue Points"), W.POINT(deck[1] + deck[3] + 8, center(deck).y))

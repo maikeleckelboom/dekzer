@@ -463,6 +463,11 @@ impl Workspace {
                     s.update_system(cx);
                     s.schedule_save(cx);
                 }
+                PlayerEvent::EditCuePoint(edit) => {
+                    let (at, row) = edit.as_ref();
+                    let pane = s.open_panel(&crate::player::markers::TYPE, None, w, cx);
+                    crate::player::markers::edit_in_panel(&pane, at.clone(), row.clone(), w, cx);
+                }
                 PlayerEvent::ShowCuePoints => {
                     s.open_panel(&crate::player::markers::TYPE, None, w, cx);
                 }

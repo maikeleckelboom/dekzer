@@ -20,9 +20,12 @@ use gpui_kit::{
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 mod editor;
+mod locator;
+use locator::paint_cue;
+pub(crate) use locator::{CueHover, cue_at};
 mod panel;
 pub(crate) use editor::bind_keys;
-pub(crate) use panel::TYPE;
+pub(crate) use panel::{TYPE, edit_in_panel};
 
 pub(super) struct Markers {
     store: Option<Handle>,
@@ -204,6 +207,103 @@ impl Player {
             menu = menu.label(format!("Some cue points unavailable · {reason}"));
         }
         menu
+    }
+
+    pub(crate) fn cue_context_menu(
+        player: &Entity<Self>,
+        menu: PopupMenu,
+        row: &ProjectedMarker,
+        cx: &App,
+    ) -> PopupMenu {
+        let p = player.read(cx);
+        let Some(at) = p.marker_context() else {
+            return menu;
+        };
+        let weak = player.downgrade();
+        let edit_row = row.clone();
+        let edit_at = at.clone();
+        let sample_row = row.clone();
+        let can_sample = p
+            .marker_playhead()
+            .is_some_and(|point| point.segment == row.segment && point.frame != row.marker.frame);
+        let sample = weak.clone();
+        menu.label(p.cue_label(row))
+            .item(
+                PopupMenuItem::new("Edit Cue Point…").on_click(move |_, _, cx| {
+                    if edit_at.current() {
+                        let _ = weak.update(cx, |_, cx| {
+                            cx.emit(PlayerEvent::EditCuePoint(Box::new((
+                                edit_at.clone(),
+                                edit_row.clone(),
+                            ))))
+                        });
+                    }
+                }),
+            )
+            .item(
+                PopupMenuItem::new("Move Cue to Playhead")
+                    .disabled(!can_sample)
+                    .on_click(move |_, _, cx| {
+                        let _ = sample.update(cx, |p, cx| {
+                            if at.current()
+                                && let Some(point) = p
+                                    .marker_playhead()
+                                    .filter(|point| point.segment == sample_row.segment)
+                            {
+                                let marker = &sample_row.marker;
+                                p.submit_marker_edit(
+                                    at.clone(),
+                                    point.segment,
+                                    MarkerEdit::Update {
+                                        expected: marker.clone(),
+                                        name: marker.name.clone(),
+                                        color: marker.color,
+                                        frame: point.frame,
+                                    },
+                                    |result, cx| {
+                                        if let Err(message) = result {
+                                            cx.emit(PlayerEvent::Notice(message));
+                                        }
+                                    },
+                                    cx,
+                                );
+                            }
+                        });
+                    }),
+            )
+            .separator()
+    }
+
+    pub(crate) fn cue_label(&self, row: &ProjectedMarker) -> String {
+        let start = if self.disc_view() {
+            0
+        } else {
+            self.program
+                .as_ref()
+                .map_or(0, |p| p.segments[row.segment].time.start)
+        };
+        format!(
+            "{} · {}",
+            row.marker.name,
+            editor::timestamp(row.time - start)
+        )
+    }
+
+    pub(super) fn strip_cue(&self, position: Point<Pixels>) -> Option<&ProjectedMarker> {
+        let program = self.program.as_ref()?;
+        let scope = self.marker_scope()?;
+        let bounds = self.seek_bounds.get();
+        let snapshot = self.program_markers()?;
+        let interval = if self.disc_view() {
+            0..program.duration
+        } else {
+            program.segments[scope.start].time.clone()
+        };
+        let rows = &snapshot.markers[row_range(snapshot, scope)];
+        cue_at(rows, bounds, waveform::TimeAxis::Right, position, |m| {
+            let at = (m.time - interval.start) as f64 / (interval.end - interval.start) as f64;
+            self.camera.screen(at)
+        })
     }
 
     fn marker_scope(&self) -> Option<Range<usize>> {
@@ -529,6 +629,10 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    pub(crate) fn rows(&self) -> &[ProjectedMarker] {
+        &self.snapshot.markers[self.range.clone()]
+    }
+
     pub(crate) fn visible(&self, view: waveform::OrientedView, first: f64) -> &[ProjectedMarker] {
         let bounds = waveform::inspection::visible_frames(&view.view, first);
         let rows = &self.snapshot.markers[self.range.clone()];
@@ -545,44 +649,17 @@ impl Overlay {
         window: &mut Window,
     ) {
         let scale = window.scale_factor();
-        let length = if view.axis.vertical() {
-            bounds.size.height
-        } else {
-            bounds.size.width
-        };
-        let thickness = px(2. / scale).min(length);
-        for marker in self.visible(view, first) {
-            let [x, y] = view.marker_point(first, marker.marker.frame as u64, 0.);
-            let coordinate = if view.axis.vertical() { y } else { x };
-            let offset =
-                (px(coordinate as f32 / scale) - thickness / 2.).clamp(px(0.), length - thickness);
-            let line = if view.axis.vertical() {
-                Bounds::new(
-                    point(bounds.left(), bounds.top() + offset),
-                    size(bounds.size.width, thickness),
-                )
-            } else {
-                Bounds::new(
-                    point(bounds.left() + offset, bounds.top()),
-                    size(thickness, bounds.size.height),
-                )
-            };
-            let color = rgb(marker.marker.color);
-            window.paint_quad(fill(line.intersect(&bounds), color));
-            let head = px(7. / scale);
-            let edge = px(4. / scale);
-            let cap = if view.axis.vertical() {
-                Bounds::new(
-                    point(bounds.left(), line.center().y - head / 2.),
-                    size(edge, head),
-                )
-            } else {
-                Bounds::new(
-                    point(line.center().x - head / 2., bounds.top()),
-                    size(head, edge),
-                )
-            };
-            window.paint_quad(fill(cap.intersect(&bounds), color));
-        }
+        let axis = view.axis;
+        window.with_content_mask(Some(ContentMask { bounds }), |w| {
+            for marker in self.visible(view, first) {
+                let [x, y] = view.marker_point(first, marker.marker.frame as u64, 0.);
+                let stem = if axis.vertical() {
+                    bounds.top() + px(y as f32 / scale)
+                } else {
+                    bounds.left() + px(x as f32 / scale)
+                };
+                paint_cue(bounds, stem, axis, rgb(marker.marker.color), w);
+            }
+        });
     }
 }

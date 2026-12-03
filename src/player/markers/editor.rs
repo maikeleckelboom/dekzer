@@ -43,18 +43,74 @@ pub(super) fn action_button(
         )
 }
 
-pub(super) struct Closed;
+/// Minute counts remain unbounded on long sets. Only explicit time edits
+/// take the millisecond-to-frame path.
+pub(super) fn timestamp(nanos: u64) -> String {
+    let ms = nanos / 1_000_000 + u64::from(nanos % 1_000_000 >= 500_000);
+    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}
+
+fn time_frame(text: &str, frames: &Range<usize>, rate: u32) -> Option<usize> {
+    let (minutes, rest) = text.trim().split_once(':')?;
+    let (seconds, fraction) = rest.split_once('.').unwrap_or((rest, ""));
+    if minutes.is_empty()
+        || seconds.is_empty()
+        || seconds.len() > 2
+        || fraction.len() > 3
+        || ![minutes, seconds, fraction]
+            .iter()
+            .all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let seconds: u64 = seconds.parse().ok()?;
+    if seconds >= 60 {
+        return None;
+    }
+    let millis = fraction
+        .bytes()
+        .zip([100, 10, 1])
+        .map(|(b, place)| u64::from(b - b'0') * place)
+        .sum::<u64>();
+    let time = minutes
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(60_000)?
+        .checked_add(seconds * 1000 + millis)?;
+    let offset = (u128::from(time) * u128::from(rate) + 500) / 1000;
+    let length = frames.len();
+    // A final sub-millisecond interval can display the rounded duration.
+    if time > (crate::timeline::frame_time(length, rate).saturating_add(500_000) / 1_000_000) {
+        return None;
+    }
+    Some(frames.start + usize::try_from(offset).ok()?.min(length.checked_sub(1)?))
+}
+
+pub(super) struct Closed {
+    pub removed: bool,
+}
 impl EventEmitter<Closed> for Form {}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveState {
+    Editing,
+    Writing,
+    Committed { removed: bool },
+}
+
 pub(super) struct Form {
-    title: String,
+    segment: crate::timeline::Segment,
+    program_label: Option<&'static str>,
+    time: Entity<InputState>,
+    position: Option<usize>,
     player: WeakEntity<Player>,
     at: MarkerContext,
     row: ProjectedMarker,
     name: Entity<InputState>,
     frame: Entity<InputState>,
     color: Entity<InputState>,
-    pending: bool,
+    precision: bool,
+    save_state: SaveState,
     feedback: Option<String>,
 }
 
@@ -66,10 +122,13 @@ impl Form {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let title = player.read(cx).program.as_ref().unwrap().segments[row.segment]
-            .track
-            .title
-            .clone();
+        let p = player.read(cx);
+        let segment = p.program.as_ref().unwrap().segments[row.segment].clone();
+        let program_label = p.overview().filter(|o| o.enabled).map(|o| o.label);
+        let position = Some(row.marker.frame);
+        let time = cx.new(|cx| {
+            InputState::new(window, cx).default_value(timestamp(row.time - segment.time.start))
+        });
         let name = cx.new(|cx| InputState::new(window, cx).default_value(row.marker.name.clone()));
         let frame =
             cx.new(|cx| InputState::new(window, cx).default_value(row.marker.frame.to_string()));
@@ -81,23 +140,72 @@ impl Form {
             input.select_all(window, cx);
         });
         cx.new(|cx| {
-            for input in [&name, &frame, &color] {
-                cx.subscribe(input, |form: &mut Self, input, event, cx| match event {
-                    InputEvent::PressEnter { .. } => form.save(false, cx),
-                    InputEvent::Change if input == form.color => cx.notify(),
-                    _ => {}
-                })
+            cx.subscribe(player, |form: &mut Self, _, event, cx| {
+                if matches!(
+                    event,
+                    PlayerEvent::MarkersChanged
+                        | PlayerEvent::TrackChanged
+                        | PlayerEvent::StateChanged
+                        | PlayerEvent::WaveChanged
+                ) {
+                    form.close_when_published(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            for input in [&name, &time, &frame, &color] {
+                cx.subscribe_in(
+                    input,
+                    window,
+                    |form: &mut Self, input, event, window, cx| match event {
+                        InputEvent::PressEnter { .. } => form.save(false, cx),
+                        InputEvent::Change if *input == form.time || *input == form.frame => {
+                            let from_time = *input == form.time;
+                            let value = input.read(cx).value();
+                            form.position = if from_time {
+                                time_frame(&value, &form.segment.frames, form.segment.source.rate)
+                            } else {
+                                value
+                                    .trim()
+                                    .parse()
+                                    .ok()
+                                    .filter(|f| form.segment.frames.contains(f))
+                            };
+                            let (peer, value) = if from_time {
+                                (&form.frame, form.position.map(|f| f.to_string()))
+                            } else {
+                                (
+                                    &form.time,
+                                    form.position.map(|f| {
+                                        timestamp(form.segment.at(f) - form.segment.time.start)
+                                    }),
+                                )
+                            };
+                            peer.update(cx, |s, cx| {
+                                s.set_value(value.unwrap_or_default(), window, cx)
+                            });
+                            form.feedback = None;
+                            cx.notify();
+                        }
+                        InputEvent::Change => cx.notify(),
+                        _ => {}
+                    },
+                )
                 .detach();
             }
             Self {
                 player: player.downgrade(),
                 at,
                 row,
-                title,
+                segment,
+                program_label,
+                time,
+                position,
                 name,
                 frame,
                 color,
-                pending: false,
+                precision: false,
+                save_state: SaveState::Editing,
                 feedback: None,
             }
         })
@@ -117,8 +225,29 @@ impl Form {
             .then_some((at, point))
     }
 
+    // A verified FLAC re-read can outlive the write. Returning to the list
+    // earlier would expose the old frame and revision to an immediate click.
+    fn close_when_published(&mut self, cx: &mut Context<Self>) {
+        let SaveState::Committed { removed } = self.save_state else {
+            return;
+        };
+        let expected = &self.row.marker;
+        let old_row_visible = self.player.upgrade().is_some_and(|player| {
+            player.read(cx).program_markers().is_some_and(|snapshot| {
+                let owner = self.row.segment;
+                snapshot.markers[row_range(snapshot, owner..owner + 1)]
+                    .iter()
+                    .any(|m| m.marker.id == expected.id && m.marker.revision == expected.revision)
+            })
+        });
+        if !old_row_visible {
+            self.save_state = SaveState::Editing;
+            cx.emit(Closed { removed });
+        }
+    }
+
     fn save(&mut self, remove: bool, cx: &mut Context<Self>) {
-        if self.pending {
+        if self.save_state != SaveState::Editing {
             return;
         }
         if !self.at.current() {
@@ -144,8 +273,9 @@ impl Form {
                 cx.notify();
                 return;
             };
-            let Ok(frame) = self.frame.read(cx).value().trim().parse::<usize>() else {
-                self.feedback = Some("Enter a whole source frame.".into());
+            let Some(frame) = self.position else {
+                self.feedback =
+                    Some("Enter a time in m:ss.mmm or a whole frame within this track.".into());
                 cx.notify();
                 return;
             };
@@ -156,7 +286,7 @@ impl Form {
                 name: self.name.read(cx).value().to_string(),
             }
         };
-        self.pending = true;
+        self.save_state = SaveState::Writing;
         self.feedback = None;
         let form = cx.weak_entity();
         let _ = self.player.update(cx, |p, cx| {
@@ -167,10 +297,15 @@ impl Form {
                 move |result, cx| {
                     cx.defer(move |cx| {
                         let _ = form.update(cx, |form, cx| {
-                            form.pending = false;
                             match result {
-                                Ok(()) => cx.emit(Closed),
-                                Err(message) => form.feedback = Some(message),
+                                Ok(()) => {
+                                    form.save_state = SaveState::Committed { removed: remove };
+                                    form.close_when_published(cx);
+                                }
+                                Err(message) => {
+                                    form.save_state = SaveState::Editing;
+                                    form.feedback = Some(message);
+                                }
                             }
                             cx.notify();
                         });
@@ -187,7 +322,7 @@ impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::theme::{materials, size};
         let m = *materials(cx);
-        let blocked = self.pending;
+        let blocked = self.save_state != SaveState::Editing;
         let save = cx.weak_entity();
         let remove = save.clone();
         let close = save.clone();
@@ -220,18 +355,20 @@ impl Render for Form {
                 .text_color(m.text_muted)
                 .child(text)
         };
-        v_flex()
-            .id("cue-point-editor")
-            .size_full()
+        let body = v_flex()
+            .id("cue-editor-fields")
+            .min_h_0()
+            .flex_1()
             .overflow_y_scroll()
             .p(px(size::INSET))
-            .gap_2()
+            .gap_1()
             .child(
                 div()
+                    .truncate()
+                    .text_size(px(size::TEXT))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Edit cue point"),
+                    .child(self.segment.track.title.clone()),
             )
-            .child(label(self.title.clone()))
             .child(label("Name".into()))
             .child(
                 Input::new(&self.name)
@@ -241,7 +378,7 @@ impl Render for Form {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(label("Source frame".into()))
+                    .child(label("Track time".into()))
                     .child(action_button(
                         Button::new("cue-use-playhead")
                             .ghost()
@@ -263,22 +400,90 @@ impl Render for Form {
                     )),
             )
             .child(
-                Input::new(&self.frame)
-                    .aria_label("Source frame")
+                Input::new(&self.time)
+                    .aria_label("Track time")
                     .disabled(blocked),
             )
-            .child(label("Color".into()))
+            .when_some(self.program_label, |v, scope| {
+                v.child(label(format!(
+                    "{scope}   {}",
+                    self.position
+                        .map(|frame| timestamp(self.segment.at(frame)))
+                        .unwrap_or_else(|| "—".into())
+                )))
+            })
+            .child(
+                h_flex()
+                    .mt_1()
+                    .gap_1()
+                    .child(
+                        crate::disclosure::Disclosure::new(
+                            "cue-frame-precision",
+                            self.precision,
+                            "source frame",
+                        )
+                        .on_toggle({
+                            let editor = cx.weak_entity();
+                            move |_, cx| {
+                                let _ = editor.update(cx, |f, cx| {
+                                    f.precision = !f.precision;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                    )
+                    .child(label("Absolute source frame".into())),
+            )
+            .when(self.precision, |v| {
+                v.child(
+                    Input::new(&self.frame)
+                        .aria_label("Source frame")
+                        .disabled(blocked),
+                )
+            })
+            .child(div().mt_2().child(label("Cue color".into())))
             .child(swatches)
             .child(
                 Input::new(&self.color)
+                    .small()
                     .aria_label("Cue point color")
                     .disabled(blocked),
             )
             .when_some(self.feedback.clone(), |v, message| {
-                v.child(div().text_color(m.warning).child(message))
-            })
+                v.child(
+                    div()
+                        .id("cue-edit-feedback")
+                        .role(Role::Status)
+                        .aria_label(message.clone())
+                        .text_color(m.warning)
+                        .child(message),
+                )
+            });
+        v_flex()
+            .id("cue-point-editor")
+            .size_full()
+            .min_h_0()
+            .capture_key_down(cx.listener(|form, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.key == "escape" && form.save_state == SaveState::Editing {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.emit(Closed { removed: false });
+                }
+            }))
+            .child(
+                crate::panels::header::panel_header()
+                    .border_b_1()
+                    .border_color(m.line)
+                    .child("Edit cue point"),
+            )
+            .child(body)
             .child(
                 h_flex()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(m.line)
+                    .px(px(size::INSET))
+                    .py_2()
                     .gap_1()
                     .child(action_button(
                         Button::new("remove-cue-point")
@@ -299,7 +504,7 @@ impl Render for Form {
                             .accessibility_label("Cancel cue point edit"),
                         blocked,
                         move |_, cx| {
-                            let _ = close.update(cx, |_, cx| cx.emit(Closed));
+                            let _ = close.update(cx, |_, cx| cx.emit(Closed { removed: false }));
                         },
                     ))
                     .child(action_button(
@@ -313,5 +518,43 @@ impl Render for Form {
                         },
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{time_frame, timestamp};
+    #[test]
+    fn track_time_rounds_once_within_its_original_frame_interval() {
+        let start = 80_123;
+        let range = start..start + 44_100 * 90 * 60;
+        for (text, offset) in [
+            ("0:00", 0),
+            ("0:00.005", 221),
+            ("0:12.345", 544_415),
+            ("73:16.5", 193_885_650),
+        ] {
+            assert_eq!(
+                time_frame(text, &range, 44_100),
+                Some(start + offset),
+                "{text}"
+            );
+        }
+        assert_eq!(time_frame("90:00.000", &range, 44_100), Some(range.end - 1));
+        for text in [
+            "90:00.001",
+            "-1:00",
+            "0:60",
+            "1:03.1234",
+            "1:",
+            "0:NaN",
+            "18446744073709551615:00",
+        ] {
+            assert_eq!(time_frame(text, &range, 44_100), None);
+        }
+        assert_eq!(
+            timestamp(crate::timeline::frame_time(544_415, 44_100)),
+            "0:12.345"
+        );
     }
 }

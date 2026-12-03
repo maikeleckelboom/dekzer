@@ -252,6 +252,29 @@ impl Default for DeckPosition {
 }
 
 impl DeckPosition {
+    fn inspection_playhead(
+        &self,
+        track: &WaveTrack,
+        at: Instant,
+        axis: TimeAxis,
+    ) -> (Option<f64>, bool) {
+        let presented = track.presented_frame(
+            at,
+            self.last
+                .filter(|(id, _)| track.identity.continues(*id))
+                .map(|(_, f)| f),
+        );
+        let position = (presented.frame - self.viewport.first) / self.viewport.span;
+        let fraction = (0. ..=1.)
+            .contains(&position)
+            .then_some(if axis.reversed() {
+                1. - position
+            } else {
+                position
+            });
+        (fraction, presented.advancing)
+    }
+
     fn update(&mut self, track: &WaveTrack, at: Instant, grabbed: bool) -> bool {
         if self.source.as_ref() != Some(&track.source) {
             self.source = Some(track.source.clone());
@@ -351,6 +374,8 @@ struct Waveform {
     layout: Rc<Cell<Option<Layout>>>,
     displayed: Rc<RefCell<Option<Displayed>>>,
     marker_lines_visible: Rc<Cell<bool>>,
+    cue_hover: crate::player::markers::CueHover,
+    inspection_locator: Rc<RefCell<crate::player::cursor::Locator>>,
     position: DeckPosition,
     coverage: Option<&'static str>,
     presented: bool,
@@ -413,6 +438,8 @@ impl Waveform {
             layout: Rc::default(),
             displayed: Rc::default(),
             marker_lines_visible: Rc::default(),
+            cue_hover: Default::default(),
+            inspection_locator: Default::default(),
             position: DeckPosition::default(),
             coverage: None,
             presented: false,
@@ -424,6 +451,28 @@ impl Waveform {
             press: None,
             capture_watch: None,
         }
+    }
+
+    fn cue_at(
+        &self,
+        pointer: Point<Pixels>,
+        cx: &App,
+    ) -> Option<crate::store::markers::ProjectedMarker> {
+        let displayed = self.displayed.borrow();
+        let shown = displayed.as_ref()?;
+        let p = self.player.read(cx);
+        if p.status.playback_identity() != Some(shown.anchor.identity) {
+            return None;
+        }
+        let marks = p.marker_overlay(None)?;
+        crate::player::markers::cue_at(
+            marks.rows(),
+            shown.layout.bounds,
+            shown.layout.axis,
+            pointer,
+            |m| (m.marker.frame as f64 - shown.viewport.first) / shown.viewport.span,
+        )
+        .cloned()
     }
 
     fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -600,6 +649,7 @@ impl Waveform {
     fn release_surface(&mut self) {
         self.detail.clear();
         self.texture.clear();
+        *self.inspection_locator.borrow_mut() = Default::default();
         self.layout.set(None);
         self.displayed.borrow_mut().take();
         self.zoom_label = None;
@@ -628,6 +678,28 @@ impl Waveform {
         }
         let grabbed = self.grabbed();
         let moving = self.position.update(&track, now, grabbed);
+        if self.position.inspecting.is_some()
+            && !grabbed
+            && track.scrub_frame.is_none()
+            && self
+                .displayed
+                .borrow()
+                .as_ref()
+                .is_some_and(|d| d.viewport == self.position.viewport)
+        {
+            // The inspected evidence stays still; only the transport locator moves.
+            let (fraction, advancing) = self.position.inspection_playhead(&track, now, layout.axis);
+            #[cfg(windows)]
+            if self.inspection_locator.borrow_mut().repaint(
+                fraction,
+                materials(cx).wave.cursor,
+                window,
+            ) {
+                return advancing;
+            }
+            cx.notify();
+            return false;
+        }
         let start = crate::diagnostics::begin_stage();
         let surface = self.surface(&track);
         let Some((bounds, projection)) =
@@ -828,6 +900,33 @@ impl Render for Waveform {
         let marker_lines_visible = self.marker_lines_visible.clone();
         let input = self.input_at.take();
         let inspecting = self.position.inspecting.is_some() && !grabbed;
+        let hover_label = self
+            .cue_hover
+            .active()
+            .then(|| self.cue_at(window.mouse_position(), cx))
+            .flatten()
+            .and_then(|row| {
+                self.cue_hover.label(
+                    &row,
+                    self.player.read(cx).cue_label(&row),
+                    self.layout.get()?.bounds,
+                    window.mouse_position(),
+                    &material,
+                )
+            });
+        let inspection_locator = self.inspection_locator.clone();
+        let locator = if inspecting {
+            let (fraction, advancing) =
+                self.position
+                    .inspection_playhead(&track, frame_time(Instant::now()), axis);
+            if active && advancing {
+                self.motion.request(cx.weak_entity(), window);
+            }
+            fraction
+        } else {
+            *inspection_locator.borrow_mut() = Default::default();
+            Some(0.5)
+        };
         layout
             .child(
                 super::header::panel_header()
@@ -995,28 +1094,53 @@ impl Render for Waveform {
                         .size_full(),
                     )
                     .child(
-                        div()
-                            .absolute()
-                            .when(axis.vertical(), |line| {
-                                line.left_0()
-                                    .right_0()
-                                    .h(px(1.))
-                                    .top(relative(0.5))
-                                    .mt(px(-0.5))
-                            })
-                            .when(!axis.vertical(), |line| {
-                                line.top_0()
-                                    .bottom_0()
-                                    .w(px(1.))
-                                    .left(relative(0.5))
-                                    .ml(px(-0.5))
-                            })
-                            .bg(if inspecting {
-                                material.text_muted
-                            } else {
-                                material.wave.cursor
-                            }),
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, w, _| {
+                                #[cfg(windows)]
+                                if inspecting
+                                    && inspection_locator.borrow_mut().paint(
+                                        bounds,
+                                        axis.vertical(),
+                                        locator,
+                                        material.wave.cursor,
+                                        w,
+                                    )
+                                {
+                                    return;
+                                }
+                                if let Some(fraction) = locator {
+                                    crate::player::cursor::paint_locator(
+                                        bounds,
+                                        fraction,
+                                        axis.vertical(),
+                                        material.wave.cursor,
+                                        w,
+                                    );
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
                     )
+                    .children(hover_label)
+                    .on_hover(cx.listener(|panel, inside: &bool, w, _| {
+                        if !inside {
+                            panel.cue_hover.update(None, w);
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|panel, e: &MouseMoveEvent, w, cx| {
+                        if panel.layout.get().is_some() {
+                            let hit = if panel.press.is_some() {
+                                None
+                            } else {
+                                panel.cue_at(e.position, cx)
+                            };
+                            panel
+                                .cue_hover
+                                .update(hit.as_ref().map(|row| row.marker.id), w);
+                        }
+                    }))
                     .on_scroll(cx.listener(|panel, e, window, cx| panel.wheel(e, window, cx)))
                     .on_mouse_down(MouseButton::Left, cx.listener(Waveform::mouse_down))
                     .context_menu(move |mut menu, window, cx| {
@@ -1024,6 +1148,9 @@ impl Render for Waveform {
                             let panel = panel.read(cx);
                             let player = panel.player.clone();
                             let p = player.read(cx);
+                            if let Some(row) = panel.cue_at(window.mouse_position(), cx) {
+                                menu = Player::cue_context_menu(&player, menu, &row, cx);
+                            }
                             let selected = panel.displayed.borrow().as_ref().and_then(|shown| {
                                 let track = p.wave_track()?;
                                 if track.seek.as_ref() != Some(&shown.anchor) {

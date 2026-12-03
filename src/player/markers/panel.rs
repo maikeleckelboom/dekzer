@@ -1,14 +1,15 @@
 //! A workspace view of the player's verified Track or program snapshot.
 use super::{
-    editor::{Form, action_button},
+    editor::{Form, action_button, timestamp},
     *,
 };
 use crate::{
     panels::{Home, Instances, PaneContent, PanelType, header},
     theme::{materials, size},
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable,
+    Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
@@ -19,14 +20,33 @@ pub(crate) static TYPE: PanelType = PanelType {
     title: "Cue Points",
     instances: Instances::Single,
     home: Home::Trailing,
-    minimum_content: size(224., 140.),
+    minimum_content: size(244., 156.),
     build: |services, _, _, cx| Rc::new(cx.new(|cx| CuePoints::new(&services.player, cx))),
 };
+
+pub(crate) fn edit_in_panel(
+    pane: &Entity<crate::panels::Pane>,
+    at: MarkerContext,
+    row: ProjectedMarker,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let panel = pane
+        .read(cx)
+        .content
+        .as_any()
+        .downcast_ref::<Entity<CuePoints>>()
+        .cloned();
+    if let Some(panel) = panel {
+        panel.update(cx, |p, cx| p.edit(row, at, window, cx));
+    }
+}
 
 struct CuePoints {
     player: Entity<Player>,
     focus: FocusHandle,
     form: Option<Entity<Form>>,
+    edit_focus: Rc<crate::disclosure::VirtualFocus<i64>>,
 }
 
 impl CuePoints {
@@ -47,6 +67,7 @@ impl CuePoints {
             player: player.clone(),
             focus: cx.focus_handle(),
             form: None,
+            edit_focus: Default::default(),
         }
     }
 
@@ -60,24 +81,36 @@ impl CuePoints {
         if !at.current() {
             return;
         }
+        if self.form.is_some() {
+            self.player.update(cx, |_, cx| {
+                cx.emit(PlayerEvent::Notice(
+                    "Finish the open cue point edit first.".into(),
+                ))
+            });
+            return;
+        }
+        let restore = self.edit_focus.handle(row.marker.id, cx);
         let form = Form::open(&self.player, at, row, window, cx);
-        cx.subscribe_in(&form, window, |p, _, _: &editor::Closed, w, cx| {
-            p.form = None;
-            // A save can finish after the listener moves to another panel.
-            if p.focus.contains_focused(w, cx) {
-                p.focus.focus(w, cx);
-            }
-            cx.notify();
-        })
+        cx.subscribe_in(
+            &form,
+            window,
+            move |p, _, closed: &editor::Closed, w, cx| {
+                p.form = None;
+                // A save can finish after the listener moves to another panel.
+                if p.focus.contains_focused(w, cx) {
+                    if closed.removed {
+                        p.focus.focus(w, cx);
+                    } else {
+                        restore.focus(w, cx);
+                    }
+                }
+                cx.notify();
+            },
+        )
         .detach();
         self.form = Some(form);
         cx.notify();
     }
-}
-
-fn timestamp(nanos: u64) -> String {
-    let ms = nanos / 1_000_000;
-    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
 }
 
 fn navigation_button(
@@ -85,6 +118,7 @@ fn navigation_button(
     track: &crate::timeline::Segment,
     full: bool,
     height: f32,
+    selected: bool,
     m: &crate::theme::Materials,
 ) -> Button {
     let time = timestamp(if full {
@@ -95,6 +129,7 @@ fn navigation_button(
     let id = row.marker.id as u64;
     let name = &row.marker.name;
 
+    let color = rgb(row.marker.color);
     let content = v_flex()
         .min_w_0()
         .flex_1()
@@ -119,15 +154,25 @@ fn navigation_button(
         .ghost()
         .w_full()
         .h(px(height))
+        .selected(selected)
         .accessibility_label(format!("Go to {name}"))
         .tooltip(format!("{} · {name} · {time}", track.track.title))
         .child(
-            div()
-                .flex_shrink_0()
-                .w(px(3.))
-                .h(px(18.))
-                .rounded_full()
-                .bg(rgb(row.marker.color)),
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, w, _| {
+                    super::paint_cue(
+                        bounds,
+                        bounds.center().x,
+                        waveform::TimeAxis::Right,
+                        color,
+                        w,
+                    );
+                },
+            )
+            .w(px(16.))
+            .h(px(24.))
+            .flex_shrink_0(),
         )
         .child(content)
         .child(
@@ -235,18 +280,50 @@ impl Render for CuePoints {
         let count = range.len();
         let unit = if count == 1 { "point" } else { "points" };
         let summary = format!("{scope_label} · {count} {unit}");
+        let mut nav = h_flex().flex_shrink_0();
+        for (next, label, icon) in [
+            (false, "Previous cue", IconName::ChevronLeft),
+            (true, "Next cue", IconName::ChevronRight),
+        ] {
+            let weak = self.player.downgrade();
+            let disabled = at.is_none()
+                || count == 0
+                || (!p.status.playing && p.adjacent_marker(scope.clone(), next).is_none());
+            nav = nav.child(action_button(
+                Button::new(label)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(label)
+                    .accessibility_label(label),
+                disabled,
+                move |_, cx| {
+                    let _ = weak.update(cx, |p, cx| {
+                        if let Some((at, row)) = p.marker_context().zip(
+                            p.marker_scope()
+                                .and_then(|scope| p.adjacent_marker(scope, next).cloned()),
+                        ) {
+                            p.go_to_marker(at, &row, cx);
+                        }
+                    });
+                },
+            ));
+        }
+        let here = p.marker_playhead();
         let mut root = root.child(
-            div()
+            h_flex()
                 .id("cue-scope-summary")
                 .role(Role::Status)
                 .aria_label(summary.clone())
                 .px(px(size::INSET))
-                .pb_2()
+                .h(px(28.))
+                .justify_between()
                 .text_size(px(size::LABEL))
                 .text_color(m.text_muted)
                 .border_b_1()
                 .border_color(m.line)
-                .child(summary),
+                .child(summary)
+                .child(nav),
         );
         if let Some((_, reason)) = snapshot.unavailable.iter().find(|(i, _)| scope.contains(i)) {
             root = root.child(note(format!("Cue points unavailable · {reason}")));
@@ -261,21 +338,25 @@ impl Render for CuePoints {
                 root
             };
         }
+        let edit_focus = self.edit_focus.clone();
         let panel = cx.weak_entity();
         let player = self.player.downgrade();
         let height = if full {
             size::ROW + size::SECTION
         } else {
-            size::ROW
+            size::ROW + 6.
         };
         root.child(
-            uniform_list("cue-point-list", count, move |visible, _, _| {
+            uniform_list("cue-point-list", count, move |visible, _, cx| {
                 visible
                     .map(|index| {
                         let row = &snapshot.markers[range.start + index];
                         let track = &program.segments[row.segment];
                         let (id, name) = (row.marker.id as u64, &row.marker.name);
-                        let go = navigation_button(row, track, full, height, &m);
+                        let selected = here.is_some_and(|point| {
+                            point.segment == row.segment && point.frame == row.marker.frame
+                        });
+                        let go = navigation_button(row, track, full, height, selected, &m);
                         let (go_at, edit_at) = (at.clone(), at.clone());
                         let (go_row, edit_row) = (row.clone(), row.clone());
                         let (player, panel) = (player.clone(), panel.clone());
@@ -299,9 +380,11 @@ impl Render for CuePoints {
                             )
                             .child(action_button(
                                 Button::new(("edit-cue-point", id))
+                                    .track_focus(&edit_focus.handle(row.marker.id, cx))
                                     .ghost()
                                     .small()
-                                    .label("Edit")
+                                    .icon(IconName::Ellipsis)
+                                    .tooltip(format!("Edit {name}"))
                                     .accessibility_label(format!("Edit {name}")),
                                 at.is_none(),
                                 move |w, cx| {

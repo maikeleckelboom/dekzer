@@ -40,11 +40,26 @@ impl Camera {
             first: (next.first / scale).clamp(0., 1. - span),
             span,
         };
-        self.following = false;
+        let panning = shift || delta[0].abs() > delta[1].abs();
+        self.following = span < 1. && !panning && (self.following || view.span >= scale);
     }
 
     pub fn follow(&mut self, at: f64) {
         self.view.first = (at - self.view.span / 2.).clamp(0., 1. - self.view.span);
+    }
+
+    pub fn chapter(
+        self,
+        segment: &crate::timeline::Segment,
+        disc_duration: Option<u64>,
+    ) -> Option<(f64, f64, Viewport)> {
+        let (first, span) = disc_duration.map_or((0., 1.), |duration| {
+            (
+                segment.time.start as f64 / duration as f64,
+                (segment.time.end - segment.time.start) as f64 / duration as f64,
+            )
+        });
+        self.part(first, span, segment.frames.len())
     }
 
     /// Clip before allocating a render target. Even at maximum zoom a
@@ -79,9 +94,16 @@ mod tests {
         let mut camera = Camera::default();
         camera.navigate(480_000, [0., 100.], false, 0.75, 800.);
         assert!((camera.view.frame_at(0.75) - 0.75).abs() < 1e-12);
+        assert!(camera.following);
         let (left, width, part) = camera.part(0.5, 0.5, 240_000).unwrap();
         let fraction = (0.75 - left) / width;
         assert!((part.frame_at(fraction) - 120_000.).abs() < 1e-8);
+        camera.navigate(480_000, [32., 0.], false, 0.75, 800.);
+        assert!(!camera.following);
+        let anchor = camera.view.frame_at(0.75);
+        camera.navigate(480_000, [0., 80.], false, 0.75, 800.);
+        assert!(!camera.following);
+        assert!((camera.view.frame_at(0.75) - anchor).abs() < 1e-12);
         camera.follow(0.);
         assert_eq!(camera.view.first, 0.);
         camera.follow(1.);

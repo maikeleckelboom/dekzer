@@ -60,6 +60,15 @@ impl Waveform {
         if !self.presented || self.press.is_some() || self.player.read(cx).waveform_grabbed() {
             return;
         }
+        if let Some(row) = self.cue_at(event.position, cx) {
+            self.player.update(cx, |p, cx| {
+                if let Some(at) = p.marker_context() {
+                    p.go_to_marker(at, &row, cx);
+                }
+            });
+            cx.stop_propagation();
+            return;
+        }
         {
             let shown = self.displayed.borrow();
             let Some(shown) = shown

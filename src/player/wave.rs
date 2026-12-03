@@ -3,7 +3,7 @@ use crate::audio::scrub::{End as ScrubEnd, Gesture};
 use crate::audio::{PlaybackIdentity, Presentation, WaveSeekAnchor};
 use crate::theme::Materials;
 use crate::{
-    overview::{StripSurface, Surface},
+    overview::{StripFrame, StripSurface, Surface},
     timeline::{Overview, Source},
 };
 use gpui_kit::component::menu::ContextMenuExt;
@@ -545,12 +545,15 @@ impl Player {
     pub(super) fn waveform(
         &self,
         progress: f32,
-        active: bool,
         cursor: AnyElement,
-        m: &Materials,
         cx: &Context<Self>,
-        images: &mut BTreeMap<usize, StripSurface>,
+        strip: &mut WaveStrip,
+        pointer: Point<Pixels>,
     ) -> impl IntoElement {
+        let m = materials(cx);
+        let active = self.status.track.is_some();
+        let images = &mut strip.images;
+        let hover = &strip.cue_hover;
         let bounds = self.seek_bounds.clone();
         let trace = self.view_trace.clone();
         let phase = if self.disc_view() {
@@ -618,17 +621,8 @@ impl Player {
             let full = self.disc_view();
             let indices = if full { 0..p.segments.len() } else { k..k + 1 };
             let part = |i: usize| {
-                let segment = &p.segments[i];
-                let (first, span) = if full {
-                    let duration = p.duration as f64;
-                    (
-                        segment.time.start as f64 / duration,
-                        (segment.time.end - segment.time.start) as f64 / duration,
-                    )
-                } else {
-                    (0., 1.)
-                };
-                self.camera.part(first, span, segment.frames.len())
+                self.camera
+                    .chapter(&p.segments[i], full.then_some(p.duration))
             };
             images.retain(|i, _| indices.contains(i) && part(*i).is_some());
             for i in indices {
@@ -646,19 +640,8 @@ impl Player {
                     .w(relative(width as f32))
                     .when(full && i == k, |d| d.bg(m.selected.opacity(0.65)))
                     .when(can_seek, |d| d.cursor_pointer());
-                let deep = self.camera.view.span < 1.
-                    && viewport.span
-                        < f64::from(s.source.rate) * waveform::analysis::DETAIL_SECONDS;
-                let surface = Surface {
-                    role: if deep {
-                        WaveRole::Detail
-                    } else {
-                        WaveRole::Overview
-                    },
-                    rate: s.source.rate,
-                    playable: s.frames.clone(),
-                    viewport,
-                };
+                let surface = strip_surface(s, viewport, self.camera.view.span < 1.);
+                let deep = surface.role == WaveRole::Detail;
                 if page.frame_count() > 0 || deep {
                     let image = images.entry(i).or_default();
                     if deep {
@@ -668,12 +651,12 @@ impl Player {
                     } else {
                         image.detail = None;
                     }
-                    part = part.child(image.paint(
-                        surface.clone(),
-                        page.clone(),
-                        s.source.clone(),
-                        self.generation,
-                    ));
+                    part = part.child(image.paint(StripFrame {
+                        surface: surface.clone(),
+                        page: page.clone(),
+                        source: s.source.clone(),
+                        generation: self.generation,
+                    }));
                     if full && i == k {
                         part = part.child(
                             div()
@@ -718,7 +701,7 @@ impl Player {
                         label.push_str(" · Source file unavailable");
                     }
                     part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
-                    if i > 0 {
+                    if i > 0 && viewport.first == 0. {
                         part = part.child(
                             div()
                                 .absolute()
@@ -735,8 +718,49 @@ impl Player {
         }
         let menu_player = cx.weak_entity();
         let zoomed = self.camera.view.span < 1.;
+        let hover_move = hover.clone();
+        let hover_leave = hover.clone();
         wave.when(active, |d| {
             d.child(cursor)
+                .when_some(self.scrub_fraction(), |d, position| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(relative(self.camera.screen(position) as f32))
+                            .w(px(1.))
+                            .bg(m.warning),
+                    )
+                })
+                .children(
+                    hover
+                        .active()
+                        .then(|| self.strip_cue(pointer))
+                        .flatten()
+                        .and_then(|row| {
+                            hover.label(
+                                row,
+                                self.cue_label(row),
+                                self.seek_bounds.get(),
+                                pointer,
+                                m,
+                            )
+                        }),
+                )
+                .on_hover(move |inside, w, _| {
+                    if !inside {
+                        hover_leave.update(None, w);
+                    }
+                })
+                .on_mouse_move(cx.listener(move |p, e: &MouseMoveEvent, w, _| {
+                    let hit = if p.scrub.is_none() {
+                        p.strip_cue(e.position)
+                    } else {
+                        None
+                    };
+                    hover_move.update(hit.map(|row| row.marker.id), w);
+                }))
                 .on_scroll(cx.listener(|p, e: &ScrollEvent, _, cx| {
                     if p.scrub.is_some() {
                         return;
@@ -768,8 +792,14 @@ impl Player {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|p, e: &MouseDownEvent, _, cx| {
+                        if let Some(row) = p.strip_cue(e.position).cloned() {
+                            if let Some(at) = p.marker_context() {
+                                p.go_to_marker(at, &row, cx);
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
                         if let Some(identity) = p.status.playback_identity() {
-                            p.camera.following = false;
                             p.scrub = Some(StripSeek {
                                 camera: p.camera,
                                 identity,
@@ -805,6 +835,11 @@ impl Player {
             let follow = menu_player.clone();
             let menu = if let Some(player) = menu_player.upgrade() {
                 let p = player.read(cx);
+                let menu = if let Some(row) = p.strip_cue(window.mouse_position()) {
+                    Self::cue_context_menu(&player, menu, row, cx)
+                } else {
+                    menu
+                };
                 let bounds = p.seek_bounds.get();
                 let x = window.mouse_position().x - bounds.left();
                 let width = f32::from(bounds.size.width);
@@ -852,6 +887,25 @@ impl Player {
     }
 }
 
+fn strip_surface(
+    segment: &crate::timeline::Segment,
+    viewport: waveform::Viewport,
+    zoomed: bool,
+) -> Surface {
+    let deep = zoomed
+        && viewport.span < f64::from(segment.source.rate) * waveform::analysis::DETAIL_SECONDS;
+    Surface {
+        role: if deep {
+            WaveRole::Detail
+        } else {
+            WaveRole::Overview
+        },
+        rate: segment.source.rate,
+        playable: segment.frames.clone(),
+        viewport,
+    }
+}
+
 /// Reuse the waveform scene on meter-only redraws. Player notifications still
 /// invalidate it for transport, scrubbing, perspective and analysis updates.
 /// Between them, only its playhead moves, through `animate`.
@@ -859,6 +913,7 @@ pub(crate) struct WaveStrip {
     player: WeakEntity<Player>,
     images: BTreeMap<usize, StripSurface>,
     generation: u64,
+    cue_hover: markers::CueHover,
     motion: crate::panels::waveform::Motion,
     cursor: Rc<RefCell<cursor::Cursor>>,
     /// Where the playhead is by the last transport snapshot, for when the
@@ -885,11 +940,73 @@ impl WaveStrip {
             player: player.downgrade(),
             images: BTreeMap::new(),
             generation: 0,
+            cue_hover: Default::default(),
             motion,
             cursor: Default::default(),
             progress: Default::default(),
             retained,
         }
+    }
+
+    /// Reuse a full-width chapter's existing texture while camera motion
+    /// leaves every scene overlay in place. Joins and visible cues take the
+    /// normal scene path so input and ink still share one displayed frame.
+    fn repaint_follow(
+        &self,
+        p: &mut Player,
+        next: camera::Camera,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some((program, index)) = p.program.as_ref().zip(p.segment) else {
+            return false;
+        };
+        let Some(image) = self
+            .images
+            .get(&index)
+            .filter(|_| self.images.len() == 1 && self.generation == p.generation)
+        else {
+            return false;
+        };
+        let segment = &program.segments[index];
+        let disc = p.disc_view().then_some(program.duration);
+        let full_width = |camera: camera::Camera| {
+            let (left, width, viewport) = camera.chapter(segment, disc)?;
+            (left.abs() < 1e-10 && (width - 1.).abs() < 1e-10).then_some(viewport)
+        };
+        let Some((old, new)) = full_width(p.camera).zip(full_width(next)) else {
+            return false;
+        };
+        if disc.is_some() && index > 0 && (old.first == 0.) != (new.first == 0.) {
+            return false;
+        }
+        if let Some(marks) = p.marker_overlay(Some(index)) {
+            let rows = marks.rows();
+            let contains_cue = |view: waveform::Viewport| {
+                let first = segment.frames.start as f64 + view.first;
+                // Include one physical column on either edge for raster registration.
+                let margin = view.span
+                    / f64::from(f32::from(p.seek_bounds.get().size.width) * window.scale_factor())
+                        .max(1.);
+                let i = rows.partition_point(|m| (m.marker.frame as f64) < first - margin);
+                rows.get(i)
+                    .is_some_and(|m| (m.marker.frame as f64) <= first + view.span + margin)
+            };
+            if contains_cue(old) || contains_cue(new) {
+                return false;
+            }
+        }
+        let frame = StripFrame {
+            surface: strip_surface(segment, new, true),
+            page: p.shapes[index].track.clone(),
+            source: segment.source.clone(),
+            generation: p.generation,
+        };
+        if !image.draw(&frame, p.seek_bounds.get(), true, window, cx) {
+            return false;
+        }
+        p.camera = next;
+        true
     }
 
     /// Moves the playhead for the frame shown at `now`. Returns whether it
@@ -906,23 +1023,33 @@ impl WaveStrip {
         let Some(player) = self.player.upgrade() else {
             return false;
         };
-        let player = player.read(cx);
-        if !player.visible || player.status.track.is_none() {
+        let p = player.read(cx);
+        if !p.visible || p.status.track.is_none() {
             return false;
         }
-        let track = player.wave_track();
-        let color = materials(cx).wave.cursor;
-        let mut cursor = self.cursor.borrow_mut();
-        let Some(place) = cursor.place(track.as_ref(), now) else {
+        let Some(place) = self.cursor.borrow_mut().place(p.wave_track().as_ref(), now) else {
             return false;
         };
-        if player.camera.following && place.moving {
-            cx.notify();
-            return false;
+        let mut camera = p.camera;
+        let width = f64::from(f32::from(p.seek_bounds.get().size.width) * window.scale_factor());
+        if camera.following && place.moving && p.scrub.is_none() {
+            let mut next = camera;
+            next.follow(place.fraction);
+            let travel = (next.view.first - camera.view.first).abs() * width / camera.view.span;
+            if travel > 0. {
+                if player.update(cx, |p, cx| self.repaint_follow(p, next, window, cx)) {
+                    camera = next;
+                } else if travel >= 0.5 {
+                    cx.notify();
+                    return false;
+                }
+            }
         }
-        let fraction = player.camera.screen(place.fraction);
+        let color = materials(cx).wave.cursor;
+        let fraction = camera.screen(place.fraction);
+        let mut cursor = self.cursor.borrow_mut();
         #[cfg(windows)]
-        if !cursor.repaint(
+        if !cursor.locator.repaint(
             (0. ..=1.).contains(&fraction).then_some(fraction),
             color,
             window,
@@ -936,6 +1063,14 @@ impl WaveStrip {
             let _ = (color, window);
             drop(cursor);
             cx.notify();
+        }
+        if let Some(at) = crate::diagnostics::begin_stage() {
+            crate::diagnostics::stage(
+                Some(at),
+                "wave_compact_cursor",
+                (fraction * width).to_bits(),
+                width.round() as u64,
+            );
         }
         place.moving
     }
@@ -963,20 +1098,18 @@ impl WaveStrip {
                 let fraction = camera.screen(place.as_ref().map_or(progress.get(), |p| p.fraction));
                 let visible_cursor = (0. ..=1.).contains(&fraction);
                 #[cfg(windows)]
-                let drawn = cursor.paint(bounds, visible_cursor.then_some(fraction), color, window);
+                let drawn = cursor.locator.paint(
+                    bounds,
+                    false,
+                    visible_cursor.then_some(fraction),
+                    color,
+                    window,
+                );
                 #[cfg(not(windows))]
                 let drawn = false;
                 retained.set(drawn);
                 if !drawn && visible_cursor {
-                    let x = bounds.origin.x + bounds.size.width * fraction as f32;
-                    let width = px(cursor::WIDTH);
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(x - width / 2., bounds.origin.y),
-                            size(width, bounds.size.height),
-                        ),
-                        color,
-                    ));
+                    cursor::paint_locator(bounds, fraction, false, color, window);
                 }
                 if drawn && visible && place.is_some_and(|p| p.moving) {
                     motion.request_strip(strip.clone(), window);
@@ -990,7 +1123,7 @@ impl WaveStrip {
 }
 
 impl Render for WaveStrip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::stage(crate::diagnostics::begin_stage(), "wave_strip_render", 0, 0);
         let cursor = self.cursor(cx);
         self.player
@@ -1008,7 +1141,6 @@ impl Render for WaveStrip {
                 }) as f32;
                 {
                     let mut cursor = self.cursor.borrow_mut();
-                    cursor.preview = p.scrub_fraction();
                     let mapping = p.program.clone().zip(p.visible_wave_segment()).map(
                         |(program, (segment, _))| cursor::Mapping {
                             program,
@@ -1028,7 +1160,7 @@ impl Render for WaveStrip {
                     }
                     cursor.mapping = mapping;
                 }
-                if p.camera.following {
+                if p.camera.following && p.scrub.is_none() {
                     let now = crate::panels::waveform::frame_time(Instant::now());
                     let fraction = self
                         .cursor
@@ -1038,15 +1170,8 @@ impl Render for WaveStrip {
                     p.camera.follow(fraction);
                 }
                 self.progress.set(f64::from(progress));
-                p.waveform(
-                    progress,
-                    p.status.track.is_some(),
-                    cursor,
-                    materials(cx),
-                    cx,
-                    &mut self.images,
-                )
-                .into_any_element()
+                p.waveform(progress, cursor, cx, self, window.mouse_position())
+                    .into_any_element()
             })
             .unwrap_or_else(|_| Empty.into_any_element())
     }
