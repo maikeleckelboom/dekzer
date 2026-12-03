@@ -21,7 +21,7 @@ static void check(HRESULT result) {
     }
 }
 
-static int observe(HWND window, int left, int width, int y, const wchar_t* path) {
+static int observe(HWND window, int left, int width, int y, const wchar_t* path, unsigned rgb, int tolerance) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     POINT start{left, y - 5};
     if (!ClientToScreen(window, &start) || width < 1) return 2;
@@ -87,8 +87,9 @@ static int observe(HWND window, int left, int width, int y, const wchar_t* path)
                 bool line = true;
                 for (int row : {0, 5, 10}) {
                     const auto* pixel = static_cast<const BYTE*>(map.pData) + row * map.RowPitch + col * 4;
-                    line &= std::abs(pixel[2] - 216) < 14 && std::abs(pixel[1] - 173) < 14 &&
-                            std::abs(pixel[0] - 92) < 14;
+                    line &= std::abs(pixel[2] - int((rgb >> 16) & 255)) < tolerance &&
+                            std::abs(pixel[1] - int((rgb >> 8) & 255)) < tolerance &&
+                            std::abs(pixel[0] - int(rgb & 255)) < tolerance;
                 }
                 if (line) {
                     if (first < 0) first = col;
@@ -109,10 +110,11 @@ static int observe(HWND window, int left, int width, int y, const wchar_t* path)
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 6) return 2;
+    if (argc != 6 && argc != 7) return 2;
     try {
         return observe(reinterpret_cast<HWND>(_wcstoui64(argv[1], nullptr, 10)),
-                       _wtoi(argv[2]), _wtoi(argv[3]), _wtoi(argv[4]), argv[5]);
+                       _wtoi(argv[2]), _wtoi(argv[3]), _wtoi(argv[4]), argv[5], argc == 7 ? wcstoul(argv[6], nullptr, 16) : 0xd8ad5c,
+                       argc == 7 ? 3 : 14);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

@@ -42,7 +42,7 @@ def activate(hwnd):
         user32.SwitchToThisWindow(hwnd, True)
 
 
-def composed_samples(rows, events, down, up, tick_ms):
+def composed_samples(rows, events, down, up, tick_ms, movements=None):
     observed = [r for r in rows if down <= r[0] < up]
     grab = None
     latencies, times = [], []
@@ -64,6 +64,8 @@ def composed_samples(rows, events, down, up, tick_ms):
         else:
             latencies.append((qpc - posted) * tick_ms)
             times.append(qpc)
+    if movements is not None:
+        movements.extend(latencies)
     gaps = [(b - a) * tick_ms for a, b in zip(times, times[1:])]
     return dict(observed_positions=len(times), grab_ms=grab, move_ms=percentiles(latencies),
                 interval_ms=percentiles(gaps), gaps_over_8_5ms=sum(v > 8.5 for v in gaps),

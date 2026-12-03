@@ -139,6 +139,8 @@ pub(crate) struct Locator {
     #[cfg(windows)]
     drawn: Option<f64>,
     #[cfg(windows)]
+    ink: Option<Hsla>,
+    #[cfg(windows)]
     target: Option<Target>,
 }
 
@@ -188,6 +190,22 @@ impl Cursor {
 impl Locator {
     pub(super) fn set_preview(&mut self, preview: Option<f64>, color: Hsla) {
         self.preview = preview.map(|x| (x, color));
+    }
+
+    #[cfg(windows)]
+    pub(super) fn press(&mut self, position: f64, ink: Hsla, window: &mut Window) {
+        let Some(target) = self.target.as_ref().filter(|t| t.initialized) else {
+            return;
+        };
+        let length = if target.vertical {
+            target.size.height
+        } else {
+            target.size.width
+        };
+        let fraction = self.drawn.map(|x| x / f64::from(length.0));
+        let Some(color) = self.ink else { return };
+        self.set_preview(Some(position), ink);
+        let _ = self.repaint(fraction, color, window);
     }
 
     /// Paints the cursor's target into the scene at `bounds`, drawn at
@@ -345,8 +363,15 @@ impl Locator {
                 let rim = f64::from(target.scale);
                 // Only clear the previous locator footprint. New or resized
                 // targets need one full clear before their first presentation.
-                if let Some(previous) = self.drawn {
-                    let reach = depth + rim + 2.;
+                let reach = depth + rim + 2.;
+                let redraw_neutral = !target.initialized
+                    || self.ink != Some(color)
+                    || self.drawn != x
+                    || self
+                        .drawn_preview
+                        .zip(x)
+                        .is_some_and(|(previous, x)| (previous - x).abs() <= reach + rim);
+                if let Some(previous) = self.drawn.filter(|_| redraw_neutral) {
                     let dirty = rect(
                         ((previous - reach).floor() as i32).max(0),
                         0,
@@ -361,7 +386,7 @@ impl Locator {
                     let dirty = preview_rect(previous);
                     context.ClearView(&view, &[0.; 4], Some(&[dirty]));
                 }
-                if let Some(x) = x {
+                if let Some(x) = x.filter(|_| redraw_neutral) {
                     for (inset, ink) in [
                         (rim, [0., 0., 0., 0.82]),
                         (0., [rgba.r, rgba.g, rgba.b, rgba.a]),
@@ -407,6 +432,7 @@ impl Locator {
             Ok(())
         })?;
         self.drawn = x;
+        self.ink = Some(color);
         self.drawn_preview = preview;
         if let Some(target) = &mut self.target {
             target.initialized = true;

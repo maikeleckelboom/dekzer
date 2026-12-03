@@ -538,6 +538,8 @@ impl Player {
         let Some(mut seek) = self.scrub.take() else {
             return;
         };
+        #[cfg(windows)]
+        let first = seek.preview.is_none();
         if seek.applies_to(self) && seek.has_capture(window) {
             let fraction = seek.fraction(x);
             crate::diagnostics::stage(
@@ -557,6 +559,16 @@ impl Player {
                         .is_some_and(|(chapter, _)| program.segments[chapter].source.available)
                 });
             seek.preview = available.then_some(fraction);
+            #[cfg(windows)]
+            if first && let Some(fraction) = seek.preview {
+                // The input can arrive before an already queued scene is presented.
+                // Its retained texture can display this press in that same frame.
+                self.wave_strip.read(cx).cursor.borrow_mut().locator.press(
+                    seek.camera.screen(fraction),
+                    materials(cx).warning,
+                    window,
+                );
+            }
             self.scrub = Some(seek);
         }
         self.wave_strip
