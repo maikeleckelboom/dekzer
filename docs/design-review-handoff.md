@@ -97,6 +97,7 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 - PR #84 awaits hands-on evaluation of the Cue Points pads, list, editor sheet and waveform cue geometry, along with prepared cue triggering and overview response. The prepared execution path, native pointer capture and retained cue textures are unchanged. [Performance evidence and remaining limits](prepared-navigation.md)
 - Pad numbers follow time order, so a cue added before others renumbers them while unnamed cues keep their original default names. Decide whether default names should follow position or stay as created.
+- Rapid pad presses keep the window presenting at the display rate, about 224 frames per second with about 8 GPUI draws, until about half a second after the last press. A paused 12-press burst used 0.5 cores against 0.1 for overview triangles on the same cues and 0.05 at idle. Trigger latency is unaffected. Identify the frame request before integration.
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
