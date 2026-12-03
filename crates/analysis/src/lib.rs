@@ -386,8 +386,14 @@ impl Coordinator {
             }
         }
         if matches!(control, Control::Cancel) {
+            self.inner()
+                .discovered
+                .lock()
+                .unwrap()
+                .remove(&requests::group(&tx, id)?[0].0);
             store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         }
+        requests::retire_priority(&tx)?;
         tx.commit()?;
         self.inner().update_interest(&db)
     }
@@ -395,7 +401,9 @@ impl Coordinator {
     pub fn release(&self, id: RequestId) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        for id in requests::group(&tx, id)? {
+        let group = requests::group(&tx, id)?;
+        self.inner().discovered.lock().unwrap().remove(&group[0].0);
+        for id in group {
             ensure!(
                 tx.execute("DELETE FROM requests WHERE id=?", [id.0])? == 1,
                 "Unknown request"
@@ -435,11 +443,29 @@ impl Coordinator {
     /// Apply a new payload budget to subsequent reservations. The caller
     /// persists the profile setting; the cache allowance must still fit.
     pub fn set_storage_budget(&self, bytes: u64) -> Result<()> {
+        self.set_storage_budget_with(bytes, || Ok(()))
+    }
+
+    pub fn set_storage_budget_with(
+        &self,
+        bytes: u64,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let inner = self.inner();
         ensure!(
             bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
             "Invalid analysis storage budget"
         );
+        let db = inner.db();
+        persist()?;
+        if bytes > self.storage_budget() {
+            // Recover older store entries that predate exact denial accounting.
+            db.execute(
+                "UPDATE jobs SET state='queued',detail=NULL WHERE state='failed' AND detail=?1
+                AND id NOT IN (SELECT job FROM storage_denials) AND NOT obsolete",
+                [STORAGE_EXHAUSTED],
+            )?;
+        }
         inner.storage_bytes.store(bytes, Ordering::Release);
         inner.notify();
         Ok(())
@@ -458,6 +484,7 @@ impl Coordinator {
         let inner = self.inner();
         let db = inner.db();
         ensure!(db.execute("UPDATE execution_policy SET next_request=coalesce((SELECT batch FROM request_batches WHERE request=?1),?1) WHERE EXISTS(SELECT 1 FROM requests WHERE id=?1 AND control='active')", [id.0])? == 1, "Only active requests can be prioritized");
+        requests::retire_priority(&db)?;
         inner.priority_turns.store(0, Ordering::Release);
         inner.notify();
         Ok(())

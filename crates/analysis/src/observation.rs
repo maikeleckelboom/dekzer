@@ -110,6 +110,8 @@ pub struct GlobalObservation {
 pub struct WorkloadProgress {
     /// Catalog snapshot size reported while the scope is still being bound.
     pub discovered: Option<u64>,
+    /// Members actually appended to the scope snapshot.
+    pub bound: u64,
     /// Bound or declared tracks.
     pub tracks: u64,
     pub complete: u64,
@@ -159,6 +161,7 @@ pub struct RunningTrack {
 /// history and is not part of this observation.
 #[derive(Debug)]
 pub struct WorkloadsObservation {
+    pub storage_blocked: bool,
     pub foreground_busy: bool,
     pub paused: bool,
     pub parallel: bool,
@@ -230,6 +233,19 @@ fn install_workload_counters(db: &Connection) -> Result<()> {
         CREATE TEMP TABLE workload_tracks (
             leader INTEGER NOT NULL, state INTEGER NOT NULL, tracks INTEGER NOT NULL,
             PRIMARY KEY (leader, state)) WITHOUT ROWID;
+        CREATE TEMP TABLE binding_counts(request INTEGER PRIMARY KEY, tracks INTEGER NOT NULL);
+        CREATE TEMP TRIGGER count_bound AFTER INSERT ON members
+        WHEN EXISTS(SELECT 1 FROM requests r WHERE r.id=new.request AND NOT r.sealed)
+            AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=new.request AND b.batch<>b.request)
+        BEGIN INSERT INTO binding_counts VALUES(new.request,1)
+            ON CONFLICT(request) DO UPDATE SET tracks=tracks+1; END;
+        CREATE TEMP TRIGGER forget_bound AFTER UPDATE OF sealed ON requests
+        WHEN new.sealed BEGIN DELETE FROM binding_counts WHERE request=new.id; END;
+        CREATE INDEX temp.pending_products ON request_progress(rank,request) WHERE members>0;
+        CREATE TEMP VIEW pending_workloads AS
+            SELECT coalesce(b.batch,p.request) AS leader FROM request_progress p
+            LEFT JOIN request_batches b ON b.request=p.request
+            WHERE p.rank IN (0,1,2) AND p.members>0;
         CREATE INDEX temp.workload_states ON workload_tracks(state, leader);
         CREATE INDEX temp.track_requests_by_rank ON track_requests(request, rank, recording);
         INSERT INTO request_progress SELECT request,rank,count(*) FROM track_requests GROUP BY 1,2;
@@ -238,6 +254,7 @@ fn install_workload_counters(db: &Connection) -> Result<()> {
             FROM track_requests t LEFT JOIN request_batches b ON b.request=t.request GROUP BY 1,2,3;
         INSERT INTO workload_tracks SELECT leader,state,count(*) FROM workload_track_states GROUP BY 1,2;
         CREATE TEMP TRIGGER workload_request_removed AFTER DELETE ON requests BEGIN
+            DELETE FROM binding_counts WHERE request=old.id;
             DELETE FROM request_progress WHERE request=old.id;
             DELETE FROM workload_track_states WHERE leader=old.id;
             DELETE FROM workload_tracks WHERE leader=old.id;
@@ -783,36 +800,28 @@ impl Coordinator {
         let open = leaders(
             &db,
             "SELECT r.id FROM requests r WHERE r.id IN (
-                    SELECT leader FROM workload_tracks WHERE state IN (0,1,2) AND tracks>0
+                    SELECT leader FROM pending_workloads
                     UNION SELECT id FROM requests WHERE NOT sealed AND resolution_error IS NULL
                     UNION SELECT t.request FROM request_retries t JOIN requests q ON q.id=t.request
                         WHERE q.resolution_error IS NULL)
-                AND r.control<>'canceled'
+                AND r.control<>'canceled' AND r.resolution_error IS NULL
                 AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
             ORDER BY r.id IS ?1 DESC,r.id LIMIT ?2",
             params![priority, limit],
         )?;
         let attention = leaders(
             &db,
-            "WITH problems AS MATERIALIZED (
-                SELECT r.id,r.catalog,r.scope,r.product,
-                    EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id) AS batch
-                FROM requests r WHERE r.id IN (
-                        SELECT leader FROM workload_tracks WHERE state=3 AND tracks>0
-                        UNION SELECT id FROM requests WHERE resolution_error IS NOT NULL)
-                    AND r.control<>'canceled'
-                    AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
-                    AND r.id NOT IN (SELECT leader FROM workload_tracks WHERE state IN (0,1,2) AND tracks>0))
-            SELECT p.id FROM problems p
-            -- A later workload for the same music supersedes these problems.
-            WHERE NOT EXISTS(SELECT 1 FROM requests n WHERE n.catalog=p.catalog AND n.scope=p.scope
-                AND n.product=p.product AND n.id>p.id
-                AND EXISTS(SELECT 1 FROM request_batches b WHERE b.request=n.id AND b.batch=n.id)=p.batch
-                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=n.id AND b.batch<>n.id))
-            ORDER BY p.id DESC LIMIT ?1",
+            "SELECT r.id FROM requests r WHERE r.id IN (
+                SELECT leader FROM workload_tracks WHERE state=3 AND tracks>0
+                UNION SELECT id FROM requests WHERE resolution_error IS NOT NULL)
+                AND r.control<>'canceled'
+                AND NOT EXISTS(SELECT 1 FROM request_batches b WHERE b.request=r.id AND b.batch<>r.id)
+                AND (r.resolution_error IS NOT NULL OR (r.sealed AND r.id NOT IN (SELECT leader FROM pending_workloads)
+                    AND NOT EXISTS(SELECT 1 FROM request_retries t WHERE t.request=r.id)))
+            ORDER BY r.id DESC LIMIT ?1",
             [limit],
         )?;
-        let discovered = inner.discovered.lock().unwrap().clone();
+        let discovered = inner.discovered.lock().unwrap();
         let workload = |id: i64| -> Result<WorkloadObservation> {
             let request = requests::info(&db, RequestId(id))?;
             let group = requests::group(&db, request.id)?;
@@ -866,6 +875,14 @@ impl Coordinator {
                 .query_row([id], |r| r.get::<_, i64>(0))
                 .optional()?
                 .unwrap_or(0) as u64;
+            progress.bound = if request.sealed {
+                progress.tracks
+            } else {
+                db.prepare_cached("SELECT tracks FROM binding_counts WHERE request=?")?
+                    .query_row([id], |r| r.get::<_, i64>(0))
+                    .optional()?
+                    .unwrap_or(0) as u64
+            };
             progress.discovered = discovered
                 .get(&id)
                 .filter(|(generation, _)| !request.sealed && *generation == request.generation)
@@ -909,6 +926,7 @@ impl Coordinator {
         Ok(Observation {
             sequence,
             data: WorkloadsObservation {
+                storage_blocked: crate::worker::storage_blocked(&db)?,
                 foreground_busy: self.foreground_busy(),
                 paused,
                 parallel,

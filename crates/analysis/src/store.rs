@@ -45,9 +45,14 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
     CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS request_reuse(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, tracks INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS storage_denials(job INTEGER PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
+        bytes INTEGER NOT NULL CHECK(bytes>0)) STRICT;
+    CREATE TEMP TRIGGER storage_job_reactivated AFTER UPDATE OF state ON jobs
+        WHEN old.state='failed' AND new.state<>'failed' BEGIN DELETE FROM storage_denials WHERE job=new.id; END;
     CREATE INDEX IF NOT EXISTS requests_by_scope ON requests(catalog,scope,product,id);")?;
     tx.execute_batch(
-        "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
+        "DELETE FROM request_reuse WHERE request IN (SELECT id FROM requests WHERE sealed=0);
+        DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
         UPDATE requests SET generation=generation+1 WHERE sealed=0;",
     )?;
     tx.execute(
@@ -94,6 +99,7 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     db.execute_batch(include_str!("session.sql"))?;
     db.execute_batch(MEMBER_STATUS)?;
     crate::observation::install(&db)?;
+    crate::requests::retire_priority(&db)?;
     Ok(db)
 }
 

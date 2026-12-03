@@ -164,6 +164,11 @@ fn promoted_request_admits_its_missing_input_before_ordinary_backlog() -> Result
     })?;
     let prerequisite:i64=db.query_row("SELECT d.prerequisite FROM members m JOIN job_dependencies d ON d.job=m.job WHERE m.request=?",[next.0],|r|r.get(0))?;
     assert_eq!(first, prerequisite);
+    assert_eq!(
+        db.query_row("SELECT next_request FROM execution_policy", [], |r| r
+            .get::<_, Option<i64>>(0))?,
+        None
+    );
     Ok(())
 }
 
@@ -494,6 +499,27 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
     let id = submit(&c, "retained", 1, &target, Output::SpectralPreview)?;
     wait(&c, id, |s| s.failed == 1)?;
     assert!(c.preview(&target)?.is_none());
+    let other_path = d.path().join("waiting.au");
+    audio(&other_path, 12000, 42)?;
+    let other = Target::bind(&other_path, None, CueSpan::default())?;
+    let waiting = submit(&c, "waiting", 2, &other, Output::SpectralPreview)?;
+    assert!(c.observe_workloads()?.data.storage_blocked);
+    drop(c);
+    // Capacity pressure and queued demand survive a process restart.
+    let c = Coordinator::open(
+        &profile,
+        Limits {
+            storage_bytes: 2,
+            cache_bytes: 0,
+            ..Default::default()
+        },
+    )?;
+    assert!(c.observe_workloads()?.data.storage_blocked);
+    assert_eq!(c.activity(waiting, None, 1)?[0].attempt, 0);
+    c.set_storage_budget(2 << 20)?;
+    wait(&c, waiting, |s| s.fulfilled == 1)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    assert!(!c.observe_workloads()?.data.storage_blocked);
     drop(c);
     let c = Coordinator::open(&profile, Default::default())?;
     c.control(id, Control::Retry)?;
@@ -937,7 +963,7 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
         .map(|n| {
             let path = d.path().join(format!("track-{n}.au"));
             audio(&path, 6000, n)?;
-            Ok(Target::bind(&path, None, CueSpan::default())?)
+            Target::bind(&path, None, CueSpan::default())
         })
         .collect::<Result<Vec<_>>>()?;
     let profile = d.path().join("profile");
@@ -977,8 +1003,10 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
     );
     c.note_discovered(library, 4)?;
     assert_eq!(progress(library.id)?.unwrap().discovered, Some(4));
+    assert_eq!(progress(library.id)?.unwrap().bound, 0);
     page(library)?;
     let bound = progress(library.id)?.unwrap();
+    assert_eq!(bound.bound, 4);
     assert_eq!(
         (bound.tracks, bound.waiting, bound.results_total),
         (4, 4, 12)
@@ -1029,15 +1057,16 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
     let second = c.admit_preparation("second", CATALOG, Scope::Library, None)?;
     assert_ne!(second.id, library.id);
     page(second)?;
+    page(second)?; // A redelivered binding page is idempotent.
     c.seal(second)?;
     let reused = progress(second.id)?.unwrap();
     assert_eq!(
         (reused.reused, reused.complete, reused.attention),
         (3, 3, 1)
     );
-    // The newer Library workload supersedes the earlier one's problems.
+    // A later catalog snapshot has independent ownership of its problems.
     let attention = c.observe_workloads()?.data.attention;
-    assert_eq!(attention.len(), 1);
+    assert_eq!(attention.len(), 2);
     assert_eq!(attention[0].request.id, second.id);
     // Dismissing problems cancels only missing products and keeps results.
     c.control(second.id, Control::Cancel)?;
@@ -1058,9 +1087,11 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
 
     // The counters are rebuilt from durable membership after a restart.
     let c = Coordinator::open(&profile, Default::default())?;
-    // Dismissed and superseded problems stay out of the panel after restart.
+    // Dismissal leaves the independent unresolved workload discoverable.
     let o = c.observe_workloads()?.data;
-    assert!(o.open.is_empty() && o.attention.is_empty(), "{o:?}");
+    assert!(o.open.is_empty());
+    assert_eq!(o.attention.len(), 1);
+    assert_eq!(o.attention[0].request.id, library.id);
     assert_eq!(c.status(second.id)?.fulfilled, 3);
     Ok(())
 }
@@ -1072,7 +1103,7 @@ fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
     audio(&path, 8000, 3)?;
     let t = Target::bind(&path, None, CueSpan::default())?;
     let limits = Limits::default();
-    let c = Coordinator::open(&d.path().join("profile"), limits.clone())?;
+    let c = Coordinator::open(&d.path().join("profile"), limits)?;
     assert_eq!(c.storage_budget(), limits.storage_bytes);
     assert!(c.set_storage_budget(limits.cache_bytes - 1).is_err());
     c.set_storage_budget(limits.cache_bytes)?;
