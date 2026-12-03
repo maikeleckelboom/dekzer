@@ -15,6 +15,8 @@ const USAGE: &str = "dekzer --analysis <command>
   engines
   owner <disc|release> <navigation-album-id>
   submit <token> <preview|overview|stems|summary> <scope> [ids...]
+  workload <pause|resume|single|parallel>
+  prioritize <request-id>
   list [after-request-id]
   recover
   status <request-id>
@@ -158,6 +160,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         matches!(
             (command.as_str(), args),
             ("submit", [_, _, _, ..])
+                | ("workload" | "prioritize", [_])
                 | ("recover", [])
                 | (
                     "run" | "release" | "retry" | "pause" | "resume" | "cancel",
@@ -167,7 +170,11 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         "Invalid analysis command\n{USAGE}"
     );
     let catalog = analysis_requests::catalog_instance(profile)?;
-    let coordinator = Coordinator::open(profile, crate::musical_analysis::limits(profile)?)?;
+    let coordinator = Coordinator::open_with_pressure(
+        profile,
+        crate::musical_analysis::limits(profile)?,
+        command != "run",
+    )?;
     let current = |id| {
         let info = coordinator.request(id)?;
         ensure!(
@@ -183,6 +190,16 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
             json(out, &submission)?;
             analysis_requests::complete(profile, &coordinator, submission, &|| true)?;
             json(out, &coordinator.request(submission.id)?)
+        }
+        ("workload", [mode]) => {
+            match mode.as_str() {
+                "pause" => coordinator.set_paused(true)?,
+                "resume" => coordinator.set_paused(false)?,
+                "single" => coordinator.set_parallel(false)?,
+                "parallel" => coordinator.set_parallel(true)?,
+                _ => bail!("Unknown workload policy"),
+            }
+            json(out, &serde_json::json!({"workload": mode}))
         }
         ("recover", []) => {
             analysis_requests::recover_pending(profile, &coordinator, &|| true)?;
@@ -206,12 +223,13 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
                     loop {
                         let sequence = coordinator.sequence();
                         let status = coordinator.status(request)?;
-                        if status.queued == 0 && status.running == 0 {
+                        if coordinator.paused() || (status.queued == 0 && status.running == 0) {
                             break;
                         }
                         coordinator.wait_for_change(sequence, Duration::from_secs(2))?;
                     }
                 }
+                "prioritize" => coordinator.prioritize(request)?,
                 "release" => {
                     coordinator.release(request)?;
                     return json(out, &serde_json::json!({"released":request.0}));
@@ -221,6 +239,12 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
                 "pause" => coordinator.control(request, Control::Pause)?,
                 "resume" => analysis_requests::resume(profile, &coordinator, &info, &|| true)?,
                 _ => bail!("Unknown analysis command {command}\n{USAGE}"),
+            }
+            #[cfg(feature = "qualification")]
+            if command == "run"
+                && let Some(micros) = analysis_core::worker_microseconds()
+            {
+                eprintln!("analysis-worker-us {}", serde_json::to_string(&micros)?);
             }
             json(out, &coordinator.status(request)?)
         }

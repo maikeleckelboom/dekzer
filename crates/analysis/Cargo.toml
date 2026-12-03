@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 description = "Profile-owned musical analysis and versioned artifacts"
 
+[features]
+qualification = []
+
 [dependencies]
 anyhow = "1"
 media-core = { path = "../media_core" }

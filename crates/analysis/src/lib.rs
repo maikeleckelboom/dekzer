@@ -7,7 +7,7 @@ mod observation;
 pub use observation::{
     GlobalObservation, MemberCount, MemberObservation, Observation, REQUEST_OBSERVATION_PAGE,
     RequestCount, RequestObservation, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
-    TrackObservation, TrackRequest, WorkCount, WorkIdentity,
+    TrackObservation, TrackRequest, TrackSummary, WorkCount, WorkIdentity,
 };
 mod pcm;
 mod previews;
@@ -15,13 +15,16 @@ pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
 mod requests;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
-pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
+pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Scope, Submission};
 mod spectral;
 mod spectral_summary;
 mod stems;
 mod store;
 mod target;
+mod timing;
 mod worker;
+#[cfg(feature = "qualification")]
+pub use timing::worker_microseconds;
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -51,6 +54,8 @@ pub struct Limits {
     pub max_leases: usize,
     /// Independently measured CUE intervals sharing one physical pass.
     pub chapter_window: usize,
+    /// Independent physical sources admitted concurrently during parallel preparation.
+    pub cpu_lanes: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -59,6 +64,7 @@ impl Default for Limits {
             cache_bytes: 32 * 1024 * 1024,
             max_leases: 512,
             chapter_window: 4,
+            cpu_lanes: 2,
         }
     }
 }
@@ -83,7 +89,7 @@ pub struct Status {
     pub outdated: u64,
     pub canceled: u64,
 }
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Activity {
     pub needs_reconciliation: bool,
     pub bound: bool,
@@ -113,6 +119,9 @@ struct Inner {
     _profile_lock: File,
     stop: AtomicBool,
     pressure: AtomicBool,
+    paused: AtomicBool,
+    parallel: AtomicBool,
+    priority_turns: AtomicU64,
     generation: AtomicU64,
     event: Mutex<u64>,
     changed: Condvar,
@@ -151,13 +160,13 @@ impl Inner {
 }
 struct Owner {
     inner: Arc<Inner>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
 }
 impl Drop for Owner {
     fn drop(&mut self) {
         self.inner.stop.store(true, Ordering::Release);
         self.inner.notify();
-        if let Some(worker) = self.worker.take() {
+        for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
     }
@@ -167,9 +176,15 @@ impl Drop for Owner {
 pub struct Coordinator(Arc<Owner>);
 impl Coordinator {
     pub fn open(profile: &Path, limits: Limits) -> Result<Self> {
+        Self::open_with_pressure(profile, limits, false)
+    }
+
+    /// Install foreground admission pressure before a recovered job can start.
+    pub fn open_with_pressure(profile: &Path, limits: Limits, busy: bool) -> Result<Self> {
         ensure!(
             limits.max_leases > 0
                 && (1..=16).contains(&limits.chapter_window)
+                && (1..=2).contains(&limits.cpu_lanes)
                 && limits.cache_bytes <= limits.storage_bytes
                 && limits.storage_bytes <= i64::MAX as u64,
             "Invalid analysis limits"
@@ -185,6 +200,10 @@ impl Coordinator {
             .context("Another executor owns this analysis profile")?;
         let mut db = store::open(profile)?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
+        let (paused, parallel): (bool, bool) =
+            db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             previews: Mutex::default(),
@@ -193,33 +212,40 @@ impl Coordinator {
             limits,
             _profile_lock: lock,
             stop: false.into(),
-            pressure: false.into(),
+            pressure: busy.into(),
+            paused: paused.into(),
+            parallel: parallel.into(),
+            priority_turns: 0.into(),
             generation: 0.into(),
             event: Mutex::new(0),
             changed: Condvar::new(),
             fatal: Mutex::new(None),
         });
-        let worker = std::thread::Builder::new()
-            .name("musical-analysis".into())
-            .spawn({
-                let inner = inner.clone();
-                move || {
-                    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        worker::run(&inner)
-                    }));
-                    let reason = match ended {
-                        Ok(Ok(())) => return,
-                        Ok(Err(e)) => format!("{e:#}"),
-                        Err(_) => "Worker panicked".into(),
-                    };
-                    *inner.fatal.lock().unwrap() = Some(reason);
-                    inner.notify();
-                }
-            })?;
-        Ok(Self(Arc::new(Owner {
-            inner,
-            worker: Some(worker),
-        })))
+        let mut owner = Owner {
+            inner: inner.clone(),
+            workers: Vec::new(),
+        };
+        for lane in 0..limits.cpu_lanes {
+            let worker = std::thread::Builder::new()
+                .name(format!("musical-analysis-{lane}"))
+                .spawn({
+                    let inner = inner.clone();
+                    move || {
+                        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            worker::run(&inner, lane)
+                        }));
+                        let reason = match ended {
+                            Ok(Ok(())) => return,
+                            Ok(Err(e)) => format!("{e:#}"),
+                            Err(_) => "Worker panicked".into(),
+                        };
+                        *inner.fatal.lock().unwrap() = Some(reason);
+                        inner.notify();
+                    }
+                })?;
+            owner.workers.push(worker);
+        }
+        Ok(Self(Arc::new(owner)))
     }
     fn inner(&self) -> &Inner {
         &self.0.inner
@@ -267,6 +293,20 @@ impl Coordinator {
         reader::activity(&self.inner().db(), id, after_recording, limit)
     }
     pub fn control(&self, id: RequestId, control: Control) -> Result<()> {
+        self.change_control(id, control, None)
+    }
+
+    /// Finish source reconciliation only while the initiating control is current.
+    pub fn finish_retry(&self, id: RequestId, generation: i64) -> Result<()> {
+        self.change_control(id, Control::Retry, Some(generation))
+    }
+
+    fn change_control(
+        &self,
+        id: RequestId,
+        control: Control,
+        generation: Option<i64>,
+    ) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
         let state = match control {
@@ -276,10 +316,10 @@ impl Coordinator {
         };
         ensure!(
             tx.execute(
-                "UPDATE requests SET control=? WHERE id=?",
-                params![state, id.0]
+                "UPDATE requests SET control=?1,generation=generation+1 WHERE id=?2 AND (?3 IS NULL OR generation=?3)",
+                params![state, id.0, generation]
             )? == 1,
-            "Unknown request"
+            "Request was released or superseded"
         );
         match control {
             Control::Cancel => {
@@ -331,10 +371,51 @@ impl Coordinator {
         self.inner().pressure.store(busy, Ordering::Release);
         self.inner().notify();
     }
+    pub fn foreground_busy(&self) -> bool {
+        self.inner().pressure.load(Ordering::Acquire)
+    }
+
+    pub fn paused(&self) -> bool {
+        self.inner().paused.load(Ordering::Acquire)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        db.execute("UPDATE execution_policy SET paused=?", [paused])?;
+        inner.paused.store(paused, Ordering::Release);
+        inner.update_interest(&db)
+    }
+
+    pub fn set_parallel(&self, parallel: bool) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        db.execute("UPDATE execution_policy SET parallel=?", [parallel])?;
+        inner.parallel.store(parallel, Ordering::Release);
+        inner.notify();
+        Ok(())
+    }
+
+    pub fn prioritize(&self, id: RequestId) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        ensure!(db.execute("UPDATE execution_policy SET next_request=(SELECT id FROM requests WHERE id=?1) WHERE EXISTS(SELECT 1 FROM requests WHERE id=?1 AND control='active')", [id.0])? == 1, "Only active requests can be prioritized");
+        inner.priority_turns.store(0, Ordering::Release);
+        inner.notify();
+        Ok(())
+    }
+
     pub fn lease(&self, target: &Target, output: Output) -> Result<Lease> {
         self.lease_group(std::slice::from_ref(target), output)?
             .pop()
             .context("Empty presentation lease")
+    }
+
+    /// Demand for the waveform a listener opened on the playing timeline.
+    pub fn interactive_overview(&self, target: &Target) -> Result<Lease> {
+        self.acquire(std::slice::from_ref(target), Output::WaveformOverview, true)?
+            .pop()
+            .context("Empty overview demand")
     }
 
     pub fn chapter_window(&self) -> usize {
@@ -344,6 +425,10 @@ impl Coordinator {
     /// Admit a prefix atomically so a physical decoder can see neighboring
     /// chapter demands before choosing its pass. Each lease withdraws independently.
     pub fn lease_group(&self, targets: &[Target], output: Output) -> Result<Vec<Lease>> {
+        self.acquire(targets, output, false)
+    }
+
+    fn acquire(&self, targets: &[Target], output: Output, interactive: bool) -> Result<Vec<Lease>> {
         ensure!(!targets.is_empty(), "Empty presentation demand");
         let mut db = self.inner().db();
         let tx = db.transaction()?;
@@ -358,8 +443,8 @@ impl Coordinator {
         for target in targets.iter().take(free.min(self.chapter_window())) {
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product) VALUES(?,?)",
-                params![job, output as i64],
+                "INSERT INTO leases(job,product,interactive) VALUES(?,?,?)",
+                params![job, output as i64, interactive],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
         }

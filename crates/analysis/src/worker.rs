@@ -36,7 +36,8 @@ type Candidate = (i64, [u8; 32], String);
 fn explicit_page(db: &Connection, after: &mut i64) -> Result<Option<Candidate>> {
     let mut statement = db.prepare(
         "SELECT j.id,j.source,j.engine,EXISTS(SELECT 1 FROM runnable r WHERE r.job=j.id)
-         FROM jobs j WHERE j.state='queued' AND j.id>? ORDER BY j.id LIMIT 128",
+         FROM jobs j WHERE j.state='queued' AND j.id>? AND NOT EXISTS(SELECT 1 FROM jobs busy
+             WHERE busy.source=j.source AND busy.engine=j.engine AND busy.state='running') ORDER BY j.id LIMIT 128",
     )?;
     let mut rows = statement.query([*after])?;
     while let Some(row) = rows.next()? {
@@ -48,10 +49,14 @@ fn explicit_page(db: &Connection, after: &mut i64) -> Result<Option<Candidate>> 
     Ok(None)
 }
 
-fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
+fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option<Batch>> {
+    let _admission = crate::timing::start(crate::timing::Stage::Admission);
     let mut after = 0;
     loop {
-        if inner.stop.load(Ordering::Acquire) || inner.pressure.load(Ordering::Acquire) {
+        if inner.stop.load(Ordering::Acquire)
+            || inner.pressure.load(Ordering::Acquire)
+            || (lane != 0 && !inner.parallel.load(Ordering::Acquire))
+        {
             return Ok(None);
         }
         let mut db = inner.db();
@@ -65,14 +70,34 @@ fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         ).optional()?;
         let visible = first.is_some();
+        let paused = inner.paused.load(Ordering::Acquire);
+        // Three preferred admissions leave a turn for the oldest ordinary work.
+        let priority = if first.is_none()
+            && !paused
+            && after == 0
+            && inner.priority_turns.load(Ordering::Relaxed) < 3
+        {
+            tx.query_row("SELECT j.id,j.source,j.engine FROM preferred_runnable p
+                JOIN jobs j ON j.id=p.job WHERE j.state='queued'
+                AND NOT EXISTS(SELECT 1 FROM jobs busy WHERE busy.source=j.source AND busy.engine=j.engine AND busy.state='running')
+                ORDER BY j.id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?
+        } else {
+            None
+        };
         let candidate = if let Some(first) = first {
             first
-        } else if shorter_than.is_some() {
+        } else if let Some(priority) = priority {
+            inner.priority_turns.fetch_add(1, Ordering::Relaxed);
+            priority
+        } else if shorter_than.is_some() || paused {
             return Ok(None);
         } else {
             let previous = after;
             match explicit_page(&tx, &mut after)? {
-                Some(first) => first,
+                Some(first) => {
+                    inner.priority_turns.store(0, Ordering::Relaxed);
+                    first
+                }
                 None if after > previous => continue,
                 None => return Ok(None),
             }
@@ -82,7 +107,7 @@ fn claim(inner: &Inner, shorter_than: Option<u64>) -> Result<Option<Batch>> {
             tx,
             candidate,
             visible,
-            shorter_than.is_some(),
+            shorter_than.is_some() || paused,
         )?));
     }
 }
@@ -149,7 +174,7 @@ fn claim_batch(
     })
 }
 
-pub(crate) fn run(inner: &Inner) -> Result<()> {
+pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
     loop {
         let seq = inner.sequence();
         if inner.stop.load(Ordering::Acquire) {
@@ -159,15 +184,15 @@ pub(crate) fn run(inner: &Inner) -> Result<()> {
             inner.wait(seq, Duration::from_secs(60));
             continue;
         }
-        let Some(batch) = claim(inner, None)? else {
+        let Some(batch) = claim(inner, None, lane)? else {
             inner.wait(seq, Duration::from_secs(60));
             continue;
         };
-        drive(inner, batch, true)?;
+        drive(inner, batch, true, lane)?;
     }
 }
 
-fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
+fn drive(inner: &Inner, batch: Batch, may_yield: bool, lane: usize) -> Result<()> {
     inner.notify();
     if batch.jobs.is_empty() {
         return Ok(());
@@ -175,18 +200,24 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
     let current = || {
-        if inner.stop.load(Ordering::Acquire) {
+        if !wanted.get() || inner.stop.load(Ordering::Acquire) {
             return false;
         }
         let epoch = inner.generation.load(Ordering::Acquire);
         if epoch != observed.get() {
             let db = inner.db();
-            wanted.set(
-                batch
-                    .jobs
-                    .iter()
-                    .any(|job| permitted(&db, job).unwrap_or(false)),
-            );
+            wanted.set(batch.jobs.iter().any(|job| {
+                permitted(&db, job).unwrap_or(false)
+                    && (!inner.paused.load(Ordering::Acquire)
+                        || (batch.jobs.len() == 1
+                            && db
+                                .query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM visible_runnable WHERE job=?)",
+                                    [job.id],
+                                    |r| r.get::<_, bool>(0),
+                                )
+                                .unwrap_or(false)))
+            }));
             observed.set(epoch);
         }
         wanted.get()
@@ -205,6 +236,7 @@ fn drive(inner: &Inner, batch: Batch, may_yield: bool) -> Result<()> {
         engine: batch.engine,
         alive: &alive,
         may_yield,
+        lane,
     };
     let result = batch.engine.execute(&execution, &batch.jobs);
     let (state, message) = if !current() {
@@ -263,7 +295,11 @@ fn open(
         let Some((raw, container)) = entry else { break };
         let path = decode_path(raw.clone())?;
         after = raw;
-        let verified = match VerifiedSource::open_while(&path, alive) {
+        let opened = {
+            let _verification = crate::timing::start(crate::timing::Stage::Verify);
+            VerifiedSource::open_while(&path, alive)
+        };
+        let verified = match opened {
             Ok(v) => v,
             Err(e) => {
                 last_error = Some(e);
@@ -277,6 +313,7 @@ fn open(
             replaced = true;
             continue;
         }
+        let _opening = crate::timing::start(crate::timing::Stage::Open);
         let source = MediaSource::from_file_while(verified.reader()?, alive)?;
         let codec = source
             .streams()
@@ -329,6 +366,7 @@ pub(crate) struct Execution<'a> {
     engine: &'a Engine,
     pub(crate) alive: &'a dyn Fn() -> bool,
     may_yield: bool,
+    lane: usize,
 }
 
 /// Digest-verified database input, scoped to the job that requested it.
@@ -350,6 +388,7 @@ impl Execution<'_> {
             "Adapter did not declare PCM input"
         );
         let (source, reader, seek_exact) = open(self.inner, spec, self.alive)?;
+        let _positioning = crate::timing::start(crate::timing::Stage::Open);
         let cursor = Cursor::new(&source, reader, seek_exact, first, self.alive)?;
         Ok((source, cursor))
     }
@@ -392,10 +431,10 @@ impl Execution<'_> {
 
     pub fn yield_shorter(&self, remaining_frames: u64) -> Result<()> {
         if self.may_yield
-            && let Some(short) = claim(self.inner, Some(remaining_frames))?
+            && let Some(short) = claim(self.inner, Some(remaining_frames), self.lane)?
         {
             // Park the decoder and accumulators. Only one nested pass uses the lane.
-            drive(self.inner, short, false)?;
+            drive(self.inner, short, false, self.lane)?;
         }
         Ok(())
     }
@@ -446,6 +485,7 @@ impl Execution<'_> {
         source: Option<&VerifiedSource>,
         products: Vec<(Output, Vec<u8>)>,
     ) -> Result<()> {
+        let _publication = crate::timing::start(crate::timing::Stage::Publish);
         ensure!((self.alive)(), "Analysis interrupted");
         for (product, data) in &products {
             ensure!(
@@ -506,6 +546,7 @@ mod tests {
                 engine: &engine,
                 alive: &|| true,
                 may_yield: false,
+                lane: 0,
             };
             let err = engine.execute(&execution, &[]).unwrap_err();
             assert!(

@@ -5,6 +5,7 @@ CREATE TEMP TABLE track_requests (
     recording INTEGER NOT NULL,
     request INTEGER NOT NULL,
     declared INTEGER NOT NULL DEFAULT 0,
+    rank INTEGER NOT NULL DEFAULT 5,
     PRIMARY KEY (catalog, recording, request)
 ) WITHOUT ROWID;
 CREATE INDEX temp.track_requests_by_request ON track_requests(request, recording);
@@ -22,6 +23,23 @@ END;
 CREATE TEMP TRIGGER observe_request_removed AFTER DELETE ON requests BEGIN
     DELETE FROM track_requests WHERE request=old.id;
 END;
+
+-- Keep a separate indexed lead for the live cell. Historical pages remain
+-- chronological. Progress writes do not maintain this index.
+CREATE INDEX temp.track_activity ON track_requests(catalog,recording,rank,request DESC);
+CREATE TEMP VIEW track_ranks AS
+    SELECT t.request,t.recording,CASE
+        WHEN NOT r.sealed THEN CASE
+            WHEN r.control='canceled' THEN 6
+            WHEN r.resolution_error IS NOT NULL THEN 3
+            WHEN r.control='paused' THEN 2
+            ELSE 1 END
+        ELSE CASE (SELECT s.state FROM member_status s WHERE s.request=t.request AND s.recording=t.recording)
+            WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2
+            WHEN 'fulfilled' THEN 5 WHEN 'canceled' THEN 6 ELSE 3 END
+        END AS rank
+    FROM track_requests t JOIN requests r ON r.id=t.request;
+UPDATE track_requests AS t SET rank=(SELECT v.rank FROM track_ranks v WHERE v.request=t.request AND v.recording=t.recording);
 
 CREATE TEMP TABLE request_ids(last INTEGER NOT NULL) STRICT;
 INSERT INTO request_ids SELECT coalesce(max(id),0) FROM requests;

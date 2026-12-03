@@ -30,6 +30,14 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
             "Unsupported analysis database"
         );
     }
+    // Additive execution preferences for existing analysis stores. This singleton
+    // also makes a released request relinquish its scheduling preference.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS execution_policy(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL,
+        parallel INTEGER NOT NULL, next_request INTEGER REFERENCES requests(id) ON DELETE SET NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO execution_policy VALUES(1,0,0,NULL);
+    CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;")?;
     tx.execute_batch(
         "DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
         UPDATE requests SET generation=generation+1 WHERE sealed=0;",
@@ -55,9 +63,10 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     ) UPDATE jobs SET obsolete=(id IN retired);
     UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE obsolete")?;
     tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS spectral_by_audio ON jobs(
-            json_extract(spec,'$.stream.scheme'),json_extract(spec,'$.stream.audio'),producer
-         ) WHERE engine='spectral' AND obsolete=0 AND json_valid(spec)
+        "DROP INDEX IF EXISTS spectral_by_audio;
+         CREATE INDEX IF NOT EXISTS manifest_by_audio ON jobs(
+            json_extract(spec,'$.stream.scheme'),json_extract(spec,'$.stream.audio')
+         ) WHERE obsolete=0 AND json_valid(spec)
            AND json_extract(spec,'$.explicit_stream') IS NULL",
     )?;
     tx.commit()?;

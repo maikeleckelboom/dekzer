@@ -387,7 +387,7 @@ fn shared_overview(
         trace.page_hits.fetch_add(1, Relaxed);
     }
     if page.is_none() && !cached_only {
-        let lease = coordinator.lease(&target, analysis_core::Output::WaveformOverview)?;
+        let lease = coordinator.interactive_overview(&target)?;
         loop {
             anyhow::ensure!(current(), "Waveform superseded");
             service_detail();

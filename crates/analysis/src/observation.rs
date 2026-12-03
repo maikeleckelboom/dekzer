@@ -1,7 +1,8 @@
 //! Metadata snapshots for the active profile. The writer owns the track
 //! index and fences the bounded live-demand copy for aggregate snapshots.
 use crate::{
-    Activity, ArtifactState, Coordinator, ENGINES, Output, RequestId, RequestInfo, Scope, Status,
+    Activity, ArtifactState, CatalogPreview, Coordinator, ENGINES, Output, RequestId, RequestInfo,
+    Scope, Status,
     reader::{self, ACTIVITY_COLUMNS, activity_row},
     requests, store,
 };
@@ -32,7 +33,16 @@ pub struct TrackObservation {
     pub next_before: Option<RequestId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
+pub struct TrackSummary {
+    pub key: TrackKey,
+    pub lead: Option<TrackRequest>,
+    /// Current producer manifests matching the indexed default stream and exact interval.
+    pub retained: Vec<Output>,
+    pub paused: bool,
+}
+
+#[derive(Debug, PartialEq)]
 pub struct TrackRequest {
     pub request: RequestId,
     pub output: Output,
@@ -44,7 +54,7 @@ pub struct TrackRequest {
     pub member: Option<MemberObservation>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct MemberObservation {
     pub activity: Activity,
     /// Metadata for the bound output. A payload read performs fresh checks.
@@ -52,7 +62,7 @@ pub struct MemberObservation {
     pub work: Option<WorkIdentity>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct WorkIdentity {
     /// Shared recipe row in this snapshot. Use TrackKey for track identity.
     pub job: i64,
@@ -64,6 +74,9 @@ pub struct WorkIdentity {
 
 #[derive(Debug)]
 pub struct RequestObservation {
+    pub paused: bool,
+    pub prioritized: bool,
+    pub label: Option<String>,
     pub request: RequestInfo,
     pub status: Status,
     pub members: Vec<MemberObservation>,
@@ -72,10 +85,19 @@ pub struct RequestObservation {
 
 #[derive(Debug)]
 pub struct GlobalObservation {
+    pub foreground_busy: bool,
     pub request_counts: Vec<RequestCount>,
     pub member_counts: Vec<MemberCount>,
     pub work_counts: Vec<WorkCount>,
     pub presentation_leases: u64,
+    pub paused: bool,
+    pub parallel: bool,
+    pub lane_limit: usize,
+    pub priority: Option<RequestId>,
+    pub payload_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub request_details: Vec<(Option<String>, Status)>,
+    pub storage_budget: u64,
     pub requests: Vec<RequestInfo>,
     pub next_after: Option<RequestId>,
 }
@@ -108,6 +130,52 @@ pub struct WorkCount {
 
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("observation.sql"))?;
+    // Each event targets a PK or indexed fan-out. Reuse the same projection
+    // at bootstrap and on changes. Never query request history during paint.
+    // A changed input can make its dependent request actionable again.
+    let affected = |job| {
+        format!("(request,recording) IN (
+        WITH RECURSIVE changed(id) AS (SELECT {job} UNION SELECT d.job FROM job_dependencies d JOIN changed c ON d.prerequisite=c.id)
+        SELECT m.request,m.recording FROM changed c JOIN members m ON m.job=c.id)")
+    };
+    let (work, committed, withdrawn) =
+        (affected("new.id"), affected("new.job"), affected("old.job"));
+    for (name, event, filter) in [
+        (
+            "declaration",
+            "AFTER INSERT ON track_requests",
+            "request=new.request AND recording=new.recording",
+        ),
+        (
+            "membership",
+            "AFTER UPDATE OF job,binding_state,canceled ON members",
+            "request=new.request AND recording=new.recording",
+        ),
+        (
+            "bound",
+            "AFTER INSERT ON members",
+            "request=new.request AND recording=new.recording",
+        ),
+        (
+            "control",
+            "AFTER UPDATE OF sealed,control,resolution_error ON requests",
+            "request=new.id",
+        ),
+        (
+            "work",
+            "AFTER UPDATE OF state ON jobs WHEN old.state<>new.state",
+            work.as_str(),
+        ),
+        ("committed", "AFTER INSERT ON artifacts", committed.as_str()),
+        ("withdrawn", "AFTER DELETE ON artifacts", withdrawn.as_str()),
+    ] {
+        db.execute_batch(&format!(
+            "CREATE TEMP TRIGGER track_rank_{name} {event} BEGIN
+            UPDATE track_requests SET rank=(SELECT v.rank FROM track_ranks v
+                WHERE v.request=track_requests.request AND v.recording=track_requests.recording)
+            WHERE {filter}; END;"
+        ))?;
+    }
     let mut pending = db.prepare("SELECT catalog,id,scope FROM requests WHERE NOT sealed")?;
     let mut rows = pending.query([])?;
     while let Some(row) = rows.next()? {
@@ -184,6 +252,23 @@ const TRACK_QUERY: &str = "WITH page AS MATERIALIZED (
         )
         SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
         FROM page p JOIN requests r ON r.id=p.request ORDER BY p.request DESC";
+
+const TRACK_LEAD: &str =
+    "SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
+    FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND recording=?
+    ORDER BY rank,request DESC LIMIT 1)";
+
+fn request_row(row: &Row<'_>) -> rusqlite::Result<TrackRequest> {
+    Ok(TrackRequest {
+        request: RequestId(row.get(0)?),
+        output: output(row, 1)?,
+        snapshot_millis: row.get(2)?,
+        sealed: row.get(3)?,
+        control: row.get(4)?,
+        resolution_error: row.get(5)?,
+        member: None,
+    })
+}
 
 fn track_member_query() -> String {
     format!(
@@ -270,17 +355,7 @@ impl Coordinator {
                     let mut requests = query
                         .query_map(
                             params![catalog, track, through, (page_size + 1) as i64],
-                            |row| {
-                                Ok(TrackRequest {
-                                    request: RequestId(row.get(0)?),
-                                    output: output(row, 1)?,
-                                    snapshot_millis: row.get(2)?,
-                                    sealed: row.get(3)?,
-                                    control: row.get(4)?,
-                                    resolution_error: row.get(5)?,
-                                    member: None,
-                                })
-                            },
+                            request_row,
                         )?
                         .collect::<rusqlite::Result<Vec<_>>>()?;
                     let next_before = next_page(&mut requests, page_size, |row| row.request);
@@ -297,6 +372,62 @@ impl Coordinator {
                 })
                 .collect::<Result<_>>()?
         };
+        Ok(Observation { sequence, data })
+    }
+
+    /// One presentation read for the visible rows. Look up one activity lead
+    /// independently of request age, and read artifact markers without BLOBs.
+    pub fn observe_summary(
+        &self,
+        catalog: [u8; 16],
+        tracks: &[(i64, Option<CatalogPreview>)],
+    ) -> Result<Observation<Vec<TrackSummary>>> {
+        ensure!(
+            tracks.len() <= TRACK_OBSERVATION_WINDOW,
+            "Track observation window is too large"
+        );
+        let sequence = self.sequence();
+        self.inner().healthy()?;
+        let db = self.inner().db();
+        let paused = self.paused();
+        let mut lead = db.prepare_cached(TRACK_LEAD)?;
+        let mut activity = db.prepare_cached(&track_member_query())?;
+        let mut manifests = crate::previews::CatalogManifests::new(&db)?;
+        let mut data = Vec::with_capacity(tracks.len());
+        for (track, revision) in tracks {
+            let mut first = lead
+                .query_row(params![catalog, track], request_row)
+                .optional()?;
+            if let Some(request) = &mut first {
+                request.member = activity
+                    .query_row(params![request.request.0, track], member)
+                    .optional()?;
+            }
+            let mut retained = Vec::new();
+            if let Some(key) = revision
+                && let Some(spec) = manifests.resolve(key)?
+            {
+                for engine in ENGINES {
+                    let recipe = store::recipe_key(&spec, engine.outputs[0])?;
+                    let mut products = db.prepare_cached(
+                        "SELECT a.product FROM jobs j JOIN artifacts a ON a.job=j.id
+                        WHERE j.key=? AND j.obsolete=0 AND j.state<>'outdated' ORDER BY a.product",
+                    )?;
+                    for product in products.query_map([recipe], |r| output(r, 0))? {
+                        retained.push(product?);
+                    }
+                }
+            }
+            data.push(TrackSummary {
+                key: TrackKey {
+                    catalog,
+                    track: *track,
+                },
+                lead: first,
+                retained,
+                paused,
+            });
+        }
         Ok(Observation { sequence, data })
     }
 
@@ -337,6 +468,9 @@ impl Coordinator {
                 row.activity.recording
             });
             Ok(RequestObservation {
+                paused: self.paused(),
+                prioritized: db.query_row("SELECT next_request IS ? FROM execution_policy", [id.0], |r| r.get(0))?,
+                label: request_label(db, id)?,
                 request,
                 status,
                 members,
@@ -350,8 +484,23 @@ impl Coordinator {
         &self,
         after: Option<RequestId>,
     ) -> Result<Observation<GlobalObservation>> {
+        self.global_page(after, false)
+    }
+
+    pub fn observe_recent(
+        &self,
+        before: Option<RequestId>,
+    ) -> Result<Observation<GlobalObservation>> {
+        self.global_page(before, true)
+    }
+
+    fn global_page(
+        &self,
+        cursor: Option<RequestId>,
+        newest: bool,
+    ) -> Result<Observation<GlobalObservation>> {
         self.aggregate_observation(true, |db| {
-            let mut requests = requests::list(db, after, REQUEST_OBSERVATION_PAGE + 1)?;
+            let mut requests = requests::page(db, cursor, REQUEST_OBSERVATION_PAGE + 1,newest)?;
             let next_after = next_page(&mut requests, REQUEST_OBSERVATION_PAGE, |row| row.id);
             let request_counts = db
                 .prepare_cached(
@@ -403,7 +552,17 @@ impl Coordinator {
             let presentation_leases = db.query_row("SELECT count(*) FROM leases", [], |row| {
                 row.get::<_, i64>(0)
             })? as u64;
+            let (paused, parallel, priority) = db.query_row("SELECT paused,parallel,next_request FROM execution_policy", [], |r| Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<i64>>(2)?.map(RequestId))))?;
+            let payload_bytes: i64 = db.query_row("SELECT coalesce((SELECT sum(length(data)) FROM artifacts),0)
+                + coalesce((SELECT sum(length(data)) FROM stem_chunks),0)", [], |r| r.get(0))?;
+            let request_details = requests.iter().map(|r| Ok((request_label(db, r.id)?,store::status(db,r.id)?))).collect::<Result<_>>()?;
+            let reclaimable_bytes: i64 = db.query_row("SELECT coalesce(sum(length(a.data) +
+                CASE WHEN a.product=3 THEN coalesce((SELECT sum(length(data)) FROM stem_chunks s WHERE s.job=a.job),0)
+                ELSE 0 END),0) FROM artifacts a WHERE NOT EXISTS(SELECT 1 FROM interests i WHERE i.job=a.job AND i.product=a.product)",[],|r|r.get(0))?;
             Ok(GlobalObservation {
+                foreground_busy:self.foreground_busy(), request_details, reclaimable_bytes: reclaimable_bytes as u64,
+                paused, parallel, priority, lane_limit: self.inner().limits.cpu_lanes,
+                payload_bytes: payload_bytes as u64, storage_budget: self.inner().limits.storage_bytes,
                 request_counts,
                 member_counts,
                 work_counts,
@@ -413,6 +572,13 @@ impl Coordinator {
             })
         })
     }
+}
+
+fn request_label(db: &Connection, id: RequestId) -> Result<Option<String>> {
+    Ok(db
+        .prepare_cached("SELECT label FROM request_labels WHERE request=?")?
+        .query_row([id.0], |r| r.get(0))
+        .optional()?)
 }
 
 fn next_page<T, K>(rows: &mut Vec<T>, size: usize, key: impl FnOnce(&T) -> K) -> Option<K> {
@@ -488,7 +654,8 @@ mod tests {
 
         let page = || steps(&db, TRACK_QUERY, params![catalog, 7, i64::MAX, 1], 1);
         let member = || steps(&db, &track_member_query(), params![1, 7], 1);
-        let (page_steps, member_steps) = (page()?, member()?);
+        let lead = || steps(&db, TRACK_LEAD, params![catalog, 7], 1);
+        let (page_steps, member_steps, lead_steps) = (page()?, member()?, lead()?);
         db.execute(
             "WITH RECURSIVE seq(id) AS (SELECT 2 UNION ALL SELECT id+1 FROM seq WHERE id<8192)
              INSERT INTO requests(id,token,catalog,product)
@@ -502,6 +669,7 @@ mod tests {
         )?;
         assert!(page()? <= page_steps * 2);
         assert!(member()? <= member_steps * 2);
+        assert!(lead()? <= lead_steps * 2);
         Ok(())
     }
 }

@@ -60,6 +60,94 @@ fn wait(c: &Coordinator, id: RequestId, test: impl Fn(&Status) -> bool) -> Resul
     }
 }
 #[test]
+fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("track.au");
+    audio(&path, 96000, 1)?;
+    let source = media_core::VerifiedSource::open(&path)?;
+    let target = Target::bind(&path, None, CueSpan::default())?;
+    let revision = CatalogPreview::new(
+        source.audio_revision().scheme(),
+        *source.audio_revision().as_bytes(),
+        CueSpan::default(),
+    );
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Default::default())?;
+    c.set_paused(true)?;
+    let old = submit(&c, "earlier", 7, &target, Output::SpectralSummary)?;
+    let lease = c.interactive_overview(&target)?;
+    let newer = submit(&c, "newer", 7, &target, Output::WaveformOverview)?;
+    wait(&c, newer, |s| s.fulfilled == 1)?;
+    drop(lease);
+    c.set_pressure(true);
+    c.set_pressure(false);
+    let inspect = |c: &Coordinator| -> Result<_> {
+        Ok(c.observe_summary(CATALOG, &[(7, Some(revision.clone()))])?
+            .data
+            .remove(0))
+    };
+    let row = inspect(&c)?;
+    assert!(row.paused);
+    assert_eq!(row.lead.unwrap().request, old);
+    assert!(row.retained.contains(&Output::WaveformOverview));
+    assert_eq!(c.activity(old, None, 1)?[0].attempt, 0);
+    c.set_parallel(true)?;
+    drop(c);
+    let c = Coordinator::open(&profile, Default::default())?;
+    assert!(c.paused() && c.observe_global(None)?.data.parallel);
+    c.release(newer)?;
+    assert!(inspect(&c)?.retained.contains(&Output::WaveformOverview));
+    c.set_paused(false)?;
+    wait(&c, old, |s| s.fulfilled == 1)?;
+    assert!(inspect(&c)?.retained.contains(&Output::SpectralSummary));
+    Ok(())
+}
+
+#[test]
+fn promoted_request_admits_its_missing_input_before_ordinary_backlog() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let c = Coordinator::open(
+        dir.path(),
+        Limits {
+            chapter_window: 1,
+            ..Default::default()
+        },
+    )?;
+    c.set_pressure(true);
+    let mut ids = Vec::new();
+    for i in 1..=6 {
+        let path = dir.path().join(format!("{i}.au"));
+        audio(&path, 16000, i)?;
+        let target = Target::bind(&path, None, CueSpan::default())?;
+        let output = if i == 6 {
+            Output::SpectralSummary
+        } else {
+            Output::SpectralPreview
+        };
+        ids.push(submit(
+            &c,
+            &format!("track-{i}"),
+            i.into(),
+            &target,
+            output,
+        )?);
+    }
+    let next = ids[5];
+    c.prioritize(next)?;
+    c.set_pressure(false);
+    for id in ids {
+        wait(&c, id, |s| s.fulfilled == 1)?;
+    }
+    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let first: i64 = db.query_row("SELECT job FROM artifacts ORDER BY id LIMIT 1", [], |r| {
+        r.get(0)
+    })?;
+    let prerequisite:i64=db.query_row("SELECT d.prerequisite FROM members m JOIN job_dependencies d ON d.job=m.job WHERE m.request=?",[next.0],|r|r.get(0))?;
+    assert_eq!(first, prerequisite);
+    Ok(())
+}
+
+#[test]
 fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()> {
     let d = tempfile::tempdir()?;
     let media = d.path().join("disc.au");
@@ -722,6 +810,15 @@ fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable(
             .is_err()
     );
     assert_eq!(c.status(fresh.id)?.unavailable, 1);
+    let before_pause = c.request(fresh.id)?.generation;
+    c.control(fresh.id, Control::Pause)?;
+    assert!(
+        c.reconcile_if_current(fresh.id, CATALOG, &[member(2)], before_pause)
+            .is_err()
+    );
+    assert!(c.finish_retry(fresh.id, before_pause).is_err());
+    assert_eq!(c.request(fresh.id)?.control, "paused");
+    c.control(fresh.id, Control::Resume)?;
     c.reconcile_page(fresh.id, CATALOG, &[member(2), member(3)])?;
     assert_eq!(c.status(fresh.id)?.fulfilled, 3);
     drop(c);

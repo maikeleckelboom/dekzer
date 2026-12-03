@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 pub const MEMBER_PAGE: usize = 256;
+pub const SELECTION_LIMIT: usize = 4096;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,7 +32,7 @@ impl Scope {
                 ids.sort_unstable();
                 ids.dedup();
                 ensure!(
-                    !ids.is_empty() && ids.len() <= 4096,
+                    !ids.is_empty() && ids.len() <= SELECTION_LIMIT,
                     "Selection must contain 1 to 4096 distinct tracks"
                 );
             }
@@ -67,7 +68,7 @@ pub struct Submission {
     pub sealed: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RequestInfo {
     pub id: RequestId,
     pub token: String,
@@ -162,6 +163,31 @@ impl Coordinator {
     pub fn requests(&self, after: Option<RequestId>, limit: usize) -> Result<Vec<RequestInfo>> {
         list(&self.inner().db(), after, limit)
     }
+    /// One outstanding scope for the desktop resolver. Preference changes
+    /// affect admission without moving or dropping any earlier request.
+    pub fn pending_scope(
+        &self,
+        catalog: [u8; 16],
+        preferred_only: bool,
+        excluded: Option<RequestId>,
+    ) -> Result<Option<RequestInfo>> {
+        let db = self.inner().db();
+        Ok(db.query_row(&format!("SELECT {COLUMNS} FROM requests WHERE catalog=?1 AND NOT sealed AND id IS NOT ?3
+            AND (NOT ?2 OR id=(SELECT next_request FROM execution_policy)) AND control='active' AND resolution_error IS NULL
+            ORDER BY id IS (SELECT next_request FROM execution_policy) DESC,id LIMIT 1"),
+            params![catalog,preferred_only,excluded.map(|id|id.0)], from_row).optional()?)
+    }
+
+    pub fn label_request(&self, id: RequestId, label: &str) -> Result<()> {
+        let label = &label[..label.floor_char_boundary(label.len().min(1024))];
+        self.inner().db().execute(
+            "INSERT OR IGNORE INTO request_labels VALUES(?,?)",
+            params![id.0, label],
+        )?;
+        self.inner().notify();
+        Ok(())
+    }
+
     /// Start a fresh resolution generation or return the sealed request. A new
     /// resolver for the same unsealed token fences an older catalog snapshot.
     pub fn begin_scope(
@@ -312,6 +338,26 @@ impl Coordinator {
         catalog: [u8; 16],
         members: &[ResolvedMember],
     ) -> Result<()> {
+        self.reconcile(id, catalog, members, None)
+    }
+
+    pub fn reconcile_if_current(
+        &self,
+        id: RequestId,
+        catalog: [u8; 16],
+        members: &[ResolvedMember],
+        generation: i64,
+    ) -> Result<()> {
+        self.reconcile(id, catalog, members, Some(generation))
+    }
+
+    fn reconcile(
+        &self,
+        id: RequestId,
+        catalog: [u8; 16],
+        members: &[ResolvedMember],
+        generation: Option<i64>,
+    ) -> Result<()> {
         ensure!(
             members.len() <= MEMBER_PAGE,
             "Reconciliation page exceeds the page limit"
@@ -320,8 +366,8 @@ impl Coordinator {
         let tx = db.transaction()?;
         let r = info(&tx, id)?;
         ensure!(
-            r.sealed && r.catalog == catalog,
-            "Request belongs to another catalog or is unsealed"
+            r.sealed && r.catalog == catalog && generation.is_none_or(|g| g == r.generation),
+            "Request belongs to another catalog, is unsealed, or was superseded"
         );
         for member in members {
             // Read eligibility before registering a newly observed path. A bind
@@ -354,14 +400,31 @@ pub(crate) fn list(
     after: Option<RequestId>,
     limit: usize,
 ) -> Result<Vec<RequestInfo>> {
+    page(db, after, limit, false)
+}
+
+pub(crate) fn page(
+    db: &Connection,
+    cursor: Option<RequestId>,
+    limit: usize,
+    newest: bool,
+) -> Result<Vec<RequestInfo>> {
     ensure!(
         (1..=MEMBER_PAGE).contains(&limit),
         "Invalid request page size"
     );
-    let mut stmt = db.prepare(&format!(
-        "SELECT {COLUMNS} FROM requests WHERE id>? ORDER BY id LIMIT ?"
+    let (comparison, order, initial) = if newest {
+        ("<", "DESC", i64::MAX)
+    } else {
+        (">", "ASC", 0)
+    };
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM requests WHERE id{comparison}? ORDER BY id {order} LIMIT ?"
     ))?;
     Ok(stmt
-        .query_map(params![after.map_or(0, |v| v.0), limit as i64], from_row)?
+        .query_map(
+            params![cursor.map_or(initial, |v| v.0), limit as i64],
+            from_row,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
