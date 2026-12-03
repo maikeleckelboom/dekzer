@@ -27,7 +27,9 @@ Use the request ID printed by `submit`. PowerShell's pipeline waits for the Wind
 
 Use `owner disc ALBUM` or `owner release ALBUM` to translate a current catalog album navigation ID. A detached owner or unregistered collection produces a visible scope resolution error.
 
-Outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the mean power per spectral band from the committed preview and schedules that prerequisite when needed. A regional separator request such as `submit audition stems region 17 48000 96000` analyzes source frames 48,000 through 95,999 of track 17. On a CUE chapter the clock starts at its own first frame. Unsupported regional lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
+Use `all` with any whole-track scope to submit the production track products together. The receipt identifies the first product request. Each entry in `list` includes its batch ID. Run, pause, resume, prioritize, retry, cancel and release operate on the stored batch from any of its product request IDs. Status and activity describe the specified product. A paused workload defers new binding until execution resumes.
+
+Individual outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the mean power per spectral band from the committed preview and schedules that prerequisite when needed. A regional separator request such as `submit audition stems region 17 48000 96000` analyzes source frames 48,000 through 95,999 of track 17. On a CUE chapter the clock starts at its own first frame. Unsupported regional lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
 
 ## Observing and controlling work
 
@@ -36,6 +38,8 @@ Outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the
 - `pause ID`, `resume ID` and `cancel ID` change durable request state. `retry ID` rechecks unresolved and obsolete members of the sealed snapshot against the same catalog and binds them to current producers. `recover` resolves interrupted active scopes. `release ID` removes the request and its retention pins.
 - `workload pause` and `workload resume` persist the discretionary workload policy. `run ID` returns the current status when globally paused. `workload single` and `workload parallel` choose admission effort within the configured CPU lane limit. `prioritize ID` advances an active request and its missing inputs. Request-specific Pause, Resume and Cancel retain their own ownership.
 - Mutation and execution require the profile's exclusive analysis worker. Close a desktop session using that profile before running a mutating command. The CLI leaves workspace settings and the library database alone.
+
+The coordinator upgrades its own v3 analysis store to v4 in one transaction. Existing owners, artifacts and recipes retain their identities. Earlier executors refuse the new version because they cannot honor batch controls or a pending retry. The catalog schema stays the same.
 
 ## Catalog boundary
 

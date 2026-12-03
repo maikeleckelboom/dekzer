@@ -101,7 +101,7 @@ def main():
     parser.add_argument("catalog", type=Path, help="Existing isolated library.sqlite3")
     parser.add_argument("profile", type=Path, help="A new, dedicated output directory")
     parser.add_argument("ids", nargs="+", type=int)
-    parser.add_argument("--product", choices=("preview", "overview", "summary"), default="preview")
+    parser.add_argument("--product", choices=("all", "separate", "preview", "overview", "summary"), default="preview")
     parser.add_argument("--lanes", type=int, choices=(1, 2))
     args = parser.parse_args()
     exe, profile = args.exe.resolve(strict=True), args.profile.resolve()
@@ -120,12 +120,17 @@ def main():
     stats = dict(binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), product=args.product,
                  tracks=count, audio_seconds=duration, lanes=args.lanes or 1)
     for cache in ("cold", "restart"):
-        submit = invoke(exe, profile, "submit", cache, args.product, "selection", *map(str, args.ids))
+        products = ("preview", "overview", "summary") if args.product == "separate" else (args.product,)
+        receipts = [invoke(exe, profile, "submit", f"{cache}-{product}", product, "selection", *map(str, args.ids))
+                    for product in products]
+        submit = receipts[-1]
         run = invoke(exe, profile, "run", str(submit["result"][0]["id"]), sample=True)
         with sqlite3.connect(profile / "analysis.sqlite3") as db:
             attempts = db.execute("SELECT sum(attempt) FROM jobs").fetchone()[0]
             digests = sorted(hashlib.sha256(r[0]).hexdigest() for r in db.execute("SELECT data FROM artifacts"))
-        stats[cache] = dict(submit=submit, run=run, attempts=attempts, artifact_sha256=digests)
+        stats[cache] = dict(submit=submit, submissions=receipts, run=run, attempts=attempts, artifact_sha256=digests)
+        if args.product in ("all", "separate"):
+            assert len(digests) == 3 * count, f"Missing track products: {profile}"
         if cache == "restart":
             assert attempts == stats["cold"]["attempts"] and digests == stats["cold"]["artifact_sha256"]
         (profile / "measurements.json").write_text(json.dumps(stats, indent=2))

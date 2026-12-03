@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import traceback
+from threading import Event, Thread
 
 from benchmark_analysis import load_arguments, load_sample, seed_load
 from private_desktop import run, verify_worker
@@ -225,6 +226,8 @@ def measure(args):
             inputs.append((qpc, message, x, height))
             return qpc
 
+        overlaps = {}
+
         def gesture(name, start, end, rate=240, count=360):
             if foreground and user32.GetForegroundWindow() != hwnd:
                 raise RuntimeError("The test player lost foreground focus")
@@ -240,8 +243,31 @@ def measure(args):
                 waypoints = [start, .89, .14, .72]
                 f = waypoints[leg] + (waypoints[leg + 1] - waypoints[leg]) * (step + 1) / (count // 3)
                 post(0x200, x_at(f), y - (round(160 * player.dpi) if leg == 1 else 0))
-            drive(rate, count / rate, move)
-            release = post(0x202, x_at(end), y)
+            samples = []
+            stop = Event()
+            def sample():
+                while not stop.wait(.075):
+                    samples.append((performance_counter(), load_sample(args), performance_counter()))
+            sampling = args.analysis_tracks and count >= 360
+            if sampling:
+                worker = Thread(target=sample)
+                worker.start()
+            try:
+                drive(rate, count / rate, move)
+                release = post(0x202, x_at(end), y)
+            finally:
+                stop.set()
+                if sampling:
+                    worker.join()
+            if sampling:
+                samples = [s for s in samples if down <= s[0] <= s[2] <= release]
+                overlaps[name] = samples
+                (out / "analysis-overlap.json").write_text(json.dumps(overlaps))
+                progress = {}
+                for _, jobs, _ in samples:
+                    for job, completed in jobs:
+                        progress.setdefault(job, set()).add(completed)
+                assert any(len(values) > 1 for values in progress.values()), f"No analysis progress observed during {name}"
             phases.append(dict(name=name, down=down, up=release, captured=captured))
             time.sleep(.35)
 
@@ -285,14 +311,9 @@ def measure(args):
         gesture("zoomed-inspecting", .73, .41)
         click(app, "Pause")
         wait_for(app, "Play")
-        under_load = [load_sample(args)]
         for i in range(3):
             gesture(f"short-{i}", .28 + .02 * i, .66 - .02 * i, count=6)
 
-        if args.analysis_tracks:
-            under_load.append(load_sample(args))
-            (out / "analysis-overlap.json").write_text(json.dumps(under_load))
-            assert any(under_load), "The short gestures did not overlap the specified analysis"
         # Verify the actual rendered seek line independently of event counts.
         # PrintWindow readback has its own cost. Keep it outside the pacing run.
         dx, dy = client_offset(hwnd)

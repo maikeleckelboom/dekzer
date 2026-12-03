@@ -13,7 +13,7 @@ The row names the product and shows the producer’s percentage when it has a to
 | Prepare an entire CD, release, playlist, collection or library | The named scope’s menu | Its catalog identity. A search or collapsed group leaves the complete named scope intact. |
 | Prepare something next | **Prepare Preview Next** in a preparation menu, or **Prepare next** in an unfinished request | The selected request and any missing prerequisite. |
 
-Choose the product you need. **Prepare** uses the current source, exact interval and engine recipe and reuses compatible results. **Retry** rechecks failed or outdated members of a sealed request. A newer control can supersede an in-flight retry. Deliberately rerunning an identical, valid computation and protecting future user-authored analysis corrections are separate future capabilities.
+Choose **Analyze All** in the intended scope’s preparation menu, or in the inspector for one track. It requests waveform preview, waveform overview and spectral summary. Each batch freezes its product list at admission and binds one catalog snapshot. The Analysis panel shows a request for each product with the batch number. Open one to see completed products across the sealed batch. Its controls act on the batch. An independently submitted request keeps its own controls and retention. Individual products remain available in the same menus. **Prepare** uses the current source, exact interval and engine recipe and reuses compatible results. **Retry** records durable intent and returns control to the panel while the resolver rechecks failed or outdated members of the sealed request. Global pause and playback pressure also govern this work. A request pause preserves a pending retry through restart. Cancel withdraws it. Deliberately rerunning an identical, valid computation and protecting future user-authored analysis corrections are separate future capabilities.
 
 A new request gets a durable receipt before source binding. A named scope resolves on a worker from a consistent catalog snapshot. Membership freezes when the request seals. An interrupted, unsealed scope can take a fresh snapshot after restart. Once sealed, a later playlist edit or a closed browser leaves its membership intact. The resolver currently finishes binding a scope before admitting its jobs. Large uncached scopes can therefore spend appreciable time resolving before the first chapter appears.
 
@@ -27,7 +27,26 @@ A track in two requests counts twice in request totals. The separate active comp
 
 The default admits one preparation batch at a time. **Prepare in parallel** adds a second CPU lane within the profile limit. Ordinary waveform batches on one source share a decoder and retain chapter-specific accumulators. A completed chapter publishes before longer siblings finish. A long spectral pass can park at a checked boundary for interactive or promoted work. After three preferred admissions, ordinary FIFO work has a turn. An independent resolver slot can accept a promoted scope while a large earlier request is binding. No analysis work was added to the audio callback. [Coordinator and observation contracts](analysis-observation-frontend.md)
 
-## Windows measurements
+## Engineering closeout
+
+On the production Windows build, Analyze All and three separate product requests on the reviewed build produced identical bytes for all 54 artifacts. Both configurations used two lanes, a fresh analysis store, the same previously read media and 18 distinct tracks covering 71.4 minutes. The comparison submitted every product before starting the executor. The CLI clocks include process startup. The first-product time in the last row adds the measured binding and execution phases.
+
+| Measurement | Three reviewed submissions | Analyze All |
+| --- | ---: | ---: |
+| Submission through verified sealing | 3.10–3.17 s | 1.10–1.11 s |
+| Process bytes read during submission | 2.72 GB | 0.91 GB |
+| First product after executor start | 417–418 ms | 417–442 ms |
+| Execution through all 54 products | 4.50–4.55 s | 4.54–4.61 s |
+| Peak executor working set | 26.6–27.1 MiB | 26.5–26.8 MiB |
+| Submission through first product | 3.52–3.58 s | 1.53–1.55 s |
+
+Analyze All bound each source once for the batch. Each of the 18 tracks required one waveform recipe for preview and overview and one summary recipe using the committed preview. The two-lane batch completed about 3.9 tracks per execution second. With the default single lane it took 6.96 s. Restart and resubmission preserved all payload digests and the 36 attempts. The warm executor exited in 59–60 ms after fresh submission and binding. A 58:54 MP3, a three-file musical FLAC CUE release and a separate mixed-rate CUE fixture also completed and reused all products on restart. A missing source left one of two tracks available across all three products. Restoring the file, retrying under global pause, canceling, and retrying through another product request recovered the original sealed membership.
+
+In a private 144-DPI desktop, a 19-entry playlist produced 54 products for its 18 distinct tracks. The same playlist filtered to one track produced exactly three retained product memberships with no additional attempts. Dispatch to an Analyze All receipt took 16.2 ms, cancellation took 12.6 ms and global pause reached zero running jobs in 20.7 ms. A failed physical-folder catalog read recovered in place. A separate whole-library run acknowledged 2,317 tracks’ scope in 34 ms. The first 128 bindings appeared 5.54 s after resume. Pause persisted in 6 ms and cancel in 16 ms. The process peaked at 107.7 MiB. This run ended during binding. Named scopes still finish binding before execution. Sharing that pass reduces startup cost while preserving the existing snapshot and restart contract.
+
+During each of four sustained 240 Hz waveform gestures, 16–18 samples fell inside the pointer hold and recorded advancing source-frame counters for the specified 96-chapter background workload. Median presentation intervals were 4.16–4.18 ms, the longest interval was 9.05 ms, and there were zero seeks during the holds. Released positions agreed within 0.001 physical pixel. In the 24-trigger cross-file cue burst, pointer dispatch to renderer PCM was 10.00 ms p95 idle and 10.32 ms p95 loaded. Both runs matched all 34 checked stereo frames and recorded zero underruns, endpoint xruns and trace drops. These are measurements of one machine with a silent endpoint. [Build identities, timings and per-gesture overlap](evidence/analysis-experience/closeout.json)
+
+## Original Windows measurements
 
 The comparison used an AMD Ryzen 7 8845HS with 8 cores and 16 logical processors, 32 GB installed memory, Radeon 780M display graphics and an RTX 4060 Laptop GPU. The native desktop ran at 2560 × 1600, 240 Hz and 144 DPI. Each preparation run used a fresh analysis store, the same isolated catalog and previously read media on the same machine. The integrated Cue Points build is the baseline. Runs alternated between baseline, single-lane and parallel candidates. The qualification binary records worker stages. The production binary omits these counters.
 
@@ -53,22 +72,22 @@ The private Windows journey prepared a filtered 19-entry playlist with 18 distin
 
 On a separate silent desktop run, a two-lane workload prepared 96 chapters on four Thunderdome MP3 CD images while the player triggered prepared cues on a multi-file FLAC CD. The process read separate physical sources for the two cue destinations. Every one of the 34 rendered stereo frames matched a linear FFmpeg decode. There were zero cue underruns, endpoint xruns and trace drops. The silent endpoint requested 480 frames at 48 kHz. In the 24-trigger burst, pointer dispatch to renderer PCM measured **10.6 ms p95, 11.0 ms max idle**, and **11.6 ms p95, 17.2 ms max loaded**. The loaded repeats spanned 9.7–13.0 ms p95 and 9.9–17.2 ms maximum. The loaded tails merit continued measurement as heavier engines arrive. The silent renderer and reported endpoint timing do not measure physical audible response.
 
-The 240 Hz waveform journey matched 1,447 submitted presentations to input positions. Across four sustained gestures the median preview interval was 4.16–4.19 ms and the slowest interval was 9.53 ms. The transport issued zero seeks during a held preview and committed the released position within 0.001 physical pixel. The delivered build repeated the test with 1,386 matched presentations, 4.16–4.21 ms median intervals, an 11.01 ms slowest sustained interval and zero seeks during held previews. These measurements cover application presentation calls and checked rendered pixels. Illumination timing and other machines remain unmeasured.
+The original waveform runs sampled background jobs around the short gestures only. Their sustained-gesture measurements establish presentation timing with a workload submitted. Per-gesture overlap was not recorded. The 240 Hz waveform journey matched 1,447 submitted presentations to input positions. Across four sustained gestures the median preview interval was 4.16–4.19 ms and the slowest interval was 9.53 ms. The transport issued zero seeks during a held preview and committed the released position within 0.001 physical pixel. The delivered build repeated the test with 1,386 matched presentations, 4.16–4.21 ms median intervals, an 11.01 ms slowest sustained interval and zero seeks during held previews. These measurements cover application presentation calls and checked rendered pixels. Illumination timing and other machines remain unmeasured.
 
 [Qualification measurements](evidence/analysis-experience/results.json) · [Inline progress](evidence/analysis-experience/progress.webp) · [Row inspector](evidence/analysis-experience/inspector.webp) · [Compact management panel](evidence/analysis-experience/compact.webp)
 
 ## Repeating the measurements
 
-Use a separate release target for the qualification executable and an unused output directory for each run. The scripts take a read-only SQLite backup of an isolated current-schema catalog. Select track IDs whose cataloged sources are available. The interaction workload verifies that the requested jobs are actually running during the measurement.
+Use a separate release target for the qualification executable and an unused output directory for each run. The scripts take a read-only SQLite backup of an isolated current-schema catalog. Select track IDs whose cataloged sources are available. The sustained waveform journey samples the requested jobs while each pointer gesture is held and requires a producer’s completed count to advance.
 
 ```powershell
-python -B tools/benchmark_analysis.py $exe $fixtureCatalog $newProfile 1 2 3 --product preview --lanes 2
+python -B tools/benchmark_analysis.py $exe $fixtureCatalog $newProfile 1 2 3 --product all --lanes 2
 python -B tools/qualify_analysis.py $qualifier $fixtureCatalog $newJourney 1 2 3
 python -B tools/qualify_cue_latency.py $qualifier $multiFileCue $cueJourney --disc --cross-source --count 10 --burst --analysis-catalog $fixtureCatalog --analysis-tracks $loadTrackIds
 python -B tools/qualify_overview_latency.py $qualifier $multiFileCue $waveJourney --disc --analysis-catalog $fixtureCatalog --analysis-tracks $loadTrackIds
 ```
 
-Pass `--capture-progress` to the inspection journey with a long recording to exercise determinate progress. Set `DEKZER_ANALYSIS_TIMINGS=1` for worker timings with the qualification executable. The native scripts use the private desktop and silent output. Qualification keeps media, full paths and test profiles outside source control.
+Use `--product separate` to benchmark the same three outputs as individual requests on the reviewed executable. Pass `--capture-progress` to the inspection journey with a long recording to exercise determinate progress. Set `DEKZER_ANALYSIS_TIMINGS=1` for worker timings with the qualification executable. The native scripts use the private desktop and silent output. Qualification keeps media, full paths and test profiles outside source control.
 
 ## Product references
 

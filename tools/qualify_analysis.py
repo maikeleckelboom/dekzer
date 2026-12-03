@@ -100,22 +100,22 @@ def journey(args):
         wait_for(app, "Prepare 1 Filtered Track", role="MenuItem")
         hwnd, submenu = wait_for(app, "Prepare Entire Playlist", role="MenuItem")
         hover(hwnd, submenu.x, submenu.y)
-        timed_action("Waveform preview", "MenuItem", lambda: rows("SELECT count(*) FROM requests") == [(1,)])
+        timed_action("Analyze All", "MenuItem", lambda: rows("SELECT count(*) FROM requests") == [(3,)])
         assert rows("SELECT count(*) FROM jobs") == [(0,)]
         click(app, anchor, role="Button")
         click(app, "Prepare Spectral summary", role="Button")
-        until(lambda: rows("SELECT count(*) FROM requests") == [(2,)], message="overlapping track admission")
-        click(app, "Open request 2 for Spectral summary", role="Button")
-        click(app, "Pause for request 2", role="Button")
-        until(lambda: rows("SELECT control FROM requests WHERE id=2") == [("paused",)], message="request pause")
-        click(app, "Resume for request 2", role="Button")
-        until(lambda: rows("SELECT control FROM requests WHERE id=2") == [("active",)], message="request resume")
+        until(lambda: rows("SELECT count(*) FROM requests") == [(4,)], message="overlapping track admission")
+        click(app, "Open request 4 for Spectral summary", role="Button")
+        click(app, "Pause for request 4", role="Button")
+        until(lambda: rows("SELECT control FROM requests WHERE id=4") == [("paused",)], message="request pause")
+        click(app, "Resume for request 4", role="Button")
+        until(lambda: rows("SELECT control FROM requests WHERE id=4") == [("active",)], message="request resume")
         assert rows("SELECT paused FROM execution_policy") == [(1,)]
-        timed_action("Cancel for request 2", "Button", lambda: rows("SELECT control FROM requests WHERE id=2") == [("canceled",)])
-        click(app, "Retry for request 2", role="Button")
-        until(lambda: rows("SELECT control FROM requests WHERE id=2") == [("active",)], message="retry")
-        click(app, "Prepare next for request 2", role="Button")
-        until(lambda: rows("SELECT next_request FROM execution_policy") == [(2,)], message="priority")
+        timed_action("Cancel for request 4", "Button", lambda: rows("SELECT control FROM requests WHERE id=4") == [("canceled",)])
+        click(app, "Retry for request 4", role="Button")
+        until(lambda: rows("SELECT control FROM requests WHERE id=4") == [("active",)], message="retry")
+        click(app, "Prepare next for request 4", role="Button")
+        until(lambda: rows("SELECT next_request FROM execution_policy") == [(4,)], message="priority")
         click(app, "Show all preparation requests", role="Button")
         click(app, "Prepare in parallel", role="Button")
         until(lambda: rows("SELECT parallel FROM execution_policy") == [(1,)], message="parallel preparation")
@@ -127,13 +127,23 @@ def journey(args):
         timed_action("Pause analysis", "Button", lambda: rows("SELECT paused FROM execution_policy") == [(1,)]
                      and rows("SELECT count(*) FROM jobs WHERE state='running'") == [(0,)])
         click(app, "Resume analysis", role="Button")
-        until(lambda: rows("SELECT count(*) FROM artifacts") == [(len(set(args.ids))+1,)], timeout=120,
-              message="prepared previews and overlapping spectral summary")
+        until(lambda: rows("SELECT count(*) FROM artifacts") == [(3*len(set(args.ids)),)], timeout=120,
+              message="all three products and overlapping spectral summary")
         click(app, anchor, role="Button")
-        wait_for(app, "2 products retained", role="DataItem")
-        wait_for(app, "Prepare Waveform overview", role="Button")
+        wait_for(app, "3 products retained", role="DataItem")
+        wait_for(app, "Manage analysis", role="Button")
+        assert not any(c["name"].startswith("Prepare Waveform") for c in named_controls(hwnd))
         screenshot(hwnd, out / "retained.png")
         close_inspector(hwnd)
+        attempts = rows("SELECT id,attempt FROM jobs ORDER BY id")
+        click(app, "Panel menu", role="Button")
+        hwnd, submenu = wait_for(app, "Prepare 1 Filtered Track", role="MenuItem")
+        hover(hwnd, submenu.x, submenu.y)
+        click(app, "Analyze All", role="MenuItem")
+        until(lambda: rows("SELECT count(*) FROM requests WHERE id>4 AND sealed") == [(3,)], message="filtered batch")
+        assert rows("SELECT DISTINCT recording FROM members WHERE request>4") == [(args.ids[0],)]
+        assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
+        report["filtered_batch_tracks"] = 1
         screenshot(hwnd, out / "requests.png")
         resize(hwnd, 920, 660)
         wait_for(app, "Pause analysis", role="Button")
@@ -152,11 +162,12 @@ def journey(args):
     try:
         hwnd, _ = wait_for(app, anchor, timeout=60)
         click(app, anchor, role="Button")
-        wait_for(app, "2 products retained", role="DataItem")
-        wait_for(app, "Prepare Waveform overview", role="Button")
+        wait_for(app, "3 products retained", role="DataItem")
+        wait_for(app, "Manage analysis", role="Button")
+        assert not any(c["name"].startswith("Prepare Waveform") for c in named_controls(hwnd))
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == [tuple(row) for row in report["attempts"]]
         screenshot(hwnd, out / "restart.png")
-        click(app, "Open request 2 for Spectral summary", role="Button")
+        click(app, "Open request 4 for Spectral summary", role="Button")
         click(app, f"Show {title} in Music Browser", role="Button")
         until(lambda: all(r["name"] != "Preparation session" for r in named_controls(hwnd) if r["kind"] == "TabItem"),
               message="reveal navigation in the active browser")
@@ -170,13 +181,26 @@ def journey(args):
     # folder as a configurable Tracks table with both evidence columns visible.
     browser["current"] = dict(location={"Folder": str(Path(path).parent)}, mode="tracks", query=title)
     cols["columns"].append(dict(field="Waveform", width=132))
+    # Break one typed metadata read in the disposable catalog, then restore it
+    # without scrolling or reopening the folder.
+    with sqlite3.connect(library) as db:
+        source_id, digest = db.execute("SELECT f.id,f.verified_audio FROM files f JOIN tracks t ON f.id=t.source WHERE t.id=?",
+                                       (args.ids[0],)).fetchone()
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute("UPDATE files SET verified_audio=x'00' WHERE id=?", (source_id,))
     app = launch(args.exe, out, config)
     try:
-        hwnd, _ = wait_for(app, anchor, timeout=60, role="Button")
+        hwnd, _ = wait_for(app, "Catalog lookup unavailable", timeout=60, role="DataItem")
+        assert not any(c["name"] == "Outside catalog" for c in named_controls(hwnd))
+        with sqlite3.connect(library) as db:
+            db.execute("UPDATE files SET verified_audio=? WHERE id=?", (digest, source_id))
+        wait_for(app, anchor, timeout=15, role="Button")
+        report["folder_lookup_recovered"] = True
         wait_for(app, "Waveform ready", role="DataItem")
         click(app, anchor, role="Button")
-        wait_for(app, "Prepare Waveform overview", role="Button")
-        wait_for(app, "2 products retained", role="DataItem")
+        wait_for(app, "Manage analysis", role="Button")
+        assert not any(c["name"].startswith("Prepare Waveform") for c in named_controls(hwnd))
+        wait_for(app, "3 products retained", role="DataItem")
         screenshot(hwnd, out / "folder.png")
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == [tuple(row) for row in report["attempts"]]
     finally:
