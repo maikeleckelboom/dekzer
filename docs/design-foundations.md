@@ -42,13 +42,15 @@ The master output meter is two short rows of 16 rounded segments, left above rig
 
 ## Workspace chrome
 
+The workspace has three regions: the leading sidebar, the main area and the trailing sidebar. The layout alone decides which region a panel is in. A panel type's home only chooses where a new instance opens, so any panel, Artwork included, can be moved into the main area, split there or joined with another group, and it stays there. A sidebar button shows or hides only its own sidebar, together with whatever the listener placed in it. Opening a panel in the main area never reveals a sidebar. A sidebar emptied by moving its last panel away closes; showing it again opens its usual panel. A main area emptied the same way offers to open a panel. Layouts saved before the sidebars were docks keep their arrangement: an outer column made only of sidebar panels becomes that sidebar, shown or hidden as it was, and any other column stays in the main area.
+
 Every dock group shows its tab strip, whether it holds one panel or several. Drag a tab to reorder it, to another group, or toward a panel edge to split. Insertion markers and edge previews appear during a panel drag. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward from the keyboard. A tab names its panel, so a panel's own header never repeats that name. It summarizes the panel's settings and holds its controls instead.
 
 Three kinds of control share one visual language and differ by purpose:
 
 | Control | Purpose | Treatment |
 | --- | --- | --- |
-| Navigation sheets | Library and Locations switch what a sidebar shows | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
+| Navigation sheets | Switch what a sidebar shows, such as Library and Locations | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
 | Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas. The browser that Library and Locations open into keeps a full-strength label while another panel has focus. |
 | Scope choices | Choose what one surface presents, such as Track and Full CD, a history period or a release's CDs | Text only. The chosen scope is full-strength medium text; the others rest quietly. No fill, so a row of them reads as one control (`panels::header::scope_choice`). Enter and Space choose the focused scope; Space never reaches the global play and pause. |
 

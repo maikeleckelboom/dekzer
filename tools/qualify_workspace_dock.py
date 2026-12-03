@@ -48,7 +48,10 @@ def layout_shape(profile):
         return [*kind, [visit(child) for child in node["children"]]]
 
     workspace = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
-    return visit(workspace["layout"]["center"])
+    layout = workspace["layout"]
+    docks = {side: [layout[side]["open"], visit(layout[side]["panel"])]
+             for side in ("left_dock", "right_dock") if side in layout}
+    return [visit(layout["center"]), docks]
 
 
 def journey(exe, test_exe, output):

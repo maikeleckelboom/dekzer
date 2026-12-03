@@ -78,8 +78,10 @@ pub enum Instances {
     Multiple,
 }
 
-/// Where a type opens when nothing else decides: beside the content on the
-/// leading side, with the content, or on the trailing side.
+/// Where a type opens when nothing else decides: the leading sidebar, the
+/// main area, or the trailing sidebar. It is a default only. Once open, a
+/// panel belongs to the region the layout places it in, which decides its
+/// tab presentation and whether a sidebar toggle hides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Home {
     Leading,
@@ -210,7 +212,6 @@ pub struct Pane {
     pub id: InstanceId,
     pub name: Option<String>,
     pub toolbar_hidden: bool,
-    sidebar_hidden: bool,
     presented: bool,
     pub content: Rc<dyn PaneContent>,
     /// The tab group holding the pane, as the dock last reported it.
@@ -251,7 +252,6 @@ impl Pane {
             ty,
             id,
             name: record.name.clone().filter(|n| !n.trim().is_empty()),
-            sidebar_hidden: false,
             presented: false,
             toolbar_hidden: record.toolbar_hidden,
             content,
@@ -295,13 +295,6 @@ impl Pane {
         if let Some(group) = self.group.as_ref().and_then(WeakEntity::upgrade) {
             group.update(cx, |_, cx| cx.notify());
         }
-    }
-    pub fn sync_display(&mut self, hidden: bool, presented: bool, cx: &mut Context<Self>) {
-        if self.sidebar_hidden != hidden {
-            self.sidebar_hidden = hidden;
-            self.refresh(cx);
-        }
-        self.set_presented(presented, cx);
     }
     pub(crate) fn set_presented(&mut self, presented: bool, cx: &mut Context<Self>) {
         if self.presented != presented {
@@ -401,9 +394,6 @@ impl Focusable for Pane {
 }
 
 impl BasePanel for Pane {
-    fn visible(&self, _: &App) -> bool {
-        !self.sidebar_hidden
-    }
     fn panel_name(&self) -> &'static str {
         self.ty.key
     }
@@ -415,7 +405,7 @@ impl BasePanel for Pane {
     }
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.group = None;
-        self.sync_display(self.sidebar_hidden, false, cx);
+        self.set_presented(false, cx);
     }
     fn dump(&self, cx: &App) -> PanelState {
         self.record(cx).to_state(self.ty.key)

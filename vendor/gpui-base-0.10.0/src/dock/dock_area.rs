@@ -1305,6 +1305,16 @@ impl DockArea {
         let size = sizing
             .size_from_pointer(pointer)
             .min(sizing.clamp(Pixels::MAX));
+        // A side dock keeps its panels operable, like a split slot does, and
+        // leaves the center its own operating width.
+        let size = if placement == DockPlacement::Bottom {
+            size
+        } else {
+            let room = self.bounds.size.width
+                - self.center_min_size(cx).width
+                - opposite.unwrap_or(px(0.));
+            size.min(room).max(self.dock_min_extent(placement, cx))
+        };
 
         let strip = self.renderer.closed_dock_extent(placement);
         let Some(pane) = self.docks.get_mut(&placement) else {
@@ -1429,6 +1439,32 @@ impl DockArea {
     pub fn center_min_size(&self, cx: &App) -> Size<Pixels> {
         self.node_min_size(self.center.root(), cx)
             .unwrap_or_default()
+    }
+
+    /// Extent needed for the center and every open side dock at its size.
+    pub fn min_size(&self, cx: &App) -> Size<Pixels> {
+        let mut total = self.center_min_size(cx);
+        for placement in [DockPlacement::Left, DockPlacement::Right] {
+            let Some(pane) = self.docks.get(&placement).filter(|p| p.dock.is_open()) else {
+                continue;
+            };
+            let content = self.node_min_size(pane.tree.root(), cx).unwrap_or_default();
+            total.width += pane.dock.size().max(content.width);
+            total.height = total.height.max(content.height);
+        }
+        total
+    }
+
+    /// The narrowest a side dock may be: its widest panel's operating size.
+    fn dock_min_extent(&self, placement: DockPlacement, cx: &App) -> Pixels {
+        let Some(pane) = self.docks.get(&placement) else {
+            return px(0.);
+        };
+        self.node_min_size(pane.tree.root(), cx)
+            .map_or(px(0.), |size| match placement.axis() {
+                Axis::Horizontal => size.width,
+                Axis::Vertical => size.height,
+            })
     }
 
     fn node_min_size(&self, node: &PaneNode, cx: &App) -> Option<Size<Pixels>> {

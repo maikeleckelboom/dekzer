@@ -30,7 +30,11 @@ pub struct SavedQueue {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceState {
+    /// Which sidebars a version 3 layout kept hidden. The layout itself
+    /// records whether each sidebar is shown since version 4.
+    #[serde(skip_serializing)]
     pub left_hidden: bool,
+    #[serde(skip_serializing)]
     pub right_hidden: bool,
     /// The destination for navigation from Library and Locations.
     pub active: Option<InstanceId>,

@@ -97,6 +97,11 @@ def launch(exe, output, settings=None, *, source=None):
                                 stdout=log, stderr=log)
 
 
+def layout_regions(layout):
+    """The main area and each sidebar dock of a saved layout."""
+    return [layout["center"], *(layout[side]["panel"] for side in ("left_dock", "right_dock") if side in layout)]
+
+
 def browser_states(profile_path):
     def walk(node):
         if node["panel_name"] == "dekzer.browser":
@@ -104,7 +109,8 @@ def browser_states(profile_path):
         for child in node["children"]:
             yield from walk(child)
     workspace = json.loads(profile_path.read_text(encoding="utf-8"))
-    return {panel["id"]: panel["state"] for panel in walk(workspace["layout"]["center"])}
+    return {panel["id"]: panel["state"]
+            for region in layout_regions(workspace["layout"]) for panel in walk(region)}
 
 
 def history(hwnd, point, forward=False):

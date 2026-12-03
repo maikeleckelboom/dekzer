@@ -1,13 +1,21 @@
-//! One previous center layout. GPUI owns the geometry and restores the same
-//! live panels, including their table selection, history and input entities.
+//! One previous layout. GPUI owns the geometry and restores the same live
+//! panels, including their table selection, history and input entities.
 use super::*;
 
-pub(super) struct Checkpoint {
+/// A sidebar as it was: its layout, width and whether it was shown.
+struct Sidebar {
     layout: DockLayout,
+    size: Pixels,
+    open: bool,
+}
+
+pub(super) struct Checkpoint {
+    center: DockLayout,
+    /// The leading and trailing sidebars, `None` where there was none.
+    sidebars: [(DockPlacement, Option<Sidebar>); 2],
     active: Option<Entity<Browser>>,
     closed: Vec<ClosedPanel>,
     pub closed_id: Option<InstanceId>,
-    pub sidebar_visibility: Option<(bool, bool)>,
 }
 
 fn live_layout(node: &PaneNode, measured: &PanelState, dock: &DockArea, cx: &App) -> DockLayout {
@@ -37,13 +45,29 @@ fn live_layout(node: &PaneNode, measured: &PanelState, dock: &DockArea, cx: &App
 impl Workspace {
     fn checkpoint(&self, closed_id: Option<InstanceId>, cx: &App) -> Checkpoint {
         let dock = self.dock.read(cx);
-        let tree = self.center(cx);
+        let dump = dock.dump(cx);
+        let sidebar = |side: DockPlacement| {
+            let tree = dock.layout(side)?;
+            let state = match side {
+                DockPlacement::Left => dump.left_dock.as_ref()?,
+                _ => dump.right_dock.as_ref()?,
+            };
+            (tree.panels().count() > 0).then(|| Sidebar {
+                layout: live_layout(tree.root(), state.panel(), dock, cx),
+                size: state.size(),
+                open: state.open(),
+            })
+        };
+        let center = self.center(cx);
         Checkpoint {
-            layout: live_layout(tree.root(), &dock.dump(cx).center, dock, cx),
+            center: live_layout(center.root(), &dump.center, dock, cx),
+            sidebars: [
+                (DockPlacement::Left, sidebar(DockPlacement::Left)),
+                (DockPlacement::Right, sidebar(DockPlacement::Right)),
+            ],
             active: self.browser(cx),
             closed: self.closed.clone(),
             closed_id,
-            sidebar_visibility: None,
         }
     }
 
@@ -60,10 +84,9 @@ impl Workspace {
         let Some((id, node, ix, _)) = &self.drag_checkpoint else {
             return;
         };
-        let tree = self.center(cx);
-        let unchanged = tree.find_node(*node).is_some_and(
-            |n| matches!(n.kind(), PaneRef::Tabs { panels, .. } if panels.get(*ix) == Some(id)),
-        );
+        let unchanged = self
+            .group(*node, cx)
+            .is_some_and(|(panels, _)| panels.get(*ix) == Some(id));
         if !unchanged {
             self.undo = self.drag_checkpoint.take().map(|(_, _, _, before)| before);
         }
@@ -74,12 +97,25 @@ impl Workspace {
         let Some(before) = self.undo.take() else {
             return;
         };
-        self.dock
-            .update(cx, |dock, cx| dock.set_center(before.layout, window, cx));
-        if let Some((left, right)) = before.sidebar_visibility {
-            self.left_hidden = left;
-            self.right_hidden = right;
-        }
+        self.dock.update(cx, |dock, cx| {
+            // A panel may have crossed regions since, so no region is filled
+            // while another still holds it. The checkpoint keeps every panel
+            // alive meanwhile.
+            dock.set_center(DockLayout::h_split(), window, cx);
+            for (side, _) in &before.sidebars {
+                dock.remove_dock(*side, window, cx);
+            }
+            dock.set_center(before.center, window, cx);
+            for (side, sidebar) in before.sidebars {
+                if let Some(sidebar) = sidebar {
+                    dock.set_dock(side, sidebar.layout, window, cx);
+                    dock.set_dock_size(side, sidebar.size, window, cx);
+                    if dock.is_dock_open(side) != sidebar.open {
+                        dock.toggle_dock(side, window, cx);
+                    }
+                }
+            }
+        });
         self.closed = before.closed;
         self.services
             .router
