@@ -17,5 +17,11 @@ serde_json = "1"
 sha2 = "=0.10.9"
 waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "6a52049d3e2eb3e8744d1ead95b45e126887e732" }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 tempfile = "3"

@@ -162,6 +162,7 @@ pub struct RunningTrack {
 #[derive(Debug)]
 pub struct WorkloadsObservation {
     pub storage_blocked: bool,
+    pub drive_space_low: bool,
     pub foreground_busy: bool,
     pub paused: bool,
     pub parallel: bool,
@@ -923,10 +924,13 @@ impl Coordinator {
             })?
             .collect::<rusqlite::Result<_>>()?;
         let payload_bytes: i64 = db.query_row("SELECT bytes FROM usage", [], |r| r.get(0))?;
+        let denied = crate::worker::storage_blocked(&db)?;
+        let drive_space_low = inner.disk.held() && (!open.is_empty() || denied);
         Ok(Observation {
             sequence,
             data: WorkloadsObservation {
-                storage_blocked: crate::worker::storage_blocked(&db)?,
+                storage_blocked: drive_space_low || denied,
+                drive_space_low,
                 foreground_busy: self.foreground_busy(),
                 paused,
                 parallel,

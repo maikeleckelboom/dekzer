@@ -51,6 +51,7 @@ pub(crate) fn workload_name(request: &RequestInfo, label: Option<&str>) -> Strin
 pub(crate) fn problem(state: &str, detail: Option<&str>) -> &'static str {
     let detail = detail.unwrap_or_default();
     match state {
+        _ if detail.contains(analysis_core::DRIVE_SPACE_LOW) => "Low disk space",
         _ if detail.contains(analysis_core::STORAGE_EXHAUSTED) => "Storage limit reached",
         "unavailable" => "File unavailable",
         "outdated" => "File changed",

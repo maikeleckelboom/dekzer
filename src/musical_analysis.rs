@@ -64,7 +64,11 @@ fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .context("Analysis limits must be an object")?;
-    limits.insert("storage_bytes".into(), bytes.into());
+    if bytes == analysis_core::UNLIMITED_STORAGE {
+        limits.remove("storage_bytes");
+    } else {
+        limits.insert("storage_bytes".into(), bytes.into());
+    }
     let staged = profile.join("analysis-settings.json.next");
     std::fs::write(&staged, serde_json::to_vec_pretty(&value)?)?;
     std::fs::rename(&staged, &path)?;
@@ -439,6 +443,12 @@ mod tests {
         persist_storage_limit(profile.path(), 5 << 30).unwrap();
         let settings = Settings::read(profile.path()).unwrap();
         assert_eq!(settings.limits.storage_bytes, 5 << 30);
+        persist_storage_limit(profile.path(), analysis_core::UNLIMITED_STORAGE).unwrap();
+        let settings = Settings::read(profile.path()).unwrap();
+        assert_eq!(
+            settings.limits.storage_bytes,
+            analysis_core::UNLIMITED_STORAGE
+        );
         assert_eq!(settings.limits.chapter_window, 1);
         assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
     }

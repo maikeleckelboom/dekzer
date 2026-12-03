@@ -21,6 +21,7 @@ pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Sc
 mod spectral;
 mod spectral_summary;
 mod stems;
+mod storage;
 mod store;
 mod target;
 mod timing;
@@ -52,6 +53,9 @@ use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 pub struct Limits {
     /// Logical payload budget. Also enforced for partial role audio.
     pub storage_bytes: u64,
+    /// Headroom left on the volume for SQLite, the OS and other applications.
+    pub free_space_reserve_bytes: u64,
+    /// Allowance for unowned, disposable products only.
     pub cache_bytes: u64,
     pub max_leases: usize,
     /// Independently measured CUE intervals sharing one physical pass.
@@ -62,7 +66,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            storage_bytes: 2 * 1024 * 1024 * 1024,
+            storage_bytes: UNLIMITED_STORAGE,
+            free_space_reserve_bytes: 256 << 20,
             cache_bytes: 32 * 1024 * 1024,
             max_leases: 512,
             chapter_window: 4,
@@ -70,6 +75,9 @@ impl Default for Limits {
         }
     }
 }
+/// No user-selected payload limit. SQLite itself represents lengths in signed integers.
+pub const UNLIMITED_STORAGE: u64 = i64::MAX as u64;
+pub const DRIVE_SPACE_LOW: &str = "Insufficient free space on the analysis drive";
 /// The diagnostic of work that could not reserve room within the budget.
 pub const STORAGE_EXHAUSTED: &str = "Analysis storage budget exhausted";
 
@@ -123,6 +131,7 @@ struct Inner {
     limits: Limits,
     /// The listener can raise or lower the payload budget while work runs.
     storage_bytes: AtomicU64,
+    disk: storage::Volume,
     /// Catalog snapshot sizes reported by scope resolvers, keyed by the
     /// workload's first request and fenced by its resolution generation.
     discovered: Mutex<std::collections::HashMap<i64, (i64, u64)>>,
@@ -210,6 +219,9 @@ impl Coordinator {
             .context("Another executor owns this analysis profile")?;
         let mut db = store::open(profile)?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
+        if limits.storage_bytes == UNLIMITED_STORAGE {
+            store::recover_legacy_storage(&db)?;
+        }
         let (paused, parallel): (bool, bool) =
             db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -221,6 +233,7 @@ impl Coordinator {
             profile: profile.to_owned(),
             limits,
             storage_bytes: limits.storage_bytes.into(),
+            disk: storage::Volume::default(),
             discovered: Mutex::default(),
             _profile_lock: lock,
             stop: false.into(),
@@ -460,11 +473,7 @@ impl Coordinator {
         persist()?;
         if bytes > self.storage_budget() {
             // Recover older store entries that predate exact denial accounting.
-            db.execute(
-                "UPDATE jobs SET state='queued',detail=NULL WHERE state='failed' AND detail=?1
-                AND id NOT IN (SELECT job FROM storage_denials) AND NOT obsolete",
-                [STORAGE_EXHAUSTED],
-            )?;
+            store::recover_legacy_storage(&db)?;
         }
         inner.storage_bytes.store(bytes, Ordering::Release);
         inner.notify();

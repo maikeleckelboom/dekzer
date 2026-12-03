@@ -1108,13 +1108,47 @@ fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
     assert!(c.set_storage_budget(limits.cache_bytes - 1).is_err());
     c.set_storage_budget(limits.cache_bytes)?;
     assert_eq!(c.storage_budget(), limits.cache_bytes);
-    c.set_storage_budget(limits.storage_bytes * 2)?;
+    assert_eq!(limits.storage_bytes, analysis_core::UNLIMITED_STORAGE);
+    c.set_storage_budget(analysis_core::UNLIMITED_STORAGE)?;
     let id = submit(&c, "one", 1, &t, Output::SpectralPreview)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     assert_eq!(
         c.observe_workloads()?.data.storage_budget,
-        limits.storage_bytes * 2
+        analysis_core::UNLIMITED_STORAGE
     );
+    Ok(())
+}
+
+#[test]
+fn disk_reserve_holds_before_decode_and_restart_recovers_without_a_payload_cap() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let profile = dir.path().join("profile");
+    let path = dir.path().join("track.au");
+    audio(&path, 8000, 3)?;
+    let target = Target::bind(&path, None, CueSpan::default())?;
+    let held = Coordinator::open(
+        &profile,
+        Limits {
+            free_space_reserve_bytes: u64::MAX,
+            ..Limits::default()
+        },
+    )?;
+    let id = submit(&held, "held", 1, &target, Output::SpectralPreview)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !held.observe_workloads()?.data.drive_space_low {
+        ensure!(
+            Instant::now() < deadline,
+            "Expected physical admission to hold"
+        );
+        thread::sleep(Duration::from_millis(8));
+    }
+    assert_eq!(held.status(id)?.queued, 1);
+    assert_eq!(held.activity(id, None, 1)?[0].attempt, 0);
+    drop(held);
+    let recovered = Coordinator::open(&profile, Limits::default())?;
+    wait(&recovered, id, |s| s.fulfilled == 1)?;
+    assert_eq!(recovered.activity(id, None, 1)?[0].attempt, 1);
+    assert!(!recovered.observe_workloads()?.data.drive_space_low);
     Ok(())
 }
 

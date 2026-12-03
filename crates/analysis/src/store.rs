@@ -249,6 +249,15 @@ pub(crate) fn status(db: &Connection, id: RequestId) -> Result<Status> {
     Ok(status)
 }
 
+pub(crate) fn recover_legacy_storage(db: &Connection) -> Result<()> {
+    db.execute(
+        "UPDATE jobs SET state='queued',detail=NULL WHERE state='failed' AND detail=?1
+        AND id NOT IN (SELECT job FROM storage_denials) AND NOT obsolete",
+        [crate::STORAGE_EXHAUSTED],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn trim_cache(db: &mut Connection, cache_bytes: u64) -> Result<()> {
     let tx = db.transaction()?;
     reclaim(&tx, cache_bytes)?;

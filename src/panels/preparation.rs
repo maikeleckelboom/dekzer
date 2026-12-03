@@ -575,6 +575,16 @@ fn limit_menu(
     above: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |mut menu, _, _| {
+        let owner = panel.clone();
+        menu = menu.item(
+            PopupMenuItem::new("No limit")
+                .checked(budget == analysis_core::UNLIMITED_STORAGE)
+                .on_click(move |_, _, cx| {
+                    let _ = owner.update(cx, |p, cx| {
+                        p.set_limit(analysis_core::UNLIMITED_STORAGE, cx)
+                    });
+                }),
+        );
         for gb in STORAGE_CHOICES {
             let bytes = gb << 30;
             if above && bytes <= budget {
@@ -829,9 +839,6 @@ impl Panel {
                         .child(format!("Now: {}", now.join(", "))),
                 )
             })
-            .when(full && expanded && !paused && !s.paused, |d| {
-                d.child(self.storage_warning(s, id, cx))
-            })
             .when_some(r.resolution_error.clone(), |d, reason| {
                 d.child(
                     div()
@@ -845,8 +852,13 @@ impl Panel {
 
     /// Shown on work that is losing results to the storage limit, with the
     /// command that fixes it.
-    fn storage_warning(&self, s: &WorkloadsObservation, id: u64, cx: &Context<Self>) -> Div {
+    fn storage_warning(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
+        let reason = if s.drive_space_low {
+            "Free space on the analysis drive to resume."
+        } else {
+            "Storage is full"
+        };
         h_flex()
             .gap(px(size::GAP))
             .items_center()
@@ -859,23 +871,28 @@ impl Panel {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .id("analysis-storage-warning")
+                    .role(Role::Status)
+                    .aria_label(reason)
+                    .when(!s.drive_space_low, |line| line.truncate())
                     .text_color(m.text)
-                    .child("Storage is full"),
+                    .child(reason),
             )
-            .child(
-                Button::new(("analysis-raise-limit", id))
-                    .ghost()
-                    .xsmall()
-                    .key_context("PanelIconButton")
-                    .label("Raise Limit")
-                    .accessibility_label("Raise the storage limit and retry")
-                    .disabled(self.pending)
-                    .dropdown_menu_with_anchor(
-                        Anchor::TopRight,
-                        limit_menu(cx.weak_entity(), s.storage_budget, true),
-                    ),
-            )
+            .when(!s.drive_space_low, |row| {
+                row.child(
+                    Button::new("analysis-raise-limit")
+                        .ghost()
+                        .xsmall()
+                        .key_context("PanelIconButton")
+                        .label("Raise Limit")
+                        .accessibility_label("Raise the storage limit and retry")
+                        .disabled(self.pending)
+                        .dropdown_menu_with_anchor(
+                            Anchor::TopRight,
+                            limit_menu(cx.weak_entity(), s.storage_budget, true),
+                        ),
+                )
+            })
     }
 
     /// A settled workload with tracks that could not be analyzed.
@@ -998,11 +1015,16 @@ impl Panel {
         let full = used >= 0.9;
         let panel = cx.weak_entity();
         let budget = s.storage_budget;
-        let label = format!(
-            "Storage · {} of {}",
-            gigabytes(s.payload_bytes),
-            gigabytes(s.storage_budget)
-        );
+        let limited = budget != analysis_core::UNLIMITED_STORAGE;
+        let label = if limited {
+            format!(
+                "Storage · {} of {}",
+                gigabytes(s.payload_bytes),
+                gigabytes(budget)
+            )
+        } else {
+            format!("Analysis storage · {} used", gigabytes(s.payload_bytes))
+        };
         v_flex()
             .gap(px(4.))
             .pt(px(size::GAP))
@@ -1033,7 +1055,9 @@ impl Panel {
                             ),
                     ),
             )
-            .child(bar(used, &m, if full { m.warning } else { m.text_faint }))
+            .when(limited, |row| {
+                row.child(bar(used, &m, if full { m.warning } else { m.text_faint }))
+            })
     }
 
     fn header(&self, s: Option<&WorkloadsObservation>, cx: &Context<Self>) -> Div {
@@ -1137,7 +1161,7 @@ impl Panel {
         };
         let mut body = v_flex().child(self.library(s, cx));
         if s.storage_blocked {
-            body = body.child(self.storage_warning(s, 0, cx));
+            body = body.child(self.storage_warning(s, cx));
         }
         if !others.is_empty() {
             body = body.child(section("In progress"));

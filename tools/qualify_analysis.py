@@ -52,6 +52,8 @@ def journey(args):
     center["children"] = [center["children"][1], tabs(panel("analysis", 5))]
     center["info"]["stack"]["sizes"] = [650, 330]
     settings = {"visible_previews": "analyzed_only"}
+    if args.disk_pressure:
+        settings["limits"] = {"free_space_reserve_bytes": 2**64 - 1}
     if args.storage_pressure:
         settings["limits"] = {"storage_bytes": 2, "cache_bytes": 0}
     (out / "analysis-settings.json").write_text(json.dumps(settings))
@@ -92,6 +94,23 @@ def journey(args):
         screenshot(hwnd, out / "inspector.png")
         assert rows("SELECT count(*) FROM requests") == [(0,)]
         assert rows("SELECT count(*) FROM jobs") == [(0,)]
+        if args.disk_pressure:
+            close_inspector(hwnd)
+            click(app, "Panel menu", role="Button")
+            click(app, "Analyze Playlist", role="MenuItem")
+            wait_for(app, "Free space on the analysis drive to resume.", timeout=90)
+            screenshot(hwnd, out / "drive-wait.png")
+            attempts = rows("SELECT attempt FROM jobs")
+            assert attempts and all(n == 0 for (n,) in attempts)
+            close(app)
+            settings["limits"].pop("free_space_reserve_bytes")
+            (out / "analysis-settings.json").write_text(json.dumps(settings))
+            app = launch(args.exe, out)
+            until(lambda: rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)], timeout=120,
+                  message="recovery after restoring filesystem headroom")
+            report.update(held_attempts=attempts, artifacts=3 * distinct, simulated_reserve=True)
+            (out / "result.json").write_text(json.dumps(report, indent=2))
+            return
         if args.storage_pressure:
             close_inspector(hwnd)
             click(app, "Panel menu", role="Button")
@@ -114,7 +133,15 @@ def journey(args):
             assert json.loads((out / "analysis-settings.json").read_text())["limits"]["storage_bytes"] == 5 << 30
             if missing:
                 wait_for(app, "Show problems in Preparation session", role="Button")
-            report.update(held_attempts=attempts, artifacts=3 * distinct, budget_gib=5)
+            click(app, "Change the storage limit", role="Button")
+            click(app, "No limit", role="MenuItem")
+            until(lambda: "storage_bytes" not in json.loads((out / "analysis-settings.json").read_text())["limits"],
+                  message="remove the optional storage limit")
+            close(app)
+            app = launch(args.exe, out)
+            wait_for(app, "Change the storage limit", role="Button")
+            assert rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)]
+            report.update(held_attempts=attempts, artifacts=3 * distinct, raised_budget_gib=5, final_limit=None)
             (out / "result.json").write_text(json.dumps(report, indent=2))
             return
         if args.capture_progress:
@@ -287,6 +314,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("ids", nargs="+", type=int)
     parser.add_argument("--missing", type=int, help="A further track whose source the journey marks unavailable")
+    parser.add_argument("--disk-pressure", action="store_true", help="Hold an isolated workload with a simulated volume reserve")
     parser.add_argument("--storage-pressure", action="store_true", help="Exercise capacity admission and recovery across restart")
     parser.add_argument("--capture-progress", action="store_true", help="Capture live determinate progress on one long track")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

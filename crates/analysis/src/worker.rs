@@ -33,11 +33,12 @@ impl std::error::Error for Outdated {}
 struct StorageDenied {
     job: i64,
     bytes: i64,
+    reason: &'static str,
 }
 
 impl std::fmt::Display for StorageDenied {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::STORAGE_EXHAUSTED)
+        f.write_str(self.reason)
     }
 }
 impl std::error::Error for StorageDenied {}
@@ -76,6 +77,7 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
     let mut after = 0;
     loop {
         if inner.stop.load(Ordering::Acquire)
+            || inner.disk.cooling()
             || inner.pressure.load(Ordering::Acquire)
             || (lane != 0 && !inner.parallel.load(Ordering::Acquire))
         {
@@ -94,10 +96,14 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
                 [],
                 |r| r.get(0),
             )?;
+            let headroom = inner.disk.headroom(inner, smallest as u64);
+            if headroom < smallest as u64 {
+                return Ok(None);
+            }
             make_room(inner, &tx, smallest)?;
             let changed = tx.prepare_cached("UPDATE jobs SET state='queued',detail=NULL
-                WHERE id IN (SELECT job FROM storage_denials WHERE bytes <= ?1-(SELECT bytes FROM usage))")?
-                .execute([budget])?;
+                WHERE id IN (SELECT job FROM storage_denials WHERE bytes <= min(?2, ?1-(SELECT bytes FROM usage)))")?
+                .execute([budget, headroom.min(i64::MAX as u64) as i64])?;
             if changed > 0 {
                 tx.commit()?;
                 inner.notify();
@@ -152,6 +158,10 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
                 None => return Ok(None),
             }
         };
+        // Check before starting a decoder even on a fresh profile with no denial.
+        if inner.disk.headroom(inner, 1) == 0 {
+            return Ok(None);
+        }
         return Ok(Some(claim_batch(
             inner,
             tx,
@@ -238,7 +248,14 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
             inner.wait(seq, Duration::from_secs(60));
             continue;
         }
-        let Some(batch) = claim(inner, None, lane)? else {
+        let next = match claim(inner, None, lane) {
+            Err(e) if crate::storage::disk_full(&e) => {
+                inner.disk.write_failed(inner);
+                None
+            }
+            other => other?,
+        };
+        let Some(batch) = next else {
             pin.borrow_mut().take();
             inner.wait(seq, Duration::from_secs(60));
             continue;
@@ -308,7 +325,11 @@ fn drive(
         .as_ref()
         .err()
         .and_then(|e| e.downcast_ref::<StorageDenied>());
-    let (state, message) = if !current() {
+    let disk_full = result.as_ref().is_err_and(crate::storage::disk_full);
+    if disk_full {
+        inner.disk.write_failed(inner);
+    }
+    let (state, message) = if disk_full || !current() {
         ("queued", None)
     } else if let Err(e) = &result {
         let state = if e.is::<Outdated>() {
@@ -330,33 +351,53 @@ fn drive(
     } else {
         ("queued", None)
     };
-    let mut db = inner.db();
-    let tx = db.transaction()?;
-    for job in &batch.jobs {
-        let collateral = denied.is_some_and(|d| d.job != job.id);
-        let state = if collateral { "queued" } else { state };
-        let detail = if collateral { None } else { message.as_deref() };
-        let changed = tx.execute(
+    // A competing writer can consume the reserve after admission. Keep the
+    // admitted attempts until their cleanup commits, including after SQLITE_FULL.
+    let settle = || -> Result<()> {
+        let mut db = inner.db();
+        let tx = db.transaction()?;
+        for job in &batch.jobs {
+            let collateral = denied.is_some_and(|d| d.job != job.id);
+            let state = if collateral { "queued" } else { state };
+            let detail = if collateral { None } else { message.as_deref() };
+            let changed = tx.execute(
             "UPDATE jobs SET state=?1, detail=?2 WHERE id=?3 AND attempt=?4 AND state='running'",
             params![state, detail, job.id, job.attempt],
         )?;
-        if changed != 0
-            && state == "failed"
-            && let Some(d) = denied
-        {
-            tx.execute(
-                "INSERT OR REPLACE INTO storage_denials VALUES(?,?)",
-                [job.id, d.bytes],
-            )?;
+            if changed != 0
+                && state == "failed"
+                && let Some(d) = denied
+            {
+                tx.execute(
+                    "INSERT OR REPLACE INTO storage_denials VALUES(?,?)",
+                    [job.id, d.bytes],
+                )?;
+            }
+        }
+        for job in &batch.jobs {
+            tx.execute("INSERT OR IGNORE INTO dirty VALUES(?)", [job.id])?;
+        }
+        store::reclaim(&tx, inner.limits.cache_bytes)?;
+        crate::requests::retire_priority(&tx)?;
+        tx.commit()?;
+        Ok(())
+    };
+    loop {
+        match settle() {
+            Err(e) if crate::storage::disk_full(&e) => {
+                inner.disk.write_failed(inner);
+                inner.disk.wait_after_failure(inner);
+                if inner.stop.load(Ordering::Acquire) {
+                    // Store recovery requeues unfinished attempts at next open.
+                    return Ok(());
+                }
+            }
+            other => {
+                other?;
+                break;
+            }
         }
     }
-    for job in &batch.jobs {
-        tx.execute("INSERT OR IGNORE INTO dirty VALUES(?)", [job.id])?;
-    }
-    store::reclaim(&tx, inner.limits.cache_bytes)?;
-    crate::requests::retire_priority(&tx)?;
-    tx.commit()?;
-    drop(db);
     inner.notify();
     Ok(())
 }
@@ -433,6 +474,9 @@ fn permitted(db: &Connection, job: &Job) -> Result<bool> {
 /// Evict only eligible results, and only if eviction could satisfy the reservation.
 fn make_room(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: i64) -> Result<bool> {
     let budget = inner.storage_bytes.load(Ordering::Acquire) as i64;
+    if budget == crate::UNLIMITED_STORAGE as i64 {
+        return Ok(true);
+    }
     let used = || db.query_row("SELECT bytes FROM usage", [], |r| r.get::<_, i64>(0));
     if bytes <= budget - used()? {
         return Ok(true);
@@ -456,8 +500,21 @@ fn make_room(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: i64) -> Resul
 
 fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, job: i64, bytes: usize) -> Result<()> {
     let bytes = i64::try_from(bytes)?;
+    if bytes > 0 && inner.disk.headroom(inner, bytes as u64) < bytes as u64 {
+        return Err(StorageDenied {
+            job,
+            bytes,
+            reason: crate::DRIVE_SPACE_LOW,
+        }
+        .into());
+    }
     if bytes > 0 && !make_room(inner, db, bytes)? {
-        return Err(StorageDenied { job, bytes }.into());
+        return Err(StorageDenied {
+            job,
+            bytes,
+            reason: crate::STORAGE_EXHAUSTED,
+        }
+        .into());
     }
     Ok(())
 }
