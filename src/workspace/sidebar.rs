@@ -102,35 +102,13 @@ impl Workspace {
         }
     }
 
-    /// Queue, whether it is in a sidebar, and whether it is the tab shown.
-    /// A custom layout may place Queue among browsers or visualizers. In
-    /// that case the control acts on Queue alone, preserving its companions.
-    pub(super) fn queue_group(
-        &self,
-        cx: &App,
-    ) -> Option<(Entity<Pane>, Option<DockPlacement>, bool)> {
-        let pane = self.pane_of_type(&panels::queue::QUEUE, cx)?;
-        let side = self
-            .region_of(&pane, cx)
-            .filter(|r| *r != DockPlacement::Center);
-        Some((pane.clone(), side, self.is_displayed(&pane, cx)))
-    }
-
-    pub(super) fn toggle_queue(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        match self.queue_group(cx) {
-            Some((pane, Some(side), displayed)) => {
-                if self.sidebar_shown(side, cx) && !displayed {
-                    self.reveal(&pane, w, cx);
-                } else {
-                    self.toggle_sidebar(side, w, cx);
-                }
-            }
-            Some((pane, None, true)) => self.close_pane(&pane, w, cx),
-            Some((pane, None, false)) => self.reveal(&pane, w, cx),
-            None => {
-                self.open_panel(&panels::queue::QUEUE, None, w, cx);
-            }
-        }
+    /// The first available panel at home on this side. A singleton the
+    /// listener placed elsewhere belongs to that region.
+    fn sidebar_default(&self, side: DockPlacement, cx: &App) -> Option<&'static PanelType> {
+        panels::TYPES.iter().copied().find(|ty| {
+            region_of_home(ty.home) == side
+                && (ty.instances == Instances::Multiple || !self.is_open(ty, cx))
+        })
     }
 
     /// Show or hide one sidebar. A sidebar that holds nothing opens with the
@@ -141,18 +119,11 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let empty = self
-            .dock
-            .read(cx)
-            .layout(side)
-            .is_none_or(|t| t.panels().count() == 0);
-        if empty {
-            let ty = match side {
-                DockPlacement::Left => &panels::library::TYPE,
-                DockPlacement::Right => &panels::queue::QUEUE,
-                _ => return,
-            };
-            self.open_panel(ty, None, w, cx);
+        if self.dock.read(cx).is_empty(side, cx) {
+            if let Some(ty) = self.sidebar_default(side, cx) {
+                let place = self.home_of(ty, cx);
+                self.open_panel(ty, place, w, cx);
+            }
             return;
         }
         self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
@@ -179,28 +150,33 @@ impl Workspace {
         pane.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
     }
 
-    /// The Library sidebar's button, at the title bar's leading edge. It
-    /// says what pressing it will do.
-    pub(super) fn sidebar_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.sidebar_shown(DockPlacement::Left, cx);
-        let label = if shown {
-            "Hide left sidebar"
-        } else {
-            "Show left sidebar"
+    pub(super) fn sidebar_button(
+        &self,
+        side: DockPlacement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shown = self.sidebar_shown(side, cx);
+        let (id, icon, direction, key) = match side {
+            DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "left", "Left"),
+            DockPlacement::Right => ("toggle-right", IconName::PanelRight, "right", "Right"),
+            _ => unreachable!("only the sidebars have title bar buttons"),
         };
+        let verb = if shown { "Hide" } else { "Show" };
+        let label = format!("{verb} {direction} sidebar");
         let m = *materials(cx);
         div().occlude().child(
-            Button::new("toggle-left")
+            Button::new(id)
                 .ghost()
+                .toggled(shown)
                 .small()
-                .icon(Icon::new(IconName::PanelLeft).text_color(if shown {
-                    m.text
-                } else {
-                    m.text_muted
-                }))
+                .disabled(
+                    self.dock.read(cx).is_empty(side, cx)
+                        && self.sidebar_default(side, cx).is_none(),
+                )
+                .icon(Icon::new(icon).text_color(if shown { m.text } else { m.text_muted }))
+                .tooltip(format!("{label} · Ctrl+Alt+{key}"))
                 .accessibility_label(label)
-                .tooltip(format!("{label} · Ctrl+Alt+Left"))
-                .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(DockPlacement::Left, w, cx))),
+                .on_click(cx.listener(move |s, _, w, cx| s.toggle_sidebar(side, w, cx))),
         )
     }
 }

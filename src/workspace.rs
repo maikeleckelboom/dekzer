@@ -104,6 +104,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-left", ToggleLeftSidebar, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-right", ToggleRightSidebar, Some("Dekzer")),
+        KeyBinding::new("alt-q", ShowQueue, Some("Dekzer")),
         KeyBinding::new("ctrl-k", SearchLibrary, Some("Dekzer")),
         KeyBinding::new("ctrl-f", FindTrack, Some("Dekzer")),
         KeyBinding::new("ctrl-l", FocusLocation, Some("Dekzer")),
@@ -1007,11 +1008,11 @@ impl Workspace {
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
     /// Opens a panel of `ty`: shows the open one of a single-instance type,
-    /// otherwise adds one to `node`, to where it was closed, or to its home.
-    pub fn open_panel(
+    /// otherwise adds one at the requested place, its last place, or its home.
+    fn open_panel(
         &mut self,
         ty: &'static PanelType,
-        node: Option<NodeId>,
+        place: Option<Place>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
@@ -1028,12 +1029,12 @@ impl Workspace {
                 Some(self.closed.remove(ix))
             })
             .flatten();
-        self.open_record(ty, node, closed, window, cx)
+        self.open_record(ty, place, closed, window, cx)
     }
     fn open_record(
         &mut self,
         ty: &'static PanelType,
-        node: Option<NodeId>,
+        place: Option<Place>,
         closed: Option<ClosedPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1043,8 +1044,7 @@ impl Workspace {
             .map(|c| c.record.clone())
             .unwrap_or_default();
         let pane = self.new_pane(ty, record, window, cx);
-        let place = node
-            .map(|node| Place::Group(node, None))
+        let place = place
             .or_else(|| self.closed_place(closed.as_ref()?, cx))
             .or_else(|| self.home_of(ty, cx));
         self.place(&pane, place, window, cx);
@@ -1768,41 +1768,9 @@ impl Workspace {
             })
             .into_any_element()
     }
-    /// The queue's sidebar: the mirror of the Library sidebar's button at
-    /// the other end of the title bar.
-    fn queue_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self
-            .queue_group(cx)
-            .is_some_and(|(_, side, displayed)| match side {
-                Some(side) => self.sidebar_shown(side, cx) && displayed,
-                None => displayed,
-            });
-        let label = if shown {
-            "Hide Queue · Ctrl+Alt+Right"
-        } else {
-            "Show Queue · Ctrl+Alt+Right"
-        };
-        let m = *materials(cx);
-        div()
-            .occlude()
-            .child(
-                Button::new("toggle-queue")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::PanelRight).text_color(if shown {
-                        m.text
-                    } else {
-                        m.text_muted
-                    }))
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .on_click(cx.listener(|s, _, w, cx| s.toggle_queue(w, cx))),
-            )
-            .into_any_element()
-    }
     /// One composed surface: the Library sidebar at the leading edge, Library
     /// search centered on the window, and at the trailing edge the master
-    /// output meter, the queue's sidebar and the application menu, before
+    /// output meter, the right sidebar and the application menu, before
     /// the window controls. Navigation belongs to each browser.
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // Kit marks its underlying title bar as native caption. Occlude only
@@ -1815,7 +1783,9 @@ impl Workspace {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let leading = client().flex_shrink_0().child(self.sidebar_button(cx));
+        let leading = client()
+            .flex_shrink_0()
+            .child(self.sidebar_button(DockPlacement::Left, cx));
         let meter = self.services.player.read(cx).output_meter();
         let trailing = h_flex()
             .h_full()
@@ -1827,7 +1797,7 @@ impl Workspace {
             .child(meter)
             .child(
                 client()
-                    .child(self.queue_button(cx))
+                    .child(self.sidebar_button(DockPlacement::Right, cx))
                     .child(div().occlude().child(self.workspace_menu(cx))),
             );
         // Equal flexible sides keep the search field centered in the window.
@@ -1885,6 +1855,9 @@ fn panel_menu(workspace: &WeakEntity<Workspace>, mut menu: PopupMenu, cx: &App) 
         let workspace = workspace.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
+                .when(ty == &panels::queue::QUEUE, |item| {
+                    item.action(Box::new(ShowQueue))
+                })
                 .checked(open)
                 .on_click(move |_, w, cx| {
                     let _ = workspace.update(cx, |s, cx| s.open_panel(ty, None, w, cx));
@@ -2005,7 +1978,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|s, _: &ToggleLeftSidebar, w, cx| {
                 s.toggle_sidebar(DockPlacement::Left, w, cx)
             }))
-            .on_action(cx.listener(|s, _: &ToggleRightSidebar, w, cx| s.toggle_queue(w, cx)))
+            .on_action(cx.listener(|s, _: &ToggleRightSidebar, w, cx| {
+                s.toggle_sidebar(DockPlacement::Right, w, cx)
+            }))
             .on_action(cx.listener(|s, _: &FocusLocation, w, cx| {
                 s.hide_suggestions(cx);
                 s.ensure_browser(w, cx);

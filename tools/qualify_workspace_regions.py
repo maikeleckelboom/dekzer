@@ -60,8 +60,17 @@ def journey(exe, test_exe, output):
         checks["hidden trailing column opens as a hidden sidebar"] = (
             "Library" in shown and "Queue" not in shown and "Artwork" not in shown)
 
-        click(process, "Show Queue · Ctrl+Alt+Right")
+        click(process, "Show right sidebar")
         time.sleep(0.3)
+        click(process, "Artwork", role="TabItem")
+        checks["Artwork sheet is selected before hiding"] = (
+            reference.selected_tab(hwnd, ["Artwork", "Queue"]) == "Artwork")
+        click(process, "Hide right sidebar")
+        wait_for(process, "Show right sidebar")
+        checks["right button hides the dock with Artwork selected"] = "Artwork" not in names(hwnd)
+        click(process, "Show right sidebar")
+        checks["showing the dock retains its selected sheet"] = (
+            reference.selected_tab(hwnd, ["Artwork", "Queue"]) == "Artwork")
         before = visible_tabs(hwnd)
         artwork = tab(before, "Artwork")
         browser = tab(before, "Reference Library")
@@ -77,7 +86,7 @@ def journey(exe, test_exe, output):
         checks["Artwork joins the main area beside the browser"] = (
             abs(artwork[2] - browser[2]) <= 2 and browser[1] < artwork[1] < queue[1])
 
-        click(process, "Hide Queue · Ctrl+Alt+Right")
+        click(process, "Hide right sidebar")
         time.sleep(0.3)
         shown = names(hwnd)
         checks["hiding the trailing sidebar keeps Artwork"] = "Queue" not in shown and "Artwork" in shown
