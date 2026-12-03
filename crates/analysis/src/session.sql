@@ -11,13 +11,30 @@ CREATE TEMP VIEW runnable AS SELECT n.* FROM needed n
 -- A full-library background submission cannot enlarge this traversal.
 CREATE TEMP VIEW visible_runnable(job,product) AS
     WITH RECURSIVE visible(job,product) AS (
-        SELECT l.job,l.product FROM leases l
+        SELECT l.job,l.product FROM leases l WHERE l.interactive OR NOT (SELECT paused FROM execution_policy)
         UNION
         SELECT d.prerequisite,d.product FROM visible v JOIN job_dependencies d ON d.job=v.job
         WHERE EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=v.job)
           AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
     )
     SELECT v.job,v.product FROM visible v
+    WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
+        AND NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=v.job);
+
+-- Priorities follow the selected request through missing prerequisites. A
+-- committed intermediate cuts off the traversal under the same ownership.
+CREATE TEMP VIEW preferred_runnable(job,product) AS
+    WITH RECURSIVE preferred(job,product) AS (
+        SELECT m.job,r.product FROM execution_policy p JOIN requests r ON r.id IN (SELECT p.next_request UNION ALL SELECT request FROM request_batches WHERE batch=p.next_request AND request<>batch)
+        JOIN members m ON m.request=r.id WHERE r.sealed AND r.control='active' AND NOT EXISTS(SELECT 1 FROM request_retries WHERE request=r.id)
+        AND NOT m.canceled AND m.job IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=m.job AND a.product=r.product)
+        UNION
+        SELECT d.prerequisite,d.product FROM preferred v JOIN job_dependencies d ON d.job=v.job
+        WHERE EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=v.job)
+          AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
+    )
+    SELECT v.job,v.product FROM preferred v
     WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=v.job AND a.product=v.product)
         AND NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=v.job);
 

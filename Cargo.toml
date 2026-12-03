@@ -11,6 +11,7 @@ description = "Native local music player for Windows"
 
 [features]
 qualification = [
+    "analysis-core/qualification",
     "gpui-windows-gpu/frame-statistics",
     "gpui-kit/profiler",
     "waveform-native/qualification",

@@ -184,11 +184,13 @@ dependencies = [
  "anyhow",
  "media-core",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "waveform-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

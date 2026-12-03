@@ -14,6 +14,8 @@ CREATE TEMP VIEW dependency_blocks AS
 CREATE TEMP VIEW member_status AS
     SELECT m.request,m.recording,m.job,r.product,m.job IS NOT NULL AS bound,
       CASE
+        WHEN retry.request IS NOT NULL AND (a.id IS NULL OR j.state='outdated') THEN
+          CASE WHEN r.resolution_error IS NOT NULL THEN 'failed' WHEN r.control='paused' THEN 'paused' ELSE 'resolving' END
         WHEN m.canceled=1 OR (r.control='canceled' AND a.id IS NULL) THEN 'canceled'
         WHEN r.sealed=0 THEN 'resolving'
         WHEN j.state='outdated' THEN 'outdated'
@@ -26,6 +28,7 @@ CREATE TEMP VIEW member_status AS
       j.state AS work_state,coalesce(j.attempt,0) AS attempt,coalesce(j.completed,0) AS completed,j.total,
       a.id IS NOT NULL AS available,coalesce(m.binding_detail,'Prerequisite ' || c.engine || ': ' || coalesce(c.detail,c.state),j.detail) AS detail
     FROM members m JOIN requests r ON m.request=r.id LEFT JOIN jobs j ON m.job=j.id
+    LEFT JOIN request_retries retry ON retry.request=r.id
     LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product
     LEFT JOIN dependency_blocks b ON b.job=m.job AND a.id IS NULL AND j.state='queued'
     LEFT JOIN jobs c ON c.id=b.cause;

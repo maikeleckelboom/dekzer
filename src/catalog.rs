@@ -300,6 +300,7 @@ pub enum CatalogEvent {
 impl EventEmitter<CatalogEvent> for Catalog {}
 
 pub struct Catalog {
+    pub(crate) instance: Option<[u8; 16]>,
     store: Option<Handle>,
     /// Applies catalog snapshots and write acknowledgements in library-worker order.
     publication: Option<Task<()>>,
@@ -340,6 +341,7 @@ impl Catalog {
     pub(crate) fn open(path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let cache_dir = path.as_ref().map(|p| p.with_file_name("Cache"));
         let mut this = Self {
+            instance: None,
             store: path.map(Handle::spawn),
             publication: None,
             availability: None,
@@ -515,8 +517,16 @@ impl Catalog {
         }
         self.request(
             cx,
-            |s| Ok((s.list_subjects()?, s.marks()?, s.artwork_revision()?)),
-            move |c, (listing, marks, artwork_revision), cx| {
+            |s| {
+                Ok((
+                    s.list_subjects()?,
+                    s.marks()?,
+                    s.artwork_revision()?,
+                    s.catalog_instance()?,
+                ))
+            },
+            move |c, (listing, marks, artwork_revision, instance), cx| {
+                c.instance = Some(instance);
                 let subjects = Arc::new(ListedSubjects::from(&listing));
                 let paths: Vec<_> = listing
                     .roots
@@ -1050,25 +1060,26 @@ impl Catalog {
         }
     }
 
-    pub(crate) fn folder_preview_rows(
+    pub(crate) fn folder_catalog_rows(
         &self,
         tracks: Vec<Arc<Track>>,
         ticket: &store::Ticket,
         generation: u64,
-    ) -> impl Future<Output = anyhow::Result<Vec<Option<Row>>>> + use<> {
-        let pending = self
-            .store
-            .as_ref()
-            .map(|store| store.query(ticket, generation, move |store| store.preview_rows(&tracks)));
+    ) -> impl Future<Output = anyhow::Result<([u8; 16], Vec<Option<Row>>)>> + use<> {
+        let pending = self.store.as_ref().map(|store| {
+            store.query(ticket, generation, move |s| {
+                Ok((s.catalog_instance()?, s.preview_rows(&tracks)?))
+            })
+        });
         let offline = self.offline_roots();
         async move {
-            let mut rows = pending
+            let (catalog, mut rows) = pending
                 .ok_or_else(|| anyhow::anyhow!("The library is unavailable."))?
                 .await?;
             for row in rows.iter_mut().flatten() {
                 row.available = Self::catalog_available(row, &offline);
             }
-            Ok(rows)
+            Ok((catalog, rows))
         }
     }
 

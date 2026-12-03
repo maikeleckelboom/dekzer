@@ -401,6 +401,10 @@ impl Workspace {
                     }
                 }
                 RouterEvent::ShowArtwork(pin) => s.show_artwork(pin.clone(), w, cx),
+                RouterEvent::Analysis(request) => {
+                    let pane = s.open_panel(&panels::preparation::TYPE, None, w, cx);
+                    panels::preparation::show(&pane, *request, cx);
+                }
             }),
             // Favorites can change anywhere; the player shows the playing
             // recording's.

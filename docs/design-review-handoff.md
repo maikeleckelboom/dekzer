@@ -19,7 +19,7 @@ Use the design specification for the current interface. This handoff records the
 
 The design specification tracks acceptance, implementation status, verify/refine items and deferred work. Use the linked contracts for analysis, Cue Points and artwork. [Implementation status](design-foundations.md#accepted-frontend-work-awaiting-implementation) · [Analysis observation](analysis-observation-frontend.md) · [Cue Points and release artwork](marker-artwork-frontend.md)
 
-**Analysis integration refinement.** `Observer::replace` currently waits for an existing refresh timer. When wiring the frontend, refresh promptly on explicit selection or page changes and retain the slower cadence for periodic refreshes.
+**Analysis.** The optional status column shows each track’s state in the row and opens a row-anchored inspector. Track, selection, filtered, CD, release, playlist, collection and library scopes share one **Analyze** command and its **Next** variant. The Analysis panel pages unfinished work and unresolved problems independently, counts all workloads, and follows the selected workload when its order changes. Each entry has one phase line, one progress line, measured throughput, remaining time and next and stop controls. The header pauses or resumes all analysis. Workloads have independent pause controls when several are open, and an individually paused workload always retains its Resume action. Finished work leaves the panel, and request numbers and storage diagnostics are gone. An explicit navigation change wakes the observer immediately. A hidden viewport releases its subscription. The workbench keeps analysis controls out of the transport and waveform. [Interaction, measurements and evaluation](analysis-experience.md)
 
 ## Music Browser corrections
 
@@ -87,7 +87,7 @@ The optional docked panel follows the playing Track or Full CD. It opens on bank
 
 **Closeout qualification.** The Rust tree of `e059306` (tree `e72fb52`) passed `cargo test --workspace --locked` (402 passed, 34 opt-in ignored), `cargo clippy --workspace --locked --all-targets --all-features -- -D warnings`, formatting, source naming, American English on tracked files and the Python regressions. The production release player built with rustc 1.99.1 (SHA-256 `ABA18B5F…5CA2`, 56,402,432 bytes) and contains the refined pad strings. The later revisions change only documentation and a qualification script. On the qualification build at 144 DPI, the ordering journey, the Track, Full CD, narrow and short-dock reviews, and the mixed-rate and standalone `qualify_markers.py` journeys passed. The standalone journey now expects chronological names. The cue latency and pad-press activity measurements, `--partial-cd` and `--quit-during-save` were not rerun: the trigger, preparation and save paths are unchanged.
 
-**Next action.** Analysis Experience is the next feature mission.
+**Next action.** Review PR #86 with the prepared Windows profile. The latest journey covers single-product scopes, exact-row inspection, durable storage waiting and recovery. Catalog startup reconciliation has its own integration branch. [Limitations and systems follow-ups](analysis-experience.md#limitations-and-systems-follow-ups)
 
 ## Evidence
 

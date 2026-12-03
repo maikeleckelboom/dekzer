@@ -288,12 +288,32 @@ fn browser_menu(
         .collections
         .iter()
         .any(|c| b.path.starts_with(&c.root.path));
+    use crate::musical_analysis::presentation::Preparation;
+    let instance = catalog.read(cx).instance;
+    let name = b.title(cx);
+    let prepare = b
+        .program_page()
+        .and_then(|page| Preparation::program(instance, &page, name.clone()))
+        .or_else(|| {
+            let (scope, noun) = match location {
+                Location::Playlist(id) => (analysis_core::Scope::Playlist(id), "Playlist"),
+                Location::Library(Some(id)) => (analysis_core::Scope::Collection(id), "Collection"),
+                Location::Library(None) => (analysis_core::Scope::Library, "Library"),
+                _ => return None,
+            };
+            Some(Preparation::catalog(instance?, scope, name, noun))
+        });
+    let filtered = (!b.listing_tree())
+        .then(|| table.filtered_preparation())
+        .flatten();
     let go = browser.clone();
     let go_submenu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         let go = go.clone();
         menu.separator()
             .submenu("Go", window, cx, move |menu, _, cx| go_menu(&go, menu, cx))
     };
+    let b = browser.read(cx);
+    let table = b.table.read(cx).delegate();
     if b.listing_tree() {
         let targets = b.tree_visible_tracks(cx);
         let empty = targets.is_empty();
@@ -427,6 +447,14 @@ fn browser_menu(
             ),
         )
     });
+    // Analysis is an occasional command: after listening, before navigation.
+    let menu = if filtered.is_some() || prepare.is_some() {
+        let menu = menu.separator();
+        let menu = menu.when_some(filtered, |menu, p| p.items(menu, window, cx));
+        menu.when_some(prepare, |menu, p| p.items(menu, window, cx))
+    } else {
+        menu
+    };
     let menu = go_submenu(menu, window, cx).separator();
     match location {
         Location::Folder(_) => menu

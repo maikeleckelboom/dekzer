@@ -13,7 +13,9 @@ import subprocess
 import sys
 import time
 import traceback
+from threading import Event, Thread
 
+from benchmark_analysis import load_arguments, load_sample, seed_load
 from private_desktop import run, verify_worker
 from qualify_markers import add_at_pointer, saved_rows
 from qualify_music_browser import click, close, launch, wait_for
@@ -185,6 +187,7 @@ def measure(args):
             with sqlite3.connect((seed / name).as_uri() + "?mode=ro", uri=True) as src:
                 with sqlite3.connect(out / name) as dst:
                     src.backup(dst)
+    seed_load(args)
     previous_window = user32.GetForegroundWindow() if foreground else None
     probe = None
     hwnd = None
@@ -223,6 +226,8 @@ def measure(args):
             inputs.append((qpc, message, x, height))
             return qpc
 
+        overlaps = {}
+
         def gesture(name, start, end, rate=240, count=360):
             if foreground and user32.GetForegroundWindow() != hwnd:
                 raise RuntimeError("The test player lost foreground focus")
@@ -238,8 +243,31 @@ def measure(args):
                 waypoints = [start, .89, .14, .72]
                 f = waypoints[leg] + (waypoints[leg + 1] - waypoints[leg]) * (step + 1) / (count // 3)
                 post(0x200, x_at(f), y - (round(160 * player.dpi) if leg == 1 else 0))
-            drive(rate, count / rate, move)
-            release = post(0x202, x_at(end), y)
+            samples = []
+            stop = Event()
+            def sample():
+                while not stop.wait(.075):
+                    samples.append((performance_counter(), load_sample(args), performance_counter()))
+            sampling = args.analysis_tracks and count >= 360
+            if sampling:
+                worker = Thread(target=sample)
+                worker.start()
+            try:
+                drive(rate, count / rate, move)
+                release = post(0x202, x_at(end), y)
+            finally:
+                stop.set()
+                if sampling:
+                    worker.join()
+            if sampling:
+                samples = [s for s in samples if down <= s[0] <= s[2] <= release]
+                overlaps[name] = samples
+                (out / "analysis-overlap.json").write_text(json.dumps(overlaps))
+                progress = {}
+                for _, jobs, _ in samples:
+                    for job, completed in jobs:
+                        progress.setdefault(job, set()).add(completed)
+                assert any(len(values) > 1 for values in progress.values()), f"No analysis progress observed during {name}"
             phases.append(dict(name=name, down=down, up=release, captured=captured))
             time.sleep(.35)
 
@@ -398,6 +426,7 @@ if __name__ == "__main__":
     parser.add_argument("--foreground-probe", type=lambda p: Path(p).resolve(strict=True),
                         help="Brief authorized foreground run with the composed-pixel probe")
     parser.add_argument("--desktop-worker", action="store_true", help=argparse.SUPPRESS)
+    load_arguments(parser)
     args = parser.parse_args()
     if args.desktop_worker:
         measure(args)

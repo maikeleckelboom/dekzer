@@ -14,7 +14,9 @@ const USAGE: &str = "dekzer --analysis <command>
 
   engines
   owner <disc|release> <navigation-album-id>
-  submit <token> <preview|overview|stems|summary> <scope> [ids...]
+  submit <token> <all|preview|overview|stems|summary> <scope> [ids...]
+  workload <pause|resume|single|parallel>
+  prioritize <request-id>
   list [after-request-id]
   recover
   status <request-id>
@@ -158,6 +160,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         matches!(
             (command.as_str(), args),
             ("submit", [_, _, _, ..])
+                | ("workload" | "prioritize", [_])
                 | ("recover", [])
                 | (
                     "run" | "release" | "retry" | "pause" | "resume" | "cancel",
@@ -167,7 +170,11 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         "Invalid analysis command\n{USAGE}"
     );
     let catalog = analysis_requests::catalog_instance(profile)?;
-    let coordinator = Coordinator::open(profile, crate::musical_analysis::limits(profile)?)?;
+    let coordinator = Coordinator::open_with_pressure(
+        profile,
+        crate::musical_analysis::limits(profile)?,
+        command != "run",
+    )?;
     let current = |id| {
         let info = coordinator.request(id)?;
         ensure!(
@@ -178,49 +185,85 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     };
     match (command.as_str(), args) {
         ("submit", [token, product, rest @ ..]) => {
-            let submission =
-                coordinator.begin_scope(token, catalog, scope(rest)?, output(product)?)?;
+            let scope = scope(rest)?;
+            let submission = if product == "all" {
+                coordinator.begin_all(token, catalog, scope)?
+            } else {
+                coordinator.begin_scope(token, catalog, scope, output(product)?)?
+            };
             json(out, &submission)?;
-            analysis_requests::complete(profile, &coordinator, submission, &|| true)?;
+            if !coordinator.paused() {
+                analysis_requests::complete(profile, &coordinator, submission, &|| true)?;
+            }
             json(out, &coordinator.request(submission.id)?)
         }
+        ("workload", [mode]) => {
+            match mode.as_str() {
+                "pause" => coordinator.set_paused(true)?,
+                "resume" => coordinator.set_paused(false)?,
+                "single" => coordinator.set_parallel(false)?,
+                "parallel" => coordinator.set_parallel(true)?,
+                _ => bail!("Unknown workload policy"),
+            }
+            json(out, &serde_json::json!({"workload": mode}))
+        }
         ("recover", []) => {
-            analysis_requests::recover_pending(profile, &coordinator, &|| true)?;
-            json(out, &serde_json::json!({"recovered":true}))
+            let paused = coordinator.paused();
+            if !paused {
+                analysis_requests::recover_pending(profile, &coordinator, &|| true)?;
+            }
+            json(out, &serde_json::json!({"recovered":!paused}))
         }
         (command, [n]) => {
             let request = RequestId(id(n)?);
             let info = current(request)?;
             match command {
                 "run" => {
-                    if !info.sealed && info.control == "active" {
-                        analysis_requests::submit(
-                            profile,
-                            &coordinator,
-                            &info.token,
-                            info.scope,
-                            info.output,
-                            &|| true,
-                        )?;
+                    if !coordinator.paused() && info.control == "active" {
+                        if info.retry_pending {
+                            analysis_requests::reconcile_pending(
+                                profile,
+                                &coordinator,
+                                &info,
+                                &|| true,
+                            )?;
+                        } else if !info.sealed {
+                            let s = coordinator.restart_resolution(&info)?;
+                            analysis_requests::complete(profile, &coordinator, s, &|| true)?;
+                        }
                     }
+                    let products = coordinator.workload_requests(request)?;
                     loop {
                         let sequence = coordinator.sequence();
-                        let status = coordinator.status(request)?;
-                        if status.queued == 0 && status.running == 0 {
+                        let mut pending = false;
+                        for id in &products {
+                            let status = coordinator.status(*id)?;
+                            pending |= status.queued > 0 || status.running > 0;
+                        }
+                        if coordinator.paused() || !pending {
                             break;
                         }
                         coordinator.wait_for_change(sequence, Duration::from_secs(2))?;
                     }
                 }
+                "prioritize" => coordinator.prioritize(request)?,
                 "release" => {
                     coordinator.release(request)?;
                     return json(out, &serde_json::json!({"released":request.0}));
                 }
-                "retry" => analysis_requests::retry(profile, &coordinator, request, &|| true)?,
+                "retry" => analysis_requests::retry(profile, &coordinator, request, &|| {
+                    !coordinator.paused()
+                })?,
                 "cancel" => coordinator.control(request, Control::Cancel)?,
                 "pause" => coordinator.control(request, Control::Pause)?,
                 "resume" => analysis_requests::resume(profile, &coordinator, &info, &|| true)?,
                 _ => bail!("Unknown analysis command {command}\n{USAGE}"),
+            }
+            #[cfg(feature = "qualification")]
+            if command == "run"
+                && let Some(micros) = analysis_core::worker_microseconds()
+            {
+                eprintln!("analysis-worker-us {}", serde_json::to_string(&micros)?);
             }
             json(out, &coordinator.status(request)?)
         }

@@ -2,12 +2,15 @@
 //! computations and artifacts are shared by verified stream interpretation and interval.
 mod dependencies;
 mod engine;
-pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess};
+pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
-    GlobalObservation, MemberCount, MemberObservation, Observation, REQUEST_OBSERVATION_PAGE,
-    RequestCount, RequestObservation, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
-    TrackObservation, TrackRequest, WorkCount, WorkIdentity,
+    FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack,
+    ProductProgress, REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount,
+    RequestObservation, RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
+    TrackObservation, TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount,
+    WorkIdentity, WorkloadObservation, WorkloadPage, WorkloadProgress, WorkloadQuery,
+    WorkloadsObservation,
 };
 mod pcm;
 mod previews;
@@ -15,13 +18,17 @@ pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
 mod requests;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
-pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, Scope, Submission};
+pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Scope, Submission};
 mod spectral;
 mod spectral_summary;
 mod stems;
+mod storage;
 mod store;
 mod target;
+mod timing;
 mod worker;
+#[cfg(feature = "qualification")]
+pub use timing::worker_microseconds;
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -47,21 +54,34 @@ use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 pub struct Limits {
     /// Logical payload budget. Also enforced for partial role audio.
     pub storage_bytes: u64,
+    /// Headroom left on the volume for SQLite, the OS and other applications.
+    pub free_space_reserve_bytes: u64,
+    /// Allowance for unowned, disposable products only.
     pub cache_bytes: u64,
     pub max_leases: usize,
     /// Independently measured CUE intervals sharing one physical pass.
     pub chapter_window: usize,
+    /// Independent physical sources admitted concurrently during parallel preparation.
+    pub cpu_lanes: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            storage_bytes: 2 * 1024 * 1024 * 1024,
+            storage_bytes: UNLIMITED_STORAGE,
+            free_space_reserve_bytes: 256 << 20,
             cache_bytes: 32 * 1024 * 1024,
             max_leases: 512,
             chapter_window: 4,
+            cpu_lanes: 2,
         }
     }
 }
+/// No user-selected payload limit. SQLite itself represents lengths in signed integers.
+pub const UNLIMITED_STORAGE: u64 = i64::MAX as u64;
+pub const DRIVE_SPACE_LOW: &str = "Insufficient free space on the analysis drive";
+/// The diagnostic of work that could not reserve room within the budget.
+pub const STORAGE_EXHAUSTED: &str = "Analysis storage budget exhausted";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestId(pub i64);
 pub struct Member {
@@ -83,7 +103,7 @@ pub struct Status {
     pub outdated: u64,
     pub canceled: u64,
 }
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Activity {
     pub needs_reconciliation: bool,
     pub bound: bool,
@@ -110,9 +130,18 @@ struct Inner {
     observation_db: Mutex<Option<Connection>>,
     profile: PathBuf,
     limits: Limits,
+    /// The listener can raise or lower the payload budget while work runs.
+    storage_bytes: AtomicU64,
+    disk: storage::Volume,
+    /// Catalog snapshot sizes reported by scope resolvers, keyed by the
+    /// workload's first request and fenced by its resolution generation.
+    discovered: Mutex<std::collections::HashMap<i64, (i64, u64)>>,
     _profile_lock: File,
     stop: AtomicBool,
     pressure: AtomicBool,
+    paused: AtomicBool,
+    parallel: AtomicBool,
+    priority_turns: AtomicU64,
     generation: AtomicU64,
     event: Mutex<u64>,
     changed: Condvar,
@@ -151,13 +180,13 @@ impl Inner {
 }
 struct Owner {
     inner: Arc<Inner>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
 }
 impl Drop for Owner {
     fn drop(&mut self) {
         self.inner.stop.store(true, Ordering::Release);
         self.inner.notify();
-        if let Some(worker) = self.worker.take() {
+        for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
     }
@@ -167,9 +196,15 @@ impl Drop for Owner {
 pub struct Coordinator(Arc<Owner>);
 impl Coordinator {
     pub fn open(profile: &Path, limits: Limits) -> Result<Self> {
+        Self::open_with_pressure(profile, limits, false)
+    }
+
+    /// Install foreground admission pressure before a recovered job can start.
+    pub fn open_with_pressure(profile: &Path, limits: Limits, busy: bool) -> Result<Self> {
         ensure!(
             limits.max_leases > 0
                 && (1..=16).contains(&limits.chapter_window)
+                && (1..=2).contains(&limits.cpu_lanes)
                 && limits.cache_bytes <= limits.storage_bytes
                 && limits.storage_bytes <= i64::MAX as u64,
             "Invalid analysis limits"
@@ -185,41 +220,58 @@ impl Coordinator {
             .context("Another executor owns this analysis profile")?;
         let mut db = store::open(profile)?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
+        if limits.storage_bytes == UNLIMITED_STORAGE {
+            store::recover_legacy_storage(&db)?;
+        }
+        let (paused, parallel): (bool, bool) =
+            db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             previews: Mutex::default(),
             observation_db: Mutex::new(None),
             profile: profile.to_owned(),
             limits,
+            storage_bytes: limits.storage_bytes.into(),
+            disk: storage::Volume::default(),
+            discovered: Mutex::default(),
             _profile_lock: lock,
             stop: false.into(),
-            pressure: false.into(),
+            pressure: busy.into(),
+            paused: paused.into(),
+            parallel: parallel.into(),
+            priority_turns: 0.into(),
             generation: 0.into(),
             event: Mutex::new(0),
             changed: Condvar::new(),
             fatal: Mutex::new(None),
         });
-        let worker = std::thread::Builder::new()
-            .name("musical-analysis".into())
-            .spawn({
-                let inner = inner.clone();
-                move || {
-                    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        worker::run(&inner)
-                    }));
-                    let reason = match ended {
-                        Ok(Ok(())) => return,
-                        Ok(Err(e)) => format!("{e:#}"),
-                        Err(_) => "Worker panicked".into(),
-                    };
-                    *inner.fatal.lock().unwrap() = Some(reason);
-                    inner.notify();
-                }
-            })?;
-        Ok(Self(Arc::new(Owner {
-            inner,
-            worker: Some(worker),
-        })))
+        let mut owner = Owner {
+            inner: inner.clone(),
+            workers: Vec::new(),
+        };
+        for lane in 0..limits.cpu_lanes {
+            let worker = std::thread::Builder::new()
+                .name(format!("musical-analysis-{lane}"))
+                .spawn({
+                    let inner = inner.clone();
+                    move || {
+                        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            worker::run(&inner, lane)
+                        }));
+                        let reason = match ended {
+                            Ok(Ok(())) => return,
+                            Ok(Err(e)) => format!("{e:#}"),
+                            Err(_) => "Worker panicked".into(),
+                        };
+                        *inner.fatal.lock().unwrap() = Some(reason);
+                        inner.notify();
+                    }
+                })?;
+            owner.workers.push(worker);
+        }
+        Ok(Self(Arc::new(owner)))
     }
     fn inner(&self) -> &Inner {
         &self.0.inner
@@ -267,6 +319,40 @@ impl Coordinator {
         reader::activity(&self.inner().db(), id, after_recording, limit)
     }
     pub fn control(&self, id: RequestId, control: Control) -> Result<()> {
+        self.change_control(id, control, None)
+    }
+
+    /// Record the retry intent before returning the control surface to the listener.
+    pub fn queue_retry(&self, id: RequestId) -> Result<()> {
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        for request in requests::group(&tx, id)? {
+            tx.execute(
+                "INSERT OR IGNORE INTO request_retries SELECT id FROM requests WHERE id=? AND sealed",
+                [request.0],
+            )?;
+            let changed = tx.execute(
+                "UPDATE requests SET control='active',generation=generation+1,resolution_error=NULL WHERE id=?",
+                [request.0],
+            )?;
+            ensure!(changed == 1, "Unknown request");
+        }
+        tx.commit()?;
+        self.inner().notify();
+        Ok(())
+    }
+
+    /// Finish source reconciliation only while the initiating control is current.
+    pub fn finish_retry(&self, id: RequestId, generation: i64) -> Result<()> {
+        self.change_control(id, Control::Retry, Some(generation))
+    }
+
+    fn change_control(
+        &self,
+        id: RequestId,
+        control: Control,
+        generation: Option<i64>,
+    ) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
         let state = match control {
@@ -274,43 +360,54 @@ impl Coordinator {
             Control::Cancel => "canceled",
             Control::Resume | Control::Retry => "active",
         };
-        ensure!(
-            tx.execute(
-                "UPDATE requests SET control=? WHERE id=?",
-                params![state, id.0]
-            )? == 1,
-            "Unknown request"
-        );
-        match control {
-            Control::Cancel => {
-                tx.execute("UPDATE members SET canceled=1 WHERE request=? AND NOT EXISTS (
+        for id in requests::group(&tx, id)? {
+            if matches!(control, Control::Cancel | Control::Retry) {
+                tx.execute("DELETE FROM request_retries WHERE request=?", [id.0])?;
+            }
+            let changed = tx.execute(
+                "UPDATE requests SET control=?1,generation=generation+1 WHERE id=?2 AND (?3 IS NULL OR generation=?3)",
+                params![state, id.0, generation],
+            )?;
+            ensure!(changed == 1, "Request was released or superseded");
+            match control {
+                Control::Cancel => {
+                    tx.execute("UPDATE members SET canceled=1 WHERE request=? AND NOT EXISTS (
                     SELECT 1 FROM artifacts a JOIN requests r ON r.id=members.request AND r.product=a.product WHERE a.job=members.job
                 )", [id.0])?;
-                store::reclaim(&tx, self.inner().limits.cache_bytes)?;
+                }
+                Control::Retry | Control::Resume => {
+                    tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
+                }
+                Control::Pause => {}
             }
-            Control::Retry | Control::Resume => {
-                tx.execute("UPDATE members SET canceled=0 WHERE request=?", [id.0])?;
-            }
-            Control::Pause => {}
-        }
-        if matches!(control, Control::Retry) {
-            ensure!(
-                !tx.prepare(
-                    "SELECT 1 FROM members m JOIN jobs j ON m.job=j.id
+            if matches!(control, Control::Retry) {
+                ensure!(
+                    !tx.prepare(
+                        "SELECT 1 FROM members m JOIN jobs j ON m.job=j.id
                 WHERE m.request=? AND j.obsolete=1"
-                )?
-                .exists([id.0])?,
-                "Reconcile obsolete members with current verified targets before retry"
-            );
-            tx.execute(
-                "WITH RECURSIVE targets(id) AS (
+                    )?
+                    .exists([id.0])?,
+                    "Reconcile obsolete members with current verified targets before retry"
+                );
+                tx.execute(
+                    "WITH RECURSIVE targets(id) AS (
                 SELECT job FROM members WHERE request=?1
                 UNION SELECT d.prerequisite FROM job_dependencies d JOIN targets t ON t.id=d.job
             ) UPDATE jobs SET state='queued',detail=NULL WHERE id IN targets AND obsolete=0
             AND state IN ('failed','unavailable','outdated')",
-                [id.0],
-            )?;
+                    [id.0],
+                )?;
+            }
         }
+        if matches!(control, Control::Cancel) {
+            self.inner()
+                .discovered
+                .lock()
+                .unwrap()
+                .remove(&requests::group(&tx, id)?[0].0);
+            store::reclaim(&tx, self.inner().limits.cache_bytes)?;
+        }
+        requests::retire_priority(&tx)?;
         tx.commit()?;
         self.inner().update_interest(&db)
     }
@@ -318,10 +415,14 @@ impl Coordinator {
     pub fn release(&self, id: RequestId) -> Result<()> {
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        ensure!(
-            tx.execute("DELETE FROM requests WHERE id=?", [id.0])? == 1,
-            "Unknown request"
-        );
+        let group = requests::group(&tx, id)?;
+        self.inner().discovered.lock().unwrap().remove(&group[0].0);
+        for id in group {
+            ensure!(
+                tx.execute("DELETE FROM requests WHERE id=?", [id.0])? == 1,
+                "Unknown request"
+            );
+        }
         store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         tx.commit()?;
         self.inner().update_interest(&db)
@@ -331,10 +432,85 @@ impl Coordinator {
         self.inner().pressure.store(busy, Ordering::Release);
         self.inner().notify();
     }
+    pub fn foreground_busy(&self) -> bool {
+        self.inner().pressure.load(Ordering::Acquire)
+    }
+
+    pub fn paused(&self) -> bool {
+        self.inner().paused.load(Ordering::Acquire)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        db.execute("UPDATE execution_policy SET paused=?", [paused])?;
+        inner.paused.store(paused, Ordering::Release);
+        inner.update_interest(&db)
+    }
+
+    /// Current logical payload budget. Retained output beyond a lowered budget
+    /// stays until eviction can reclaim it; new work then fails to reserve.
+    pub fn storage_budget(&self) -> u64 {
+        self.inner().storage_bytes.load(Ordering::Acquire)
+    }
+
+    /// Apply a new payload budget to subsequent reservations. The caller
+    /// persists the profile setting; the cache allowance must still fit.
+    pub fn set_storage_budget(&self, bytes: u64) -> Result<()> {
+        self.set_storage_budget_with(bytes, || Ok(()))
+    }
+
+    pub fn set_storage_budget_with(
+        &self,
+        bytes: u64,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let inner = self.inner();
+        ensure!(
+            bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
+            "Invalid analysis storage budget"
+        );
+        let db = inner.db();
+        persist()?;
+        if bytes > self.storage_budget() {
+            // Recover older store entries that predate exact denial accounting.
+            store::recover_legacy_storage(&db)?;
+        }
+        inner.storage_bytes.store(bytes, Ordering::Release);
+        inner.notify();
+        Ok(())
+    }
+
+    pub fn set_parallel(&self, parallel: bool) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        db.execute("UPDATE execution_policy SET parallel=?", [parallel])?;
+        inner.parallel.store(parallel, Ordering::Release);
+        inner.notify();
+        Ok(())
+    }
+
+    pub fn prioritize(&self, id: RequestId) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        ensure!(db.execute("UPDATE execution_policy SET next_request=coalesce((SELECT batch FROM request_batches WHERE request=?1),?1) WHERE EXISTS(SELECT 1 FROM requests WHERE id=?1 AND control='active')", [id.0])? == 1, "Only active requests can be prioritized");
+        requests::retire_priority(&db)?;
+        inner.priority_turns.store(0, Ordering::Release);
+        inner.notify();
+        Ok(())
+    }
+
     pub fn lease(&self, target: &Target, output: Output) -> Result<Lease> {
         self.lease_group(std::slice::from_ref(target), output)?
             .pop()
             .context("Empty presentation lease")
+    }
+
+    /// Demand for the waveform a listener opened on the playing timeline.
+    pub fn interactive_overview(&self, target: &Target) -> Result<Lease> {
+        self.acquire(std::slice::from_ref(target), Output::WaveformOverview, true)?
+            .pop()
+            .context("Empty overview demand")
     }
 
     pub fn chapter_window(&self) -> usize {
@@ -344,6 +520,10 @@ impl Coordinator {
     /// Admit a prefix atomically so a physical decoder can see neighboring
     /// chapter demands before choosing its pass. Each lease withdraws independently.
     pub fn lease_group(&self, targets: &[Target], output: Output) -> Result<Vec<Lease>> {
+        self.acquire(targets, output, false)
+    }
+
+    fn acquire(&self, targets: &[Target], output: Output, interactive: bool) -> Result<Vec<Lease>> {
         ensure!(!targets.is_empty(), "Empty presentation demand");
         let mut db = self.inner().db();
         let tx = db.transaction()?;
@@ -358,8 +538,8 @@ impl Coordinator {
         for target in targets.iter().take(free.min(self.chapter_window())) {
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product) VALUES(?,?)",
-                params![job, output as i64],
+                "INSERT INTO leases(job,product,interactive) VALUES(?,?,?)",
+                params![job, output as i64, interactive],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
         }

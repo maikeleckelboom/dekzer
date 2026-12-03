@@ -82,6 +82,13 @@ impl Engine {
 
 pub const ENGINES: &[Engine] = &[spectral::ENGINE, stems::ENGINE, spectral_summary::ENGINE];
 
+/// Products offered for a whole logical track. Freeze this set at admission.
+pub const TRACK_PRODUCTS: [Output; 3] = [
+    Output::SpectralPreview,
+    Output::WaveformOverview,
+    Output::SpectralSummary,
+];
+
 impl Output {
     pub fn engine(self) -> &'static Engine {
         ENGINES
