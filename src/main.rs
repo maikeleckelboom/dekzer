@@ -34,6 +34,8 @@ mod player;
 mod profile;
 mod queue;
 extern crate release_structure as release;
+#[cfg(windows)]
+mod pointer_capture;
 mod row_icon_button;
 mod signal;
 mod spectral_history;

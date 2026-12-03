@@ -17,9 +17,7 @@ use std::{
 
 struct Audio {
     pin: VerifiedSource,
-    stream: u32,
-    rate: u32,
-    length: usize,
+    reader: PlaybackReader,
 }
 
 impl Audio {
@@ -45,12 +43,7 @@ impl Audio {
                 && reader.stream_key == source.stream_key,
             "Playback timeline changed"
         );
-        Ok(Self {
-            pin,
-            stream: reader.stream_id(),
-            rate: source.rate,
-            length: source.frames,
-        })
+        Ok(Self { pin, reader })
     }
 
     fn frames(&self, segment: &Segment) -> FrameBinding {
@@ -58,9 +51,9 @@ impl Audio {
         FrameBinding {
             scheme: audio.scheme().into(),
             audio: *audio.as_bytes(),
-            stream: self.stream,
-            rate: self.rate,
-            length: self.length,
+            stream: self.reader.stream_id(),
+            rate: self.reader.sample_rate(),
+            length: self.reader.num_frames(),
             first: segment.frames.start,
             end: segment.frames.end,
         }
@@ -105,6 +98,7 @@ pub(crate) struct MarkerLease(Arc<VerifiedMarker>);
 struct VerifiedMarker {
     source: VerifiedSource,
     sheet: Option<VerifiedSource>,
+    sheet_stamp: Option<crate::cache::Stamp>,
     frames: FrameBinding,
 }
 
@@ -122,6 +116,32 @@ impl PartialEq for MarkerLease {
 }
 
 impl MarkerLease {
+    pub(crate) fn sheet_identity(
+        &self,
+    ) -> (
+        Option<crate::cache::Stamp>,
+        Option<crate::store::NativeFile>,
+    ) {
+        (
+            self.0.sheet_stamp.clone(),
+            self.0.sheet.as_ref().and_then(|s| s.object()),
+        )
+    }
+
+    pub(crate) fn reopen_reader(
+        &self,
+        source: &Source,
+        current: &dyn Fn() -> bool,
+    ) -> Result<PlaybackReader> {
+        PlaybackReader::from_file_while(
+            &crate::library::Track::file(source.path.clone()),
+            None,
+            self.0.source.reader()?,
+            None,
+            current,
+        )
+    }
+
     pub(super) fn audio(&self) -> AudioRevision {
         self.0.source.audio_revision()
     }
@@ -134,7 +154,7 @@ impl MarkerLease {
         segment: &Segment,
         binding: &MarkerBinding,
         alive: &dyn Fn() -> bool,
-    ) -> Result<Self> {
+    ) -> Result<(Self, PlaybackReader)> {
         ensure!(
             binding.locator == Locator::of(&segment.track),
             "Cue point track changed"
@@ -164,11 +184,14 @@ impl MarkerLease {
             .transpose()?;
         let lease = Self(Arc::new(VerifiedMarker {
             source: audio.pin,
+            sheet_stamp: sheet
+                .as_ref()
+                .and_then(|s| crate::cache::Stamp::read(s.path())),
             sheet,
             frames,
         }));
         lease.validate(alive)?;
-        Ok(lease)
+        Ok((lease, audio.reader))
     }
 
     pub(super) fn validate(&self, alive: &dyn Fn() -> bool) -> Result<()> {

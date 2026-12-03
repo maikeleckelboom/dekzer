@@ -29,7 +29,7 @@ use std::{
 };
 
 mod camera;
-mod cursor;
+pub(crate) mod cursor;
 pub(crate) mod markers;
 mod wave;
 use crate::level_meter::LevelMeter;
@@ -70,6 +70,15 @@ pub enum PlayerEvent {
     WaveEvidence,
     /// The current program's personal marker snapshot was invalidated or published.
     MarkersChanged,
+    /// Accepted cue writes or a cold cue activation started or settled.
+    CueActivity,
+    ShowCuePoints,
+    EditCuePoint(
+        Box<(
+            markers::MarkerContext,
+            crate::store::markers::ProjectedMarker,
+        )>,
+    ),
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
 }
@@ -111,13 +120,6 @@ pub struct NowPlaying {
 }
 
 #[derive(Clone)]
-struct Scrub;
-impl Render for Scrub {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-#[derive(Clone)]
 struct LevelDrag;
 impl Render for LevelDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -142,6 +144,7 @@ pub struct Player {
     panel_height: Rc<Cell<Option<Pixels>>>,
     camera: camera::Camera,
     scrub: Option<wave::StripSeek>,
+    pending_seek: Option<wave::PendingSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     source_info: artwork::MediaInfo,
     cover_ticket: crate::store::Ticket,
@@ -240,6 +243,7 @@ impl Player {
             panel_height: Default::default(),
             camera: Default::default(),
             scrub: None,
+            pending_seek: None,
             seek_bounds: Default::default(),
             source_info: Default::default(),
             cover_ticket: Default::default(),
@@ -307,6 +311,8 @@ impl Player {
         }
         self.visible = visible;
         if !visible {
+            self.scrub = None;
+            self.pending_seek = None;
             self.wave_strip.update(cx, |strip, _| strip.clear());
             #[cfg(windows)]
             self.indicator.update(cx, |indicator, _| indicator.hide());
@@ -389,6 +395,12 @@ impl Player {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         let (status, queue) = self.transport.state();
+        let settled_seek = self
+            .pending_seek
+            .is_some_and(|seek| status.settled_preparation >= seek.ticket);
+        if settled_seek {
+            self.pending_seek = None;
+        }
         let closed_scrub = self
             .waveform_scrub
             .as_ref()
@@ -417,6 +429,9 @@ impl Player {
         let context_changed = old_context != new_context
             && status.track.as_ref().is_some_and(|t| !t.has_disc_context());
         let queue_changed = status.queue_revision != self.status.queue_revision;
+        let same_order = Arc::ptr_eq(&queue.entries, &self.queue.entries)
+            && queue.shuffle == self.queue.shuffle
+            && queue.repeat == self.queue.repeat;
         if queue_changed {
             self.queue = queue;
             cx.emit(PlayerEvent::QueueChanged);
@@ -471,6 +486,7 @@ impl Player {
         let shown = Playback::of(&status);
         let output_changed = self.status.output != status.output;
         let shown_changed = shown != self.playback();
+        let previous_segment = self.segment;
         self.status = status;
         if output_changed {
             cx.emit(PlayerEvent::OutputChanged);
@@ -483,9 +499,6 @@ impl Player {
             self.sync_meter(cx);
         }
         if track_changed {
-            if !self.disc_view() {
-                self.camera = Default::default();
-            }
             self.segment = self
                 .program
                 .as_ref()
@@ -505,6 +518,11 @@ impl Player {
                     })
                 });
             if let Some(i) = self.segment {
+                // Metadata and queue binding can change on a verified seek. Only
+                // a different displayed chapter changes Track camera coordinates.
+                if !self.disc_view() && previous_segment != Some(i) {
+                    self.camera = Default::default();
+                }
                 self.analysis.focus(i);
                 if let Some((program, track)) =
                     self.program.as_mut().zip(self.status.track.as_deref())
@@ -518,7 +536,7 @@ impl Player {
             cx.emit(PlayerEvent::TrackChanged);
         }
         if identity_changed || track_changed || self.status.scrub.is_some() {
-            self.scrub = None;
+            self.reconcile_strip_seek(previous_segment, same_order, settled_seek);
         }
         if state_changed {
             cx.emit(PlayerEvent::StateChanged);
@@ -629,7 +647,6 @@ impl Render for Player {
         let s = &self.status;
         let active = s.track.is_some();
         let (position, duration) = self.wave_time();
-        let shown_position = self.scrub_fraction().map_or(position, |f| f * duration);
 
         let mut art = div()
             .size(px(CONTROL_ROW))
@@ -1098,6 +1115,24 @@ impl Render for Player {
             .gap(px(12.))
             .items_center()
             .justify_end()
+            .when(
+                self.camera.view.span < 1. && !self.camera.following,
+                |row| {
+                    row.child(
+                        Button::new("follow-overview")
+                            .ghost()
+                            .xsmall()
+                            .label("Follow")
+                            .key_context("PanelIconButton")
+                            .accessibility_label("Follow playback in overview")
+                            .tooltip("Recenter the overview on playback")
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.camera.following = true;
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .children(scope)
             .child(volume);
         // The clock frames the transport: where the recording is on the
@@ -1106,7 +1141,7 @@ impl Render for Player {
             .flex_shrink_0()
             .gap(px(10.))
             .items_center()
-            .child(time(shown_position).text_right().text_color(m.text_muted))
+            .child(time(position).text_right().text_color(m.text_muted))
             .child(transport)
             .child(time(duration));
         let controls = h_flex()

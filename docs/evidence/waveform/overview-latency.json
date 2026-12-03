@@ -1,0 +1,3483 @@
+{
+  "baseline_revision": "08094a9",
+  "workloads": {
+    "flac": {
+      "baseline": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 224,
+            "grab_to_present_ms": 9.9932,
+            "move_to_present_ms": [
+              10.482700000000001,
+              13.718,
+              14.8398,
+              15.501000000000001
+            ],
+            "preview_interval_ms": [
+              6.309900000000001,
+              8.6502,
+              13.4861,
+              13.7111
+            ],
+            "gaps_over_8_5ms": 12,
+            "max_input_lag_events": 3,
+            "release_to_commit_ms": 7.9072000000000005,
+            "release_to_audio_block_ms": 14.6958,
+            "release_projection_error_px": null,
+            "player_renders": 236,
+            "gpui_draw_ms": [
+              4.5658,
+              5.9549,
+              6.9114,
+              6.9205000000000005
+            ],
+            "input_to_application_ms": [
+              5.720400000000001,
+              9.8903,
+              11.624,
+              13.7537
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 236,
+            "detail_scenes": 235,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 223,
+            "grab_to_present_ms": 8.3649,
+            "move_to_present_ms": [
+              8.262,
+              10.5775,
+              11.239600000000001,
+              11.864700000000001
+            ],
+            "preview_interval_ms": [
+              6.5552,
+              7.7362,
+              8.101,
+              8.7378
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 2.9968000000000004,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 226,
+            "gpui_draw_ms": [
+              4.9104,
+              6.0395,
+              6.3757,
+              6.9249
+            ],
+            "input_to_application_ms": [
+              3.0446,
+              6.2721,
+              7.1479,
+              8.6168
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 225,
+            "detail_scenes": 226,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 232,
+            "grab_to_present_ms": 14.283800000000001,
+            "move_to_present_ms": [
+              12.5655,
+              14.8596,
+              15.6159,
+              15.9
+            ],
+            "preview_interval_ms": [
+              6.3136,
+              7.4417,
+              8.143600000000001,
+              8.491
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 5.488700000000001,
+            "release_to_audio_block_ms": 8.7599,
+            "release_projection_error_px": null,
+            "player_renders": 235,
+            "gpui_draw_ms": [
+              4.6962,
+              5.6287,
+              6.111800000000001,
+              6.7681000000000004
+            ],
+            "input_to_application_ms": [
+              7.79,
+              10.859200000000001,
+              11.584800000000001,
+              11.9673
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 252,
+            "detail_scenes": 237,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 231,
+            "grab_to_present_ms": 13.2695,
+            "move_to_present_ms": [
+              11.1088,
+              13.7881,
+              14.3986,
+              14.747
+            ],
+            "preview_interval_ms": [
+              6.3273,
+              7.582000000000001,
+              8.0143,
+              8.5662
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 7.367,
+            "release_to_audio_block_ms": 10.1835,
+            "release_projection_error_px": null,
+            "player_renders": 234,
+            "gpui_draw_ms": [
+              4.78,
+              5.831,
+              6.371300000000001,
+              7.633100000000001
+            ],
+            "input_to_application_ms": [
+              6.159000000000001,
+              9.6404,
+              10.6541,
+              11.0966
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 235,
+            "detail_scenes": 235,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 1,
+            "grab_to_present_ms": 9.1568,
+            "move_to_present_ms": [
+              10.432400000000001,
+              10.432400000000001,
+              10.432400000000001,
+              10.432400000000001
+            ],
+            "preview_interval_ms": null,
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 5.427300000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              5.8417,
+              6.276800000000001,
+              6.276800000000001,
+              6.276800000000001
+            ],
+            "input_to_application_ms": [
+              2.9544,
+              7.0362,
+              7.0362,
+              7.0362
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 3,
+            "detail_scenes": 4,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 1,
+            "grab_to_present_ms": 8.1713,
+            "move_to_present_ms": [
+              8.9328,
+              8.9328,
+              8.9328,
+              8.9328
+            ],
+            "preview_interval_ms": null,
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 4.4749,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              3.8627000000000002,
+              5.261900000000001,
+              5.4721,
+              5.4721
+            ],
+            "input_to_application_ms": [
+              2.0997,
+              6.5669,
+              6.5669,
+              6.5669
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 20,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 1,
+            "grab_to_present_ms": 9.8842,
+            "move_to_present_ms": [
+              7.9061,
+              7.9061,
+              7.9061,
+              7.9061
+            ],
+            "preview_interval_ms": null,
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 2.7611000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              5.0407,
+              5.4753,
+              5.4753,
+              5.4753
+            ],
+            "input_to_application_ms": [
+              1.9107,
+              5.968100000000001,
+              5.968100000000001,
+              5.968100000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 3,
+            "detail_scenes": 4,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          50.7546,
+          null,
+          39.7263
+        ]
+      },
+      "candidate": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 350,
+            "grab_to_present_ms": 4.4423,
+            "move_to_present_ms": [
+              5.0822,
+              11.7737,
+              12.9359,
+              14.073500000000001
+            ],
+            "preview_interval_ms": [
+              4.2327,
+              5.6154,
+              6.338500000000001,
+              8.2398
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 1.4320000000000002,
+            "release_to_audio_block_ms": 4.3451,
+            "release_projection_error_px": 0.0,
+            "player_renders": 21,
+            "gpui_draw_ms": [
+              2.8932,
+              4.0171,
+              4.2933,
+              4.3767000000000005
+            ],
+            "input_to_application_ms": [
+              1.052,
+              7.8079,
+              9.035300000000001,
+              10.3811
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 102,
+            "detail_scenes": 4,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 341,
+            "grab_to_present_ms": 3.8744,
+            "move_to_present_ms": [
+              4.2395000000000005,
+              8.1574,
+              9.1624,
+              9.6385
+            ],
+            "preview_interval_ms": [
+              4.222300000000001,
+              5.7431,
+              8.553,
+              9.017100000000001
+            ],
+            "gaps_over_8_5ms": 4,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.30860000000000004,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051757813787859e-05,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              3.5762,
+              4.5917,
+              5.1635,
+              5.2835
+            ],
+            "input_to_application_ms": [
+              0.2073,
+              4.095000000000001,
+              5.2497,
+              5.7929
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 64,
+            "detail_scenes": 7,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 340,
+            "grab_to_present_ms": 13.0417,
+            "move_to_present_ms": [
+              2.4582,
+              9.4974,
+              10.157200000000001,
+              10.9351
+            ],
+            "preview_interval_ms": [
+              4.271100000000001,
+              5.604500000000001,
+              8.2908,
+              8.999500000000001
+            ],
+            "gaps_over_8_5ms": 3,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.8298000000000001,
+            "release_to_audio_block_ms": 1.8096,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 8,
+            "gpui_draw_ms": [
+              3.2926,
+              4.2558,
+              4.573,
+              4.9268
+            ],
+            "input_to_application_ms": [
+              0.17,
+              5.544300000000001,
+              6.3927000000000005,
+              8.9795
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 168,
+            "detail_scenes": 12,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 349,
+            "grab_to_present_ms": 2.9082000000000003,
+            "move_to_present_ms": [
+              3.7317,
+              10.3963,
+              11.3229,
+              11.4357
+            ],
+            "preview_interval_ms": [
+              4.2431,
+              5.5275,
+              8.1742,
+              9.0444
+            ],
+            "gaps_over_8_5ms": 2,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.6359,
+            "release_to_audio_block_ms": 6.0375000000000005,
+            "release_projection_error_px": 1.5259852073940157e-05,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              3.2089000000000003,
+              4.3226,
+              4.929,
+              5.121
+            ],
+            "input_to_application_ms": [
+              0.0985,
+              6.3997,
+              7.2626,
+              7.583200000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 104,
+            "detail_scenes": 11,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 2.4957000000000003,
+            "move_to_present_ms": [
+              9.6972,
+              10.6151,
+              10.6151,
+              10.6151
+            ],
+            "preview_interval_ms": [
+              7.3333,
+              9.6012,
+              9.6012,
+              9.6012
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 7.173500000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              4.1407,
+              5.6993,
+              5.6993,
+              5.6993
+            ],
+            "input_to_application_ms": [
+              0.1743,
+              5.3870000000000005,
+              5.3870000000000005,
+              5.3870000000000005
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 2,
+            "detail_scenes": 2,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 5.3174,
+            "move_to_present_ms": [
+              8.3485,
+              8.371400000000001,
+              8.371400000000001,
+              8.371400000000001
+            ],
+            "preview_interval_ms": [
+              5.376,
+              5.825200000000001,
+              5.825200000000001,
+              5.825200000000001
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 3.4159,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.050829064595515e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              3.2968,
+              4.0065,
+              4.0713,
+              4.0713
+            ],
+            "input_to_application_ms": [
+              1.9113,
+              4.6208,
+              4.6208,
+              4.6208
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 23,
+            "detail_scenes": 1,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 3.0498000000000003,
+            "move_to_present_ms": [
+              4.1527,
+              9.3142,
+              9.3142,
+              9.3142
+            ],
+            "preview_interval_ms": [
+              6.097300000000001,
+              8.1668,
+              8.1668,
+              8.1668
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 6.2442,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": [
+              3.8064,
+              3.8064,
+              3.8064,
+              3.8064
+            ],
+            "input_to_application_ms": [
+              0.1279,
+              3.4282000000000004,
+              3.4282000000000004,
+              3.4282000000000004
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 1,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          39.1186,
+          36.143,
+          68.3429
+        ]
+      }
+    },
+    "cd": {
+      "baseline": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 48,
+            "grab_to_present_ms": 10.618,
+            "move_to_present_ms": [
+              11.4123,
+              13.932,
+              15.0289,
+              15.0289
+            ],
+            "preview_interval_ms": [
+              5.276400000000001,
+              10.6181,
+              11.6384,
+              11.6384
+            ],
+            "gaps_over_8_5ms": 6,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": null,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 281,
+            "gpui_draw_ms": [
+              4.1080000000000005,
+              5.2353000000000005,
+              6.5102,
+              6.9594000000000005
+            ],
+            "input_to_application_ms": [
+              7.0678,
+              9.9082,
+              10.6678,
+              11.097800000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 281,
+            "detail_scenes": 281,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 263,
+            "grab_to_present_ms": 9.6488,
+            "move_to_present_ms": [
+              7.415500000000001,
+              9.564400000000001,
+              10.1488,
+              10.5618
+            ],
+            "preview_interval_ms": [
+              5.5339,
+              6.6488000000000005,
+              7.101500000000001,
+              8.9148
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 3.5339,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 268,
+            "gpui_draw_ms": [
+              4.4949,
+              5.4861,
+              5.909400000000001,
+              7.8166
+            ],
+            "input_to_application_ms": [
+              2.8609,
+              5.4554,
+              6.1524,
+              6.735
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 267,
+            "detail_scenes": 268,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 240,
+            "grab_to_present_ms": 10.906500000000001,
+            "move_to_present_ms": [
+              11.214400000000001,
+              14.509,
+              17.280900000000003,
+              21.913800000000002
+            ],
+            "preview_interval_ms": [
+              5.9977,
+              7.6874,
+              9.062000000000001,
+              11.6899
+            ],
+            "gaps_over_8_5ms": 4,
+            "max_input_lag_events": 4,
+            "release_to_commit_ms": 6.609500000000001,
+            "release_to_audio_block_ms": 12.9306,
+            "release_projection_error_px": null,
+            "player_renders": 245,
+            "gpui_draw_ms": [
+              4.715800000000001,
+              6.1193,
+              7.1946,
+              10.335600000000001
+            ],
+            "input_to_application_ms": [
+              6.5166,
+              10.2171,
+              12.7232,
+              18.040200000000002
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 263,
+            "detail_scenes": 249,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 215,
+            "grab_to_present_ms": 9.3827,
+            "move_to_present_ms": [
+              10.725200000000001,
+              15.7409,
+              17.6369,
+              19.4158
+            ],
+            "preview_interval_ms": [
+              6.361800000000001,
+              9.6956,
+              14.594700000000001,
+              17.941300000000002
+            ],
+            "gaps_over_8_5ms": 22,
+            "max_input_lag_events": 3,
+            "release_to_commit_ms": 7.1587000000000005,
+            "release_to_audio_block_ms": 10.722100000000001,
+            "release_projection_error_px": null,
+            "player_renders": 228,
+            "gpui_draw_ms": [
+              5.0244,
+              7.2677000000000005,
+              8.0853,
+              9.5721
+            ],
+            "input_to_application_ms": [
+              6.2313,
+              11.5706,
+              13.687000000000001,
+              15.739
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 228,
+            "detail_scenes": 229,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 2,
+            "grab_to_present_ms": 7.734800000000001,
+            "move_to_present_ms": [
+              7.168900000000001,
+              8.662700000000001,
+              8.662700000000001,
+              8.662700000000001
+            ],
+            "preview_interval_ms": [
+              5.7083,
+              5.7083,
+              5.7083,
+              5.7083
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.0847,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              4.798900000000001,
+              5.375,
+              5.375,
+              5.375
+            ],
+            "input_to_application_ms": [
+              3.1975000000000002,
+              5.160200000000001,
+              5.160200000000001,
+              5.160200000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 4,
+            "detail_scenes": 4,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 1,
+            "grab_to_present_ms": 9.7904,
+            "move_to_present_ms": [
+              8.429400000000001,
+              8.429400000000001,
+              8.429400000000001,
+              8.429400000000001
+            ],
+            "preview_interval_ms": null,
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 7.298500000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              4.335,
+              6.523700000000001,
+              7.6776,
+              7.6776
+            ],
+            "input_to_application_ms": [
+              3.467,
+              5.6276,
+              5.6276,
+              5.6276
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 18,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 2,
+            "grab_to_present_ms": 8.1121,
+            "move_to_present_ms": [
+              6.5079,
+              7.1226,
+              7.1226,
+              7.1226
+            ],
+            "preview_interval_ms": [
+              5.218500000000001,
+              5.218500000000001,
+              5.218500000000001,
+              5.218500000000001
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 4.2437000000000005,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 5,
+            "gpui_draw_ms": [
+              4.484500000000001,
+              4.871300000000001,
+              4.871300000000001,
+              4.871300000000001
+            ],
+            "input_to_application_ms": [
+              2.1401,
+              5.7776000000000005,
+              5.7776000000000005,
+              5.7776000000000005
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 4,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          47.6513,
+          null,
+          83.6504
+        ]
+      },
+      "candidate": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 356,
+            "grab_to_present_ms": 6.4325,
+            "move_to_present_ms": [
+              1.421,
+              5.2286,
+              6.3849,
+              7.1585
+            ],
+            "preview_interval_ms": [
+              4.166,
+              5.5208,
+              8.0586,
+              10.2089
+            ],
+            "gaps_over_8_5ms": 3,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.1544,
+            "release_to_audio_block_ms": 2.8089,
+            "release_projection_error_px": 0.0,
+            "player_renders": 23,
+            "gpui_draw_ms": [
+              2.8138,
+              4.4105,
+              4.916300000000001,
+              5.0102
+            ],
+            "input_to_application_ms": [
+              0.10360000000000001,
+              1.5197,
+              2.7421,
+              5.6989
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 98,
+            "detail_scenes": 7,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 340,
+            "grab_to_present_ms": 3.6507,
+            "move_to_present_ms": [
+              4.299300000000001,
+              8.2606,
+              9.141,
+              10.117
+            ],
+            "preview_interval_ms": [
+              4.1565,
+              7.3569,
+              8.6737,
+              9.192300000000001
+            ],
+            "gaps_over_8_5ms": 4,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.3413,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051757813787859e-05,
+            "player_renders": 25,
+            "gpui_draw_ms": [
+              3.068,
+              4.5533,
+              5.1408000000000005,
+              6.250500000000001
+            ],
+            "input_to_application_ms": [
+              0.4562,
+              4.1921,
+              5.3175,
+              6.610600000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 201,
+            "detail_scenes": 45,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 298,
+            "grab_to_present_ms": 4.5623000000000005,
+            "move_to_present_ms": [
+              4.8779,
+              8.709100000000001,
+              9.447600000000001,
+              10.355500000000001
+            ],
+            "preview_interval_ms": [
+              4.234100000000001,
+              8.641,
+              9.5984,
+              12.4921
+            ],
+            "gaps_over_8_5ms": 20,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.6525,
+            "release_to_audio_block_ms": 2.6213,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 11,
+            "gpui_draw_ms": [
+              3.0458000000000003,
+              3.8992,
+              4.2541,
+              5.2831
+            ],
+            "input_to_application_ms": [
+              0.9185000000000001,
+              4.8159,
+              5.569100000000001,
+              6.5374
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 211,
+            "detail_scenes": 16,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 359,
+            "grab_to_present_ms": 4.731,
+            "move_to_present_ms": [
+              1.6073000000000002,
+              5.6104,
+              7.0671,
+              8.2499
+            ],
+            "preview_interval_ms": [
+              4.1626,
+              5.4299,
+              8.1731,
+              8.902800000000001
+            ],
+            "gaps_over_8_5ms": 2,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.2286000000000001,
+            "release_to_audio_block_ms": 3.7272000000000003,
+            "release_projection_error_px": 1.5259852073940157e-05,
+            "player_renders": 7,
+            "gpui_draw_ms": [
+              2.8797,
+              4.1975,
+              4.7028,
+              4.7648
+            ],
+            "input_to_application_ms": [
+              0.09970000000000001,
+              1.7036,
+              2.8494,
+              4.2636
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 123,
+            "detail_scenes": 10,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 4.8807,
+            "move_to_present_ms": [
+              4.7692000000000005,
+              6.5732,
+              6.5732,
+              6.5732
+            ],
+            "preview_interval_ms": [
+              5.9718,
+              7.9778,
+              7.9778,
+              7.9778
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 3.1159000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 2,
+            "gpui_draw_ms": [
+              3.5278,
+              3.9417,
+              3.9417,
+              3.9417
+            ],
+            "input_to_application_ms": [
+              0.15180000000000002,
+              1.6113000000000002,
+              1.6113000000000002,
+              1.6113000000000002
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 2,
+            "detail_scenes": 3,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 7.773000000000001,
+            "move_to_present_ms": [
+              5.4541,
+              6.106,
+              6.106,
+              6.106
+            ],
+            "preview_interval_ms": [
+              5.121,
+              5.2114,
+              5.2114,
+              5.2114
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 2.0231,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0508290645955155e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              3.0159000000000002,
+              3.6169000000000002,
+              4.2531,
+              4.2531
+            ],
+            "input_to_application_ms": [
+              0.6389,
+              3.8772,
+              3.8772,
+              3.8772
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 26,
+            "detail_scenes": 3,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 1.243,
+            "move_to_present_ms": [
+              2.9054,
+              6.1374,
+              6.1374,
+              6.1374
+            ],
+            "preview_interval_ms": [
+              5.528700000000001,
+              6.9811000000000005,
+              6.9811000000000005,
+              6.9811000000000005
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 2.6146000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              2.8348,
+              2.8348,
+              2.8348,
+              2.8348
+            ],
+            "input_to_application_ms": [
+              0.1482,
+              0.7653000000000001,
+              0.7653000000000001,
+              0.7653000000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 1,
+            "detail_scenes": 1,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          68.7384,
+          34.8274,
+          61.7539
+        ]
+      }
+    },
+    "mp3": {
+      "baseline": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 357,
+            "grab_to_present_ms": 8.1736,
+            "move_to_present_ms": [
+              6.7475000000000005,
+              7.6977,
+              8.1233,
+              8.6258
+            ],
+            "preview_interval_ms": [
+              4.1171,
+              5.0843,
+              5.2881,
+              6.1618
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 16.585800000000003,
+            "release_to_audio_block_ms": 18.1933,
+            "release_projection_error_px": null,
+            "player_renders": 362,
+            "gpui_draw_ms": [
+              2.7901000000000002,
+              3.3674,
+              3.7852,
+              4.7
+            ],
+            "input_to_application_ms": [
+              2.7704,
+              3.7459000000000002,
+              4.1968000000000005,
+              4.798900000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 362,
+            "detail_scenes": 362,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 315,
+            "grab_to_present_ms": 8.2018,
+            "move_to_present_ms": [
+              4.317,
+              7.7495,
+              8.5899,
+              9.069
+            ],
+            "preview_interval_ms": [
+              4.166,
+              8.8247,
+              9.3827,
+              9.7134
+            ],
+            "gaps_over_8_5ms": 23,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.4617,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 318,
+            "gpui_draw_ms": [
+              2.9255,
+              3.7246,
+              4.0934,
+              4.4369000000000005
+            ],
+            "input_to_application_ms": [
+              0.4748,
+              3.6458000000000004,
+              4.563000000000001,
+              4.8218000000000005
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 318,
+            "detail_scenes": 318,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 357,
+            "grab_to_present_ms": 5.8420000000000005,
+            "move_to_present_ms": [
+              5.6341,
+              7.705,
+              8.5547,
+              8.9029
+            ],
+            "preview_interval_ms": [
+              4.1003,
+              5.0613,
+              5.4706,
+              5.833
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 24.7973,
+            "release_to_audio_block_ms": 34.0077,
+            "release_projection_error_px": null,
+            "player_renders": 362,
+            "gpui_draw_ms": [
+              2.9154,
+              3.6497,
+              3.8288,
+              4.2856000000000005
+            ],
+            "input_to_application_ms": [
+              1.6732,
+              3.7546000000000004,
+              4.6148,
+              5.0577000000000005
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 361,
+            "detail_scenes": 362,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 356,
+            "grab_to_present_ms": 5.379300000000001,
+            "move_to_present_ms": [
+              6.3562,
+              7.4366,
+              8.478900000000001,
+              9.3284
+            ],
+            "preview_interval_ms": [
+              4.143800000000001,
+              5.2784,
+              5.6201,
+              6.1582
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 20.0591,
+            "release_to_audio_block_ms": 23.6914,
+            "release_projection_error_px": null,
+            "player_renders": 360,
+            "gpui_draw_ms": [
+              2.8161,
+              3.5927000000000002,
+              3.8818,
+              4.6916
+            ],
+            "input_to_application_ms": [
+              2.3932,
+              3.5743,
+              4.5418,
+              5.2266
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 360,
+            "detail_scenes": 361,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 3,
+            "grab_to_present_ms": 7.9393,
+            "move_to_present_ms": [
+              4.1613,
+              4.3274,
+              4.3274,
+              4.3274
+            ],
+            "preview_interval_ms": [
+              3.6484,
+              4.6153,
+              4.6153,
+              4.6153
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.4354,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 5,
+            "gpui_draw_ms": [
+              3.2068000000000003,
+              3.6662000000000003,
+              3.6662000000000003,
+              3.6662000000000003
+            ],
+            "input_to_application_ms": [
+              0.13720000000000002,
+              0.2354,
+              0.2354,
+              0.2354
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 5,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 7.614400000000001,
+            "move_to_present_ms": [
+              4.010800000000001,
+              4.8215,
+              4.8215,
+              4.8215
+            ],
+            "preview_interval_ms": [
+              4.2974000000000006,
+              5.4528,
+              5.4528,
+              5.4528
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 1.1226,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              2.8222,
+              3.6604,
+              3.6604,
+              3.6604
+            ],
+            "input_to_application_ms": [
+              0.1449,
+              0.46840000000000004,
+              0.46840000000000004,
+              0.46840000000000004
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 6,
+            "detail_scenes": 6,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 8.18,
+            "move_to_present_ms": [
+              4.141500000000001,
+              4.6199,
+              4.6199,
+              4.6199
+            ],
+            "preview_interval_ms": [
+              4.1496,
+              4.6833,
+              4.6833,
+              4.6833
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.3919,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              2.8851,
+              3.4471000000000003,
+              3.4471000000000003,
+              3.4471000000000003
+            ],
+            "input_to_application_ms": [
+              0.3497,
+              0.7357,
+              0.7357,
+              0.7357
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 6,
+            "detail_scenes": 6,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          45.0929,
+          null,
+          68.7301
+        ]
+      },
+      "candidate": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 359,
+            "grab_to_present_ms": 2.5814,
+            "move_to_present_ms": [
+              3.6124,
+              4.9329,
+              5.4861,
+              7.3676
+            ],
+            "preview_interval_ms": [
+              4.1712,
+              5.5978,
+              6.1183000000000005,
+              7.5361
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 16.701900000000002,
+            "release_to_audio_block_ms": 20.9765,
+            "release_projection_error_px": 0.0,
+            "player_renders": 20,
+            "gpui_draw_ms": [
+              1.3969,
+              2.9349000000000003,
+              4.0957,
+              4.0957
+            ],
+            "input_to_application_ms": [
+              0.07440000000000001,
+              0.8311000000000001,
+              1.3741,
+              3.4921
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 37,
+            "detail_scenes": 8,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 343,
+            "grab_to_present_ms": 4.4754000000000005,
+            "move_to_present_ms": [
+              1.0405,
+              1.3872,
+              3.7662,
+              4.3428
+            ],
+            "preview_interval_ms": [
+              4.183800000000001,
+              7.382700000000001,
+              8.5799,
+              9.627500000000001
+            ],
+            "gaps_over_8_5ms": 6,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.3262,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051757813787859e-05,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              2.5431,
+              3.2925,
+              3.4032,
+              3.4032
+            ],
+            "input_to_application_ms": [
+              0.08600000000000001,
+              0.21960000000000002,
+              0.3095,
+              3.0181
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 12,
+            "detail_scenes": 12,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 297,
+            "grab_to_present_ms": 3.8382,
+            "move_to_present_ms": [
+              1.0313,
+              4.9936,
+              5.133500000000001,
+              5.6717
+            ],
+            "preview_interval_ms": [
+              4.1993,
+              8.461,
+              8.662600000000001,
+              10.5015
+            ],
+            "gaps_over_8_5ms": 11,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 18.6891,
+            "release_to_audio_block_ms": 21.8504,
+            "release_projection_error_px": 3.051970414788031e-05,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              1.0228000000000002,
+              3.4888000000000003,
+              3.5965000000000003,
+              3.5965000000000003
+            ],
+            "input_to_application_ms": [
+              0.1394,
+              0.9273,
+              1.1285,
+              4.4899000000000004
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 14,
+            "detail_scenes": 8,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 330,
+            "grab_to_present_ms": 3.8526000000000002,
+            "move_to_present_ms": [
+              4.7514,
+              5.1097,
+              5.7828,
+              8.406600000000001
+            ],
+            "preview_interval_ms": [
+              4.1913,
+              8.3101,
+              8.5342,
+              8.6272
+            ],
+            "gaps_over_8_5ms": 5,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 18.8195,
+            "release_to_audio_block_ms": 20.8752,
+            "release_projection_error_px": 1.5259852073940154e-05,
+            "player_renders": 3,
+            "gpui_draw_ms": [
+              0.8702000000000001,
+              2.6373,
+              3.4025000000000003,
+              3.4025000000000003
+            ],
+            "input_to_application_ms": [
+              0.6696000000000001,
+              1.0333,
+              2.5608,
+              4.3746
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 13,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 4.0848,
+            "move_to_present_ms": [
+              4.5317,
+              9.890500000000001,
+              9.890500000000001,
+              9.890500000000001
+            ],
+            "preview_interval_ms": [
+              4.3495,
+              6.3937,
+              6.3937,
+              6.3937
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.5821000000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051970414788031e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              4.8399,
+              4.8399,
+              4.8399,
+              4.8399
+            ],
+            "input_to_application_ms": [
+              0.0998,
+              5.8878,
+              5.8878,
+              5.8878
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 1,
+            "detail_scenes": 1,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 4.1888000000000005,
+            "move_to_present_ms": [
+              4.4575000000000005,
+              5.0673,
+              5.0673,
+              5.0673
+            ],
+            "preview_interval_ms": [
+              4.1531,
+              4.2598,
+              4.2598,
+              4.2598
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.5559000000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0508290645955145e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": null,
+            "input_to_application_ms": [
+              0.1544,
+              0.8374,
+              0.8374,
+              0.8374
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 0,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 4.689,
+            "move_to_present_ms": [
+              0.8915000000000001,
+              1.3944,
+              1.3944,
+              1.3944
+            ],
+            "preview_interval_ms": [
+              4.1479,
+              8.01,
+              8.01,
+              8.01
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.367,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051970414788031e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": null,
+            "input_to_application_ms": [
+              0.1233,
+              0.19090000000000001,
+              0.19090000000000001,
+              0.19090000000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 0,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          41.0634,
+          39.0761,
+          38.1575
+        ]
+      }
+    },
+    "multi": {
+      "baseline": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 352,
+            "grab_to_present_ms": 6.5811,
+            "move_to_present_ms": [
+              6.9977,
+              9.8131,
+              12.1136,
+              13.692
+            ],
+            "preview_interval_ms": [
+              4.1531,
+              5.2641,
+              5.7754,
+              6.4385
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 5.476100000000001,
+            "release_to_audio_block_ms": 11.045,
+            "release_projection_error_px": null,
+            "player_renders": 358,
+            "gpui_draw_ms": [
+              2.9834,
+              4.034800000000001,
+              4.5841,
+              5.117500000000001
+            ],
+            "input_to_application_ms": [
+              3.0141,
+              5.8954,
+              7.844,
+              9.807500000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 358,
+            "detail_scenes": 358,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 326,
+            "grab_to_present_ms": 7.9575000000000005,
+            "move_to_present_ms": [
+              5.8582,
+              8.6683,
+              10.336,
+              11.5073
+            ],
+            "preview_interval_ms": [
+              4.3783,
+              6.449000000000001,
+              8.6959,
+              9.6964
+            ],
+            "gaps_over_8_5ms": 4,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 2.8303000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 329,
+            "gpui_draw_ms": [
+              3.2848,
+              4.6679,
+              6.6212,
+              7.9366
+            ],
+            "input_to_application_ms": [
+              1.8751,
+              4.638,
+              6.468500000000001,
+              7.669700000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 328,
+            "detail_scenes": 329,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 343,
+            "grab_to_present_ms": 8.4755,
+            "move_to_present_ms": [
+              5.3074,
+              8.5896,
+              10.9128,
+              11.3278
+            ],
+            "preview_interval_ms": [
+              4.189,
+              5.6546,
+              7.221900000000001,
+              8.9795
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 6.4477,
+            "release_to_audio_block_ms": 15.3564,
+            "release_projection_error_px": null,
+            "player_renders": 345,
+            "gpui_draw_ms": [
+              3.0954,
+              4.349200000000001,
+              5.094,
+              5.9741
+            ],
+            "input_to_application_ms": [
+              1.3468,
+              4.673500000000001,
+              6.857,
+              7.4834000000000005
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 345,
+            "detail_scenes": 345,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 333,
+            "grab_to_present_ms": 9.695,
+            "move_to_present_ms": [
+              8.5296,
+              11.5374,
+              12.6126,
+              14.1776
+            ],
+            "preview_interval_ms": [
+              4.367900000000001,
+              5.6715,
+              6.5097000000000005,
+              9.553600000000001
+            ],
+            "gaps_over_8_5ms": 1,
+            "max_input_lag_events": 2,
+            "release_to_commit_ms": 3.1278,
+            "release_to_audio_block_ms": 8.0896,
+            "release_projection_error_px": null,
+            "player_renders": 337,
+            "gpui_draw_ms": [
+              3.2057,
+              4.3145,
+              5.0120000000000005,
+              6.5662
+            ],
+            "input_to_application_ms": [
+              4.5391,
+              7.4712000000000005,
+              8.8744,
+              10.806700000000001
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 336,
+            "detail_scenes": 337,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 3,
+            "grab_to_present_ms": 5.8912,
+            "move_to_present_ms": [
+              7.299,
+              8.114600000000001,
+              8.114600000000001,
+              8.114600000000001
+            ],
+            "preview_interval_ms": [
+              3.9555000000000002,
+              4.8846,
+              4.8846,
+              4.8846
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 0.41200000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 5,
+            "gpui_draw_ms": [
+              3.6035000000000004,
+              3.9438,
+              3.9438,
+              3.9438
+            ],
+            "input_to_application_ms": [
+              3.4426,
+              4.365,
+              4.365,
+              4.365
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 5,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 3,
+            "grab_to_present_ms": 7.501200000000001,
+            "move_to_present_ms": [
+              7.6866,
+              7.6965,
+              7.6965,
+              7.6965
+            ],
+            "preview_interval_ms": [
+              4.1326,
+              5.1931,
+              5.1931,
+              5.1931
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 3.8270000000000004,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 5,
+            "gpui_draw_ms": [
+              3.2804,
+              4.2907,
+              4.2907,
+              4.2907
+            ],
+            "input_to_application_ms": [
+              3.5410000000000004,
+              3.7597,
+              3.7597,
+              3.7597
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 5,
+            "detail_scenes": 5,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 4,
+            "grab_to_present_ms": 7.2757000000000005,
+            "move_to_present_ms": [
+              5.8159,
+              6.0817000000000005,
+              6.0817000000000005,
+              6.0817000000000005
+            ],
+            "preview_interval_ms": [
+              3.6208,
+              3.9665000000000004,
+              3.9665000000000004,
+              3.9665000000000004
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.9101,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": null,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              2.9931,
+              4.1818,
+              4.1818,
+              4.1818
+            ],
+            "input_to_application_ms": [
+              1.3724,
+              2.0617,
+              2.0617,
+              2.0617
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 6,
+            "detail_scenes": 6,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          42.3833,
+          null,
+          39.153
+        ]
+      },
+      "candidate": {
+        "dpi": 144,
+        "width_px": 1860.0,
+        "qpc_frequency": 10000000,
+        "present_statuses": [
+          "142213121"
+        ],
+        "median_refresh_ms": null,
+        "phases": {
+          "cold-playing": {
+            "posted_moves": 360,
+            "matched_present_calls": 356,
+            "grab_to_present_ms": 4.5619000000000005,
+            "move_to_present_ms": [
+              1.3206,
+              2.5798,
+              3.3828,
+              6.340400000000001
+            ],
+            "preview_interval_ms": [
+              4.1615,
+              5.300400000000001,
+              8.1796,
+              9.1509
+            ],
+            "gaps_over_8_5ms": 2,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.8519,
+            "release_to_audio_block_ms": 9.287700000000001,
+            "release_projection_error_px": 0.0,
+            "player_renders": 12,
+            "gpui_draw_ms": [
+              0.7032,
+              3.9377,
+              4.9184,
+              4.9184
+            ],
+            "input_to_application_ms": [
+              0.1,
+              0.3638,
+              0.9427000000000001,
+              2.3463000000000003
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 39,
+            "detail_scenes": 3,
+            "cue_layer_updates": 0
+          },
+          "fitted-paused": {
+            "posted_moves": 360,
+            "matched_present_calls": 359,
+            "grab_to_present_ms": 2.9988,
+            "move_to_present_ms": [
+              3.983,
+              4.4584,
+              4.6749,
+              5.4238
+            ],
+            "preview_interval_ms": [
+              4.1674,
+              4.5524000000000004,
+              4.8093,
+              4.9766
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.40750000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.051757813787859e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": null,
+            "input_to_application_ms": [
+              0.0839,
+              0.3361,
+              0.6153000000000001,
+              0.9039
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 0,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          },
+          "zoomed-following": {
+            "posted_moves": 360,
+            "matched_present_calls": 307,
+            "grab_to_present_ms": 4.527,
+            "move_to_present_ms": [
+              1.1515,
+              5.0529,
+              5.6459,
+              5.9211
+            ],
+            "preview_interval_ms": [
+              4.2137,
+              8.485000000000001,
+              8.9982,
+              9.4048
+            ],
+            "gaps_over_8_5ms": 14,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.8925,
+            "release_to_audio_block_ms": 8.446,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 6,
+            "gpui_draw_ms": [
+              1.1327,
+              3.8797,
+              4.6366000000000005,
+              4.6366000000000005
+            ],
+            "input_to_application_ms": [
+              0.10590000000000001,
+              1.1646,
+              2.6767000000000003,
+              5.0816
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 24,
+            "detail_scenes": 12,
+            "cue_layer_updates": 0
+          },
+          "zoomed-inspecting": {
+            "posted_moves": 360,
+            "matched_present_calls": 334,
+            "grab_to_present_ms": 4.022600000000001,
+            "move_to_present_ms": [
+              4.8368,
+              5.6378,
+              8.3933,
+              9.106300000000001
+            ],
+            "preview_interval_ms": [
+              4.1851,
+              8.247200000000001,
+              8.5413,
+              9.3096
+            ],
+            "gaps_over_8_5ms": 5,
+            "max_input_lag_events": 1,
+            "release_to_commit_ms": 1.5931000000000002,
+            "release_to_audio_block_ms": 5.666,
+            "release_projection_error_px": 1.5259852073940157e-05,
+            "player_renders": 4,
+            "gpui_draw_ms": [
+              0.9770000000000001,
+              3.6266000000000003,
+              4.1068,
+              4.1068
+            ],
+            "input_to_application_ms": [
+              0.7577,
+              1.5744,
+              3.9362000000000004,
+              5.0457
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 21,
+            "detail_scenes": 8,
+            "cue_layer_updates": 0
+          },
+          "short-0": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 1.9027,
+            "move_to_present_ms": [
+              2.8829000000000002,
+              6.0393,
+              6.0393,
+              6.0393
+            ],
+            "preview_interval_ms": [
+              4.2601,
+              4.5032000000000005,
+              4.5032000000000005,
+              4.5032000000000005
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.43720000000000003,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 1,
+            "gpui_draw_ms": [
+              2.8474,
+              2.8474,
+              2.8474,
+              2.8474
+            ],
+            "input_to_application_ms": [
+              0.1218,
+              1.7357,
+              1.7357,
+              1.7357
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 1,
+            "detail_scenes": 1,
+            "cue_layer_updates": 0
+          },
+          "short-1": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 2.3327,
+            "move_to_present_ms": [
+              3.0613,
+              3.5577,
+              3.5577,
+              3.5577
+            ],
+            "preview_interval_ms": [
+              4.1642,
+              4.2695,
+              4.2695,
+              4.2695
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.5730000000000001,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.050829064595515e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": null,
+            "input_to_application_ms": [
+              0.0887,
+              0.2549,
+              0.2549,
+              0.2549
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 0,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          },
+          "short-2": {
+            "posted_moves": 6,
+            "matched_present_calls": 5,
+            "grab_to_present_ms": 2.8602000000000003,
+            "move_to_present_ms": [
+              3.6444,
+              4.0043,
+              4.0043,
+              4.0043
+            ],
+            "preview_interval_ms": [
+              4.2008,
+              4.287,
+              4.287,
+              4.287
+            ],
+            "gaps_over_8_5ms": 0,
+            "max_input_lag_events": 0,
+            "release_to_commit_ms": 0.452,
+            "release_to_audio_block_ms": null,
+            "release_projection_error_px": 3.0519704147880314e-05,
+            "player_renders": 0,
+            "gpui_draw_ms": null,
+            "input_to_application_ms": [
+              0.0969,
+              0.1535,
+              0.1535,
+              0.1535
+            ],
+            "during_gesture_seeks": 0,
+            "captured_at_90ms": true,
+            "gpui_draws": 0,
+            "detail_scenes": 0,
+            "cue_layer_updates": 0
+          }
+        },
+        "isolated_pixel_readbacks_ms": [
+          40.1644,
+          35.2241,
+          61.9488
+        ]
+      }
+    }
+  },
+  "foreground": {
+    "baseline": {
+      "dpi": 144,
+      "width_px": 1860.0,
+      "qpc_frequency": 10000000,
+      "present_statuses": [
+        "0"
+      ],
+      "median_refresh_ms": 4.1665,
+      "phases": {
+        "fitted-paused": {
+          "posted_moves": 360,
+          "matched_present_calls": 206,
+          "grab_to_present_ms": 6.7367,
+          "move_to_present_ms": [
+            8.7889,
+            11.2361,
+            11.725800000000001,
+            12.3152
+          ],
+          "preview_interval_ms": [
+            7.155600000000001,
+            8.6461,
+            9.3165,
+            9.427
+          ],
+          "gaps_over_8_5ms": 12,
+          "max_input_lag_events": 2,
+          "release_to_commit_ms": 5.4328,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": null,
+          "player_renders": 211,
+          "gpui_draw_ms": [
+            5.4538,
+            6.8467,
+            7.7011,
+            7.9012
+          ],
+          "input_to_application_ms": [
+            3.4629000000000003,
+            7.1059,
+            7.9774,
+            8.2583
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 205,
+            "grab_ms": 10.141300000000001,
+            "move_ms": [
+              14.092400000000001,
+              18.9068,
+              19.484,
+              21.5532
+            ],
+            "interval_ms": [
+              7.1558,
+              11.1288,
+              11.841800000000001,
+              14.130500000000001
+            ],
+            "gaps_over_8_5ms": 46,
+            "foreground_lost": 0,
+            "accumulated_updates": 3
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 210,
+          "detail_scenes": 211,
+          "cue_layer_updates": 0
+        },
+        "zoomed-following": {
+          "posted_moves": 360,
+          "matched_present_calls": 205,
+          "grab_to_present_ms": 12.367700000000001,
+          "move_to_present_ms": [
+            13.5717,
+            16.1232,
+            16.985300000000002,
+            17.738300000000002
+          ],
+          "preview_interval_ms": [
+            7.171200000000001,
+            8.686,
+            9.959100000000001,
+            10.0608
+          ],
+          "gaps_over_8_5ms": 16,
+          "max_input_lag_events": 3,
+          "release_to_commit_ms": 9.7821,
+          "release_to_audio_block_ms": 11.0654,
+          "release_projection_error_px": null,
+          "player_renders": 208,
+          "gpui_draw_ms": [
+            5.4661,
+            6.977,
+            7.643000000000001,
+            7.7888
+          ],
+          "input_to_application_ms": [
+            8.2402,
+            11.9176,
+            13.024600000000001,
+            13.7627
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 204,
+            "grab_ms": 15.5099,
+            "move_ms": [
+              18.8537,
+              20.9385,
+              23.7864,
+              24.1206
+            ],
+            "interval_ms": [
+              7.1069,
+              11.0626,
+              11.794500000000001,
+              12.106900000000001
+            ],
+            "gaps_over_8_5ms": 48,
+            "foreground_lost": 0,
+            "accumulated_updates": 2
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 223,
+          "detail_scenes": 223,
+          "cue_layer_updates": 0
+        }
+      }
+    },
+    "candidate": {
+      "dpi": 144,
+      "width_px": 1860.0,
+      "qpc_frequency": 10000000,
+      "present_statuses": [
+        "0"
+      ],
+      "median_refresh_ms": 4.166525,
+      "phases": {
+        "fitted-paused": {
+          "posted_moves": 360,
+          "matched_present_calls": 328,
+          "grab_to_present_ms": 4.7112,
+          "move_to_present_ms": [
+            1.7169,
+            8.7179,
+            9.650500000000001,
+            10.443800000000001
+          ],
+          "preview_interval_ms": [
+            4.2232,
+            8.4292,
+            10.6987,
+            11.987200000000001
+          ],
+          "gaps_over_8_5ms": 14,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 0.6287,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 3.051757813787859e-05,
+          "player_renders": 21,
+          "gpui_draw_ms": [
+            4.4949,
+            6.2278,
+            6.977200000000001,
+            7.0151
+          ],
+          "input_to_application_ms": [
+            0.1642,
+            4.692200000000001,
+            5.8844,
+            6.498600000000001
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 308,
+            "grab_ms": 9.436,
+            "move_ms": [
+              6.3536,
+              13.886700000000001,
+              16.1353,
+              17.2068
+            ],
+            "interval_ms": [
+              4.7412,
+              9.064,
+              10.356200000000001,
+              11.9311
+            ],
+            "gaps_over_8_5ms": 18,
+            "foreground_lost": 0,
+            "accumulated_updates": 4
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 77,
+          "detail_scenes": 43,
+          "cue_layer_updates": 0
+        },
+        "zoomed-following": {
+          "posted_moves": 360,
+          "matched_present_calls": 326,
+          "grab_to_present_ms": 8.1385,
+          "move_to_present_ms": [
+            2.587,
+            10.9541,
+            12.316,
+            14.419500000000001
+          ],
+          "preview_interval_ms": [
+            4.3343,
+            6.602600000000001,
+            8.7653,
+            10.2034
+          ],
+          "gaps_over_8_5ms": 5,
+          "max_input_lag_events": 2,
+          "release_to_commit_ms": 1.1300000000000001,
+          "release_to_audio_block_ms": 1.7171,
+          "release_projection_error_px": 3.051399739691773e-05,
+          "player_renders": 11,
+          "gpui_draw_ms": [
+            3.9127,
+            5.2522,
+            6.189500000000001,
+            6.2104
+          ],
+          "input_to_application_ms": [
+            0.2313,
+            7.0712,
+            8.396,
+            10.781500000000001
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 296,
+            "grab_ms": 14.488100000000001,
+            "move_ms": [
+              7.979900000000001,
+              16.8471,
+              17.5792,
+              19.618000000000002
+            ],
+            "interval_ms": [
+              4.9956000000000005,
+              9.456800000000001,
+              12.1666,
+              12.732700000000001
+            ],
+            "gaps_over_8_5ms": 23,
+            "foreground_lost": 0,
+            "accumulated_updates": 12
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 132,
+          "detail_scenes": 18,
+          "cue_layer_updates": 0
+        },
+        "regrab-0": {
+          "posted_moves": 12,
+          "matched_present_calls": 9,
+          "grab_to_present_ms": 9.5599,
+          "move_to_present_ms": [
+            2.1088,
+            10.0204,
+            10.0204,
+            10.0204
+          ],
+          "preview_interval_ms": [
+            5.0437,
+            13.2063,
+            13.2063,
+            13.2063
+          ],
+          "gaps_over_8_5ms": 1,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 6.0304,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 0.0,
+          "player_renders": 3,
+          "gpui_draw_ms": [
+            5.1644000000000005,
+            5.6976,
+            5.6976,
+            5.6976
+          ],
+          "input_to_application_ms": [
+            0.1393,
+            3.0742000000000003,
+            6.4061,
+            6.4061
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 7,
+            "grab_ms": 12.8802,
+            "move_ms": [
+              10.609,
+              15.9426,
+              15.9426,
+              15.9426
+            ],
+            "interval_ms": [
+              6.8441,
+              9.1281,
+              9.1281,
+              9.1281
+            ],
+            "gaps_over_8_5ms": 1,
+            "foreground_lost": 0,
+            "accumulated_updates": 0
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 4,
+          "detail_scenes": 5,
+          "cue_layer_updates": 0
+        },
+        "regrab-1": {
+          "posted_moves": 12,
+          "matched_present_calls": 8,
+          "grab_to_present_ms": 9.9699,
+          "move_to_present_ms": [
+            6.0947000000000005,
+            8.6691,
+            8.6691,
+            8.6691
+          ],
+          "preview_interval_ms": [
+            5.2584,
+            6.7296000000000005,
+            6.7296000000000005,
+            6.7296000000000005
+          ],
+          "gaps_over_8_5ms": 0,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 2.1744,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 3.0519704147880314e-05,
+          "player_renders": 3,
+          "gpui_draw_ms": [
+            3.7464000000000004,
+            5.3376,
+            5.8462000000000005,
+            5.8462000000000005
+          ],
+          "input_to_application_ms": [
+            2.2927,
+            4.7859,
+            4.9082,
+            4.9082
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 6,
+            "grab_ms": 14.945200000000002,
+            "move_ms": [
+              10.767100000000001,
+              16.8519,
+              16.8519,
+              16.8519
+            ],
+            "interval_ms": [
+              5.7687,
+              6.547700000000001,
+              6.547700000000001,
+              6.547700000000001
+            ],
+            "gaps_over_8_5ms": 0,
+            "foreground_lost": 0,
+            "accumulated_updates": 2
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 25,
+          "detail_scenes": 5,
+          "cue_layer_updates": 0
+        },
+        "regrab-2": {
+          "posted_moves": 12,
+          "matched_present_calls": 9,
+          "grab_to_present_ms": 1.7013,
+          "move_to_present_ms": [
+            2.96,
+            9.0489,
+            9.0489,
+            9.0489
+          ],
+          "preview_interval_ms": [
+            4.278700000000001,
+            10.1297,
+            10.1297,
+            10.1297
+          ],
+          "gaps_over_8_5ms": 1,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 1.6005,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 3.051399739691773e-05,
+          "player_renders": 2,
+          "gpui_draw_ms": [
+            5.1044,
+            5.8813,
+            5.8813,
+            5.8813
+          ],
+          "input_to_application_ms": [
+            0.11220000000000001,
+            4.4832,
+            4.4832,
+            4.4832
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 6,
+            "grab_ms": 5.0074000000000005,
+            "move_ms": [
+              7.6124,
+              12.784600000000001,
+              12.784600000000001,
+              12.784600000000001
+            ],
+            "interval_ms": [
+              5.7686,
+              9.8094,
+              9.8094,
+              9.8094
+            ],
+            "gaps_over_8_5ms": 1,
+            "foreground_lost": 0,
+            "accumulated_updates": 0
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 3,
+          "detail_scenes": 2,
+          "cue_layer_updates": 0
+        },
+        "regrab-3": {
+          "posted_moves": 12,
+          "matched_present_calls": 9,
+          "grab_to_present_ms": 2.4697,
+          "move_to_present_ms": [
+            3.6702000000000004,
+            10.3582,
+            10.3582,
+            10.3582
+          ],
+          "preview_interval_ms": [
+            4.4688,
+            11.2398,
+            11.2398,
+            11.2398
+          ],
+          "gaps_over_8_5ms": 1,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 1.3825,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 3.051399739691773e-05,
+          "player_renders": 2,
+          "gpui_draw_ms": [
+            4.4907,
+            6.9091000000000005,
+            6.9091000000000005,
+            6.9091000000000005
+          ],
+          "input_to_application_ms": [
+            0.1058,
+            6.6222,
+            6.6222,
+            6.6222
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 7,
+            "grab_ms": 8.155000000000001,
+            "move_ms": [
+              11.6257,
+              14.428,
+              14.428,
+              14.428
+            ],
+            "interval_ms": [
+              5.768000000000001,
+              7.5549,
+              7.5549,
+              7.5549
+            ],
+            "gaps_over_8_5ms": 0,
+            "foreground_lost": 0,
+            "accumulated_updates": 1
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 3,
+          "detail_scenes": 2,
+          "cue_layer_updates": 0
+        },
+        "regrab-4": {
+          "posted_moves": 12,
+          "matched_present_calls": 9,
+          "grab_to_present_ms": 1.326,
+          "move_to_present_ms": [
+            4.0645,
+            8.9254,
+            8.9254,
+            8.9254
+          ],
+          "preview_interval_ms": [
+            4.5372,
+            8.5439,
+            8.5439,
+            8.5439
+          ],
+          "gaps_over_8_5ms": 1,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 0.7458,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 3.0519704147880314e-05,
+          "player_renders": 2,
+          "gpui_draw_ms": [
+            4.838,
+            5.5394000000000005,
+            5.5394000000000005,
+            5.5394000000000005
+          ],
+          "input_to_application_ms": [
+            0.2122,
+            4.464,
+            4.7048000000000005,
+            4.7048000000000005
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 5,
+            "grab_ms": 11.4742,
+            "move_ms": [
+              13.5587,
+              14.3215,
+              14.3215,
+              14.3215
+            ],
+            "interval_ms": [
+              7.4904,
+              8.1328,
+              8.1328,
+              8.1328
+            ],
+            "gaps_over_8_5ms": 0,
+            "foreground_lost": 0,
+            "accumulated_updates": 1
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 3,
+          "detail_scenes": 3,
+          "cue_layer_updates": 0
+        },
+        "regrab-5": {
+          "posted_moves": 12,
+          "matched_present_calls": 8,
+          "grab_to_present_ms": 2.9402,
+          "move_to_present_ms": [
+            4.4886,
+            10.188500000000001,
+            10.188500000000001,
+            10.188500000000001
+          ],
+          "preview_interval_ms": [
+            4.639,
+            12.8588,
+            12.8588,
+            12.8588
+          ],
+          "gaps_over_8_5ms": 2,
+          "max_input_lag_events": 1,
+          "release_to_commit_ms": 0.622,
+          "release_to_audio_block_ms": null,
+          "release_projection_error_px": 0.0,
+          "player_renders": 2,
+          "gpui_draw_ms": [
+            5.8561000000000005,
+            6.5276000000000005,
+            6.5276000000000005,
+            6.5276000000000005
+          ],
+          "input_to_application_ms": [
+            0.5787,
+            5.5663,
+            6.8578,
+            6.8578
+          ],
+          "during_gesture_seeks": 0,
+          "composed_pixels": {
+            "observed_positions": 6,
+            "grab_ms": 6.7476,
+            "move_ms": [
+              9.070500000000001,
+              14.435300000000002,
+              14.435300000000002,
+              14.435300000000002
+            ],
+            "interval_ms": [
+              6.0459000000000005,
+              10.0904,
+              10.0904,
+              10.0904
+            ],
+            "gaps_over_8_5ms": 1,
+            "foreground_lost": 0,
+            "accumulated_updates": 0
+          },
+          "captured_at_90ms": true,
+          "gpui_draws": 3,
+          "detail_scenes": 3,
+          "cue_layer_updates": 0
+        }
+      }
+    }
+  },
+  "durations_ms_order": [
+    "p50",
+    "p95",
+    "p99",
+    "maximum"
+  ],
+  "hashes": {
+    "baseline": "6377f408584bb90e86f379d6415091cfb70256936a95a8609ff21fbc01f8672b",
+    "candidate": "90b3c49c8c23fbe69774810fca0c297526bcdfb60744ac6738904dceff51ca3b",
+    "production": "642ad502536b1be43e7530f6f553cbcdc3b27fa497fb49833ff334013636e51a"
+  },
+  "probe_sha256": "6d5348f94cdfd1a79fe021226441bf30d2e09d3aeb07fb7bd94749294a8182d5",
+  "intermediate_visible_cue_scene_count": 344,
+  "candidate_source_revision": "16f231319909b5e975d36b10a96171821d603fe0",
+  "native_regressions": {
+    "detail_baseline": {
+      "stationary_paused": [
+        24864.0,
+        24864
+      ],
+      "stationary_playing": [
+        355592.0,
+        355592
+      ],
+      "paused_cue_crossing": [
+        24864.0,
+        365565
+      ],
+      "escape_restored": [
+        386685.0,
+        386685
+      ],
+      "playing_reverse_release": [
+        424509.0,
+        318632
+      ],
+      "sample_zoom": [
+        455720.0,
+        455716
+      ],
+      "visual_inputs": 474,
+      "minimize_restored": [
+        455716.0,
+        455716
+      ],
+      "wide_zoom": [
+        455716.0,
+        896605
+      ],
+      "analysis_pages_during_audition": 30,
+      "matched_deck_draws": 890,
+      "simultaneous_decks": 2,
+      "scene_draws_during_grabs": 74,
+      "pointer_to_deck_ms_p50_p95_p99_max": [
+        1.5623,
+        4.1003,
+        4.5262,
+        5.5255
+      ],
+      "rendered_movements": 391,
+      "pointer_to_audio_callback_max_ms": 9.734,
+      "normal_voices": 3,
+      "normal_file_opens": 3,
+      "scrub_source_opens": 1,
+      "dpi": 144,
+      "peak_working_set_bytes": 197255168,
+      "analysis_jobs": [
+        {
+          "engine": "spectral",
+          "completed": 240000,
+          "total": 240000
+        },
+        {
+          "engine": "spectral",
+          "completed": 14160000,
+          "total": 14160000
+        }
+      ],
+      "buttonless_move_committed": [
+        896605.0,
+        1427568
+      ],
+      "capture_loss_restored": [
+        1427568.0,
+        1427568
+      ]
+    },
+    "detail_final": {
+      "stationary_paused": [
+        22944.0,
+        22944
+      ],
+      "stationary_playing": [
+        343592.0,
+        343592
+      ],
+      "paused_cue_crossing": [
+        22944.0,
+        363645
+      ],
+      "escape_restored": [
+        383805.0,
+        383805
+      ],
+      "playing_reverse_release": [
+        417309.0,
+        311432
+      ],
+      "sample_zoom": [
+        432200.0,
+        432196
+      ],
+      "visual_inputs": 474,
+      "minimize_restored": [
+        432196.0,
+        432196
+      ],
+      "wide_zoom": [
+        432196.0,
+        873085
+      ],
+      "analysis_pages_during_audition": 29,
+      "matched_deck_draws": 888,
+      "simultaneous_decks": 2,
+      "scene_draws_during_grabs": 79,
+      "pointer_to_deck_ms_p50_p95_p99_max": [
+        1.5234,
+        4.2752,
+        4.4564,
+        4.8299
+      ],
+      "rendered_movements": 392,
+      "pointer_to_audio_callback_max_ms": 9.59,
+      "normal_voices": 3,
+      "normal_file_opens": 3,
+      "scrub_source_opens": 1,
+      "dpi": 144,
+      "peak_working_set_bytes": 193163264,
+      "analysis_jobs": [
+        {
+          "engine": "spectral",
+          "completed": 240000,
+          "total": 240000
+        },
+        {
+          "engine": "spectral",
+          "completed": 14160000,
+          "total": 14160000
+        }
+      ],
+      "buttonless_move_committed": [
+        873085.0,
+        1404048
+      ],
+      "capture_loss_restored": [
+        1404048.0,
+        1404048
+      ]
+    },
+    "markers": {
+      "dpi": 144,
+      "playhead_frame": 21024,
+      "selected_frame": 264600,
+      "expected_frame": 264600,
+      "moved_frame": 264750,
+      "marker_color": 14768554,
+      "paused_seek": true,
+      "playing_seek": true,
+      "reopened": true,
+      "following_marker_columns": [
+        [
+          1189
+        ],
+        [
+          1118
+        ]
+      ],
+      "vertical_marker_rows": [
+        [
+          470
+        ],
+        [
+          666
+        ],
+        [
+          486
+        ]
+      ]
+    },
+    "transport": {
+      "multiple": {
+        "seeks": [
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 713,
+            "chapter": 2,
+            "target_seconds": 23.0,
+            "compact_seconds": 22.999999523162842,
+            "deck_frame": 220521.84272781573,
+            "renderer_frame": 220521.84272781573
+          },
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 248,
+            "chapter": 1,
+            "target_seconds": 8.0,
+            "compact_seconds": 7.999978959560394,
+            "deck_frame": 384000.92479980754,
+            "renderer_frame": 384000.92479980754
+          },
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 1023,
+            "chapter": 3,
+            "target_seconds": 33.0,
+            "compact_seconds": 33.00000071525574,
+            "deck_frame": 96000.0,
+            "renderer_frame": 96000.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 713,
+            "chapter": 2,
+            "target_seconds": 23.0,
+            "compact_seconds": 22.999999523162842,
+            "deck_frame": 220500.0,
+            "renderer_frame": 220500.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 248,
+            "chapter": 1,
+            "target_seconds": 8.0,
+            "compact_seconds": 7.999978959560394,
+            "deck_frame": 383999.0,
+            "renderer_frame": 383999.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 1023,
+            "chapter": 3,
+            "target_seconds": 33.0,
+            "compact_seconds": 33.00000071525574,
+            "deck_frame": 96000.0,
+            "renderer_frame": 96000.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 557,
+            "chapter": 1,
+            "target_seconds": 17.967741935,
+            "compact_seconds": 17.96772837638855,
+            "deck_frame": 862451.0,
+            "renderer_frame": 862451.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 558,
+            "chapter": 2,
+            "target_seconds": 18.0,
+            "compact_seconds": 18.000000715255737,
+            "deck_frame": 0.0,
+            "renderer_frame": 0.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 559,
+            "chapter": 2,
+            "target_seconds": 18.032258065,
+            "compact_seconds": 18.032244443893433,
+            "deck_frame": 1422.0,
+            "renderer_frame": 1422.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 929,
+            "chapter": 2,
+            "target_seconds": 29.967741935,
+            "compact_seconds": 29.967733025550842,
+            "deck_frame": 527777.0,
+            "renderer_frame": 527777.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 930,
+            "chapter": 3,
+            "target_seconds": 30.0,
+            "compact_seconds": 30.0,
+            "deck_frame": 0.0,
+            "renderer_frame": 0.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 931,
+            "chapter": 3,
+            "target_seconds": 30.032258065,
+            "compact_seconds": 30.03225088119507,
+            "deck_frame": 1032.0,
+            "renderer_frame": 1032.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 546,
+            "chapter": 1,
+            "target_seconds": 17.612903226,
+            "compact_seconds": 17.612895369529724,
+            "deck_frame": 845419.0,
+            "renderer_frame": 845419.0
+          }
+        ],
+        "blocked": 0,
+        "queue_entries": 3,
+        "natural_chapter_transition": true,
+        "queue_ids": [
+          1,
+          2,
+          3
+        ]
+      },
+      "only": {
+        "seeks": [
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 248,
+            "chapter": 1,
+            "target_seconds": 8.0,
+            "compact_seconds": 7.999978959560394,
+            "deck_frame": 383999.0,
+            "renderer_frame": 383999.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 1023,
+            "chapter": 3,
+            "target_seconds": 33.0,
+            "compact_seconds": 33.00000071525574,
+            "deck_frame": 1584000.0,
+            "renderer_frame": 1584000.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 713,
+            "chapter": 2,
+            "target_seconds": 23.0,
+            "compact_seconds": 22.999999523162842,
+            "deck_frame": 1104000.0,
+            "renderer_frame": 1104000.0
+          }
+        ],
+        "blocked": 0,
+        "inserted": 3,
+        "queue_entries": 4,
+        "queue_ids": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "replay": {
+        "completed_frame": 143999.0,
+        "restarted_compact_seconds": 0.0,
+        "restarted_deck_frame": 0.0,
+        "restarted_renderer_frame": 0.0,
+        "queue_ids": [
+          1
+        ]
+      },
+      "single": {
+        "seeks": [
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 713,
+            "chapter": 2,
+            "target_seconds": 23.0,
+            "compact_seconds": 22.999999523162842,
+            "deck_frame": 1104000.0,
+            "renderer_frame": 1104000.0
+          },
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 248,
+            "chapter": 1,
+            "target_seconds": 8.0,
+            "compact_seconds": 7.999978959560394,
+            "deck_frame": 383999.0,
+            "renderer_frame": 383999.0
+          },
+          {
+            "playing": true,
+            "after_switch": true,
+            "x": 1023,
+            "chapter": 3,
+            "target_seconds": 33.0,
+            "compact_seconds": 33.00000071525574,
+            "deck_frame": 1584000.0,
+            "renderer_frame": 1584000.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 713,
+            "chapter": 2,
+            "target_seconds": 23.0,
+            "compact_seconds": 22.999999523162842,
+            "deck_frame": 1104000.0,
+            "renderer_frame": 1104000.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 248,
+            "chapter": 1,
+            "target_seconds": 8.0,
+            "compact_seconds": 7.999978959560394,
+            "deck_frame": 383999.0,
+            "renderer_frame": 383999.0
+          },
+          {
+            "playing": false,
+            "after_switch": true,
+            "x": 1023,
+            "chapter": 3,
+            "target_seconds": 33.0,
+            "compact_seconds": 33.00000071525574,
+            "deck_frame": 1584000.0,
+            "renderer_frame": 1584000.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 557,
+            "chapter": 1,
+            "target_seconds": 17.967741935,
+            "compact_seconds": 17.96772837638855,
+            "deck_frame": 862451.0,
+            "renderer_frame": 862451.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 558,
+            "chapter": 2,
+            "target_seconds": 18.0,
+            "compact_seconds": 18.000000715255737,
+            "deck_frame": 864000.0,
+            "renderer_frame": 864000.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 559,
+            "chapter": 2,
+            "target_seconds": 18.032258065,
+            "compact_seconds": 18.032249808311462,
+            "deck_frame": 865548.0,
+            "renderer_frame": 865548.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 929,
+            "chapter": 2,
+            "target_seconds": 29.967741935,
+            "compact_seconds": 29.967729449272156,
+            "deck_frame": 1438451.0,
+            "renderer_frame": 1438451.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 930,
+            "chapter": 3,
+            "target_seconds": 30.0,
+            "compact_seconds": 30.0,
+            "deck_frame": 1440000.0,
+            "renderer_frame": 1440000.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 931,
+            "chapter": 3,
+            "target_seconds": 30.032258065,
+            "compact_seconds": 30.03225088119507,
+            "deck_frame": 1441548.0,
+            "renderer_frame": 1441548.0
+          },
+          {
+            "playing": false,
+            "after_switch": false,
+            "x": 546,
+            "chapter": 1,
+            "target_seconds": 17.612903226,
+            "compact_seconds": 17.612895369529724,
+            "deck_frame": 845419.0,
+            "renderer_frame": 845419.0
+          }
+        ],
+        "blocked": 0,
+        "queue_entries": 3,
+        "natural_chapter_transition": true,
+        "queue_ids": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    "held_across_physical_file": {
+      "down": 277852368371,
+      "up": 277877563093,
+      "capture": true
+    }
+  }
+}

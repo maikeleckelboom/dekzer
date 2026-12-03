@@ -267,7 +267,7 @@ pub(crate) fn label_width_weighted(
 
 /// The interface font. Windows 11 ships Segoe UI Variable; older systems fall
 /// back to Segoe UI.
-fn interface_font() -> &'static str {
+pub(crate) fn interface_font() -> &'static str {
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
     if std::path::Path::new(&windir)
         .join("Fonts")

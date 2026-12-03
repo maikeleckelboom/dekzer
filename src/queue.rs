@@ -347,6 +347,9 @@ impl Queue {
         let at = program
             .iter()
             .position(|t| same(t, &self.entries[current].track))?;
+        if at == chapter {
+            return Some(current);
+        }
         let mut first = at;
         while first > 0
             && current > at - first

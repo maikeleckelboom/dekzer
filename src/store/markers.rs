@@ -10,6 +10,15 @@ use anyhow::{Context, Result, ensure};
 use media_core::AudioRevision;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+pub(crate) const CUE_COLORS: &[(&str, u32)] = &[
+    ("Amber", 0xe7ab46),
+    ("Aqua", 0x54c5be),
+    ("Rose", 0xe159aa),
+    ("Blue", 0x73a6eb),
+    ("Violet", 0xab86dd),
+    ("Green", 0x91c773),
+];
+
 const PER_TRACK: usize = 256;
 
 fn check_queue_owner(expected: Option<TrackId>, current: Option<TrackId>) -> Result<()> {
@@ -55,11 +64,65 @@ pub(crate) struct SavedMarker {
     frames: FrameBinding,
 }
 
+#[cfg(test)]
+impl SavedMarker {
+    /// A row for presentation tests that never reaches storage or playback.
+    pub(crate) fn fixture(id: i64, frame: usize) -> Self {
+        Self {
+            catalog: [0; 16],
+            track_id: 1,
+            id,
+            revision: 1,
+            frame,
+            name: format!("Cue {id}"),
+            color: CUE_COLORS[(id.unsigned_abs() as usize) % CUE_COLORS.len()].1,
+            frames: FrameBinding {
+                scheme: String::new(),
+                audio: [0; 32],
+                stream: 0,
+                rate: 44_100,
+                length: frame + 1,
+                first: 0,
+                end: frame + 1,
+            },
+        }
+    }
+}
+
+/// An automatic name is the numbered form Dekzer assigns, `Cue 7`. It shows
+/// the cue's current number, so it follows the cue's chronological position.
+/// Any other name was authored and is shown as saved.
+pub(crate) fn automatic_name(name: &str) -> bool {
+    name.strip_prefix("Cue ").is_some_and(|n| {
+        !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectedMarker {
     pub segment: usize,
     pub marker: SavedMarker,
     pub time: u64,
+    /// The cue's chronological position in its own track, counted from one.
+    /// Track and Full CD show the same number for a cue. Numbers are
+    /// positions, not saved slots.
+    pub number: usize,
+}
+
+impl ProjectedMarker {
+    /// The name shown everywhere a cue is named. An automatic name takes the
+    /// cue's number. An authored name is never rewritten.
+    pub(crate) fn name(&self) -> std::borrow::Cow<'_, str> {
+        if automatic_name(&self.marker.name) {
+            format!("Cue {}", self.number).into()
+        } else {
+            self.marker.name.as_str().into()
+        }
+    }
+
+    pub(crate) fn authored(&self) -> bool {
+        !automatic_name(&self.marker.name)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -73,8 +136,8 @@ pub(crate) struct ProgramMarkers {
 pub(crate) enum MarkerEdit {
     Create {
         frame: usize,
-        name: String,
-        color: u32,
+        /// None allocates an automatic name and palette color in the write transaction.
+        label: Option<(String, u32)>,
     },
     Update {
         expected: SavedMarker,
@@ -196,12 +259,16 @@ impl Store {
                     ));
                 }
                 if let Some(id) = track_id {
+                    // Saved rows arrive in frame order, so the count numbers them.
+                    let mut number = 0;
                     for marker in saved {
                         if marker.track_id == id && marker.frames == frames {
+                            number += 1;
                             result.markers.push(ProjectedMarker {
                                 time: segment.at(marker.frame),
                                 segment: index,
                                 marker,
+                                number,
                             });
                         }
                     }
@@ -226,6 +293,7 @@ impl Store {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(crate) fn verify_marker(
         &self,
         segment: &Segment,
@@ -233,7 +301,21 @@ impl Store {
         marker: &SavedMarker,
         alive: &dyn Fn() -> bool,
     ) -> Result<MarkerLease> {
-        let lease = MarkerLease::open(segment, binding, alive)?;
+        self.marker_reader(segment, binding, marker, alive)
+            .map(|(lease, _)| lease)
+    }
+
+    pub(crate) fn marker_reader(
+        &self,
+        segment: &Segment,
+        binding: &MarkerBinding,
+        marker: &SavedMarker,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<(MarkerLease, crate::playback_reader::PlaybackReader)> {
+        let open = crate::diagnostics::begin_stage();
+        let (lease, reader) = MarkerLease::open(segment, binding, alive)?;
+        crate::diagnostics::stage(open, "cue_verify_media", marker.id as u64, 0);
+        let check = crate::diagnostics::begin_stage();
         let tx = self.db.unchecked_transaction()?;
         ensure!(
             self.marker_catalog()? == binding.catalog,
@@ -255,7 +337,8 @@ impl Store {
         ensure!(current, "Marker changed");
         lease.validate(alive)?;
         tx.commit()?;
-        Ok(lease)
+        crate::diagnostics::stage(check, "cue_verify_catalog", marker.id as u64, 0);
+        Ok((lease, reader))
     }
 
     pub(crate) fn edit_marker(
@@ -265,15 +348,20 @@ impl Store {
         edit: MarkerEdit,
         alive: &dyn Fn() -> bool,
     ) -> Result<()> {
-        if let MarkerEdit::Create { frame, name, color }
-        | MarkerEdit::Update {
-            frame, name, color, ..
-        } = &edit
+        let frame = match &edit {
+            MarkerEdit::Create { frame, .. } | MarkerEdit::Update { frame, .. } => Some(frame),
+            MarkerEdit::Remove { .. } => None,
+        };
+        ensure!(
+            frame.is_none_or(|f| segment.frames.contains(f)),
+            "Marker lies outside its track"
+        );
+        if let MarkerEdit::Create {
+            label: Some((name, color)),
+            ..
+        }
+        | MarkerEdit::Update { name, color, .. } = &edit
         {
-            ensure!(
-                segment.frames.contains(frame),
-                "Marker lies outside its track"
-            );
             ensure!(
                 !name.trim().is_empty()
                     && name.chars().count() <= 128
@@ -282,7 +370,7 @@ impl Store {
             );
             ensure!(*color <= 0xFFFFFF, "Invalid marker color");
         }
-        let lease = MarkerLease::open(segment, binding, alive)?;
+        let (lease, _) = MarkerLease::open(segment, binding, alive)?;
         ensure!(
             self.marker_catalog()? == binding.catalog,
             "Marker catalog changed"
@@ -314,7 +402,7 @@ impl Store {
             );
         }
         match edit {
-            MarkerEdit::Create { frame, name, color } => {
+            MarkerEdit::Create { frame, label } => {
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM musical_markers WHERE track_id=?1",
                     [track_id],
@@ -324,6 +412,10 @@ impl Store {
                     count < PER_TRACK as i64,
                     "This track already has {PER_TRACK} cue points"
                 );
+                let (name, color) = match label {
+                    Some(label) => label,
+                    None => default_label(count as usize),
+                };
                 let b = lease.frames();
                 tx.execute(
                     "INSERT INTO musical_markers(track_id,audio_scheme,audio_digest,stream_id,sample_rate,source_frames,first_frame,end_frame,frame,name,color)
@@ -363,6 +455,17 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// An automatic name and the next palette color, chosen inside the write
+/// transaction so sibling edits the UI has not observed yet count. The saved
+/// number is immaterial: presentation shows the cue's chronological number.
+/// The color stays with the cue as it moves.
+fn default_label(count: usize) -> (String, u32) {
+    (
+        format!("Cue {}", count + 1),
+        CUE_COLORS[count % CUE_COLORS.len()].1,
+    )
 }
 
 #[cfg(test)]

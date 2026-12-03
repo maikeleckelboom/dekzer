@@ -77,7 +77,17 @@ In a mixed catalog release, the reader opened with one external image. Choosing 
 
 Embedded reader discovery uses catalog file IDs. Unregistered folders retain external artwork browsing. Direct-folder embedded delivery would require a new verified occurrence identity.
 
-**Next action.** Owner review and trusted integration branch promotion for PR #82. Cue Points follows integration.
+The artwork reader was integrated through PR #83.
+
+## Cue Points
+
+The optional docked panel follows the playing Track or Full CD. It opens on banks of eight colored cue pads in two rows of four that play on press, with a chronological list as the alternate view. Empty pads add a cue at the playhead, and bank arrows page through longer sets in time order. Numbers are positions within a track, not slots. Alt-click on either waveform places a cue without seeking. Accepted writes and cold preparation show on the cue itself. Menus on pads, rows and waveform cues edit, recolor, move and remove without opening the editor. A pad anchors its number, in the cue's color, and any authored name to its upper left above the time. Automatic names follow a cue's number, and authored names are kept. Tooltips are reserved for hidden or cut-short names and writes in flight. The editor is a sheet below the cues. The compact overview marks cues with small triangles along its upper edge and draws its playhead as a plain line. The detailed waveform draws rimmed lines with numbered flags that stack when cues crowd. Zooming the compact overview follows playback by default, and deliberate panning starts independent inspection. [Interaction and native qualification](musical-markers-ui.md)
+
+**Reference.** djay Pro's cue workflow informed Alt-click placement. At the owner's direction the pads follow the traditional two-row, four-column bank: eight pads per bank, empty pads that add at the playhead, and bank paging instead of a taller grid. Cues still fill the banks in time order rather than keeping fixed slots, and manual sorting and a separate edit mode were not adopted. Alt-drag moving, beat-snapped placement, section names and cue loops wait for an accurate beat grid. Analysis Experience does not deliver beat grids: exceptionally accurate beat grids and other extended musical analysis engines receive their own dedicated future sprints.
+
+**Closeout qualification.** The Rust tree of `e059306` (tree `e72fb52`) passed `cargo test --workspace --locked` (402 passed, 34 opt-in ignored), `cargo clippy --workspace --locked --all-targets --all-features -- -D warnings`, formatting, source naming, American English on tracked files and the Python regressions. The production release player built with rustc 1.99.1 (SHA-256 `ABA18B5F…5CA2`, 56,402,432 bytes) and contains the refined pad strings. The later revisions change only documentation and a qualification script. On the qualification build at 144 DPI, the ordering journey, the Track, Full CD, narrow and short-dock reviews, and the mixed-rate and standalone `qualify_markers.py` journeys passed. The standalone journey now expects chronological names. The cue latency and pad-press activity measurements, `--partial-cd` and `--quit-during-save` were not rerun: the trigger, preparation and save paths are unchanged.
+
+**Next action.** Analysis Experience is the next feature mission.
 
 ## Evidence
 
@@ -86,6 +96,9 @@ Native captures at 150 % on a private desktop with the seeded fixture and silent
 Checks after the player and sidebar correction, on the qualification build: `cargo test --locked --features qualification` passed 261 with 23 ignored, including a test that retired player keys load and are not saved again. Formatting and all-target all-feature warnings-denied Clippy passed. These checks describe the original shell review. [Reviewed change](https://github.com/maikeleckelboom/dekzer/pull/50)
 
 ## Open items
+
+- **Systems refinement for Astra.** Rapid pad presses keep the window presenting at the display rate, about 224 frames per second with about 8 GPUI draws, until about half a second after the last press. A paused 12-press burst used 0.5 cores against 0.1 for overview triangles on the same cues and 0.05 at idle. Trigger latency is unaffected. The frame request has not been traced. These figures predate the closeout's pad refinement and were not remeasured; the refinement does not change what a press requests.
+- A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a schema version and a conversion of existing profiles.
 
 - The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.

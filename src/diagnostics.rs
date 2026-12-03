@@ -177,6 +177,35 @@ impl AudioTrace {
         self.push(now, 0, "audio_callback", frame.to_bits());
     }
 
+    pub fn underrun(&mut self, frame: usize) {
+        self.push(
+            gpui_windows_gpu::frame_statistics::qpc(),
+            0,
+            "cue_underrun",
+            frame as u64,
+        );
+    }
+
+    pub fn cue_execute(&mut self, frame: usize) {
+        self.push(
+            gpui_windows_gpu::frame_statistics::qpc(),
+            0,
+            "cue_execute",
+            frame as u64,
+        );
+    }
+
+    pub fn cue_pcm(&mut self, frame: usize, sample: kira::Frame) {
+        let qpc = gpui_windows_gpu::frame_statistics::qpc();
+        self.push(qpc, 0, "cue_pcm", frame as u64);
+        self.push(
+            qpc,
+            0,
+            "cue_sample",
+            (u64::from(sample.left.to_bits()) << 32) | u64::from(sample.right.to_bits()),
+        );
+    }
+
     pub fn commit(&mut self, frame: usize) {
         let now = gpui_windows_gpu::frame_statistics::qpc();
         self.push(

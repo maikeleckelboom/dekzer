@@ -11,7 +11,63 @@ use gpui_kit::*;
 use std::{sync::Arc, time::Instant};
 
 /// The cursor's width in logical pixels.
-pub(super) const WIDTH: f32 = 2.;
+const WIDTH: f32 = 1.25;
+
+/// The wedges at both amplitude edges of a detailed deck's playhead. The
+/// compact overview draws only the line, so its cue triangles stay readable.
+fn wedge_depth(cross: f32, caps: bool) -> f32 {
+    if caps { (cross * 0.16).min(7.) } else { 0. }
+}
+
+/// Draw the same neutral locator used by the retained Windows strip.
+pub(crate) fn paint_locator(
+    bounds: Bounds<Pixels>,
+    fraction: f64,
+    vertical: bool,
+    caps: bool,
+    color: Hsla,
+    window: &mut Window,
+) {
+    if !(0. ..=1.).contains(&fraction) {
+        return;
+    }
+    let (length, cross) = if vertical {
+        (bounds.size.height, bounds.size.width)
+    } else {
+        (bounds.size.width, bounds.size.height)
+    };
+    let mid = length * fraction as f32;
+    let at = |t, a| {
+        if vertical {
+            bounds.origin + point(a, mid + t)
+        } else {
+            bounds.origin + point(mid + t, a)
+        }
+    };
+    window.with_content_mask(Some(ContentMask { bounds }), |w| {
+        let d = px(wedge_depth(f32::from(cross), caps));
+        for (inset, ink) in [(px(1.), black().opacity(0.82)), (px(0.), color)] {
+            let half = px(WIDTH * 0.5) + inset;
+            w.paint_quad(fill(
+                Bounds::from_corners(at(-half, px(0.)), at(half, cross)),
+                ink,
+            ));
+            if !caps {
+                continue;
+            }
+            for (edge, direction) in [(px(0.), 1.), (cross, -1.)] {
+                let mut path = PathBuilder::fill();
+                path.move_to(at(-d - inset, edge));
+                path.line_to(at(d + inset, edge));
+                path.line_to(at(px(0.), edge + (d + inset) * direction));
+                path.close();
+                if let Ok(path) = path.build() {
+                    w.paint_path(path, ink);
+                }
+            }
+        }
+    });
+}
 
 /// What the strip shows, so the cursor maps a source frame to the same
 /// horizontal position as the overview drawn beneath it.
@@ -75,21 +131,34 @@ pub(super) fn columns(x: f64, width: f64, limit: i32) -> impl Iterator<Item = (i
 #[derive(Default)]
 pub(super) struct Cursor {
     pub mapping: Option<Mapping>,
-    /// A seek preview while the strip is dragged.
-    pub preview: Option<f64>,
     last: Option<(PlaybackIdentity, f64)>,
-    /// The horizontal position last drawn, in device pixels.
-    pub drawn: Option<f64>,
+    #[cfg(windows)]
+    pub locator: Locator,
+}
+
+#[derive(Default)]
+pub(crate) struct Locator {
+    /// The compact overview's independent seek preview, in screen fractions.
+    preview: Option<(f64, Hsla)>,
+    #[cfg(windows)]
+    drawn_preview: Option<f64>,
+    #[cfg(windows)]
+    drawn: Option<f64>,
+    #[cfg(windows)]
+    ink: Option<Hsla>,
     #[cfg(windows)]
     target: Option<Target>,
 }
 
 #[cfg(windows)]
 struct Target {
+    initialized: bool,
     texture: gpui_windows_gpu::GpuTexture,
     device: windows::Win32::Graphics::Direct3D11::ID3D11Device,
     size: Size<DevicePixels>,
     scale: f32,
+    vertical: bool,
+    caps: bool,
 }
 
 /// Where the cursor is at `at`, and whether playback moves it.
@@ -101,12 +170,6 @@ pub(super) struct Placement {
 impl Cursor {
     /// The fraction of the strip the playhead is at when `at` is shown.
     pub(super) fn place(&mut self, track: Option<&WaveTrack>, at: Instant) -> Option<Placement> {
-        if let Some(preview) = self.preview {
-            return Some(Placement {
-                fraction: preview,
-                moving: false,
-            });
-        }
         let track = track?;
         let mapping = self.mapping.as_ref()?;
         if mapping.program.segments.get(mapping.segment)?.source != track.source {
@@ -129,14 +192,38 @@ impl Cursor {
     pub(super) fn reset(&mut self) {
         self.last = None;
     }
+}
+
+impl Locator {
+    pub(super) fn set_preview(&mut self, preview: Option<f64>, color: Hsla) {
+        self.preview = preview.map(|x| (x, color));
+    }
+
+    #[cfg(windows)]
+    pub(super) fn press(&mut self, position: f64, ink: Hsla, window: &mut Window) {
+        let Some(target) = self.target.as_ref().filter(|t| t.initialized) else {
+            return;
+        };
+        let length = if target.vertical {
+            target.size.height
+        } else {
+            target.size.width
+        };
+        let fraction = self.drawn.map(|x| x / f64::from(length.0));
+        let Some(color) = self.ink else { return };
+        self.set_preview(Some(position), ink);
+        let _ = self.repaint(fraction, color, window);
+    }
 
     /// Paints the cursor's target into the scene at `bounds`, drawn at
     /// `fraction`. Returns `false` when the strip must draw the cursor as an
     /// element instead.
     #[cfg(windows)]
-    pub(super) fn paint(
+    pub(crate) fn paint(
         &mut self,
         bounds: Bounds<Pixels>,
+        vertical: bool,
+        caps: bool,
         fraction: Option<f64>,
         color: Hsla,
         window: &mut Window,
@@ -144,18 +231,26 @@ impl Cursor {
         let scale = window.scale_factor();
         let size = size(
             DevicePixels((f32::from(bounds.size.width) * scale).round().max(1.) as i32),
-            DevicePixels(1),
+            DevicePixels((f32::from(bounds.size.height) * scale).round().max(1.) as i32),
         );
         let prepared = gpui_windows_gpu::with_d3d11(window, |_, device, _| {
             if self.target.as_ref().is_none_or(|target| {
-                target.size != size || target.scale != scale || &target.device != device
+                target.size != size
+                    || target.vertical != vertical
+                    || target.caps != caps
+                    || target.scale != scale
+                    || &target.device != device
             }) {
                 self.drawn = None;
+                self.drawn_preview = None;
                 self.target = Some(Target {
+                    initialized: false,
                     texture: gpui_windows_gpu::GpuTexture::new(device, size)?,
                     device: device.clone(),
                     size,
                     scale,
+                    vertical,
+                    caps,
                 });
             }
             Ok(())
@@ -167,13 +262,18 @@ impl Cursor {
         let Some(target) = &self.target else {
             return false;
         };
-        target.texture.paint(window, bounds).is_ok() && target.texture.written(window).is_ok()
+        if target.texture.paint(window, bounds).is_err() || target.texture.written(window).is_err()
+        {
+            self.target = None;
+            return false;
+        }
+        true
     }
 
     /// Redraws the cursor in the target the scene already shows. Returns
     /// `false` when the strip must be painted first.
     #[cfg(windows)]
-    pub(super) fn repaint(
+    pub(crate) fn repaint(
         &mut self,
         fraction: Option<f64>,
         color: Hsla,
@@ -183,7 +283,7 @@ impl Cursor {
             return false;
         }
         let x = fraction.and_then(|fraction| self.device_x(fraction));
-        if x == self.drawn {
+        if x == self.drawn && self.preview_pixel() == self.drawn_preview {
             return true;
         }
         if self.draw(fraction, color, window).is_err() {
@@ -194,9 +294,22 @@ impl Cursor {
     }
 
     #[cfg(windows)]
+    fn preview_pixel(&self) -> Option<f64> {
+        self.preview
+            .and_then(|(fraction, _)| self.device_x(fraction))
+    }
+
+    #[cfg(windows)]
     fn device_x(&self, fraction: f64) -> Option<f64> {
         let target = self.target.as_ref()?;
-        Some(fraction.clamp(0., 1.) * f64::from(target.size.width.0))
+        Some(
+            fraction.clamp(0., 1.)
+                * f64::from(if target.vertical {
+                    target.size.height.0
+                } else {
+                    target.size.width.0
+                }),
+        )
     }
 
     #[cfg(windows)]
@@ -214,7 +327,38 @@ impl Cursor {
             anyhow::bail!("no cursor target");
         };
         let x = fraction.and_then(|fraction| self.device_x(fraction));
-        let (width, height) = (target.size.width.0, target.size.height.0);
+        let preview = self.preview_pixel();
+        let (width, height) = if target.vertical {
+            (target.size.height.0, target.size.width.0)
+        } else {
+            (target.size.width.0, target.size.height.0)
+        };
+        let rect = |left, top, right, bottom| {
+            if target.vertical {
+                RECT {
+                    left: top,
+                    top: left,
+                    right: bottom,
+                    bottom: right,
+                }
+            } else {
+                RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }
+            }
+        };
+        let preview_rect = |x: f64| {
+            let left = (x.round() as i32).clamp(0, width - 1);
+            rect(
+                left,
+                0,
+                (left + target.scale.round().max(1.) as i32).min(width),
+                height,
+            )
+        };
         let line = f64::from(WIDTH * target.scale);
         let rgba = Rgba::from(color);
         let view = target.texture.target().clone();
@@ -225,28 +369,88 @@ impl Cursor {
             // SAFETY: the view belongs to this device and stays alive for the
             // call; every rectangle lies inside the target.
             unsafe {
-                context.ClearView(&view, &[0.; 4], None);
-                if let Some(x) = x {
-                    for (column, covered) in columns(x, line, width) {
-                        let rect = RECT {
-                            left: column,
-                            top: 0,
-                            right: column + 1,
-                            bottom: height,
-                        };
-                        context.ClearView(
-                            &view,
-                            &[rgba.r, rgba.g, rgba.b, rgba.a * covered],
-                            Some(&[rect]),
-                        );
+                let depth = f64::from(
+                    wedge_depth(height as f32 / target.scale, target.caps) * target.scale,
+                );
+                let rim = f64::from(target.scale);
+                // Only clear the previous locator footprint. New or resized
+                // targets need one full clear before their first presentation.
+                let reach = depth + rim + 2.;
+                let redraw_neutral = !target.initialized
+                    || self.ink != Some(color)
+                    || self.drawn != x
+                    || self
+                        .drawn_preview
+                        .zip(x)
+                        .is_some_and(|(previous, x)| (previous - x).abs() <= reach + rim);
+                if let Some(previous) = self.drawn.filter(|_| redraw_neutral) {
+                    let dirty = rect(
+                        ((previous - reach).floor() as i32).max(0),
+                        0,
+                        ((previous + reach).ceil() as i32).min(width),
+                        height,
+                    );
+                    context.ClearView(&view, &[0.; 4], Some(&[dirty]));
+                } else if !target.initialized {
+                    context.ClearView(&view, &[0.; 4], None);
+                }
+                if let Some(previous) = self.drawn_preview {
+                    let dirty = preview_rect(previous);
+                    context.ClearView(&view, &[0.; 4], Some(&[dirty]));
+                }
+                if let Some(x) = x.filter(|_| redraw_neutral) {
+                    for (inset, ink) in [
+                        (rim, [0., 0., 0., 0.82]),
+                        (0., [rgba.r, rgba.g, rgba.b, rgba.a]),
+                    ] {
+                        for (column, covered) in columns(x, line + 2. * inset, width) {
+                            let rect = rect(column, 0, column + 1, height);
+                            context.ClearView(
+                                &view,
+                                &[ink[0], ink[1], ink[2], ink[3] * covered],
+                                Some(&[rect]),
+                            );
+                        }
+                        if !target.caps {
+                            continue;
+                        }
+                        // Submit both wedges together, using bounded stack storage at every DPI.
+                        let mut rects = [RECT::default(); 64];
+                        let mut used = 0;
+                        for row in 0..((depth + inset).ceil() as i32).min(height / 2) {
+                            let half = (depth + inset - f64::from(row) - 0.5).max(0.);
+                            let left = ((x - half).round() as i32).max(0);
+                            let right = ((x + half).round() as i32).min(width);
+                            if left >= right {
+                                continue;
+                            }
+                            for top in [row, height - 1 - row] {
+                                rects[used] = rect(left, top, right, top + 1);
+                                used += 1;
+                            }
+                            if used == rects.len() {
+                                context.ClearView(&view, &ink, Some(&rects));
+                                used = 0;
+                            }
+                        }
+                        if used > 0 {
+                            context.ClearView(&view, &ink, Some(&rects[..used]));
+                        }
                     }
+                }
+                if let Some((x, (_, color))) = preview.zip(self.preview) {
+                    let ink = Rgba::from(color);
+                    let line = preview_rect(x);
+                    context.ClearView(&view, &[ink.r, ink.g, ink.b, ink.a], Some(&[line]));
                 }
             }
             Ok(())
         })?;
         self.drawn = x;
-        if let Some((at, x)) = crate::diagnostics::begin_stage().zip(x) {
-            crate::diagnostics::stage(Some(at), "wave_compact_cursor", x.to_bits(), width as u64);
+        self.ink = Some(color);
+        self.drawn_preview = preview;
+        if let Some(target) = &mut self.target {
+            target.initialized = true;
         }
         Ok(())
     }

@@ -1,6 +1,7 @@
 """Exercise saved cue points in a silent native player with a disposable mixed-rate CD."""
 import argparse
 from contextlib import closing
+from ctypes import wintypes as W
 import json
 import math
 import os
@@ -11,12 +12,14 @@ import time
 import traceback
 
 from PIL import Image
-from capture_interface import control_rects, modified_key, press
+from capture_reference_workspaces import RATE, mouse, write_mix
+from capture_interface import accessibility, control_rects, held_modifier, modified_key, press
 from private_desktop import run, verify_worker
 from qualify_music_browser import click, close, launch, wait_for
 from qualify_spectrum import click_control, screenshot, user32
 from qualify_waveform import performance_counter, settings, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
+from qualify_workspace_dock import center, drag, layout_shape, tab, visible_tabs
 
 
 def saved_rows(db_path):
@@ -88,7 +91,10 @@ def journey(exe, output):
         click(app, "Pause")
         wait_for(app, "Play")
         native = NativePlayer(hwnd, stages)
-        menu("Add Cue Point at Playhead")
+        menu("Show Cue Points")
+        wait_for(app, "Track · 0 cues")
+        # The empty panel offers an add pad where the first cue will appear.
+        click(app, "Add cue at playhead", role="Button")
         first = until(lambda: rows() or None, "a persistent playhead cue point")[0]
         click(app, "Full CD")
         left, width = native.bounds()
@@ -104,29 +110,42 @@ def journey(exe, output):
                      lambda t: abs((t - 18) * rates[1] - second[3]) < 2, 60)
         wait_for(app, "Play")
 
-        # Track scope singles out the second chapter for keyboard and editor actions.
+        # Track scope singles out the second chapter for keyboard and editor
+        # actions. F2 opens the focused pad's editor.
         click(app, "Track")
-        menu("Saved Cue Points (1)…")
-        hwnd, _ = wait_for(app, "Edit Cue Point")
-        control_rects(hwnd, ["Edit Cue Point"], focus=True)
-        press(hwnd, 0x0D)
+        wait_for(app, "Track · 1 cue")
+        hwnd, _ = wait_for(app, "Play Cue 1")
+        control_rects(hwnd, ["Play Cue 1"], focus=True)
+        press(hwnd, 0x71)
         wait_for(app, "Cue point name")
         replace_text("Cue point name", "Break")
+        click(app, "Expand source frame")
         replace_text("Source frame", str(second[3] + 150))
-        replace_text("Cue point color", "#E159AA")
+        click(app, "Rose cue color")
+        screenshot(hwnd, output / "editor.webp", attempts=3)
         click(app, "Save")
         saved = until(lambda: (r := rows()) and r[1][1] == "Break" and r[1], "the edited cue point")
         assert saved == (second[0], "Break", 0xE159AA, second[3] + 150, second[4] + 1), saved
-        screenshot(hwnd, output / "editor.png")
-        click(app, "Close cue point editor", role="Button")
-        # A clean reopen also checks that the edited name, frame, color and
-        # transport position survive after the stacked dialogs release focus.
+        wait_for(app, "Play Break")
+        click(app, "Full CD")
+        wait_for(app, "Full CD · 2 cues")
+        wait_for(app, "Play Cue 1")
+        screenshot(hwnd, output / "full-cd.webp", attempts=3)
+        click(app, "Track")
+        wait_for(app, "Track · 1 cue")
+        # A clean reopen restores the docked panel and the edited point.
         close(app)
         stages = output / "reopened-stages.csv"
         os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
         app = launch(exe, output)
         hwnd, _ = wait_for(app, "Now Playing actions")
         native = NativePlayer(hwnd, stages)
+        wait_for(app, "Play Break")
+        # Hide the optional trailing panel to restore the known deck pixel geometry.
+        hwnd, tab = wait_for(app, "Cue Points", role="TabItem")
+        mouse(hwnd, 0x204, tab, 2)
+        mouse(hwnd, 0x205, tab, 0)
+        click(app, "Hide Cue Points", role="MenuItem")
         # Resume, then jump back to the marker while the clock advances.
         click(app, "Play")
         wait_for(app, "Pause")
@@ -154,11 +173,11 @@ def journey(exe, output):
         deck_menu("Vertical Time Axis")
         down = until(lambda: marker_rows("down") or None, "a vertical-axis cue point")
         deck_menu("Reverse Time Axis")
-        up = until(lambda: (r := marker_rows("up")) and min(r) > max(down) and r,
+        up = until(lambda: r if (r := marker_rows("up")) and min(r) > max(down) else None,
                    "the reversed vertical cue point")
         wheel(hwnd, 0.7, 0.4, 120, horizontal=True)
         wait_for(app, "Follow playback")
-        inspecting = until(lambda: (r := marker_rows("inspection")) and r != up and r,
+        inspecting = until(lambda: r if (r := marker_rows("inspection")) and r != up else None,
                            "the cue point in the independent inspection viewport")
     except Exception:
         if hwnd:
@@ -172,17 +191,18 @@ def journey(exe, output):
     try:
         hwnd, _ = wait_for(app, "Now Playing actions")
         restored = NativePlayer(hwnd, stages)
-        menu("Saved Cue Points (1)…")
-        wait_for(app, "Go to Break")
-        control_rects(hwnd, ["Go to Break"], focus=True)
+        menu("Show Cue Points")
+        hwnd, pad = wait_for(app, "Play Break")
+        control_rects(hwnd, ["Play Break"], focus=True)
         since = performance_counter()
         press(hwnd, 0x20)
         restored.scene(False, False, 2, 3, since,
                        lambda t: abs(t * rates[1] - saved[3]) < 2, 12)
         wait_for(app, "Play")
-        menu("Saved Cue Points (1)…")
-        click(app, "Edit Break")
-        click(app, "Remove")
+        # A pad's menu removes the cue without opening the editor.
+        mouse(hwnd, 0x204, pad, 2)
+        mouse(hwnd, 0x205, pad, 0)
+        click(app, "Remove Cue Point", role="MenuItem")
         until(lambda: len(rows()) == 1, "removal after restart")
     finally:
         close(app)
@@ -190,6 +210,180 @@ def journey(exe, output):
                   selected_frame=second[3], expected_frame=expected, moved_frame=saved[3],
                   marker_color=saved[2], paused_seek=True, playing_seek=True, reopened=True,
                   following_marker_columns=[a, b], vertical_marker_rows=[down, up, inspecting])
+    (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
+def standalone(exe, output):
+    desktop = verify_worker()
+    output.mkdir(parents=True, exist_ok=False)
+    source = output / "music" / "Night Session.wav"
+    source.parent.mkdir()
+    duration = 40
+    write_mix(source, duration)
+    config = settings(source, 1)
+    stages = output / "stages.csv"
+    os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
+    app = launch(exe, output, config, source=source)
+    db = output / "library.sqlite3"
+    hwnd = None
+    try:
+        hwnd, _ = wait_for(app, "Now Playing actions")
+        native = NativePlayer(hwnd, stages)
+        click(app, "Pause")
+        wait_for(app, "Play")
+        click(app, "Now Playing actions")
+        click(app, "Show Cue Points", role="MenuItem")
+        wait_for(app, "Track · 0 cues")
+        # The chronological list holds the editing and ordering checks. The
+        # choice persists with the panel across the reopen below.
+        click(app, "Show cue list")
+        left, width = native.bounds()
+        for index, fraction in enumerate((0.80, 0.20, 0.40), 1):
+            x = round(left + fraction * width)
+            if index < 3:
+                add_at_pointer(app, native, x)
+            else:
+                # Alt-click marks the pointer's position without a seek.
+                before = native.stage("wave_deck_position")[-1][3]
+                y = native.client.bottom - round(14 * native.dpi)
+                with held_modifier(hwnd, 0x12):
+                    for message, buttons in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                        user32.PostMessageW(hwnd, message, buttons, (y << 16) | x)
+            wait_for(app, f"Go to Cue {index}")
+            if index == 3:
+                alt = max(saved_rows(db), key=lambda r: r[0])[3]
+                assert abs(alt - math.floor((x - left) / width * duration * RATE)) <= 1, alt
+                time.sleep(0.3)
+                assert native.stage("wave_deck_position")[-1][3] == before, "Alt-click moved the playhead"
+            if index == 1:
+                created = saved_rows(db)[0][3]
+                activated = performance_counter()
+                click(app, "Go to Cue 1")
+                until(lambda: any(r[4] == created for r in native.stage("cue_execute", activated)),
+                      "the newly created cue to execute on the paused mixer")
+        # Cues created after, before and between take their numbers, and their
+        # automatic names, from their positions in time.
+        labels = ["Go to Cue 1", "Go to Cue 2", "Go to Cue 3"]
+        bounds = control_rects(hwnd, labels)
+        assert bounds[0][1] < bounds[1][1] < bounds[2][1], bounds
+        rows = saved_rows(db)
+        assert len({r[2] for r in rows}) == 3
+        states = accessibility(hwnd, labels)
+        assert all(states[n]["focusable"] and states[n]["role"] == "ControlType.Button" for n in labels)
+        for label, name in zip(labels, ["Kick enters", "Bass enters", "Breakdown"], strict=True):
+            click(app, label.replace("Go to", "Edit"))
+            wait_for(app, "Cue point name")
+            for letter in name:
+                user32.SendMessageW(hwnd, 0x0102, ord(letter), 1)
+            press(hwnd, 0x0D)
+            wait_for(app, f"Go to {name}")
+        click(app, "Go to Bass enters")
+        wait_for(app, "Play")
+        screenshot(hwnd, output / "standalone.webp", attempts=3)
+        # Reposition the earliest cue past the other two. Check its source frame and order.
+        click(app, "Edit Kick enters")
+        since = performance_counter()
+        native.click_x(round(left + width * 0.90))
+        _, elapsed = native.scene(False, False, 1, 1, since, lambda t: 35 < t < 37, duration)
+        expected = round(elapsed * RATE)
+        click(app, "Use playhead")
+        click(app, "Save")
+        moved = until(lambda: (r := saved_rows(db))[1][3] == expected and r[1], "the sampled playhead frame")
+        assert moved[0] == rows[1][0]
+        activated = performance_counter()
+        click(app, "Go to Kick enters")
+        until(lambda: any(r[4] == expected for r in native.stage("cue_execute", activated)),
+              "the moved cue to execute on the paused mixer")
+        assert not native.stage("cue_pcm", activated), "moving a paused cue started playback"
+        bounds = control_rects(hwnd, ["Go to Kick enters", "Go to Bass enters", "Go to Breakdown"])
+        assert bounds[1][1] < bounds[2][1] < bounds[0][1], bounds
+        # Cancel returns keyboard focus to the cue that opened the editor.
+        click(app, "Edit Kick enters")
+        wait_for(app, "Track time")
+        press(hwnd, 0x1B)
+        wait_for(app, "Edit Kick enters")
+        press(hwnd, 0x0D)
+        wait_for(app, "Cue point name")
+        press(hwnd, 0x1B)
+        wait_for(app, "Edit Kick enters")
+
+        # Pads page through banks of eight in time order. Six more cues fill
+        # bank A and push the latest, Kick enters, to bank B.
+        click(app, "Show cue pads")
+        y = native.client.bottom - round(14 * native.dpi)
+        for count, fraction in enumerate((0.05, 0.15, 0.25, 0.5, 0.6, 0.7), 4):
+            x = round(left + fraction * width)
+            with held_modifier(hwnd, 0x12):
+                for message, buttons in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                    user32.PostMessageW(hwnd, message, buttons, (y << 16) | x)
+            wait_for(app, f"Track · {count} cues")
+        wait_for(app, "Bank A of 2")
+        assert not accessibility(hwnd, ["Play Kick enters"]), "bank A shows a ninth cue"
+        click(app, "Next cue bank")
+        wait_for(app, "Bank B of 2")
+        wait_for(app, "Play Kick enters")
+        # An empty pad on bank B adds a cue at an early playhead. The cue lands
+        # first in time, and its bank comes into view.
+        native.click_x(round(left + width * 0.02))
+        click(app, "Add cue at playhead")
+        added = until(lambda: (r := saved_rows(db)) and len(r) == 10 and r[-1], "the empty pad's cue")
+        wait_for(app, "Bank A of 2")
+        assert added[3] < min(r[3] for r in saved_rows(db)[:-1]), added
+        # Its automatic name follows its number, whatever the count when it was made.
+        wait_for(app, "Play Cue 1")
+        click(app, "Show cue list")
+        wait_for(app, "Go to Kick enters")
+
+        def camera():
+            row = native.stage("wave_compact_camera")[-1]
+            return real(row[3]), real(row[4])
+
+        for _ in range(5):
+            wheel(hwnd, 0.65, 0.98, 120)
+        until(lambda: camera()[1] < 0.5, "a zoomed compact overview")
+        since = performance_counter()
+        click(app, "Go to Bass enters")
+        frame = rows[2][3]
+        native.scene(False, False, 1, 1, since, lambda t: abs(t * RATE - frame) < 2, duration)
+        first, span = camera()
+        assert abs(first + span / 2 - frame / RATE / duration) < 0.0001
+
+        # Inspect without changing the saved frame, then resume by keyboard.
+        wheel(hwnd, 0.65, 0.98, 120, horizontal=True)
+        wait_for(app, "Follow playback in overview")
+        inspected, held_span = camera()
+        assert inspected != first and held_span == span
+        control_rects(hwnd, ["Follow playback in overview"], focus=True)
+        press(hwnd, 0x20)
+        until(lambda: abs(camera()[0] - first) < 0.0001, "Follow to restore the viewport")
+        wait_for(app, "Play")
+        tabs = visible_tabs(hwnd)
+        deck = tab(tabs, "Waveform")
+        drag(hwnd, tab(tabs, "Cue Points"), W.POINT(deck[1] + deck[3] + 8, center(deck).y))
+        wait_for(app, "Go to Kick enters")
+    except Exception:
+        if hwnd:
+            screenshot(hwnd, output / "failure.png")
+        raise
+    finally:
+        close(app)
+
+    def joined(node):
+        if node[0] == "tabs":
+            return [child[0] for child in node[2]] == ["dekzer.waveform", "dekzer.cue-points"]
+        return node[0] == "split" and any(joined(child) for child in node[2])
+
+    layout = layout_shape(output)
+    assert joined(layout), layout
+    app = launch(exe, output)
+    try:
+        wait_for(app, "Go to Kick enters")
+        assert saved_rows(db)[1] == moved
+    finally:
+        close(app)
+    assert layout_shape(output) == layout
+    report = dict(desktop=desktop, dpi=round(native.dpi * 96), rows=rows, moved=moved,
+                  controls=states, restored_layout=layout)
     (output / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
@@ -284,7 +478,7 @@ def quit_during_save(exe, output):
             lock.rollback()
         assert app.wait(10) == 0
         saved = saved_rows(db_path)
-        assert len(saved) == 1 and saved[0][1:3] == ("Cue Point", 0xE7AB46), saved
+        assert len(saved) == 1 and saved[0][1:3] == ("Cue 1", 0xE7AB46), saved
     finally:
         close(app)
 
@@ -292,8 +486,8 @@ def quit_during_save(exe, output):
     try:
         wait_for(app, "Play")
         click(app, "Now Playing actions")
-        click(app, "Saved Cue Points (1)…", role="MenuItem")
-        wait_for(app, "Go to Cue Point")
+        click(app, "Show Cue Points", role="MenuItem")
+        wait_for(app, "Play Cue 1")
         assert saved_rows(db_path) == saved
     finally:
         close(app)
@@ -307,18 +501,23 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     cases = parser.add_mutually_exclusive_group()
-    cases.add_argument("--partial-cd", action="store_true", help="Exercise a CD with an unavailable source")
-    cases.add_argument("--quit-during-save", action="store_true", help="Quit while a cue point write is blocked")
+    journeys = {
+        "--standalone": (standalone, "Exercise Track ordering and playhead editing"),
+        "--partial-cd": (partial_cd, "Exercise a CD with an unavailable source"),
+        "--quit-during-save": (quit_during_save, "Quit while a cue point write is blocked"),
+    }
+    for flag, (_, help_text) in journeys.items():
+        cases.add_argument(flag, dest="case", action="store_const", const=flag, help=help_text)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            test = quit_during_save if args.quit_during_save else partial_cd if args.partial_cd else journey
+            test = journeys[args.case][0] if args.case else journey
             test(args.exe, args.output)
         except Exception:
             (args.output / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
-        flags = ["--quit-during-save"] if args.quit_during_save else ["--partial-cd"] if args.partial_cd else []
+        flags = [args.case] if args.case else []
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.output),
              "--worker", *flags], 180)

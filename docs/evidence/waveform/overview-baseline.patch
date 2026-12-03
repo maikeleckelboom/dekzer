@@ -1,0 +1,56 @@
+diff --git a/src/audio.rs b/src/audio.rs
+index 5359503..3fafea0 100644
+--- a/src/audio.rs
++++ b/src/audio.rs
+@@ -1973,6 +1973,7 @@ impl Engine {
+     /// seek as one transport operation. A stale or changed destination is
+     /// rejected before the queue changes.
+     fn seek_program(&mut self, seek: &ProgramSeek) -> Result<()> {
++        let started = crate::diagnostics::begin_stage();
+         if let Some(marker) = &seek.marker
+             && (self.status.playback_identity() != Some(marker.identity)
+                 || self.queue.revision != marker.identity.queue)
+@@ -2018,6 +2019,7 @@ impl Engine {
+             self.status.duration_advisory = false;
+             self.status.position = seek.seconds;
+         }
++        crate::diagnostics::stage(started, "wave_program_commit", seek.seconds.to_bits(), self.status.entry.unwrap_or(0));
+         Ok(())
+     }
+
+diff --git a/src/player/wave.rs b/src/player/wave.rs
+index c722644..193d6f0 100644
+--- a/src/player/wave.rs
++++ b/src/player/wave.rs
+@@ -468,6 +468,7 @@ impl Player {
+         };
+         if seek.applies_to(self) {
+             let fraction = seek.fraction(x);
++            crate::diagnostics::stage(crate::diagnostics::begin_stage(), "wave_overview_input", seek.camera.screen(fraction).to_bits(), 0);
+             seek.preview = self
+                 .target_in(fraction, seek.disc)
+                 .is_ok()
+@@ -569,7 +570,7 @@ impl Player {
+         } else {
+             "wave_compact_paused"
+         };
+-        let settled = self.scrub_fraction().is_none();
++        let preview = self.scrub_fraction().map(|pos| self.camera.screen(pos)); let settled = preview.is_none();
+         let camera = self.camera.view;
+         let mut wave = div()
+             .id("seek")
+@@ -583,6 +584,14 @@ impl Player {
+                     move |b, _, _| bounds.set(b),
+                     move |b, _, window, _| {
+                         trace.painted();
++                        if let Some(x) = preview {
++                            crate::diagnostics::stage(
++                                crate::diagnostics::begin_stage(),
++                                "wave_overview_preview",
++                                x.to_bits(),
++                                0,
++                            );
++                        }
+                         if settled && let Some(at) = crate::diagnostics::begin_stage() {
+                             crate::diagnostics::stage(
+                                 Some(at),

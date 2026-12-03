@@ -501,6 +501,18 @@ impl Engine {
                     .load(std::sync::atomic::Ordering::Acquire)
                     .saturating_sub(cursor.unwrap_or(0))
             });
+            crate::diagnostics::stage(
+                crate::diagnostics::begin_stage(),
+                "output_period",
+                active.sample_rate as u64,
+                diagnostics.callback_frames as u64,
+            );
+            crate::diagnostics::stage(
+                crate::diagnostics::begin_stage(),
+                "output_latency",
+                diagnostics.latency_us.unwrap_or(u64::MAX),
+                diagnostics.xruns,
+            );
             let current = &self.status.output;
             if current.xruns != diagnostics.xruns
                 || current.latency_us != diagnostics.latency_us

@@ -1,0 +1,131 @@
+diff --git a/src/audio.rs b/src/audio.rs
+--- a/src/audio.rs
++++ b/src/audio.rs
+@@ -883,6 +883,8 @@
+ /// Kira handle on the renderer thread. The transport uses atomics in both
+ /// directions and a preallocated SPSC queue for timestamped progress.
+ struct ObservedSound {
++    #[cfg(all(windows, feature = "qualification"))]
++    pending_attack: bool,
+     inner: Box<dyn kira::sound::Sound>,
+     handle: StreamingSoundHandle<io::Error>,
+     state: Arc<OutputState>,
+@@ -946,6 +948,12 @@
+             self.inner.process(&mut [], dt, info);
+         }
+         self.inner.process(out, dt, info);
++        #[cfg(all(windows, feature = "qualification"))]
++        if self.pending_attack && let Some(trace) = &mut self.trace
++            && let Some(offset) = out.iter().position(|f| f.left.abs().max(f.right.abs()) > 1e-8) {
++            trace.attack(&out[offset..]);
++            self.pending_attack = false;
++        }
+         self.inner.on_start_processing();
+         let frames = self.state.decoded.load(Ordering::Acquire);
+         let state = self.handle.state();
+@@ -1047,6 +1055,8 @@
+         let (trace, trace_rx) = crate::diagnostics::AudioTrace::channel().unzip();
+         Ok((
+             Box::new(ObservedSound {
++                #[cfg(all(windows, feature = "qualification"))]
++                pending_attack: true,
+                 inner,
+                 handle,
+                 state: state.clone(),
+@@ -1411,6 +1421,7 @@
+                     .is_none_or(|s| !s.superseded.load(Ordering::Acquire))
+         };
+         let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
++        let decoder_at = crate::diagnostics::begin_stage();
+         let grouped = open(end).and_then(|reader| {
+             let rate = reader.sample_rate();
+             let offset = crate::playback_reader::disc_frame(
+@@ -1463,6 +1474,7 @@
+                 Ok((reader, start))
+             })
+             .with_context(|| SourceFailure(entry.track.title.clone()));
++        crate::diagnostics::stage(decoder_at, "voice_open_position", entry.id, 0);
+         let prepared = prepared.and_then(|voice| {
+             if current() {
+                 self.ensure_output()?;
+@@ -2035,9 +2047,11 @@
+         {
+             return Ok(());
+         }
++        let reconcile = crate::diagnostics::begin_stage();
+         let Some(i) = self.queue.program_destination(&seek.program, seek.chapter) else {
+             return Ok(());
+         };
++        crate::diagnostics::stage(reconcile, "seek_reconcile", i as u64, 0);
+         if self.status.playing {
+             if self.queue.current == Some(i) {
+                 self.seek_to(seek.seconds)?;
+diff --git a/src/store/markers.rs b/src/store/markers.rs
+--- a/src/store/markers.rs
++++ b/src/store/markers.rs
+@@ -242,7 +242,10 @@
+         marker: &SavedMarker,
+         alive: &dyn Fn() -> bool,
+     ) -> Result<MarkerLease> {
++        let open = crate::diagnostics::begin_stage();
+         let lease = MarkerLease::open(segment, binding, alive)?;
++        crate::diagnostics::stage(open, "cue_verify_media", marker.id as u64, 0);
++        let check = crate::diagnostics::begin_stage();
+         let tx = self.db.unchecked_transaction()?;
+         ensure!(
+             self.marker_catalog()? == binding.catalog,
+@@ -264,6 +267,7 @@
+         ensure!(current, "Marker changed");
+         lease.validate(alive)?;
+         tx.commit()?;
++        crate::diagnostics::stage(check, "cue_verify_catalog", marker.id as u64, 0);
+         Ok(lease)
+     }
+
+diff --git a/src/player/markers.rs b/src/player/markers.rs
+--- a/src/player/markers.rs
++++ b/src/player/markers.rs
+@@ -581,6 +581,8 @@
+         else {
+             return;
+         };
++        let trigger = crate::diagnostics::begin_stage();
++        crate::diagnostics::stage(trigger, "cue_input", row.id as u64, row.frame as u64);
+         let checked = at.clone();
+         let Ok(mut seek) = self.target_frame(&program, segment, row.frame) else {
+             cx.emit(PlayerEvent::Notice("This cue point is unavailable.".into()));
+@@ -593,7 +595,9 @@
+         let navigation = self.markers.navigation.clone();
+         let request = navigation.next();
+         let active = navigation.clone();
++        let marker_id = row.id as u64;
+         let verify = store.query(&navigation, request, move |store| {
++            crate::diagnostics::stage(trigger, "cue_worker_wait", row.id as u64, row.frame as u64);
+             anyhow::ensure!(checked.current(), Canceled);
+             store.verify_marker(&program.segments[segment], &binding, &row, &|| {
+                 active.is_current(request) && checked.current()
+@@ -612,6 +616,7 @@
+                             preparation: at.preparation,
+                             media: lease,
+                         });
++                        crate::diagnostics::stage(trigger, "cue_admit", marker_id, 0);
+                         p.command(Command::SeekProgram(seek), cx);
+                     }
+                     Err(e) => cx.emit(PlayerEvent::Notice(e.to_string())),
+diff --git a/src/diagnostics.rs b/src/diagnostics.rs
+--- a/src/diagnostics.rs
++++ b/src/diagnostics.rs
+@@ -168,5 +168,13 @@
+             .is_err()
+         {
+             AUDIO_TRACE_DROPS.fetch_add(1, Relaxed);
++        }
++    }
++
++    pub fn attack(&mut self, frames: &[kira::Frame]) {
++        let qpc = gpui_windows_gpu::frame_statistics::qpc();
++        for (index, frame) in frames.iter().take(24).enumerate() {
++            self.push(qpc, index as i64, "baseline_attack",
++                (u64::from(frame.left.to_bits()) << 32) | u64::from(frame.right.to_bits()));
+         }
+     }

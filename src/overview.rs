@@ -56,22 +56,23 @@ impl Surface {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct StripSurface {
     texture: Texture,
+    pub cues: crate::player::markers::CueLayer,
     pub detail: Option<Rc<crate::waveform_detail::View>>,
 }
 
+pub(super) struct StripFrame {
+    pub surface: Surface,
+    pub page: Arc<waveform::EvidencePage>,
+    pub source: Arc<crate::timeline::Source>,
+    pub generation: u64,
+}
+
 impl StripSurface {
-    pub fn paint(
-        &self,
-        surface: Surface,
-        page: Arc<waveform::EvidencePage>,
-        source: Arc<crate::timeline::Source>,
-        generation: u64,
-    ) -> impl IntoElement + use<> {
-        let texture = self.texture.clone();
-        let detail = self.detail.clone();
+    pub fn paint(&self, frame: StripFrame) -> impl IntoElement + use<> {
+        let image = self.clone();
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
@@ -79,51 +80,69 @@ impl StripSurface {
                 if let Some(d) = crate::diagnostics::get() {
                     d.frames.fetch_add(1, Ordering::Relaxed);
                 }
-                let Some((target, mut view)) = surface.target(bounds, window.scale_factor()) else {
-                    return;
-                };
-                if surface.viewport.span < surface.playable.len() as f64 {
-                    view = surface.pixels().project_continuous(view.width, view.height);
-                }
-                let mut evidence = Evidence {
-                    overview: Some(page.clone()),
-                    ..Default::default()
-                };
-                if let Some(detail) = &detail
-                    && let Ok(rate) = waveform::SampleRate::new(source.rate)
-                {
-                    let first = surface.playable.start;
-                    let segment = waveform::FrameRange {
-                        start: first as u64,
-                        end: surface.playable.end as u64,
-                    };
-                    let preview = waveform::FrameRange::new(
-                        segment.start,
-                        segment.start + page.frame_count() as u64,
-                    )
-                    .ok();
-                    let physical = Viewport {
-                        first: surface.viewport.first + first as f64,
-                        ..surface.viewport
-                    };
-                    let data = detail.residency(generation, &source, preview, |latency| {
-                        waveform::planning::residency(
-                            rate,
-                            segment,
-                            view.required_range(),
-                            physical,
-                            view.width as f64,
-                            Default::default(),
-                            latency,
-                        )
-                    });
-                    evidence.pages = data.pages;
-                    evidence.samples = data.samples;
-                }
-                let _ = texture.paint(window, cx, target, view, &evidence, surface.viewport.first);
+                image.draw(&frame, bounds, false, window, cx);
             },
         )
         .size_full()
+    }
+
+    pub fn draw(
+        &self,
+        frame: &StripFrame,
+        bounds: Bounds<Pixels>,
+        retained: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let surface = &frame.surface;
+        let Some((target, mut view)) = surface.target(bounds, window.scale_factor()) else {
+            return false;
+        };
+        if surface.viewport.span < surface.playable.len() as f64 {
+            view = surface.pixels().project_continuous(view.width, view.height);
+        }
+        let mut evidence = Evidence {
+            overview: Some(frame.page.clone()),
+            ..Default::default()
+        };
+        if let Some(detail) = &self.detail
+            && let Ok(rate) = waveform::SampleRate::new(frame.source.rate)
+        {
+            let first = surface.playable.start;
+            let segment = waveform::FrameRange {
+                start: first as u64,
+                end: surface.playable.end as u64,
+            };
+            let preview = waveform::FrameRange::new(
+                segment.start,
+                segment.start + frame.page.frame_count() as u64,
+            )
+            .ok();
+            let physical = Viewport {
+                first: surface.viewport.first + first as f64,
+                ..surface.viewport
+            };
+            let data = detail.residency(frame.generation, &frame.source, preview, |latency| {
+                waveform::planning::residency(
+                    rate,
+                    segment,
+                    view.required_range(),
+                    physical,
+                    view.width as f64,
+                    Default::default(),
+                    latency,
+                )
+            });
+            evidence.pages = data.pages;
+            evidence.samples = data.samples;
+        }
+        if retained {
+            self.texture
+                .repaint(window, cx, view, &evidence, surface.viewport.first)
+        } else {
+            self.texture
+                .paint(window, cx, target, view, &evidence, surface.viewport.first)
+        }
     }
 }
 
