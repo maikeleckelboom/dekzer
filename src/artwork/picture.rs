@@ -186,10 +186,32 @@ impl VerifiedImage {
         let length = file.metadata()?.len();
         Ok((file, 0, length))
     }
-    pub fn thumbnail(&self, edge: u32) -> Option<image::DynamicImage> {
+    pub fn thumbnail(
+        &self,
+        edge: u32,
+        active: &dyn Fn() -> bool,
+        cache: Option<&mut crate::cache::Cache>,
+    ) -> Option<image::DynamicImage> {
+        if let Some(pixels) = cache
+            .as_ref()
+            .and_then(|c| c.thumbnail(self.digest(), edge))
+        {
+            self.revalidate_while(active).ok()?;
+            if let Some(d) = crate::diagnostics::get() {
+                d.cover_rehydrated
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            return Some(pixels.into());
+        }
         let (file, start, len) = self.range().ok()?;
-        let image = artwork_image::from_range(file, start, len, edge)?;
-        self.revalidate().ok()?;
+        super::count_thumbnail_decode();
+        let image = artwork_image::from_range_while(file, start, len, edge, active)?;
+        self.revalidate_while(active).ok()?;
+        if let Some(c) = cache {
+            let rgba = image.into_rgba8();
+            let _ = c.store_thumbnail(self.digest(), edge, &rgba);
+            return Some(rgba.into());
+        }
         Some(image)
     }
     pub fn revalidate(&self) -> std::io::Result<()> {
@@ -256,7 +278,8 @@ pub(super) fn corrected_thumbnail(
             return None;
         }
         let (file, offset, length) = source.open_flac_picture(front).ok()?.into_range();
-        let pixels = artwork_image::from_range(file, offset, length, edge)?;
+        super::count_thumbnail_decode();
+        let pixels = artwork_image::from_range_while(file, offset, length, edge, active)?;
         image.revalidate_while(active).ok()?;
         Some(pixels)
     })();
@@ -271,6 +294,8 @@ pub(crate) struct Descriptor {
     pub inferred_role: crate::release::artwork::Role,
     pub mime: String,
     pub description: String,
+    #[serde(skip)]
+    pub dimensions: Option<(u32, u32)>,
     pub declared_width: u32,
     pub declared_height: u32,
     pub encoded_length: u32,
@@ -352,7 +377,16 @@ pub(super) fn enumerate(
         } else {
             None
         };
+        let dimensions = if p.mime.eq_ignore_ascii_case("image/png")
+            || p.mime.eq_ignore_ascii_case("image/jpeg")
+        {
+            let (file, offset, length) = source.open_flac_picture(&p)?.into_range();
+            artwork_image::dimensions(file, offset, length, active)
+        } else {
+            None
+        };
         out.push(Descriptor {
+            dimensions,
             file: id,
             inferred_role: match p.picture_type {
                 3 => crate::release::artwork::Role::FrontCover,
@@ -406,7 +440,7 @@ mod tests {
                 pic.extend((text.len() as u32).to_be_bytes());
                 pic.extend(text)
             }
-            for n in [32, 16, 24, 0, image.len() as u32] {
+            for n in [0, 100, 24, 0, image.len() as u32] {
                 pic.extend(n.to_be_bytes())
             }
             pic.extend(*image);
@@ -449,7 +483,9 @@ mod tests {
             gallery = gallery.with_pictures(id, &|| true)?;
             assert_eq!(gallery.assets.len(), 1 + 2 * gallery.enumerated_files.len());
         }
-        let edition = Edition::new(gallery.into());
+        let gallery = std::sync::Arc::new(gallery);
+        assert!(Edition::new(gallery.clone(), &|| false).is_err());
+        let edition = Edition::new(gallery, &|| true)?;
         for item in &edition.items {
             let Some(locator) = PictureLocator::parse(&item.path)? else {
                 continue;
@@ -468,7 +504,7 @@ mod tests {
                 .thumbnail
                 .as_ref()
                 .unwrap()
-                .render(32, &|| true)
+                .render(32, &|| true, None)
                 .unwrap()
                 .to_rgb8();
             assert_eq!(thumb.get_pixel(0, 0).0, [base + locator.ordinal as u8; 3]);
@@ -503,6 +539,8 @@ mod tests {
         ];
         let descriptors = inspect(args).unwrap();
         assert_eq!(descriptors.len(), 2);
+        assert_eq!(descriptors[0].dimensions, Some((32, 16)));
+        assert_eq!(descriptors[0].declared_width, 0);
         assert!(descriptors[0].verified_sha256.is_none());
         let target = &descriptors[1];
         assert_eq!(target.picture_type, 3);
@@ -534,7 +572,7 @@ mod tests {
             };
             assert_eq!(pin.digest, *digest);
             assert_eq!(pin.picture_source.as_deref(), Some(file.as_path()));
-            assert!(pin.thumbnail(64, &|| true).is_some());
+            assert!(pin.thumbnail(64, &|| true, None).is_some());
         }
         let loc = PictureLocator::parse(Path::new(location)).unwrap().unwrap();
         let mut previous = loc.clone();
@@ -543,7 +581,7 @@ mod tests {
         assert!(
             VerifiedImage::embedded(&file, &loc, digest)
                 .unwrap()
-                .thumbnail(64)
+                .thumbnail(64, &|| true, None)
                 .is_some()
         );
         fs::write(&file, with_pictures(&[(3, &front), (4, &back)])).unwrap();
@@ -592,9 +630,9 @@ mod tests {
                 &|| true,
             )
             .unwrap();
-            assert!(plan.explicit[0].render(64, &|| true).is_some());
+            assert!(plan.explicit[0].render(64, &|| true, None).is_some());
             assert!(
-                plan.embedded(&file, 1).render(64, &|| true).is_none(),
+                plan.embedded(&file, 1).render(64, &|| true, None).is_none(),
                 "The corrected booklet role must exclude the picture from automatic fronts"
             );
         }
@@ -602,7 +640,7 @@ mod tests {
         assert!(
             VerifiedImage::embedded(&file, &loc, digest)
                 .unwrap()
-                .thumbnail(64)
+                .thumbnail(64, &|| true, None)
                 .is_some()
         );
         // A byte-identical physical copy with its own catalog file ID remains outside this owner.

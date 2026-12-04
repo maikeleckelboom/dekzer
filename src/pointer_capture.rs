@@ -1,4 +1,4 @@
-//! Native capture shared by the two waveform gestures.
+//! Native pointer capture shared by the waveform gestures and the artwork stage.
 use gpui_kit::{prelude::*, *};
 use std::{rc::Rc, time::Duration};
 

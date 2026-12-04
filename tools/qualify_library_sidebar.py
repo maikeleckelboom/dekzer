@@ -15,7 +15,7 @@ import traceback
 
 from capture_interface import control_rects, press
 from private_desktop import run
-from qualify_music_browser import browser_states, close, launch, profile, wait_for
+from qualify_music_browser import browser_states, close, launch, layout_regions, profile, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ctypes import wintypes as W
 
@@ -27,7 +27,7 @@ def library_state(profile_path):
         for child in node["children"]:
             yield from walk(child)
     workspace = json.loads(profile_path.read_text(encoding="utf-8"))
-    return next(walk(workspace["layout"]["center"]))
+    return next(state for region in layout_regions(workspace["layout"]) for state in walk(region))
 
 
 def present(process, label):

@@ -1,3 +1,4 @@
+pub(crate) mod artwork_library;
 mod breadcrumb;
 mod navigation;
 mod sequential;
@@ -74,10 +75,20 @@ pub enum Location {
         id: crate::store::ArtistId,
         name: String,
     },
+    Artwork {
+        root: Option<RootId>,
+        release: Option<(crate::store::AlbumId, String)>,
+    },
     /// Every release of the library.
     Releases,
 }
 impl Location {
+    pub fn artwork() -> Self {
+        Self::Artwork {
+            root: None,
+            release: None,
+        }
+    }
     pub fn is_folder(&self) -> bool {
         matches!(self, Self::Folder(_))
     }
@@ -211,6 +222,10 @@ pub struct Browser {
     pub(crate) router: Option<Entity<crate::panels::Router>>,
     /// The page's artwork, shown in place of its tracks.
     pub(crate) artwork: Option<Artwork>,
+    pub(crate) visual_library: Option<Entity<artwork_library::ArtworkLibrary>>,
+    /// How this browser's artwork reader presents a release, kept across
+    /// the pages it opens on.
+    pub(crate) reader: crate::panels::artwork::Preferences,
     pub(crate) presented: bool,
 }
 
@@ -447,6 +462,9 @@ impl Browser {
                 }
                 CatalogEvent::Content => b.library_changed(cx),
                 CatalogEvent::ArtworkChanged => {
+                    if matches!(b.location, Location::Artwork { .. }) {
+                        b.open_visual_library(cx);
+                    }
                     b.table.update(cx, |_, cx| cx.notify());
                     b.discs.update(cx, |_, cx| cx.notify());
                     cx.notify();
@@ -584,6 +602,8 @@ impl Browser {
             pane: None,
             router: None,
             artwork: None,
+            visual_library: None,
+            reader: Default::default(),
             presented: false,
         }
     }
@@ -653,7 +673,9 @@ impl Browser {
         });
     }
     pub fn list_focus(&self, cx: &App) -> FocusHandle {
-        if self.is_page()
+        if let Some(library) = &self.visual_library {
+            library.read(cx).focus.clone()
+        } else if self.is_page()
             && let Some(reader) = &self.artwork
         {
             reader.viewer.read(cx).focus_handle()
@@ -714,7 +736,8 @@ impl Browser {
             Location::Folder(_)
             | Location::Collections
             | Location::Playlists
-            | Location::Artists => return None,
+            | Location::Artists
+            | Location::Artwork { .. } => return None,
             Location::Releases => Scope::Releases,
             Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
             Location::Artist { id, .. } => Scope::Artist(*id),
@@ -750,16 +773,26 @@ impl Browser {
         let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Browser, &catalog, cx));
         let events = cx.subscribe_in(&viewer, window, |b: &mut Self, _, e, window, cx| match e {
             ViewerEvent::Close => b.close_artwork(window, cx),
+            ViewerEvent::Browse(location) => b.show(location.clone(), window, cx),
             ViewerEvent::ShowInPanel(pin) => {
                 if let Some(router) = &b.router {
                     let pin = pin.clone();
                     router.update(cx, |_, cx| cx.emit(RouterEvent::ShowArtwork(pin)));
                 }
             }
-            ViewerEvent::Changed => cx.emit(ViewChanged),
-            ViewerEvent::Follow(_) => {}
+            ViewerEvent::Changed => {
+                if let Some(artwork) = &b.artwork {
+                    b.reader = artwork.viewer.read(cx).preferences();
+                }
+                cx.emit(ViewChanged)
+            }
+            ViewerEvent::Associate(_) | ViewerEvent::Examined => {}
         });
-        viewer.update(cx, |v, cx| v.set_presented(self.presented, cx));
+        let reader = self.reader;
+        viewer.update(cx, |v, cx| {
+            v.set_preferences(reader, cx);
+            v.set_presented(self.presented, cx)
+        });
         if self.presented {
             viewer.read(cx).focus_handle().focus(window, cx);
         }
@@ -1063,7 +1096,9 @@ impl Browser {
     fn filter(&mut self, cx: &mut Context<Self>) {
         self.albums.next();
         self.shelf_loading = false;
-        if self.listing_tree() {
+        if matches!(self.location, Location::Artwork { .. }) {
+            self.open_visual_library(cx);
+        } else if self.listing_tree() {
             self.refresh_tree(cx);
         } else if self.location.is_directory() {
             self.filter_directory(cx);
@@ -1581,7 +1616,10 @@ impl Browser {
     }
 
     fn library_changed(&mut self, cx: &mut Context<Self>) {
-        if self.listing_tree() || self.location.is_directory() {
+        if self.listing_tree()
+            || self.location.is_directory()
+            || matches!(self.location, Location::Artwork { .. })
+        {
             self.filter(cx);
             return;
         }
@@ -1931,6 +1969,14 @@ impl Browser {
                 .map_or_else(|| "Playlist".into(), |p| p.name.clone()),
             Location::Artists => "Artists".into(),
             Location::Artist { name, .. } => name.clone(),
+            Location::Artwork {
+                release: Some((_, name)),
+                ..
+            } => name.clone(),
+            Location::Artwork { root: Some(id), .. } => catalog
+                .collection(*id)
+                .map_or_else(|| "Artwork".into(), |c| c.root.name.clone()),
+            Location::Artwork { .. } => "Artwork".into(),
             Location::Releases => "Releases".into(),
         }
     }

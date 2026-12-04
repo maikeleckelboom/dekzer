@@ -58,10 +58,58 @@ pub fn from_file(file: File, edge: u32) -> Option<DynamicImage> {
 }
 /// Decode one verified embedded payload without materializing its audio container.
 pub fn from_range(file: File, offset: u64, length: u64, edge: u32) -> Option<DynamicImage> {
+    from_range_while(file, offset, length, edge, &|| true)
+}
+
+pub fn from_range_while(
+    file: File,
+    offset: u64,
+    length: u64,
+    edge: u32,
+    active: &dyn Fn() -> bool,
+) -> Option<DynamicImage> {
     if !(1..=512).contains(&edge) {
         return None;
     }
-    decode_range(file, offset, length, edge, &|| true).map(|result| result.pixels)
+    decode_range(file, offset, length, edge, active).map(|result| result.pixels)
+}
+
+/// The pixel dimensions a rendition of this range reports, read from its
+/// header alone, so a reader can lay an image out before decoding it.
+pub fn dimensions(
+    file: File,
+    offset: u64,
+    length: u64,
+    active: &dyn Fn() -> bool,
+) -> Option<(u32, u32)> {
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file()
+        || length > ENCODED_LIMIT
+        || offset.checked_add(length)? > metadata.len()
+        || !active()
+    {
+        return None;
+    }
+    let mut reader = Input::new(file, offset, length, active).ok()?;
+    let header = reader.fill_buf().ok()?;
+    let fits =
+        |(w, h): (u32, u32)| (w > 0 && h > 0 && w <= DIMENSION && h <= DIMENSION).then_some((w, h));
+    if header.starts_with(b"\x89PNG\r\n\x1a\n") {
+        // The signature is followed by the IHDR chunk: length, type, width, height.
+        let field = |at: usize| Some(u32::from_be_bytes(header.get(at..at + 4)?.try_into().ok()?));
+        return fits((field(16)?, field(20)?));
+    }
+    if !header.starts_with(b"\xff\xd8\xff") || !jpeg_header(&mut reader) {
+        return None;
+    }
+    reader.rewind().ok()?;
+    let opts = DecoderOptions::default()
+        .set_max_width(DIMENSION as usize)
+        .set_max_height(DIMENSION as usize);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(reader, opts);
+    decoder.decode_headers().ok()?;
+    let info = decoder.info()?;
+    fits((u32::from(info.width), u32::from(info.height)))
 }
 
 fn decode_range(
@@ -230,6 +278,27 @@ mod tests {
         assert_eq!(preview.pixels.width(), 1600);
         assert_eq!(load(Size::Thumbnail).pixels.width(), 256);
         assert!(rendition(f.reopen().unwrap(), 0, length, Size::Original, &|| false).is_none());
+    }
+
+    #[test]
+    fn a_header_alone_gives_the_dimensions_a_rendition_reports() {
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let mut f = tempfile::NamedTempFile::new().unwrap();
+            // Bytes before the image stand for an embedded picture's offset.
+            f.as_file_mut().write_all(&[0; 37]).unwrap();
+            DynamicImage::new_rgb8(1203, 517)
+                .write_to(f.as_file_mut(), format)
+                .unwrap();
+            let length = f.as_file().metadata().unwrap().len() - 37;
+            let probed = dimensions(f.reopen().unwrap(), 37, length, &|| true);
+            let decoded = rendition(f.reopen().unwrap(), 37, length, Size::Preview, &|| true)
+                .unwrap()
+                .original_dimensions;
+            assert_eq!(probed, Some(decoded), "{format:?}");
+            assert_eq!(probed, Some((1203, 517)));
+            assert!(dimensions(f.reopen().unwrap(), 37, length, &|| false).is_none());
+            assert!(dimensions(f.reopen().unwrap(), 0, length, &|| true).is_none());
+        }
     }
 
     #[test]

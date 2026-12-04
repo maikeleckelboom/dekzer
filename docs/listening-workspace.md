@@ -12,7 +12,7 @@ The default layout places Library and Locations on the left, Music Browser in th
 - **Library search.** Ctrl+K searches the indexed catalog across tracks, artists, albums, releases, collections and playlists. Selecting a track reveals its catalog identity. Its play button plays the track. Ctrl+F filters the current browser.
 - **Tabs and splits.** Every group shows its tabs. Drag a tab to another strip to group panels, or to a panel edge to split them. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward. The tab menu holds the instance's own commands.
 - **Opening and closing.** Workspace lists the registered panel types. **Reopen Closed Panel** uses the saved instance and surviving companions. Closing all panels leaves **Open a Panel** above the player.
-- **Queue.** Use the button beside volume or Ctrl+Alt+Right to toggle the playback sidebar. In a group shared with other panel types it acts on Queue alone.
+- **Queue.** Press Alt+Q or choose **Workspace → Panels → Queue** to show Queue wherever it is docked. The right title-bar button and Ctrl+Alt+Right show or hide the right sidebar with its current tabs.
 - **Restoration.** The profile saves the dock arrangement, sidebar visibility, player height, browser history, table preferences and visualization settings. **Undo Layout Change** restores the preceding arrangement during the session.
 
 ### Adding music by dragging

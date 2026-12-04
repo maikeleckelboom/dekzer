@@ -105,7 +105,7 @@ def press(hwnd, key):
 
 
 @contextmanager
-def held_modifier(hwnd, modifier):
+def held_modifier(hwnd, modifier, *additional):
     # SetKeyboardState is thread-local. Attach only the worker and its private
     # test window and restore before detaching. The Windows backend handles
     # keydown in the message pump, so it must be queued.
@@ -120,7 +120,8 @@ def held_modifier(hwnd, modifier):
         if not user32.GetKeyboardState(saved):
             raise C.WinError()
         keys = type(saved).from_buffer_copy(saved)
-        keys[modifier] |= 0x80
+        for key in (modifier, *additional):
+            keys[key] |= 0x80
         if not user32.SetKeyboardState(keys):
             raise C.WinError()
         try:

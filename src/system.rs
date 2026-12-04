@@ -42,6 +42,9 @@ mod imp {
     }
     pub fn hide_window(_: isize) {}
     pub fn show_window(_: isize) {}
+    pub fn wheel_lines() -> f32 {
+        3.
+    }
 }
 
 #[cfg(windows)]
@@ -73,11 +76,12 @@ mod imp {
                     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
                     DestroyMenu, DestroyWindow, GetCursorPos, HICON, IsIconic, MF_GRAYED,
                     MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW,
-                    RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE,
-                    SW_SHOW, SetForegroundWindow, SetMenuDefaultItem, ShowWindow,
-                    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                    TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-                    WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+                    RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETWHEELSCROLLLINES,
+                    SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetMenuDefaultItem,
+                    ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+                    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
+                    WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+                    WS_POPUP,
                 },
             },
         },
@@ -87,6 +91,26 @@ mod imp {
     const CALLBACK: u32 = WM_APP + 1;
     const NIN_SELECT: u32 = 0x400;
     const NIN_KEYSELECT: u32 = 0x401;
+
+    /// The lines one wheel notch scrolls, which GPUI reports a notch as.
+    /// A page-at-a-time setting counts as the default three.
+    pub fn wheel_lines() -> f32 {
+        let mut lines = 3u32;
+        // SAFETY: this getter writes one UINT into the supplied storage.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWHEELSCROLLLINES,
+                0,
+                Some(std::ptr::from_mut(&mut lines).cast()),
+                Default::default(),
+            )
+        };
+        if read.is_ok() && (1..=100).contains(&lines) {
+            lines as f32
+        } else {
+            3.
+        }
+    }
 
     pub fn reduce_motion() -> bool {
         #[cfg(feature = "qualification")]

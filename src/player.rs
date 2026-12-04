@@ -15,7 +15,7 @@ use gpui_kit::{
         Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+        menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
         tooltip::Tooltip,
         v_flex,
     },
@@ -59,6 +59,11 @@ pub enum PlayerEvent {
         crate::browser::Destination,
     ),
     ContinueCd(crate::queue::Entry),
+    /// Show the playing release's artwork in an Artwork panel following
+    /// playback, or in the full-window view.
+    ShowArtwork {
+        full_window: bool,
+    },
     /// Add the playing recording to Favorites, or remove it.
     ToggleFavorite(Arc<crate::library::Track>),
     TrackChanged,
@@ -108,6 +113,20 @@ pub(crate) fn reveal_items(
         }));
     }
     menu
+}
+
+/// Ways to look at the playing release's artwork.
+fn artwork_items(menu: PopupMenu, player: &Entity<Player>) -> PopupMenu {
+    let show = |full_window: bool| {
+        let player = player.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            player.update(cx, |_, cx| {
+                cx.emit(PlayerEvent::ShowArtwork { full_window })
+            });
+        }
+    };
+    menu.item(PopupMenuItem::new("Show in Artwork Panel").on_click(show(false)))
+        .item(PopupMenuItem::new("Show Artwork in Full Window").on_click(show(true)))
 }
 
 /// What the system media overlay and the tray describe.
@@ -722,6 +741,33 @@ impl Render for Player {
                         ));
                     }))
             });
+        // The artwork's own menu: the way back to the recording, and ways to
+        // look at the release's artwork.
+        let art = match s.track.clone() {
+            Some(track) => {
+                let player = cx.entity();
+                art.context_menu(move |menu, _, _| {
+                    let locate = player.clone();
+                    let track = track.clone();
+                    let menu = menu
+                        .item(PopupMenuItem::new("Go to Playing Track").on_click(
+                            move |_, _, cx| {
+                                locate.update(cx, |_, cx| {
+                                    cx.emit(PlayerEvent::Locate(
+                                        track.clone(),
+                                        disc_context,
+                                        playing_destination,
+                                    ))
+                                });
+                            },
+                        ))
+                        .separator();
+                    artwork_items(menu, &player)
+                })
+                .into_any_element()
+            }
+            None => art.into_any_element(),
+        };
         let reveal_menu = s.track.clone().map(|track| {
             let player = cx.entity();
             let source = self.queue.source.clone();
@@ -745,9 +791,8 @@ impl Render for Player {
                         menu.item(PopupMenuItem::label(format!("Started from {label}")))
                             .separator()
                     });
-                    reveal_items(menu, &player, &track, disc_context, occurrence).when_some(
-                        entry.clone(),
-                        |menu, entry| {
+                    let menu = reveal_items(menu, &player, &track, disc_context, occurrence)
+                        .when_some(entry.clone(), |menu, entry| {
                             let player = player.clone();
                             menu.item(PopupMenuItem::new("Continue This CD").on_click(
                                 move |_, _, cx| {
@@ -756,8 +801,8 @@ impl Render for Player {
                                     });
                                 },
                             ))
-                        },
-                    )
+                        });
+                    artwork_items(menu.separator(), &player)
                 })
         });
 

@@ -81,6 +81,9 @@ pub struct BrowserState {
     pub layouts: Option<Layouts>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub filter_open: bool,
+    /// How the artwork reader presents a release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reader: Option<crate::panels::artwork::Preferences>,
 }
 fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -134,6 +137,7 @@ impl BrowserPane {
             b.restore_history(state.back, state.forward, state.recent);
             b.restore_visit(current, window, cx);
             b.filter_open = state.filter_open;
+            b.reader = state.reader.unwrap_or_default();
             b
         });
         // Each browser edits its own path, in its own header.
@@ -168,6 +172,7 @@ impl BrowserPane {
             prefs: Some(browser.prefs.clone()),
             layouts: Some(browser_layouts(browser, cx)),
             filter_open: browser.filter_open,
+            reader: (browser.reader != Default::default()).then_some(browser.reader),
         }
     }
     pub fn new_tab_state(browser: &Browser, cx: &App) -> BrowserState {
@@ -495,6 +500,7 @@ fn browser_menu(
         | Location::Playlists
         | Location::Artists
         | Location::Artist { .. }
+        | Location::Artwork { .. }
         | Location::Releases => menu,
     }
 }
@@ -538,6 +544,9 @@ impl PaneContent for BrowserPane {
     fn set_presented(&self, presented: bool, cx: &mut App) {
         self.browser.update(cx, |b, cx| {
             b.presented = presented;
+            if let Some(library) = &b.visual_library {
+                library.update(cx, |l, cx| l.set_presented(presented, cx));
+            }
             if let Some(reader) = &b.artwork {
                 reader
                     .viewer
@@ -1526,7 +1535,10 @@ impl Render for Browser {
         // Rows follow the Cover column, also while its boundary is dragged:
         // the table's changes re-render this view.
         let table = self.table.clone();
-        let tracks = self.artwork.is_none() && !self.listing_shelf() && !self.listing_tree();
+        let tracks = self.visual_library.is_none()
+            && self.artwork.is_none()
+            && !self.listing_shelf()
+            && !self.listing_tree();
         let row_height = table.update(cx, |t, cx| {
             t.delegate_mut().show_track_thumbnails(tracks, cx);
             crate::table::MusicTable::sync_rows(t)
@@ -1561,6 +1573,9 @@ impl Render for Browser {
         );
         if let Some(row) = self.filter_row(cx) {
             view = view.child(row);
+        }
+        if let Some(library) = &self.visual_library {
+            return view.child(div().flex_1().min_h_0().child(library.clone()));
         }
         if let Some(message) = status(self, cx) {
             view = view.child(

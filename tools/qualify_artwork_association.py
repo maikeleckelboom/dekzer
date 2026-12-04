@@ -1,0 +1,182 @@
+"""Qualify how an Artwork panel follows playback, keeps what the listener
+examines, returns to the playing release and keeps a release, and the
+now-playing cover's artwork actions, on a private Windows desktop.
+
+The cover's menu opens an Artwork panel that follows the paused release.
+Turning to a booklet page keeps that page through the next track, Return to
+Playing travels back to the front cover, and the chip keeps the release and
+follows playback again. The cover's menu then shows the artwork in the full
+window. A page being examined survives a restart.
+"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import traceback
+
+from capture_interface import control_rects, press
+from capture_music_presentation import scenarios, seed, settings
+from capture_reference_workspaces import resize
+from private_desktop import run, verify_worker
+from qualify_artwork_carousel import expect_position, find_states, write_scans
+from qualify_identities import until
+from qualify_music_browser import click, close, launch, right_click, wait_for
+from qualify_spectrum import click_control, print_window
+
+# Page Down steps forward whichever way the panel's sequence runs.
+VK_NEXT, VK_ESCAPE = 0x22, 0x1B
+
+
+def artwork_states(profile):
+    saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
+    return [node["info"]["panel"].get("state", {}) for node in find_states(saved)
+            if node.get("panel_name") == "dekzer.artwork"]
+
+
+def journey(exe, test_exe, output):
+    verify_worker()
+    profile = output / "profile"
+    root, albums = seed(test_exe, profile)
+    library = profile / "Presentation Library"
+    write_scans(library / "Live Set")
+    current, prefs, _ = scenarios(root, albums, library)["release-cue"]
+    member = str(albums["Live Set (CD1)"])
+    app = launch(exe, profile, settings(current, prefs))
+    result = {}
+    try:
+        hwnd = wait_for(app)
+        result["dpi"] = resize(hwnd, 1320, 760)
+
+        def scanned():
+            report = subprocess.run([exe, "--artwork-gallery", profile / "library.sqlite3",
+                                     member, "release"], text=True, capture_output=True)
+            return report.returncode == 0
+
+        until(scanned, timeout=60, message="completed startup collection scan")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
+        click(app, "Pause")
+        wait_for(app, "Live Set · Paused")
+
+        # 1. The cover's menu shows the playing release in a following panel.
+        _, cover = wait_for(app, "Go to Playing Track")
+        right_click(hwnd, cover)
+        click(app, "Show in Artwork Panel")
+        wait_for(app, "Following, keep this release", timeout=30)
+        expect_position(hwnd, 1, "the following panel starts at the front cover")
+        print_window(hwnd).save(output / "following.png")
+
+        # 2. Turning to a page examines it, and the next track keeps it.
+        _, image = wait_for(app, "Front cover, 1 of 4")
+        click_control(hwnd, image)
+        press(hwnd, VK_NEXT)
+        expect_position(hwnd, 2, "Page Down turns to the first booklet page")
+        wait_for(app, "Return to Playing")
+        click(app, "Next")
+        click(app, "Pause")
+        wait_for(app, "Live Set · Paused")
+        until(lambda: try_rects(hwnd, "Return to Playing"), timeout=4,
+              message="the examined page survives the next track")
+        expect_position(hwnd, 2, "the next track keeps the examined page")
+
+        # 3. Return to Playing travels back to the front cover and follows.
+        click(app, "Return to Playing")
+        wait_for(app, "Following, keep this release")
+        expect_position(hwnd, 1, "Return to Playing shows the front cover")
+
+        # 4. The chip keeps the release, then follows playback again.
+        click(app, "Following, keep this release")
+        wait_for(app, "Pinned, follow playback")
+        click(app, "Pinned, follow playback")
+        wait_for(app, "Following, keep this release")
+
+        # 5. The cover's menu shows the artwork in the full window. The
+        # right-click helper turns its point into window coordinates in place.
+        _, cover = wait_for(app, "Go to Playing Track")
+        right_click(hwnd, cover)
+        click(app, "Show Artwork in Full Window")
+        wait_for(app, "Exit Full Window")
+        print_window(hwnd).save(output / "full-window.png")
+        press(hwnd, VK_ESCAPE)
+        until(lambda: not try_rects(hwnd, "Exit Full Window"), timeout=4,
+              message="Escape leaves the full-window view")
+
+        wait_for(app, "Return to Playing")
+
+        # 6. A page being examined is kept across a restart.
+        _, image = wait_for(app, "Front cover, 1 of 4")
+        click_control(hwnd, image)
+        press(hwnd, VK_NEXT)
+        press(hwnd, VK_NEXT)
+        expect_position(hwnd, 3, "two steps turn to the second booklet page")
+    except BaseException:
+        if app.poll() is None and (hwnd := wait_for(app)):
+            print_window(hwnd).save(output / "failure.png")
+        raise
+    finally:
+        close(app)
+    states = artwork_states(profile)
+    exploring = [s["exploring"] for s in states if "exploring" in s]
+    assert exploring and exploring[0]["path"].endswith("booklet page 2.png"), states
+    result["saved"] = states
+
+    app = launch(exe, profile)
+    try:
+        hwnd = wait_for(app)
+        wait_for(app, "Return to Playing", timeout=30)
+        expect_position(hwnd, 3, "the examined page returns after a restart")
+
+        # Open and play another release in the browser. The independent panel
+        # keeps its page until the listener explicitly returns to playback.
+        click(app, "Artwork", role="Button")
+        click(app, "Long Form · Front cover", timeout=30)
+        click(app, "Artwork menu")
+        click(app, "Go to Release")
+        wait_for(app, "Artwork of Long Form")
+        add, = control_rects(hwnd, ["Add to Playlist"])
+        click(app, "Play", min_y=add[1])
+        click(app, "Pause")
+        wait_for(app, "Long Form · Paused")
+        expect_position(hwnd, 3, "playing a different release preserves the examined page")
+        click(app, "Return to Playing")
+        wait_for(app, "Following, keep this release")
+        until(lambda: not try_rects(hwnd, "Booklet page 2, 3 of 4"), timeout=15,
+              message="the previous release leaves the following panel")
+        click(app, "Artwork menu")
+        click(app, "Browse Release Artwork")
+        wait_for(app, "Long Form · Front cover")
+        result["cross_release_return"] = True
+    except BaseException:
+        if app.poll() is None and (hwnd := wait_for(app)):
+            print_window(hwnd).save(output / "restart-failure.png")
+        raise
+    finally:
+        close(app)
+    (output / "result.json").write_text(json.dumps(result, indent=2))
+
+
+def try_rects(hwnd, label):
+    try:
+        return control_rects(hwnd, [label])
+    except Exception:
+        return None
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument("test_exe", type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument("output", type=lambda p: Path(p).resolve())
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.worker:
+        try:
+            journey(args.exe, args.test_exe, args.output)
+        except BaseException:
+            (args.output / "failure.log").write_text(traceback.format_exc())
+            raise
+    else:
+        args.output.mkdir(parents=True, exist_ok=False)
+        run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe),
+             str(args.test_exe), str(args.output), "--worker"], 300)

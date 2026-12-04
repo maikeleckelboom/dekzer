@@ -64,6 +64,19 @@ pub(super) fn open_scoped_with_limit(
     limit: u64,
     active: &dyn Fn() -> bool,
 ) -> Result<VerifiedSource> {
+    let full = scoped_path(root, path)?;
+    let source = VerifiedSource::open_bounded_while(&full, limit, active)?;
+    ensure!(
+        full.canonicalize()?.starts_with(root.canonicalize()?),
+        "Artwork source left the release"
+    );
+    source.revalidate_while(active)?;
+    Ok(source)
+}
+
+/// A release-relative artwork path made absolute, refusing links and
+/// junctions on the way, so nothing outside the release is reached.
+pub(super) fn scoped_path(root: &Path, path: &Path) -> Result<std::path::PathBuf> {
     ensure!(
         root.is_absolute() && !path.as_os_str().is_empty(),
         "Missing artwork scope"
@@ -93,13 +106,7 @@ pub(super) fn open_scoped_with_limit(
         full.push(name);
         ordinary(&full)?;
     }
-    let source = VerifiedSource::open_bounded_while(&full, limit, active)?;
-    ensure!(
-        full.canonicalize()?.starts_with(root.canonicalize()?),
-        "Artwork source left the release"
-    );
-    source.revalidate_while(active)?;
-    Ok(source)
+    Ok(full)
 }
 
 #[derive(Serialize)]
@@ -314,7 +321,7 @@ mod tests {
         let [cover] = plan.explicit.as_slice() else {
             panic!("Expected a release cover")
         };
-        assert!(cover.render(128, &|| true).is_some());
+        assert!(cover.render(128, &|| true, None).is_some());
         let original_time = file.metadata().unwrap().modified().unwrap();
         {
             let mut f = fs::OpenOptions::new()
@@ -325,7 +332,7 @@ mod tests {
             f.write_all(&image_bytes(170)).unwrap();
             f.set_modified(original_time).unwrap();
         }
-        assert!(cover.render(128, &|| true).is_none());
+        assert!(cover.render(128, &|| true, None).is_none());
         let refreshed = super::super::cover::album_plan(
             &store,
             &db,
@@ -338,7 +345,7 @@ mod tests {
         assert!(
             refreshed
                 .candidates(None)
-                .all(|cover| cover.render(128, &|| true).is_none())
+                .all(|cover| cover.render(128, &|| true, None).is_none())
         );
         let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
         let edits = store.artwork_edits(&binding).unwrap();

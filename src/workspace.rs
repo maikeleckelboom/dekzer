@@ -104,6 +104,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-left", ToggleLeftSidebar, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-right", ToggleRightSidebar, Some("Dekzer")),
+        KeyBinding::new("alt-q", ShowQueue, Some("Dekzer")),
         KeyBinding::new("ctrl-k", SearchLibrary, Some("Dekzer")),
         KeyBinding::new("ctrl-f", FindTrack, Some("Dekzer")),
         KeyBinding::new("ctrl-l", FocusLocation, Some("Dekzer")),
@@ -182,8 +183,9 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Layouts written with another version are replaced by the default layout;
-/// the rest of the profile is kept.
-const LAYOUT_VERSION: usize = 3;
+/// the rest of the profile is kept. Version 4 keeps the sidebars in docks of
+/// their own; a version 3 layout is converted.
+const LAYOUT_VERSION: usize = 4;
 const PLAYER_HEIGHT: f32 = 140.;
 const PLAYER_MIN: f32 = 128.;
 const PLAYER_MAX: f32 = 240.;
@@ -200,12 +202,21 @@ struct Tracked {
 enum Place {
     Group(NodeId, Option<usize>),
     Beside(NodeId, gpui_kit::base::Placement, Option<Pixels>),
+    /// The first group of a region, or a new one when it holds none, with
+    /// the width a new sidebar starts at.
+    Region(DockPlacement, Option<Pixels>),
 }
 
 /// A saved layout this build lays out, or `None` for one written with another
 /// version, which the default layout replaces.
-fn current_layout(layout: Option<DockAreaState>) -> Option<DockAreaState> {
-    layout.filter(|layout| layout.version == Some(LAYOUT_VERSION))
+/// `hidden` is which sidebars a version 3 profile kept hidden.
+fn current_layout(layout: Option<DockAreaState>, hidden: (bool, bool)) -> Option<DockAreaState> {
+    let layout = layout?;
+    match layout.version {
+        Some(LAYOUT_VERSION) => Some(layout),
+        Some(3) => Some(sidebar::sidebars_from_columns(layout, hidden.0, hidden.1)),
+        _ => None,
+    }
 }
 
 /// The player's top edge being dragged.
@@ -232,8 +243,6 @@ pub struct Workspace {
     search: Entity<search::LibrarySearch>,
     search_visible: bool,
     dock_covered: bool,
-    left_hidden: bool,
-    right_hidden: bool,
     player_height: f32,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
@@ -436,6 +445,9 @@ impl Workspace {
                         w.push_notification("Open a Music Browser to show this track.", cx);
                     }
                 }
+                PlayerEvent::ShowArtwork { full_window } => {
+                    s.show_playing_artwork(*full_window, w, cx)
+                }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
                     Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
                     None => crate::browser::continue_cd(
@@ -498,6 +510,7 @@ impl Workspace {
             }),
         ];
         let workspace = std::mem::take(&mut saved.workspace);
+        let hidden = (workspace.left_hidden, workspace.right_hidden);
         let owner = cx.weak_entity();
         let search = cx.new(|cx| search::LibrarySearch::new(owner, catalog.clone(), window, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
@@ -514,8 +527,6 @@ impl Workspace {
             search,
             search_visible: false,
             dock_covered: false,
-            left_hidden: workspace.left_hidden,
-            right_hidden: workspace.right_hidden,
             closed: workspace.closed,
             player_height: workspace
                 .player_height
@@ -536,7 +547,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        let loaded = current_layout(saved.layout.take()).is_some_and(|layout| {
+        let loaded = current_layout(saved.layout.take(), hidden).is_some_and(|layout| {
             app.dock
                 .update(cx, |d, cx| d.load(layout, window, cx))
                 .is_ok()
@@ -637,12 +648,41 @@ impl Workspace {
             .cloned()
             .unwrap_or_else(|| PaneTree::new(RootKind::Split))
     }
+    /// Every panel in the layout: the leading sidebar, the main area, then
+    /// the trailing sidebar.
+    fn panel_ids(&self, cx: &App) -> Vec<PanelId> {
+        let dock = self.dock.read(cx);
+        sidebar::REGIONS
+            .into_iter()
+            .filter_map(|r| dock.layout(r))
+            .flat_map(|t| t.panels().collect::<Vec<_>>())
+            .collect()
+    }
     /// The panes in the dock, in layout order.
     fn ordered(&self, cx: &App) -> Vec<Entity<Pane>> {
-        self.center(cx)
-            .panels()
+        self.panel_ids(cx)
+            .into_iter()
             .filter_map(|id| self.panes.get(&id).map(|t| t.pane.clone()))
             .collect()
+    }
+    /// The tab group holding `panel`, in whichever region.
+    fn find_panel_node(&self, panel: PanelId, cx: &App) -> Option<NodeId> {
+        let dock = self.dock.read(cx);
+        sidebar::REGIONS
+            .into_iter()
+            .filter_map(|r| dock.layout(r))
+            .find_map(|t| t.find_panel_node(panel))
+    }
+    /// A group's panels and the index of the one it shows.
+    fn group(&self, node: NodeId, cx: &App) -> Option<(Vec<PanelId>, usize)> {
+        let dock = self.dock.read(cx);
+        sidebar::REGIONS
+            .into_iter()
+            .filter_map(|r| dock.layout(r))
+            .find_map(|t| match t.find_node(node)?.kind() {
+                PaneRef::Tabs { panels, active_ix } => Some((panels.to_vec(), active_ix)),
+                PaneRef::Split { .. } => None,
+            })
     }
     fn pane_with(&self, id: InstanceId, cx: &App) -> Option<Entity<Pane>> {
         self.panes
@@ -650,30 +690,86 @@ impl Workspace {
             .find(|t| t.pane.read(cx).id == id)
             .map(|t| t.pane.clone())
     }
-    /// Keep a release in the first Artwork panel, opening one if needed.
+    /// Keep a release in an Artwork panel: one already showing it, else one
+    /// following playback, else a new one. A panel keeping or examining
+    /// another release is left as it is.
     fn show_artwork(
         &mut self,
         pin: panels::artwork::Pin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ty = &panels::artwork::TYPE;
-        let pane = match self.pane_of_type(ty, cx) {
-            Some(pane) => {
-                self.reveal(&pane, window, cx);
-                pane
+        use panels::artwork::Association;
+        let candidates = self.artwork_panels(cx);
+        let showing = candidates
+            .iter()
+            .find(|(panel, _)| panel.read(cx).shows(&pin.subject, cx));
+        let following = candidates
+            .iter()
+            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
+        let shown = showing.or(following).cloned();
+        if let Some(panel) = self.reveal_artwork(shown, window, cx) {
+            panel.update(cx, |p, cx| p.pin(pin, cx));
+        }
+    }
+    /// Show the playing release's artwork in an Artwork panel following
+    /// playback, else a new one, optionally in the full-window view. A panel
+    /// keeping or examining a release is left as it is.
+    fn show_playing_artwork(
+        &mut self,
+        full_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use panels::artwork::Association;
+        let following = self
+            .artwork_panels(cx)
+            .into_iter()
+            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
+        if let Some(panel) = self.reveal_artwork(following, window, cx) {
+            let viewer = panel.read(cx).viewer.clone();
+            if full_window {
+                viewer.update(cx, |v, cx| v.enter_immersive(window, cx));
+            } else {
+                viewer.read(cx).focus_handle().focus(window, cx);
             }
-            None => self.open_panel(ty, None, window, cx),
-        };
-        let panel = pane
-            .read(cx)
+        }
+    }
+    /// The Artwork panels, in workspace order, with their panes.
+    fn artwork_panels(
+        &self,
+        cx: &App,
+    ) -> Vec<(Entity<panels::artwork::ArtworkPanel>, Entity<Pane>)> {
+        self.ordered(cx)
+            .into_iter()
+            .filter_map(|pane| Some((Self::artwork_panel_of(&pane, cx)?, pane)))
+            .collect()
+    }
+    fn artwork_panel_of(
+        pane: &Entity<Pane>,
+        cx: &App,
+    ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
+        pane.read(cx)
             .content
             .as_any()
             .downcast_ref::<Entity<panels::artwork::ArtworkPanel>>()
-            .cloned();
-        if let Some(panel) = panel {
-            panel.update(cx, |p, cx| p.pin(pin, cx));
-        }
+            .cloned()
+    }
+    /// Bring a chosen Artwork panel forward, or open a new one.
+    fn reveal_artwork(
+        &mut self,
+        chosen: Option<(Entity<panels::artwork::ArtworkPanel>, Entity<Pane>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
+        let pane = match chosen {
+            Some((_, pane)) => {
+                self.reveal(&pane, window, cx);
+                pane
+            }
+            None => self.open_panel(&panels::artwork::TYPE, None, window, cx),
+        };
+        Self::artwork_panel_of(&pane, cx)
     }
     fn pane_of_type(&self, ty: &PanelType, cx: &App) -> Option<Entity<Pane>> {
         self.ordered(cx).into_iter().find(|p| p.read(cx).ty == ty)
@@ -686,42 +782,49 @@ impl Workspace {
     }
     /// The tab group holding a pane.
     fn node_of(&self, pane: &Entity<Pane>, cx: &App) -> Option<NodeId> {
-        self.center(cx).find_panel_node(Self::panel_id(pane))
+        self.find_panel_node(Self::panel_id(pane), cx)
     }
     /// The panes sharing a group, in tab order.
     fn group_members(&self, node: NodeId, cx: &App) -> Vec<Entity<Pane>> {
-        match self.center(cx).find_node(node).map(|n| n.kind()) {
-            Some(PaneRef::Tabs { panels, .. }) => panels
-                .iter()
-                .filter_map(|id| self.panes.get(id).map(|t| t.pane.clone()))
-                .collect(),
-            _ => Vec::new(),
-        }
+        self.group(node, cx)
+            .map(|(panels, _)| {
+                panels
+                    .iter()
+                    .filter_map(|id| self.panes.get(id).map(|t| t.pane.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     /// Whether a pane is the tab its group shows.
     fn is_displayed(&self, pane: &Entity<Pane>, cx: &App) -> bool {
         let id = Self::panel_id(pane);
-        let tree = self.center(cx);
-        tree.find_panel_node(id)
-            .and_then(|node| tree.find_node(node))
-            .is_some_and(|node| match node.kind() {
-                PaneRef::Tabs { panels, active_ix } => panels.get(active_ix) == Some(&id),
-                PaneRef::Split { .. } => false,
-            })
+        self.node_of(pane, cx)
+            .and_then(|node| self.group(node, cx))
+            .is_some_and(|(panels, active_ix)| panels.get(active_ix) == Some(&id))
     }
 
     /// Follows the dock after any edit: tracks new panes, forgets closed
     /// ones, and keeps navigation directed at an open browser.
     fn layout_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_panel_drag(cx);
-        self.skin.retain_groups(&self.center(cx));
+        self.close_empty_sidebars(window, cx);
+        self.skin.retain_groups(&self.panel_nodes(cx));
         self.sync_panes(window, cx);
         self.sync_active_browser(cx);
         self.schedule_save(cx);
         cx.notify();
     }
+    /// Every layout node in every region.
+    fn panel_nodes(&self, cx: &App) -> Vec<NodeId> {
+        let dock = self.dock.read(cx);
+        sidebar::REGIONS
+            .into_iter()
+            .filter_map(|r| dock.layout(r))
+            .flat_map(|t| t.node_ids())
+            .collect()
+    }
     fn sync_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<PanelId> = self.center(cx).panels().collect();
+        let ids = self.panel_ids(cx);
         for id in &ids {
             if self.panes.contains_key(id) {
                 continue;
@@ -818,42 +921,25 @@ impl Workspace {
         let services = self.services.clone();
         cx.new(|cx| Pane::new(ty, id, &record, &services, window, cx))
     }
-    /// Where a type goes when nothing else decides: with the main content,
-    /// or beside the panels of its side, or at that edge of the workspace.
+    /// Where a type goes when nothing else decides: its home region. Main
+    /// content joins the active browser's group wherever that is.
     fn home_of(&self, ty: &PanelType, cx: &App) -> Option<Place> {
-        let tree = self.center(cx);
-        let root = tree.root().id();
-        let group_of = |home: Home| {
-            self.ordered(cx)
-                .into_iter()
-                .filter(|p| p.read(cx).ty.home == home)
-                .find_map(|p| self.node_of(&p, cx))
-        };
-        use gpui_kit::base::Placement::{Left, Right};
-        Some(match ty.home {
-            Home::Main => match self
+        let region = sidebar::region_of_home(ty.home);
+        if region == DockPlacement::Center
+            && let Some(node) = self
                 .active_browser_pane(cx)
                 .and_then(|p| self.node_of(&p, cx))
-                .or_else(|| group_of(Home::Main))
-            {
-                Some(node) => Place::Group(node, None),
-                None => match (group_of(Home::Trailing), group_of(Home::Leading)) {
-                    (Some(trailing), _) => Place::Beside(trailing, Left, None),
-                    (None, Some(leading)) => Place::Beside(leading, Right, None),
-                    (None, None) => Place::Beside(root, Right, None),
-                },
-            },
-            Home::Leading => match group_of(Home::Leading) {
-                Some(node) => Place::Group(node, None),
-                None => Place::Beside(root, Left, Some(px(LEADING_WIDTH))),
-            },
-            Home::Trailing => match group_of(Home::Trailing) {
-                Some(node) => Place::Group(node, None),
-                None => Place::Beside(root, Right, Some(px(TRAILING_WIDTH))),
-            },
-        })
+        {
+            return Some(Place::Group(node, None));
+        }
+        let width = match ty.home {
+            Home::Leading => Some(px(LEADING_WIDTH)),
+            Home::Trailing => Some(px(TRAILING_WIDTH)),
+            Home::Main => None,
+        };
+        Some(Place::Region(region, width))
     }
-    /// Puts a new pane in the dock and shows it.
+    /// Puts a new pane in the dock and shows it, with the sidebar it joins.
     fn place(
         &mut self,
         pane: &Entity<Pane>,
@@ -862,19 +948,30 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = Self::panel_id(pane);
-        // GPUI registers new panels in the first tab group. When the new
+        let place = place.unwrap_or(Place::Region(DockPlacement::Center, None));
+        let region = match &place {
+            Place::Group(node, _) | Place::Beside(node, ..) => self
+                .region_of_node(*node, cx)
+                .unwrap_or(DockPlacement::Center),
+            Place::Region(region, _) => *region,
+        };
+        // GPUI adds a panel to its region's first tab group. When the new
         // panel moves elsewhere, restore the tab that group originally showed.
-        let tree = self.center(cx);
-        let first_group = tree.panels().next().and_then(|p| tree.find_panel_node(p));
-        let previous = first_group.and_then(|node| match tree.find_node(node)?.kind() {
-            PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
-            PaneRef::Split { .. } => None,
-        });
+        let first_group = self
+            .tree(region, cx)
+            .and_then(|tree| tree.panels().next().and_then(|p| tree.find_panel_node(p)));
+        let previous = first_group
+            .and_then(|node| self.group(node, cx))
+            .and_then(|(panels, ix)| panels.get(ix).copied());
+        let size = match place {
+            Place::Region(_, size) => size,
+            _ => None,
+        };
         self.dock.update(cx, |d, cx| {
-            d.add_panel(pane.clone(), DockPlacement::Center, None, window, cx);
+            d.add_panel(pane.clone(), region, size, window, cx);
             if first_group.is_some() {
                 match place {
-                    Some(Place::Group(node, ix)) => d.move_panel(
+                    Place::Group(node, ix) => d.move_panel(
                         id,
                         InsertTarget::Tabs {
                             node,
@@ -884,7 +981,7 @@ impl Workspace {
                         window,
                         cx,
                     ),
-                    Some(Place::Beside(node, placement, size)) => d.move_panel(
+                    Place::Beside(node, placement, size) => d.move_panel(
                         id,
                         InsertTarget::Split {
                             node,
@@ -894,11 +991,11 @@ impl Workspace {
                         window,
                         cx,
                     ),
-                    None => {}
+                    Place::Region(..) => {}
                 }
             }
             if let Some(previous) = previous
-                && d.layout(DockPlacement::Center)
+                && d.layout(region)
                     .and_then(|layout| layout.find_panel_node(id))
                     != first_group
             {
@@ -906,21 +1003,19 @@ impl Workspace {
             }
             d.select_panel(id, window, cx);
         });
+        self.show_region_of(pane, window, cx);
         self.layout_changed(window, cx);
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
     /// Opens a panel of `ty`: shows the open one of a single-instance type,
-    /// otherwise adds one to `node`, to where it was closed, or to its home.
-    pub fn open_panel(
+    /// otherwise adds one at the requested place, its last place, or its home.
+    fn open_panel(
         &mut self,
         ty: &'static PanelType,
-        node: Option<NodeId>,
+        place: Option<Place>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
-        if self.sidebar_hidden(ty.home) {
-            self.toggle_sidebar(ty.home, window, cx);
-        }
         if ty.instances == Instances::Single
             && let Some(pane) = self.pane_of_type(ty, cx)
         {
@@ -934,12 +1029,12 @@ impl Workspace {
                 Some(self.closed.remove(ix))
             })
             .flatten();
-        self.open_record(ty, node, closed, window, cx)
+        self.open_record(ty, place, closed, window, cx)
     }
     fn open_record(
         &mut self,
         ty: &'static PanelType,
-        node: Option<NodeId>,
+        place: Option<Place>,
         closed: Option<ClosedPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -949,8 +1044,7 @@ impl Workspace {
             .map(|c| c.record.clone())
             .unwrap_or_default();
         let pane = self.new_pane(ty, record, window, cx);
-        let place = node
-            .map(|node| Place::Group(node, None))
+        let place = place
             .or_else(|| self.closed_place(closed.as_ref()?, cx))
             .or_else(|| self.home_of(ty, cx));
         self.place(&pane, place, window, cx);
@@ -964,9 +1058,8 @@ impl Workspace {
     fn closed_place(&self, closed: &ClosedPanel, cx: &App) -> Option<Place> {
         if let Some(next) = closed.before.and_then(|id| self.pane_with(id, cx)) {
             let id = Self::panel_id(&next);
-            let tree = self.center(cx);
-            if let Some(node) = tree.find_panel_node(id)
-                && let Some(PaneRef::Tabs { panels, .. }) = tree.find_node(node).map(|n| n.kind())
+            if let Some(node) = self.find_panel_node(id, cx)
+                && let Some((panels, _)) = self.group(node, cx)
                 && let Some(ix) = panels.iter().position(|peer| *peer == id)
             {
                 return Some(Place::Group(node, Some(ix)));
@@ -1034,6 +1127,7 @@ impl Workspace {
     fn reveal(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         let id = Self::panel_id(pane);
         self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+        self.show_region_of(pane, window, cx);
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
     fn active_browser_pane(&self, cx: &App) -> Option<Entity<Pane>> {
@@ -1044,11 +1138,12 @@ impl Workspace {
     }
     fn reveal_active_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.active_browser_pane(cx);
-        if let Some(pane) = pane
-            && !self.is_displayed(&pane, cx)
-        {
-            let id = Self::panel_id(&pane);
-            self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+        if let Some(pane) = pane {
+            if !self.is_displayed(&pane, cx) {
+                let id = Self::panel_id(&pane);
+                self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+            }
+            self.show_region_of(&pane, window, cx);
         }
     }
     /// Closing is one recoverable layout edit.
@@ -1167,11 +1262,6 @@ impl Workspace {
         use panels::{browser, library, locations, queue};
         if initial.is_none() {
             self.remember_layout(None, cx);
-            if let Some(before) = &mut self.undo {
-                before.sidebar_visibility = Some((self.left_hidden, self.right_hidden));
-            }
-            self.left_hidden = false;
-            self.right_hidden = false;
         }
         let mut initial = initial;
         let mut get = |s: &mut Self, ty: &'static PanelType, cx: &mut Context<Self>| {
@@ -1215,18 +1305,36 @@ impl Workspace {
                             && c.key == p.read(cx).ty.key)
                 })
         });
-        let layout = DockLayout::h_split()
-            .child(
-                DockLayout::tabs().panel(library).panel(locations),
-                Some(px(LEADING_WIDTH)),
-            )
-            .child(DockLayout::tabs().panel(browser.clone()), None)
-            .child(
-                DockLayout::tabs().panel(queue).panel(history),
-                Some(px(TRAILING_WIDTH)),
+        self.dock.update(cx, |d, cx| {
+            d.set_center(
+                DockLayout::h_split().child(DockLayout::tabs().panel(browser.clone()), None),
+                window,
+                cx,
             );
-        self.dock
-            .update(cx, |d, cx| d.set_center(layout, window, cx));
+            // A sidebar panel may sit in the other sidebar, so neither is
+            // filled while the other still holds it.
+            for side in [DockPlacement::Left, DockPlacement::Right] {
+                d.remove_dock(side, window, cx);
+            }
+            for (side, layout, width) in [
+                (
+                    DockPlacement::Left,
+                    DockLayout::tabs().panel(library).panel(locations),
+                    LEADING_WIDTH,
+                ),
+                (
+                    DockPlacement::Right,
+                    DockLayout::tabs().panel(queue).panel(history),
+                    TRAILING_WIDTH,
+                ),
+            ] {
+                d.set_dock(side, layout, window, cx);
+                d.set_dock_size(side, px(width), window, cx);
+                if !d.is_dock_open(side) {
+                    d.toggle_dock(side, window, cx);
+                }
+            }
+        });
         self.sync_panes(window, cx);
         if let Some(b) = browser_of(&browser, cx) {
             self.services
@@ -1275,11 +1383,10 @@ impl Workspace {
             full_cd: p.full_cd,
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
-                left_hidden: self.left_hidden,
-                right_hidden: self.right_hidden,
                 active,
                 closed: self.closed.clone(),
                 player_height: Some(self.player_height),
+                ..Default::default()
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(locations.places.state()),
@@ -1661,38 +1768,9 @@ impl Workspace {
             })
             .into_any_element()
     }
-    /// The queue's sidebar: the mirror of the Library sidebar's button at
-    /// the other end of the title bar.
-    fn queue_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self
-            .queue_group(cx)
-            .is_some_and(|(_, sidebar, active)| if sidebar { !self.right_hidden } else { active });
-        let label = if shown {
-            "Hide Queue · Ctrl+Alt+Right"
-        } else {
-            "Show Queue · Ctrl+Alt+Right"
-        };
-        let m = *materials(cx);
-        div()
-            .occlude()
-            .child(
-                Button::new("toggle-queue")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::PanelRight).text_color(if shown {
-                        m.text
-                    } else {
-                        m.text_muted
-                    }))
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .on_click(cx.listener(|s, _, w, cx| s.toggle_queue(w, cx))),
-            )
-            .into_any_element()
-    }
     /// One composed surface: the Library sidebar at the leading edge, Library
     /// search centered on the window, and at the trailing edge the master
-    /// output meter, the queue's sidebar and the application menu, before
+    /// output meter, the right sidebar and the application menu, before
     /// the window controls. Navigation belongs to each browser.
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // Kit marks its underlying title bar as native caption. Occlude only
@@ -1705,7 +1783,9 @@ impl Workspace {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let leading = client().flex_shrink_0().child(self.sidebar_button(cx));
+        let leading = client()
+            .flex_shrink_0()
+            .child(self.sidebar_button(DockPlacement::Left, cx));
         let meter = self.services.player.read(cx).output_meter();
         let trailing = h_flex()
             .h_full()
@@ -1717,7 +1797,7 @@ impl Workspace {
             .child(meter)
             .child(
                 client()
-                    .child(self.queue_button(cx))
+                    .child(self.sidebar_button(DockPlacement::Right, cx))
                     .child(div().occlude().child(self.workspace_menu(cx))),
             );
         // Equal flexible sides keep the search field centered in the window.
@@ -1752,42 +1832,6 @@ impl Workspace {
             )
             .into_any_element()
     }
-    /// Recovery when the center contains no visible panels.
-    fn empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
-        let m = *materials(cx);
-        let workspace = cx.weak_entity();
-        v_flex()
-            .absolute()
-            .inset_0()
-            .items_center()
-            .justify_center()
-            .gap(px(12.))
-            .bg(m.canvas)
-            .child(
-                Icon::new(IconName::LayoutPanelLeft)
-                    .size(px(28.))
-                    .text_color(m.text_faint),
-            )
-            .child(div().text_size(px(13.)).text_color(m.text_muted).child(
-                if self.panes.is_empty() {
-                    "No panels are open"
-                } else {
-                    "No panels are visible"
-                },
-            ))
-            .child(
-                Button::new("empty-open")
-                    .small()
-                    .label("Open a Panel")
-                    .dropdown_menu(move |menu, _, cx| {
-                        let menu = menu
-                            .menu("New Music Browser Tab", Box::new(NewBrowserTab))
-                            .separator();
-                        panel_menu(&workspace, menu, cx)
-                    }),
-            )
-            .into_any_element()
-    }
 }
 
 /// The panel picker: every other type this build provides. A single-instance
@@ -1811,6 +1855,9 @@ fn panel_menu(workspace: &WeakEntity<Workspace>, mut menu: PopupMenu, cx: &App) 
         let workspace = workspace.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
+                .when(ty == &panels::queue::QUEUE, |item| {
+                    item.action(Box::new(ShowQueue))
+                })
                 .checked(open)
                 .on_click(move |_, w, cx| {
                     let _ = workspace.update(cx, |s, cx| s.open_panel(ty, None, w, cx));
@@ -1853,10 +1900,9 @@ impl Render for Workspace {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
         let title = self.title_bar(window, cx);
         let player_height = self.player_height;
-        let minimum = self.dock.read(cx).center_min_size(cx);
+        let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
         let dock = if window.is_a11y_active() {
@@ -1929,12 +1975,12 @@ impl Render for Workspace {
                     b.update(cx, |b, cx| b.reload(w, cx))
                 }
             }))
-            .on_action(
-                cx.listener(|s, _: &ToggleLeftSidebar, w, cx| {
-                    s.toggle_sidebar(Home::Leading, w, cx)
-                }),
-            )
-            .on_action(cx.listener(|s, _: &ToggleRightSidebar, w, cx| s.toggle_queue(w, cx)))
+            .on_action(cx.listener(|s, _: &ToggleLeftSidebar, w, cx| {
+                s.toggle_sidebar(DockPlacement::Left, w, cx)
+            }))
+            .on_action(cx.listener(|s, _: &ToggleRightSidebar, w, cx| {
+                s.toggle_sidebar(DockPlacement::Right, w, cx)
+            }))
             .on_action(cx.listener(|s, _: &FocusLocation, w, cx| {
                 s.hide_suggestions(cx);
                 s.ensure_browser(w, cx);
@@ -2088,7 +2134,6 @@ impl Render for Workspace {
                                 .viewport_from_layout(),
                         ),
                     )
-                    .when(empty, |d| d.child(self.empty_state(cx)))
                 }
             }))
             .child(
@@ -2127,11 +2172,15 @@ mod tests {
             version,
             ..Default::default()
         };
-        assert!(current_layout(Some(layout(Some(LAYOUT_VERSION)))).is_some());
+        let shown = (false, false);
+        assert!(current_layout(Some(layout(Some(LAYOUT_VERSION))), shown).is_some());
+        // Version 3 kept its sidebars as center columns; they become docks.
+        let converted = current_layout(Some(layout(Some(3))), shown);
+        assert_eq!(converted.and_then(|l| l.version), Some(LAYOUT_VERSION));
         // Layouts of the fixed Sidebar, Recordings, Queue and Now Playing
         // panels were version 2; they give way to the default layout.
-        assert!(current_layout(Some(layout(Some(2)))).is_none());
-        assert!(current_layout(Some(layout(None))).is_none());
-        assert!(current_layout(None).is_none());
+        assert!(current_layout(Some(layout(Some(2))), shown).is_none());
+        assert!(current_layout(Some(layout(None)), shown).is_none());
+        assert!(current_layout(None, shown).is_none());
     }
 }

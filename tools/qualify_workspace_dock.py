@@ -7,6 +7,7 @@ import traceback
 from ctypes import wintypes as W
 
 import capture_reference_workspaces as reference
+from capture_interface import held_modifier, modified_key, press
 from private_desktop import run
 from qualify_music_browser import browser_states, click, close, launch, wait_for
 
@@ -48,7 +49,10 @@ def layout_shape(profile):
         return [*kind, [visit(child) for child in node["children"]]]
 
     workspace = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
-    return visit(workspace["layout"]["center"])
+    layout = workspace["layout"]
+    docks = {side: [layout[side]["open"], visit(layout[side]["panel"])]
+             for side in ("left_dock", "right_dock") if side in layout}
+    return [visit(layout["center"]), docks]
 
 
 def journey(exe, test_exe, output):
@@ -80,13 +84,27 @@ def journey(exe, test_exe, output):
         before = visible_tabs(hwnd)
         checks["two visible browser instances"] = sum(t[0] == browser[0] for t in before) == 2
 
+        # Queue is in the main area. An empty right sidebar takes the next
+        # available panel at home there, leaving the listener's group intact.
         click(process, "Hide left sidebar")
-        click(process, "Hide Queue · Ctrl+Alt+Right")
+        click(process, "Show right sidebar")
+        wait_for(process, "Queue History", role="TabItem")
+        opened = [t[0] for t in visible_tabs(hwnd)]
+        checks["right sidebar opens without moving Queue"] = (
+            "Library" not in opened and opened.count("Queue") == 1
+            and "Listening Statistics" in opened and "Queue History" in opened)
+        with held_modifier(hwnd, 0x11, 0x12):
+            press(hwnd, 0x27)
+        wait_for(process, "Show right sidebar")
         hidden = [t[0] for t in visible_tabs(hwnd)]
-        checks["mixed group keeps its companion"] = (
-            "Library" not in hidden and "Queue" not in hidden and "Listening Statistics" in hidden)
+        checks["right sidebar shortcut keeps both main-area tabs"] = (
+            "Queue History" not in hidden and "Queue" in hidden and "Listening Statistics" in hidden)
+        click(process, "Listening Statistics", role="TabItem")
+        modified_key(hwnd, 0x12, ord("Q"))
+        checks["Show Queue selects its existing tab and leaves the sidebar closed"] = (
+            reference.selected_tab(hwnd, ["Listening Statistics", "Queue"]) == "Queue"
+            and "Queue History" not in [t[0] for t in visible_tabs(hwnd)])
         click(process, "Show left sidebar")
-        click(process, "Show Queue · Ctrl+Alt+Right")
         restored = visible_tabs(hwnd)
         result.update(before_hide=before, after_show=restored)
         checks["restored tab order and geometry"] = geometry_matches(before, restored)

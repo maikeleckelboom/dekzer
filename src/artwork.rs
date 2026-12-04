@@ -7,6 +7,7 @@ pub mod identity;
 mod inspection;
 mod inventory;
 pub(crate) mod picture;
+mod residency;
 pub(crate) mod subject;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
@@ -14,6 +15,7 @@ pub(crate) use inspection::{edit, inspect};
 use gpui_kit::{App, Asset, Global, RenderImage, Window};
 use hashlink::LinkedHashMap;
 use image::{ImageFormat, ImageReader, Limits};
+use residency::Residency;
 use std::{
     fs,
     io::{Cursor, Read},
@@ -42,6 +44,12 @@ pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     let image = reader.decode().ok()?;
     Some(rendition::reduce(image, edge))
 }
+fn count_thumbnail_decode() {
+    if let Some(d) = crate::diagnostics::get() {
+        d.cover_original_decodes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 fn png(image: image::DynamicImage) -> Option<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, ImageFormat::Png).ok()?;
@@ -63,12 +71,12 @@ pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
 pub enum ThumbnailSource {
     File {
         path: PathBuf,
-        stamp: crate::cache::Stamp,
+        revision: crate::cache::Revision,
     },
     External {
         root: PathBuf,
         location: PathBuf,
-        stamp: crate::cache::Stamp,
+        revision: crate::cache::Revision,
     },
     Pinned {
         pin: Box<CoverPin>,
@@ -90,8 +98,8 @@ pub enum ThumbnailSource {
 
 impl ThumbnailSource {
     pub fn new(path: PathBuf) -> Option<Self> {
-        let stamp = crate::cache::Stamp::read(&path)?;
-        Some(Self::File { path, stamp })
+        let revision = crate::cache::Revision::read(&path)?;
+        Some(Self::File { path, revision })
     }
 
     pub(crate) fn same_occurrence(&self, other: &Self) -> bool {
@@ -117,12 +125,21 @@ impl ThumbnailSource {
     }
 
     pub(crate) fn scoped(root: &Path, location: &Path) -> Option<Self> {
-        let stamp = crate::cache::Stamp::read(&root.join(location))?;
-        Some(Self::External {
-            root: root.into(),
-            location: location.into(),
-            stamp,
-        })
+        Self::scoped_file(root, location).map(|(source, _)| source)
+    }
+
+    fn scoped_file(root: &Path, location: &Path) -> Option<(Self, fs::File)> {
+        let path = inspection::scoped_path(root, location).ok()?;
+        let file = fs::File::open(path).ok()?;
+        let revision = crate::cache::Revision::from_file(&file)?;
+        Some((
+            Self::External {
+                root: root.into(),
+                location: location.into(),
+                revision,
+            },
+            file,
+        ))
     }
 
     fn pinned(pin: CoverPin, revision: u64) -> Self {
@@ -140,17 +157,45 @@ impl ThumbnailSource {
         }
     }
 
-    fn render(&self, edge: u32, active: &dyn Fn() -> bool) -> Option<image::DynamicImage> {
+    fn render(
+        &self,
+        edge: u32,
+        active: &dyn Fn() -> bool,
+        cache: Option<&mut crate::cache::Cache>,
+    ) -> Option<image::DynamicImage> {
         if !active() {
             return None;
         }
         match self {
-            Self::File { path, .. } => rendition::thumbnail_path(path, edge),
-            Self::External { root, location, .. } => {
-                let source = inspection::open_scoped_while(root, location, active).ok()?;
-                picture::VerifiedImage::external(source).thumbnail(edge)
+            Self::File { path, revision } => {
+                let file = fs::File::open(path).ok()?;
+                if crate::cache::Revision::from_file(&file).as_ref() != Some(revision) {
+                    return None;
+                }
+                count_thumbnail_decode();
+                let image = rendition::from_range_while(
+                    file,
+                    0,
+                    revision.stamp.bytes as u64,
+                    edge,
+                    active,
+                )?;
+                (crate::cache::Revision::read(path).as_ref() == Some(revision)).then_some(image)
             }
-            Self::Pinned { pin, .. } => pin.thumbnail(edge, active),
+            Self::External {
+                root,
+                location,
+                revision,
+            } => {
+                let source = inspection::open_scoped_while(root, location, active).ok()?;
+                if source.object() != revision.object
+                    || crate::cache::Revision::read(&root.join(location)).as_ref() != Some(revision)
+                {
+                    return None;
+                }
+                picture::VerifiedImage::external(source).thumbnail(edge, active, cache)
+            }
+            Self::Pinned { pin, .. } => pin.thumbnail(edge, active, cache),
             Self::GalleryPicture {
                 database,
                 member,
@@ -174,27 +219,23 @@ impl ThumbnailSource {
                     picture::VerifiedImage::observed_picture(source, &locator, active).ok()?;
                 db.check_picture_source(*member, binding.kind, locator.file, image.source())
                     .ok()?;
-                let thumb = image.thumbnail(edge)?;
+                let thumb = image.thumbnail(edge, active, cache)?;
                 (active() && current()).then_some(thumb)
             }
             Self::Embedded { path, roles, .. } => {
                 if let Some(result) = picture::corrected_thumbnail(roles, edge, active) {
                     return result;
                 }
-                decode(
-                    &media_core::read_tags_while(path, true, active)
-                        .ok()?
-                        .embedded_picture?,
-                    edge,
-                )
+                let bytes = media_core::read_tags_while(path, true, active)
+                    .ok()?
+                    .embedded_picture?;
+                count_thumbnail_decode();
+                decode(&bytes, edge)
             }
         }
     }
 }
 
-// GPUI's asset cache is explicitly owned. Evict both the loader and the
-// atlas image. Negative results and pending requests count against the cap.
-const CAPACITY: usize = 256;
 /// Resolved cover locations kept: a few paths each, so many more than
 /// decoded covers. Every visible playlist or collection may look through up
 /// to eight releases for four covers, and the sidebar, lists, headers and
@@ -206,16 +247,10 @@ const LOCATIONS: usize = 1024;
 /// largest serve a release page's identity, up to 320 logical pixels wide
 /// at 150 %.
 const EDGES: [u32; 7] = [64, 96, 128, 192, 256, 384, 512];
-/// Decoded thumbnail pixels kept across every edge, about 16 MB of BGRA.
-const PIXELS: u64 = 64 * 256 * 256;
-/// The edges requested for one cover, as a bit per index into [`EDGES`].
-type Requested = u8;
-
 #[derive(Default)]
 struct Covers {
     locations: LinkedHashMap<CoverQuery, ()>,
-    images: LinkedHashMap<ThumbnailSource, Requested>,
-    pixels: u64,
+    images: Residency,
 }
 impl Global for Covers {}
 fn touch<K: Clone + std::hash::Hash + Eq>(keys: &mut LinkedHashMap<K, ()>, key: &K) -> Option<K> {
@@ -225,44 +260,12 @@ fn touch<K: Clone + std::hash::Hash + Eq>(keys: &mut LinkedHashMap<K, ()>, key: 
     keys.insert(key.clone(), ());
     (keys.len() > LOCATIONS).then(|| keys.pop_front().unwrap().0)
 }
-fn edges(requested: Requested) -> impl DoubleEndedIterator<Item = usize> {
-    (0..EDGES.len()).filter(move |i| requested & 1 << i != 0)
-}
-fn area(requested: Requested) -> u64 {
-    edges(requested).map(|i| u64::from(EDGES[i]).pow(2)).sum()
-}
 /// The smallest edge that covers `size` logical pixels on this display.
 fn edge_index(size: f32, scale: f32) -> usize {
     EDGES
         .iter()
         .position(|&edge| edge as f32 >= size * scale)
         .unwrap_or(EDGES.len() - 1)
-}
-impl Covers {
-    /// Records a newly requested edge and returns the least recently used
-    /// covers that no longer fit, with every edge they hold.
-    fn request(
-        &mut self,
-        file: &ThumbnailSource,
-        edge: usize,
-    ) -> Vec<(ThumbnailSource, Requested)> {
-        let bit = 1 << edge;
-        match self.images.to_back(file) {
-            Some(requested) if *requested & bit != 0 => return Vec::new(),
-            Some(requested) => *requested |= bit,
-            None => {
-                self.images.insert(file.clone(), bit);
-            }
-        }
-        self.pixels += u64::from(EDGES[edge]).pow(2);
-        let mut evicted = Vec::new();
-        while self.images.len() > 1 && (self.images.len() > CAPACITY || self.pixels > PIXELS) {
-            let (old, requested) = self.images.pop_front().unwrap();
-            self.pixels -= area(requested);
-            evicted.push((old, requested));
-        }
-        evicted
-    }
 }
 impl CoverQuery {
     pub fn image(
@@ -399,58 +402,70 @@ impl CoverThumbnail {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let wanted = edge_index(size, window.scale_factor());
-        let cache = cx.default_global::<Covers>();
-        let requested = cache.images.to_back(file).map_or(0, |r| *r);
-        let key = |edge: usize| Thumbnail {
+        let mut key = Thumbnail {
             file: file.clone(),
-            edge: EDGES[edge],
+            edge: EDGES[wanted],
         };
-        for edge in edges(requested).filter(|&e| e >= wanted) {
-            if let Some(result) = cx.fetch_asset::<Self>(&key(edge)) {
+        // Reuse a ready larger edge. Pending alternatives never displace
+        // direct demand, and a displayed fallback has its own frame lease.
+        for &edge in &EDGES[wanted..] {
+            key.edge = edge;
+            if Residency::contains(&key, cx)
+                && let Some(result) = cx.fetch_asset::<Self>(&key)
+            {
+                Residency::present(&key, window, cx);
                 return Some(result);
             }
         }
-        if requested & 1 << wanted == 0 {
-            for (old, held) in cx.default_global::<Covers>().request(file, wanted) {
-                for edge in edges(held) {
-                    let old = Thumbnail {
-                        file: old.clone(),
-                        edge: EDGES[edge],
-                    };
-                    if let Some(Some(cover)) = cx.fetch_asset::<Self>(&old) {
-                        cx.drop_image(cover.image, Some(window));
-                    }
-                    cx.remove_asset::<Self>(&old);
-                }
-            }
-        }
-        if let Some(result) = window.use_asset::<Self>(&key(wanted), cx) {
+        key.edge = EDGES[wanted];
+        Residency::present(&key, window, cx);
+        if let Some(result) = window.use_asset::<Self>(&key, cx) {
             return Some(result);
         }
-        edges(requested)
-            .rev()
-            .filter(|&e| e < wanted)
-            .find_map(|edge| cx.fetch_asset::<Self>(&key(edge)).flatten())
-            .map(Some)
+        for &edge in EDGES[..wanted].iter().rev() {
+            key.edge = edge;
+            if Residency::contains(&key, cx)
+                && let Some(Some(cover)) = cx.fetch_asset::<Self>(&key)
+            {
+                Residency::present(&key, window, cx);
+                return Some(Some(cover));
+            }
+        }
+        None
     }
 }
 impl Asset for CoverThumbnail {
     type Source = Thumbnail;
     type Output = Option<Cover>;
-    fn load(cover: Thumbnail, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        cover.render()
+    fn load(cover: Thumbnail, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let active = Residency::worker(&cover, cx);
+        cover.render(active)
     }
 }
 impl Thumbnail {
-    async fn render(self) -> Option<Cover> {
+    async fn render(self, demand: std::sync::Weak<()>) -> Option<Cover> {
         let _permit = DECODERS.acquire().await;
+        let active = || demand.strong_count() > 0;
+        if !active() {
+            return None;
+        }
         if let Some(d) = crate::diagnostics::get() {
             d.cover_loads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
-        let image = file.render(edge, &|| true)?;
+        let mut cache = match file {
+            ThumbnailSource::External { .. }
+            | ThumbnailSource::Pinned { .. }
+            | ThumbnailSource::GalleryPicture { .. } => crate::profile::location()
+                .and_then(|p| crate::cache::Cache::open(&p.with_file_name("Cache")).ok()),
+            _ => None,
+        };
+        let image = file.render(edge, &active, cache.as_mut())?;
+        if !active() {
+            return None;
+        }
         let print = Fingerprint::of(&image);
         let mut bgra = image.into_rgba8();
         for pixel in bgra.as_chunks_mut::<4>().0 {
@@ -488,7 +503,7 @@ pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool)
     }
     info.cover = plan
         .candidates(Some(plan.embedded(&source, 0)))
-        .find_map(|source| source.render(288, &active).and_then(png));
+        .find_map(|source| source.render(288, &active, None).and_then(png));
     info
 }
 
@@ -508,7 +523,7 @@ mod tests {
         assert_eq!(keys.len(), LOCATIONS);
     }
     #[test]
-    fn covers_decode_at_few_edges_and_evict_by_pixels() {
+    fn covers_decode_at_few_device_edges() {
         // 24 logical pixels at 150% and 200%, then 96 at 100% and 150%.
         assert_eq!(EDGES[edge_index(24., 1.5)], 64);
         assert_eq!(EDGES[edge_index(24., 2.)], 64);
@@ -523,35 +538,6 @@ mod tests {
         let during: std::collections::HashSet<_> =
             (25..=42).map(|s| edge_index(s as f32, 1.5)).collect();
         assert_eq!(during.len(), 1);
-
-        let file = |n: usize| ThumbnailSource::File {
-            path: PathBuf::from(format!("{n}.jpg")),
-            stamp: crate::cache::Stamp {
-                bytes: 1,
-                modified: 1,
-            },
-        };
-        let mut covers = Covers::default();
-        for n in 0..CAPACITY {
-            assert!(covers.request(&file(n), 0).is_empty());
-        }
-        assert!(covers.request(&file(0), 0).is_empty());
-        assert_eq!(covers.pixels, CAPACITY as u64 * 64 * 64);
-        // Large covers fill the pixel budget long before the entry cap, and
-        // the least recently used covers go first.
-        let large = EDGES.iter().position(|&edge| edge == 256).unwrap();
-        let mut evicted = Vec::new();
-        for n in CAPACITY..CAPACITY + 60 {
-            evicted.extend(covers.request(&file(n), large));
-        }
-        assert!(covers.pixels <= PIXELS);
-        assert_eq!(evicted.len(), CAPACITY - 64);
-        assert!(evicted.iter().all(|(_, held)| *held == 1));
-        // A cover keeps each edge it was asked for until it is evicted.
-        let evicted = covers.request(&file(0), large);
-        assert_eq!(evicted.len(), 16);
-        assert_eq!(covers.images.back().map(|(_, r)| *r), Some(0b10001));
-        assert_eq!(covers.pixels, PIXELS);
     }
     #[test]
     fn the_same_picture_has_one_fingerprint_at_any_size_or_location() {
@@ -580,6 +566,26 @@ mod tests {
         };
         assert_ne!(Fingerprint::of(&flat(0)), Fingerprint::of(&flat(255)));
         assert_eq!(Fingerprint::of(&flat(30)), Fingerprint::of(&flat(30)));
+    }
+    #[test]
+    fn reobserving_an_in_place_edit_with_its_old_timestamp_changes_the_source() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let location = Path::new("cover.png");
+        let path = dir.path().join(location);
+        fs::write(&path, [1; 16]).unwrap();
+        let previous = ThumbnailSource::scoped(dir.path(), location).unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        // Cross a filesystem clock tick before the second write.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all(&[2; 16]).unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        assert_ne!(
+            ThumbnailSource::scoped(dir.path(), location).unwrap(),
+            previous
+        );
     }
     #[test]
     fn small_originals_are_not_enlarged() {

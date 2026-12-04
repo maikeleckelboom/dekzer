@@ -1,5 +1,6 @@
 //! Rebuildable data only. The versioned database can be removed independently
 //! of the workspace and queue. Paths use the OS encoding without lossy conversion.
+mod thumbnails;
 use crate::library::Track;
 use rusqlite::{Connection, params};
 use std::{fs, path::Path, time::UNIX_EPOCH};
@@ -31,21 +32,57 @@ impl Stamp {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct Revision {
     pub stamp: Stamp,
     pub object: Option<crate::store::NativeFile>,
+    /// File metadata change time also changes when an editor restores the
+    /// previous modification time after replacing bytes in place.
+    changed: Option<i64>,
 }
 
 impl Revision {
     pub fn read(path: &Path) -> Option<Self> {
-        let file = fs::File::open(path).ok()?;
+        Self::from_file(&fs::File::open(path).ok()?)
+    }
+    pub(crate) fn from_file(file: &fs::File) -> Option<Self> {
         Some(Self {
             stamp: Stamp::from_metadata(&file.metadata().ok()?)?,
-            object: crate::store::NativeFile::of(&file),
+            object: crate::store::NativeFile::of(file),
+            changed: change_time(file),
         })
     }
 }
+
+#[cfg(windows)]
+fn change_time(file: &fs::File) -> Option<i64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx},
+    };
+    let mut info = FILE_BASIC_INFO::default();
+    // The handle and the sized output buffer remain valid throughout this call.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileBasicInfo,
+            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    }
+    .ok()?;
+    Some(info.ChangeTime)
+}
+#[cfg(unix)]
+fn change_time(file: &fs::File) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().ok()?;
+    m.ctime()
+        .checked_mul(1_000_000_000)?
+        .checked_add(m.ctime_nsec())
+}
+
 pub(crate) const DATABASE: &str = "music-cache-v2.sqlite3";
 
 impl Cache {
@@ -56,6 +93,10 @@ impl Cache {
         db.execute_batch("PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
             PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS thumbnail_rgba_v1(
+                id INTEGER PRIMARY KEY, digest BLOB NOT NULL, edge INTEGER NOT NULL,
+                width INTEGER NOT NULL, height INTEGER NOT NULL, rgba BLOB NOT NULL,
+                UNIQUE(digest,edge));
             CREATE TABLE IF NOT EXISTS audio_tags(path BLOB PRIMARY KEY, bytes INTEGER, modified INTEGER, data BLOB) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS catalog_verification(path BLOB PRIMARY KEY, witness BLOB NOT NULL, container BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS disc_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,

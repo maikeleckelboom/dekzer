@@ -24,6 +24,8 @@ gpui_kit::assets::icon_assets!(
         ListEnd,
         AudioLines,
         Layers,
+        GripVertical,
+        ChevronUp,
         Radar,
         Pause,
         Play,
@@ -80,7 +82,9 @@ gpui_kit::assets::icon_assets!(
         List,
         AudioWaveform,
         ArrowUpToLine,
-        RotateCcw
+        RotateCcw,
+        Maximize2,
+        Minimize2
     ]
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.

@@ -3,7 +3,7 @@
 mod tabs;
 use super::Workspace;
 use crate::{
-    panels::{Home, Pane, nav::DraggedFolder},
+    panels::{Pane, nav::DraggedFolder},
     table::DraggedTracks,
     theme::materials,
 };
@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -49,6 +49,11 @@ pub struct SkinState {
     dwell: RefCell<Dwell<PanelId>>,
     /// The width of each group's content, as last painted.
     widths: RefCell<HashMap<NodeId, Pixels>>,
+    /// The layout nodes in the sidebars, whose groups present navigation
+    /// sheets. The workspace keeps this current with the layout.
+    sidebar: RefCell<HashSet<NodeId>>,
+    /// Whether the main area holds no panel, so it offers to open one.
+    center_empty: Cell<bool>,
 }
 
 /// Which tab a dragged item rests over. Each arrival starts a new rest, and
@@ -98,7 +103,18 @@ impl SkinState {
             workspace,
             dwell: RefCell::new(Dwell::default()),
             widths: RefCell::default(),
+            sidebar: RefCell::default(),
+            center_empty: Cell::new(false),
         })
+    }
+    pub fn set_sidebar_groups(&self, nodes: HashSet<NodeId>) {
+        *self.sidebar.borrow_mut() = nodes;
+    }
+    pub fn set_center_empty(&self, empty: bool) {
+        self.center_empty.set(empty);
+    }
+    fn in_sidebar(&self, node: NodeId) -> bool {
+        self.sidebar.borrow().contains(&node)
     }
     pub fn can_open_beside(&self, node: NodeId) -> bool {
         // Keep both tables readable when opening a browser beside this group.
@@ -106,10 +122,10 @@ impl SkinState {
             *width >= px(2. * crate::panels::browser::TYPE.minimum_content.width)
         })
     }
-    pub fn retain_groups(&self, tree: &gpui_kit::component::dock::PaneTree) {
+    pub fn retain_groups(&self, nodes: &[NodeId]) {
         self.widths
             .borrow_mut()
-            .retain(|node, _| tree.find_node(*node).is_some());
+            .retain(|node, _| nodes.contains(node));
     }
     /// An item dragged over `panel`'s tab: open the tab once it rests there.
     /// Hovering alone never changes anything but which tab is shown.
@@ -169,7 +185,12 @@ impl DockAreaRenderer for Skin {
         self.inner.frame(window, cx).bg(materials(cx).canvas)
     }
     fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        self.inner.center_frame(window, cx)
+        let frame = self.inner.center_frame(window, cx).relative();
+        if self.state.center_empty.get() {
+            frame.child(empty_center(self.state.workspace.clone(), cx))
+        } else {
+            frame
+        }
     }
     fn split_frame(
         &self,
@@ -247,9 +268,9 @@ impl TabGroupRenderer for Tabs {
         if tabs.is_empty() {
             return Empty.into_any_element();
         }
-        // A group of sidebar panels presents navigation sheets. Any group
-        // that holds a content panel presents workspace tabs throughout.
-        let utility = tabs.iter().all(|&ix| is_utility(&group.panels()[ix], cx));
+        // A sidebar's groups present navigation sheets; the main area's
+        // present workspace tabs, whatever their panels' types.
+        let utility = self.state.in_sidebar(group.node());
         let m = *materials(cx);
         let node = group.node();
         let selected = if tabs.contains(&group.active_ix()) {
@@ -457,8 +478,39 @@ fn shown_tabs(visible: Vec<usize>, renaming: Option<usize>) -> Vec<usize> {
     }
 }
 
-fn is_utility(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>, cx: &App) -> bool {
-    pane_of(panel).is_some_and(|p| p.read(cx).ty.home != Home::Main)
+/// The main area with no panel in it: a way to open one.
+fn empty_center(workspace: WeakEntity<Workspace>, cx: &mut App) -> AnyElement {
+    let m = *materials(cx);
+    gpui_kit::component::v_flex()
+        .absolute()
+        .inset_0()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .bg(m.canvas)
+        .child(
+            Icon::new(IconName::LayoutPanelLeft)
+                .size(px(28.))
+                .text_color(m.text_faint),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(m.text_muted)
+                .child("No panels are open here"),
+        )
+        .child(
+            Button::new("empty-open")
+                .small()
+                .label("Open a Panel")
+                .dropdown_menu(move |menu, _, cx| {
+                    let menu = menu
+                        .menu("New Music Browser Tab", Box::new(super::NewBrowserTab))
+                        .separator();
+                    super::panel_menu(&workspace, menu, cx)
+                }),
+        )
+        .into_any_element()
 }
 
 /// One tab: its label and a close button that shows while the pointer is
@@ -478,7 +530,7 @@ fn tab(
     let panel = group.panels()[ix].clone();
     let id = panel.panel_id(cx);
     let pane = pane_of(&panel);
-    let utility = is_utility(&panel, cx);
+    let utility = state.in_sidebar(group.node());
     let active_browser = pane
         .as_ref()
         .and_then(|p| super::browser_of(p, cx))

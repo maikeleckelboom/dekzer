@@ -391,8 +391,11 @@ if ($e) { $e.SetFocus(); "ok" }
 def selected_tab(hwnd, names):
     """Which of the tabs `names` is selected."""
     lines = powershell(hwnd, r"""
+$tab = [Windows.Automation.PropertyCondition]::new(
+    [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
 foreach ($name in (ConvertFrom-Json $env:DEKZER_NAMES)) {
-    $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
+    $label = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
+    $c = [Windows.Automation.AndCondition]::new($tab, $label)
     $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
     if ($e) {
         $p = $null

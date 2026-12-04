@@ -18,6 +18,8 @@ from qualify_identities import until
 from qualify_music_browser import click, close, launch, wait_for
 from qualify_release_page import artwork_pixels
 from qualify_spectrum import print_window
+from qualify_music_browser import right_click
+from qualify_workspace_dock import drag, center
 
 
 def journey(exe, test_exe, output):
@@ -102,14 +104,26 @@ def journey(exe, test_exe, output):
             print_window(hwnd).save(output / "actual-size.png")
             raise AssertionError(f"Native marker width was {stage_width()} pixels")
         click(app, "Artwork menu")
-        click(app, "Append to Ordered Pages")
+        click(app, "Arrange Booklet")
+        click(app, "Move Booklet page 2 earlier")
+        click(app, "Cancel")
+        unchanged = gallery_report()
+        assert [unchanged["assets"][i]["path"] for i in unchanged["booklet"]] == [first.name, second.name]
+        click(app, "Artwork menu")
+        click(app, "Arrange Booklet")
+        rows = control_rects(hwnd, ["1 of 2, Booklet page 1", "2 of 2, Booklet page 2"])
+        drag(hwnd, ("", *rows[1]), center(("", *rows[0])))
+        wait_for(app, "1 of 2, Booklet page 2")
+        print_window(hwnd).save(output / "arranged.png")
+        click(app, "Save")
         def ordered_paths():
             report = gallery_report()
             return [report["assets"][i]["path"] for i in report["booklet"]]
         until(lambda: ordered_paths()[:2] == [second.name, first.name], message="saved booklet order")
 
         # Keep a Set as Cover menu open while another writer changes the gallery.
-        click(app, "Artwork menu")
+        _, point = wait_for(app, page)
+        right_click(hwnd, point)
         wait_for(app, "Set as Cover")
         commit(dict(operation="set_role", path=first.name, digest=hashlib.sha256(first.read_bytes()).hexdigest(),
                     role="inlay"))
@@ -120,7 +134,9 @@ def journey(exe, test_exe, output):
         until(lambda: "Set as Cover" not in {c["name"] for c in named_controls(hwnd)},
               message="stale cover menu dismissed")
         click(app, "Artwork menu")
-        click(app, "Restore Printed Order")
+        click(app, "Arrange Booklet")
+        click(app, "Printed Order")
+        click(app, "Save")
         until(lambda: not any((a.get("edit") or {}).get("booklet_order") is not None
                               for a in gallery_report()["assets"]), message="cleared manual order")
 
