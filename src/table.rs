@@ -2248,6 +2248,19 @@ impl MusicTable {
                 .children(artist)
                 .into_any_element()
         };
+        let like = self.render_like(row, self.mark(row, cx), window, cx);
+        let time = div()
+            .w(px(LISTING_TIME))
+            .flex_shrink_0()
+            .flex()
+            .justify_end()
+            .font_features(crate::theme::number_features())
+            .text_size(px(size::text_small()))
+            .text_color(m.text_faint)
+            .child(t.duration.map(clock).unwrap_or_default());
+        // Two-line rows put the time on the title's line and Favorite on the
+        // artist's, so a narrow list gives the names the whole width.
+        let stacked = self.compilation && !self.listing_wide;
         h_flex()
             .size_full()
             .min_w_0()
@@ -2262,23 +2275,30 @@ impl MusicTable {
                     .child(number),
             )
             .child(names)
-            .child(div().size(px(28.)).flex_shrink_0().child(self.render_like(
-                row,
-                self.mark(row, cx),
-                window,
-                cx,
-            )))
-            .child(
-                div()
-                    .w(px(LISTING_TIME))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .font_features(crate::theme::number_features())
-                    .text_size(px(size::text_small()))
-                    .text_color(m.text_faint)
-                    .child(t.duration.map(clock).unwrap_or_default()),
-            )
+            .map(|row| {
+                if stacked {
+                    row.child(
+                        gpui_kit::component::v_flex()
+                            .w(px(LISTING_TIME))
+                            .flex_shrink_0()
+                            .items_end()
+                            .gap(px(2.))
+                            .child(time.h(px(20.)).items_center())
+                            .child(
+                                div()
+                                    .h(px(18.))
+                                    .w(px(28.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(like),
+                            ),
+                    )
+                } else {
+                    row.child(div().size(px(28.)).flex_shrink_0().child(like))
+                        .child(time)
+                }
+            })
             .into_any_element()
     }
     /// A stable element id for the cells of row `ix`.
