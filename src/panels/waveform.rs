@@ -276,9 +276,12 @@ impl DeckPosition {
     }
 
     fn update(&mut self, track: &WaveTrack, at: Instant, grabbed: bool) -> bool {
-        if self.source.as_ref() != Some(&track.source) {
+        let source_changed = self.source.as_ref() != Some(&track.source);
+        let occurrence_changed = self
+            .last
+            .is_some_and(|(previous, _)| !previous.same_occurrence(track.identity));
+        if source_changed {
             self.source = Some(track.source.clone());
-            self.inspecting = None;
             self.last = None;
             self.velocity = Default::default();
         }
@@ -317,6 +320,9 @@ impl DeckPosition {
                 sample.map_or(f64::NAN, |sample| sample.frame),
             )
         };
+        if (source_changed || occurrence_changed) && self.inspecting.is_some() {
+            self.inspecting = Some(frame);
+        }
         let rate = f64::from(track.source.rate);
         self.viewport = Viewport::centered(
             if grabbed {

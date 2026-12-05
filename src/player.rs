@@ -540,7 +540,7 @@ impl Player {
                 // Metadata and queue binding can change on a verified seek. Only
                 // a different displayed chapter changes Track camera coordinates.
                 if !self.disc_view() && previous_segment != Some(i) {
-                    self.camera = Default::default();
+                    self.rebase_camera();
                 }
                 self.analysis.focus(i);
                 if let Some((program, track)) =

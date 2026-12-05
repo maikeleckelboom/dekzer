@@ -87,10 +87,12 @@ impl PlaybackIdentity {
         self.entry
     }
 
+    pub(crate) fn same_occurrence(self, other: Self) -> bool {
+        self.entry == other.entry && self.occurrence == other.occurrence
+    }
+
     pub(crate) fn same_queue_occurrence(self, other: Self) -> bool {
-        self.entry == other.entry
-            && self.occurrence == other.occurrence
-            && self.queue == other.queue
+        self.same_occurrence(other) && self.queue == other.queue
     }
 
     /// A queue occurrence preserves position across pause or output recovery.

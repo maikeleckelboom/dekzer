@@ -299,13 +299,13 @@ impl Player {
         if let Some(gesture) = self.waveform_scrub.take() {
             gesture.finish(ScrubEnd::Cancel);
         }
-        self.camera = Default::default();
         self.program = None;
         self.segment = None;
         self.shapes.clear();
         self.unavailable = None;
         self.scrub = None;
         self.pending_seek = None;
+        self.rebase_camera();
         self.generation = 0;
         self.view_trace
             .request
@@ -354,6 +354,7 @@ impl Player {
                 }
                 self.shapes = vec![Shape::default(); p.segments.len()];
                 self.program = Some(p);
+                self.rebase_camera();
                 self.refresh_markers(cx);
             }
             Update::Wave(i, shape) => {
@@ -431,14 +432,30 @@ impl Player {
             }
             d.changes.fetch_add(1, Ordering::Relaxed);
         }
-        self.camera = Default::default();
         self.full_cd = full_cd;
+        self.rebase_camera();
         self.markers.invalidate_actions();
         cx.emit(PlayerEvent::WaveChanged);
         self.scrub = None;
         self.pending_seek = None;
         cx.notify();
     }
+    fn scope_frames(&self) -> Option<usize> {
+        let program = self.program.as_ref()?;
+        let segment = &program.segments[self.segment?];
+        Some(if self.disc_view() {
+            (program.duration as f64 * f64::from(segment.source.rate) / SECOND as f64).round()
+                as usize
+        } else {
+            segment.frames.len()
+        })
+    }
+
+    pub(super) fn rebase_camera(&mut self) {
+        let (position, duration) = self.wave_time();
+        self.camera.rebase(self.scope_frames(), duration, position);
+    }
+
     pub(super) fn wave_time(&self) -> (f64, f64) {
         let Some((p, (i, frame))) = self.program.as_ref().zip(self.visible_wave_segment()) else {
             return (self.status.position, self.status.duration);
@@ -918,7 +935,7 @@ impl Player {
             }
         }
         let menu_player = cx.weak_entity();
-        let zoomed = self.camera.view.span < 1.;
+        let zoomed = !self.camera.is_fit();
         let hover_move = hover.clone();
         let hover_leave = hover.clone();
         wave.when(active, |d| {
@@ -945,22 +962,17 @@ impl Player {
                     if p.scrub.is_some() {
                         return;
                     }
-                    let Some((program, index)) = p.program.as_ref().zip(p.segment) else {
+                    let Some(frames) = p.scope_frames() else {
                         return;
                     };
-                    let segment = &program.segments[index];
-                    let frames = if p.disc_view() {
-                        (program.duration as f64 * f64::from(segment.source.rate) / SECOND as f64)
-                            .round() as usize
-                    } else {
-                        segment.frames.len()
-                    };
+                    let (_, duration) = p.wave_time();
                     let bounds = p.seek_bounds.get();
                     let width = f64::from(f32::from(bounds.size.width)).max(1.);
                     let pointer = f64::from(f32::from(e.position.x - bounds.origin.x)) / width;
                     let delta = e.delta.pixel_delta(px(40.));
                     p.camera.navigate(
                         frames,
+                        duration,
                         [delta.x, delta.y].map(|v| f64::from(f32::from(v))),
                         e.modifiers.shift,
                         pointer.clamp(0., 1.),

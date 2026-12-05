@@ -18,7 +18,7 @@ import wave
 
 from private_desktop import run
 from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
-from qualify_waveform import performance_counter, settings
+from qualify_waveform import performance_counter, settings, wheel
 
 
 CASES = ("replay", "single", "multiple", "only")
@@ -260,13 +260,41 @@ def cd_seeks(player, case, rates, output):
     # Resume before an authored boundary. The playhead and queue advance into
     # the next chapter without an input event or a new seek.
     seek_at(x_at(17.6), False)
+    click_control(player.hwnd, track)
+    player.scene(False, False, 1, size, 0, lambda seconds: 17.5 <= seconds < 18, DURATIONS[0])
+    since = performance_counter()
+    left, width = player.bounds()
+    top, height = player.rows()
+    wheel(player.hwnd, (left + width / 2) / player.client.right,
+          (top + height / 2) / player.client.bottom, 240)
+    first_span = wait_for(lambda: next((real(r[4]) for r in player.stage("wave_compact_camera", since)
+                                        if 0 < real(r[4]) < 1), None), "zoomed Track")
+    seconds_visible = first_span * DURATIONS[0]
+    since = performance_counter()
+    wheel(player.hwnd, 0.75, 0.5, 120)
+    deck_seconds = wait_for(lambda: next((real(r[3]) / rates[0] for r in player.stage("wave_scene", since)
+                                          if real(r[3]) < 8 * rates[0]), None), "zoomed Waveform panel")
     resume = performance_counter()
     player.click("Play")
-    player.scene(True, True, 1, size, resume, lambda seconds: 17.5 <= seconds < 18, TOTAL)
-    player.scene(True, True, 2, size, resume, lambda seconds: 18 <= seconds < 18.4, TOTAL)
-    player.deck(resume, rates[1], source_frame(1, 18), True)
+    spans = []
+    for chapter in (1, 2):
+        since = resume if chapter == 1 else performance_counter()
+        if chapter == 2:
+            player.click("Next")
+        start, _ = player.scene(False, True, chapter + 1, size, since, lambda s: s < 3, DURATIONS[chapter])
+        expected = min(seconds_visible, DURATIONS[chapter])
+        span = wait_for(lambda: next((real(r[4]) * DURATIONS[chapter]
+            for r in player.stage("wave_compact_camera", since)
+            if abs(real(r[4]) * DURATIONS[chapter] - expected) < 0.001), None),
+            "retained compact duration")
+        panel = wait_for(lambda: next((real(r[4]) / rates[chapter]
+            for r in player.stage("wave_playhead", start)
+            if abs(real(r[4]) / rates[chapter] - deck_seconds) < 0.001), None),
+            "retained rendered deck duration")
+        spans.append(dict(chapter=chapter+1, strip=span, panel=panel))
     screenshot(player.hwnd, output / "continued.png")
-    return dict(seeks=outcomes, blocked=0, queue_entries=size, natural_chapter_transition=True)
+    return dict(seeks=outcomes, blocked=0, queue_entries=size, natural_chapter_transition=True,
+                chosen_seconds=dict(strip=seconds_visible, panel=deck_seconds), transitions=spans)
 
 
 def measure(exe, output, case):
