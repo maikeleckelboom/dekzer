@@ -155,9 +155,7 @@ impl Journey {
             .await?;
         }
         let position = self
-            .until(cx, "zoom readout", |p, _, _| {
-                Some(p.displayed.borrow().as_ref()?.layout.bounds.origin + point(px(20.), px(-16.)))
-            })
+            .until(cx, "zoom readout", |p, _, _| p.zoom_center.get())
             .await?;
         dispatch(
             cx,

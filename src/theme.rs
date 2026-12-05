@@ -12,6 +12,8 @@ use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
 };
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Appearance {
@@ -45,40 +47,12 @@ pub struct Materials {
     pub hover: Hsla,
     /// A selected row or item.
     pub selected: Hsla,
-    /// A neutral control fill, such as the play button.
+    /// A neutral control fill, such as a placeholder for missing artwork.
     pub control: Hsla,
     pub control_hover: Hsla,
     pub danger: Hsla,
     pub warning: Hsla,
     pub wave: Wave,
-    pub silver: Silver,
-}
-
-/// The satin metal of the volume handle, which relates to the turned play
-/// button's artwork. Everything around them stays flat.
-#[derive(Clone, Copy)]
-pub struct Silver {
-    pub light: Hsla,
-    pub dark: Hsla,
-    /// The rim around the face.
-    pub bezel: Hsla,
-}
-
-impl Silver {
-    fn shade(&self, amount: f32) -> Background {
-        let tone = |c: Hsla| Hsla {
-            l: (c.l - amount).clamp(0., 1.),
-            ..c
-        };
-        linear_gradient(
-            160.,
-            linear_color_stop(tone(self.light), 0.),
-            linear_color_stop(tone(self.dark), 1.),
-        )
-    }
-    pub fn face(&self) -> Background {
-        self.shade(0.)
-    }
 }
 
 /// The waveform keeps its own colors so it never tints the interface.
@@ -126,13 +100,6 @@ impl Materials {
                 cursor: hex(0xf1f1f3),
                 lane: hex(0x000000),
             },
-            // Satin rather than mirror: a narrower range of tones than a
-            // polished face, so the button reads as metal without glare.
-            silver: Silver {
-                light: hex(0xdcdde1),
-                dark: hex(0xa4a6ad),
-                bezel: hex(0x4c4e55),
-            },
         }
     }
     pub fn for_appearance(appearance: Appearance) -> Self {
@@ -160,14 +127,14 @@ impl Materials {
     }
 }
 
-/// The geometry and type scale every surface shares, in logical pixels.
+/// The type scale and the geometry that density leaves alone, in logical
+/// pixels. Vertical rhythm comes from [`metrics`].
 ///
-/// These are the Comfortable density: generous enough for long listening
-/// sessions, while a dense library still fits. Surfaces take their
-/// measurements from here rather than choosing their own, so headers,
-/// rows and controls line up across panels that sit side by side.
+/// Surfaces take their measurements from here rather than choosing their
+/// own, so headers, rows and controls line up across panels that sit side
+/// by side.
 pub mod size {
-    // Type scale.
+    // Type scale. Density never changes it.
     /// Rows, tab labels, menus and body text.
     pub const TEXT: f32 = 14.;
     /// Secondary text: artists beside titles, durations, counts and status.
@@ -179,37 +146,16 @@ pub mod size {
     /// Display title for the release introduction.
     pub const RELEASE_TITLE: f32 = 24.;
 
-    // Heights.
-    /// The window's title bar.
-    pub const TITLE_BAR: f32 = 46.;
-    /// Tab strips and panel headers share one height, so their edges line
-    /// up across the window.
-    pub const HEADER: f32 = 36.;
-    /// A content panel's own toolbar, such as the Music Browser's location
-    /// and view controls.
-    pub const BAR: f32 = 42.;
-    /// Table column headings.
-    pub const HEADING: f32 = 32.;
-    /// Table, tree and list rows.
-    pub const ROW: f32 = 32.;
-    /// Destinations in the Library sidebar.
-    pub const NAV_ROW: f32 = 32.;
-    /// A standard control, such as a text field or labeled button.
-    pub const CONTROL: f32 = 32.;
-    /// An icon button inside a toolbar or header.
-    pub const ICON_BUTTON: f32 = 30.;
-
     // Icons.
     pub const ICON: f32 = 16.;
     pub const ICON_SMALL: f32 = 14.;
 
-    // Spacing.
+    // Horizontal spacing. Columns and alignment edges stay put at every
+    // density.
     /// The horizontal inset of panel content from its edges.
     pub const INSET: f32 = 12.;
     /// Space between groups of related controls.
     pub const GAP: f32 = 8.;
-    /// Space between sections of a list, such as Library's.
-    pub const SECTION: f32 = 18.;
 
     // Shape.
     /// Controls, rows and selection. Tabs are square: they continue into
@@ -219,6 +165,145 @@ pub mod size {
     pub const TAB_DROP: f32 = 8.;
     /// The inset of a drop preview from the region it describes.
     pub const PREVIEW_INSET: f32 = 4.;
+}
+
+/// How much vertical room rows, headers and controls take. Density is not
+/// scaling: type, icons, horizontal insets and the display scale stay the
+/// same, so columns line up at every density.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Standard,
+    Comfortable,
+}
+
+impl Density {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Comfortable];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Comfortable => "Comfortable",
+        }
+    }
+
+    pub fn metrics(self) -> &'static Metrics {
+        match self {
+            Self::Compact => &Metrics::COMPACT,
+            Self::Standard => &Metrics::STANDARD,
+            Self::Comfortable => &Metrics::COMFORTABLE,
+        }
+    }
+}
+
+/// The vertical rhythm of one density, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// Table, tree, queue and list rows, and Library destinations.
+    pub row: f32,
+    /// Pane headers, tab strips and panel toolbars share one height, so their
+    /// edges line up across the window. The top row of panes is the window's
+    /// caption.
+    pub header: f32,
+    /// Table column headings.
+    pub heading: f32,
+    /// A text field or labeled button.
+    pub control: f32,
+    /// An icon button inside a header or toolbar.
+    pub icon_button: f32,
+    /// A Library row led by a playlist's or collection's identity.
+    pub art_row: f32,
+    /// Space between sections of a list, such as Library's.
+    pub section: f32,
+    /// The transport bar when it shows the seek slider.
+    pub transport: f32,
+}
+
+impl Metrics {
+    pub const COMPACT: Self = Self {
+        row: 26.,
+        header: 34.,
+        heading: 26.,
+        control: 26.,
+        icon_button: 26.,
+        art_row: 34.,
+        section: 14.,
+        transport: 64.,
+    };
+    pub const STANDARD: Self = Self {
+        row: 32.,
+        header: 40.,
+        heading: 30.,
+        control: 30.,
+        icon_button: 30.,
+        art_row: 40.,
+        section: 18.,
+        transport: 72.,
+    };
+    pub const COMFORTABLE: Self = Self {
+        row: 38.,
+        header: 46.,
+        heading: 34.,
+        control: 34.,
+        icon_button: 32.,
+        art_row: 46.,
+        section: 22.,
+        transport: 80.,
+    };
+}
+
+static DENSITY: AtomicU8 = AtomicU8::new(Density::Standard as u8);
+
+/// The interface's density. Layout reads it while it builds elements, so it
+/// is process-wide state with one owner: [`set_density`].
+pub fn density() -> Density {
+    match DENSITY.load(Ordering::Relaxed) {
+        0 => Density::Compact,
+        2 => Density::Comfortable,
+        _ => Density::Standard,
+    }
+}
+
+/// The vertical rhythm of the current density.
+pub fn metrics() -> &'static Metrics {
+    density().metrics()
+}
+
+/// Apply `density` to every window. Views that keep a measured pitch, such
+/// as tables, compare it with [`metrics`] when they next render.
+pub fn set_density(density: Density, cx: &mut App) -> bool {
+    let changed = DENSITY.swap(density as u8, Ordering::Relaxed) != density as u8;
+    if changed {
+        cx.refresh_windows();
+    }
+    changed
+}
+
+/// The appearance preferences the theme owns. `saved` records a change.
+pub fn preferences(registry: &mut crate::settings::Registry, saved: impl Fn(&mut App) + 'static) {
+    let item = crate::settings::choice(
+        "Density",
+        Density::ALL.map(|d| (d, d.label())),
+        Density::default(),
+        |_| density(),
+        move |d, cx| {
+            if set_density(d, cx) {
+                saved(cx);
+            }
+        },
+    )
+    .description("How much room rows, headers and controls take. Text keeps its size.")
+    .keywords([
+        "compact",
+        "standard",
+        "comfortable",
+        "spacing",
+        "row height",
+    ]);
+    registry.add(crate::settings::Section::Appearance, "Layout", item);
 }
 
 /// Figures that line up in columns: durations, counts, levels and times.

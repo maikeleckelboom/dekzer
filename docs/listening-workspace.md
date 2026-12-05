@@ -79,7 +79,7 @@ A registered collection and a Place can point at the same folder. The Library en
 
 ### Tray and background playback
 
-Dekzer shows its compact icon in the notification area while it runs. Click it to bring the window back. Its menu offers Show Dekzer, Play or Pause, Previous, Next, Show Queue and Quit Dekzer. The minimize button and taskbar use normal Windows minimize and restore. Choose **Hide to Tray** from the workspace menu to hide the window explicitly. Enable **Close to Tray** to hide it when closing. By default, closing the window quits Dekzer.
+Dekzer shows its compact icon in the notification area while it runs. Click it to bring the window back. Its menu offers Show Dekzer, Play or Pause, Previous, Next, Show Queue and Quit Dekzer. The minimize button and taskbar use normal Windows minimize and restore. Choose **Hide to Tray** from the Dekzer menu to hide the window explicitly. Enable **Close to Tray** in Settings → Window to hide it when closing. By default, closing the window quits Dekzer.
 
 Quit Dekzer is always in the tray menu and the workspace menu. While the window is hidden, playback, the queue, the tray and the media keys keep working; the interface stops drawing and waveform analysis waits until the window returns.
 
@@ -89,7 +89,7 @@ Dekzer registers with the System Media Transport Controls. The Windows media ove
 
 ## Appearance
 
-Dekzer Dark is a neutral graphite theme: the title bar and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
+Dekzer Dark is a neutral graphite theme: the window chrome and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
 
 The theme lives in `src/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
 
@@ -112,7 +112,7 @@ On a normal close, and shortly after any change to the queue or Places, Dekzer s
 - One transport owns playback and the queue on its own thread. The window, the tray and the Windows media controls all send it the same commands, so they cannot disagree about what is playing.
 - Redraws follow what is visible. The player redraws for position only when the playhead moves at least three quarters of a pixel or the clock changes a second, instead of on every 40 ms transport tick. While the window is hidden the transport stops waking the interface for position updates.
 - GPUI Kit's default "show while scrolling" scrollbars kept requesting animation frames for the folder tree, costing about 4% of a core in an idle window. Dekzer uses hover scrollbars, which Windows 11 uses as well.
-- Controls inside the title bar are marked as occluding so Windows does not treat them as the caption.
+- Controls in the window's top row are marked as occluding so Windows does not treat them as the caption.
 - The tray icon lives on a hidden window owned by the interface thread, created with the Win32 API from the `windows` crate that GPUI already depends on. No second UI toolkit is involved. The media session uses `ISystemMediaTransportControlsInterop` on the same window.
 - The reference player review covered playback, native integration, CUE handling, qualification, and waveform research. Dekzer adopted source-frame addressing, decoder preroll, a buffered boundary between decoding and output, and sample-oracle checks.
 

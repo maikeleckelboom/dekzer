@@ -224,7 +224,7 @@ def profile(scenario, source):
         center = split(0, [605, 620], browser, split(1, [300, 300], spectrum, second))
     else:
         center = split(0, [610, 615], browser, spectrum)
-    return dict(volume=1.0, full_cd=True, window=dict(close_to_tray=False), layout=dict(version=3, center=center))
+    return dict(volume=1.0, full_cd=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=3, center=center))
 
 
 def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):
@@ -278,13 +278,13 @@ def click_control(hwnd, target):
         user32.SendMessageW(hwnd, message, key, position)
 
 
-def activity_step(hwnd, scale, buttons, step):
+def activity_step(hwnd, scale, scope, step):
     p = W.POINT(round(205*scale), round(215*scale))
     user32.ClientToScreen(hwnd, C.byref(p))
     position = (p.y << 16) | (p.x & 0xffff)
     user32.SendMessageW(hwnd, 0x20a, (120 if step % 8 < 4 else 0xff88) << 16, position)
     if step % 4 == 0:
-        click_control(hwnd, buttons[(step // 4) % 2])
+        click_control(hwnd, scope)
 
 
 def measure(args):
@@ -337,8 +337,14 @@ def measure(args):
             # Opening a source selects its browser tab. Reveal the top heatmap again.
             click_control(hwnd, control_centers(hwnd, ["Spectrogram"])[0])
         screenshot(hwnd, args.output / "native.webp")
-        buttons = control_centers(hwnd, ["Track", "Full CD"]) if args.scenario == "activity" else None
-        phases = [("activity" if buttons else "steady", 25)]
+        activity = args.scenario == "activity"
+        scope = None
+        if activity:
+            from capture_interface import control_rects
+            (x, y, width, height), = control_rects(hwnd, ["Full CD scope"])
+            # The right edge stays beside master volume as the scope label changes.
+            scope = W.POINT(x + width - round(6 * scale), y + height // 2)
+        phases = [("activity" if activity else "steady", 25)]
         if args.exercise_resize or args.scenario in ("off", "two", "all"):
             phases += [("resize", 15), ("minimized", 20)]
         if args.scenario in ("soak", "sustained"):
@@ -361,8 +367,8 @@ def measure(args):
                     width = (720, 900, 1240, 1500)[resizes % 4]
                     resize(width, round(width * 0.63))
                     resizes += 1
-                if buttons:
-                    activity_step(hwnd, scale, buttons, activity_steps)
+                if activity:
+                    activity_step(hwnd, scale, scope, activity_steps)
                     activity_steps += 1
                 memory.append(sample(process, thread)[3])
                 if phase == "sustained" and time.perf_counter()-start[0] >= 90:
@@ -411,7 +417,7 @@ def measure(args):
                 raise RuntimeError("Transport or analyzer continuity interrupted during soak")
             if args.scenario == "three-views" and result["visual_updates"] < 3 * 30 * seconds * 0.8:
                 raise RuntimeError("Three instrument tabs did not remain visible")
-            if buttons and result["switches"] < 8:
+            if activity and result["switches"] < 8:
                 raise RuntimeError("Waveform controls did not switch perspectives")
             if phase in ("steady", "sustained", "activity"):
                 screenshot(hwnd, args.output / "native.webp")

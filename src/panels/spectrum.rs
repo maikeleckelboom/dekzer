@@ -1,6 +1,6 @@
 //! One persisted dock instance. The worker only has a subscription while the
 //! tab is displayed, its native window is visible and the transport is playing.
-use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
+use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::spectrum::Style;
 use crate::{
     player::{Player, PlayerEvent},
@@ -173,7 +173,7 @@ impl Spectrum {
         menu
     }
 }
-impl PaneContent for Entity<Spectrum> {
+impl PanelContent for Entity<Spectrum> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -195,55 +195,28 @@ impl PaneContent for Entity<Spectrum> {
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn header(
+        &self,
+        header: super::header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        Some(self.update(cx, |s, cx| s.header(header, cx).into_any_element()))
+    }
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &SettingsChanged, cx| {
-            cx.emit(PaneEvent::Changed)
+            cx.emit(PanelRequest::Changed)
         })]
     }
 }
 impl Render for Spectrum {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
-        let entity = cx.weak_entity();
-        let s = self.settings;
-        let unit = match (s.style, s.tilt) {
-            (Style::Bands, _) => "Band RMS · dBFS".to_owned(),
-            (Style::Trace, Tilt::Flat) => "Peak · dBFS".to_owned(),
-            _ => format!("Peak · dBFS  {} tilt", s.tilt.label()),
-        };
         v_flex()
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
             .bg(m.canvas)
-            .child(
-                super::header::panel_header()
-                    .child(super::header::summary(s.mode.label(), &m))
-                    .child(super::header::detail(unit, &m))
-                    .when(s.hold != Hold::Off, |row| {
-                        row.child(
-                            h_flex()
-                                .gap(px(4.))
-                                .child(div().w(px(10.)).h(px(1.)).bg(m.text_muted))
-                                .child(
-                                    div()
-                                        .text_size(px(crate::theme::size::TEXT_SMALL))
-                                        .text_color(m.text_muted)
-                                        .child("Hold"),
-                                ),
-                        )
-                    })
-                    .child(
-                        super::header::icon_button("spectrum-settings")
-                            .xsmall()
-                            .icon(Icon::new(IconName::SlidersHorizontal))
-                            .accessibility_label("Spectrum settings")
-                            .tooltip("Spectrum settings")
-                            .dropdown_menu(move |menu, w, cx| {
-                                Self::options(entity.clone(), s, menu, w, cx)
-                            }),
-                    ),
-            )
             .child(div().flex_1().min_h_0().child(if w.is_a11y_active() {
                 self.plot.clone().into_any_element()
             } else {
@@ -252,5 +225,44 @@ impl Render for Spectrum {
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element()
             }))
+    }
+}
+
+impl Spectrum {
+    fn header(&self, header: super::header::HeaderContext, cx: &mut Context<Self>) -> Div {
+        let m = *materials(cx);
+        let entity = cx.weak_entity();
+        let s = self.settings;
+        let unit = match (s.style, s.tilt) {
+            (Style::Bands, _) => "Band RMS · dBFS".to_owned(),
+            (Style::Trace, Tilt::Flat) => "Peak · dBFS".to_owned(),
+            _ => format!("Peak · dBFS  {} tilt", s.tilt.label()),
+        };
+        super::header::controls()
+            .child(super::header::summary(s.mode.label(), &m))
+            .child(header.detail(unit, &m))
+            .when(s.hold != Hold::Off, |row| {
+                row.child(
+                    h_flex()
+                        .gap(px(4.))
+                        .child(div().w(px(10.)).h(px(1.)).bg(m.text_muted))
+                        .child(
+                            div()
+                                .text_size(px(crate::theme::size::TEXT_SMALL))
+                                .text_color(m.text_muted)
+                                .child("Hold"),
+                        ),
+                )
+            })
+            .child(
+                super::header::icon_button("spectrum-settings")
+                    .xsmall()
+                    .icon(Icon::new(IconName::SlidersHorizontal))
+                    .accessibility_label("Spectrum settings")
+                    .tooltip("Spectrum settings")
+                    .dropdown_menu(move |menu, w, cx| {
+                        Self::options(entity.clone(), s, menu, w, cx)
+                    }),
+            )
     }
 }

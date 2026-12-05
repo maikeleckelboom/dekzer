@@ -42,7 +42,7 @@ fn live_layout(node: &PaneNode, measured: &PanelState, dock: &DockArea, cx: &App
     }
 }
 
-impl Workspace {
+impl Shell {
     fn checkpoint(&self, closed_id: Option<InstanceId>, cx: &App) -> Checkpoint {
         let dock = self.dock.read(cx);
         let dump = dock.dump(cx);
@@ -85,7 +85,7 @@ impl Workspace {
             return;
         };
         let unchanged = self
-            .group(*node, cx)
+            .pane_tabs(*node, cx)
             .is_some_and(|(panels, _)| panels.get(*ix) == Some(id));
         if !unchanged {
             self.undo = self.drag_checkpoint.take().map(|(_, _, _, before)| before);

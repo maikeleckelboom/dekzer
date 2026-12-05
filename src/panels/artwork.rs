@@ -6,7 +6,7 @@
 pub(crate) mod carousel;
 pub(crate) mod viewer;
 
-use super::{Home, Instances, PaneContent, PanelType, Services};
+use super::{Home, Instances, PanelContent, PanelType, Services};
 use crate::{
     artwork::subject::{Request, Subject},
     player::{Player, PlayerEvent},
@@ -197,7 +197,7 @@ impl Render for ArtworkPanel {
     }
 }
 
-impl PaneContent for Entity<ArtworkPanel> {
+impl PanelContent for Entity<ArtworkPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -210,6 +210,17 @@ impl PaneContent for Entity<ArtworkPanel> {
     fn title(&self, _: &App) -> SharedString {
         TYPE.title.into()
     }
+    fn header(
+        &self,
+        context: super::header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let viewer = self.read(cx).viewer.clone();
+        viewer
+            .update(cx, |v, cx| v.pane_header(context, cx))
+            .map(IntoElement::into_any_element)
+    }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings(cx)).unwrap_or_default()
     }
@@ -217,14 +228,14 @@ impl PaneContent for Entity<ArtworkPanel> {
         let viewer = self.read(cx).viewer.clone();
         viewer.update(cx, |v, cx| v.set_presented(presented, cx));
     }
-    fn watch(&self, cx: &mut Context<super::Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<super::Panel>) -> Vec<Subscription> {
         let viewer = self.read(cx).viewer.clone();
         vec![cx.subscribe(&viewer, |_, _, e: &ViewerEvent, cx| {
             if matches!(
                 e,
                 ViewerEvent::Changed | ViewerEvent::Associate(_) | ViewerEvent::Examined
             ) {
-                cx.emit(super::PaneEvent::Changed);
+                cx.emit(super::PanelRequest::Changed);
             }
         })]
     }

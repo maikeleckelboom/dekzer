@@ -15,11 +15,11 @@ use crate::{
     collection::{Disc, DiscId, Page},
     library::{DiscTrack, Track, TrackList, clock},
     player::Player,
-    store::{self, Mark, PlaylistId, Row, Scope, Ticket},
-    theme::materials,
-    workspace::{
+    shell::{
         ActivateTrackLike, ClearRating, RateFive, RateFour, RateOne, RateThree, RateTwo, ToggleLike,
     },
+    store::{self, Mark, PlaylistId, Row, Scope, Ticket},
+    theme::materials,
 };
 #[cfg(test)]
 use columns::resize_owner;
@@ -51,15 +51,17 @@ use std::{
 };
 pub use transfer::{DraggedTracks, playlist_target};
 
-/// The standard row, which holds a default 24-pixel cover.
-pub(crate) const ROW_HEIGHT: f32 = crate::theme::size::ROW;
+/// The standard row of the current density, which holds a default 24-pixel
+/// cover.
+pub(crate) fn row_height() -> f32 {
+    crate::theme::metrics().row
+}
 const CELL_X: f32 = crate::theme::size::INSET;
 /// Cover thumbnails fill the column between its padding, from compact to
 /// large. Rows grow to keep a larger cover whole.
 pub(crate) const COVER_X: f32 = 8.;
 const THUMBNAIL: f32 = 24.;
 const LARGE_THUMBNAIL: f32 = 96.;
-const COVER_Y: f32 = (ROW_HEIGHT - THUMBNAIL) / 2.;
 pub(crate) const COVER_WIDTH: f32 = THUMBNAIL + 2. * COVER_X;
 pub(crate) const COVER_MAX_WIDTH: f32 = LARGE_THUMBNAIL + 2. * COVER_X;
 /// The width saved for the original heart-only column. The text heading
@@ -89,8 +91,10 @@ pub(crate) fn cover_row_height<D: TableDelegate>(
     new
 }
 
-pub(crate) const fn artwork_row_height(edge: f32) -> f32 {
-    (edge + 2. * COVER_Y).max(ROW_HEIGHT)
+/// Rows keep the standard row's margin around a larger cover.
+pub(crate) fn artwork_row_height(edge: f32) -> f32 {
+    let row = row_height();
+    (edge + (row - THUMBNAIL).max(0.)).max(row)
 }
 
 /// A cover thumbnail, or the one fallback every artwork slot shares: a quiet
@@ -1156,7 +1160,7 @@ impl MusicTable {
             context: ContextKind::Mixed,
             columns: ColumnInteraction::default(),
             cover: THUMBNAIL,
-            row_height: ROW_HEIGHT,
+            row_height: row_height(),
             settled_cover: THUMBNAIL,
             media_revision: 0,
             cover_programs: HashMap::new(),
@@ -3013,7 +3017,7 @@ impl TableDelegate for MusicTable {
                         .small()
                         .label("Add Music Folder…")
                         .on_click(|_, w, cx| {
-                            w.dispatch_action(Box::new(crate::workspace::AddMusicFolder), cx)
+                            w.dispatch_action(Box::new(crate::shell::AddMusicFolder), cx)
                         }),
                 )
             })
@@ -3185,7 +3189,7 @@ impl TableDelegate for MusicTable {
                     "Remove from Playlist",
                     format!("Remove {count} from Playlist"),
                 ))
-                .action(Box::new(crate::workspace::RemoveFromPlaylist))
+                .action(Box::new(crate::shell::RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
                     catalog.update(cx, |c, cx| c.remove_entries(playlist, entries.clone(), cx))
                 }),

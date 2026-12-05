@@ -115,14 +115,23 @@ impl Waveform {
 
     pub(super) fn zoom_control(&self, title: String, cx: &mut Context<Self>) -> AnyElement {
         if let Some(input) = &self.zoom_editor {
-            return Input::new(input)
-                .xsmall()
-                .w(px(152.))
-                .aria_label("Visible waveform span")
+            return div()
+                .capture_key_down(cx.listener(|panel, event: &KeyDownEvent, w, cx| {
+                    if event.keystroke.key == "escape" && panel.cancel_zoom(w, cx) {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    Input::new(input)
+                        .xsmall()
+                        .w(px(152.))
+                        .aria_label("Visible waveform span"),
+                )
                 .into_any_element();
         }
         let material = *materials(cx);
-        div()
+        let control = div()
             .id("waveform-zoom")
             .track_focus(&self.zoom_focus)
             .role(gpui_kit::Role::Button)
@@ -144,8 +153,27 @@ impl Waveform {
                     panel.edit_zoom(w, cx);
                 }
             }))
-            .child(title)
-            .into_any_element()
+            .child(title);
+        #[cfg(all(windows, feature = "qualification"))]
+        let control = {
+            use gpui_kit::component::ElementExt;
+            let center = self.zoom_center.clone();
+            let id = cx.entity_id().as_u64();
+            control.on_prepaint(move |bounds, w, _| {
+                let p = bounds.center();
+                center.set(Some(p));
+                let physical = |value: Pixels| (f32::from(value) * w.scale_factor()).round() as u32;
+                crate::diagnostics::with_panel(id, || {
+                    crate::diagnostics::stage(
+                        crate::diagnostics::begin_stage(),
+                        "wave_deck_layout",
+                        u64::from(physical(p.x)) << 32 | u64::from(physical(p.y)),
+                        0,
+                    )
+                });
+            })
+        };
+        control.into_any_element()
     }
 }
 

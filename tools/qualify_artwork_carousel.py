@@ -326,8 +326,12 @@ def journey(exe, test_exe, output):
             for p in path:
                 mouse(hwnd, 0x200, p, 1)
                 time.sleep(pause)
-            time.sleep(hold)
-            mid = print_window(hwnd).convert("RGB")
+            # Capturing a held drag is useful for the geometry assertion.
+            # A capture before a flick's release would age its velocity samples.
+            mid = None
+            if hold:
+                time.sleep(hold)
+                mid = print_window(hwnd).convert("RGB")
             mouse(hwnd, 0x202, path[-1], 0)
             return mid
 

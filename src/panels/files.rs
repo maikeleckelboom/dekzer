@@ -6,13 +6,11 @@
 //! [`Files`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
 use super::{
-    Destination, PaneContent, PanelType, Router, Services,
+    Destination, PanelContent, PanelType, Router, Services,
     nav::{DraggedFolder, INDENT},
 };
 use crate::disclosure::{Disclosure, VirtualFocus};
 
-/// A folder in the Files tree.
-const ROW: f32 = crate::theme::size::ROW;
 use crate::{
     assets::FileIcon,
     catalog::Catalog,
@@ -433,7 +431,7 @@ impl FilesPanel {
             let id = entry.item().id.clone();
             let row_id = ElementId::Name(id.clone());
             let Some((root, path)) = folders.read(cx).entry(&id) else {
-                return ListItem::new(row_id).h(px(ROW));
+                return ListItem::new(row_id).h(px(crate::theme::metrics().row));
             };
             let place = (depth == 0)
                 .then(|| places.iter().position(|p| same_path(&p.path, &root)))
@@ -466,7 +464,7 @@ impl FilesPanel {
             let content = h_flex()
                 .id("location-row")
                 .w_full()
-                .h(px(ROW))
+                .h(px(crate::theme::metrics().row))
                 .gap(px(4.))
                 .min_w_0()
                 .items_center()
@@ -595,7 +593,7 @@ impl FilesPanel {
                     })
             };
             ListItem::new(row_id)
-                .h(px(ROW))
+                .h(px(crate::theme::metrics().row))
                 .p_0()
                 .rounded_none()
                 .child(content)
@@ -650,15 +648,13 @@ impl Render for FilesPanel {
             .size_full()
             .bg(m.chrome)
             .pt(px(4.))
-            .on_action(
-                cx.listener(|s, _: &crate::workspace::OpenDirectory, w, cx| {
-                    let folders = s.folders(cx);
-                    let item = folders.read(cx).state.read(cx).selected_item().cloned();
-                    if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
-                        Self::open(&s.router, &folders, root, path, false, w, cx);
-                    }
-                }),
-            )
+            .on_action(cx.listener(|s, _: &crate::shell::OpenDirectory, w, cx| {
+                let folders = s.folders(cx);
+                let item = folders.read(cx).state.read(cx).selected_item().cloned();
+                if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
+                    Self::open(&s.router, &folders, root, path, false, w, cx);
+                }
+            }))
             .child(
                 div()
                     .id("files-tree")
@@ -686,7 +682,7 @@ impl Render for FilesPanel {
     }
 }
 
-impl PaneContent for Entity<FilesPanel> {
+impl PanelContent for Entity<FilesPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

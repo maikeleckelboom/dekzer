@@ -2,7 +2,7 @@
 //! and the one whole-library command. Finished work is history and leaves
 //! the panel; each track row keeps its own result. Closing the pane drops
 //! only its observation.
-use super::{Home, Instances, Pane, PaneContent, PanelType, Router, Services, header};
+use super::{Home, Instances, Panel, PanelContent, PanelType, Router, Services, header};
 use crate::{
     analysis_observation::{
         self as observe, Observer, Query, RequestAction, Snapshot, State, WorkloadAction,
@@ -40,7 +40,7 @@ pub(crate) static TYPE: PanelType = PanelType {
     home: Home::Trailing,
     instances: Instances::Single,
     minimum_content: size(252., 130.),
-    build: |services, _, _, cx| Rc::new(cx.new(|cx| Panel::new(services, cx))),
+    build: |services, _, _, cx| Rc::new(cx.new(|cx| AnalysisPanel::new(services, cx))),
 };
 
 gpui_kit::actions!(analysis_panel, [ActivateAnalysisControl]);
@@ -104,12 +104,12 @@ fn leading_action(
         )
 }
 
-pub(crate) fn show(pane: &Entity<Pane>, workload: Option<([u8; 16], RequestId)>, cx: &mut App) {
+pub(crate) fn show(pane: &Entity<Panel>, workload: Option<([u8; 16], RequestId)>, cx: &mut App) {
     let panel = pane
         .read(cx)
         .content
         .as_any()
-        .downcast_ref::<Entity<Panel>>()
+        .downcast_ref::<Entity<AnalysisPanel>>()
         .cloned();
     if let Some(panel) = panel {
         panel.update(cx, |p, cx| p.focus_workload(workload, cx));
@@ -179,7 +179,7 @@ impl WorkloadGroup {
     }
 }
 
-struct Panel {
+struct AnalysisPanel {
     catalog: Entity<Catalog>,
     router: Entity<Router>,
     focus: FocusHandle,
@@ -202,7 +202,7 @@ struct Panel {
     rate_expiry: Option<Task<()>>,
 }
 
-impl Panel {
+impl AnalysisPanel {
     fn new(services: &Services, cx: &mut Context<Self>) -> Self {
         Self {
             catalog: services.catalog.clone(),
@@ -609,7 +609,7 @@ fn bar(f: f32, m: &Materials, tone: Hsla) -> Div {
 
 /// Storage limits to offer; `above` keeps only those that add room.
 fn limit_menu(
-    panel: WeakEntity<Panel>,
+    panel: WeakEntity<AnalysisPanel>,
     budget: u64,
     above: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
@@ -707,7 +707,7 @@ fn icon_action(
         })
 }
 
-impl Panel {
+impl AnalysisPanel {
     /// One unfinished workload: its name, phase, progress and controls.
     fn workload(
         &self,
@@ -1091,7 +1091,12 @@ impl Panel {
             })
     }
 
-    fn header(&self, s: Option<&WorkloadsObservation>, cx: &Context<Self>) -> Div {
+    fn header(
+        &self,
+        s: Option<&WorkloadsObservation>,
+        context: header::HeaderContext,
+        cx: &Context<Self>,
+    ) -> Div {
         let m = *materials(cx);
         let (summary, detail) = match s {
             None => ("Analysis".to_owned(), String::new()),
@@ -1122,14 +1127,14 @@ impl Panel {
         } else {
             "Pause All Analysis"
         };
-        header::panel_header()
+        header::controls()
             .child(
                 header::summary(summary.clone(), &m)
                     .id("analysis-summary")
                     .role(Role::Label)
                     .aria_value(summary),
             )
-            .child(header::detail(detail, &m))
+            .child(context.detail(detail, &m))
             .child(
                 header::icon_button("analysis-pause-all")
                     .icon(
@@ -1222,7 +1227,7 @@ impl Panel {
                 .id(id)
                 .role(Role::Heading)
                 .aria_label(label.to_owned())
-                .pt(px(size::SECTION - size::GAP))
+                .pt(px(crate::theme::metrics().section - size::GAP))
                 .text_size(px(size::LABEL))
                 .text_color(m.text_faint)
                 .child(label.to_owned())
@@ -1258,7 +1263,7 @@ impl Panel {
                 body = body.child(self.attention(w, cx));
             }
         }
-        body.child(div().h(px(size::SECTION)))
+        body.child(div().h(px(crate::theme::metrics().section)))
             .child(self.storage(s, cx))
     }
 
@@ -1402,7 +1407,7 @@ impl Panel {
     }
 }
 
-impl Render for Panel {
+impl Render for AnalysisPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
         let state = self.workloads.as_ref().map(|(o, _)| o.read(cx).state());
@@ -1446,7 +1451,6 @@ impl Render for Panel {
             .bg(m.canvas)
             .text_size(px(size::TEXT_SMALL))
             .text_color(m.text_muted)
-            .child(self.header(snapshot, cx))
             .child(
                 v_flex()
                     .id("analysis-content")
@@ -1471,7 +1475,7 @@ impl Render for Panel {
     }
 }
 
-impl PaneContent for Entity<Panel> {
+impl PanelContent for Entity<AnalysisPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1483,6 +1487,17 @@ impl PaneContent for Entity<Panel> {
     }
     fn title(&self, _: &App) -> SharedString {
         TYPE.title.into()
+    }
+    fn header(
+        &self,
+        context: header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        Some(self.update(cx, |p, cx| {
+            let snapshot = p.snapshot(cx);
+            p.header(snapshot, context, cx).into_any_element()
+        }))
     }
     fn set_presented(&self, value: bool, cx: &mut App) {
         self.update(cx, |p, cx| {

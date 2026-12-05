@@ -110,8 +110,8 @@ def journey(exe, test_exe, output):
         capture(hwnd, whole)
         slices(whole, output, scale, 1440, 900, 140)
         results["menus"] = {
-            "workspace": open_menu(process, hwnd, output, "workspace", "Workspace"),
-            "panels": open_menu(process, hwnd, output, "panels", "Workspace", submenu="Panels"),
+            "workspace": open_menu(process, hwnd, output, "workspace", "Dekzer menu"),
+            "panels": open_menu(process, hwnd, output, "panels", "Dekzer menu", submenu="Panels"),
             "panel": open_menu(process, hwnd, output, "panel", "Panel menu"),
             "go": open_menu(process, hwnd, output, "go", "Panel menu", submenu="Go"),
             "view": open_menu(process, hwnd, output, "view", "View · Tracks"),

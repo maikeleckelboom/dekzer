@@ -1,5 +1,5 @@
 //! Native listening history and statistics panels.
-use super::{PaneContent, PanelType, Router, Services};
+use super::{PanelContent, PanelType, Router, Services};
 use crate::{
     audio::Command,
     catalog::CatalogEvent,
@@ -537,7 +537,7 @@ impl Render for History {
                             .accessibility_label("Listening occurrences")
                             .bordered(false)
                             .stripe(false)
-                            .header_row_height(px(size::HEADER))
+                            .header_row_height(px(crate::theme::metrics().header))
                             .with_size(gpui_kit::component::Size::Size(px(28.))),
                     ),
             )
@@ -664,7 +664,7 @@ impl TableDelegate for HistoryTable {
     }
 }
 
-impl PaneContent for Entity<History> {
+impl PanelContent for Entity<History> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1184,7 +1184,7 @@ fn ranking(
         }))
 }
 
-impl PaneContent for Entity<Stats> {
+impl PanelContent for Entity<Stats> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

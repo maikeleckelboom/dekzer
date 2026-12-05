@@ -34,7 +34,8 @@ def until(description, check):
 
 
 def dialog(process):
-    hwnd = click(process, "Workspace", role="Button")
+    """Audio Output… in the Dekzer menu opens Settings at its Audio page."""
+    hwnd = click(process, "Dekzer menu", role="Button")
     click(process, "Audio Output…")
     wait_for(process, DEFAULT, role="RadioButton")
     return hwnd
@@ -113,7 +114,7 @@ def journey(exe, output):
         click(process, endpoint, role="RadioButton")
         wait_for(process, f"Active output: {endpoint}")
         until("explicit policy write", lambda: saved().get("output") == explicit)
-        click(process, "Done", role="Button")
+        click(process, "Back to Workspace", role="Button")
         wait_for(process, "Play", role="Button")
     except BaseException:
         if (hwnd := find_window(process.pid)):
@@ -136,7 +137,7 @@ def journey(exe, output):
             hwnd = dialog(process)
             assert selected(hwnd, selection), selection
             choose_key(hwnd, DEFAULT, 0x20)
-            click(process, "Done", role="Button")
+            click(process, "Back to Workspace", role="Button")
         finally:
             close(process)
     assert saved()["output"] == "system_default"

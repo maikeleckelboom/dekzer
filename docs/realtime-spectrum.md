@@ -1,6 +1,6 @@
 # Real-time spectrum and stereo measurements
 
-Open **Workspace → New Spectrum** in the title bar. Use the sliders button inside a Spectrum panel to choose its channels, presentation, frequency range, resolution and refresh rate. Drag a tab to another group or to a panel edge to create a split. Each instance saves its settings with its dock placement. The thin gray trace or horizontal marker shows the held peak.
+Open **Panels → New Spectrum** in the Dekzer menu. Use the sliders button inside a Spectrum panel to choose its channels, presentation, frequency range, resolution and refresh rate. Drag a tab to another group or to a panel edge to create a split. Each instance saves its settings with its dock placement. The thin gray trace or horizontal marker shows the held peak.
 
 ## Signal path and ownership
 
