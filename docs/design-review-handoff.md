@@ -134,7 +134,7 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 - A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a schema version and a conversion of existing profiles.
 
-- The divider-tracking and dock journeys were not rerun. `qualify_divider_tracking.py` and `qualify_music_browser.py` now use the mouse history buttons and the breadcrumb as their anchor.
+- The unified shell reran the dock, region and divider journeys and corrected them for the integrated headers. Its [handoff](unified-shell.md#handoff) records the results.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
 - Tree headings and the Releases table were addressed by the [musical hierarchy](musical-hierarchy.md) work.
 - Physical 96 and 120 DPI displays remain unverified.

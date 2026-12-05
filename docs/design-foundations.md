@@ -36,7 +36,7 @@ Analyzer and Waveform panels build their header row from [`panels::header`](../s
 
 ## Shell
 
-There is no title bar. The panes that meet the window's top edge form its top row, and their free header space is the native caption: dragging moves the window, double-clicking maximizes it and Snap layouts open from Maximize. Two corner clusters belong to the shell and lie over the panes. The leading corner holds the application menu (**Dekzer menu**) and the left dock button. The trailing corner holds Library search (Ctrl+K), the right dock button and the caption buttons. The pane under a corner reserves the cluster's width in its header. The two dock buttons mirror each other and show their state by the strength of their icon. [Unified shell](unified-shell.md)
+There is no title bar. The panes that meet the window's top edge form its top row, and their free header space is the native caption: dragging moves the window, double-clicking maximizes it and Snap layouts open from Maximize. Two corner clusters belong to the shell and lie over the panes. The leading corner holds the application menu (**Dekzer menu**) and the left dock button. The trailing corner holds Library search (Ctrl+K), the right dock button and the caption buttons. The pane under a corner reserves the cluster's width in its header; a tab strip that would then hide tabs moves to a row of its own below the caption. The two dock buttons mirror each other and show their state by the strength of their icon. [Unified shell](unified-shell.md)
 
 Settings (Ctrl+,) takes the workspace's place below the top row while the player stays. Back or Escape returns to the workspace as it was, with focus in the pane that held it.
 

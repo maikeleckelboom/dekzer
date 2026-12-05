@@ -46,6 +46,7 @@ The window has no title bar. The workspace runs edge to edge and its top row is 
 - Headers, tab strips and panel toolbars share one height, `header`, so edges line up across the window.
 - Panels that name themselves through their controls (the Music Browser's location) show those controls as their identity.
 - A panel's controls fit the room its header gives them (`HeaderContext::available`), dropping their least important parts first. When fewer than 100 px remain beside the name, as in a narrow dock or under a corner cluster, the controls take a row of their own below the name, as they do below a tab strip. The name stays whole and no control slides under a corner.
+- A pane under a corner cluster gives the cluster its part of the top row. When that would hide some of a tab strip's tabs, as in a 300 px trailing dock holding Queue and Artwork, the strip takes a row of its own the full width of the pane, below a band that stays the window's caption. A single panel's identity stays in the top row.
 
 ## Docks
 
@@ -105,8 +106,35 @@ The `Player` is today's single deck: playback entity, queue and transport. The t
 
 ## Handoff
 
-- Branch `code/unified-shell`, worktree `.claude/worktrees/unified-shell`, based on `main` `b4cfca0`.
-- Baseline captures: `C:\dev\dekzer-mission-evidence\unified-shell\baseline-workspaces`, made with the `main` qualification build kept in `baseline-bin`.
-- Done: vocabulary (`7dbf8c9`), density (`e3a485f`), integrated chrome and tab fitting (`5ee100b`), slider-first transport with evidence on demand (`a4cb1de`), Settings destination (`6ed3501`).
-- Evidence: `after-chrome`, `after-transport`, `after-transport-waveform`, `transport-journey` (12/12) and `settings-journey` (24/24) under the evidence directory. Qualification binaries come from `--features qualification` in `C:\dev\dekzer\target-qualification`; `--qualify-silent` exits 2 without it.
-- Next: whole-app refinement (artwork viewer header, narrow pane headers), then integration qualification, documentation and the owner review. Do not merge.
+- Branch `code/unified-shell`, worktree `.claude/worktrees/unified-shell`, based on `main` `b4cfca0`. It is for owner review. It is not pushed and not merged.
+- Commits: vocabulary `7dbf8c9`, density `e3a485f`, integrated chrome and tab fitting `5ee100b`, slider-first transport `a4cb1de`, Settings `6ed3501`, narrow-pane controls row `c656eaf`, browser minimum at every density `9a0abe4`, Clippy types `cf0236e`, specifications `149b7b6`, tab strip below a corner `ba40a0c1dd0012a65584ab512c36d04c8280fc0d`, dock journeys `855787c`, and this handoff.
+- The evidence is in `C:\dev\dekzer-mission-evidence\unified-shell`:
+  - Baseline captures are in `baseline-workspaces`, from the `main` qualification build in `baseline-bin`.
+  - `comparison` holds before-and-after sheets of Listening, Library and Analysis at 1440 and 1100 px, at 144 DPI.
+  - `final-bin` is the qualification build of `855787c`, and `release-bin` is the production build of the same revision. Each folder has a `revision.txt` with the SHA-256.
+- Local checks on `855787c`:
+  - `cargo test --workspace --locked` passed. Dekzer ran 373 tests with 31 ignored, and every workspace crate passed.
+  - Warnings-denied Clippy across all targets and features passed.
+  - `cargo fmt --check`, `tools/check_names.py`, `typos` and the tool unit tests passed.
+  - `cargo build --locked --release` passed.
+- Native journeys on `855787c` ran on a private desktop with silent output. Results are in `final-journeys`:
+  - Workspace captures with their toolbar, split, keyboard and tab-arrow journeys, and the overview-waveform captures, passed at 144 DPI.
+  - Transport passed 12 of 12 and Settings 24 of 24.
+  - Artwork association, audio output, the dock journey (16 of 16) and the regions journey (13 of 13) passed. These four ran at 96 DPI on 1024 × 768 after the display changed during the run.
+- The divider journey passed on `cf0236e` at 144 DPI, with exact painted and UIA tracking and default docks of 232 and 300 px. On `855787c` it could not reach its 1440 px window on the 1024 × 768 display, and both failed runs are kept. The tab strip change does not apply to its layout. On `main` its multi-slot expectation already failed. The journey now expects the left dock to keep its width.
+- Qualification builds need `--features qualification` in `C:\dev\dekzer\target-qualification`. Without it, `--qualify-silent` exits with code 2.
+
+### Limitations
+
+- In narrow center panes, tabs truncate to their compact width ("Spectro…", "Spectru…") before the switcher takes over.
+- The decisions to give controls their own row or move a tab strip below a corner are made in layout. They take effect from the next frame, so one frame after a resize can show the previous arrangement.
+- Real pointer input has not verified caption drag, double-click maximize or Snap. The journeys address controls through UI Automation.
+- The Kit Settings component places a page's reset button at the far right. Space does not play or pause while Settings is open, because it belongs to the focused control there.
+- Switching to the overview waveform shows a progressive grey preview while its evidence is prepared.
+- UI Automation does not report the focused control's name, so the focus-return checks observe behavior instead.
+- Physical 96 and 120 DPI displays at full size remain unverified. Only the 1024 × 768 fallback ran at 96 DPI.
+- Multi-deck audio is out of scope; the transport bar and `Player` are shaped for it.
+
+### Next
+
+The owner reviews the branch, the comparison sheets and the captures. Once a 144 DPI display is available again, repeat `qualify_divider_tracking.py` on `855787c`. Merge only with explicit authorization.
