@@ -1703,14 +1703,6 @@ impl Render for Browser {
                     .mx(px(4.))
                     .flex_1()
                     .min_h_0()
-                    .on_prepaint(move |bounds, w, cx| {
-                        crate::table::fit_columns(
-                            &table,
-                            f32::from(bounds.size.width).floor(),
-                            w,
-                            cx,
-                        );
-                    })
                     .capture_key_down(
                         cx.listener(|b, e: &KeyDownEvent, w, cx| b.tree_key_down(e, w, cx)),
                     )
@@ -1727,14 +1719,13 @@ impl Render for Browser {
                         }
                     })
                     // A hierarchy of names: no column headings to label.
-                    .child(
-                        crate::table::browser_table(
-                            &self.tree,
-                            crate::table::row_height(),
-                            "Music tree",
-                        )
-                        .header_row_height(px(0.)),
-                    )
+                    .child(crate::table::browser_table(
+                        &self.tree,
+                        crate::table::row_height(),
+                        px(0.),
+                        "Music tree",
+                        cx,
+                    ))
                     .children(focus_outline(focused, &m)),
             );
         }
@@ -1752,14 +1743,6 @@ impl Render for Browser {
                     .mx(px(4.))
                     .flex_1()
                     .min_h_0()
-                    .on_prepaint(move |bounds, w, cx| {
-                        crate::table::fit_columns(
-                            &table,
-                            f32::from(bounds.size.width).floor(),
-                            w,
-                            cx,
-                        );
-                    })
                     .on_key_down(cx.listener(|b, e: &KeyDownEvent, w, cx| {
                         if e.keystroke.key == "enter"
                             && !e.keystroke.modifiers.modified()
@@ -1770,10 +1753,17 @@ impl Render for Browser {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(
-                        crate::table::browser_table(&self.discs, height, label)
-                            .when(identities, |table| table.header_row_height(px(0.))),
-                    )
+                    .child(crate::table::browser_table(
+                        &self.discs,
+                        height,
+                        px(if identities {
+                            0.
+                        } else {
+                            crate::theme::metrics().heading
+                        }),
+                        label,
+                        cx,
+                    ))
                     .children(focus_outline(focused, &m)),
             );
         }
@@ -1783,7 +1773,6 @@ impl Render for Browser {
             self.open_artwork(cx);
             return view.child(div().flex_1().min_h_0().child(viewer));
         }
-        let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
         if self.table.read(cx).delegate().is_listing() {
             return view.child(crate::table::release_list::surface(cx));
@@ -1820,12 +1809,11 @@ impl Render for Browser {
                 )
                 // Keep the outermost header grips clear of the dock splitters.
                 .mx(px(4.))
-                .on_prepaint(move |bounds, w, cx| {
+                .on_prepaint(move |bounds, w, _| {
                     if let Some(d) = crate::diagnostics::get() {
                         d.browser_prepaints
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
-                    crate::table::fit_columns(&fit, f32::from(bounds.size.width).floor(), w, cx);
                     // A short pane gives the tracks the room a full header
                     // would take.
                     if let Some(header) = header_height {
@@ -1848,7 +1836,9 @@ impl Render for Browser {
                 .child(crate::table::browser_table(
                     &self.table,
                     row_height,
+                    px(crate::theme::metrics().heading),
                     "Track list",
+                    cx,
                 ))
                 .children(focus_outline(focused, &m)),
         )

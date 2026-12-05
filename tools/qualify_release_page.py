@@ -59,6 +59,15 @@ def artwork_pixels(hwnd, bounds):
     return print_window(hwnd).convert("RGB").crop((x + inset, y + inset, x + w - inset, y + h - inset)).tobytes()
 
 
+def check_scrollbar_region(hwnd, dpi):
+    controls = named_controls(hwnd)
+    grid = next(r for r in controls if r["kind"] == "DataGrid" and r["name"] == "Track list")
+    row = next(r for r in controls if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
+    gutter = grid["x"] + grid["width"] - row["x"] - row["width"]
+    # One Kit scrollbar (16 logical pixels) and the standard 8 px gap.
+    assert abs(gutter - 24 * dpi / 96) <= 1, (grid, row, dpi)
+
+
 def stacked_artist(app, hwnd, output):
     rows = named_controls(hwnd)
     row = next(r for r in rows if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
@@ -251,6 +260,7 @@ def journey(exe, test_exe, output):
         assert {"Library", "Files", "Add Music Folder…", "New Playlist"} <= controls
         assert "Add Panel" not in controls and "View · Release layout" not in controls
         until(beside, message="migrated two-column preference uses automatic layout")
+        check_scrollbar_region(hwnd, dpi)
         layout_menu("Off")
         click(app, "Single column")
         until(lambda: not beside(), message="stacked release preference")
@@ -267,6 +277,7 @@ def journey(exe, test_exe, output):
         until(beside, message="unchecking Single column restores the adaptive release")
         resize(hwnd, 720, 840)
         until(lambda: not beside(), message="columns yield to the neighboring pane")
+        check_scrollbar_region(hwnd, dpi)
         stacked_artist(app, hwnd, output)
         resize(hwnd, 1240, 670)
         until(beside, message="adaptive columns return after growing")
