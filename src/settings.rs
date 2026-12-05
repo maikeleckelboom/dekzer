@@ -114,11 +114,23 @@ impl Registry {
                 SettingPage::new(section.title())
                     .icon(section.icon())
                     .default_open(false)
+                    // The page names itself as a heading, set apart from its
+                    // groups by space rather than a rule.
+                    .header_style(
+                        &StyleRefinement::default()
+                            .text_size(px(crate::theme::size::PAGE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .pt(px(28.))
+                            .pb(px(6.))
+                            .border_0(),
+                    )
                     .groups(groups.into_iter().map(|(title, items)| {
                         SettingGroup::new()
                             .max_w(px(MEASURE))
                             .title(title)
-                            .variant(GroupBoxVariant::Normal)
+                            // Each group sits on a raised sheet, so related
+                            // preferences read as one unit.
+                            .variant(GroupBoxVariant::Fill)
                             .items(items)
                     }))
             })

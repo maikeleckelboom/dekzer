@@ -294,31 +294,33 @@ impl Render for SettingsView {
                     .pr(px(chrome::destination_trailing_width()))
                     .gap(px(crate::theme::size::GAP))
                     .items_center()
+                    // The caption and the page list beneath it are one frame
+                    // around the page; no rule divides them.
                     .bg(m.chrome)
-                    .border_b_1()
-                    .border_color(m.line)
                     .window_control_area(WindowControlArea::Drag)
                     // Windows asks which caption area lies under the pointer
                     // before any click arrives, and any Drag area beneath it
                     // answers. A control in a caption row occludes the row,
                     // so its press reaches the control instead of moving
                     // the window.
-                    .child(div().occlude().child(
-                        Button::new("close-settings")
-                            .ghost()
-                            .size(px(metrics.icon_button))
-                            .icon(
-                                Icon::new(IconName::ArrowLeft)
-                                    .size(px(crate::theme::size::ICON))
-                                    .text_color(m.text_muted),
-                            )
-                            .accessibility_label("Back to Workspace")
-                            .tooltip("Back to Workspace · Esc")
-                            .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
-                    ))
+                    .child(
+                        div().occlude().child(
+                            Button::new("close-settings")
+                                .ghost()
+                                .size(px(metrics.icon_button))
+                                .icon(
+                                    Icon::new(IconName::ArrowLeft)
+                                        .size(px(crate::theme::size::ICON))
+                                        .text_color(m.text_muted),
+                                )
+                                .accessibility_label("Back to Workspace")
+                                .tooltip("Back to Workspace · Esc")
+                                .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
+                        ),
+                    )
                     .child(
                         div()
-                            .text_size(px(crate::theme::size::TEXT))
+                            .text_size(px(crate::theme::size::TITLE))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     ),
