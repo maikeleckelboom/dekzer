@@ -98,4 +98,6 @@ The `Player` is today's single deck: playback entity, queue and transport. The t
 
 - Branch `code/unified-shell`, worktree `.claude/worktrees/unified-shell`, based on `main` `b4cfca0`.
 - Baseline captures: `C:\dev\dekzer-mission-evidence\unified-shell\baseline-workspaces`, made with the `main` qualification build kept in `baseline-bin`.
-- Status: direction recorded; implementation in progress.
+- Done: vocabulary (`7dbf8c9`), density (`e3a485f`), integrated chrome and tab fitting (`5ee100b`), slider-first transport with evidence on demand (`a4cb1de`), Settings destination (`6ed3501`).
+- Evidence: `after-chrome`, `after-transport`, `after-transport-waveform`, `transport-journey` (12/12) and `settings-journey` (24/24) under the evidence directory. Qualification binaries come from `--features qualification` in `C:\dev\dekzer\target-qualification`; `--qualify-silent` exits 2 without it.
+- Next: whole-app refinement (artwork viewer header, narrow pane headers), then integration qualification, documentation and the owner review. Do not merge.
