@@ -2998,13 +2998,24 @@ impl TableDelegate for MusicTable {
             Contents::Library(_) => Icon::new(IconName::Music2),
             _ => Icon::new(IconName::FolderOpen),
         };
+        // Rows still on their way show the work, not an empty place.
+        let pending = self.is_loading()
+            || self
+                .browser
+                .upgrade()
+                .is_some_and(|b| b.read(cx).indexing(cx));
         gpui_kit::component::v_flex()
             .size_full()
             .items_center()
             .justify_center()
             .gap(px(8.))
             .px(px(24.))
-            .when(!self.empty.is_empty() && !self.is_loading(), |d| {
+            .when(pending, |d| {
+                d.child(
+                    crate::activity::Activity::running("table-loading", "Loading tracks").large(),
+                )
+            })
+            .when(!self.empty.is_empty() && !pending, |d| {
                 d.child(icon.size(px(24.)).text_color(m.text_faint)).child(
                     div()
                         .id("empty-table-message")
@@ -3029,7 +3040,7 @@ impl TableDelegate for MusicTable {
                         }),
                 )
             })
-            .when(self.offer_library, |d| {
+            .when(self.offer_library && !pending, |d| {
                 d.child(
                     Button::new("add-music-folder")
                         .outline()

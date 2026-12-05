@@ -708,7 +708,7 @@ impl LibraryPanel {
                 continue;
             }
             let path = c.root.path.clone();
-            let status = c.status.clone();
+            let status = c.status;
             let tip = (!c.online).then(|| format!("{} is not available", path.display()));
             let this = cx.weak_entity();
             let router = self.router.clone();
@@ -739,17 +739,7 @@ impl LibraryPanel {
             )
             .when(!c.online, |d| d.opacity(0.45))
             .when_some(status.filter(|_| scanning), |d, status| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(crate::theme::size::label()))
-                        .text_color(m.text_faint)
-                        .child(if status.starts_with("Reading") {
-                            "Reading"
-                        } else {
-                            "Scanning"
-                        }),
-                )
+                d.child(status.activity(("collection-activity", id as usize)))
             })
             .when_some(tip, |d, tip| {
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
