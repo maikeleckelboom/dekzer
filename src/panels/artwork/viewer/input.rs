@@ -5,11 +5,9 @@
 //! of the full-window view it closes that view. Releasing outside the stage
 //! or the window, losing capture or focus ends the press without a click.
 //!
-//! Windows reports a wheel and a precision touchpad alike, as lines. A whole
-//! notch on the vertical axis is a wheel, which zooms gently at the pointer;
-//! anything finer, or sideways, is a touchpad, which moves the sequence or
-//! pans a zoomed image as a drag does. Ctrl with either, which is also how a
-//! pinch arrives, zooms in proportion.
+//! At Fit a wheel notch steps along the sequence. Fine scrolling carries
+//! it continuously. Both pan a magnified image. Ctrl+wheel and pinch
+//! magnify at the pointer.
 use super::{ArtworkViewer, Gesture, Pressing, ViewerEvent};
 use crate::{
     artwork::edition::{View, Zoom},
@@ -25,8 +23,6 @@ const DRAG_THRESHOLD: f32 = 4.;
 const FLICK: f32 = 420.;
 /// How much of the pointer's recent path measures its speed.
 const VELOCITY_WINDOW: Duration = Duration::from_millis(90);
-/// One wheel notch zooms by this factor.
-const WHEEL_ZOOM: f32 = 1.07;
 /// Proportional zoom per line of a Ctrl wheel or pinch.
 const PINCH_ZOOM: f32 = 0.06;
 /// A key press zooms by this factor.
@@ -270,7 +266,7 @@ impl ArtworkViewer {
     }
 
     pub(super) fn wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.edition.is_none() {
+        if self.edition.is_none() || self.stage.gesture.is_some() {
             return;
         }
         let now = Instant::now();
@@ -290,10 +286,14 @@ impl ArtworkViewer {
                 let whole =
                     lines.x == 0. && notches != 0. && (notches - notches.round()).abs() < 0.001;
                 let touchpad = self.stage.touchpad_until.is_some_and(|until| now < until);
-                if whole && !touchpad {
-                    self.zoom(Some(WHEEL_ZOOM.powf(notches)), Some(e.position), cx);
+                if whole && !touchpad && self.stage.view.is_fit() {
+                    if self.count() > 1 {
+                        self.step(-notches.round() as isize, cx);
+                    }
                 } else {
-                    self.stage.touchpad_until = Some(now + TOUCHPAD_HOLD);
+                    if !whole {
+                        self.stage.touchpad_until = Some(now + TOUCHPAD_HOLD);
+                    }
                     self.scroll_by((lines.x * LINE, lines.y * LINE), cx);
                 }
             }

@@ -269,7 +269,7 @@ struct Stage {
     /// A touchpad scroll settles on the nearest image once it pauses.
     scroll_settle: Option<Task<()>>,
     /// Scrolling counts as a touchpad until then, so a whole-notch event in
-    /// the middle of a swipe does not zoom.
+    /// the middle of a swipe continues moving the sequence.
     touchpad_until: Option<Instant>,
     zoomed_at: Option<Instant>,
     error: Option<(usize, String)>,
@@ -292,6 +292,7 @@ pub(crate) struct ArtworkViewer {
     edition: Option<Arc<Edition>>,
     status: Status,
     opening: Option<Task<()>>,
+    refresh_pending: bool,
     generation: Ticket,
     current: usize,
     start: Start,
@@ -332,6 +333,7 @@ impl ArtworkViewer {
             edition: None,
             status: Status::Idle("".into()),
             opening: None,
+            refresh_pending: false,
             generation: Ticket::default(),
             current: 0,
             start: Start::Front,
@@ -455,6 +457,7 @@ impl ArtworkViewer {
                 self.opening = None;
                 self.request = Some(Request::Subject(subject));
                 self.start = Start::Front;
+                self.refresh_if_pending(cx);
             }
             self.association = association;
             cx.notify();
@@ -534,6 +537,7 @@ impl ArtworkViewer {
     pub fn clear(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.generation.next();
         self.opening = None;
+        self.refresh_pending = false;
         self.request = None;
         self.arrangement = None;
         self.subject = None;
@@ -548,6 +552,7 @@ impl ArtworkViewer {
     }
 
     fn load(&mut self, request: Request, keep: bool, cx: &mut Context<Self>) {
+        self.refresh_pending = false;
         let ticket = self.generation.clone();
         let generation = ticket.next();
         if !keep {
@@ -574,7 +579,10 @@ impl ArtworkViewer {
             notice.await;
             let _ = alive.update(cx, |_, cx| cx.notify());
             let opened = open.await;
-            let _ = this.update(cx, |v, cx| v.opened(generation, opened, cx));
+            let _ = this.update(cx, |v, cx| {
+                v.opened(generation, opened, cx);
+                v.refresh_if_pending(cx);
+            });
         }));
         cx.notify();
     }
@@ -607,7 +615,17 @@ impl ArtworkViewer {
                         front,
                     } if same_release(&previous) => {
                         if self.same_items(&edition) {
-                            // The same release as shown: keep everything.
+                            // Keep the camera and page. A changed binding needs new
+                            // delivery slots, including retries of failed renditions.
+                            if self
+                                .edition
+                                .as_ref()
+                                .and_then(|e| e.gallery.binding.as_ref())
+                                != edition.gallery.binding.as_ref()
+                            {
+                                self.release_stage(cx);
+                                self.stage.error = None;
+                            }
                             self.subject = Some(subject);
                             self.status = Status::Ready;
                             self.edition = Some(Arc::new(edition));
@@ -677,10 +695,23 @@ impl ArtworkViewer {
         self.sync_slideshow(cx);
     }
 
+    fn refresh_if_pending(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_pending && self.opening.is_none() {
+            self.refresh(cx);
+        }
+    }
+
     /// Saved edits or a rescan changed what the open release shows. A
     /// release that could not open, such as one whose collection was still
     /// being scanned, is tried again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        // A catalog notification can arrive while a different release is
+        // opening. Observe the installed result once the current read settles.
+        if self.opening.is_some() {
+            self.refresh_pending = true;
+            return;
+        }
+        self.refresh_pending = false;
         let Some(edition) = self.edition.clone() else {
             if let (Status::Failed(_), Some(request)) = (&self.status, self.request.clone()) {
                 self.load(request, false, cx);
@@ -736,6 +767,7 @@ impl ArtworkViewer {
                         }
                     }
                 }
+                v.refresh_if_pending(cx);
             });
         }));
     }
@@ -796,6 +828,7 @@ impl ArtworkViewer {
                     }
                     Err(error) => window.push_notification(format!("{error:#}"), cx),
                 }
+                v.refresh_if_pending(cx);
             });
         }));
     }
@@ -1270,6 +1303,7 @@ impl ArtworkViewer {
                     self.stage.track = None;
                 }
                 if item == current {
+                    self.stage.error = None;
                     self.strip_ready = true;
                 }
             }
