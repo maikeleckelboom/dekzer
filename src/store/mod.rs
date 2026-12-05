@@ -355,6 +355,19 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+    /// Sets the library display name without touching the registered path.
+    pub fn rename_root(&mut self, id: RootId, name: &str) -> Result<()> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "A collection needs a name");
+        anyhow::ensure!(
+            self.db
+                .execute("UPDATE roots SET name=?1 WHERE id=?2", params![name, id])?
+                == 1,
+            "Collection is unavailable"
+        );
+        Ok(())
+    }
+
     /// Registers a folder. Collections may not overlap.
     pub fn add_root(&mut self, path: &Path) -> Result<RootId> {
         let text = path
