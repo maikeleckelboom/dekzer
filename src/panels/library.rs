@@ -815,7 +815,7 @@ impl Render for LibraryPanel {
             .key_context("Library")
             .track_focus(&self.focus)
             .size_full()
-            .bg(m.chrome)
+            .bg(m.canvas)
             // A folder from Files, anywhere over the panel, joins the library.
             .drag_over::<DraggedFolder>(move |d, _, _, _| d.bg(m.accent.opacity(0.06)))
             .on_drop(move |d: &DraggedFolder, _, cx| add_folder(&catalog, d.path.clone(), cx))

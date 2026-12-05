@@ -47,6 +47,8 @@ pub const TAB_X: f32 = 14.;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;
+/// How far a tab's pointer fill stands in from the strip's edges.
+const TAB_FILL_INSET: f32 = 5.;
 /// The grip that stands for a panel whose controls name it.
 const HANDLE: f32 = 22.;
 /// The space between a pane's identity and its controls.
@@ -78,9 +80,6 @@ pub struct SkinState {
     /// The panes whose tab strip moved below a corner cluster onto a row of
     /// its own, as their strip's last layout decided.
     strip_below: RefCell<HashSet<NodeId>>,
-    /// The layout nodes in the docks, whose panels rest on the chrome
-    /// surface. The workspace keeps this current with the layout.
-    docked: RefCell<HashSet<NodeId>>,
     /// The panes that make up the window's top row.
     top: RefCell<TopRow>,
     /// Whether the main area holds no panel, so it offers to open one.
@@ -138,34 +137,22 @@ impl SkinState {
             widths: RefCell::default(),
             own_row: RefCell::default(),
             strip_below: RefCell::default(),
-            docked: RefCell::default(),
             top: RefCell::default(),
             center_empty: Cell::new(false),
             empty_docks: Cell::new([false; 2]),
         })
     }
-    /// Follows the layout: which panes are docked, which make up the top
-    /// row, and which regions are empty.
+    /// Follows the layout: which panes make up the top row, and which
+    /// regions are empty.
     /// Returns whether anything a header draws changed.
-    pub fn set_layout(
-        &self,
-        docked: HashSet<NodeId>,
-        top: TopRow,
-        center_empty: bool,
-        empty_docks: [bool; 2],
-    ) -> bool {
-        let changed = *self.docked.borrow() != docked
-            || *self.top.borrow() != top
+    pub fn set_layout(&self, top: TopRow, center_empty: bool, empty_docks: [bool; 2]) -> bool {
+        let changed = *self.top.borrow() != top
             || self.center_empty.get() != center_empty
             || self.empty_docks.get() != empty_docks;
-        *self.docked.borrow_mut() = docked;
         *self.top.borrow_mut() = top;
         self.center_empty.set(center_empty);
         self.empty_docks.set(empty_docks);
         changed
-    }
-    fn in_dock(&self, node: NodeId) -> bool {
-        self.docked.borrow().contains(&node)
     }
     /// Whether a pane's header is part of the window's caption.
     fn caption(&self, node: NodeId) -> bool {
@@ -415,11 +402,8 @@ impl TabGroupRenderer for Tabs {
         let header = px(crate::theme::metrics().header);
         let caption = self.state.caption(node);
         let (lead, trail) = self.state.reserves(Corner::Pane(node));
-        let surface = if self.state.in_dock(node) {
-            m.chrome
-        } else {
-            m.canvas
-        };
+        // A panel rests on the same surface wherever it is placed.
+        let surface = m.canvas;
         let state = self.state.clone();
         if !several {
             return pane_header(group, tabs[0], editing.is_some(), &state, window, cx);
@@ -525,7 +509,7 @@ impl TabGroupRenderer for Tabs {
                 .h(header)
                 .flex_shrink_0()
                 .items_center()
-                .bg(m.tab_well)
+                .bg(m.chrome)
                 .when(caption && !below, |d| {
                     d.window_control_area(WindowControlArea::Drag)
                 })
@@ -560,7 +544,7 @@ impl TabGroupRenderer for Tabs {
                             .w_full()
                             .h(header)
                             .flex_shrink_0()
-                            .bg(m.tab_well)
+                            .bg(m.chrome)
                             .when(caption, |d| d.window_control_area(WindowControlArea::Drag)),
                     )
                     .child(strip)
@@ -593,7 +577,7 @@ impl TabGroupRenderer for Tabs {
             .flatten()
             .and_then(|pane| {
                 let width = self.state.row_width(node);
-                controls_row(&pane, self.state.in_dock(node), width, window, cx)
+                controls_row(&pane, width, window, cx)
             });
         v_flex()
             .id("tab-content")
@@ -669,11 +653,7 @@ fn pane_header(
     let header = px(crate::theme::metrics().header);
     let caption = state.caption(node);
     let (lead, trail) = state.reserves(Corner::Pane(node));
-    let surface = if state.in_dock(node) {
-        m.chrome
-    } else {
-        m.canvas
-    };
+    let surface = m.canvas;
     let pane = panel_of(&group.panels()[ix]);
     let style = if !renaming
         && pane
@@ -786,7 +766,6 @@ fn panel_controls(
 /// The shown panel's controls below a strip of several tabs.
 fn controls_row(
     pane: &Entity<Panel>,
-    docked: bool,
     width: Option<f32>,
     window: &mut Window,
     cx: &mut App,
@@ -804,7 +783,7 @@ fn controls_row(
             .flex_shrink_0()
             .pl(px(crate::theme::size::INSET))
             .items_center()
-            .bg(if docked { m.chrome } else { m.canvas })
+            .bg(m.canvas)
             .child(controls)
             .into_any_element(),
     )
@@ -1029,10 +1008,12 @@ fn tab(
         .aria_selected(selected)
         .when(!editing, |d| tabs::keyboard_tab(d, group, ix, selected, cx))
         .relative()
-        // A flat block the full height of the strip. Selected, it takes its
-        // panel's surface and continues straight into it; otherwise it rests
-        // on the recess, and the pointer lifts it halfway toward the surface.
-        // As a pane's identity it already rests on that surface.
+        // A block the full height of the strip. Selected, it takes its
+        // panel's surface and continues straight into it, its upper corners
+        // rounded like a sheet lifted from the recess. Otherwise it rests on
+        // the recess with a quieter label, and the pointer shows an inset
+        // fill within it rather than lifting the whole block. As a pane's
+        // identity it already rests on its panel's surface.
         .h(px(crate::theme::metrics().header))
         .w(width)
         .min_w_0()
@@ -1042,24 +1023,38 @@ fn tab(
         // Reserved for the keyboard focus outline.
         .border_1()
         .border_color(transparent_black())
+        .when(strip, |d| d.rounded_t(px(crate::theme::size::RADIUS)))
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
         .font_weight(FontWeight::MEDIUM)
-        // The browser that Library and Files open into keeps a
-        // full-strength label while the listener works elsewhere.
+        // Three distinct steps: the panel in use, the panel each other pane
+        // shows, and the panels waiting behind them. The browser that
+        // Library and Files open into keeps a full-strength label while the
+        // listener works elsewhere.
         .text_color(if selected && (active_pane || active_browser || !strip) {
             m.text
+        } else if selected {
+            m.text.opacity(0.8)
         } else {
-            m.text_muted
+            m.text_faint
         })
         .when(strip && selected, |d| d.bg(surface))
-        .when(strip && !selected, |d| {
-            d.hover(|d| {
-                d.bg(m.tab_well.blend(surface.opacity(0.5)))
-                    .text_color(m.text)
-            })
+        .when(!(strip && selected), |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(TAB_FILL_INSET))
+                    .bottom(px(TAB_FILL_INSET))
+                    .left(px(TAB_FILL_INSET / 2.))
+                    .right(px(TAB_FILL_INSET / 2.))
+                    .rounded(px(crate::theme::size::RADIUS))
+                    .invisible()
+                    .bg(m.hover)
+                    .group_hover(hover_group.clone(), |d| d.visible()),
+            )
+            .hover(|d| d.text_color(m.text))
         })
-        .when(!strip, |d| d.cursor_grab().hover(|d| d.bg(m.hover)))
+        .when(!strip, |d| d.cursor_grab())
         .child(label_element)
         // Keep hover geometry stable. In overflow the tab menu and middle
         // click still close the panel when its label needs this space.

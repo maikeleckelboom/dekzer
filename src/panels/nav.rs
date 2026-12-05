@@ -63,10 +63,14 @@ pub const HEADING_ROW: f32 = 28.;
 /// Space between groups of destinations within a section.
 pub const GROUP_GAP: f32 = 10.;
 
+/// How far a navigation row's fill stands in from the panel's edges.
+pub const ROW_INSET: f32 = 6.;
+
 /// The surface every navigation row shares: height, insets, hover,
-/// selection and keyboard focus. Rows run the full width of the sidebar.
-/// The selected one takes the surface of the browser it opens in, as a
-/// selected tab takes its panel's; the pointer lifts a row halfway there.
+/// selection and keyboard focus. A row's fill stands in from the panel's
+/// edges with rounded ends. The selected destination takes a neutral fill,
+/// quieter than a selected track, because it says where the listener is
+/// rather than what they chose; the pointer lifts a row halfway there.
 pub fn nav_surface(
     id: ElementId,
     label: SharedString,
@@ -81,23 +85,20 @@ pub fn nav_surface(
         .key_context("NavigationRow")
         .focusable()
         .tab_stop(true)
-        .w_full()
         .h(px(crate::theme::metrics().row))
-        // The focus border is part of the edge inset.
-        .pl(px(EDGE - 1.))
-        .pr(px(EDGE - 1.))
+        // The fill's inset and the focus border are part of the edge inset,
+        // so labels keep the sidebar's text edge.
+        .mx(px(ROW_INSET))
+        .pl(px(EDGE - 1. - ROW_INSET))
+        .pr(px(EDGE - 1. - ROW_INSET))
+        .rounded(px(crate::theme::size::RADIUS))
         .gap(px(ICON_GAP))
         .flex_shrink_0()
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
         .text_color(if selected { m.text } else { m.text_muted })
-        .when(selected, |d| d.bg(m.canvas))
-        .when(!selected, |d| {
-            d.hover(|d| {
-                d.bg(m.chrome.blend(m.canvas.opacity(0.5)))
-                    .text_color(m.text)
-            })
-        })
+        .when(selected, |d| d.bg(m.control))
+        .when(!selected, |d| d.hover(|d| d.bg(m.hover).text_color(m.text)))
         // Keyboard focus outlines the row inside a border it always reserves.
         .border_1()
         .border_color(transparent_black())

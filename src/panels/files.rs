@@ -478,9 +478,9 @@ impl FilesPanel {
                 })
                 .pl(px(10. + depth as f32 * INDENT))
                 .pr(px(14.))
-                // As in Library, the selected folder takes the surface of the
-                // browser it opens in, across the full width of the sidebar.
-                .when(selected, |d| d.bg(m.canvas))
+                // As in Library, the selected folder takes a neutral fill.
+                .rounded(px(crate::theme::size::RADIUS))
+                .when(selected, |d| d.bg(m.control))
                 .when(!available, |d| d.opacity(0.45))
                 .child(expander)
                 .child(
@@ -646,7 +646,7 @@ impl Render for FilesPanel {
             .key_context("Files")
             .track_focus(&self.focus)
             .size_full()
-            .bg(m.chrome)
+            .bg(m.canvas)
             .pt(px(4.))
             .on_action(cx.listener(|s, _: &crate::shell::OpenDirectory, w, cx| {
                 let folders = s.folders(cx);

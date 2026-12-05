@@ -507,6 +507,35 @@ pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool)
     info
 }
 
+/// The slot of a cover that is absent, or still on its way. A quiet tile
+/// with a hairline rim and a small disc glyph: it keeps the slot's place
+/// and says what belongs there, without posing as artwork or outweighing
+/// the music around it.
+pub(crate) fn absent_cover(edge: f32, radius: f32, cx: &App) -> gpui_kit::Div {
+    use gpui_kit::{
+        ParentElement, Styled, assets::IconName, component::Icon, div, prelude::FluentBuilder, px,
+    };
+    let m = crate::theme::materials(cx);
+    div()
+        .size(px(edge))
+        .flex_shrink_0()
+        .rounded(px(radius))
+        .bg(m.placeholder())
+        .border_1()
+        .border_color(m.hover)
+        .flex()
+        .items_center()
+        .justify_center()
+        // Below a row's thumbnail size the tile alone keeps the place.
+        .when(edge >= 20., |d| {
+            d.child(
+                Icon::new(IconName::Disc3)
+                    .size(px((edge * 0.3).clamp(12., 22.).round()))
+                    .text_color(m.text_faint.opacity(0.55)),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

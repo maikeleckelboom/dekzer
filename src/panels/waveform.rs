@@ -632,7 +632,8 @@ impl Waveform {
     /// What the deck draws: only the frames a playhead can reach, so audio
     /// of the source beyond them is never shown as if it played next. The
     /// surface's viewport counts from their start.
-    fn surface(&self, track: &WaveTrack) -> Surface {
+    /// The panel's waveform continues the panel's surface.
+    fn surface(&self, track: &WaveTrack, cx: &App) -> Surface {
         let reach = track.navigable.clone();
         let viewport = self.position.viewport;
         Surface {
@@ -643,6 +644,7 @@ impl Waveform {
                 ..viewport
             },
             playable: reach,
+            background: crate::theme::display_code(materials(cx).canvas),
         }
     }
 
@@ -779,7 +781,7 @@ impl Waveform {
             return false;
         }
         let start = crate::diagnostics::begin_stage();
-        let surface = self.surface(&track);
+        let surface = self.surface(&track, cx);
         let Some((bounds, projection)) =
             surface.target_on(layout.bounds, layout.scale, layout.axis)
         else {
@@ -997,7 +999,7 @@ impl Render for Waveform {
             .position
             .update(&track, frame_time(Instant::now()), grabbed);
         let active = self.presented && window.visibility() == WindowVisibility::Visible;
-        let surface = self.surface(&track);
+        let surface = self.surface(&track, cx);
         let shown = self.position.viewport;
         let axis = self.settings.axis();
         let target = self

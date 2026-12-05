@@ -17,13 +17,21 @@ pub struct Surface {
     pub rate: u32,
     pub playable: Range<usize>,
     pub viewport: Viewport,
+    /// The surface the waveform is drawn on, in display codes
+    /// ([`crate::theme::display_code`]). The waveform continues it rather
+    /// than sitting on a plate of its own. Changing it redraws the waveform
+    /// and never touches its evidence.
+    pub background: [u8; 3],
 }
 
 impl Surface {
     fn pixels(&self) -> PixelViewport {
         PixelViewport {
             role: self.role,
-            style: Style::default(),
+            style: Style {
+                background: Some(self.background),
+                ..Style::default()
+            },
             rate: self.rate,
             origin: self.playable.start,
             frames: self.playable.len(),
@@ -159,6 +167,7 @@ mod tests {
             rate: 192_000,
             playable: 0..24_001_123,
             viewport: Viewport::centered(12_000_553., 120. * 192_000.),
+            background: [17, 17, 19],
         };
         let logical = Bounds::new(point(px(25.3), px(39.7)), size(px(711.8), px(217.9)));
         for scale in [1., 1.5, 2.] {
