@@ -14,10 +14,12 @@ Standard is the default density. It is generous enough for long listening sessio
 | Secondary text: artists, durations, status | `TEXT_SMALL` | 13 |
 | Column headings, section and axis labels | `LABEL` | 12 |
 | Prominent single titles, such as Now Playing | `TITLE` | 16 |
+| Settings page title | `PAGE_TITLE` | 20 |
 | Release title | `RELEASE_TITLE` | Up to 24 |
 | Pane headers, tab strips and panel toolbars; the top row is the caption | `metrics().header` | 40 |
 | Table column headings | `metrics().heading` | 30 |
-| Table, tree, queue, Files rows and Library destinations | `metrics().row` | 32 |
+| Table, tree, single-line Queue, Files rows and Library destinations | `metrics().row` | 32 |
+| Queue and History rows below 380 logical px of panel width | `metrics().two_line` | 46 |
 | Library rows led by an identity | `metrics().art_row` | 40 |
 | Standard control | `metrics().control` | 30 |
 | Icon button in a toolbar or header | `metrics().icon_button` | 30 |

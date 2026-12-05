@@ -3,8 +3,9 @@
 Seeds the reference fixture library, then opens complete compositions:
 ordinary listening with a narrow Queue dock, release browsing, an artwork
 workspace, an analytical workspace with horizontal and vertical waveforms,
-several Music Browsers, the overview transport and Settings. Each is captured
-while the fixture plays silently, at an ordinary and a narrow window, and
+several Music Browsers, the overview transport and Settings. Playback scenes
+require an active silent transport. The absent-cover page is captured at rest.
+Captures use an ordinary and a narrow window, and
 listening also at every density. `--music <folder>` adds a composition that
 browses that folder read-only, for realistic titles and artwork.
 
@@ -12,6 +13,7 @@ browses that folder read-only, for realistic titles and artwork.
 """
 import argparse
 import json
+import sqlite3
 import sys
 import time
 import traceback
@@ -20,9 +22,9 @@ from pathlib import Path
 from capture_interface import modified_key
 from capture_reference_workspaces import (browser, capture, launch, named_controls, play, resize, seed,
                                           settings, split)
-import capture_reference_workspaces as reference
 from private_desktop import run
-from qualify_music_browser import close, panel, tabs, wait_for
+from qualify_identities import until
+from qualify_music_browser import click, close, panel, right_click, tabs, wait_for
 
 
 def docked(placement, size, *children, active=0):
@@ -30,7 +32,7 @@ def docked(placement, size, *children, active=0):
     return dict(panel=group, placement=placement, size=size, open=True)
 
 
-def compositions(root, expanded, music, release, archive):
+def compositions(root, expanded, music, albums):
     library_dock = docked("left", 232, panel("library", 2), panel("files", 3))
     queue_dock = docked("right", 280, panel("queue", 10), panel("history", 11))
     spaces = {
@@ -42,12 +44,12 @@ def compositions(root, expanded, music, release, archive):
             left=library_dock, right=docked("right", 340, panel("artwork", 12), panel("queue", 10))),
         # A release page with artwork, and one without.
         "release": dict(
-            center=split(0, [900], tabs(panel("browser", 1, current=dict(location=dict(Folder=release), mode="tracks",
-                                                                        query="")))),
+            center=split(0, [900], tabs(browser(1, root, "tracks", location=dict(
+                Release=dict(root=root, id=albums["Live Set (CD1)"], title="Live Set"))))),
             left=library_dock, right=queue_dock),
         "absent": dict(
-            center=split(0, [900], tabs(panel("browser", 1, current=dict(location=dict(Folder=archive),
-                                                                        mode="tracks", query="")))),
+            center=split(0, [900], tabs(browser(1, root, "tracks", location=dict(
+                Album=dict(root=root, id=albums["Archive"], title="Archive"))))),
             left=library_dock, right=queue_dock),
         "browsers": dict(
             center=split(0, [520, 520],
@@ -87,28 +89,31 @@ def workspace(space, timeline="slider", density="standard"):
 
 
 def shoot(exe, output, profile, name, record, sizes, labels, results):
-    # The reference launcher writes its own workspace record; give it ours.
-    reference_settings = reference.settings
-    reference.settings = lambda center: record
-    try:
-        process = launch(exe, profile, record["layout"]["center"], "native")
-    finally:
-        reference.settings = reference_settings
+    process = launch(exe, profile, record["layout"]["center"], "native", workspace=record)
     try:
         hwnd = wait_for(process, None, timeout=20)
         time.sleep(1.5)
         for i, (width, height) in enumerate(sizes):
             results.setdefault("dpi", resize(hwnd, width, height))
-            resize(hwnd, width, height)
             time.sleep(0.8)
-            if i == 0 and labels:
-                try:
+            if i == 0:
+                if name == "releases":
+                    _, row = wait_for(process, "Live Set")
+                    right_click(hwnd, row)
+                    click(process, "Play Release")
+                    results[f"{name}-played"] = "Live Set"
+                elif name == "release":
+                    label = until(lambda: next((c["name"] for c in named_controls(hwnd)
+                                                if "Chapter 05" in c["name"] and c["kind"] == "DataItem"), None),
+                                  message="Chapter 05 on the release page")
+                    results[f"{name}-played"] = play(process, [label])
+                elif labels:
                     results[f"{name}-played"] = play(process, labels)
-                except RuntimeError as error:
-                    results[f"{name}-played"] = str(error)
                 time.sleep(3.5)
             else:
                 time.sleep(1.2)
+            if labels or name == "releases":
+                wait_for(process, "Pause", role="Button")
             capture(hwnd, output / f"{name}-{width}.png")
         return process, hwnd
     except BaseException:
@@ -127,11 +132,15 @@ def journey(exe, test_exe, output, only, music):
     archive = profile / "Reference Library" / "Archive"
     (archive / "cover.jpg").unlink()
     results = {}
-    spaces = compositions(root, expanded, music, str(archive.parent / "Live Set" / "CD 1"), str(archive))
+    with sqlite3.connect(profile / "library.sqlite3") as db:
+        albums = dict(db.execute("SELECT title, id FROM albums WHERE root_id = ?", (root,)))
+    spaces = compositions(root, expanded, music, albums)
     for name, space in spaces.items():
         if only and name not in only:
             continue
-        labels = FIXTURE if name != "music" else []
+        # The absent-cover page is an idle artwork reference. The optional
+        # music composition browses the supplied folder without playing it.
+        labels = [] if name in {"releases", "absent", "music"} else FIXTURE
         process, hwnd = shoot(exe, output, profile, name, workspace(space), [WIDE, NARROW], labels, results)
         if name == "listening":
             # Settings, entered and left with the physical layout in place.

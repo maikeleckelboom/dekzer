@@ -31,8 +31,7 @@ u.WindowFromPoint.restype = W.HWND
 u.GetForegroundWindow.restype = W.HWND
 
 HTCLIENT, HTCAPTION = 1, 2
-# Caption buttons answer their own native codes.
-NATIVE = {"Minimize", "Maximize", "Restore", "Close"}
+NATIVE = {"Minimize": 8, "Maximize": 9, "Restore": 9, "Close": 20}
 BACK = "Back to Workspace"
 
 
@@ -76,7 +75,7 @@ def audit(hwnd, header):
 
 
 def failures(rows):
-    return [r for r in rows if r["name"] not in NATIVE and r["hit"] != HTCLIENT]
+    return [r for r in rows if r["hit"] != NATIVE.get(r["name"], HTCLIENT)]
 
 
 def main():
@@ -102,6 +101,9 @@ def main():
             time.sleep(1.5)
 
             result["workspace"] = audit(hwnd, header)
+            workspace_tabs = {r["name"] for r in result["workspace"] if r["kind"] == "TabItem"}
+            if not workspace_tabs:
+                raise RuntimeError("The initial workspace has no caption tabs")
             capture(hwnd, out / "workspace.png")
 
             modified_key(hwnd, 0x11, 0xBC)
@@ -110,6 +112,9 @@ def main():
             result["settings"] = audit(hwnd, header)
             capture(hwnd, out / "settings.png")
             back = next(r for r in result["settings"] if r["name"] == BACK)
+            rect = W.RECT()
+            u.GetWindowRect(hwnd, C.byref(rect))
+            result["settings_free_caption"] = hit(hwnd, (rect.left + rect.right) // 2, back["at"][1])
 
             # The physical click.
             u.SetForegroundWindow(hwnd)
@@ -120,12 +125,14 @@ def main():
             u.mouse_event(2, 0, 0, 0, 0)
             time.sleep(0.04)
             u.mouse_event(4, 0, 0, 0, 0)
-            time.sleep(0.8)
-            result["back_click_returned"] = not any(c["name"] == BACK for c in top_row(hwnd, header))
+            result["back_click_returned"] = wait(
+                lambda: workspace_tabs <= {r["name"] for r in top_row(hwnd, header) if r["kind"] == "TabItem"},
+                "The pointer click did not restore the workspace tabs")
             capture(hwnd, out / "after-back.png")
 
             result["failures"] = failures(result["workspace"]) + failures(result["settings"])
-            result["passed"] = result["back_click_returned"] and not result["failures"]
+            result["passed"] = (result["back_click_returned"] and result["settings_free_caption"] == HTCAPTION
+                                and not result["failures"])
         except BaseException:
             result["error"] = traceback.format_exc()
             raise

@@ -39,15 +39,15 @@ The owner’s Thunderdome workspace reproduced the seven-to-nine-column failure 
 
 ## Visual identity refinement
 
-Branch `code/visual-refinement`, for owner review. Waveform Native `code/host-background` (8af7b45) adds `Style::background`, an optional host color the shader composites over, with GPU-to-reference tests for the plate, light and host appearances.
+Waveform Native [PR #24](https://github.com/maikeleckelboom/waveform-native/pull/24) adds an optional opaque RGB background to `Style`. Dekzer supplies its transport or canvas material. The engine retains its dark and light defaults for other hosts. Alpha-aware compositing belongs to a future mission.
 
-- Settings Back: the caption row's Drag area answered `HTCAPTION` under the button, so Windows moved the window instead of delivering the click. The button now occludes the row. `tools/qualify_caption_pointer.py` hit-tests every top-row control with `WM_NCHITTEST` and clicks Back with the physical mouse; all other caption controls already answered `HTCLIENT`.
+- Settings Back occludes the draggable caption beneath it. The pointer journey checks client hits on application controls, the native codes for window buttons, a draggable area in Settings and restoration of workspace tabs after clicking Back.
 - Surfaces: one content surface (`canvas`) for every panel and header regardless of placement, `chrome` for the frame, `transport` for the player. Waveforms and analyzers continue their surface.
 - Tabs: three label steps, surface-connected selected strip tabs, inset hover fills, no underlines.
-- Transport: shared slider rail and thumb for seek and volume; the play button stays a monochrome disc.
-- Queue: title over artist below 380 px, columns above.
+- Seek and volume share a rail and thumb. The Volume slider exposes its percentage and accepts arrow keys in five-point steps. Home mutes and End selects full volume.
+- Queue and History stack the title above the artist below 380 logical px of panel width. Wider rows show columns.
 - Settings: larger page titles, filled groups, caption joined to the page list.
-- Evidence: `dekzer-mission-evidence/visual-refinement` (`back-before`, `back-after`, `review-baseline`, `review-1` to `review-3`), captured by `tools/capture_visual_review.py`.
+- The mission evidence under `dekzer-mission-evidence/visual-refinement` includes the before/after caption probe and three visual review rounds. The integration review adds captures of the playing release shelf, the registered release page, the absent-cover album and both alternative densities.
 - Open: the release page's large artwork and the vertical dock's caption title were not changed; Settings pages remain sparse by design.
 
 ## Decisions
