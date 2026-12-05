@@ -75,6 +75,9 @@ pub struct SkinState {
     /// The panes of one panel whose controls take a row of their own, as
     /// their header's last layout decided.
     own_row: RefCell<HashSet<NodeId>>,
+    /// The panes whose tab strip moved below a corner cluster onto a row of
+    /// its own, as their strip's last layout decided.
+    strip_below: RefCell<HashSet<NodeId>>,
     /// The layout nodes in the docks, whose panels rest on the chrome
     /// surface. The workspace keeps this current with the layout.
     docked: RefCell<HashSet<NodeId>>,
@@ -134,6 +137,7 @@ impl SkinState {
             dwell: RefCell::new(Dwell::default()),
             widths: RefCell::default(),
             own_row: RefCell::default(),
+            strip_below: RefCell::default(),
             docked: RefCell::default(),
             top: RefCell::default(),
             center_empty: Cell::new(false),
@@ -204,6 +208,9 @@ impl SkinState {
         self.own_row
             .borrow_mut()
             .retain(|node| nodes.contains(node));
+        self.strip_below
+            .borrow_mut()
+            .retain(|node| nodes.contains(node));
     }
     fn controls_own_row(&self, node: NodeId) -> bool {
         self.own_row.borrow().contains(&node)
@@ -216,6 +223,34 @@ impl SkinState {
         } else {
             rows.remove(&node)
         }
+    }
+    fn strip_below(&self, node: NodeId) -> bool {
+        self.strip_below.borrow().contains(&node)
+    }
+    /// Returns whether the decision changed.
+    fn set_strip_below(&self, node: NodeId, below: bool) -> bool {
+        let mut strips = self.strip_below.borrow_mut();
+        if below {
+            strips.insert(node)
+        } else {
+            strips.remove(&node)
+        }
+    }
+    /// Draws a pane again on the next frame, after its header changed how
+    /// many rows it needs. The dock and each of its groups are drawn from
+    /// cache, so the group itself is told.
+    fn relayout(&self, group: &TabGroupContext, window: &mut Window, cx: &App) {
+        let group = group
+            .panels()
+            .iter()
+            .find_map(|p| panel_of(p)?.read(cx).group.clone());
+        let workspace = self.workspace.clone();
+        window.on_next_frame(move |_, cx| {
+            if let Some(group) = group.and_then(|g| g.upgrade()) {
+                group.update(cx, |_, cx| cx.notify());
+            }
+            let _ = workspace.update(cx, |s, cx| s.dock.update(cx, |_, cx| cx.notify()));
+        });
     }
     /// The width a row of controls below a pane's header may take.
     fn row_width(&self, node: NodeId) -> Option<f32> {
@@ -400,11 +435,27 @@ impl TabGroupRenderer for Tabs {
             .map(|ix| (ix, tabs::label_width(group, ix, window, cx)))
             .collect();
         let group = group.clone();
+        // Decided by an earlier layout, as the strip's height depends on it.
+        let below = self.state.strip_below(node);
         container_query(move |size, window, cx| {
-            let snap = |width| window.pixel_snap(px(width));
-            let gap = snap(tabs::SPACING);
+            let gap = window.pixel_snap(px(tabs::SPACING));
             let labels = tabs::TabLabels::new(&tabs, gap);
-            let widths = labels.fit((size.width - lead - trail).max(px(0.)), snap);
+            // Beside a corner cluster, a strip that would hide some of its
+            // tabs moves below the cluster, onto a row of its own the full
+            // width of the pane. The top row stays the window's caption.
+            let beside = labels.fit((size.width - lead - trail).max(px(0.)), |width| {
+                window.pixel_snap(px(width))
+            });
+            let wanted = lead + trail > px(0.) && beside.overflow;
+            if wanted != below && state.set_strip_below(node, wanted) {
+                state.relayout(&group, window, cx);
+            }
+            let snap = |width| window.pixel_snap(px(width));
+            let (lead, trail, widths) = if below {
+                (px(0.), px(0.), labels.fit(size.width, snap))
+            } else {
+                (lead, trail, beside)
+            };
             let overflow = widths.overflow;
             let visible: Vec<_> = tabs
                 .iter()
@@ -467,7 +518,7 @@ impl TabGroupRenderer for Tabs {
                         }),
                 )
             });
-            h_flex()
+            let strip = h_flex()
                 .id(("tab-strip", node.as_u64()))
                 .relative()
                 .w(size.width)
@@ -475,7 +526,9 @@ impl TabGroupRenderer for Tabs {
                 .flex_shrink_0()
                 .items_center()
                 .bg(m.tab_well)
-                .when(caption, |d| d.window_control_area(WindowControlArea::Drag))
+                .when(caption && !below, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                })
                 .child(div().w(lead).h_full().flex_shrink_0())
                 .child(
                     h_flex()
@@ -496,9 +549,27 @@ impl TabGroupRenderer for Tabs {
                 .children(switcher)
                 .child(div().flex_1().min_w_0().h_full())
                 .child(div().w(trail).h_full().flex_shrink_0())
-                .child(tabs::drop_targets(&group, bounds, widths.switcher, cx))
+                .child(tabs::drop_targets(&group, bounds, widths.switcher, cx));
+            if below {
+                // The pane's share of the caption, under the corner cluster.
+                v_flex()
+                    .w(size.width)
+                    .child(
+                        div()
+                            .id(("caption-band", node.as_u64()))
+                            .w_full()
+                            .h(header)
+                            .flex_shrink_0()
+                            .bg(m.tab_well)
+                            .when(caption, |d| d.window_control_area(WindowControlArea::Drag)),
+                    )
+                    .child(strip)
+                    .into_any_element()
+            } else {
+                strip.into_any_element()
+            }
         })
-        .h(header)
+        .h(if below { header * 2. } else { header })
         .flex_shrink_0()
         .into_any_element()
     }
@@ -639,11 +710,7 @@ fn pane_header(
         let wanted = style == TabStyle::Identity && controls.is_some() && room < CONTROLS_ROOM;
         let own_row = state.controls_own_row(node);
         if wanted != own_row && state.set_controls_own_row(node, wanted) {
-            // The dock is drawn from cache; it lays the content out again.
-            let workspace = state.workspace.clone();
-            window.on_next_frame(move |_, cx| {
-                let _ = workspace.update(cx, |s, cx| s.dock.update(cx, |_, cx| cx.notify()));
-            });
+            state.relayout(&group, window, cx);
         }
         let controls = controls.filter(|_| !own_row);
         let bounds = Rc::new(RefCell::new(Vec::new()));
