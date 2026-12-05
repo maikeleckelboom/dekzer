@@ -88,14 +88,18 @@ def check_trace(folder, source, hwnd, axis):
         t = max(0., min(1., (rx * vx + ry * vy) * inverse_length_squared))
         return (rx - t * vx) ** 2 + (ry - t * vy) ** 2
 
+    time_length, cross_length = (width, height) if axis in ("right", "left") else (height, width)
+    wedge_depth = min(cross_length * 0.16, 7 * projection["scale"])
     farthest_squared = 0.
     for index, bright in enumerate(ink.tobytes()):
         if not bright:
             continue
         col, row = index % width, index // width
-        time_pixel, time_length = (col, width) if axis in ("right", "left") else (row, height)
-        if abs(time_pixel + 0.5 - time_length * 0.5) <= 3:
-            continue  # The fixed playhead is painted on top of the waveform.
+        time_pixel, cross_pixel = (col, row) if axis in ("right", "left") else (row, col)
+        from_center = abs(time_pixel + 0.5 - time_length * 0.5)
+        from_edge = min(cross_pixel + 0.5, cross_length - cross_pixel - 0.5)
+        if from_center <= 3 or from_center + from_edge <= wedge_depth + 2:
+            continue  # The locator overlays the trace with a center line and two edge wedges.
         nearest = min(distance_squared(col, row, *segment) for segment in segments)
         farthest_squared = max(farthest_squared, nearest)
     max_error = math.sqrt(farthest_squared)

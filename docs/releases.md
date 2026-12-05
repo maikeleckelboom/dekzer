@@ -1,12 +1,12 @@
-# Releases and Locations
+# Releases and Files
 
-**Library** holds the indexed collections, Artists, Releases, Favorites, Recently Played and playlists. **Locations** holds the Places. Each Place expands to show its own folders. A multi-disc album appears as one release with its discs beneath it. **Play Release** plays them in order.
+**Library** holds the indexed collections, Artists, Releases, Favorites, Recently Played and playlists. **Files** holds the Places. Each Place expands to show its own folders. A multi-disc album appears as one release with its discs beneath it. **Play Release** plays them in order.
 
 [Locations revealing a CD opened from the address bar](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/locations-reveal.png)
 
-## Locations
+## Files
 
-C:, Downloads, Music, other available drives and your own Places are roots of one tree. The arrow opens a branch and the name opens its folder. The address bar and Parent reveal the ancestors of the destination. Back and Forward preserve the tree's manual expansion. Library and Locations share a tab group by default and can stack vertically in the same sidebar. [Controls and menus](listening-workspace.md#library-and-locations)
+C:, Downloads, Music, other available drives and your own Places are roots of one tree. The arrow opens a branch and the name opens its folder. The address bar and Parent reveal the ancestors of the destination. Back and Forward preserve the tree's manual expansion. Library and Files share a tab group by default and can stack vertically in the same sidebar. [Controls and menus](listening-workspace.md#library-and-files)
 
 **Add Music Folder** is available from the Library menu, the collection menus and the empty Tracks view. **Tracks** shows the complete index. Each registered collection has its own row.
 
@@ -43,7 +43,7 @@ Click the cover or choose **Artwork** on a release or CD page. A release opens a
 
 Choose **Show in Artwork Panel** to keep a release beside the music. The panel can follow the playing release, including changes between its CDs. Turning a page, zooming or opening **Full Window** protects the current release until you choose **Return to Playing**. Select **Following** to pin it explicitly. The playing cover opens the playing Track on click and offers the panel and full-window reader on right-click. The panel menu leads to the music, the release’s artwork and the wider Artwork library. Folder releases lead back to their folder.
 
-At Fit, drag along the sequence or select a visible neighbor. A wheel notch zooms around the pointer. When magnified, drag to pan. Double-click toggles Fit and Actual Size. Choose horizontal, vertical or automatic orientation and show or hide the filmstrip from the menu. Escape or a click on the backdrop returns from Full Window to the originating viewer. Slideshow advances along the same sequence, waits through inspection and pauses while hidden.
+At Fit, drag along the sequence or select a visible neighbor. Scroll down to advance and up to return. A wheel notch steps one image, and a touchpad moves the sequence continuously. Ctrl+wheel and pinch zoom around the pointer. When magnified, scroll or drag to pan. Double-click toggles Fit and Actual Size. Choose horizontal, vertical or automatic orientation and show or hide the filmstrip from the menu. Escape or a click on the backdrop returns from Full Window to the originating viewer. Slideshow advances along the same sequence, waits through inspection and pauses while hidden.
 
 For a Library release, choose **Embedded Artwork** in the reader menu and select a FLAC file to see its pictures alongside the external scans. Each file opens on demand. Right-click an image to set it as the cover or correct its role. Choose **Arrange Booklet** from the reader menu to drag pages into reading order. Each row also has controls to move the page earlier or later. **Save** applies the whole sequence. **Cancel** returns to the reader. Choose **Printed Order** and save to restore the inferred sequence.
 
@@ -87,7 +87,7 @@ Release detection uses the same rules for physical and registered collections. T
 
 Regrouping the 206 discs under the listener's Music folder takes about 0.33 ms in an optimized build, and building the release rows 0.08 ms. Release detection allocates one key per disc and reads titles only of discs that could form a release.
 
-Locations lists folders off the interface thread, one listing task per Place, so a sleeping network drive holds up only its own branch. Each tree entry is identified by its Place and path, so a folder reachable from two Places opens and closes separately under each. Open folders and the Playlists state are saved with the workspace; the dock layout keeps the panel's earlier name, so saved layouts still load.
+Files lists folders off the interface thread, one listing task per Place, so a sleeping network drive holds up only its own branch. Each tree entry is identified by its Place and path, so a folder reachable from two Places opens and closes separately under each. Open folders and the Playlists state are saved with the workspace; older layouts restore the Files panel in its original group.
 
 ## Windows qualification, 21 November 2026
 

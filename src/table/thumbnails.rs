@@ -53,10 +53,37 @@ impl Drop for FolderRows {
     }
 }
 
+/// Stop is dispatched to each live table on the UI thread, before the
+/// coordinator withdraws the observed leases on its worker.
+#[derive(Default)]
+struct PreviewTables(HashMap<EntityId, WeakEntity<TableState<MusicTable>>>);
+impl Global for PreviewTables {}
+
+pub(super) fn stop_previews(
+    track: &Track,
+    interests: &[analysis_core::PreviewLeaseId],
+    cx: &mut App,
+) {
+    let mut interests = interests.to_vec();
+    if let Some(tables) = cx.try_global::<PreviewTables>() {
+        let tables: Vec<_> = tables.0.values().cloned().collect();
+        for table in tables {
+            let _ = table.update(cx, |table, cx| {
+                let table = table.delegate_mut();
+                if table.thumbnails.stop(track, &mut interests) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+    crate::analysis_observation::stop_previews(interests, cx);
+}
+
 #[derive(Default)]
 pub(super) struct WindowDemand {
     folder: FolderRows,
     presented: bool,
+    waveform_column: bool,
     tracks: bool,
     revision: (u64, u64),
     wanted: Vec<(PreviewKey, Arc<Track>)>,
@@ -218,9 +245,10 @@ impl MusicTable {
         let presented = self.thumbnails.presented && self.thumbnails.tracks;
         self.sync_folder_rows(presented, cx);
         self.sync_analysis(presented, cx);
-        let visible = self.thumbnails.presented
-            && self.thumbnails.tracks
-            && self.layout().has(Field::Waveform);
+        let waveform_column = self.layout().has(Field::Waveform);
+        let observe_loose =
+            self.context != ContextKind::Release && self.layout().has(Field::Analysis);
+        let visible = presented && (waveform_column || observe_loose);
         let revision = (self.view, self.media_revision);
         let mut wanted = HashSet::new();
         let rows: Vec<_> = if visible {
@@ -230,6 +258,9 @@ impl MusicTable {
                 .filter_map(|index| {
                     let track = self.rows.track(index)?;
                     let row = self.catalog_row(index);
+                    if !waveform_column && row.is_some() {
+                        return None;
+                    }
                     if matches!(self.rows.data, Contents::Folder { .. })
                         && !self.folder_lookup_done(index)
                     {
@@ -248,6 +279,7 @@ impl MusicTable {
         };
         let demand = &self.thumbnails;
         if demand.revision == revision
+            && demand.waveform_column == waveform_column
             && rows
                 .iter()
                 .map(|(key, track, _)| (key, Arc::as_ptr(track)))
@@ -258,22 +290,40 @@ impl MusicTable {
         {
             return;
         }
+        if demand.wanted.is_empty() && !rows.is_empty() {
+            let id = cx.entity_id();
+            let table = cx.weak_entity();
+            if cx
+                .default_global::<PreviewTables>()
+                .0
+                .insert(id, table)
+                .is_none()
+            {
+                cx.on_release(move |_, cx| {
+                    cx.global_mut::<PreviewTables>().0.remove(&id);
+                })
+                .detach();
+            }
+        }
         let wanted_tracks = rows
             .iter()
             .map(|(key, track, _)| (key.clone(), (*track).clone()))
             .collect();
-        let (keys, tracks): (Vec<_>, Vec<_>) = rows
+        let (keys, mut tracks): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .filter(|(key, _, _)| {
                 demand.revision != revision
                     || !matches!(demand.results.get(key), Some(Preview::Ready(_)))
             })
             .map(|(key, track, row)| {
+                let stopped = demand.revision == revision
+                    && matches!(demand.results.get(&key), Some(Preview::Stopped));
                 (
                     key,
                     Demand {
                         track: track.clone(),
                         row: row.cloned(),
+                        allow_preparation: waveform_column && !stopped,
                     },
                 )
             })
@@ -285,6 +335,10 @@ impl MusicTable {
             demand.results.clear();
             demand.revision = revision;
         }
+        demand
+            .results
+            .retain(|_, result| !matches!(result, Preview::Preparing(_)));
+        demand.waveform_column = waveform_column;
         demand.wanted = wanted_tracks;
         let ticket = demand.ticket.clone();
         let generation = ticket.next();
@@ -302,7 +356,7 @@ impl MusicTable {
             let _worker = cx.background_spawn(async move {
                 let alive = move || worker_ticket.is_current(generation);
                 if let Err(error) =
-                    previews::deliver(&host, &tracks, &executor, &send, &alive).await
+                    previews::deliver(&host, &mut tracks, &executor, &send, &alive).await
                     && alive()
                 {
                     eprintln!("Deliver waveform previews: {error:#}");
@@ -319,13 +373,17 @@ impl MusicTable {
                 }
                 if table
                     .update(cx, |t, cx| {
-                        let results = &mut t.delegate_mut().thumbnails.results;
+                        let demand = &mut t.delegate_mut().thumbnails;
+                        let mut withdrawn = Vec::new();
                         for (index, result) in std::iter::once((index, result))
                             .chain(std::iter::from_fn(|| receive.try_recv().ok()))
                         {
-                            if !matches!(results.get(&keys[index]), Some(Preview::Ready(_))) {
-                                results.insert(keys[index].clone(), result);
+                            if let Some(id) = demand.receive(&keys[index], result) {
+                                withdrawn.push(id);
                             }
+                        }
+                        if !withdrawn.is_empty() {
+                            crate::analysis_observation::stop_previews(withdrawn, cx);
                         }
                         cx.notify();
                     })
@@ -339,6 +397,52 @@ impl MusicTable {
 }
 
 impl WindowDemand {
+    /// Keep a stopped row cache-only across demand generations for as long
+    /// as this viewport contains it. Leaving the view retires its result.
+    fn stop(&mut self, track: &Track, interests: &mut Vec<analysis_core::PreviewLeaseId>) -> bool {
+        let mut changed = false;
+        for (key, visible) in &self.wanted {
+            if visible.source == track.source
+                && visible.analysis_span() == track.analysis_span()
+                && !matches!(
+                    self.results.get(key),
+                    Some(Preview::Ready(_) | Preview::Stopped)
+                )
+            {
+                if let Some(Preview::Preparing(id)) = self.results.get(key)
+                    && !interests.contains(id)
+                {
+                    interests.push(*id);
+                }
+                self.results.insert(key.clone(), Preview::Stopped);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// A worker may already be binding a source when Stop reaches the table.
+    /// Withdraw its lease as soon as it arrives, leaving other rows alone.
+    fn receive(
+        &mut self,
+        key: &PreviewKey,
+        result: Preview,
+    ) -> Option<analysis_core::PreviewLeaseId> {
+        match (self.results.get(key), &result) {
+            (Some(Preview::Ready(_)), _) => return None,
+            (Some(Preview::Stopped), Preview::Preparing(id)) => return Some(*id),
+            (Some(Preview::Stopped), Preview::Ready(_)) => {}
+            (Some(Preview::Stopped), _) => return None,
+            _ => {}
+        }
+        self.results.insert(key.clone(), result);
+        None
+    }
+
+    pub(super) fn preview(&self, track: &Track, row: Option<&store::Row>) -> Option<&Preview> {
+        self.results.get(&PreviewKey::new(track, row))
+    }
+
     pub(super) fn label(
         &self,
         track: &Track,
@@ -354,6 +458,8 @@ impl WindowDemand {
             Some(Preview::Ready(_)) => "Waveform ready",
             Some(Preview::Outdated) => "Waveform outdated",
             _ if key.resident(cx).is_some() => "Waveform ready",
+            Some(Preview::Preparing(_)) => "Preparing waveform preview",
+            Some(Preview::Stopped) => "Waveform preview stopped",
             Some(Preview::Unavailable) => "Waveform unavailable",
             Some(Preview::Unanalyzed) => "Waveform not analyzed",
             None => "Waveform pending",

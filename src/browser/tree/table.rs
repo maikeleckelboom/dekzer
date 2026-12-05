@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use std::ops::Range;
 
-/// Space between the disclosure and the icon of a row, as in Locations.
+/// Space between the disclosure and the icon of a row, as in Files.
 const TREE_GAP: f32 = 4.;
 /// Space between the icon and the label.
 const LABEL_GAP: f32 = 6.;
@@ -678,7 +678,7 @@ impl TableDelegate for TreeTable {
             );
         for (label, destination) in [
             ("Show in Library", crate::browser::Destination::Library),
-            ("Show in Locations", crate::browser::Destination::Locations),
+            ("Show in Files", crate::browser::Destination::Files),
         ] {
             let (browser, track) = (browser.clone(), track.clone());
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {

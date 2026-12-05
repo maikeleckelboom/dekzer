@@ -1,6 +1,7 @@
 -- Ephemeral presentation demand. An observation transaction copies this bounded
 -- table from the executor before releasing the writer to make progress.
-CREATE TEMP TABLE leases(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, product INTEGER NOT NULL, interactive INTEGER NOT NULL DEFAULT 0);
+CREATE TEMP TABLE leases(id INTEGER PRIMARY KEY AUTOINCREMENT, job INTEGER NOT NULL, product INTEGER NOT NULL, interactive INTEGER NOT NULL DEFAULT 0, path BLOB);
+CREATE INDEX temp.lease_paths ON leases(path);
 CREATE INDEX temp.lease_jobs ON leases(job,product);
 
 -- Only roots with an unfinished product need their prerequisite bytes. A

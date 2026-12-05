@@ -20,8 +20,8 @@ use std::{
 #[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PreviewPolicy {
-    #[default]
     OnDemand,
+    #[default]
     AnalyzedOnly,
 }
 
@@ -421,23 +421,23 @@ mod tests {
     fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {
         let profile = tempfile::tempdir().unwrap();
         assert!(
-            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::OnDemand
+            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::AnalyzedOnly
         );
         let file = profile.path().join("analysis-settings.json");
         std::fs::write(
             &file,
-            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
+            r#"{"visible_previews":"on_demand","limits":{"chapter_window":1}}"#,
         )
         .unwrap();
         let settings = Settings::read(profile.path()).unwrap();
-        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
+        assert!(settings.visible_previews == PreviewPolicy::OnDemand);
         assert_eq!(settings.limits.chapter_window, 1);
         assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
         std::fs::write(&file, b"{\"unknown\":true}").unwrap();
         assert!(Settings::read(profile.path()).is_err());
         std::fs::write(
             &file,
-            r#"{"visible_previews":"analyzed_only","limits":{"chapter_window":1}}"#,
+            r#"{"visible_previews":"on_demand","limits":{"chapter_window":1}}"#,
         )
         .unwrap();
         persist_storage_limit(profile.path(), 5 << 30).unwrap();
@@ -450,6 +450,6 @@ mod tests {
             analysis_core::UNLIMITED_STORAGE
         );
         assert_eq!(settings.limits.chapter_window, 1);
-        assert!(settings.visible_previews == PreviewPolicy::AnalyzedOnly);
+        assert!(settings.visible_previews == PreviewPolicy::OnDemand);
     }
 }

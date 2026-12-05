@@ -17,6 +17,7 @@ pub enum Query {
     Summary {
         catalog: [u8; 16],
         tracks: Vec<(TrackId, Option<analysis_core::CatalogPreview>)>,
+        files: Vec<(std::path::PathBuf, analysis_core::CueSpan)>,
     },
     Tracks {
         catalog: [u8; 16],
@@ -34,7 +35,10 @@ pub enum Query {
 }
 
 pub enum Snapshot {
-    Summary(Vec<analysis_core::TrackSummary>),
+    Summary {
+        tracks: Vec<analysis_core::TrackSummary>,
+        files: Vec<analysis_core::FileActivity>,
+    },
     Tracks(Vec<TrackObservation>),
     Workloads(Box<WorkloadsObservation>),
     Problems(Vec<ProblemTrack>, Option<TrackId>),
@@ -160,7 +164,7 @@ impl Observer {
                     && observer
                         .update(cx, |this, cx| {
                             if let (State::Ready(old), State::Ready(new)) = (&this.state, &state)
-                                && matches!((&old.data,&new.data),(Snapshot::Summary(a),Snapshot::Summary(b)) if a==b) {
+                                && matches!((&old.data,&new.data),(Snapshot::Summary {tracks:a, files:c},Snapshot::Summary {tracks:b, files:d}) if a==b && c==d) {
                                 return;
                             }
                             this.state = state;
@@ -206,10 +210,15 @@ impl Query {
             }
         }
         Ok(match self {
-            Self::Summary { catalog, tracks } => project(
-                coordinator.observe_summary(*catalog, tracks)?,
-                Snapshot::Summary,
-            ),
+            Self::Summary {
+                catalog,
+                tracks,
+                files,
+            } => {
+                let summary = coordinator.observe_summary(*catalog, tracks)?;
+                let files = coordinator.file_activity(files)?;
+                project(summary, |tracks| Snapshot::Summary { tracks, files })
+            }
             Self::Tracks {
                 catalog,
                 tracks,
@@ -357,6 +366,19 @@ pub fn control_request(
             }
         }
     })
+}
+
+pub fn stop_previews(interests: Vec<analysis_core::PreviewLeaseId>, cx: &App) {
+    let task = command(cx, move |_, coordinator, _| {
+        coordinator.stop_previews(&interests)
+    });
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = task.await {
+                eprintln!("Stop preview preparation: {error:#}");
+            }
+        })
+        .detach();
 }
 
 fn command<T: Send + 'static>(

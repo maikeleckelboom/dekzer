@@ -3,7 +3,7 @@
 //!
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
-//! catalog, the player and the Locations tree are shared.
+//! catalog, the player and the Files tree are shared.
 use super::{Pane, PaneContent, PanelType, Router, Services};
 use crate::{
     audio::Command,
@@ -74,7 +74,7 @@ pub struct BrowserState {
     /// The folder shown, or the last one while a library view is shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
-    /// The Place Locations shows the folder under.
+    /// The Place Files shows the folder under.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,7 +121,7 @@ impl BrowserPane {
             .map(Layouts::validate)
             .unwrap_or(template.layouts);
         let prefs = state.prefs.unwrap_or(template.prefs);
-        let folders = services.locations.read(cx).folders.clone();
+        let folders = services.files.read(cx).folders.clone();
         let (player, catalog) = (services.player.clone(), services.catalog.clone());
         let browser = cx.new(|cx| {
             let mode = prefs.mode;

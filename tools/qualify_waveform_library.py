@@ -80,6 +80,10 @@ def thumbnail_layout():
     return dict(version=3, mixed=cols, disc=cols, playlist=cols)
 
 
+def enable_preview_preparation(profile):
+    (profile / "analysis-settings.json").write_text(json.dumps({"visible_previews": "on_demand"}))
+
+
 def with_column(config):
     state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
     state["layouts"] = thumbnail_layout()
@@ -101,6 +105,7 @@ def exclusive_audio(path):
 def scheduler(exe, test_exe, output):
     profile = output / "scheduler"
     profile.mkdir()
+    enable_preview_preparation(profile)
     mixes, tracks = profile / "Mixes", profile / "Tracks"
     mixes.mkdir()
     tracks.mkdir()
@@ -142,6 +147,7 @@ def scheduler(exe, test_exe, output):
         name = "canceled-retry" if cancel else "transient-retry"
         profile = output / name
         root, _ = seed(test_exe, profile)
+        enable_preview_preparation(profile)
         recording_path = profile / "Presentation Library" / "Opening Notes.wav"
         config = with_column(settings(dict(location=dict(Library=root), mode="tracks", query="Opening Notes"), {}))
         group = config["layout"]["center"]["children"][1]
@@ -201,6 +207,7 @@ def wait_for_chapter_previews(database, minimum):
 def catalog(exe, test_exe, output):
     profile = output / "catalog"
     root, albums = seed(test_exe, profile)
+    enable_preview_preparation(profile)
     library = profile / "Presentation Library"
     # Fill the seed's existing mono PCM chunks while keeping tags, chapter
     # boundaries and duration. Only this disposable profile is modified.
@@ -323,6 +330,7 @@ def playlist_return(exe, test_exe, output):
     opening = output / "playlist-recording.wav"
     recording(opening, 3.2, seconds=2.5)
     seed(test_exe, profile, opening)
+    enable_preview_preparation(profile)
     with sqlite3.connect(profile / "library.sqlite3") as db:
         target, = db.execute("SELECT id FROM tracks WHERE title=?", (title,)).fetchone()
         neighbor, = db.execute("SELECT id FROM tracks WHERE title='First Light'").fetchone()
@@ -345,7 +353,7 @@ def playlist_return(exe, test_exe, output):
     hwnd = None
     try:
         hwnd = wait_for(app)
-        dpi = resize(hwnd, 1060, 760)
+        dpi = resize(hwnd, 1060, 760, move=False)
         d = dpi / 96
         player = NativePlayer(hwnd, stages)
 
@@ -353,6 +361,10 @@ def playlist_return(exe, test_exe, output):
             controls = named_controls(hwnd)
             artist = next((c for c in controls if c["name"] == "Artist" and c["kind"] == "DataItem"), None)
             return {c["name"]: c for c in controls if artist and c["y"] == artist["y"] and c["kind"] == "DataItem"}
+
+        def column_geometry(items):
+            left = min(cell["x"] for cell in items.values())
+            return {name: (cell["x"] - left, cell["width"]) for name, cell in items.items()}
 
         def preview():
             return painted_waveform(hwnd, title)
@@ -389,10 +401,12 @@ def playlist_return(exe, test_exe, output):
         assert pixels.tobytes() == returned.tobytes(), "Returning playlist waveform pixels changed"
         returned_at = performance_counter()
 
-        resize(hwnd, 1600, 760)
+        resize(hwnd, 1600, 760, move=False)
         until(lambda: headers()["Artist"]["width"] > released["Artist"]["width"], "wider pane shares spare room")
-        resize(hwnd, 1060, 760)
-        until(lambda: headers() == released, "narrow pane restores divider positions")
+        resize(hwnd, 1060, 760, move=False)
+        saved_geometry = column_geometry(released)
+        until(lambda: (cells := headers()) and column_geometry(cells) == saved_geometry,
+              "narrow pane restores divider positions")
         locked = until(lambda: exclusive_audio(profile / "Presentation Library" / f"{title}.wav"),
                        "private lock on the analyzed track")
         try:
@@ -400,7 +414,7 @@ def playlist_return(exe, test_exe, output):
             wait_for(app, "Evening Session", role="TabItem")
             click(app, "Preview Return", role="Button")
             wait_for(app, title)
-            assert headers() == released, "Navigation changed the saved column geometry"
+            assert column_geometry(headers()) == saved_geometry, "Navigation changed the saved column geometry"
             _, navigated = until(preview, "playlist waveform without source access")
             assert pixels.tobytes() == navigated.tobytes()
         finally:
@@ -423,9 +437,9 @@ def playlist_return(exe, test_exe, output):
     hwnd = None
     try:
         hwnd = wait_for(app)
-        resize(hwnd, 1060, 760)
+        resize(hwnd, 1060, 760, move=False)
         wait_for(app, title)
-        until(lambda: headers() == released, "restarted playlist geometry")
+        until(lambda: (cells := headers()) and column_geometry(cells) == saved_geometry, "restarted playlist geometry")
         until(preview, "restarted playlist waveform pixels")
         resize(hwnd, 1600, 760)
         def toggle_waveform():
@@ -462,8 +476,18 @@ def journey(exe, output, test_exe):
             os.link(patterns[index % len(patterns)], path)
     database = output / THUMBNAILS
     report = {}
-    for phase in ("cold", "warm", "replacement"):
+    for phase in ("passive", "held", "cold", "warm", "replacement"):
         config = with_column(settings(dict(location=dict(Folder=str(folder)), mode="tracks"), {}))
+        if phase in ("passive", "held"):
+            browser = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
+            browser["layouts"]["mixed"]["columns"].insert(2, dict(field="Analysis", width=140))
+            if phase == "held":
+                browser["current"]["query"] = "Piece 0"
+                (output / "analysis-settings.json").write_text(json.dumps({
+                    "visible_previews": "on_demand", "limits": {"free_space_reserve_bytes": 2**64 - 1}
+                }))
+        elif phase == "cold":
+            enable_preview_preparation(output)
         (output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
         stages = output / f"{phase}-stages.csv"
         env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PRESENTATION_STAGES=str(stages),
@@ -479,7 +503,51 @@ def journey(exe, output, test_exe):
         hwnd = None
         try:
             hwnd = wait_for(app)
-            resize(hwnd, 1440, 900)
+            resize(hwnd, 1440, 480 if phase == "held" else 900, move=False)
+            if phase == "passive":
+                wait_for(app, "Piece 001")
+                wait_for(app, "No waveform preview", role="DataItem")
+                wait_for(app, "Waveform not analyzed", role="DataItem")
+                for _ in range(8):
+                    wheel(hwnd, 0.74, 0.54, -360)
+                until(lambda: all(r["name"] != "Piece 001" for r in named_controls(hwnd)),
+                      "a second viewport of unprepared files")
+                wait_for(app, "Waveform not analyzed")
+                with sqlite3.connect(database) as db:
+                    for table in ("jobs", "requests", "artifacts"):
+                        assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+                with sqlite3.connect(output / "library.sqlite3") as db:
+                    assert db.execute("SELECT count(*) FROM tracks").fetchone() == (0,)
+                report["passive"] = dict(registered=0, jobs=0, requests=0, artifacts=0)
+                continue
+            if phase == "held":
+                def stop_buttons():
+                    return [c["name"] for c in named_controls(hwnd)
+                            if c["kind"] == "Button" and c["name"].startswith("Stop preparing waveform preview")]
+
+                def visible_files():
+                    return {c["name"] for c in named_controls(hwnd) if c["name"].startswith("Piece ")}
+
+                target = until(lambda: next(iter(stop_buttons()), None), "an active loose-file preview")
+                before = visible_files()
+                _, point = wait_for(app, target, role="Button")
+                # Hold the asynchronous lease deletion while a resize replaces
+                # the visible worker. The stopped row stays in both viewports.
+                with sqlite3.connect(database) as blocker:
+                    blocker.execute("BEGIN IMMEDIATE")
+                    click_control(hwnd, point)
+                    resize(hwnd, 1440, 900, move=False)
+                    until(lambda: len(visible_files() - before) >= 3, "new visible preview demand")
+                    blocker.rollback()
+                wait_for(app, "Waveform preview stopped", role="DataItem")
+                until(lambda: any(label != target for label in stop_buttons()), "neighbor preview remains active")
+                assert target not in stop_buttons()
+                report["stop_across_viewports"] = target
+                assert not rows(database)
+                with sqlite3.connect(output / "library.sqlite3") as db:
+                    assert db.execute("SELECT count(*) FROM tracks").fetchone() == (0,)
+                report["stop_unregistered"] = True
+                continue
             until(lambda: len(rows(database)) >= 5, "five persisted visible thumbnails")
             player = NativePlayer(hwnd, stages)
             if phase == "replacement":
@@ -512,10 +580,17 @@ def journey(exe, output, test_exe):
                 start = performance_counter()
                 wheel(hwnd, x, y, 120)
                 first, span = camera(player, start, lambda _, span: 0 < span < 1)
-                assert abs(first + span * 0.65 - 0.65) < 0.01
+                # Zooming from Fit follows playback. Panning enters inspection,
+                # where a subsequent zoom holds the pointer's source time.
                 start = performance_counter()
                 wheel(hwnd, x, y, 120, horizontal=True)
                 panned = camera(player, start, lambda origin, s: abs(origin - first) > 0.001 and abs(s - span) < 1e-6)
+                start = performance_counter()
+                wheel(hwnd, x, y, 120)
+                old_origin, old_span = panned
+                panned = camera(player, start, lambda _, s: 0 < s < old_span)
+                assert abs(panned[0] + panned[1] * 0.65 - old_origin - old_span * 0.65) < 0.01
+                span = panned[1]
                 capture(hwnd, output / "inspection.png")
                 def menu(label):
                     right_click(hwnd, screen_point(hwnd, x, y))

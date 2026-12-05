@@ -1,7 +1,7 @@
 //! Library: built-in destinations, indexed collections, and user playlists.
 //! Each opens in the active Music Browser.
 //!
-//! A folder dragged here from Locations is added to the library as a
+//! A folder dragged here from Files is added to the library as a
 //! collection: it is indexed where it is, never moved or copied. Tracks
 //! dropped on a playlist are added to it as new entries.
 use super::{
@@ -517,7 +517,7 @@ impl LibraryPanel {
                 cx,
             )
         })
-        // Left collapses and Right expands, as in the Locations tree.
+        // Left collapses and Right expands, as in the Files tree.
         .on_key_down(move |e, _, cx| {
             if e.keystroke.modifiers.modified() {
                 return;
@@ -820,7 +820,7 @@ impl Render for LibraryPanel {
             .track_focus(&self.focus)
             .size_full()
             .bg(m.chrome)
-            // A folder from Locations, anywhere over the panel, joins the library.
+            // A folder from Files, anywhere over the panel, joins the library.
             .drag_over::<DraggedFolder>(move |d, _, _, _| d.bg(m.accent.opacity(0.06)))
             .on_drop(move |d: &DraggedFolder, _, cx| add_folder(&catalog, d.path.clone(), cx))
             .context_menu(|menu, _, _| Self::library_menu(menu))

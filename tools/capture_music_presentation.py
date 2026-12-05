@@ -5,7 +5,7 @@ artwork, a release of two disc folders, a two-CD CUE release and loose
 unnumbered recordings, all with generated artwork and silent audio. Then
 opens one browser beside the Library sidebar in each presentation and saves
 a capture of it on a private desktop: Tracks, grouped Tracks, Releases,
-release and album pages, the Library tree and the Locations tree.
+release and album pages, the Library tree and the Files tree.
 
     python tools/capture_music_presentation.py <dekzer.exe> <test.exe> <output>
 """
@@ -66,14 +66,14 @@ def scenarios(root, albums, library):
         "album-compilation": (dict(location=album("Night Transmissions")), {}, "Night Transmissions"),
         "album-no-artwork": (dict(location=album("Tidal")), {}, "Tidal"),
         "tree-library": (dict(location=dict(Library=root), mode="tree", tree_expanded=tree), {}, "Presentation Library"),
-        "tree-locations": (dict(location=dict(Folder=str(library)), mode="tree", root=str(library.parent),
+        "tree-files": (dict(location=dict(Folder=str(library)), mode="tree", root=str(library.parent),
                                 tree_expanded=places), {}, "Presentation Library"),
     }
 
 
 def settings(current, prefs):
     browser = panel("browser", 1, current=current, prefs=dict(mode=current.get("mode", "tracks"), **prefs))
-    center = dict(panel_name="StackPanel", children=[tabs(panel("library", 2), panel("locations", 3)), tabs(browser)],
+    center = dict(panel_name="StackPanel", children=[tabs(panel("library", 2), panel("files", 3)), tabs(browser)],
                   info=dict(stack=dict(axis=0, sizes=[250, 1190])))
     return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False))

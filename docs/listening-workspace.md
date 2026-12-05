@@ -6,9 +6,9 @@ Dekzer opens a folder or a CUE album directly. Browsing never changes what is pl
 
 ## Workspace
 
-The default layout places Library and Locations on the left, Music Browser in the middle, and Queue and History on the right. Spectrum, Spectrogram (including Waterfall) and Stereo Field can share any group. The player stays below the dock.
+The default layout places Library and Files on the left, Music Browser in the middle, and Queue and History on the right. Spectrum, Spectrogram (including Waterfall) and Stereo Field can share any group. The player stays below the dock.
 
-- **Navigation.** Each browser has its own history, reached with the mouse's Back and Forward buttons, Alt+Left and Alt+Right or its menu's Go submenu, plus Up, its address, a local filter and view controls. The current CD or release also has previous and next actions. Clicking a browser makes it the destination for Library and Locations. Ctrl+T opens another browser at that view. **Open Beside** uses an adjacent split when there is room.
+- **Navigation.** Each browser has its own history, reached with the mouse's Back and Forward buttons, Alt+Left and Alt+Right or its menu's Go submenu, plus Up, its address, a local filter and view controls. The current CD or release also has previous and next actions. Clicking a browser makes it the destination for Library and Files. Ctrl+T opens another browser at that view. **Open Beside** uses an adjacent split when there is room.
 - **Library search.** Ctrl+K searches the indexed catalog across tracks, artists, albums, releases, collections and playlists. Selecting a track reveals its catalog identity. Its play button plays the track. Ctrl+F filters the current browser.
 - **Tabs and splits.** Every group shows its tabs. Drag a tab to another strip to group panels, or to a panel edge to split them. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward. The tab menu holds the instance's own commands.
 - **Opening and closing.** Workspace lists the registered panel types. **Reopen Closed Panel** uses the saved instance and surviving companions. Closing all panels leaves **Open a Panel** above the player.
@@ -17,10 +17,10 @@ The default layout places Library and Locations on the left, Music Browser in th
 
 ### Adding music by dragging
 
-- Drag a folder from Locations onto the Library tab, or onto the Library panel, to add it to the library. The folder is indexed where it is; nothing is moved or copied.
+- Drag a folder from Files onto the Library tab, or onto the Library panel, to add it to the library. The folder is indexed where it is; nothing is moved or copied.
 - Drag a track or selection onto a playlist in Library or into an open playlist, including its empty space. The drop preview names the destination and track count. A drop appends new references in selection order. Each repeated occurrence gets its own entry. To reorder within a playlist in its natural order, drop its entries on the row they should precede.
 - When Library is behind another tab, rest over its tab while dragging to reveal the playlist entries.
-- With Library and Locations side by side, drag directly from one to the other.
+- With Library and Files side by side, drag directly from one to the other.
 - Dragging a track or folder never moves a panel, and dragging a tab never adds music.
 
 ## Controls
@@ -28,7 +28,7 @@ The default layout places Library and Locations on the left, Music Browser in th
 | Action | Control |
 | --- | --- |
 | Edit the folder path | Ctrl+L, Alt+D or F4, or click the address bar |
-| Open a folder | Ctrl+O, a Place or folder in Locations, or a breadcrumb |
+| Open a folder | Ctrl+O, a Place or folder in Files, or a breadcrumb |
 | Back, Forward, Parent folder | Alt+Left (or Backspace), Alt+Right, Alt+Up, or the mouse's back and forward buttons |
 | Find tracks in the current collection | Ctrl+F |
 | Play from a track | Double-click, Enter, or **Play** in its context menu |
@@ -49,22 +49,22 @@ In a folder, click an ancestor to navigate there. Click the empty part of the ba
 
 Enter accepts a drive path such as `C:\Music\Albums`, a UNC path such as `\\server\share\Music`, a quoted path or a path containing `%VARIABLES%`. A valid audio file or CUE sheet opens its folder with the recording selected. Validation runs off the interface thread. An invalid entry leaves the current view and history intact. Escape returns to the same browser's breadcrumbs.
 
-### Library and Locations
+### Library and Files
 
-**Library** aligns Tracks, registered collections, Liked Tracks and individual playlists in one list. **Locations** shows the filesystem hierarchy under each Place. New profiles and **Reset Places to Defaults** start with C: under its Windows display name, then Downloads, Music and additional available drives. Saved Places retain their order and labels. Library and Locations each keep their own scroll position and selection.
+**Library** aligns Tracks, registered collections, Liked Tracks and individual playlists in one list. **Files** shows the filesystem hierarchy under each Place. New profiles and **Reset Places to Defaults** start with C: under its Windows display name, then Downloads, Music and additional available drives. Saved Places retain their order and labels. Library and Files each keep their own scroll position and selection.
 
 - Click a Place or folder name to open it. Click the arrow to open or close a branch without leaving the current folder.
 - The Place menu offers **Open in New Tab**, **Open Beside**, **Add to Library**, **Rename Shortcut** and **Remove from Places**. Click a Place or press Enter to open it.
-- Right-click the Locations tab or the space below the Places: **Add Folder to Places…**, **Restore Missing Default Places**, **Reset Places to Defaults…**.
+- Right-click the Files tab or the space below the Places: **Add Folder to Places…**, **Restore Missing Default Places**, **Reset Places to Defaults…**.
 - A folder's context menu offers the same three opening options, plus **Add to Places** and **Add to Library**.
 - Drag a Place onto another to move it there, or below the last row to move it to the end.
 - Right-click the Library tab, its empty space or a collection for **Add Music Folder…** and **New Playlist**. Collections, Liked Tracks and playlists offer both **Open in New Tab** and **Open Beside**. The **+** beside Playlists creates a playlist. Entries are always visible beneath the heading and scroll with Library.
 
 Removing a shortcut never touches its folder. Restoring adds back only the defaults you removed, at the end, and leaves your own shortcuts, names and order alone. Reset replaces the whole list after a confirmation. A drive that is not attached disappears until it returns; a custom Place whose folder is missing stays, dimmed.
 
-A registered collection and a Place can point at the same folder. The Library entry opens the index; the Location opens the folder on disk.
+A registered collection and a Place can point at the same folder. The Library entry opens the index; the Place opens the folder on disk.
 
-### Folders in Locations
+### Folders in Files
 
 - The open folder is shown under one Place: the one you chose it from while you stay inside it, otherwise the outermost Place other than a drive that holds it, then its drive. A folder outside every Place appears under a dimmed entry for its drive or share until you return to a Place.
 - Opening a folder reveals the ancestors needed to show its row. The row and Enter navigate. Its chevron and the Right and Left keys control expansion.
@@ -106,7 +106,7 @@ On a normal close, and shortly after any change to the queue or Places, Dekzer s
 ## Engineering decisions
 
 - Panels are instances of registered types (`src/panels.rs`). A type names itself, its icon, whether it exists once or many times, where it opens, and how to build an instance from saved state. An instance has a stable identity and saves its own state into the dock layout. GPUI Kit's dock owns the layout tree, dragging, splitting and persistence, and rebuilds instances through its panel registry. The workspace creates, places, closes and reopens instances without knowing their types, so a new panel type, such as a visualizer, is a new module rather than a change to the workspace.
-- Shared state is not owned by any panel: the catalog, the player and queue, and the Places and folder tree live outside the dock. Closing Library, Locations or Queue loses nothing, and every Music Browser reads the same catalog while keeping its own view.
+- Shared state is not owned by any panel: the catalog, the player and queue, and the Places and folder tree live outside the dock. Closing Library, Files or Queue loses nothing, and every Music Browser reads the same catalog while keeping its own view.
 - GPUI Kit supplies each group's tabs, active panel, order and drag operations. A browser instance owns its address editor and search input. Moving it between groups moves those controls with it.
 - Each group renders its selected panel. Cached drawing isolates playback updates from the dock. When Windows assistive technology requests an accessibility tree, the dock and visible panels render their controls into that tree.
 - One transport owns playback and the queue on its own thread. The window, the tray and the Windows media controls all send it the same commands, so they cannot disagree about what is playing.
@@ -131,7 +131,7 @@ The optimized Windows player was exercised at 150% display scaling with Win32 in
 | Check | Observed result |
 | --- | --- |
 | Sidebar geometry | At 720 × 460, 900 × 600, 1240 × 780 and 1540 × 940, the central table measured 640, 790, 1098 and 1370 device pixels wide in both arrangements. At 1240 × 780 its position and height also matched exactly after stacking both sidebars. |
-| Sidebar recovery | Both stack orders worked while locked. Each divider resized and restored across restart within three logical pixels. Dragging a tab onto its sibling header reconnected the pair. Dragging to a pane edge reordered it. Close, reopen, Undo and Restore Default Layout preserved the sibling and the player. [Library and Queue above](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/stacked-library-queue.webp) · [Locations and History above](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/stacked-locations-history.webp) · [Compact stacked panes](evidence/modular-workspace/corrections/stacked-720.webp) |
+| Sidebar recovery | Both stack orders worked while locked. Each divider resized and restored across restart within three logical pixels. Dragging a tab onto its sibling header reconnected the pair. Dragging to a pane edge reordered it. Close, reopen, Undo and Restore Default Layout preserved the sibling and the player. [Library and Queue above](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/stacked-library-queue.webp) · [Files and History above](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/stacked-locations-history.webp) · [Compact stacked panes](evidence/modular-workspace/corrections/stacked-720.webp) |
 | Utility headers | Continuous window and sidebar-divider sweeps kept each header 34 logical pixels tall. Compact icons retained their accessible names and Left/Right selection. After grouping four utilities in a narrow sidebar, the menu exposed all four and switched to a hidden tab. [Overflow menu](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/overflow-menu.webp) |
 | Folder tree and Places | Row clicks and Enter opened folders. Chevron and Left/Right changed disclosure independently. Nested navigation revealed ancestors. History, tab switching and restart preserved manual disclosure. Fresh and reset Places used the Windows name for C:, then Downloads and Music. Restoring a removed default appended it. Scrolling through 60 folders left the adjacent 47-playlist Library pane in place, and vice versa. |
 | Addresses | Physical folders supplied their selected absolute path. All Music, Liked Tracks, a playlist, an indexed collection, a release, an indexed CD and a folder-backed CUE page supplied semantic breadcrumbs and an empty Ctrl+L field. Invalid entries and Escape preserved the view. Switching between two side-by-side browsers selected each browser’s own address context. [Playlist breadcrumbs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/corrections/playlist-breadcrumb.webp) |
@@ -175,7 +175,7 @@ The optimized Windows executable was built from `f5e1cac859b5bbe474f8860d1f12aae
 | Explicit second browser | **Open in New Tab** on Liked Tracks added a second ID to the same content group. Library and Queue retained their selections. [Local content tabs](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/browser-tabs.webp) |
 | Split navigation and restoration | Splitting the browsers placed a breadcrumb and search above each table. Back and Forward in the upper pane changed only that browser. The two search fields kept different values. Two successive restarts restored both IDs, locations, searches, the active recipient and dock geometry to within one logical pixel. [Techno and Liked Tracks in separate panes](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/scoped-vertical-browsers.webp) |
 | Window sizes | Tested at requested window sizes of [720 × 460](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/player-720.webp), [900 × 600](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/player-900.webp), [1240 × 780](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/player-1240.webp) and [1540 × 940](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/player-1540.webp). The table measured 427, 527, 732 and 913 logical pixels wide, respectively. Narrow utility headers stacked each icon over its label. |
-| Utility docking and drops | A track dragged over inactive Library revealed its playlist target and created one entry. A folder hovered over Library and dropped into the panel produced an indexed track. A second folder dropped on the Library header from a separate Locations pane also indexed. Both pairs split and re-tabbed. [Library and Locations](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/split-library-locations.webp) · [Queue and History](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/split-queue-history.webp) |
+| Utility docking and drops | A track dragged over inactive Library revealed its playlist target and created one entry. A folder hovered over Library and dropped into the panel produced an indexed track. A second folder dropped on the Library header from a separate Files pane also indexed. Both pairs split and re-tabbed. [Library and Files](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/split-library-locations.webp) · [Queue and History](https://github.com/maikeleckelboom/dekzer/blob/06c7dcdf5d2db576a4307016bb9599b6be65a062/docs/evidence/modular-workspace/refined/split-queue-history.webp) |
 | Playlist operations | Created, renamed and deleted a playlist through the Windows UI. Added the same recording twice and moved the final occurrence to the start. Checked the order by occurrence ID in SQLite. |
 | Panel lifecycle | Hid and restored a browser toolbar, closed and reopened History, then closed every panel. The player and the empty-workspace picker remained available. Opening a browser and restoring the default layout recovered the three groups. |
 | Existing profile | Used a copy of a version-2 profile with the old playlist disclosure set to closed. The new geometry opened with both playlists visible. Verified the original folder, expanded folders, Places, column preferences, volume, playback position, queue order, all 126 track IDs and the contents of the likes, ratings, playlists and playlist-entry tables. |

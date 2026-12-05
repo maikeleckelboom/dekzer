@@ -58,7 +58,7 @@ def workspaces(root, expanded):
                       tabs(browser(1, root, "tracks")),
                       tabs(panel("queue", 3)))
     library = split(0, [250, 420, 770],
-                    tabs(panel("library", 2), panel("locations", 3)),
+                    tabs(panel("library", 2), panel("files", 3)),
                     tabs(browser(1, root, "tree", tree_expanded=expanded)),
                     split(1, [430, 300],
                           tabs(browser(4, root, "tracks", filtered="Chapter 1")),

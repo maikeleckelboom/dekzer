@@ -15,9 +15,12 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) struct Demand {
     pub track: Arc<Track>,
     pub row: Option<Row>,
+    pub allow_preparation: bool,
 }
 
 pub(crate) enum Preview {
+    Preparing(analysis_core::PreviewLeaseId),
+    Stopped,
     Ready(Arc<Thumbnail>),
     Unanalyzed,
     Outdated,
@@ -26,7 +29,7 @@ pub(crate) enum Preview {
 
 pub(crate) async fn deliver(
     host: &AnalysisHost,
-    tracks: &[Demand],
+    tracks: &mut [Demand],
     executor: &BackgroundExecutor,
     send: &async_channel::Sender<(usize, Preview)>,
     alive: &(dyn Fn() -> bool + Sync),
@@ -78,18 +81,15 @@ pub(crate) async fn deliver(
         pending.retain(|&index| !restored[index]);
         let mut misses = Vec::new();
 
-        // A raw Folder row has no catalog revision. Qualify its physical
-        // source when a stored product might apply, before admitting any cold work.
         let mut loose = VecDeque::new();
         let mut cold = VecDeque::new();
         for index in pending.drain(..) {
             let demand = &tracks[index];
-            if demand.row.is_none()
-                && (on_demand
-                    || coordinator.has_candidate(&demand.track.source, Output::SpectralPreview)?)
+            if demand.row.as_ref().and_then(Row::catalog_preview).is_none()
+                && coordinator.has_candidate(&demand.track.source, Output::SpectralPreview)?
             {
                 loose.push_back(index);
-            } else if on_demand {
+            } else if on_demand && demand.allow_preparation {
                 cold.push_back(index);
             } else {
                 send.send((index, Preview::Unanalyzed)).await?;
@@ -109,7 +109,9 @@ pub(crate) async fn deliver(
                     Ok(Binding::Stored(preview)) => {
                         send.send((index, Preview::Ready(preview))).await?
                     }
-                    Ok(Binding::Cold(_)) if on_demand => cold.push_back(index),
+                    Ok(Binding::Cold(_)) if on_demand && tracks[index].allow_preparation => {
+                        cold.push_back(index)
+                    }
                     Ok(Binding::Cold(_)) => {
                         send.send((index, Preview::Unanalyzed)).await?;
                         misses.push(index);
@@ -146,7 +148,11 @@ pub(crate) async fn deliver(
                         Ok(Binding::Stored(preview)) => {
                             send.send((index, Preview::Ready(preview))).await?
                         }
-                        Ok(Binding::Cold(target)) if on_demand => {
+                        Ok(Binding::Cold(target))
+                            if on_demand
+                                && tracks[index].allow_preparation
+                                && !coordinator.paused() =>
+                        {
                             targets.push(target);
                             indices.push(index);
                         }
@@ -182,22 +188,22 @@ pub(crate) async fn deliver(
                         0,
                     );
                 }
+                let mut active = Vec::new();
                 for ((index, target), lease) in indices.into_iter().zip(targets).zip(leases) {
-                    let known = tracks[index].row.as_ref().and_then(Row::catalog_preview);
-                    match finish(coordinator, executor, lease, known.as_ref(), alive).await {
-                        Ok(Some(preview)) => {
-                            let frames = target.interval();
-                            diagnostics::stage(
-                                diagnostics::begin_stage(),
-                                "thumbnail_ready",
-                                frames.end - frames.start,
-                                0,
-                            );
-                            send.send((index, Preview::Ready(preview))).await?;
-                        }
-                        Ok(None) => return Ok(()),
-                        Err(_) => retry.push_back(index),
-                    }
+                    let interest = lease.preview_interest().expect("spectral preview lease");
+                    send.send((index, Preview::Preparing(interest))).await?;
+                    active.push(Preparation {
+                        index,
+                        frames: target.interval().end - target.interval().start,
+                        known: tracks[index].row.as_ref().and_then(Row::catalog_preview),
+                        lease,
+                    });
+                }
+                for stopped in
+                    finish(coordinator, executor, active, send, &mut retry, alive).await?
+                {
+                    tracks[stopped].allow_preparation = false;
+                    misses.push(stopped);
                 }
             }
         }
@@ -272,23 +278,59 @@ fn resolve_group(
         .collect()
 }
 
+struct Preparation {
+    index: usize,
+    frames: u64,
+    known: Option<analysis_core::CatalogPreview>,
+    lease: Lease,
+}
+
 async fn finish(
     coordinator: &Coordinator,
     executor: &BackgroundExecutor,
-    lease: Lease,
-    known: Option<&analysis_core::CatalogPreview>,
+    mut active: Vec<Preparation>,
+    send: &async_channel::Sender<(usize, Preview)>,
+    retry: &mut VecDeque<usize>,
     alive: &(dyn Fn() -> bool + Sync),
-) -> anyhow::Result<Option<Arc<Thumbnail>>> {
+) -> anyhow::Result<Vec<usize>> {
+    let mut stopped = Vec::new();
     let mut observed = None;
-    while alive() {
+    while alive() && !active.is_empty() {
         let sequence = coordinator.sequence();
-        if observed != Some(sequence) {
-            if let Some(preview) = lease.poll_preview(known)? {
-                return Ok(Some(preview));
-            }
-            observed = Some(sequence);
+        if observed == Some(sequence) {
+            executor.timer(Duration::from_millis(32)).await;
+            continue;
         }
-        executor.timer(Duration::from_millis(32)).await;
+        let mut updates = Vec::new();
+        active.retain(|p| {
+            let result = if matches!(p.lease.withdrawn(), Ok(true)) {
+                stopped.push(p.index);
+                Preview::Stopped
+            } else {
+                match p.lease.poll_preview(p.known.as_ref()) {
+                    Ok(Some(preview)) => {
+                        diagnostics::stage(
+                            diagnostics::begin_stage(),
+                            "thumbnail_ready",
+                            p.frames,
+                            0,
+                        );
+                        Preview::Ready(preview)
+                    }
+                    Ok(None) => return true,
+                    Err(_) => {
+                        retry.push_back(p.index);
+                        return false;
+                    }
+                }
+            };
+            updates.push((p.index, result));
+            false
+        });
+        for update in updates {
+            send.send(update).await?;
+        }
+        observed = Some(sequence);
     }
-    Ok(None)
+    Ok(stopped)
 }

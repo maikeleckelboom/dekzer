@@ -2,7 +2,7 @@
 
 Scroll in a Waveform panel to zoom continuously. Click its visible-duration readout, or focus it with Tab and press Enter, to type a duration such as `8 s` or `1.5 ms`. Enter applies the edit. Escape and focus loss cancel it. Each panel owns its zoom and can pan independently or follow playback.
 
-The compact overview fits the whole Track or Full CD initially. Zoom follows the playhead up to the source boundaries. Pan for independent inspection and pointer-anchored zoom, then choose **Follow** to return. Pausing keeps the current span. [Cue and seek interactions](musical-markers-ui.md#native-controls)
+The compact overview fits the whole Track or Full CD initially. Zoom follows the playhead up to the source boundaries. Pan for independent inspection and pointer-anchored zoom, then choose **Follow** to return. Both surfaces carry their chosen visible duration and follow preference across successive Tracks, CUE chapters and sample rates. A short scope can temporarily show less time. The compact overview’s explicit Fit always shows the entire selected scope. The viewport rebases at the new playback position, and arriving overview, detail or PCM data only changes the available drawing detail. [Cue and seek interactions](musical-markers-ui.md#native-controls)
 
 At the deepest zoom, the panel connects the decoded left and right samples into continuous traces. Their positions follow the source clock and the selected time axis. The visible duration can range from 32 source frames to 120 seconds. The panel shows the duration in milliseconds or seconds.
 

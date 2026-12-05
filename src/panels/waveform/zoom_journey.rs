@@ -106,6 +106,36 @@ impl Journey {
                     .then_some(shown)
             })
             .await?;
+        // Deliver a retained tick before a scene replacement at identical
+        // coordinates. The old chapter's pixels and seek anchor must retire.
+        self.until(cx, "inspection evidence replacement", |p, w, cx| {
+            let track = p.player.read(cx).wave_track()?;
+            {
+                let mut displayed = p.displayed.borrow_mut();
+                let shown = displayed.as_mut()?;
+                if !shown.can_reuse(&track, initial) {
+                    return None;
+                }
+                shown.generation = shown.generation.wrapping_add(1);
+                assert!(!shown.can_reuse(&track, initial));
+                shown.generation = track.generation;
+                shown.anchor.playable = 0..0;
+            }
+            p.position.inspecting = Some(initial.frame_at(0.5));
+            p.evidence_pending = false;
+            p.animate(Instant::now(), w, cx);
+            assert!(
+                p.displayed
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|d| d.can_reuse(&track, initial)),
+                "inspection retained another chapter's evidence at the same viewport"
+            );
+            p.position.inspecting = None;
+            cx.notify();
+            Some(())
+        })
+        .await?;
         for (value, dismiss) in [
             ("145 ms", "escape"),
             ("not a duration", "enter"),

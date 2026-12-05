@@ -29,7 +29,7 @@ def tabs(*children):
 
 def profile(root, width, mode="tracks", query=""):
     primary = tabs(panel("browser", 1, current=dict(location=dict(Library=root), mode=mode, query=query)))
-    children = [tabs(panel("library", 2), panel("locations", 3)), primary]
+    children = [tabs(panel("library", 2), panel("files", 3)), primary]
     sizes = [240, width]
     if width < 950:
         children.append(tabs(panel("browser", 4, current=dict(location="Liked", mode="tracks", query=""))))
@@ -276,7 +276,7 @@ def offline_reveal(exe, output, root, saved_queue):
     process = launch(exe, output, settings)
     try:
         click(process, "Now Playing actions")
-        click(process, "Show in Locations", role="MenuItem")
+        click(process, "Show in Files", role="MenuItem")
         wait_for(process, Path(track["source"]).parent.name)
     finally:
         close(process)
@@ -300,12 +300,12 @@ def offline_reveal(exe, output, root, saved_queue):
         try:
             process = launch(exe, output, settings)
             try:
-                def show_locations():
+                def show_files():
                     click(process, "Now Playing actions")
-                    click(process, "Show in Locations", role="MenuItem")
+                    click(process, "Show in Files", role="MenuItem")
 
                 def unavailable(name):
-                    show_locations()
+                    show_files()
                     hwnd, dismiss = wait_for(process, "Close", min_y=200)
                     screenshot(hwnd, output / name)
                     click_control(hwnd, dismiss)
@@ -329,7 +329,7 @@ def offline_reveal(exe, output, root, saved_queue):
                     unavailable("offline-audio-notice.png")
                 finally:
                     hidden_audio.rename(audio)
-                show_locations()
+                show_files()
                 hwnd, _ = wait_for(process, Path(track["source"]).parent.name)
                 screenshot(hwnd, output / "reconnected-source.png")
             finally:

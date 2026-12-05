@@ -51,7 +51,7 @@ def journey(args):
     browser["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
     center["children"] = [center["children"][1], tabs(panel("analysis", 5))]
     center["info"]["stack"]["sizes"] = [650, 330]
-    settings = {"visible_previews": "analyzed_only"}
+    settings = {}
     if args.disk_pressure:
         settings["limits"] = {"free_space_reserve_bytes": 2**64 - 1}
     if args.storage_pressure:

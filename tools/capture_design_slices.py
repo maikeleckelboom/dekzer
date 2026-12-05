@@ -146,7 +146,7 @@ def journey(exe, test_exe, output):
         time.sleep(1.5)
         capture(hwnd, output / "window-library-1440.png")
         crop(output / "window-library-1440.png", output / "slice-library-sheets.png", (0, 46, 520, 260), scale)
-        sheet = control(hwnd, "Locations", "TabItem")
+        sheet = control(hwnd, "Files", "TabItem")
         if sheet:
             hover(hwnd, W.POINT(sheet["x"] + sheet["width"] // 2, sheet["y"] + sheet["height"] // 2))
             time.sleep(0.4)
@@ -154,8 +154,8 @@ def journey(exe, test_exe, output):
             crop(output / "state-sheet-hover.png", output / "slice-sheet-hover.png", (0, 46, 520, 160), scale)
             click_control(hwnd, W.POINT(sheet["x"] + sheet["width"] // 2, sheet["y"] + sheet["height"] // 2))
             time.sleep(0.8)
-            capture(hwnd, output / "window-locations-1440.png")
-            crop(output / "window-locations-1440.png", output / "slice-locations-sheet.png",
+            capture(hwnd, output / "window-files-1440.png")
+            crop(output / "window-files-1440.png", output / "slice-files-sheet.png",
                  (0, 46, 520, 520), scale)
     finally:
         close(process)

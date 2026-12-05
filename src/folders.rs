@@ -1,4 +1,4 @@
-//! Locations: every Place is the root of its own folder hierarchy.
+//! Files: every Place is the root of its own folder hierarchy.
 //!
 //! A Place expands in place to show its folders, which are listed off the
 //! interface thread as they become visible. The open folder is shown under

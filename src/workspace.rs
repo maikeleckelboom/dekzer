@@ -24,7 +24,7 @@ use crate::{
         self, Destination, Home, InstanceId, Instances, Pane, PaneEvent, PanelRecord, PanelType,
         Router, RouterEvent, Services, Template,
         browser::{BrowserPane, BrowserState},
-        locations::{Locations, LocationsChanged},
+        files::{Files, FilesChanged},
     },
     player::{Player, PlayerEvent},
     profile::{self, ClosedPanel, Profile, SavedQueue, WindowPrefs, WorkspaceState},
@@ -326,8 +326,8 @@ impl Workspace {
                 prefs: saved.collection.clone(),
             })
         });
-        let locations = cx
-            .new(|cx| Locations::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
+        let files =
+            cx.new(|cx| Files::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
         let identities = Identities::install(
             crate::store::Store::location().as_deref(),
             file.as_ref()
@@ -342,7 +342,7 @@ impl Workspace {
             player: player.clone(),
             wave_motion,
             catalog: catalog.clone(),
-            locations: locations.clone(),
+            files: files.clone(),
             router: router.clone(),
         };
         // Every type can be rebuilt from a saved layout by its key.
@@ -377,7 +377,7 @@ impl Workspace {
                     s.layout_changed(w, cx)
                 }
             }),
-            cx.subscribe(&locations, |s: &mut Self, _, _: &LocationsChanged, cx| {
+            cx.subscribe(&files, |s: &mut Self, _, _: &FilesChanged, cx| {
                 s.schedule_save(cx)
             }),
             cx.subscribe_in(&identities, window, |_: &mut Self, _, e, w, cx| match e {
@@ -1251,7 +1251,7 @@ impl Workspace {
         })
     }
 
-    /// The default arrangement: Library and Locations, one Music Browser,
+    /// The default arrangement: Library and Files, one Music Browser,
     /// Queue and History. Open instances keep their state; other panels close.
     fn reset(
         &mut self,
@@ -1259,7 +1259,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use panels::{browser, library, locations, queue};
+        use panels::{browser, files, library, queue};
         if initial.is_none() {
             self.remember_layout(None, cx);
         }
@@ -1292,12 +1292,12 @@ impl Workspace {
             })
         };
         let library = get(self, &library::TYPE, cx);
-        let locations = get(self, &locations::TYPE, cx);
+        let files = get(self, &files::TYPE, cx);
         let browser = get(self, &browser::TYPE, cx);
         let queue = get(self, &queue::QUEUE, cx);
         let history = get(self, &queue::HISTORY, cx);
         self.closed.retain(|c| {
-            ![&library, &locations, &browser, &queue, &history]
+            ![&library, &files, &browser, &queue, &history]
                 .iter()
                 .any(|p| {
                     c.record.id == Some(p.read(cx).id)
@@ -1319,7 +1319,7 @@ impl Workspace {
             for (side, layout, width) in [
                 (
                     DockPlacement::Left,
-                    DockLayout::tabs().panel(library).panel(locations),
+                    DockLayout::tabs().panel(library).panel(files),
                     LEADING_WIDTH,
                 ),
                 (
@@ -1370,7 +1370,7 @@ impl Workspace {
         let p = self.services.player.read(cx);
         let queue = p.queue();
         let router = self.services.router.read(cx);
-        let locations = self.services.locations.read(cx);
+        let files = self.services.files.read(cx);
         let active = router.active().and_then(|browser| {
             self.ordered(cx)
                 .into_iter()
@@ -1389,14 +1389,14 @@ impl Workspace {
                 ..Default::default()
             },
             table_layouts: Some(router.template.layouts.clone()),
-            places: Some(locations.places.state()),
+            places: Some(files.places.state()),
             queue: (!queue.entries.is_empty()).then(|| SavedQueue {
                 queue: (**queue).clone(),
                 position: p.status.position,
             }),
             window: self.prefs,
             collection: router.template.prefs.clone(),
-            expanded: locations.expanded(cx),
+            expanded: files.expanded(cx),
             identities: crate::artwork::identity::authority(cx)
                 .map(|i| i.read(cx).legacy().clone())
                 .unwrap_or_default(),

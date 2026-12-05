@@ -148,7 +148,7 @@ pub enum Reveal {
 pub enum Destination {
     Current(Option<crate::queue::PlaylistOccurrence>),
     Library,
-    Locations,
+    Files,
     Playlist(crate::queue::PlaylistOccurrence),
 }
 
@@ -175,9 +175,9 @@ pub struct Browser {
     pub filter_open: bool,
     pub search: Entity<InputState>,
     pub catalog: Entity<Catalog>,
-    /// The Place the open folder is shown under in Locations, when one was chosen.
+    /// The Place the open folder is shown under in Files, when one was chosen.
     pub tree_root: Option<PathBuf>,
-    /// The browser that receives navigation from Library and Locations.
+    /// The browser that receives navigation from Library and Files.
     pub(crate) active: bool,
     history: History,
     shelf_origin: Option<navigation::ShelfOrigin>,
@@ -613,7 +613,7 @@ impl Browser {
     pub fn navigation_is_current(&self, revision: u64) -> bool {
         self.intent.is_current(revision)
     }
-    /// Makes this the browser the address bar, Locations and the player's
+    /// Makes this the browser the address bar, Files and the player's
     /// Play button address, or stops it being that.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {
@@ -643,7 +643,7 @@ impl Browser {
                 }
             });
     }
-    /// Shows this browser's folder in Locations, or keeps its last folder in
+    /// Shows this browser's folder in Files, or keeps its last folder in
     /// view without highlighting it while a library view is shown.
     fn sync_tree(&self, cx: &mut App) {
         self.sync_tree_with(TreeReveal::PreserveExpansion, cx);
@@ -1655,7 +1655,7 @@ impl Browser {
             cx,
         );
     }
-    /// Opens a folder as Locations shows it under `root`.
+    /// Opens a folder as Files shows it under `root`.
     pub fn open_in(
         &mut self,
         path: PathBuf,
@@ -1726,7 +1726,7 @@ impl Browser {
             _ => self.library_changed(cx),
         }
     }
-    /// Opens `path` and lists it. `root` is the Place Locations shows it in.
+    /// Opens `path` and lists it. `root` is the Place Files shows it in.
     fn load_from(
         &mut self,
         path: PathBuf,

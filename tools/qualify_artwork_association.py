@@ -13,15 +13,16 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 import traceback
 
 from capture_interface import control_rects, press
 from capture_music_presentation import scenarios, seed, settings
-from capture_reference_workspaces import resize
+from capture_reference_workspaces import named_controls, resize, split
 from private_desktop import run, verify_worker
 from qualify_artwork_carousel import expect_position, find_states, write_scans
 from qualify_identities import until
-from qualify_music_browser import click, close, launch, right_click, wait_for
+from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
 from qualify_spectrum import click_control, print_window
 
 # Page Down steps forward whichever way the panel's sequence runs.
@@ -32,6 +33,57 @@ def artwork_states(profile):
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
     return [node["info"]["panel"].get("state", {}) for node in find_states(saved)
             if node.get("panel_name") == "dekzer.artwork"]
+
+
+def constrained_layout(exe, profile, saved, output):
+    # Exercise the existing player and an Artwork group down to its declared
+    # minimum. Use the same examined release and paused CUE queue as the journey.
+    browser, artwork = [next(n for n in find_states(saved) if n.get("panel_name") == name)
+                        for name in ("dekzer.browser", "dekzer.artwork")]
+    config = dict(saved, layout=dict(version=4, center=split(0, [810, 240], tabs(browser), tabs(artwork))))
+    app = launch(exe, profile, config)
+    samples = []
+    try:
+        hwnd = wait_for(app)
+        wait_for(app, "Return to Playing")
+        def geometry(width):
+            rows = named_controls(hwnd)
+            labels = ["Elapsed ", "Shuffle ", "Previous", "Play", "Next", "Repeat ", "Duration ",
+                      "Track", "Full ", "Unmute"]
+            controls = []
+            for label in labels:
+                matches = [r for r in rows if r["name"] == label or
+                           (label.endswith(" ") and r["name"].startswith(label))]
+                # The player spans the bottom of the window, below every dock.
+                controls.append(max(matches, key=lambda r: r["y"]))
+            for a, b in zip(controls, controls[1:]):
+                assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)
+            chip, menu = control_rects(hwnd, ["Return to Playing", "Artwork menu"])
+            assert chip[0] + chip[2] <= menu[0] + 1, (width, chip, menu)
+            return dict(width=width, controls=controls, association=chip, menu=menu)
+
+        for width in range(1200, 719, -8):
+            resize(hwnd, width, 640, move=False)
+            time.sleep(0.025)
+            if width in (1200, 1000, 904, 896, 800, 720):
+                samples.append(geometry(width))
+        assert not try_rects(hwnd, "Start Slideshow")
+        click(app, "Artwork menu")
+        wait_for(app, "Start Slideshow", role="MenuItem")
+        click(app, "Full Window", role="MenuItem")
+        wait_for(app, "Exit Full Window")
+        press(hwnd, VK_ESCAPE)
+        print_window(hwnd).save(output / "constrained.png")
+        resize(hwnd, 1200, 640)
+        samples.append(geometry(1200))
+    except BaseException:
+        if app.poll() is None:
+            (output / "constrained-controls.json").write_text(json.dumps(named_controls(hwnd), indent=2))
+            print_window(hwnd).save(output / "constrained-failure.png")
+        raise
+    finally:
+        close(app)
+    return samples
 
 
 def journey(exe, test_exe, output):
@@ -121,7 +173,9 @@ def journey(exe, test_exe, output):
     assert exploring and exploring[0]["path"].endswith("booklet page 2.png"), states
     result["saved"] = states
 
-    app = launch(exe, profile)
+    saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
+    result["constrained"] = constrained_layout(exe, profile, saved, output)
+    app = launch(exe, profile, saved)
     try:
         hwnd = wait_for(app)
         wait_for(app, "Return to Playing", timeout=30)

@@ -21,7 +21,7 @@ import time
 import traceback
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
-from capture_interface import control_rects, press
+from capture_interface import control_rects, held_modifier, press
 from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import mouse, named_controls, resize
 from private_desktop import run, verify_worker
@@ -358,14 +358,26 @@ def journey(exe, test_exe, output):
         drag_by(round(distance * 0.12), 4, 0.01, 0)
         expect_position(hwnd, 3, "a quick flick goes one on")
 
-        # 5. The wheel zooms gently at the pointer; 0 fits again.
+        # 5. A plain notch steps along the sequence. Ctrl+wheel zooms at the pointer.
         notch = screen(hwnd, *center)
         position_word = ((notch.y & 0xffff) << 16) | (notch.x & 0xffff)
-        user32.SendMessageW(hwnd, 0x20A, (120 & 0xffff) << 16, position_word)
+        def wheel(delta, control=False):
+            user32.SendMessageW(hwnd, 0x20A, ((delta & 0xffff) << 16) | (8 if control else 0), position_word)
+
+        wheel(120)
+        expect_position(hwnd, 2, "wheel up returns to the previous image")
+        wheel(-120)
+        expect_position(hwnd, 3, "wheel down advances in a horizontal sequence")
+        wait_for(app, "Fit")
+        with held_modifier(hwnd, 0x11):
+            wheel(120, control=True)
         until(lambda: any(c["name"].endswith("%") for c in named_controls(hwnd)), timeout=4,
-              message="a wheel notch zooms in")
+              message="Ctrl+wheel zooms in")
         zoom = next(c["name"] for c in named_controls(hwnd) if c["name"].endswith("%"))
-        result["one_notch_zoom_label"] = zoom
+        wheel(-120)
+        wait_for(app, zoom)
+        expect_position(hwnd, 3, "scrolling a magnified image preserves its page and scale")
+        result["ctrl_wheel_zoom_label"] = zoom
         press(hwnd, VK_0)
         wait_for(app, "Fit")
 
@@ -416,7 +428,22 @@ def journey(exe, test_exe, output):
         expect_position(hwnd, 1, "reset to the cover after the full-window drag")
         press(hwnd, VK_DOWN)
         expect_position(hwnd, 2, "Down steps forward in a vertical sequence")
+        wheel(-120)
+        expect_position(hwnd, 3, "wheel down advances in a vertical sequence")
+        wait_for(app, "Fit")
         print_window(hwnd).save(output / "vertical.png")
+        # A burst of fractional Win32 wheel input takes the continuous-scroll path.
+        # Move past the end so the expected page is independent of panel height.
+        for _ in range(80):
+            wheel(-30)
+        expect_position(hwnd, 4, "fine downward scrolling settles at the next vertical page")
+        wait_for(app, "Fit")
+        press(hwnd, VK_HOME)
+        expect_position(hwnd, 1, "return to the cover after fine scrolling")
+        press(hwnd, VK_DOWN)
+        expect_position(hwnd, 2, "step to the second image")
+        press(hwnd, VK_DOWN)
+        expect_position(hwnd, 3, "restore the page for the motion journey")
 
         # Keep the audio renderer and transport running while retargeting the
         # warmed carousel. Measure submitted frames independently of UIA.

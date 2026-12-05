@@ -32,7 +32,7 @@ def silent_wav(path):
 def profile(folder, query="", location=None):
     location = location or dict(Folder=str(folder))
     browser = panel("browser", 1, current=dict(location=location, mode="tree", query=query))
-    children = [tabs(panel("library", 2), panel("locations", 3)), tabs(browser)]
+    children = [tabs(panel("library", 2), panel("files", 3)), tabs(browser)]
     center = dict(panel_name="StackPanel", children=children, info=dict(stack=dict(axis=0, sizes=[240, 1000])))
     return dict(layout=dict(version=3, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
 

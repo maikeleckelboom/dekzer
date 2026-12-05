@@ -5,12 +5,12 @@ mod engine;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
-    FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack,
-    ProductProgress, REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount,
-    RequestObservation, RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
-    TrackObservation, TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount,
-    WorkIdentity, WorkloadObservation, WorkloadPage, WorkloadProgress, WorkloadQuery,
-    WorkloadsObservation,
+    FileActivity, FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation,
+    PreviewLeaseId, ProblemTrack, ProductProgress, REQUEST_OBSERVATION_PAGE,
+    RUNNING_OBSERVATION_LIMIT, RequestCount, RequestObservation, RunningTrack,
+    TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey, TrackObservation, TrackRequest,
+    TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount, WorkIdentity, WorkloadObservation,
+    WorkloadPage, WorkloadProgress, WorkloadQuery, WorkloadsObservation,
 };
 mod pcm;
 mod previews;
@@ -538,8 +538,13 @@ impl Coordinator {
         for target in targets.iter().take(free.min(self.chapter_window())) {
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product,interactive) VALUES(?,?,?)",
-                params![job, output as i64, interactive],
+                "INSERT INTO leases(job,product,interactive,path) VALUES(?,?,?,?)",
+                params![
+                    job,
+                    output as i64,
+                    interactive,
+                    target::path_bytes(&target.path)
+                ],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
         }
@@ -635,6 +640,18 @@ pub struct Lease {
     output: Output,
 }
 impl Lease {
+    pub fn preview_interest(&self) -> Option<PreviewLeaseId> {
+        (self.output == Output::SpectralPreview).then_some(PreviewLeaseId(self.id))
+    }
+
+    pub fn withdrawn(&self) -> Result<bool> {
+        Ok(!self
+            .owner
+            .inner()
+            .db()
+            .prepare_cached("SELECT 1 FROM leases WHERE id=?")?
+            .exists([self.id])?)
+    }
     pub fn poll_preview(&self, known: Option<&CatalogPreview>) -> Result<Option<Arc<Thumbnail>>> {
         ensure!(
             self.output == Output::SpectralPreview,

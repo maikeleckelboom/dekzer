@@ -153,7 +153,8 @@ impl ArtworkViewer {
                     .on_click(move |_, _, cx| viewer.update(cx, |v, cx| v.toggle_zoom(None, cx))),
             );
         }
-        if count > 1 {
+        let compact = width < 320.;
+        if count > 1 && !compact {
             let playing = self.slideshow();
             let viewer = viewer.clone();
             let label = if playing {
@@ -184,7 +185,7 @@ impl ArtworkViewer {
                     }),
             );
         }
-        if self.edition.is_some() {
+        if self.edition.is_some() && !compact {
             let viewer = viewer.downgrade();
             row = row.child(
                 icon_button("artwork-full-window")
@@ -213,7 +214,7 @@ impl ArtworkViewer {
                 .tooltip("Artwork menu")
                 .tab_stop(true)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu_, w, cx| {
-                    reader_menu(&menu, menu_, w, cx)
+                    reader_menu(&menu, menu_, compact, w, cx)
                 }),
         );
         if self.chrome == Chrome::Browser {

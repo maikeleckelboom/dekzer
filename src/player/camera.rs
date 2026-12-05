@@ -4,6 +4,9 @@ use waveform::{Viewport, interaction::ZoomLimits};
 
 #[derive(Clone, Copy)]
 pub(super) struct Camera {
+    /// None is explicit Fit. A short scope may display the whole track while
+    /// retaining a longer preferred duration for the next recording.
+    seconds: Option<f64>,
     pub view: Viewport,
     pub following: bool,
 }
@@ -11,6 +14,7 @@ pub(super) struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
+            seconds: None,
             view: Viewport::fit(1),
             following: false,
         }
@@ -18,9 +22,28 @@ impl Default for Camera {
 }
 
 impl Camera {
+    pub fn is_fit(self) -> bool {
+        self.seconds.is_none()
+    }
+
+    pub fn rebase(&mut self, frames: Option<usize>, duration: f64, position: f64) {
+        if duration <= 0. {
+            self.view = Viewport::fit(1);
+            return;
+        }
+        let minimum = frames
+            .filter(|&n| n > 0)
+            .map_or(0., |n| 32.min(n) as f64 / n as f64);
+        self.view.span = self
+            .seconds
+            .map_or(1., |s| (s / duration).clamp(minimum, 1.));
+        self.follow(position / duration);
+    }
+
     pub fn navigate(
         &mut self,
         frames: usize,
+        duration: f64,
         delta: [f64; 2],
         shift: bool,
         pointer: f64,
@@ -41,7 +64,13 @@ impl Camera {
             span,
         };
         let panning = shift || delta[0].abs() > delta[1].abs();
-        self.following = span < 1. && !panning && (self.following || view.span >= scale);
+        if panning {
+            self.following = false;
+        } else if delta[1] != 0. {
+            let was_fit = self.is_fit();
+            self.seconds = (span < 1.).then_some(span * duration);
+            self.following = !self.is_fit() && (self.following || was_fit);
+        }
     }
 
     pub fn follow(&mut self, at: f64) {
@@ -90,18 +119,46 @@ impl Camera {
 mod tests {
     use super::*;
     #[test]
+    fn short_scope_temporarily_clamps_zoom_without_erasing_scale_or_follow() {
+        let mut camera = Camera::default();
+        camera.navigate(480_000, 10., [0., 100.], false, 0.5, 800.);
+        let seconds = camera.seconds.unwrap();
+        for following in [true, false] {
+            camera.following = following;
+            for (duration, rate) in [(0.01, 48_000), (20., 44_100), (90., 96_000)] {
+                camera.rebase(None, duration, duration / 2.);
+                let provisional = camera.view;
+                camera.rebase(
+                    Some((duration * rate as f64) as usize),
+                    duration,
+                    duration / 2.,
+                );
+                assert_eq!(camera.view.span, provisional.span);
+                assert_eq!(camera.following, following);
+                assert!(!camera.is_fit());
+                assert!((camera.view.span * duration - seconds.min(duration)).abs() < 1e-10);
+                assert_eq!(camera.view.frame_at(0.5), 0.5);
+            }
+        }
+        let mut camera = Camera::default();
+        camera.rebase(Some(441_000), 10., 4.);
+        assert!(camera.is_fit());
+        assert_eq!(camera.view.span, 1.);
+    }
+
+    #[test]
     fn navigation_and_drawing_share_chapter_coordinates() {
         let mut camera = Camera::default();
-        camera.navigate(480_000, [0., 100.], false, 0.75, 800.);
+        camera.navigate(480_000, 10., [0., 100.], false, 0.75, 800.);
         assert!((camera.view.frame_at(0.75) - 0.75).abs() < 1e-12);
         assert!(camera.following);
         let (left, width, part) = camera.part(0.5, 0.5, 240_000).unwrap();
         let fraction = (0.75 - left) / width;
         assert!((part.frame_at(fraction) - 120_000.).abs() < 1e-8);
-        camera.navigate(480_000, [32., 0.], false, 0.75, 800.);
+        camera.navigate(480_000, 10., [32., 0.], false, 0.75, 800.);
         assert!(!camera.following);
         let anchor = camera.view.frame_at(0.75);
-        camera.navigate(480_000, [0., 80.], false, 0.75, 800.);
+        camera.navigate(480_000, 10., [0., 80.], false, 0.75, 800.);
         assert!(!camera.following);
         assert!((camera.view.frame_at(0.75) - anchor).abs() < 1e-12);
         camera.follow(0.);
