@@ -21,7 +21,7 @@ qualification = [
 # Waveform Native: analysis, evidence, Stroke projection, the D3D11 renderer
 # and GPUI surfaces. The same pinned revision supplies the GPUI platform
 # patch below (docs/waveform-native.md).
-waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "8af7b45bb6e39bf2d3a4ab53baa5d12b0db6b1d9", features = ["gpui"] }
+waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "4e66df0ec724559fe3904aa9f4704a055d6be54a", features = ["gpui"] }
 async-lock = "3.5"
 hashlink = "0.12"
 gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
@@ -80,7 +80,7 @@ embed-resource = "3"
 [patch.crates-io]
 # Slot ranges and center minimum for the native workspace. See vendor/README.md.
 gpui-base = { path = "vendor/gpui-base-0.10.0" }
-gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "8af7b45bb6e39bf2d3a4ab53baa5d12b0db6b1d9" }
+gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "4e66df0ec724559fe3904aa9f4704a055d6be54a" }
 
 [profile.dev]
 debug = 0

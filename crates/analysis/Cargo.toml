@@ -15,7 +15,7 @@ rusqlite = { version = "=0.40.2", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.10.9"
-waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "8af7b45bb6e39bf2d3a4ab53baa5d12b0db6b1d9" }
+waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "4e66df0ec724559fe3904aa9f4704a055d6be54a" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
