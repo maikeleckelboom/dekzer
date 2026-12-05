@@ -225,8 +225,32 @@ impl Layout {
 
 struct Displayed {
     anchor: WaveSeekAnchor,
+    generation: u64,
+    navigable: std::ops::Range<usize>,
+    overview: std::sync::Weak<waveform::EvidencePage>,
     viewport: Viewport,
     layout: Layout,
+}
+
+impl Displayed {
+    fn new(track: WaveTrack, viewport: Viewport, layout: Layout) -> Option<Self> {
+        Some(Self {
+            anchor: track.seek?,
+            generation: track.generation,
+            navigable: track.navigable,
+            overview: Arc::downgrade(&track.overview),
+            viewport,
+            layout,
+        })
+    }
+
+    fn can_reuse(&self, track: &WaveTrack, viewport: Viewport) -> bool {
+        self.viewport == viewport
+            && self.generation == track.generation
+            && track.seek.as_ref() == Some(&self.anchor)
+            && self.navigable == track.navigable
+            && self.overview.as_ptr() == Arc::as_ptr(&track.overview)
+    }
 }
 
 struct DeckPosition {
@@ -735,7 +759,7 @@ impl Waveform {
                 .displayed
                 .borrow()
                 .as_ref()
-                .is_some_and(|d| d.viewport == self.position.viewport)
+                .is_some_and(|d| d.can_reuse(&track, self.position.viewport))
         {
             // The inspected evidence stays still; only the transport locator moves.
             let (fraction, advancing) = self.position.inspection_playhead(&track, now, layout.axis);
@@ -764,7 +788,7 @@ impl Waveform {
                 .displayed
                 .borrow()
                 .as_ref()
-                .is_none_or(|d| d.viewport != self.position.viewport)
+                .is_none_or(|d| !d.can_reuse(&track, self.position.viewport))
         {
             cx.notify();
             return false;
@@ -782,6 +806,7 @@ impl Waveform {
         #[cfg(windows)]
         {
             let start = crate::diagnostics::begin_stage();
+            let scrubbing = track.scrub_frame.is_some();
             let ready = self.cues.repaint(
                 marks.as_ref(),
                 CueStyle::Detail,
@@ -816,7 +841,7 @@ impl Waveform {
                     view.origin().to_bits(),
                     view.width as u64,
                 );
-                if track.scrub_frame.is_some() && (self.position.inspecting.is_none() || grabbed) {
+                if scrubbing && (self.position.inspecting.is_none() || grabbed) {
                     crate::diagnostics::stage(
                         crate::diagnostics::begin_stage(),
                         "wave_scrub_draw",
@@ -824,14 +849,11 @@ impl Waveform {
                         cx.entity_id().as_u64(),
                     );
                 }
-                *self.displayed.borrow_mut() = track.seek.map(|anchor| Displayed {
-                    anchor,
-                    viewport: self.position.viewport,
-                    layout: Layout { bounds, ..layout },
-                });
+                *self.displayed.borrow_mut() =
+                    Displayed::new(track, self.position.viewport, Layout { bounds, ..layout });
             }
             if self.coverage != status || !ready {
-                if track.scrub_frame.is_some() {
+                if scrubbing {
                     crate::diagnostics::stage(
                         crate::diagnostics::begin_stage(),
                         "wave_scrub_layout",
@@ -1109,11 +1131,7 @@ impl Render for Waveform {
                                     ready
                                 });
                                 *displayed.borrow_mut() = if ready {
-                                    track.seek.map(|anchor| Displayed {
-                                        anchor,
-                                        viewport: shown,
-                                        layout,
-                                    })
+                                    Displayed::new(track, shown, layout)
                                 } else {
                                     None
                                 };
