@@ -298,7 +298,12 @@ impl Render for SettingsView {
                     .border_b_1()
                     .border_color(m.line)
                     .window_control_area(WindowControlArea::Drag)
-                    .child(
+                    // Windows asks which caption area lies under the pointer
+                    // before any click arrives, and any Drag area beneath it
+                    // answers. A control in a caption row occludes the row,
+                    // so its press reaches the control instead of moving
+                    // the window.
+                    .child(div().occlude().child(
                         Button::new("close-settings")
                             .ghost()
                             .size(px(metrics.icon_button))
@@ -310,7 +315,7 @@ impl Render for SettingsView {
                             .accessibility_label("Back to Workspace")
                             .tooltip("Back to Workspace · Esc")
                             .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
-                    )
+                    ))
                     .child(
                         div()
                             .text_size(px(crate::theme::size::TEXT))
