@@ -14,6 +14,7 @@ mod media_tests;
 mod output;
 mod recovery;
 mod search;
+mod settings;
 pub(crate) mod skin;
 
 use crate::{
@@ -93,14 +94,17 @@ gpui_kit::actions!(
         NewBrowserTab,
         CloseTab,
         SplitRight,
-        SplitDown
+        SplitDown,
+        OpenSettings
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
     crate::player::markers::bind_keys(cx);
     output::bind_keys(cx);
+    settings::bind_keys(cx);
     cx.bind_keys([
+        KeyBinding::new("ctrl-,", OpenSettings, Some("Dekzer")),
         KeyBinding::new("alt-w", TogglePlaybackScope, Some("Dekzer && !Input")),
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-left", ToggleLeftDock, Some("Dekzer")),
@@ -120,14 +124,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             "space",
             PlayPause,
-            Some("Dekzer && !Input && !NavigationRow && !TransportControl && !PanelIconButton && !CuePointControl"),
+            Some("Dekzer && !Input && !NavigationRow && !TransportControl && !PanelIconButton && !CuePointControl && !SettingsDestination"),
         ),
         KeyBinding::new("enter", PlaySelected, Some("DataTable && !PanelIconButton")),
         KeyBinding::new("enter", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("space", ActivateTrackLike, Some("TrackLike")),
         KeyBinding::new("enter", OpenDirectory, Some("Tree")),
         // The last binding of an action is the one menus show.
-        KeyBinding::new("backspace", GoBack, Some("Dekzer && !Input")),
+        KeyBinding::new("backspace", GoBack, Some("Dekzer && !Input && !SettingsDestination")),
         KeyBinding::new("alt-left", GoBack, Some("Dekzer")),
         KeyBinding::new("alt-right", GoForward, Some("Dekzer")),
         KeyBinding::new("alt-up", GoUp, Some("Dekzer && !Queue")),
@@ -251,6 +255,10 @@ pub struct Shell {
     /// when its last panel leaves but stays open when shown empty.
     docks_populated: [bool; 2],
     dock_covered: bool,
+    /// Settings, while it is the destination in the workspace's place.
+    settings: Option<Entity<settings::SettingsView>>,
+    /// Where focus was when Settings opened, to return it there.
+    settings_return: Option<FocusHandle>,
     player_height: f32,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
@@ -544,6 +552,8 @@ impl Shell {
             search_visible: false,
             docks_populated: [false; 2],
             dock_covered: false,
+            settings: None,
+            settings_return: None,
             closed: workspace.closed,
             player_height: workspace
                 .player_height
@@ -964,6 +974,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_settings(window, cx);
         let id = Self::panel_id(pane);
         let place = place.unwrap_or(Place::Region(DockPlacement::Center, None));
         let region = match &place {
@@ -1142,6 +1153,7 @@ impl Shell {
         }
     }
     fn reveal(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(window, cx);
         let id = Self::panel_id(pane);
         self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
         self.show_region_of(pane, window, cx);
@@ -1154,6 +1166,7 @@ impl Shell {
             .find(|p| browser_of(p, cx).as_ref() == Some(&browser))
     }
     fn reveal_active_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(window, cx);
         let pane = self.active_browser_pane(cx);
         if let Some(pane) = pane {
             if !self.is_displayed(&pane, cx) {
@@ -1713,7 +1726,6 @@ impl Shell {
     /// layout recovery and the window's own lifetime follow.
     fn application_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
-        let prefs = self.prefs;
         let tray = self.tray_available();
         let can_undo = self.undo.is_some();
         let can_reopen = !self.closed.is_empty();
@@ -1731,7 +1743,7 @@ impl Shell {
                 let panels = shell.clone();
                 let output = shell.clone();
                 let (reopen, undo, reset) = (shell.clone(), shell.clone(), shell.clone());
-                let (close_to_tray, hide, quit) = (shell.clone(), shell.clone(), shell.clone());
+                let (hide, quit) = (shell.clone(), shell.clone());
                 menu.min_w(px(248.))
                     .menu("Open Folder…", Box::new(OpenFolder))
                     .menu("Go to Folder or File…", Box::new(FocusLocation))
@@ -1762,24 +1774,13 @@ impl Shell {
                         }),
                     )
                     .separator()
+                    .menu("Settings…", Box::new(OpenSettings))
                     .item(
                         PopupMenuItem::new("Audio Output…").on_click(move |_, w, cx| {
-                            if let Some(shell) = output.upgrade() {
-                                output::AudioOutput::open(&shell, w, cx);
-                            }
+                            let _ = output.update(cx, |s, cx| {
+                                s.open_settings(Some(crate::settings::Section::Audio), w, cx)
+                            });
                         }),
-                    )
-                    .item(
-                        PopupMenuItem::new("Close to Tray")
-                            .checked(prefs.close_to_tray)
-                            .disabled(!tray)
-                            .on_click(move |_, _, cx| {
-                                let _ = close_to_tray.update(cx, |s, cx| {
-                                    s.prefs.close_to_tray = !s.prefs.close_to_tray;
-                                    s.schedule_save(cx);
-                                    cx.notify();
-                                });
-                            }),
                     )
                     .separator()
                     .item(PopupMenuItem::new("Hide to Tray").disabled(!tray).on_click(
@@ -1863,8 +1864,9 @@ fn tab_menu(
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let full_results = self.search_visible && self.search.read(cx).full_results();
-        if self.dock_covered != full_results {
-            self.dock_covered = full_results;
+        let covered = full_results || self.settings.is_some();
+        if self.dock_covered != covered {
+            self.dock_covered = covered;
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
@@ -2046,6 +2048,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|s, _: &AddMusicFolder, w, cx| s.add_music_folder(w, cx)))
             .on_action(cx.listener(|s, _: &HideToTray, w, cx| s.hide_to_tray(w, cx)))
+            .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.open_settings(None, w, cx)))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.quit(w, cx)))
             .on_action(cx.listener(|s, _: &PlaySelected, w, cx| {
                 let Some(browser) = s.browser(cx) else { return };
@@ -2083,7 +2086,9 @@ impl Render for Shell {
                     .min_h_0()
                     .relative()
                     .map(|area| {
-                        if full_results {
+                        if let Some(settings) = self.settings.clone() {
+                            area.child(settings)
+                        } else if full_results {
                             // Full results replace the workspace. Their top row is
                             // the caption, as the panes' headers are.
                             area.child(
@@ -2128,7 +2133,7 @@ impl Render for Shell {
                     })
                     .child(self.leading_corner(cx))
                     .child(self.trailing_corner(window, cx))
-                    .when(self.search_open, |area| {
+                    .when(self.search_open && self.settings.is_none(), |area| {
                         area.child(self.search_field(window, cx))
                     }),
             )

@@ -7,12 +7,7 @@ use crate::{
 use gpui_kit::{
     base::RadioGroup,
     component::{
-        Sizable, WindowExt,
-        button::{Button, ButtonVariants},
-        h_flex,
-        radio::Radio,
-        scroll::ScrollableElement,
-        v_flex,
+        Sizable, WindowExt, button::Button, h_flex, radio::Radio, scroll::ScrollableElement, v_flex,
     },
     prelude::*,
     *,
@@ -38,9 +33,13 @@ pub(super) struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub(super) fn open(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
-        let player = shell.read(cx).services.player.clone();
-        let view = cx.new(|cx| Self {
+    /// The output choice and its state, for the Audio page of Settings.
+    pub(super) fn new(
+        workspace: WeakEntity<Shell>,
+        player: Entity<Player>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx| Self {
             _subscription: cx.subscribe(&player, |_, _, event, cx| {
                 if matches!(
                     event,
@@ -51,23 +50,8 @@ impl AudioOutput {
             }),
             player,
             details_open: false,
-            workspace: shell.downgrade(),
-        });
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .w(px(460.))
-                .title("Audio Output")
-                .child(view.clone())
-                .footer(
-                    h_flex().w_full().justify_end().child(
-                        Button::new("audio-output-done")
-                            .primary()
-                            .small()
-                            .label("Done")
-                            .on_click(|_, w, cx| w.close_dialog(cx)),
-                    ),
-                )
-        });
+            workspace,
+        })
     }
 
     fn select(&mut self, policy: OutputPolicy, w: &mut Window, cx: &mut Context<Self>) {

@@ -25,6 +25,18 @@ pub(super) fn trailing_width() -> f32 {
     2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP + 3. * CAPTION_BUTTON
 }
 
+/// The leading corner while a destination such as Settings replaces the
+/// workspace: the application menu alone.
+pub(super) fn destination_leading_width() -> f32 {
+    2. * CLUSTER_INSET + crate::theme::metrics().icon_button
+}
+
+/// The trailing corner while a destination replaces the workspace: the
+/// caption buttons alone.
+pub(super) fn destination_trailing_width() -> f32 {
+    3. * CAPTION_BUTTON
+}
+
 /// What sits under a corner cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corner {
@@ -126,7 +138,9 @@ impl Shell {
             .items_center()
             .occlude()
             .child(self.application_menu(cx))
-            .child(self.dock_button(DockPlacement::Left, cx))
+            .when(self.settings.is_none(), |corner| {
+                corner.child(self.dock_button(DockPlacement::Left, cx))
+            })
     }
 
     /// Library search, the right dock's button and the caption buttons.
@@ -145,33 +159,35 @@ impl Shell {
             .h(px(crate::theme::metrics().header))
             .items_center()
             .occlude()
-            .child(
-                h_flex()
-                    .px(px(CLUSTER_INSET))
-                    .gap(px(CLUSTER_GAP))
-                    .items_center()
-                    .child(
-                        Button::new("library-search")
-                            .ghost()
-                            .size(px(crate::theme::metrics().icon_button))
-                            .toggled(searching)
-                            .icon(
-                                Icon::new(IconName::Search)
-                                    .size(px(crate::theme::size::ICON))
-                                    .text_color(if searching { m.text } else { m.text_muted }),
-                            )
-                            .accessibility_label("Search Library")
-                            .tooltip("Search Library · Ctrl+K")
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                if s.search_open {
-                                    s.close_search(w, cx);
-                                } else {
-                                    s.open_search(w, cx);
-                                }
-                            })),
-                    )
-                    .child(self.dock_button(DockPlacement::Right, cx)),
-            )
+            .when(self.settings.is_none(), |corner| {
+                corner.child(
+                    h_flex()
+                        .px(px(CLUSTER_INSET))
+                        .gap(px(CLUSTER_GAP))
+                        .items_center()
+                        .child(
+                            Button::new("library-search")
+                                .ghost()
+                                .size(px(crate::theme::metrics().icon_button))
+                                .toggled(searching)
+                                .icon(
+                                    Icon::new(IconName::Search)
+                                        .size(px(crate::theme::size::ICON))
+                                        .text_color(if searching { m.text } else { m.text_muted }),
+                                )
+                                .accessibility_label("Search Library")
+                                .tooltip("Search Library · Ctrl+K")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    if s.search_open {
+                                        s.close_search(w, cx);
+                                    } else {
+                                        s.open_search(w, cx);
+                                    }
+                                })),
+                        )
+                        .child(self.dock_button(DockPlacement::Right, cx)),
+                )
+            })
             .child(caption_buttons(window, cx))
     }
 }

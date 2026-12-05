@@ -282,6 +282,30 @@ pub fn set_density(density: Density, cx: &mut App) -> bool {
     changed
 }
 
+/// The appearance preferences the theme owns. `saved` records a change.
+pub fn preferences(registry: &mut crate::settings::Registry, saved: impl Fn(&mut App) + 'static) {
+    let item = crate::settings::choice(
+        "Density",
+        Density::ALL.map(|d| (d, d.label())),
+        Density::default(),
+        |_| density(),
+        move |d, cx| {
+            if set_density(d, cx) {
+                saved(cx);
+            }
+        },
+    )
+    .description("How much room rows, headers and controls take. Text keeps its size.")
+    .keywords([
+        "compact",
+        "standard",
+        "comfortable",
+        "spacing",
+        "row height",
+    ]);
+    registry.add(crate::settings::Section::Appearance, "Layout", item);
+}
+
 /// Figures that line up in columns: durations, counts, levels and times.
 ///
 /// Rows and the player's clock ask for these on every frame, so they share

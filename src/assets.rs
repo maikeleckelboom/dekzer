@@ -84,7 +84,10 @@ gpui_kit::assets::icon_assets!(
         ArrowUpToLine,
         RotateCcw,
         Maximize2,
-        Minimize2
+        Minimize2,
+        AppWindow,
+        Keyboard,
+        ArrowLeft
     ]
 );
 /// A filled variant of Lucide's heart (ISC license), for liked tracks.

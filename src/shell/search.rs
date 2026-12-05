@@ -36,6 +36,7 @@ impl Drop for LibrarySearch {
 
 impl Shell {
     pub(super) fn open_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(w, cx);
         self.search_open = true;
         self.search_visible = true;
         self.search.update(cx, |s, cx| {

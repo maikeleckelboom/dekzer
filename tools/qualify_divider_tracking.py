@@ -145,7 +145,7 @@ def default_sidebars(exe, profile, scale):
     with patch.dict(os.environ, {"__COMPAT_LAYER": "DPIUNAWARE"} if scale == "100" else {}):
         process = launch(exe, profile)
     try:
-        hwnd, _ = wait_for(process, "Workspace")
+        hwnd, _ = wait_for(process, "Dekzer menu")
         physical = max(native.user32.GetDpiForWindow(hwnd), native.SYSTEM_DPI) / 96
         rows = native.named_controls(hwnd)
         viewport = control(rows, "Workspace panels", "Group")

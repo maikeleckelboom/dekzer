@@ -127,6 +127,7 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_settings(w, cx);
         // A layout without this dock at all gets it with its home panel.
         if !self.dock.read(cx).has_dock(side) {
             if let Some(ty) = self.dock_default(side, cx) {

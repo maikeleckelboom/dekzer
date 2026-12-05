@@ -61,6 +61,52 @@ pub enum Timeline {
     Waveform,
 }
 
+impl Timeline {
+    pub const ALL: [Self; 2] = [Self::Slider, Self::Waveform];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slider => "Seek Slider",
+            Self::Waveform => "Overview Waveform",
+        }
+    }
+}
+
+/// The playback preferences the player owns.
+pub fn preferences(player: &Entity<Player>, registry: &mut crate::settings::Registry) {
+    use crate::settings::{Section, choice, switch};
+    let (read, write) = (player.downgrade(), player.downgrade());
+    let timeline = choice(
+        "Show As",
+        Timeline::ALL.map(|t| (t, t.label())),
+        Timeline::default(),
+        move |cx| read.upgrade().map_or_default(|p| p.read(cx).timeline),
+        move |timeline, cx| {
+            let _ = write.update(cx, |p, cx| p.set_timeline(timeline, cx));
+        },
+    )
+    .description(
+        "How the player shows where playback is. The overview waveform analyzes each recording it shows.",
+    )
+    .keywords(["seek", "slider", "waveform", "overview", "progress", "position"]);
+    let (read, write) = (player.downgrade(), player.downgrade());
+    let scope = switch(
+        "Show the Whole CD",
+        false,
+        move |cx| read.upgrade().is_some_and(|p| p.read(cx).full_cd),
+        move |full, cx| {
+            let _ = write.update(cx, |p, cx| p.prefer_full_program(full, cx));
+        },
+    )
+    .description(
+        "For a track that belongs to a CD or another program, the timeline spans all of it. Alt+W switches while listening.",
+    )
+    .keywords(["scope", "full cd", "full recording", "album", "disc", "chapter"]);
+    registry
+        .add(Section::Playback, "Timeline", timeline)
+        .add(Section::Playback, "Timeline", scope);
+}
+
 pub enum PlayerEvent {
     Locate(
         Arc<crate::library::Track>,
@@ -371,6 +417,19 @@ impl Player {
     }
     pub fn timeline(&self) -> Timeline {
         self.timeline
+    }
+    /// Whether the timeline spans a recording's whole program when it has
+    /// one. Applies now where it can, and to later recordings otherwise.
+    pub fn prefer_full_program(&mut self, full: bool, cx: &mut Context<Self>) {
+        if self.full_cd == full {
+            return;
+        }
+        self.set_perspective(full, cx);
+        if self.full_cd != full {
+            self.full_cd = full;
+            cx.notify();
+        }
+        cx.emit(PlayerEvent::StateChanged);
     }
     /// Shows the slider or the overview waveform. Playback, scope and any
     /// pending seek are unaffected; a drag in progress is let go.
@@ -897,7 +956,7 @@ impl Render for Player {
                         crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
                     ) =>
             {
-                "Waiting for audio output · Workspace → Audio Output…".into()
+                "Waiting for audio output · Settings → Audio".into()
             }
             Some(_) if s.scrub.is_some() => "Scrubbing".into(),
             None => "Double-click a track to start listening".into(),

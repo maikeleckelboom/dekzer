@@ -127,7 +127,7 @@ def journey(exe, test_exe, output):
         checks["cross-group tab docking"] = (
             tab(joined, "Queue")[2] == tab(joined, "Waveform")[2] and
             tab(joined, "Queue")[1] > tab(joined, "Waveform")[1])
-        click(process, "Workspace")
+        click(process, "Dekzer menu")
         click(process, "Undo Layout Change")
         checks["undo restores both groups"] = geometry_matches(tabs, visible_tabs(hwnd))
         tabs = visible_tabs(hwnd)

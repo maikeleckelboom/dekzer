@@ -37,6 +37,7 @@ extern crate release_structure as release;
 #[cfg(windows)]
 mod pointer_capture;
 mod row_icon_button;
+mod settings;
 mod shell;
 mod signal;
 mod spectral_history;
