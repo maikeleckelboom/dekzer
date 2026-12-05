@@ -36,7 +36,6 @@ use std::{
 /// How long an item dragged over a tab rests there before the tab opens.
 const DWELL: Duration = Duration::from_millis(550);
 const PREVIEW_HEIGHT: f32 = 28.;
-pub const STRIP_HEIGHT: f32 = crate::theme::size::HEADER;
 /// The text inset on either side of a tab label.
 pub const TAB_X: f32 = 14.;
 const TAB_GAP: f32 = 8.;
@@ -176,7 +175,10 @@ impl DockAreaRenderer for Skin {
     ) -> Size<Pixels> {
         if let Some(pane) = panel.as_any().downcast_ref::<Entity<Panel>>() {
             let content = pane.read(cx).ty.minimum_content;
-            size(px(content.width), px(content.height + STRIP_HEIGHT))
+            size(
+                px(content.width),
+                px(content.height + crate::theme::metrics().header),
+            )
         } else {
             self.inner.panel_min_size(panel, cx)
         }
@@ -362,7 +364,7 @@ impl TabGroupRenderer for Tabs {
                 .id(("tab-strip", node.as_u64()))
                 .relative()
                 .w(size.width)
-                .h(px(STRIP_HEIGHT))
+                .h(px(crate::theme::metrics().header))
                 .flex_shrink_0()
                 .items_center()
                 .bg(if utility && !several {
@@ -389,7 +391,7 @@ impl TabGroupRenderer for Tabs {
                 .children(switcher)
                 .child(tabs::drop_targets(&group, bounds, widths.switcher, cx))
         })
-        .h(px(STRIP_HEIGHT))
+        .h(px(crate::theme::metrics().header))
         .flex_shrink_0()
         .into_any_element()
     }
@@ -615,7 +617,7 @@ fn tab(
         // A flat block the full height of the strip. Selected, it takes its
         // panel's surface and continues straight into it; otherwise it rests
         // on the recess, and the pointer lifts it halfway toward the surface.
-        .h(px(STRIP_HEIGHT))
+        .h(px(crate::theme::metrics().header))
         .w(width)
         .min_w_0()
         .pl(px(TAB_X))

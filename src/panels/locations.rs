@@ -11,8 +11,6 @@ use super::{
 };
 use crate::disclosure::{Disclosure, VirtualFocus};
 
-/// A folder in the Locations tree.
-const ROW: f32 = crate::theme::size::ROW;
 use crate::{
     assets::FileIcon,
     catalog::Catalog,
@@ -433,7 +431,7 @@ impl LocationsPanel {
             let id = entry.item().id.clone();
             let row_id = ElementId::Name(id.clone());
             let Some((root, path)) = folders.read(cx).entry(&id) else {
-                return ListItem::new(row_id).h(px(ROW));
+                return ListItem::new(row_id).h(px(crate::theme::metrics().row));
             };
             let place = (depth == 0)
                 .then(|| places.iter().position(|p| same_path(&p.path, &root)))
@@ -466,7 +464,7 @@ impl LocationsPanel {
             let content = h_flex()
                 .id("location-row")
                 .w_full()
-                .h(px(ROW))
+                .h(px(crate::theme::metrics().row))
                 .gap(px(4.))
                 .min_w_0()
                 .items_center()
@@ -595,7 +593,7 @@ impl LocationsPanel {
                     })
             };
             ListItem::new(row_id)
-                .h(px(ROW))
+                .h(px(crate::theme::metrics().row))
                 .p_0()
                 .rounded_none()
                 .child(content)

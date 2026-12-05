@@ -591,7 +591,7 @@ impl Browser {
             return Bookmark {
                 selected: tree.delegate().selected_key(),
                 marked: None,
-                viewport: Viewport::capture(tree, crate::table::ROW_HEIGHT, |index| {
+                viewport: Viewport::capture(tree, crate::table::row_height(), |index| {
                     tree.delegate().row_key(index)
                 }),
             };

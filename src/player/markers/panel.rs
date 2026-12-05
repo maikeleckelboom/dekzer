@@ -1164,9 +1164,9 @@ impl Render for CuePoints {
             } else {
                 let panel = cx.weak_entity();
                 let height = if full {
-                    size::ROW + size::SECTION
+                    crate::theme::metrics().row + crate::theme::metrics().section
                 } else {
-                    size::ROW + 6.
+                    crate::theme::metrics().row + 6.
                 };
                 let rows: Vec<AnyElement> = list
                     .iter()

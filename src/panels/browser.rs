@@ -34,7 +34,9 @@ pub static TYPE: PanelType = PanelType {
     key: "dekzer.browser",
     minimum_content: size(
         MIN_WIDTH,
-        size::BAR + size::HEADER + size::HEADING + size::ROW,
+        2. * crate::theme::Metrics::COMFORTABLE.header
+            + crate::theme::Metrics::COMFORTABLE.heading
+            + crate::theme::Metrics::COMFORTABLE.row,
     ),
     title: "Music Browser",
     instances: super::Instances::Multiple,
@@ -581,7 +583,6 @@ const BAR_INSET: f32 = 6.;
 const CONTROL_GAP: f32 = 2.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
-const ICON_BUTTON: f32 = size::ICON_BUTTON;
 const PICKER_PADDING: f32 = 8.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
@@ -722,15 +723,22 @@ const ADDRESS_MIN: f32 = 132.;
 /// The narrowest view picker: its icon, caret and the start of its label.
 const PICKER_MIN: f32 = 78.;
 
-const MIN_WIDTH: f32 = ToolbarLayout::fixed(true) + PICKER_MIN + ADDRESS_MIN;
+const MIN_WIDTH: f32 =
+    ToolbarLayout::fixed_with(true, crate::theme::Metrics::COMFORTABLE.icon_button)
+        + PICKER_MIN
+        + ADDRESS_MIN;
 
 impl ToolbarLayout {
     /// Everything but the breadcrumb and the view picker: insets, the gap
     /// after the breadcrumb, Filter and the panel menu.
-    const fn fixed(picker: bool) -> f32 {
+    fn fixed(picker: bool) -> f32 {
+        Self::fixed_with(picker, crate::theme::metrics().icon_button)
+    }
+
+    const fn fixed_with(picker: bool, icon_button: f32) -> f32 {
         2. * BAR_INSET
             + ADDRESS_GAP
-            + 2. * ICON_BUTTON
+            + 2. * icon_button
             + (if picker { 2. } else { 1. }) * CONTROL_GAP
     }
 
@@ -748,7 +756,7 @@ impl ToolbarLayout {
 
     /// The controls to the right of the breadcrumb.
     fn controls(self) -> Pixels {
-        px(2. * ICON_BUTTON + CONTROL_GAP)
+        px(2. * crate::theme::metrics().icon_button + CONTROL_GAP)
             + self
                 .picker
                 .map_or(px(0.), |picker| picker + px(CONTROL_GAP))
@@ -786,7 +794,7 @@ impl Browser {
         h_flex()
             .id("browser-bar")
             .w(width)
-            .h(px(size::BAR))
+            .h(px(crate::theme::metrics().header))
             .flex_shrink_0()
             .items_center()
             .px(px(BAR_INSET))
@@ -908,7 +916,7 @@ impl Browser {
             h_flex()
                 .id("browser-filter")
                 .w_full()
-                .h(px(size::HEADER))
+                .h(px(crate::theme::metrics().header))
                 .flex_shrink_0()
                 .pl(px(size::INSET))
                 .pr(px(BAR_INSET))
@@ -995,7 +1003,11 @@ fn play_action(
         .when(!enabled, |d| d.aria_description("Nothing to play"))
         .when(enabled, |d| d.focusable().tab_stop(true))
         .flex_shrink_0()
-        .h(px(if compact { 28. } else { size::CONTROL + 2. }))
+        .h(px(if compact {
+            28.
+        } else {
+            crate::theme::metrics().control + 2.
+        }))
         .pl(px(size::INSET))
         .pr(px(size::INSET + 2.))
         .gap(px(size::GAP))
@@ -1295,7 +1307,7 @@ impl Browser {
                     .small()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(size::TEXT))
-                    .h(px(size::ICON_BUTTON))
+                    .h(px(crate::theme::metrics().icon_button))
                     .key_context("PanelIconButton")
                     .icon(Icon::default().path(crate::assets::PLAY_FILL))
                     .label(action)
@@ -1411,7 +1423,7 @@ impl Browser {
         // last choice. Above them, a release's first CD divider brings its
         // own space.
         let bottom = if side {
-            size::SECTION
+            crate::theme::metrics().section
         } else if discs.len() > 1 {
             size::GAP / 2.
         } else {
@@ -1498,7 +1510,7 @@ fn view_picker(
     Button::new("browser-view")
         .ghost()
         .w(width)
-        .h(px(ICON_BUTTON))
+        .h(px(crate::theme::metrics().icon_button))
         .px(px(PICKER_PADDING))
         .justify_start()
         .icon(
@@ -1568,7 +1580,7 @@ impl Render for Browser {
                 browser.update(cx, |b, cx| b.bar(size.width, window, cx))
             })
             .w_full()
-            .h(px(size::BAR))
+            .h(px(crate::theme::metrics().header))
             .flex_shrink_0(),
         );
         if let Some(row) = self.filter_row(cx) {
@@ -1642,7 +1654,7 @@ impl Render for Browser {
                     .child(
                         crate::table::browser_table(
                             &self.tree,
-                            crate::table::ROW_HEIGHT,
+                            crate::table::row_height(),
                             "Music tree",
                         )
                         .header_row_height(px(0.)),

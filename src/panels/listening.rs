@@ -537,7 +537,7 @@ impl Render for History {
                             .accessibility_label("Listening occurrences")
                             .bordered(false)
                             .stripe(false)
-                            .header_row_height(px(size::HEADER))
+                            .header_row_height(px(crate::theme::metrics().header))
                             .with_size(gpui_kit::component::Size::Size(px(28.))),
                     ),
             )

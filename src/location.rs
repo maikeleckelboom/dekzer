@@ -20,9 +20,6 @@ use std::path::{Path, PathBuf};
 
 gpui_kit::actions!(location, [CancelEdit, ActivateLocationControl]);
 
-/// Both fields in a Music Browser's navigation row use its original address height.
-pub const NAV_FIELD_HEIGHT: f32 = crate::theme::size::CONTROL;
-
 pub fn bind_keys(cx: &mut App) {
     breadcrumb::bind_keys(cx);
     cx.bind_keys([
@@ -285,7 +282,7 @@ impl Render for LocationBar {
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(NAV_FIELD_HEIGHT))
+            .h(px(crate::theme::metrics().control))
             .items_center()
             .gap(px(4.))
             .rounded(px(crate::theme::size::RADIUS))

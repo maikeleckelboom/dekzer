@@ -10,8 +10,6 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 
-/// Library destinations, playlists and section headings.
-pub const ROW: f32 = crate::theme::size::NAV_ROW;
 /// Each level of the Locations filesystem tree.
 pub const INDENT: f32 = 14.;
 
@@ -48,10 +46,9 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
 /// A destination's glyph.
 pub const ICON: f32 = crate::theme::size::ICON;
 /// A playlist's or collection's identity: large enough for a four-cover
-/// mosaic to read as four covers, small enough to keep the list calm.
+/// mosaic to read as four covers, small enough to keep the list calm. Its
+/// column keeps one width at every density, so labels share one edge.
 pub const ART: f32 = 28.;
-/// Rows that lead with an identity.
-pub const ART_ROW: f32 = 40.;
 /// Space between the leading column and the label. Destination glyphs are
 /// centered in a column as wide as an identity, so glyph rows and artwork
 /// rows share one text edge.
@@ -63,8 +60,6 @@ pub const EDGE: f32 = crate::shell::skin::TAB_X;
 /// Section headings: smaller and stronger than the rows they introduce,
 /// sitting close to their first row and well clear of the section above.
 pub const HEADING_ROW: f32 = 28.;
-/// Space above a section heading.
-pub const SECTION_GAP: f32 = crate::theme::size::SECTION;
 /// Space between groups of destinations within a section.
 pub const GROUP_GAP: f32 = 10.;
 
@@ -87,7 +82,7 @@ pub fn nav_surface(
         .focusable()
         .tab_stop(true)
         .w_full()
-        .h(px(ROW))
+        .h(px(crate::theme::metrics().row))
         // The focus border is part of the edge inset.
         .pl(px(EDGE - 1.))
         .pr(px(EDGE - 1.))
@@ -145,7 +140,7 @@ pub fn identity_row(
     m: &Materials,
 ) -> Stateful<Div> {
     nav_surface(id, label.clone(), selected, m)
-        .h(px(ART_ROW))
+        .h(px(crate::theme::metrics().art_row))
         .child(identity)
         .child(div().flex_1().min_w_0().truncate().child(label))
 }

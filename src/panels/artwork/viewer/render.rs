@@ -475,7 +475,7 @@ impl ArtworkViewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .p(px(size::SECTION))
+                        .p(px(crate::theme::metrics().section))
                         .child(
                             div()
                                 .max_w(px(420.))

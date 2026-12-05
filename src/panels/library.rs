@@ -6,10 +6,7 @@
 //! dropped on a playlist are added to it as new entries.
 use super::{
     Destination, PanelContent, PanelType, Router, Services,
-    nav::{
-        ART, ART_ROW, DraggedFolder, EDGE, GROUP_GAP, SECTION_GAP, identity_row, nav_row,
-        section_row,
-    },
+    nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row},
 };
 use crate::{
     artwork::identity::{self, Editor, Subject},
@@ -506,7 +503,7 @@ impl LibraryPanel {
             },
             add,
         )
-        .mt(px(SECTION_GAP))
+        .mt(px(crate::theme::metrics().section))
         .on_click(move |e, w, cx| {
             Self::open(
                 &browse,
@@ -562,7 +559,7 @@ impl LibraryPanel {
                 let art = self.identity(Subject::Playlist(id), first + rows.len(), window, cx);
                 rows.push(
                     h_flex()
-                        .h(px(ART_ROW))
+                        .h(px(crate::theme::metrics().art_row))
                         .pl(px(EDGE))
                         .pr(px(EDGE - 4.))
                         .gap(px(6.))

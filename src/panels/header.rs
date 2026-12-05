@@ -19,7 +19,7 @@ use gpui_kit::{
 /// controls.
 pub fn panel_header() -> Div {
     h_flex()
-        .h(px(size::HEADER))
+        .h(px(crate::theme::metrics().header))
         .flex_shrink_0()
         .pl(px(size::INSET))
         .pr(px(size::INSET - 6.))
@@ -31,7 +31,7 @@ pub fn panel_header() -> Div {
 pub(super) fn icon_button(id: &'static str) -> Button {
     Button::new(id)
         .ghost()
-        .size(px(size::ICON_BUTTON))
+        .size(px(crate::theme::metrics().icon_button))
         .key_context("PanelIconButton")
 }
 

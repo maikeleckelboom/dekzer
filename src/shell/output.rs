@@ -301,7 +301,7 @@ impl Render for AudioOutput {
             });
         };
         v_flex()
-            .gap(px(size::SECTION))
+            .gap(px(crate::theme::metrics().section))
             .child(
                 div()
                     .id("audio-output-list")

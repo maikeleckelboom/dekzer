@@ -1222,7 +1222,7 @@ impl AnalysisPanel {
                 .id(id)
                 .role(Role::Heading)
                 .aria_label(label.to_owned())
-                .pt(px(size::SECTION - size::GAP))
+                .pt(px(crate::theme::metrics().section - size::GAP))
                 .text_size(px(size::LABEL))
                 .text_color(m.text_faint)
                 .child(label.to_owned())
@@ -1258,7 +1258,7 @@ impl AnalysisPanel {
                 body = body.child(self.attention(w, cx));
             }
         }
-        body.child(div().h(px(size::SECTION)))
+        body.child(div().h(px(crate::theme::metrics().section)))
             .child(self.storage(s, cx))
     }
 

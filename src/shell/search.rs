@@ -79,7 +79,7 @@ impl Shell {
             .relative()
             .flex_shrink_0()
             .w(px(if narrow { 180. } else { 320. }))
-            .h(px(crate::location::NAV_FIELD_HEIGHT))
+            .h(px(crate::theme::metrics().control))
             .pl(px(10.))
             .pr(px(6.))
             .gap(px(8.))
@@ -154,7 +154,7 @@ impl Shell {
                     deferred(
                         div()
                             .absolute()
-                            .top(px(crate::location::NAV_FIELD_HEIGHT + 4.))
+                            .top(px(crate::theme::metrics().control + 4.))
                             .right(px(-1.))
                             .w(px(380.))
                             .child(self.search.clone()),
@@ -539,7 +539,7 @@ impl Render for LibrarySearch {
             .when(full, |d| {
                 d.size_full().px(px(18.)).pt(px(10.)).child(
                     h_flex()
-                        .h(px(crate::theme::size::HEADER + 8.))
+                        .h(px(crate::theme::metrics().header + 8.))
                         .flex_shrink_0()
                         .items_center()
                         .justify_between()

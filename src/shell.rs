@@ -290,6 +290,7 @@ impl Shell {
                 Some("Workspace storage is unavailable.".into()),
             ),
         };
+        crate::theme::set_density(saved.appearance.density, cx);
         let volume = saved.volume.clamp(0., 1.);
         let catalog = cx.new(Catalog::new);
         let listening = crate::store::Store::location().map(|path| {
@@ -1395,6 +1396,9 @@ impl Shell {
                 position: p.status.position,
             }),
             window: self.prefs,
+            appearance: profile::AppearancePrefs {
+                density: crate::theme::density(),
+            },
             collection: router.template.prefs.clone(),
             expanded: locations.expanded(cx),
             identities: crate::artwork::identity::authority(cx)
@@ -2105,7 +2109,7 @@ impl Render for Shell {
             }))
             .child(
                 TitleBar::new()
-                    .h(px(crate::theme::size::TITLE_BAR))
+                    .h(px(crate::theme::metrics().header))
                     .pl(px(6.))
                     .child(title),
             )

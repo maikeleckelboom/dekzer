@@ -67,8 +67,6 @@ pub static HISTORY: PanelType = PanelType {
     build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::History, services, cx))),
 };
 
-const ROW: f32 = size::ROW;
-
 #[derive(Clone)]
 struct DraggedEntry {
     id: u64,
@@ -291,7 +289,7 @@ impl Entries {
             .aria_selected(selected)
             .aria_label(title.clone())
             .w_full()
-            .h(px(ROW))
+            .h(px(crate::theme::metrics().row))
             .px(px(size::INSET))
             .gap(px(10.))
             .rounded(px(size::RADIUS))

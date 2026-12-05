@@ -20,6 +20,13 @@ pub struct WindowPrefs {
     pub close_to_tray: bool,
 }
 
+/// Presentation choices that apply to the whole interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearancePrefs {
+    pub density: crate::theme::Density,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SavedQueue {
     pub queue: Queue,
@@ -72,6 +79,7 @@ pub struct Profile {
     pub places: Option<PlacesState>,
     pub queue: Option<SavedQueue>,
     pub window: WindowPrefs,
+    pub appearance: AppearancePrefs,
     /// The view settings a new Music Browser starts with, and the folders
     /// shown with their subfolders.
     pub collection: crate::collection::ViewPrefs,
@@ -95,6 +103,7 @@ impl Default for Profile {
             places: None,
             queue: None,
             window: WindowPrefs::default(),
+            appearance: AppearancePrefs::default(),
             collection: Default::default(),
             expanded: Vec::new(),
             identities: Default::default(),

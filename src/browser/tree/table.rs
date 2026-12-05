@@ -202,7 +202,7 @@ impl TreeTable {
         let viewport = viewport.clone();
         table.delegate_mut().restore = None;
         reselect(table, row, cx);
-        viewport.restore(table, crate::table::ROW_HEIGHT, |key| {
+        viewport.restore(table, crate::table::row_height(), |key| {
             table.delegate().row_position(key)
         });
     }
@@ -251,7 +251,7 @@ impl TreeTable {
                 .vertical_scroll_handle
                 .scroll_to_item(row, ScrollStrategy::Center);
         } else {
-            viewport.restore(table, crate::table::ROW_HEIGHT, |key| {
+            viewport.restore(table, crate::table::row_height(), |key| {
                 table.delegate().row_position(key)
             });
         }
@@ -259,7 +259,7 @@ impl TreeTable {
     }
 
     pub(super) fn project(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
-        let height = crate::table::ROW_HEIGHT;
+        let height = crate::table::row_height();
         let d = table.delegate();
         // GPUI consumes a scroll-to-item request during layout. An arriving
         // page may project the table before that layout has happened.
