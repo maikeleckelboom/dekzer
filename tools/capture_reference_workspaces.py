@@ -184,8 +184,9 @@ def capture(hwnd, path):
         image.crop((0, 0, round(image.width * scale), round(image.height * scale))).save(path)
 
 
-def launch(exe, profile, center, scale):
-    (profile / "workspace-v1.json").write_text(json.dumps(settings(center)), encoding="utf-8")
+def launch(exe, profile, center, scale, *, workspace=None):
+    record = settings(center) if workspace is None else workspace
+    (profile / "workspace-v1.json").write_text(json.dumps(record), encoding="utf-8")
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile))
     if scale == "100":
         env["__COMPAT_LAYER"] = "DPIUNAWARE"

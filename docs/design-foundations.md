@@ -14,10 +14,12 @@ Standard is the default density. It is generous enough for long listening sessio
 | Secondary text: artists, durations, status | `TEXT_SMALL` | 13 |
 | Column headings, section and axis labels | `LABEL` | 12 |
 | Prominent single titles, such as Now Playing | `TITLE` | 16 |
+| Settings page title | `PAGE_TITLE` | 20 |
 | Release title | `RELEASE_TITLE` | Up to 24 |
 | Pane headers, tab strips and panel toolbars; the top row is the caption | `metrics().header` | 40 |
 | Table column headings | `metrics().heading` | 30 |
-| Table, tree, queue, Files rows and Library destinations | `metrics().row` | 32 |
+| Table, tree, single-line Queue, Files rows and Library destinations | `metrics().row` | 32 |
+| Queue and History rows below 380 logical px of panel width | `metrics().two_line` | 46 |
 | Library rows led by an identity | `metrics().art_row` | 40 |
 | Standard control | `metrics().control` | 30 |
 | Icon button in a toolbar or header | `metrics().icon_button` | 30 |
@@ -53,7 +55,7 @@ Three kinds of control share one visual language and differ by purpose:
 | Control | Purpose | Treatment |
 | --- | --- | --- |
 | Navigation sheets | Switch what a sidebar shows, such as Library and Files | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
-| Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas. The browser that Library and Files open into keeps a full-strength label while another panel has focus. |
+| Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas and continues into it; other tabs rest on the chrome recess and show an inset hover fill. Labels have three steps: the panel in use, the panel each other pane shows, and the panels behind them. No underline marks selection. The browser that Library and Files open into keeps a full-strength label while another panel has focus. |
 | Scope choices | Choose what one surface presents, such as Track and Full CD, a history period or a release's CDs | Text only. The chosen scope is full-strength medium text; the others rest quietly. No fill, so a row of them reads as one control (`panels::header::scope_choice`). Enter and Space choose the focused scope; Space never reaches the global play and pause. |
 
 Tabs and sheets are flat, square blocks the full height of the strip, with medium-weight labels. A selected one takes its panel's surface and continues straight into it, with no rim, rounding or accent rule. Unselected ones rest on the recess. The selected tab of the panel the listener is working in has a full-strength label; another group's selected tab rests a step back. The pointer lifts an unselected tab halfway toward the surface it would take, across its whole block, so hover never outshines the selection. A workspace tab's close button shows only while the pointer is over the tab, selected or not, always in the same place; its space stays reserved so the label never moves. The tab menu, middle-click and Ctrl+W still close a tab. Keyboard focus outlines the tab inside a border it always reserves.
@@ -118,9 +120,9 @@ Names and titles end in an ellipsis. Middle truncation is kept for folder paths 
 
 ## Color roles
 
-Use `text` for primary labels, `text_muted` for secondary metadata and `text_faint` for column headings, axes and quiet labels. Target at least 4.5:1 for small text. On the dark canvas, faint text measures 6.46:1 at rest, 5.75:1 on the hover tint and 4.71:1 on the selection tint.
+Use `text` for primary labels, `text_muted` for secondary metadata and `text_faint` for column headings, axes and quiet labels. Target at least 4.5:1 for small text. The theme test holds faint text to at least 4.5:1 on the canvas at rest, on the hover tint and on the selection tint.
 
-The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` recesses behind tabs, `canvas` holds content and `raised` holds the player. The player's timeline lane, `wave.lane`, is the same black the waveform renderer clears to, so the waveform has no visible plate. Artwork and the musical visualizations supply the color. The play button is a neutral monochrome disc: its prominence comes from contrast, size and its circular form rather than a finish.
+The surfaces are a deep neutral graphite with small steps between them: `chrome` (#0b0b0d) frames the window and recesses behind tabs, `canvas` (#111113) holds every panel wherever it is placed, `transport` (#0d0d0f) holds the player, and `raised` and `overlay` hold popovers and menus. Hairline `line` rules separate regions only where a surface step is not enough. Waveform Native takes the host's background: the overview draws on `transport` and docked waveforms on `canvas`, and the analyzers' silence is the canvas, so musical content sits on its surface without a plate. An absent cover is a quiet `placeholder` tile with a small disc glyph. Artwork and the musical visualizations supply the color. The play button is a neutral monochrome disc: its prominence comes from contrast, size and its circular form rather than a finish.
 
 ## Browsing direction
 

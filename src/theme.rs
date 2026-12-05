@@ -23,13 +23,16 @@ pub enum Appearance {
 
 #[derive(Clone, Copy)]
 pub struct Materials {
-    /// Title bar, navigation and sidebars: the frame around the content.
+    /// The window's frame: the recess behind inactive tabs, caption bands
+    /// and empty docks. It recedes behind the panels.
     pub chrome: Hsla,
-    /// Recess behind dock tabs. Selected tabs take their panel surface.
-    pub tab_well: Hsla,
-    /// The main workspace behind tables and lists.
+    /// Every panel's surface, wherever the panel is placed, so a panel looks
+    /// the same in a dock and in the center. Headers continue it.
     pub canvas: Hsla,
-    /// Surfaces that sit above the canvas, such as the player.
+    /// The transport bar, anchored at the window's foot: the instrument the
+    /// workspace rests on.
+    pub transport: Hsla,
+    /// Surfaces that sit a step above the canvas, such as Settings groups.
     pub raised: Hsla,
     /// Menus, popovers and tooltips.
     pub overlay: Hsla,
@@ -47,7 +50,7 @@ pub struct Materials {
     pub hover: Hsla,
     /// A selected row or item.
     pub selected: Hsla,
-    /// A neutral control fill, such as a placeholder for missing artwork.
+    /// A neutral control fill.
     pub control: Hsla,
     pub control_hover: Hsla,
     pub danger: Hsla,
@@ -55,16 +58,23 @@ pub struct Materials {
     pub wave: Wave,
 }
 
-/// The waveform keeps its own colors so it never tints the interface.
+/// The waveform keeps its own colors so it never tints the interface. Its
+/// background is not one of them: it continues the surface it is drawn on.
 #[derive(Clone, Copy)]
 pub struct Wave {
     pub cursor: Hsla,
-    /// The player's timeline lane. It matches the black the waveform
-    /// renderer clears to, so the waveform has no visible plate.
-    pub lane: Hsla,
 }
 
 impl Global for Materials {}
+
+/// The dark canvas. Analyzers' color ramps start from it, so their silence
+/// is the panel's own surface.
+pub(crate) const DARK_CANVAS: u32 = 0x111113;
+
+/// `color` as 8-bit sRGB display codes, at compile time.
+pub(crate) const fn code(color: u32) -> [u8; 3] {
+    [(color >> 16) as u8, (color >> 8) as u8, color as u8]
+}
 
 fn hex(v: u32) -> Hsla {
     rgb(v).into()
@@ -74,31 +84,32 @@ fn hexa(v: u32, alpha: f32) -> Hsla {
 }
 
 impl Materials {
-    /// Dekzer Dark: neutral graphite with a restrained steel-blue accent.
+    /// Dekzer Dark: deep neutral graphite with a restrained steel-blue
+    /// accent. Surfaces differ by a few levels only; artwork, the waveform
+    /// and interaction states carry the color.
     pub fn dark() -> Self {
         Self {
-            chrome: hex(0x141416),
-            tab_well: hex(0x0e0e10),
-            canvas: hex(0x1b1b1e),
-            raised: hex(0x202024),
-            overlay: hex(0x242428),
-            line: hex(0x2a2a2f),
-            control_line: hex(0x34343a),
+            chrome: hex(0x0b0b0d),
+            canvas: hex(DARK_CANVAS),
+            transport: hex(0x0d0d0f),
+            raised: hex(0x18181b),
+            overlay: hex(0x1d1d21),
+            line: hex(0x222226),
+            control_line: hex(0x303036),
             // Track numbers and formats must stay readable on a selected row.
             text: hex(0xececef),
-            text_muted: hex(0xadadb5),
-            text_faint: hex(0x9e9ea6),
+            text_muted: hex(0xa7a7b0),
+            text_faint: hex(0x8f8f99),
             accent: hex(0x91afcb),
             on_accent: hex(0x0e1217),
             hover: hexa(0xffffff, 0.045),
-            selected: hexa(0x91afcb, 0.17),
-            control: hexa(0xffffff, 0.08),
-            control_hover: hexa(0xffffff, 0.13),
+            selected: hexa(0x91afcb, 0.15),
+            control: hexa(0xffffff, 0.07),
+            control_hover: hexa(0xffffff, 0.11),
             danger: hex(0xe5675f),
             warning: hex(0xd8ad5c),
             wave: Wave {
                 cursor: hex(0xf1f1f3),
-                lane: hex(0x000000),
             },
         }
     }
@@ -116,6 +127,11 @@ impl Materials {
     /// address and Library search.
     pub fn field(&self) -> Hsla {
         self.hover
+    }
+    /// A placeholder for something that has no picture, such as a release
+    /// without artwork: a quiet tile that never reads as artwork itself.
+    pub fn placeholder(&self) -> Hsla {
+        hexa(0xffffff, 0.035)
     }
     /// Where a dragged tab or panel will land: a translucent ghost of the
     /// resulting region with a hairline edge, quieter than a selection.
@@ -143,6 +159,8 @@ pub mod size {
     pub const LABEL: f32 = 12.;
     /// The recording that is playing, and other single prominent titles.
     pub const TITLE: f32 = 16.;
+    /// The title of a page in a destination such as Settings.
+    pub const PAGE_TITLE: f32 = 20.;
     /// Display title for the release introduction.
     pub const RELEASE_TITLE: f32 = 24.;
 
@@ -208,6 +226,9 @@ pub struct Metrics {
     /// edges line up across the window. The top row of panes is the window's
     /// caption.
     pub header: f32,
+    /// A row that stacks a title over a subordinate line, as a narrow Queue
+    /// does with each recording's artist.
+    pub two_line: f32,
     /// Table column headings.
     pub heading: f32,
     /// A text field or labeled button.
@@ -226,6 +247,7 @@ impl Metrics {
     pub const COMPACT: Self = Self {
         row: 26.,
         header: 34.,
+        two_line: 40.,
         heading: 26.,
         control: 26.,
         icon_button: 26.,
@@ -236,6 +258,7 @@ impl Metrics {
     pub const STANDARD: Self = Self {
         row: 32.,
         header: 40.,
+        two_line: 46.,
         heading: 30.,
         control: 30.,
         icon_button: 30.,
@@ -246,6 +269,7 @@ impl Metrics {
     pub const COMFORTABLE: Self = Self {
         row: 38.,
         header: 46.,
+        two_line: 52.,
         heading: 34.,
         control: 34.,
         icon_button: 32.,
@@ -314,6 +338,13 @@ pub fn tabular() -> FontFeatures {
     static TABULAR: std::sync::LazyLock<FontFeatures> =
         std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
     TABULAR.clone()
+}
+
+/// `color` in the 8-bit sRGB display codes Waveform Native composes in, so
+/// a waveform continues the surface it is drawn on.
+pub fn display_code(color: Hsla) -> [u8; 3] {
+    let rgb = color.to_rgb();
+    [rgb.r, rgb.g, rgb.b].map(|c| (c.clamp(0., 1.) * 255.).round() as u8)
 }
 
 pub fn materials(cx: &App) -> &Materials {
@@ -441,7 +472,7 @@ pub fn install(appearance: Appearance, cx: &mut App) {
         c.sidebar_primary = m.accent;
         c.sidebar_primary_foreground = m.on_accent;
 
-        c.tab_bar = m.tab_well;
+        c.tab_bar = m.chrome;
         c.tab_bar_segmented = m.chrome;
         c.tab = hexa(0x000000, 0.);
         c.tab_active = m.canvas;
@@ -510,7 +541,7 @@ mod tests {
         let m = Materials::dark();
         for surface in [
             m.chrome,
-            m.tab_well,
+            m.transport,
             m.canvas,
             m.raised,
             m.overlay,

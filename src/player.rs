@@ -802,23 +802,14 @@ impl Render for Player {
         };
 
         let art_size = metrics.transport - 2. * ART_INSET;
-        let mut art = div()
-            .size(px(art_size))
-            .flex_shrink_0()
-            .overflow_hidden()
-            .rounded(px(crate::theme::size::RADIUS))
-            .bg(m.control)
-            .flex()
-            .justify_center()
-            .items_center();
-        art = if let Some(cover) = &self.cover {
-            art.child(img(cover.clone()).size_full().object_fit(ObjectFit::Cover))
-        } else {
-            art.child(
-                Icon::new(IconName::Disc3)
-                    .size(px(24.))
-                    .text_color(m.text_faint),
-            )
+        let art = match &self.cover {
+            Some(cover) => div()
+                .size(px(art_size))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .rounded(px(crate::theme::size::RADIUS))
+                .child(img(cover.clone()).size_full().object_fit(ObjectFit::Cover)),
+            None => crate::artwork::absent_cover(art_size, crate::theme::size::RADIUS, cx),
         };
 
         use crate::browser::Destination;
@@ -830,6 +821,7 @@ impl Render for Player {
             .and_then(|entry| entry.playlist_occurrence);
         let playing_destination = Destination::Current(occurrence);
         let art = art
+            .overflow_hidden()
             .id("playing-artwork")
             .group("playing-artwork")
             .relative()
@@ -998,7 +990,7 @@ impl Render for Player {
                         crate::assets::PLAY_FILL
                     })
                     .size(px((play_size * 0.42).round()))
-                    .text_color(m.wave.lane)
+                    .text_color(m.transport)
                     // The triangle's weight sits left of its box.
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
@@ -1102,9 +1094,15 @@ impl Render for Player {
                 div()
                     .id("volume")
                     .group("volume")
+                    .role(Role::Slider)
+                    .aria_label("Volume")
+                    .aria_value(format!("{}%", (v * 100.).round()))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|d| d.border_1().border_color(m.focus_line()))
                     .relative()
                     .w(px(if compact { 54. } else { VOLUME }))
-                    .h(px(20.))
+                    .h(px(slider::HIT))
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
                         Tooltip::new(format!("Volume {}%", (v * 100.).round())).build(w, cx)
@@ -1114,36 +1112,23 @@ impl Render for Player {
                             .absolute()
                             .size_full(),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .top(px(9.))
-                            .h(px(2.))
-                            .rounded_full()
-                            .bg(m.control_hover)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(v))
-                                    .rounded_full()
-                                    .bg(m.text_muted)
-                                    .group_hover("volume", |d| d.bg(m.text)),
-                            ),
-                    )
-                    .child(
-                        // A small neutral handle, the color of the play button.
-                        div()
-                            .absolute()
-                            .top(px(5.))
-                            .left(relative(v))
-                            .ml(px(-5.))
-                            .size(px(10.))
-                            .rounded_full()
-                            .bg(m.text_muted)
-                            .group_hover("volume", |d| d.bg(m.text)),
-                    )
+                    // The seek slider's rail and thumb: one gesture, one look.
+                    .child(slider::rail("volume", v, m.text_muted, false, &m))
+                    .child(slider::thumb("volume", v, false, &m))
+                    .on_key_down(cx.listener(|p, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let volume = match event.keystroke.key.as_str() {
+                            "left" | "down" => p.volume - 0.05,
+                            "right" | "up" => p.volume + 0.05,
+                            "home" => 0.,
+                            "end" => 1.,
+                            _ => return,
+                        };
+                        p.set_volume(volume, cx);
+                        cx.stop_propagation();
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|p, e: &MouseDownEvent, _, cx| {
@@ -1360,7 +1345,7 @@ impl Render for Player {
             return div()
                 .id("player")
                 .size_full()
-                .bg(m.wave.lane)
+                .bg(m.transport)
                 .child(controls);
         }
         let strip = self.wave_strip.clone();
@@ -1384,14 +1369,14 @@ impl Render for Player {
             .flex_1()
             .min_h(px(22.))
             .flex()
-            .bg(m.wave.lane)
+            .bg(m.transport)
             .child(seek);
         let panel_height = self.panel_height.get().unwrap_or(px(100.));
         div()
             .id("player")
             .relative()
             .size_full()
-            .bg(m.wave.lane)
+            .bg(m.transport)
             .child(measure)
             .child(
                 v_flex()

@@ -68,20 +68,13 @@ impl Shell {
                 }
             }
         }
-        // Docked panes rest on the chrome surface; the panes along the top
-        // edge are the window's caption.
-        let mut docked = std::collections::HashSet::new();
+        // The panes along the top edge are the window's caption.
         let dock = self.dock.read(cx);
-        for side in [DockPlacement::Left, DockPlacement::Right] {
-            if let Some(tree) = dock.layout(side) {
-                docked.extend(tree.node_ids());
-            }
-        }
         let empty = |side| dock.is_dock_open(side) && dock.is_empty(side, cx);
         let empty_docks = [empty(DockPlacement::Left), empty(DockPlacement::Right)];
         let center_empty = dock.is_empty(DockPlacement::Center, cx);
         let top = self.top_row(cx);
-        if self.skin.set_layout(docked, top, center_empty, empty_docks) {
+        if self.skin.set_layout(top, center_empty, empty_docks) {
             // Headers read the layout from the skin, not from an entity, so
             // every one of them draws again.
             cx.refresh_windows();

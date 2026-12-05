@@ -49,7 +49,8 @@ impl Plot {
     }
 }
 mod waterfall;
-const PAPER: [u8; 3] = [16, 20, 27];
+/// Silence: the panel's surface, so a plot continues it.
+const PAPER: [u8; 3] = crate::theme::code(crate::theme::DARK_CANVAS);
 const EMBER: [[u8; 3]; 6] = [
     PAPER,
     [37, 45, 70],

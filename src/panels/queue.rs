@@ -109,9 +109,12 @@ pub struct Entries {
     selected: Option<u64>,
     scroll: UniformListScrollHandle,
     /// Whether rows have room for an artist beside the title, as of the
-    /// panel's last layout.
-    roomy: Rc<std::cell::Cell<bool>>,
+    /// panel's last layout. Otherwise the artist goes beneath it.
+    wide: Rc<std::cell::Cell<bool>>,
 }
+
+/// The narrowest Queue that sets an artist beside its title.
+const WIDE: f32 = 380.;
 
 impl Entries {
     fn new(mode: Mode, services: &Services, cx: &mut Context<Self>) -> Self {
@@ -140,7 +143,7 @@ impl Entries {
             focus: cx.focus_handle(),
             selected: None,
             scroll: UniformListScrollHandle::new(),
-            roomy: Rc::new(std::cell::Cell::new(true)),
+            wide: Rc::new(std::cell::Cell::new(true)),
         }
     }
     fn queue(&self, cx: &App) -> Arc<Queue> {
@@ -283,13 +286,28 @@ impl Entries {
         let mode = self.mode;
         let menu_entry = entry.clone();
         let player = self.player.clone();
+        // A wide Queue reads as columns: the title, its artist beside it and
+        // the length. A narrow one gives the title the whole line and sets the
+        // artist beneath it, so neither shrinks to a sliver.
+        let stacked = !self.wide.get();
+        let metrics = crate::theme::metrics();
+        let length = div()
+            .flex_shrink_0()
+            .text_size(px(size::TEXT_SMALL))
+            .font_features(crate::theme::tabular())
+            .text_color(m.text_faint)
+            .child(duration);
         let row = h_flex()
             .id(("entry", id))
             .role(Role::ListBoxOption)
             .aria_selected(selected)
             .aria_label(title.clone())
             .w_full()
-            .h(px(crate::theme::metrics().row))
+            .h(px(if stacked {
+                metrics.two_line
+            } else {
+                metrics.row
+            }))
             .px(px(size::INSET))
             .gap(px(10.))
             .rounded(px(size::RADIUS))
@@ -297,45 +315,65 @@ impl Entries {
             .text_size(px(size::TEXT))
             .when(selected, |d| d.bg(m.selected))
             .when(!selected, |d| d.hover(|d| d.bg(m.hover)))
-            .child({
-                // A narrow panel shows whole titles rather than a sliver of
-                // each artist.
-                let artist = artist.filter(|_| self.roomy.get());
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(
-                        div()
-                            .when(artist.is_some(), |d| {
-                                d.flex_shrink_0().max_w(relative(0.72))
-                            })
-                            .when(artist.is_none(), |d| d.flex_1().min_w_0())
-                            .truncate()
-                            .text_color(m.text)
-                            .child(title.clone()),
+            .map(|row| {
+                if stacked {
+                    row.child(
+                        // Close leading binds each title to its artist, so
+                        // the space between rows exceeds the space within one.
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .line_height(px(18.))
+                                    .text_color(m.text)
+                                    .child(title.clone()),
+                            )
+                            .when_some(artist, |d, artist| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .line_height(px(17.))
+                                        .text_size(px(size::TEXT_SMALL))
+                                        .text_color(m.text_muted)
+                                        .child(artist),
+                                )
+                            }),
                     )
-                    .when_some(artist, |d, artist| {
-                        d.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(size::TEXT_SMALL))
-                                .text_color(m.text_muted)
-                                .child(artist),
-                        )
-                    })
+                    .child(length)
+                } else {
+                    row.child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .when(artist.is_some(), |d| {
+                                        d.flex_shrink_0().max_w(relative(0.6))
+                                    })
+                                    .when(artist.is_none(), |d| d.flex_1().min_w_0())
+                                    .truncate()
+                                    .text_color(m.text)
+                                    .child(title.clone()),
+                            )
+                            .when_some(artist, |d, artist| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(size::TEXT_SMALL))
+                                        .text_color(m.text_muted)
+                                        .child(artist),
+                                )
+                            }),
+                    )
+                    .child(length)
+                }
             })
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(size::TEXT_SMALL))
-                    .font_features(crate::theme::tabular())
-                    .text_color(m.text_faint)
-                    .child(duration),
-            )
             .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                 s.selected = Some(id);
                 s.focus.focus(w, cx);
@@ -416,17 +454,18 @@ impl Render for Entries {
                 .into_any_element()
         };
         let panel = cx.entity();
-        let (roomy, entity) = (self.roomy.clone(), cx.entity_id());
+        let (wide, entity) = (self.wide.clone(), cx.entity_id());
         v_flex()
             .id("entries")
             .key_context("Queue")
             .track_focus(&self.focus)
             .size_full()
-            .bg(m.chrome)
+            .bg(m.canvas)
             .on_prepaint(move |bounds, w, _| {
-                // Below this width an artist would shrink to a bare ellipsis.
-                let fits = bounds.size.width >= px(230.);
-                if roomy.replace(fits) != fits {
+                // Below this width a title and its artist side by side would
+                // both be cut short.
+                let fits = bounds.size.width >= px(WIDE);
+                if wide.replace(fits) != fits {
                     w.on_next_frame(move |_, cx| cx.notify(entity));
                 }
             })

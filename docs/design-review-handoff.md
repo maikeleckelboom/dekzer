@@ -37,6 +37,19 @@ The independent review compared the delivery head `3d2391e` with its base on `ma
 
 The owner’s Thunderdome workspace reproduced the seven-to-nine-column failure at 144 DPI. The old allocator evicted pending and displayed thumbnails in the same pass. All 36 scans and three sidebar playlist mosaics disappeared. Frame-owned rendition leases, fitted resolution buckets and a separate idle-raster budget restored the complete view. The deep return journey also exercised verified disk rehydration after the idle raster pool filled. The private evidence, before-and-after captures and optimized evaluation player are under `artwork-experience/residency-closeout`. [Delivery and resource limits](release-artwork.md#thumbnail-residency)
 
+## Visual identity refinement
+
+Waveform Native [PR #24](https://github.com/maikeleckelboom/waveform-native/pull/24) adds an optional opaque RGB background to `Style`. Dekzer supplies its transport or canvas material. The engine retains its dark and light defaults for other hosts. Alpha-aware compositing belongs to a future mission.
+
+- Settings Back occludes the draggable caption beneath it. The pointer journey checks client hits on application controls, the native codes for window buttons, a draggable area in Settings and restoration of workspace tabs after clicking Back.
+- Surfaces: one content surface (`canvas`) for every panel and header regardless of placement, `chrome` for the frame, `transport` for the player. Waveforms and analyzers continue their surface.
+- Tabs: three label steps, surface-connected selected strip tabs, inset hover fills, no underlines.
+- Seek and volume share a rail and thumb. The Volume slider exposes its percentage and accepts arrow keys in five-point steps. Home mutes and End selects full volume.
+- Queue and History stack the title above the artist below 380 logical px of panel width. Wider rows show columns.
+- Settings: larger page titles, filled groups, caption joined to the page list.
+- The mission evidence under `dekzer-mission-evidence/visual-refinement` includes the before/after caption probe and three visual review rounds. The integration review adds captures of the playing release shelf, the registered release page, the absent-cover album and both alternative densities.
+- Open: the release page's large artwork and the vertical dock's caption title were not changed; Settings pages remain sparse by design.
+
 ## Decisions
 
 Use the design specification for the current interface. This handoff records the decisions from the shell review and links to later refinements where they changed the interface.

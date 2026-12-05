@@ -133,6 +133,17 @@ def journey(exe, test_exe, output):
         else:
             checks["Right Arrow on the slider seeks forward"] = False
 
+        # Volume has its own keyboard target and uses the same gain as mute.
+        level = control(hwnd, "Volume")
+        if level and level["kind"] == "Slider" and focus(hwnd, "Volume"):
+            press(hwnd, 0x24)
+            muted = wait(lambda: value(hwnd, "Volume") == "0%" and control(hwnd, "Unmute"))
+            press(hwnd, 0x27)
+            checks["Volume keys update gain and mute state"] = bool(
+                muted and wait(lambda: value(hwnd, "Volume") == "5%" and control(hwnd, "Mute")))
+        else:
+            checks["Volume keys update gain and mute state"] = False
+
         # The timeline's menu shows the overview waveform; playback goes on.
         bar = control(hwnd, SLIDER)
         choose(process, hwnd, screen(bar["x"] + bar["width"] * 0.3, bar["y"] + bar["height"] / 2), TOGGLE)

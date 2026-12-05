@@ -97,29 +97,20 @@ pub(crate) fn artwork_row_height(edge: f32) -> f32 {
     (edge + (row - THUMBNAIL).max(0.)).max(row)
 }
 
-/// A cover thumbnail, or the one fallback every artwork slot shares: a quiet
-/// tile with a disc glyph. A slot is never left blank, whether the release has
-/// no artwork or its image is still loading.
+/// A cover thumbnail, or the one fallback every artwork slot shares
+/// ([`crate::artwork::absent_cover`]). A slot is never left blank, whether
+/// the release has no artwork or its image is still loading.
 pub(crate) fn cover_tile(edge: f32, image: Option<Arc<RenderImage>>, cx: &App) -> Div {
-    let m = materials(cx);
-    div()
-        .size(px(edge))
-        .flex_shrink_0()
-        .rounded(px(if edge > 40. { 4. } else { 2. }))
-        .overflow_hidden()
-        .map(|d| match image {
-            Some(image) => d.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-            None => d
-                .bg(m.control)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::Disc3)
-                        .size(px((edge * 0.5).clamp(12., 40.).round()))
-                        .text_color(m.text_faint),
-                ),
-        })
+    let radius = if edge > 40. { 4. } else { 2. };
+    match image {
+        Some(image) => div()
+            .size(px(edge))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .overflow_hidden()
+            .child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        None => crate::artwork::absent_cover(edge, radius, cx),
+    }
 }
 /// Library rows kept in memory beyond the visible range.
 const ROW_CACHE: usize = 4096;

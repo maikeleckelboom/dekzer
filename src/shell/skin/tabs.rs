@@ -38,7 +38,10 @@ pub(super) fn keyboard_tab(
     tab.track_focus(&pane.read(cx).tab_focus)
         .tab_index(0)
         .tab_stop(selected)
-        .focus_visible(|d| d.border_color(materials(cx).focus_line()))
+        .focus_visible(|d| {
+            d.border_color(materials(cx).focus_line())
+                .rounded(px(crate::theme::size::RADIUS))
+        })
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() {
                 return;
