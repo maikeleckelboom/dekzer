@@ -923,6 +923,12 @@ impl PanelContent for Entity<Waveform> {
         self.update(cx, |panel, cx| {
             panel.presented = presented;
             panel.motion.set_presented(cx.weak_entity(), presented);
+            // The player measures the overview this panel draws once it is
+            // on screen.
+            let id = cx.entity_id();
+            panel
+                .player
+                .update(cx, |p, _| p.set_waveform_presented(id, presented));
             if !presented {
                 panel.release_surface();
             }

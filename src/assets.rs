@@ -93,12 +93,6 @@ pub const HEART_FILL: &str = "icons/heart-fill.svg";
 pub const PLAY_FILL: &str = "icons/play-fill.svg";
 pub const PLAYBACK_PLAY: &str = "icons/playback-play.svg";
 pub const PLAYBACK_PAUSE: &str = "icons/playback-pause.svg";
-/// The turned silver transport from Player Assets 01: full-color artwork
-/// of the play button's mount, cap and glyph in each state.
-pub const TRANSPORT_PLAY: &str = "transport/play.svg";
-pub const TRANSPORT_PLAY_HOVER: &str = "transport/play-hover.svg";
-pub const TRANSPORT_PLAY_PRESSED: &str = "transport/play-pressed.svg";
-pub const TRANSPORT_PAUSE: &str = "transport/pause.svg";
 /// Filled variants of Lucide's skip back and skip forward (ISC license), so
 /// Previous and Next share the play button's solid glyphs.
 pub const SKIP_BACK_FILL: &str = "icons/skip-back-fill.svg";
@@ -116,10 +110,6 @@ impl AssetSource for Assets {
             "icons/playback-pause.svg",
             "icons/skip-back-fill.svg",
             "icons/skip-forward-fill.svg",
-            "transport/play.svg",
-            "transport/play-hover.svg",
-            "transport/play-pressed.svg",
-            "transport/pause.svg",
             "files/16/folder.svg",
             "files/20/folder-music.svg",
             "files/20/drive.svg"

@@ -58,7 +58,7 @@ gpui_kit::actions!(
         ToggleLeftDock,
         ToggleRightDock,
         PlayPause,
-        ToggleWaveform,
+        TogglePlaybackScope,
         PlaySelected,
         OpenDirectory,
         GoBack,
@@ -101,7 +101,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::player::markers::bind_keys(cx);
     output::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("alt-w", ToggleWaveform, Some("Dekzer && !Input")),
+        KeyBinding::new("alt-w", TogglePlaybackScope, Some("Dekzer && !Input")),
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-left", ToggleLeftDock, Some("Dekzer")),
         KeyBinding::new("ctrl-alt-right", ToggleRightDock, Some("Dekzer")),
@@ -187,6 +187,8 @@ pub fn bind_keys(cx: &mut App) {
 /// the rest of the profile is kept. Version 4 keeps the sidebars in docks of
 /// their own; a version 3 layout is converted.
 const LAYOUT_VERSION: usize = 4;
+/// The player's height while it shows the overview waveform, which the
+/// listener can change. With the seek slider it is as tall as its controls.
 const PLAYER_HEIGHT: f32 = 140.;
 const PLAYER_MIN: f32 = 128.;
 const PLAYER_MAX: f32 = 240.;
@@ -316,6 +318,7 @@ impl Shell {
             Player::new(
                 volume,
                 saved.full_cd,
+                saved.timeline,
                 transport.clone(),
                 wave_motion.clone(),
                 &catalog,
@@ -496,6 +499,11 @@ impl Shell {
                 }
                 PlayerEvent::Notice(text) => {
                     w.push_notification(text.clone(), cx);
+                }
+                // The player's height follows its timeline.
+                PlayerEvent::TimelineChanged => {
+                    cx.notify();
+                    s.schedule_save(cx);
                 }
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
@@ -1390,6 +1398,7 @@ impl Shell {
             volume: p.saved_volume(),
             output: self.output_policy.clone(),
             full_cd: p.full_cd,
+            timeline: p.timeline(),
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
                 active,
@@ -1859,7 +1868,13 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let player_height = self.player_height;
+        let resizable =
+            self.services.player.read(cx).timeline() == crate::player::Timeline::Waveform;
+        let player_height = if resizable {
+            self.player_height
+        } else {
+            crate::theme::metrics().transport
+        };
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
@@ -1977,7 +1992,7 @@ impl Render for Shell {
                     s.close_pane(&pane, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &ToggleWaveform, _, cx| {
+            .on_action(cx.listener(|s, _: &TogglePlaybackScope, _, cx| {
                 s.services
                     .player
                     .update(cx, |p, cx| p.set_perspective(!p.full_cd, cx))
@@ -2126,18 +2141,21 @@ impl Render for Shell {
                     .border_t_1()
                     .border_color(m.line)
                     .child(self.services.player.clone())
-                    .child(
-                        // The player's top edge resizes it.
-                        div()
-                            .id("player-edge")
-                            .absolute()
-                            .top(px(-3.))
-                            .left_0()
-                            .right_0()
-                            .h(px(6.))
-                            .cursor_row_resize()
-                            .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
-                    ),
+                    .when(resizable, |player| {
+                        // The top edge of the overview waveform's player
+                        // resizes it.
+                        player.child(
+                            div()
+                                .id("player-edge")
+                                .absolute()
+                                .top(px(-3.))
+                                .left_0()
+                                .right_0()
+                                .h(px(6.))
+                                .cursor_row_resize()
+                                .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
+                        )
+                    }),
             )
     }
 }

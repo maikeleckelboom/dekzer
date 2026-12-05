@@ -11,9 +11,10 @@ Every input goes only to the windows this run creates; the listener's own
 profile is untouched.
 
 `--scale 100` runs the player DPI-unaware, so it lays out at 96 DPI whatever
-the display's scale.
+the display's scale. `--timeline waveform` shows the player's overview
+waveform in place of its seek slider.
 
-    python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output> [--scale 100|native]
+    python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output> [--scale 100|native] [--timeline slider|waveform]
 """
 import argparse
 import ctypes as C
@@ -76,11 +77,14 @@ def workspaces(root, expanded):
     return dict(listening=listening, library=library, analysis=analysis)
 
 
+TIMELINE = "slider"
+
+
 def settings(center):
     # --qualify-silent mutes the output device itself. The player keeps a
     # normal volume so the level meter and analyzers receive the signal.
     return dict(volume=0.8, layout=dict(version=3, center=center), workspace=dict(active=1),
-                window=dict(close_to_tray=False))
+                window=dict(close_to_tray=False), timeline=TIMELINE)
 
 
 def synthetic_mix(seconds):
@@ -508,10 +512,12 @@ if __name__ == "__main__":
     parser.add_argument("test_exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("--scale", choices=["100", "native"], default="native")
+    parser.add_argument("--timeline", choices=["slider", "waveform"], default="slider")
     parser.add_argument("--journeys", default=",".join(JOURNEYS),
                         help="Comma-separated subset of: " + ", ".join(JOURNEYS))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    TIMELINE = args.timeline
     if args.worker:
         try:
             journey(args.exe, args.test_exe, args.output, args.scale, args.journeys.split(","))
@@ -522,4 +528,5 @@ if __name__ == "__main__":
     else:
         args.output.mkdir(parents=True, exist_ok=False)
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.test_exe),
-             str(args.output), "--scale", args.scale, "--journeys", args.journeys, "--worker"], 900)
+             str(args.output), "--scale", args.scale, "--journeys", args.journeys,
+             "--timeline", args.timeline, "--worker"], 900)

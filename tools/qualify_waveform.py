@@ -32,6 +32,8 @@ def settings(source, panels):
 
     deck = wave(2) if panels == 1 else split(1, [360, 250], wave(2), wave(3))
     config["layout"]["center"] = split(0, [430, 810], browser, deck)
+    # These journeys measure the player's overview waveform beside the panels.
+    config["timeline"] = "waveform"
     return config
 
 

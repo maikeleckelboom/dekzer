@@ -83,6 +83,8 @@ def thumbnail_layout():
 def with_column(config):
     state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
     state["layouts"] = thumbnail_layout()
+    # The journeys follow the player's overview waveform.
+    config["timeline"] = "waveform"
     return config
 
 

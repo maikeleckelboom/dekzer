@@ -47,40 +47,12 @@ pub struct Materials {
     pub hover: Hsla,
     /// A selected row or item.
     pub selected: Hsla,
-    /// A neutral control fill, such as the play button.
+    /// A neutral control fill, such as a placeholder for missing artwork.
     pub control: Hsla,
     pub control_hover: Hsla,
     pub danger: Hsla,
     pub warning: Hsla,
     pub wave: Wave,
-    pub silver: Silver,
-}
-
-/// The satin metal of the volume handle, which relates to the turned play
-/// button's artwork. Everything around them stays flat.
-#[derive(Clone, Copy)]
-pub struct Silver {
-    pub light: Hsla,
-    pub dark: Hsla,
-    /// The rim around the face.
-    pub bezel: Hsla,
-}
-
-impl Silver {
-    fn shade(&self, amount: f32) -> Background {
-        let tone = |c: Hsla| Hsla {
-            l: (c.l - amount).clamp(0., 1.),
-            ..c
-        };
-        linear_gradient(
-            160.,
-            linear_color_stop(tone(self.light), 0.),
-            linear_color_stop(tone(self.dark), 1.),
-        )
-    }
-    pub fn face(&self) -> Background {
-        self.shade(0.)
-    }
 }
 
 /// The waveform keeps its own colors so it never tints the interface.
@@ -127,13 +99,6 @@ impl Materials {
             wave: Wave {
                 cursor: hex(0xf1f1f3),
                 lane: hex(0x000000),
-            },
-            // Satin rather than mirror: a narrower range of tones than a
-            // polished face, so the button reads as metal without glare.
-            silver: Silver {
-                light: hex(0xdcdde1),
-                dark: hex(0xa4a6ad),
-                bezel: hex(0x4c4e55),
             },
         }
     }

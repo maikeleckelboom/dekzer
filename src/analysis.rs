@@ -1,5 +1,7 @@
 //! One cancellable worker retains at most one open analysis decoder. The UI
 //! receives immutable, resolution-limited projections, never full PCM pages.
+//! It resolves the playing program for every request, and measures overview
+//! evidence only once something that draws a waveform asks for it.
 use crate::{
     cache::Cache,
     library::{DiscContext, Track},
@@ -35,10 +37,19 @@ struct Request {
     track: Arc<Track>,
     context: DiscContext,
 }
+/// The program the worker last resolved, and whether its overview evidence
+/// has been measured.
+struct Watch {
+    id: u64,
+    program: Arc<Program>,
+    measured: bool,
+}
 pub struct Analysis {
     next: Arc<Mutex<Option<Request>>>,
     wake: mpsc::SyncSender<()>,
     revision: Arc<AtomicU64>,
+    /// The latest request whose overview evidence is wanted.
+    evidence: Arc<AtomicU64>,
     focus: Arc<AtomicUsize>,
     detail: Arc<Mutex<Store>>,
     next_view: AtomicU64,
@@ -49,25 +60,29 @@ impl Analysis {
         let (tx, updates) = async_channel::bounded(4);
         let next = Arc::new(Mutex::new(None::<Request>));
         let revision = Arc::new(AtomicU64::new(0));
+        let evidence = Arc::new(AtomicU64::new(0));
         let focus = Arc::new(AtomicUsize::new(0));
         let detail = Arc::new(Mutex::new(Store::default()));
         let (pending, version, active) = (next.clone(), revision.clone(), focus.clone());
+        let wanted = evidence.clone();
         let tiles = detail.clone();
         std::thread::Builder::new()
             .name("dekzer-waveform".into())
             .spawn(move || {
                 let mut cache = None;
                 let mut detail_reader = None;
-                let mut watching: Option<(u64, Arc<Program>)> = None;
+                let mut overview_reader = None;
+                let mut watching: Option<Watch> = None;
                 loop {
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             detail_reader = None;
-                            if let Some((id, p)) = &watching
-                                && !p.unchanged()
+                            overview_reader = None;
+                            if let Some(watch) = &watching
+                                && !watch.program.unchanged()
                             {
-                                let _ = tx.send_blocking((*id, Update::Changed));
+                                let _ = tx.send_blocking((watch.id, Update::Changed));
                                 watching = None;
                             }
                             continue;
@@ -75,70 +90,75 @@ impl Analysis {
                         Ok(()) => {}
                     }
                     let job = pending.lock().unwrap().take();
-                    let Some(job) = job else {
-                        if watching
-                            .as_ref()
-                            .is_some_and(|(id, _)| version.load(Relaxed) != *id)
-                        {
-                            watching = None;
-                            detail_reader = None;
+                    if let Some(job) = job {
+                        watching = None;
+                        overview_reader = None;
+                        detail_reader = None;
+                        let current = || version.load(Relaxed) == job.id;
+                        if cache.is_none() {
+                            cache = crate::profile::location()
+                                .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
                         }
-                        if let Some((id, _)) = &watching {
-                            let current = || version.load(Relaxed) == *id;
-                            while load_detail(*id, &tiles, &mut detail_reader, &current, &tx) {}
-                        }
-                        continue;
-                    };
-                    watching = None;
-                    let mut overview_reader = None;
-                    detail_reader = None;
-                    let current = || version.load(Relaxed) == job.id;
-                    if cache.is_none() {
-                        cache = crate::profile::location()
-                            .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
-                    }
-                    let send = |u| current() && tx.send_blocking((job.id, u)).is_ok();
-                    match Program::resolve_while(&job.track, job.context, cache.as_ref(), &current)
-                    {
-                        Ok(_) if !current() => continue,
-                        Ok(program) => {
-                            let p = Arc::new(program);
-                            let start = p.index(&job.track).unwrap_or(0);
-                            active.store(start, Relaxed);
-                            tiles
-                                .lock()
-                                .unwrap()
-                                .set_sources(job.id, p.segments.iter().map(|s| &s.source));
-                            if send(Update::Program(p.clone())) {
-                                analyze(
-                                    &p,
-                                    start,
-                                    &active,
-                                    DecoderSession {
-                                        reader: &mut overview_reader,
-                                        coordinator: host
-                                            .as_ref()
-                                            .and_then(|host| host.coordinator().ok()),
-                                    },
-                                    current,
-                                    &send,
-                                    |_| {
-                                        load_detail(
-                                            job.id,
-                                            &tiles,
-                                            &mut detail_reader,
-                                            &current,
-                                            &tx,
-                                        );
-                                    },
-                                );
-                                watching = Some((job.id, p));
+                        let send = |u| current() && tx.send_blocking((job.id, u)).is_ok();
+                        match Program::resolve_while(
+                            &job.track,
+                            job.context,
+                            cache.as_ref(),
+                            &current,
+                        ) {
+                            Ok(_) if !current() => continue,
+                            Ok(program) => {
+                                let p = Arc::new(program);
+                                active.store(p.index(&job.track).unwrap_or(0), Relaxed);
+                                tiles
+                                    .lock()
+                                    .unwrap()
+                                    .set_sources(job.id, p.segments.iter().map(|s| &s.source));
+                                if send(Update::Program(p.clone())) {
+                                    watching = Some(Watch {
+                                        id: job.id,
+                                        program: p,
+                                        measured: false,
+                                    });
+                                }
+                            }
+                            Err(e) => {
+                                send(Update::Failed(e.to_string()));
                             }
                         }
-                        Err(e) => {
-                            send(Update::Failed(e.to_string()));
-                        }
+                    } else if watching
+                        .as_ref()
+                        .is_some_and(|watch| version.load(Relaxed) != watch.id)
+                    {
+                        watching = None;
+                        detail_reader = None;
                     }
+                    let Some(watch) = watching.as_mut() else {
+                        continue;
+                    };
+                    let id = watch.id;
+                    let current = || version.load(Relaxed) == id;
+                    // The overview is measured once a waveform is drawn for
+                    // this program, starting at the chapter in focus.
+                    if !watch.measured && wanted.load(Relaxed) >= id && current() {
+                        watch.measured = true;
+                        let send = |u| current() && tx.send_blocking((id, u)).is_ok();
+                        analyze(
+                            &watch.program,
+                            active.load(Relaxed),
+                            &active,
+                            DecoderSession {
+                                reader: &mut overview_reader,
+                                coordinator: host.as_ref().and_then(|host| host.coordinator().ok()),
+                            },
+                            current,
+                            &send,
+                            |_| {
+                                load_detail(id, &tiles, &mut detail_reader, &current, &tx);
+                            },
+                        );
+                    }
+                    while load_detail(id, &tiles, &mut detail_reader, &current, &tx) {}
                 }
             })
             .expect("waveform worker");
@@ -147,6 +167,7 @@ impl Analysis {
                 next,
                 wake,
                 revision,
+                evidence,
                 focus,
                 detail,
                 next_view: AtomicU64::new(0),
@@ -154,12 +175,23 @@ impl Analysis {
             updates,
         )
     }
-    pub fn request(&self, track: Arc<Track>, context: DiscContext) -> u64 {
+    /// Resolves the program of `track`, and measures its overview evidence
+    /// when `evidence` is wanted now.
+    pub fn request(&self, track: Arc<Track>, context: DiscContext, evidence: bool) -> u64 {
         let id = self.revision.fetch_add(1, Relaxed) + 1;
         self.detail.lock().unwrap().reset(id);
+        if evidence {
+            self.evidence.fetch_max(id, Relaxed);
+        }
         *self.next.lock().unwrap() = Some(Request { id, track, context });
         let _ = self.wake.try_send(());
         id
+    }
+    /// Measures the current program's overview evidence, if it has not been.
+    pub fn want_evidence(&self) {
+        self.evidence
+            .fetch_max(self.revision.load(Relaxed), Relaxed);
+        let _ = self.wake.try_send(());
     }
     pub fn focus(&self, index: usize) {
         self.focus.store(index, Relaxed);
@@ -458,3 +490,51 @@ fn measure_overview(
 
 #[cfg(test)]
 mod baseline_tests;
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+
+    fn write_wav(path: &std::path::Path, seconds: u32) {
+        let samples = seconds * 8000 * 2;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(samples + 36).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend_from_slice(&8000_u32.to_le_bytes());
+        wav.extend_from_slice(&16000_u32.to_le_bytes());
+        wav.extend_from_slice(b"\x02\0\x10\0data");
+        wav.extend_from_slice(&samples.to_le_bytes());
+        wav.extend((0..samples / 2).flat_map(|i| (((i % 40) as i16 - 20) * 600).to_le_bytes()));
+        std::fs::write(path, wav).unwrap();
+    }
+
+    fn next(updates: &async_channel::Receiver<(u64, Update)>, wait: Duration) -> Option<Update> {
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if let Ok((_, update)) = updates.try_recv() {
+                return Some(update);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    #[test]
+    fn overview_evidence_waits_until_a_waveform_wants_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.wav");
+        write_wav(&path, 2);
+        let (analysis, updates) = Analysis::new(None);
+        analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, false);
+        // The program resolves for scope, cues and seeking; nothing measures
+        // the overview while only a slider shows the timeline.
+        let program = next(&updates, Duration::from_secs(10));
+        assert!(matches!(program, Some(Update::Program(_))));
+        assert!(next(&updates, Duration::from_millis(400)).is_none());
+        // A waveform coming on screen asks for the same program's evidence.
+        analysis.want_evidence();
+        let wave = next(&updates, Duration::from_secs(10));
+        assert!(matches!(wave, Some(Update::Wave(0, _))));
+    }
+}
