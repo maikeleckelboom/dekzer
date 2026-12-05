@@ -12,7 +12,7 @@ One instrument, one shell, many compositions. This document records the architec
 | Center | The primary region between the docks. It cannot be hidden | `DockPlacement::Center` |
 | Pane | A region hosting one or more panels: the dock's tab group | Kit `TabGroup`, addressed by `NodeId` |
 | Panel | One instance of a panel type, with a stable `InstanceId` | `panels::Panel` |
-| Tab | The affordance that activates a panel within a pane | `workspace::skin` |
+| Tab | The affordance that activates a panel within a pane | `shell::skin` |
 | Split | A structural division of space | Kit `PaneTree` split nodes |
 | View | A representation of data inside a panel, such as Tracks or Releases | Browser presentations |
 | Deck | A playback entity with its queue and transport. Today there is one | `Player` |
@@ -45,6 +45,7 @@ The window has no title bar. The workspace runs edge to edge and its top row is 
 - Every pane uses the same tab and header primitives wherever it is. The former equal-width navigation sheets in docks are retired: a tab is a tab.
 - Headers, tab strips and panel toolbars share one height, `header`, so edges line up across the window.
 - Panels that name themselves through their controls (the Music Browser's location) show those controls as their identity.
+- A panel's controls fit the room its header gives them (`HeaderContext::available`), dropping their least important parts first. When fewer than 100 px remain beside the name, as in a narrow dock or under a corner cluster, the controls take a row of their own below the name, as they do below a tab strip. The name stays whole and no control slides under a corner.
 
 ## Docks
 
@@ -76,19 +77,27 @@ Standard is the default and keeps the previously approved geometry.
 - One integrated, edge-anchored surface. Three zones with constrained width: the **deck** (artwork, title, artist and release), the **transport** (Shuffle, Previous, Play, Next, Repeat above the timeline with elapsed and total time), and the **master section** (volume and master output meter).
 - The play button is neutral and monochrome. Its prominence comes from contrast, size and a circular form, not from a finish.
 - The default timeline is a seek slider. The overview waveform is an optional representation of the same timeline, chosen from the timeline's context menu and saved as a preference. Both share position, duration, scope and press-hold-release seeking. Switching never touches playback. The slider does not request waveform evidence; the overview or an open Waveform panel does.
-- Track and Full Recording scope moved from permanent text buttons into the timeline's context menu and Alt+W. When Full Recording is active, the timeline shows chapter boundaries and the times read the whole recording; a compact disc glyph beside the length says so.
+- Track and whole-program scope (Full CD, Full Recording) left the permanent text buttons. A scope switch beside the volume shows a disc glyph for a recording that belongs to a larger program, and is lit and labeled with the program's name while the timeline spans it, so the wider scope stays perceptible. The timeline's context menu and Alt+W switch too. In that scope the slider parts at each chapter and the times read the whole program.
 
 ## Preferences
 
 | Kind | Owner | Persistence |
 | --- | --- | --- |
-| Application preferences: density, close to tray, timeline representation | Their domains, through `preferences::Registry` | Profile sections owned by each domain |
+| Application preferences: density, timeline representation, whole-CD scope, audio output, close to tray | Their domains, through `settings::Registry` | Profile sections owned by each domain |
 | Workspace configuration: layout, docks, closed panels | `workspace` | `layout`, `workspace` |
 | Panel and view preferences | Each panel instance | Inside its panel record |
 | Playback session | `Player` | `queue`, `volume`, `full_cd` |
 | Library data | Catalog and stores | SQLite |
 
 Settings reads descriptors from the registry: category, title, description, keywords and a typed field bound to its domain. Settings owns no persistence and never touches engine state directly.
+
+## Settings
+
+- Settings is a destination, not a dialog. Ctrl+, or **Settings…** in the Dekzer menu shows it in the workspace's place below the top row; the transport bar stays and playback and analysis continue. **Audio Output…** opens it at the Audio page.
+- Its top row is a caption like the panes' headers, between the corner clusters, with **Back to Workspace** (Esc). Escape first clears a search query, then leaves. Leaving restores the workspace exactly, with focus in the pane that held it; a menu that opened Settings is not a place to return to.
+- Pages, in order: Appearance (density), Playback (timeline representation, whole-CD scope), Audio (output choice and its state), Workspace (Restore Default Layout), Window (Close to Tray, disabled with its reason when there is no notification area) and Keyboard (the live bindings). Search matches titles, descriptions and keywords across every page.
+- Each domain registers what it owns: `theme::preferences`, `player::preferences`, and the shell's own in `shell::settings`. The GPUI Kit `Settings` component presents them with its sidebar, groups and search; each opening starts it afresh at the requested page.
+- The Audio Output dialog and the Close to Tray menu item are retired. Hide to Tray stays in the Dekzer menu as an action.
 
 ## Deck direction
 
