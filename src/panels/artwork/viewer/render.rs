@@ -29,26 +29,127 @@ const THUMB: f32 = 56.;
 /// tooltips and dialogs, which open over it.
 const FULL_WINDOW_PRIORITY: usize = 5;
 
+/// The reader's controls that fit its header. The menu holds every action,
+/// so it always stays; the others give way from the least needed.
+struct Shown {
+    title: bool,
+    detail: bool,
+    association: bool,
+    zoom: bool,
+    slideshow: bool,
+    full_window: bool,
+}
+
+impl Shown {
+    /// `available` is the width a pane's header leaves the controls; without
+    /// it the reader's own `width` decides, as in a Music Browser.
+    fn fit(available: Option<f32>, width: f32, chrome: Chrome, association: usize) -> Self {
+        let Some(available) = available else {
+            return Self {
+                title: true,
+                detail: chrome == Chrome::Browser || width >= 520.,
+                association: true,
+                zoom: width >= 360.,
+                slideshow: width >= 320.,
+                full_window: width >= 320.,
+            };
+        };
+        let icon = crate::theme::metrics().icon_button + 3.;
+        let mut left = available - icon;
+        let mut take = |need: f32| {
+            let fits = left >= need;
+            if fits {
+                left -= need;
+            }
+            fits
+        };
+        Self {
+            association: take(association as f32 * 7.5 + 2. * header::SCOPE_PADDING + 3.),
+            full_window: width >= 320. && take(icon),
+            title: take(56.),
+            slideshow: width >= 320. && take(icon),
+            zoom: take(60.),
+            detail: take(180.),
+        }
+    }
+}
+
 impl ArtworkViewer {
-    fn header(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    /// The reader's controls in its pane's header, which names the panel.
+    /// The arrangement view brings its own controls.
+    pub(crate) fn pane_header(
+        &self,
+        context: header::HeaderContext,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let width = self.frame.get().map_or(800., |b| f32::from(b.size.width));
+        self.arrangement
+            .is_none()
+            .then(|| self.header(width, Some(context), cx))
+    }
+
+    /// The reader's controls: in a pane's header for the Artwork panel, or
+    /// in a row of their own above the reader a Music Browser embeds.
+    fn header(
+        &self,
+        width: f32,
+        context: Option<header::HeaderContext>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let m = *materials(cx);
         let viewer = cx.entity();
         let edition = self.edition.clone();
         let item = edition.as_ref().and_then(|e| e.items.get(self.current));
         let count = self.count();
-        let mut row = panel_header().border_b_1().border_color(m.line);
-        if self.chrome == Chrome::Panel {
+        let mut row = match context {
+            Some(_) => header::controls(),
+            None => panel_header().border_b_1().border_color(m.line),
+        };
+        let association = self.association.map(|association| match association {
+            // A state names what pressing it does; the name read out begins
+            // with the words shown.
+            Association::Following => (
+                "Following",
+                "Following, keep this release",
+                "Keep this release",
+                Association::Pinned,
+                false,
+            ),
+            Association::Exploring => (
+                "Return to Playing",
+                "Return to Playing",
+                "Show the playing release again",
+                Association::Following,
+                false,
+            ),
+            Association::Pinned => (
+                "Pinned",
+                "Pinned, follow playback",
+                "Follow playback",
+                Association::Following,
+                true,
+            ),
+        });
+        let shown = Shown::fit(
+            context.and_then(|c| c.available),
+            width,
+            self.chrome,
+            association.map_or(0, |(label, ..)| label.len()),
+        );
+        if self.chrome == Chrome::Panel && shown.title {
             let title = self.title.clone();
-            row = row.gap(px(3.)).child(
-                header::summary(self.title.clone(), &m)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .id("artwork-panel-title")
-                    .tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
-                    }),
-            );
+            row = row
+                .gap(px(3.))
+                .child(
+                    header::summary(self.title.clone(), &m)
+                        .min_w_0()
+                        .truncate()
+                        .id("artwork-panel-title")
+                        .tooltip(move |w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                        }),
+                )
+                .child(context.map_or_else(|| div().flex_1(), |c| c.space()));
         }
         let sections = edition
             .as_ref()
@@ -82,7 +183,10 @@ impl ArtworkViewer {
                 item.caption.clone()
             }
         });
-        if self.chrome == Chrome::Browser || width >= 520. {
+        if self.chrome == Chrome::Panel && !shown.title {
+            row = row.child(context.map_or_else(|| div().flex_1(), |c| c.space()));
+        }
+        if shown.detail {
             let detail = detail.unwrap_or_default();
             // The caption and position are read out as one label, whose
             // text assistive technology takes from its value.
@@ -95,32 +199,9 @@ impl ArtworkViewer {
                     .aria_value(label),
             );
         }
-        if let Some(association) = self.association {
-            // A state names what pressing it does; the name read out begins
-            // with the words shown.
-            let (label, name, action, target, selected) = match association {
-                Association::Following => (
-                    "Following",
-                    "Following, keep this release",
-                    "Keep this release",
-                    Association::Pinned,
-                    false,
-                ),
-                Association::Exploring => (
-                    "Return to Playing",
-                    "Return to Playing",
-                    "Show the playing release again",
-                    Association::Following,
-                    false,
-                ),
-                Association::Pinned => (
-                    "Pinned",
-                    "Pinned, follow playback",
-                    "Follow playback",
-                    Association::Following,
-                    true,
-                ),
-            };
+        if let Some((label, name, action, target, selected)) =
+            association.filter(|_| shown.association)
+        {
             let viewer = viewer.downgrade();
             row = row.child(
                 header::scope_choice("artwork-association", label, selected, &m)
@@ -135,7 +216,7 @@ impl ArtworkViewer {
         }
         let frame = self.stage.track.as_ref().map(|t| t.frame);
         if let (Some(dims), Some(frame)) = (self.current_dims(), frame)
-            && width >= 360.
+            && shown.zoom
         {
             let percent = (!self.stage.view.is_fit()).then(|| {
                 (self.stage.view.device_edge(dims, &frame) / dims.0.max(dims.1) * 100.).round()
@@ -153,8 +234,7 @@ impl ArtworkViewer {
                     .on_click(move |_, _, cx| viewer.update(cx, |v, cx| v.toggle_zoom(None, cx))),
             );
         }
-        let compact = width < 320.;
-        if count > 1 && !compact {
+        if count > 1 && shown.slideshow {
             let playing = self.slideshow();
             let viewer = viewer.clone();
             let label = if playing {
@@ -185,7 +265,7 @@ impl ArtworkViewer {
                     }),
             );
         }
-        if self.edition.is_some() && !compact {
+        if self.edition.is_some() && shown.full_window {
             let viewer = viewer.downgrade();
             row = row.child(
                 icon_button("artwork-full-window")
@@ -214,7 +294,7 @@ impl ArtworkViewer {
                 .tooltip("Artwork menu")
                 .tab_stop(true)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu_, w, cx| {
-                    reader_menu(&menu, menu_, compact, w, cx)
+                    reader_menu(&menu, menu_, !shown.full_window, !shown.slideshow, w, cx)
                 }),
         );
         if self.chrome == Chrome::Browser {
@@ -476,7 +556,7 @@ impl ArtworkViewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .p(px(size::SECTION))
+                        .p(px(crate::theme::metrics().section))
                         .child(
                             div()
                                 .max_w(px(420.))
@@ -762,7 +842,9 @@ impl Render for ArtworkViewer {
         let (width, height) = measured.unwrap_or((800., 600.));
         let frame = self.frame.clone();
         let weak = cx.entity().downgrade();
-        let header = self.arrangement.is_none().then(|| self.header(width, cx));
+        // The Artwork panel's controls are in its pane's header.
+        let header = (self.arrangement.is_none() && self.chrome == Chrome::Browser)
+            .then(|| self.header(width, None, cx));
         // The stage and filmstrip are arranged for the reader's measured
         // area, which the first frame does not know yet.
         let body = if !self.presented || measured.is_none() {

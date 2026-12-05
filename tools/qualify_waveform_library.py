@@ -87,6 +87,8 @@ def enable_preview_preparation(profile):
 def with_column(config):
     state = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
     state["layouts"] = thumbnail_layout()
+    # The journeys follow the player's overview waveform.
+    config["timeline"] = "waveform"
     return config
 
 
@@ -602,7 +604,7 @@ def journey(exe, output, test_exe):
                 start = performance_counter()
                 menu("Fit Overview")
                 camera(player, start, lambda origin, s: origin == 0 and s == 1)
-                player.click("Full CD")
+                player.click("Full CD scope")
                 until(lambda: player.stage("wave_compact_disc") or None, "full CD strip")
                 player.click("Pause")
                 start = performance_counter()
@@ -613,6 +615,20 @@ def journey(exe, output, test_exe):
                 until(lambda: any(row[3] > 0 for row in player.stage("wave_residency_pcm", start)),
                       "decoded PCM in the CUE chapter under inspection")
                 capture(hwnd, output / "chapter-trace.png")
+                # The slider always spans the full scope, even when the
+                # optional overview has been magnified to just a few frames.
+                menu("Show Overview Waveform")
+                slider, = control_rects(hwnd, ["Playback position"])
+                sx, sy, sw, sh = slider
+                point = W.POINT(round(sx + sw / 2), round(sy + sh / 2))
+                click_control(hwnd, point)
+                until(lambda: any(r["name"].startswith("Elapsed 0:30") or r["name"].startswith("Elapsed 0:29")
+                                  for r in named_controls(hwnd)), "slider seek in the full program")
+                right_click(hwnd, point)
+                start = performance_counter()
+                player.click("Show Overview Waveform")
+                restored = camera(player, start, lambda _, s: abs(s - deep[1]) < 1e-8)
+                report["overview_after_slider"] = restored
                 menu("Fit Overview")
                 report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_cd_deep=deep)
             observed = rows(database)

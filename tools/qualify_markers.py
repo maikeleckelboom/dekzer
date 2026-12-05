@@ -96,7 +96,7 @@ def journey(exe, output):
         # The empty panel offers an add pad where the first cue will appear.
         click(app, "Add cue at playhead", role="Button")
         first = until(lambda: rows() or None, "a persistent playhead cue point")[0]
-        click(app, "Full CD")
+        click(app, "Full CD scope")
         left, width = native.bounds()
         # Another source file, with its own frame zero and a different rate.
         x = round(left + width * 24 / 60)
@@ -112,7 +112,7 @@ def journey(exe, output):
 
         # Track scope singles out the second chapter for keyboard and editor
         # actions. F2 opens the focused pad's editor.
-        click(app, "Track")
+        click(app, "Full CD scope")
         wait_for(app, "Track · 1 cue")
         hwnd, _ = wait_for(app, "Play Cue 1")
         control_rects(hwnd, ["Play Cue 1"], focus=True)
@@ -127,11 +127,11 @@ def journey(exe, output):
         saved = until(lambda: (r := rows()) and r[1][1] == "Break" and r[1], "the edited cue point")
         assert saved == (second[0], "Break", 0xE159AA, second[3] + 150, second[4] + 1), saved
         wait_for(app, "Play Break")
-        click(app, "Full CD")
+        click(app, "Full CD scope")
         wait_for(app, "Full CD · 2 cues")
         wait_for(app, "Play Cue 1")
         screenshot(hwnd, output / "full-cd.webp", attempts=3)
-        click(app, "Track")
+        click(app, "Full CD scope")
         wait_for(app, "Track · 1 cue")
         # A clean reopen restores the docked panel and the edited point.
         close(app)

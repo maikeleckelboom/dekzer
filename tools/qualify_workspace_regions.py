@@ -1,10 +1,10 @@
 """Exercise the workspace regions on a private desktop.
 
 A version 3 Listening layout with its trailing column hidden opens with that
-sidebar still hidden. Artwork dragged from the trailing sidebar into the main
-area stays visible while either sidebar is hidden or shown, a new Music
-Browser tab opens without revealing a sidebar, and a restart restores every
-region as it was left.
+dock still hidden. Shown, the narrow dock under the trailing corner shows all
+of its tabs. Artwork dragged from the trailing dock into the main area stays
+visible while either dock is hidden or shown, a new Music Browser tab opens
+without revealing a dock, and a restart restores every region as it was left.
 
     python tools/qualify_workspace_regions.py <dekzer.exe> <test.exe> <output>
 """
@@ -57,24 +57,29 @@ def journey(exe, test_exe, output):
         time.sleep(0.4)
         shown = names(hwnd)
         result["converted"] = shown
-        checks["hidden trailing column opens as a hidden sidebar"] = (
+        checks["hidden trailing column opens as a hidden dock"] = (
             "Library" in shown and "Queue" not in shown and "Artwork" not in shown)
 
-        click(process, "Show right sidebar")
-        time.sleep(0.3)
+        click(process, "Show Right Dock")
+        time.sleep(0.6)
+        # Under the trailing corner, the narrow dock's strip takes a row of
+        # its own rather than hiding a tab.
+        shown = names(hwnd)
+        checks["the narrow dock under the corner shows every tab"] = (
+            "Queue" in shown and "Artwork" in shown)
         click(process, "Artwork", role="TabItem")
-        checks["Artwork sheet is selected before hiding"] = (
+        checks["Artwork tab is selected before hiding"] = (
             reference.selected_tab(hwnd, ["Artwork", "Queue"]) == "Artwork")
-        click(process, "Hide right sidebar")
-        wait_for(process, "Show right sidebar")
+        click(process, "Hide Right Dock")
+        wait_for(process, "Show Right Dock")
         checks["right button hides the dock with Artwork selected"] = "Artwork" not in names(hwnd)
-        click(process, "Show right sidebar")
-        checks["showing the dock retains its selected sheet"] = (
+        click(process, "Show Right Dock")
+        checks["showing the dock retains its selected tab"] = (
             reference.selected_tab(hwnd, ["Artwork", "Queue"]) == "Artwork")
         before = visible_tabs(hwnd)
         artwork = tab(before, "Artwork")
         browser = tab(before, "Reference Library")
-        # The sidebar's sheets start at its leading edge. Drop just inside
+        # The dock's tabs start at its leading edge. Drop just inside
         # the main area's trailing edge, mid-height, to split it.
         sidebar = min(tab(before, "Queue")[1], artwork[1])
         edge = W.POINT(sidebar - round(40 * result["dpi"] / 96), browser[2] + 300)
@@ -86,15 +91,15 @@ def journey(exe, test_exe, output):
         checks["Artwork joins the main area beside the browser"] = (
             abs(artwork[2] - browser[2]) <= 2 and browser[1] < artwork[1] < queue[1])
 
-        click(process, "Hide right sidebar")
+        click(process, "Hide Right Dock")
         time.sleep(0.3)
         shown = names(hwnd)
-        checks["hiding the trailing sidebar keeps Artwork"] = "Queue" not in shown and "Artwork" in shown
-        click(process, "Hide left sidebar")
+        checks["hiding the trailing dock keeps Artwork"] = "Queue" not in shown and "Artwork" in shown
+        click(process, "Hide Left Dock")
         time.sleep(0.3)
         shown = names(hwnd)
-        checks["hiding the leading sidebar keeps Artwork"] = "Library" not in shown and "Artwork" in shown
-        reference.capture(hwnd, output / "both-sidebars-hidden.png")
+        checks["hiding the leading dock keeps Artwork"] = "Library" not in shown and "Artwork" in shown
+        reference.capture(hwnd, output / "both-docks-hidden.png")
 
         # Ctrl+T opens a browser in the main area and reveals no sidebar.
         click(process, "Reference Library")
@@ -103,7 +108,7 @@ def journey(exe, test_exe, output):
         time.sleep(0.6)
         shown = names(hwnd)
         result["after_new_tab"] = shown
-        checks["a new browser tab reveals no sidebar"] = (
+        checks["a new browser tab reveals no dock"] = (
             shown.count("Reference Library") == count + 1 and "Library" not in shown
             and "Queue" not in shown)
         modified_key(hwnd, 0x11, ord("W"))
@@ -115,7 +120,7 @@ def journey(exe, test_exe, output):
     result["saved"] = dict(version=saved.get("version"),
                            left=saved.get("left_dock", {}).get("open"),
                            right=saved.get("right_dock", {}).get("open"))
-    checks["saved as docks with both sidebars hidden"] = (
+    checks["saved as docks with both docks hidden"] = (
         saved.get("version") == 4 and saved["left_dock"]["open"] is False
         and saved["right_dock"]["open"] is False)
     checks["Artwork saved in the main area"] = "dekzer.artwork" in set(keys(saved["center"]))
@@ -127,12 +132,12 @@ def journey(exe, test_exe, output):
         time.sleep(0.4)
         shown = names(hwnd)
         result["restored"] = shown
-        checks["restart keeps both sidebars hidden and Artwork shown"] = (
+        checks["restart keeps both docks hidden and Artwork shown"] = (
             "Library" not in shown and "Queue" not in shown and "Artwork" in shown)
-        click(process, "Show left sidebar")
+        click(process, "Show Left Dock")
         time.sleep(0.3)
         shown = names(hwnd)
-        checks["showing the leading sidebar shows only it"] = (
+        checks["showing the leading dock shows only it"] = (
             "Library" in shown and "Queue" not in shown and "Artwork" in shown)
         reference.capture(hwnd, output / "restored.png")
     finally:

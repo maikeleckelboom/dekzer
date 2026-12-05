@@ -334,7 +334,7 @@ impl Discs {
 
     pub(crate) fn row_height(&self) -> f32 {
         if self.directory_label == Some(ARTIST) {
-            crate::table::ROW_HEIGHT
+            crate::table::row_height()
         } else {
             crate::table::artwork_row_height(SHELF_COVER)
         }
@@ -963,7 +963,7 @@ impl Disc {
                         .child(
                             h_flex()
                                 .relative()
-                                .h(px(size::ROW))
+                                .h(px(crate::theme::metrics().row))
                                 .w_full()
                                 .items_center()
                                 .pl(px(title_x))

@@ -4,7 +4,7 @@
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
 //! catalog, the player and the Files tree are shared.
-use super::{Pane, PaneContent, PanelType, Router, Services};
+use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
 use crate::{
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
@@ -34,7 +34,9 @@ pub static TYPE: PanelType = PanelType {
     key: "dekzer.browser",
     minimum_content: size(
         MIN_WIDTH,
-        size::BAR + size::HEADER + size::HEADING + size::ROW,
+        2. * crate::theme::Metrics::COMFORTABLE.header
+            + crate::theme::Metrics::COMFORTABLE.heading
+            + crate::theme::Metrics::COMFORTABLE.row,
     ),
     title: "Music Browser",
     instances: super::Instances::Multiple,
@@ -202,7 +204,7 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
 /// and the neighboring CDs or releases. Mouse buttons and shortcuts reach
 /// the same places; this keeps them discoverable and accessible.
 fn go_menu(browser: &Entity<Browser>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
-    use crate::workspace::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
+    use crate::shell::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
     let b = browser.read(cx);
     let target = |action: &str, target: Option<String>| match target {
         Some(target) => format!("{action} · {target}"),
@@ -350,7 +352,7 @@ fn browser_menu(
         let refresh = browser.clone();
         return go_submenu(menu, window, cx).separator().item(
             PopupMenuItem::new("Refresh")
-                .action(Box::new(crate::workspace::Refresh))
+                .action(Box::new(crate::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
         );
     }
@@ -472,7 +474,7 @@ fn browser_menu(
             })
             .item(
                 PopupMenuItem::new("Refresh")
-                    .action(Box::new(crate::workspace::Refresh))
+                    .action(Box::new(crate::shell::Refresh))
                     .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             ),
         Location::Library(root) | Location::Album { root, .. } | Location::Release { root, .. } => {
@@ -482,7 +484,7 @@ fn browser_menu(
                 } else {
                     "Rescan Collections"
                 })
-                .action(Box::new(crate::workspace::Refresh))
+                .action(Box::new(crate::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
@@ -525,7 +527,7 @@ fn status(b: &Browser, cx: &App) -> Option<String> {
     }
 }
 
-impl PaneContent for BrowserPane {
+impl PanelContent for BrowserPane {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -562,14 +564,28 @@ impl PaneContent for BrowserPane {
         self.router
             .update(cx, |r, cx| r.set_active(Some(&browser), cx));
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn header(&self, header: HeaderContext, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        let browser = self.browser.clone();
+        Some(
+            container_query(move |size, window, cx| {
+                browser.update(cx, |b, cx| b.bar(size.width, header, window, cx))
+            })
+            .flex_1()
+            .h_full()
+            .into_any_element(),
+        )
+    }
+    fn names_itself(&self) -> bool {
+        true
+    }
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         let pane = cx.weak_entity();
         self.browser.update(cx, |b, _| b.pane = Some(pane));
         vec![
             cx.observe(&self.browser, |pane, _, cx| pane.refresh(cx)),
             cx.subscribe(
                 &self.browser,
-                |_, _, _: &crate::browser::ViewChanged, cx| cx.emit(super::PaneEvent::Changed),
+                |_, _, _: &crate::browser::ViewChanged, cx| cx.emit(super::PanelRequest::Changed),
             ),
         ]
     }
@@ -581,7 +597,6 @@ const BAR_INSET: f32 = 6.;
 const CONTROL_GAP: f32 = 2.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
-const ICON_BUTTON: f32 = size::ICON_BUTTON;
 const PICKER_PADDING: f32 = 8.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
@@ -722,22 +737,30 @@ const ADDRESS_MIN: f32 = 132.;
 /// The narrowest view picker: its icon, caret and the start of its label.
 const PICKER_MIN: f32 = 78.;
 
-const MIN_WIDTH: f32 = ToolbarLayout::fixed(true) + PICKER_MIN + ADDRESS_MIN;
+const MIN_WIDTH: f32 =
+    ToolbarLayout::fixed_with(true, crate::theme::Metrics::COMFORTABLE.icon_button)
+        + PICKER_MIN
+        + ADDRESS_MIN;
 
 impl ToolbarLayout {
     /// Everything but the breadcrumb and the view picker: insets, the gap
     /// after the breadcrumb, Filter and the panel menu.
-    const fn fixed(picker: bool) -> f32 {
+    const fn fixed_with(picker: bool, icon_button: f32) -> f32 {
         2. * BAR_INSET
             + ADDRESS_GAP
-            + 2. * ICON_BUTTON
+            + 2. * icon_button
             + (if picker { 2. } else { 1. }) * CONTROL_GAP
     }
 
     /// `picker` is the view picker's full width, when the destination
     /// offers one.
     fn new(width: Pixels, picker: Option<Pixels>) -> Self {
-        let available = (width - px(Self::fixed(picker.is_some()))).max(px(0.));
+        Self::fit(width, picker, crate::theme::metrics().icon_button)
+    }
+
+    /// The layout at a density whose icon buttons are `icon_button` wide.
+    fn fit(width: Pixels, picker: Option<Pixels>, icon_button: f32) -> Self {
+        let available = (width - px(Self::fixed_with(picker.is_some(), icon_button))).max(px(0.));
         let picker =
             picker.map(|full| (available - px(ADDRESS_MIN)).clamp(px(PICKER_MIN).min(full), full));
         Self {
@@ -748,7 +771,7 @@ impl ToolbarLayout {
 
     /// The controls to the right of the breadcrumb.
     fn controls(self) -> Pixels {
-        px(2. * ICON_BUTTON + CONTROL_GAP)
+        px(2. * crate::theme::metrics().icon_button + CONTROL_GAP)
             + self
                 .picker
                 .map_or(px(0.), |picker| picker + px(CONTROL_GAP))
@@ -762,8 +785,15 @@ struct ViewFocus {
 }
 
 impl Browser {
-    /// The shared toolbar for standalone and tabbed browsers.
-    fn bar(&self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The browser's controls in its pane's header: the location, which
+    /// names the browser, then Filter, the view picker and the panel menu.
+    fn bar(
+        &self,
+        width: Pixels,
+        header: HeaderContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let m = *materials(cx);
         let browser = cx.entity();
         let focus = window
@@ -780,33 +810,39 @@ impl Browser {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
         let address = self.address.as_ref().and_then(WeakEntity::upgrade);
+        let editing = address.as_ref().is_some_and(|a| a.read(cx).is_editing());
         let player = self.table.read(cx).delegate().player.clone();
         let filter_applied = !self.search.read(cx).value().is_empty();
         let filter_shown = self.filter_shown(cx);
         h_flex()
             .id("browser-bar")
             .w(width)
-            .h(px(size::BAR))
+            .h_full()
             .flex_shrink_0()
             .items_center()
-            .px(px(BAR_INSET))
-            .gap(px(ADDRESS_GAP))
+            .pr(px(BAR_INSET))
             .overflow_hidden()
-            .bg(m.canvas)
-            .when(!filter_shown, |bar| bar.border_b_1().border_color(m.line))
+            // The location is as wide as its trail, so the space beside it
+            // stays free; typing an address takes the whole width.
             .child(
                 h_flex()
-                    .w(layout.address)
+                    .map(|d| {
+                        if editing {
+                            d.w(layout.address)
+                        } else {
+                            d.max_w(layout.address)
+                        }
+                    })
                     .flex_shrink_0()
                     .h_full()
                     .min_w_0()
                     .items_center()
                     .children(address),
             )
+            .child(header.space().min_w(px(ADDRESS_GAP)))
             .child(
                 h_flex()
                     .id("browser-controls")
-                    .ml_auto()
                     .w(layout.controls())
                     .flex_shrink_0()
                     .gap(px(CONTROL_GAP))
@@ -908,7 +944,7 @@ impl Browser {
             h_flex()
                 .id("browser-filter")
                 .w_full()
-                .h(px(size::HEADER))
+                .h(px(crate::theme::metrics().header))
                 .flex_shrink_0()
                 .pl(px(size::INSET))
                 .pr(px(BAR_INSET))
@@ -995,7 +1031,11 @@ fn play_action(
         .when(!enabled, |d| d.aria_description("Nothing to play"))
         .when(enabled, |d| d.focusable().tab_stop(true))
         .flex_shrink_0()
-        .h(px(if compact { 28. } else { size::CONTROL + 2. }))
+        .h(px(if compact {
+            28.
+        } else {
+            crate::theme::metrics().control + 2.
+        }))
         .pl(px(size::INSET))
         .pr(px(size::INSET + 2.))
         .gap(px(size::GAP))
@@ -1295,7 +1335,7 @@ impl Browser {
                     .small()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(size::TEXT))
-                    .h(px(size::ICON_BUTTON))
+                    .h(px(crate::theme::metrics().icon_button))
                     .key_context("PanelIconButton")
                     .icon(Icon::default().path(crate::assets::PLAY_FILL))
                     .label(action)
@@ -1411,7 +1451,7 @@ impl Browser {
         // last choice. Above them, a release's first CD divider brings its
         // own space.
         let bottom = if side {
-            size::SECTION
+            crate::theme::metrics().section
         } else if discs.len() > 1 {
             size::GAP / 2.
         } else {
@@ -1498,7 +1538,7 @@ fn view_picker(
     Button::new("browser-view")
         .ghost()
         .w(width)
-        .h(px(ICON_BUTTON))
+        .h(px(crate::theme::metrics().icon_button))
         .px(px(PICKER_PADDING))
         .justify_start()
         .icon(
@@ -1562,15 +1602,6 @@ impl Render for Browser {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|b, _, w, cx| b.forward(w, cx)),
             );
-        let browser = cx.entity();
-        view = view.child(
-            container_query(move |size, window, cx| {
-                browser.update(cx, |b, cx| b.bar(size.width, window, cx))
-            })
-            .w_full()
-            .h(px(size::BAR))
-            .flex_shrink_0(),
-        );
         if let Some(row) = self.filter_row(cx) {
             view = view.child(row);
         }
@@ -1642,7 +1673,7 @@ impl Render for Browser {
                     .child(
                         crate::table::browser_table(
                             &self.tree,
-                            crate::table::ROW_HEIGHT,
+                            crate::table::row_height(),
                             "Music tree",
                         )
                         .header_row_height(px(0.)),
@@ -1790,13 +1821,22 @@ mod tests {
     use super::{ADDRESS_MIN, BrowserState, PICKER_MIN, ToolbarLayout, ViewMode, px};
     use crate::browser::Location;
     use crate::browser::{Route, SavedVisit};
+    use crate::theme::Density;
     use std::path::PathBuf;
 
     #[test]
     fn panel_minimum_fits_the_leaf_ancestor_overflow_and_all_controls() {
-        let layout = ToolbarLayout::new(px(super::TYPE.minimum_content.width), Some(px(130.)));
-        assert_eq!(layout.address, px(ADDRESS_MIN));
-        assert_eq!(layout.picker, Some(px(PICKER_MIN)));
+        // The roomiest density sets the minimum; the others keep some slack.
+        let width = px(super::TYPE.minimum_content.width);
+        for density in Density::ALL {
+            let layout = ToolbarLayout::fit(width, Some(px(130.)), density.metrics().icon_button);
+            assert!(layout.address >= px(ADDRESS_MIN), "{density:?}");
+            assert!(layout.picker >= Some(px(PICKER_MIN)), "{density:?}");
+            if density == Density::Comfortable {
+                assert_eq!(layout.address, px(ADDRESS_MIN));
+                assert_eq!(layout.picker, Some(px(PICKER_MIN)));
+            }
+        }
     }
 
     #[test]

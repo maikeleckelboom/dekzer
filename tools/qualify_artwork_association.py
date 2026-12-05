@@ -48,16 +48,18 @@ def constrained_layout(exe, profile, saved, output):
         wait_for(app, "Return to Playing")
         def geometry(width):
             rows = named_controls(hwnd)
-            labels = ["Elapsed ", "Shuffle ", "Previous", "Play", "Next", "Repeat ", "Duration ",
-                      "Track", "Full ", "Unmute"]
-            controls = []
-            for label in labels:
+            def transport(label):
                 matches = [r for r in rows if r["name"] == label or
                            (label.endswith(" ") and r["name"].startswith(label))]
-                # The player spans the bottom of the window, below every dock.
-                controls.append(max(matches, key=lambda r: r["y"]))
-            for a, b in zip(controls, controls[1:]):
-                assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)
+                return max(matches, key=lambda r: r["y"])
+
+            buttons = [transport(label) for label in ("Shuffle ", "Previous", "Play", "Next", "Repeat ")]
+            timeline = [transport(label) for label in ("Elapsed ", "Playback position", "Duration ")]
+            master = [transport(label) for label in ("Full CD scope", "Unmute")]
+            for lane in (buttons + master, timeline + master):
+                for a, b in zip(lane, lane[1:]):
+                    assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)
+            controls = buttons + timeline + master
             chip, menu = control_rects(hwnd, ["Return to Playing", "Artwork menu"])
             assert chip[0] + chip[2] <= menu[0] + 1, (width, chip, menu)
             return dict(width=width, controls=controls, association=chip, menu=menu)

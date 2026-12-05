@@ -20,9 +20,6 @@ use std::path::{Path, PathBuf};
 
 gpui_kit::actions!(location, [CancelEdit, ActivateLocationControl]);
 
-/// Both fields in a Music Browser's navigation row use its original address height.
-pub const NAV_FIELD_HEIGHT: f32 = crate::theme::size::CONTROL;
-
 pub fn bind_keys(cx: &mut App) {
     breadcrumb::bind_keys(cx);
     cx.bind_keys([
@@ -141,6 +138,10 @@ impl LocationBar {
             trail,
             _view: view,
         }
+    }
+    /// Whether the address is being typed.
+    pub(crate) fn is_editing(&self) -> bool {
+        self.editing.is_some()
     }
     pub(crate) fn set_width(&self, width: Pixels, cx: &mut App) {
         self.trail
@@ -283,9 +284,8 @@ impl Render for LocationBar {
             .id("location")
             .key_context("LocationBar")
             .relative()
-            .flex_1()
             .min_w_0()
-            .h(px(NAV_FIELD_HEIGHT))
+            .h(px(crate::theme::metrics().control))
             .items_center()
             .gap(px(4.))
             .rounded(px(crate::theme::size::RADIUS))
@@ -293,6 +293,7 @@ impl Render for LocationBar {
             .on_action(cx.listener(|bar, _: &CancelEdit, w, cx| bar.cancel(w, cx)));
         if self.editing.is_some() {
             return base
+                .flex_1()
                 .bg(m.canvas)
                 .border_color(if self.error.is_some() {
                     m.danger.opacity(0.7)
@@ -363,7 +364,7 @@ impl Render for LocationBar {
                     } else {
                         "Go to Folder or File…"
                     })
-                    .action(Box::new(crate::workspace::FocusLocation)),
+                    .action(Box::new(crate::shell::FocusLocation)),
                 )
             })
             .into_any_element()

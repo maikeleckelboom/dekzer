@@ -37,6 +37,8 @@ extern crate release_structure as release;
 #[cfg(windows)]
 mod pointer_capture;
 mod row_icon_button;
+mod settings;
+mod shell;
 mod signal;
 mod spectral_history;
 mod spectrum;
@@ -51,10 +53,9 @@ mod waveform_detail;
 #[cfg(all(windows, feature = "qualification"))]
 mod waveform_qualification;
 mod waveform_source;
-mod workspace;
 
 use gpui_kit::{component::TitleBar, prelude::*, *};
-use workspace::*;
+use shell::*;
 
 const APP_NAME: &str = "Dekzer";
 const APP_ID: &str = "Dekzer.Player";
@@ -153,7 +154,7 @@ fn main() {
             diagnostics::observe_waveform_surfaces(cx);
             diagnostics::watch_foreground(cx);
             theme::install(theme::Appearance::Dark, cx);
-            workspace::bind_keys(cx);
+            shell::bind_keys(cx);
             disclosure::bind_keys(cx);
             artwork::identity::bind_keys(cx);
             location::bind_keys(cx);
@@ -174,7 +175,7 @@ fn main() {
                 window.set_window_title(APP_NAME);
                 #[cfg(all(windows, feature = "qualification"))]
                 waveform_qualification::exercise_device_recreation(window, cx);
-                cx.new(|cx| Workspace::new(arg, window, cx))
+                cx.new(|cx| Shell::new(arg, window, cx))
             })
             .expect("Could not open Dekzer");
             cx.on_window_closed(|cx, _| {

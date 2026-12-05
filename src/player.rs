@@ -22,8 +22,10 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
+    collections::HashSet,
     rc::Rc,
     sync::{Arc, atomic::Ordering},
 };
@@ -31,26 +33,79 @@ use std::{
 mod camera;
 pub(crate) mod cursor;
 pub(crate) mod markers;
+mod slider;
 mod wave;
 use crate::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
 pub(crate) use wave::WaveTrack;
 
-/// The row holding the recording, transport and listening controls. The
-/// artwork fills its height.
-const CONTROL_ROW: f32 = 60.;
-/// The play button, the one control with a finish of its own.
-/// The turned transport artwork's canvas, its mount and shadow included.
-const PLAY: f32 = 48.;
-/// Previous and Next, either side of the play button.
-const TRANSPORT_KEY: f32 = 36.;
-/// Shuffle and Repeat, the quieter outer pair of the transport.
-const MODE_KEY: f32 = 32.;
 /// The player's inset from the window edges, shared by the artwork and the
-/// listening controls so both line up with the waveform's ends.
+/// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
-/// The elapsed and total time either side of the transport.
+/// The artwork's inset from the top and bottom of the controls row.
+const ART_INSET: f32 = 12.;
+/// The elapsed and total time either side of the timeline.
 const CLOCK: f32 = 44.;
+/// The volume slider's length.
+const VOLUME: f32 = 96.;
+
+/// How the player shows where playback is. Both seek the same position,
+/// length and scope, by the same gesture, and switching interrupts nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Timeline {
+    /// A seek slider beneath the transport, which needs no waveform analysis.
+    #[default]
+    Slider,
+    /// The recording's overview waveform the full width of the window.
+    Waveform,
+}
+
+impl Timeline {
+    pub const ALL: [Self; 2] = [Self::Slider, Self::Waveform];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slider => "Seek Slider",
+            Self::Waveform => "Overview Waveform",
+        }
+    }
+}
+
+/// The playback preferences the player owns.
+pub fn preferences(player: &Entity<Player>, registry: &mut crate::settings::Registry) {
+    use crate::settings::{Section, choice, switch};
+    let (read, write) = (player.downgrade(), player.downgrade());
+    let timeline = choice(
+        "Show As",
+        Timeline::ALL.map(|t| (t, t.label())),
+        Timeline::default(),
+        move |cx| read.upgrade().map_or_default(|p| p.read(cx).timeline),
+        move |timeline, cx| {
+            let _ = write.update(cx, |p, cx| p.set_timeline(timeline, cx));
+        },
+    )
+    .description(
+        "How the player shows where playback is. The overview waveform analyzes each recording it shows.",
+    )
+    .keywords(["seek", "slider", "waveform", "overview", "progress", "position"]);
+    let (read, write) = (player.downgrade(), player.downgrade());
+    let scope = switch(
+        "Show the Whole CD",
+        false,
+        move |cx| read.upgrade().is_some_and(|p| p.read(cx).full_cd),
+        move |full, cx| {
+            let _ = write.update(cx, |p, cx| p.prefer_full_program(full, cx));
+        },
+    )
+    .description(
+        "For a track that belongs to a CD or another program, the timeline spans all of it. Alt+W switches while listening.",
+    )
+    .keywords(["scope", "full cd", "full recording", "album", "disc", "chapter"]);
+    registry
+        .add(Section::Playback, "Timeline", timeline)
+        .add(Section::Playback, "Timeline", scope);
+}
 
 pub enum PlayerEvent {
     Locate(
@@ -86,6 +141,8 @@ pub enum PlayerEvent {
     ),
     /// Play state, position jumps or availability of Previous and Next.
     StateChanged,
+    /// The timeline switched between the slider and the overview waveform.
+    TimelineChanged,
 }
 impl EventEmitter<PlayerEvent> for Player {}
 
@@ -151,7 +208,7 @@ pub struct Player {
     pub can_start: bool,
     pub play_request: crate::store::Ticket,
     transport: Rc<Transport>,
-    /// The title bar's master output meter.
+    /// The master output meter in the player's master section.
     output_meter: Entity<LevelMeter>,
     wave_strip: Entity<wave::WaveStrip>,
     markers: markers::Markers,
@@ -171,6 +228,9 @@ pub struct Player {
     cover: Option<Arc<Image>>,
     cover_bytes: Option<Arc<Vec<u8>>>,
     pub full_cd: bool,
+    timeline: Timeline,
+    /// The Waveform panels on screen, which draw the overview evidence too.
+    waveform_panels: HashSet<EntityId>,
     analysis: Analysis,
     generation: u64,
     view_trace: Rc<crate::diagnostics::ViewTrace>,
@@ -201,6 +261,7 @@ impl Player {
     pub fn new(
         volume: f32,
         full_cd: bool,
+        timeline: Timeline,
         transport: Rc<Transport>,
         motion: crate::panels::waveform::Motion,
         catalog: &Entity<crate::catalog::Catalog>,
@@ -270,6 +331,8 @@ impl Player {
             cover: None,
             cover_bytes: None,
             full_cd,
+            timeline,
+            waveform_panels: HashSet::new(),
             analysis,
             generation: 0,
             view_trace: Default::default(),
@@ -329,6 +392,7 @@ impl Player {
             return;
         }
         self.visible = visible;
+        self.sync_evidence_demand();
         if !visible {
             self.scrub = None;
             self.pending_seek = None;
@@ -352,8 +416,56 @@ impl Player {
             cx.notify();
         }
     }
-    pub fn output_meter(&self) -> Entity<LevelMeter> {
-        self.output_meter.clone()
+    pub fn timeline(&self) -> Timeline {
+        self.timeline
+    }
+    /// Whether the timeline spans a recording's whole program when it has
+    /// one. Applies now where it can, and to later recordings otherwise.
+    pub fn prefer_full_program(&mut self, full: bool, cx: &mut Context<Self>) {
+        if self.full_cd == full {
+            return;
+        }
+        self.set_perspective(full, cx);
+        if self.full_cd != full {
+            self.full_cd = full;
+            cx.notify();
+        }
+        cx.emit(PlayerEvent::StateChanged);
+    }
+    /// Shows the slider or the overview waveform. Playback, scope and any
+    /// pending seek are unaffected; a drag in progress is let go.
+    pub fn set_timeline(&mut self, timeline: Timeline, cx: &mut Context<Self>) {
+        if self.timeline == timeline {
+            return;
+        }
+        self.timeline = timeline;
+        self.scrub = None;
+        if timeline == Timeline::Slider {
+            self.wave_strip.update(cx, |strip, _| strip.clear());
+            self.cursor_retained.set(false);
+        }
+        self.sync_evidence_demand();
+        cx.emit(PlayerEvent::TimelineChanged);
+        cx.notify();
+    }
+    /// Whether anything on screen draws the overview evidence: the player's
+    /// own waveform or a Waveform panel. Until then only the program is
+    /// resolved, for the scope, cue points and seeking.
+    fn wants_evidence(&self) -> bool {
+        self.visible && (self.timeline == Timeline::Waveform || !self.waveform_panels.is_empty())
+    }
+    fn sync_evidence_demand(&self) {
+        self.analysis.set_evidence_wanted(self.wants_evidence());
+    }
+
+    /// A Waveform panel came on screen or left it.
+    pub(crate) fn set_waveform_presented(&mut self, panel: EntityId, presented: bool) {
+        if presented {
+            self.waveform_panels.insert(panel);
+        } else {
+            self.waveform_panels.remove(&panel);
+        }
+        self.sync_evidence_demand();
     }
 
     /// The meter samples on the transport's visible updates; a hidden
@@ -616,10 +728,11 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Button {
         let m = materials(cx);
+        let size = crate::theme::metrics().icon_button;
         Button::new(id)
             .ghost()
-            .w(px(TRANSPORT_KEY))
-            .h(px(TRANSPORT_KEY))
+            .w(px(size))
+            .h(px(size))
             .rounded_full()
             .icon(Icon::default().path(glyph).size(px(18.)).text_color(m.text))
             .accessibility_label(label)
@@ -638,10 +751,11 @@ impl Player {
     ) -> Button {
         let m = materials(cx);
         let cmd = Rc::new(Cell::new(Some(cmd)));
+        let size = crate::theme::metrics().icon_button - 2.;
         Button::new(id)
             .ghost()
-            .w(px(MODE_KEY))
-            .h(px(MODE_KEY))
+            .w(px(size))
+            .h(px(size))
             .rounded_full()
             .icon(Icon::new(icon).size(px(15.)).text_color(if on {
                 m.accent
@@ -663,13 +777,33 @@ impl Render for Player {
         let _timer = crate::diagnostics::Timer::measure(|d| &d.ui_us);
         crate::diagnostics::stage(crate::diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
+        let metrics = *crate::theme::metrics();
+        let slider = self.timeline == Timeline::Slider;
+        if slider {
+            // No strip draws a playhead of its own, so position redraws the
+            // slider.
+            self.cursor_retained.set(false);
+        }
         let s = &self.status;
         let active = s.track.is_some();
         let compact = window.viewport_size().width < px(900.);
         let (position, duration) = self.wave_time();
+        // While the timeline is held or a seek settles, the clock and the
+        // slider show where playback is going.
+        let shown = match self.scrub_fraction() {
+            Some(fraction) => fraction,
+            None if duration > 0. => (position / duration).clamp(0., 1.),
+            None => 0.,
+        };
+        let elapsed = if self.scrub_fraction().is_some() {
+            shown * duration
+        } else {
+            position
+        };
 
+        let art_size = metrics.transport - 2. * ART_INSET;
         let mut art = div()
-            .size(px(CONTROL_ROW))
+            .size(px(art_size))
             .flex_shrink_0()
             .overflow_hidden()
             .rounded(px(crate::theme::size::RADIUS))
@@ -821,7 +955,7 @@ impl Render for Player {
                         crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
                     ) =>
             {
-                "Waiting for audio output · Workspace → Audio Output…".into()
+                "Waiting for audio output · Settings → Audio".into()
             }
             Some(_) if s.scrub.is_some() => "Scrubbing".into(),
             None => "Double-click a track to start listening".into(),
@@ -840,39 +974,39 @@ impl Render for Player {
 
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
-        // The turned silver transport: a machined cap in a dark mount. While
-        // playing it shows Pause, with a ring lit around the cap as on a deck.
-        let layer = |path: &'static str| img(path).absolute().inset_0().size_full();
+        // One light disc with a dark glyph: the transport's only filled
+        // control, monochrome like the rest of the window.
+        let play_size = metrics.control + 6.;
         let play = div()
             .id("play-pause")
-            .group("play-pause")
             .role(Role::Button)
             .aria_label(if play_will_pause { "Pause" } else { "Play" })
-            .size(px(PLAY))
+            .size(px(play_size))
             .flex_shrink_0()
-            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_full()
+            .bg(m.text)
             .border_2()
             .border_color(transparent_black())
-            .child(layer(if play_will_pause {
-                crate::assets::TRANSPORT_PAUSE
-            } else {
-                crate::assets::TRANSPORT_PLAY
-            }))
-            .when(enabled && !play_will_pause, |d| {
-                d.child(
-                    layer(crate::assets::TRANSPORT_PLAY_HOVER)
-                        .opacity(0.)
-                        .group_hover("play-pause", |s| s.opacity(1.)),
-                )
-                .child(
-                    layer(crate::assets::TRANSPORT_PLAY_PRESSED)
-                        .opacity(0.)
-                        .group_active("play-pause", |s| s.opacity(1.)),
-                )
-            })
+            .child(
+                Icon::default()
+                    .path(if play_will_pause {
+                        crate::assets::PLAYBACK_PAUSE
+                    } else {
+                        crate::assets::PLAY_FILL
+                    })
+                    .size(px((play_size * 0.42).round()))
+                    .text_color(m.wave.lane)
+                    // The triangle's weight sits left of its box.
+                    .when(!play_will_pause, |icon| icon.ml(px(2.))),
+            )
             .when(enabled, |d| {
-                d.focusable()
+                d.cursor_pointer()
+                    .hover(|d| d.bg(m.text.opacity(0.88)))
+                    .active(|d| d.bg(m.text.opacity(0.72)))
+                    .focusable()
                     .tab_stop(true)
                     .key_context("TransportControl")
                     .focus_visible(|d| d.border_color(m.focus_line()))
@@ -969,7 +1103,7 @@ impl Render for Player {
                     .id("volume")
                     .group("volume")
                     .relative()
-                    .w(px(if compact { 54. } else { 112. }))
+                    .w(px(if compact { 54. } else { VOLUME }))
                     .h(px(20.))
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
@@ -999,7 +1133,7 @@ impl Render for Player {
                             ),
                     )
                     .child(
-                        // A small neutral handle, as on the play button's metal.
+                        // A small neutral handle, the color of the play button.
                         div()
                             .absolute()
                             .top(px(5.))
@@ -1007,9 +1141,8 @@ impl Render for Player {
                             .ml(px(-5.))
                             .size(px(10.))
                             .rounded_full()
-                            .bg(m.silver.face())
-                            .border_1()
-                            .border_color(m.silver.bezel),
+                            .bg(m.text_muted)
+                            .group_hover("volume", |d| d.bg(m.text)),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1036,19 +1169,6 @@ impl Render for Player {
                     }))
             });
 
-        let strip = self.wave_strip.clone();
-        let seek = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(if window.is_a11y_active() {
-                strip.into_any_element()
-            } else {
-                strip
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element()
-            });
         // With nothing playing the clock keeps its place but shows nothing.
         let time = |t: f64, id: &'static str, label: &'static str| {
             let time = clock(t);
@@ -1155,10 +1275,9 @@ impl Render for Player {
                             .child(subtitle),
                     ),
             );
-        // Scope belongs with how the recording is heard, so it sits beside
-        // the volume rather than inside the waveform.
-        let scope = self.scope_selector(self.overview(), &m, cx);
-        let listening = h_flex()
+        // The master section: what is heard and how loud. Scope belongs with
+        // how the recording is heard, so its switch sits beside the volume.
+        let master = h_flex()
             .flex_1()
             // Reserve the intrinsic width of the scope and volume controls.
             // Above that minimum, the side lanes share surplus space equally.
@@ -1167,7 +1286,7 @@ impl Render for Player {
             .items_center()
             .justify_end()
             .when(
-                !compact && self.camera.view.span < 1. && !self.camera.following,
+                !slider && !compact && self.camera.view.span < 1. && !self.camera.following,
                 |row| {
                     row.child(
                         Button::new("follow-overview")
@@ -1184,31 +1303,79 @@ impl Render for Player {
                     )
                 },
             )
-            .children(scope)
-            .child(volume);
-        // The clock frames the transport: where the recording is on the
-        // left, how long it runs on the right.
-        let deck = h_flex()
-            .flex_shrink_0()
-            .gap(px(if compact { 4. } else { 10. }))
-            .items_center()
-            .child(
-                time(position, "elapsed-time", "Elapsed")
-                    .text_right()
-                    .text_color(m.text_muted),
-            )
-            .child(transport)
-            .child(time(duration, "total-time", "Duration"));
+            .children(self.scope_toggle(&m, cx))
+            .child(volume)
+            .child(div().flex_shrink_0().child(self.output_meter.clone()));
+        // The deck: the transport, with the timeline beneath it as a slider
+        // or, when the overview waveform runs beneath the whole player,
+        // framed by the elapsed time and the length.
+        let deck = if slider {
+            v_flex()
+                .flex_shrink_0()
+                .w(relative(0.4))
+                .min_w(px(300.))
+                .max_w(px(600.))
+                .gap(px(2.))
+                .items_center()
+                .child(transport)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            time(elapsed, "elapsed-time", "Elapsed")
+                                .text_right()
+                                .text_color(m.text_muted),
+                        )
+                        .child(self.seek_slider(shown, cx))
+                        .child(time(duration, "total-time", "Duration")),
+                )
+                .into_any_element()
+        } else {
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(10.))
+                .items_center()
+                .child(
+                    time(elapsed, "elapsed-time", "Elapsed")
+                        .text_right()
+                        .text_color(m.text_muted),
+                )
+                .child(transport)
+                .child(time(duration, "total-time", "Duration"))
+                .into_any_element()
+        };
         let controls = h_flex()
             .w_full()
-            .h(px(CONTROL_ROW))
+            .h(px(metrics.transport))
             .flex_shrink_0()
             .px(px(EDGE))
             .gap(px(if compact { 6. } else { 16. }))
             .items_center()
             .child(identity)
             .child(deck)
-            .child(listening);
+            .child(master);
+        if slider {
+            return div()
+                .id("player")
+                .size_full()
+                .bg(m.wave.lane)
+                .child(controls);
+        }
+        let strip = self.wave_strip.clone();
+        let seek = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(if window.is_a11y_active() {
+                strip.into_any_element()
+            } else {
+                strip
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element()
+            });
         // The waveform runs the full client width and takes the height the
         // player is given, anchoring the window's lower edge.
         let lane = div()
@@ -1230,8 +1397,6 @@ impl Render for Player {
                 v_flex()
                     .w_full()
                     .h(panel_height)
-                    .pt(px(10.))
-                    .gap(px(10.))
                     .child(controls)
                     .child(lane),
             )

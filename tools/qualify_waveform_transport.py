@@ -194,7 +194,14 @@ def cd_seeks(player, case, rates, output):
     entry = 1 if case == "only" else 2
     player.scene(False, True, entry, size, 0, lambda seconds: seconds < 2, DURATIONS[1])
     player.deck(0, rates[1], 0 if case == "multiple" else STARTS[1] * rates[1], True)
-    full, track = control_centers(player.hwnd, ["Full CD", "Track"])
+    full_scope = False
+
+    def set_scope(full):
+        nonlocal full_scope
+        if full_scope != full:
+            player.click("Full CD scope")
+            full_scope = full
+
     left, width = player.bounds()
     outcomes = []
 
@@ -205,7 +212,7 @@ def cd_seeks(player, case, rates, output):
     def seek_at(x, playing, switch=False, expected=None, entries=None):
         since = performance_counter()
         if switch:
-            click_control(player.hwnd, full)
+            set_scope(True)
         player.click_x(x)
         seconds = round((x - left) / width * TOTAL, 9)
         chapter = bisect_right(STARTS, seconds) - 1
@@ -226,7 +233,7 @@ def cd_seeks(player, case, rates, output):
         player.click("Pause")
         player.control("Play")
         since = performance_counter()
-        click_control(player.hwnd, full)
+        set_scope(True)
         player.scene(True, False, entry, size, since, lambda seconds: 18 <= seconds < 30, TOTAL)
         # Full CD is freely navigable. Each chapter outside the contiguous
         # queue sequence becomes one new occurrence after the active entry.
@@ -244,7 +251,7 @@ def cd_seeks(player, case, rates, output):
         current = 1 if playing else 2
         for seconds in (23, 8, 33):
             since = performance_counter()
-            click_control(player.hwnd, track)
+            set_scope(False)
             player.scene(False, playing, current + 1, size, since, lambda _: True, DURATIONS[current])
             # Send the strip click right after the perspective button release.
             current = seek_at(x_at(seconds), playing, switch=True)
@@ -271,7 +278,7 @@ def cd_seeks(player, case, rates, output):
 
     # Repeat the same natural transition in Track scope with both cameras zoomed.
     seek_at(x_at(17.6), False)
-    click_control(player.hwnd, track)
+    set_scope(False)
     player.scene(False, False, 1, size, 0, lambda seconds: 17.5 <= seconds < 18, DURATIONS[0])
     since = performance_counter()
     left, width = player.bounds()

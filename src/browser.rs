@@ -217,7 +217,7 @@ pub struct Browser {
     /// The path editor Ctrl+L opens in this browser's header.
     pub address: Option<WeakEntity<crate::location::LocationBar>>,
     /// The dock panel showing this browser, whose commands its header offers.
-    pub pane: Option<WeakEntity<crate::panels::Pane>>,
+    pub pane: Option<WeakEntity<crate::panels::Panel>>,
     /// Where the browser asks for other panels, such as an Artwork panel.
     pub(crate) router: Option<Entity<crate::panels::Router>>,
     /// The page's artwork, shown in place of its tracks.

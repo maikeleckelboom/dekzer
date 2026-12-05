@@ -1,6 +1,6 @@
 //! The detail deck follows a physical source at a fixed center. Each instance
 //! owns its zoom and may hold a separate position for inspection.
-use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
+use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     audio::{PlaybackIdentity, WaveSeekAnchor},
     overview::{self, Surface, Texture, Viewport},
@@ -413,6 +413,8 @@ struct Waveform {
     texture: Texture,
     input_at: Option<Instant>,
     zoom_label: Option<Task<()>>,
+    #[cfg(all(windows, feature = "qualification"))]
+    zoom_center: Rc<Cell<Option<Point<Pixels>>>>,
     zoom_focus: FocusHandle,
     zoom_editor: Option<Entity<zoom::InputState>>,
     press: Option<Press>,
@@ -489,6 +491,8 @@ impl Waveform {
             texture: Default::default(),
             input_at: None,
             zoom_label: None,
+            #[cfg(all(windows, feature = "qualification"))]
+            zoom_center: Default::default(),
             zoom_focus: cx.focus_handle().tab_stop(true),
             zoom_editor: None,
             press: None,
@@ -505,7 +509,7 @@ impl Waveform {
         let shown = displayed.as_ref()?;
         let p = self.player.read(cx);
         let track = p.wave_track()?;
-        if track.seek.as_ref() != Some(&shown.anchor) {
+        if !shown.can_reuse(&track, self.position.viewport) {
             return None;
         }
         let frame = shown
@@ -526,7 +530,7 @@ impl Waveform {
         let displayed = self.displayed.borrow();
         let shown = displayed.as_ref()?;
         let p = self.player.read(cx);
-        if p.status.playback_identity() != Some(shown.anchor.identity) {
+        if !shown.can_reuse(&p.wave_track()?, self.position.viewport) {
             return None;
         }
         let marks = p.marker_overlay(None)?;
@@ -874,7 +878,50 @@ impl Waveform {
     }
 }
 
-impl PaneContent for Entity<Waveform> {
+impl Waveform {
+    /// The visible span, which edits as a zoom, the display's status, and
+    /// a way back to following playback while the listener inspects.
+    fn header(
+        &mut self,
+        context: super::header::HeaderContext,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let material = *materials(cx);
+        let track = self.player.read(cx).wave_track()?;
+        let seconds = self.position.viewport.span / f64::from(track.source.rate);
+        let title = format!("{} visible", zoom::duration_label(seconds));
+        let status = if self.texture.unavailable() {
+            Some("Waveform display unavailable")
+        } else if self.texture.limited() {
+            Some("Waveform display limit reached")
+        } else {
+            self.coverage
+        };
+        let inspecting = self.position.inspecting.is_some() && !self.grabbed();
+        Some(
+            super::header::controls()
+                .child(self.zoom_control(title, cx))
+                .child(match status {
+                    Some(status) => context.detail(status, &material),
+                    None => context.space(),
+                })
+                .when(inspecting, |header| {
+                    header.child(
+                        Button::new("follow-waveform")
+                            .ghost()
+                            .xsmall()
+                            .label("Follow playback")
+                            .on_click(cx.listener(|panel, _, _, cx| {
+                                panel.position.inspecting = None;
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )
+    }
+}
+
+impl PanelContent for Entity<Waveform> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -887,18 +934,33 @@ impl PaneContent for Entity<Waveform> {
     fn title(&self, _: &App) -> SharedString {
         "Waveform".into()
     }
+    fn header(
+        &self,
+        context: super::header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.update(cx, |panel, cx| panel.header(context, cx))
+            .map(IntoElement::into_any_element)
+    }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &SettingsChanged, cx| {
-            cx.emit(PaneEvent::Changed)
+            cx.emit(PanelRequest::Changed)
         })]
     }
     fn set_presented(&self, presented: bool, cx: &mut App) {
         self.update(cx, |panel, cx| {
             panel.presented = presented;
             panel.motion.set_presented(cx.weak_entity(), presented);
+            // The player measures the overview this panel draws once it is
+            // on screen.
+            let id = cx.entity_id();
+            panel
+                .player
+                .update(cx, |p, _| p.set_waveform_presented(id, presented));
             if !presented {
                 panel.release_surface();
             }
@@ -916,9 +978,7 @@ impl Render for Waveform {
             .bg(material.canvas)
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && (panel.cancel_zoom(window, cx) || panel.cancel_press(window, cx))
-                {
+                if event.keystroke.key == "escape" && panel.cancel_press(window, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -964,8 +1024,6 @@ impl Render for Waveform {
         if active && moving && !failed && !limited {
             self.motion.request(cx.weak_entity(), window);
         }
-        let seconds = self.position.viewport.span / f64::from(track.source.rate);
-        let title = format!("{} visible", zoom::duration_label(seconds));
         let bounds = self.layout.clone();
         let displayed = self.displayed.clone();
         let panel = cx.weak_entity();
@@ -1003,249 +1061,206 @@ impl Render for Waveform {
             *inspection_locator.borrow_mut() = Default::default();
             Some(0.5)
         };
-        layout
-            .child(
-                super::header::panel_header()
-                    .border_b_1()
-                    .border_color(material.line)
-                    .child(self.zoom_control(title, cx))
-                    .when_some(
-                        if failed {
-                            Some("Waveform display unavailable")
-                        } else if limited {
-                            Some("Waveform display limit reached")
-                        } else {
-                            self.coverage
-                        },
-                        |header, status| header.child(super::header::detail(status, &material)),
-                    )
-                    .when(inspecting, |header| {
-                        header.child(
-                            Button::new("follow-waveform")
-                                .ghost()
-                                .xsmall()
-                                .label("Follow playback")
-                                .on_click(cx.listener(|panel, _, _, cx| {
-                                    panel.position.inspecting = None;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .id("waveform-viewport")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .when(grabbed, |viewport| viewport.cursor_grabbing())
-                    .when(!grabbed, |viewport| viewport.cursor_grab())
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |b, _, window, cx| {
-                                if !active {
-                                    return;
-                                }
-                                Self::listen_for_scrub(&panel, window);
-                                let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
-                                if let Some(d) = crate::diagnostics::get() {
-                                    d.frames.fetch_add(1, Relaxed);
-                                }
-                                let scale = window.scale_factor();
-                                let previous = bounds.replace(Some(Layout {
-                                    bounds: b,
-                                    scale,
-                                    axis,
-                                }));
-                                let Some((target, projection)) = surface.target_on(b, scale, axis)
-                                else {
-                                    displayed.borrow_mut().take();
-                                    return;
+        layout.child(
+            div()
+                .id("waveform-viewport")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .when(grabbed, |viewport| viewport.cursor_grabbing())
+                .when(!grabbed, |viewport| viewport.cursor_grab())
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, _, window, cx| {
+                            if !active {
+                                return;
+                            }
+                            Self::listen_for_scrub(&panel, window);
+                            let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
+                            if let Some(d) = crate::diagnostics::get() {
+                                d.frames.fetch_add(1, Relaxed);
+                            }
+                            let scale = window.scale_factor();
+                            let previous = bounds.replace(Some(Layout {
+                                bounds: b,
+                                scale,
+                                axis,
+                            }));
+                            let Some((target, projection)) = surface.target_on(b, scale, axis)
+                            else {
+                                displayed.borrow_mut().take();
+                                return;
+                            };
+                            let start = crate::diagnostics::begin_stage();
+                            let view = projection.view;
+                            let layout = Layout {
+                                axis,
+                                bounds: target,
+                                scale,
+                            };
+                            let ready = crate::diagnostics::with_panel(panel_id, || {
+                                #[cfg(windows)]
+                                let ready = texture.paint(
+                                    window,
+                                    cx,
+                                    target,
+                                    projection,
+                                    &evidence,
+                                    surface.viewport.first,
+                                );
+                                cues.paint(
+                                    markers.as_ref(),
+                                    CueStyle::Detail,
+                                    projection,
+                                    surface.viewport.first,
+                                    target,
+                                    window,
+                                    cx,
+                                );
+                                #[cfg(not(windows))]
+                                let ready = {
+                                    let _ = &texture;
+                                    false
                                 };
-                                let start = crate::diagnostics::begin_stage();
-                                let view = projection.view;
-                                let layout = Layout {
-                                    axis,
-                                    bounds: target,
-                                    scale,
-                                };
-                                let ready = crate::diagnostics::with_panel(panel_id, || {
-                                    #[cfg(windows)]
-                                    let ready = texture.paint(
-                                        window,
-                                        cx,
-                                        target,
-                                        projection,
-                                        &evidence,
-                                        surface.viewport.first,
-                                    );
-                                    cues.paint(
-                                        markers.as_ref(),
-                                        CueStyle::Detail,
-                                        projection,
-                                        surface.viewport.first,
-                                        target,
-                                        window,
-                                        cx,
-                                    );
-                                    #[cfg(not(windows))]
-                                    let ready = {
-                                        let _ = &texture;
-                                        false
-                                    };
+                                crate::diagnostics::stage(
+                                    start,
+                                    "wave_deck_paint",
+                                    u64::from(ready),
+                                    (scale * 96.).round() as u64,
+                                );
+                                if ready {
                                     crate::diagnostics::stage(
                                         start,
-                                        "wave_deck_paint",
-                                        u64::from(ready),
-                                        (scale * 96.).round() as u64,
+                                        "wave_scene_motion",
+                                        view.origin().to_bits(),
+                                        view.width as u64,
                                     );
-                                    if ready {
-                                        crate::diagnostics::stage(
-                                            start,
-                                            "wave_scene_motion",
-                                            view.origin().to_bits(),
-                                            view.width as u64,
-                                        );
-                                        crate::diagnostics::stage(
-                                            start,
-                                            "wave_scene_playhead",
-                                            shown.frame_at(0.5).to_bits(),
-                                            shown.span.to_bits(),
-                                        );
-                                        if start.is_some() {
-                                            // Client coordinates of the zoom control for private qualification.
-                                            let x = ((f32::from(b.origin.x) + 30.) * scale).round()
-                                                as u32;
-                                            let y = ((f32::from(b.origin.y) - 16.) * scale).round()
-                                                as u32;
-                                            crate::diagnostics::stage(
-                                                start,
-                                                "wave_deck_layout",
-                                                (u64::from(x) << 32) | u64::from(y),
-                                                0,
-                                            );
-                                        }
-                                    }
-                                    ready
-                                });
-                                *displayed.borrow_mut() = if ready {
-                                    Displayed::new(track, shown, layout)
-                                } else {
-                                    None
-                                };
-                                if let (true, Some(d), Some(input)) =
-                                    (ready, crate::diagnostics::get(), input)
-                                {
-                                    d.wave_input_us
-                                        .fetch_max(input.elapsed().as_micros() as u64, Relaxed);
-                                }
-                                if previous.is_none_or(|p| {
-                                    p.bounds.size != b.size || p.scale != scale || p.axis != axis
-                                }) || failed != texture.unavailable()
-                                    || limited != texture.limited()
-                                {
-                                    window.on_next_frame(move |_, cx| {
-                                        let _ = panel.update(cx, |deck, cx| {
-                                            if deck.presented {
-                                                cx.notify();
-                                            }
-                                        });
-                                    });
-                                }
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, w, _| {
-                                #[cfg(windows)]
-                                if inspecting
-                                    && inspection_locator.borrow_mut().paint(
-                                        bounds,
-                                        axis.vertical(),
-                                        true,
-                                        locator,
-                                        material.wave.cursor,
-                                        w,
-                                    )
-                                {
-                                    return;
-                                }
-                                if let Some(fraction) = locator {
-                                    crate::player::cursor::paint_locator(
-                                        bounds,
-                                        fraction,
-                                        axis.vertical(),
-                                        true,
-                                        material.wave.cursor,
-                                        w,
+                                    crate::diagnostics::stage(
+                                        start,
+                                        "wave_scene_playhead",
+                                        shown.frame_at(0.5).to_bits(),
+                                        shown.span.to_bits(),
                                     );
                                 }
-                            },
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .children(hover_label)
-                    .on_hover(cx.listener(|panel, inside: &bool, w, _| {
-                        if !inside {
-                            panel.cue_hover.update(None, w);
-                        }
-                    }))
-                    .on_mouse_move(cx.listener(|panel, e: &MouseMoveEvent, w, cx| {
-                        if panel.layout.get().is_some() {
-                            let hit = if panel.press.is_some() {
-                                None
+                                ready
+                            });
+                            *displayed.borrow_mut() = if ready {
+                                Displayed::new(track, shown, layout)
                             } else {
-                                panel.cue_at(e.position, cx)
+                                None
                             };
-                            panel
-                                .cue_hover
-                                .update(hit.as_ref().map(|row| row.marker.id), w);
-                        }
-                    }))
-                    .on_scroll(cx.listener(|panel, e, window, cx| panel.wheel(e, window, cx)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Waveform::mouse_down))
-                    .context_menu(move |mut menu, window, cx| {
-                        if let Some(panel) = menu_panel.upgrade() {
-                            let player = panel.read(cx).player.clone();
-                            if let Some(row) = panel.read(cx).cue_at(window.mouse_position(), cx) {
-                                menu = Player::cue_context_menu(&player, menu, &row, window, cx);
+                            if let (true, Some(d), Some(input)) =
+                                (ready, crate::diagnostics::get(), input)
+                            {
+                                d.wave_input_us
+                                    .fetch_max(input.elapsed().as_micros() as u64, Relaxed);
                             }
-                            let selected =
-                                panel.read(cx).pointer_position(window.mouse_position(), cx);
-                            menu = Player::marker_menu(&player, menu, selected, cx).separator();
-                        }
-                        for (label, vertical, checked) in [
-                            ("Vertical Time Axis", true, settings.vertical),
-                            ("Reverse Time Axis", false, settings.reverse_time_axis),
-                        ] {
-                            let panel = menu_panel.clone();
-                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                                move |_, window, cx| {
-                                    let _ = panel.update(cx, |panel, cx| {
-                                        panel.cancel_press(window, cx);
-                                        if vertical {
-                                            panel.settings.vertical = !panel.settings.vertical;
-                                        } else {
-                                            panel.settings.reverse_time_axis =
-                                                !panel.settings.reverse_time_axis;
+                            if previous.is_none_or(|p| {
+                                p.bounds.size != b.size || p.scale != scale || p.axis != axis
+                            }) || failed != texture.unavailable()
+                                || limited != texture.limited()
+                            {
+                                window.on_next_frame(move |_, cx| {
+                                    let _ = panel.update(cx, |deck, cx| {
+                                        if deck.presented {
+                                            cx.notify();
                                         }
-                                        panel.displayed.borrow_mut().take();
-                                        panel.layout.set(None);
-                                        cx.emit(SettingsChanged);
-                                        cx.notify();
                                     });
-                                },
-                            ));
+                                });
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            #[cfg(windows)]
+                            if inspecting
+                                && inspection_locator.borrow_mut().paint(
+                                    bounds,
+                                    axis.vertical(),
+                                    true,
+                                    locator,
+                                    material.wave.cursor,
+                                    w,
+                                )
+                            {
+                                return;
+                            }
+                            if let Some(fraction) = locator {
+                                crate::player::cursor::paint_locator(
+                                    bounds,
+                                    fraction,
+                                    axis.vertical(),
+                                    true,
+                                    material.wave.cursor,
+                                    w,
+                                );
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .children(hover_label)
+                .on_hover(cx.listener(|panel, inside: &bool, w, _| {
+                    if !inside {
+                        panel.cue_hover.update(None, w);
+                    }
+                }))
+                .on_mouse_move(cx.listener(|panel, e: &MouseMoveEvent, w, cx| {
+                    if panel.layout.get().is_some() {
+                        let hit = if panel.press.is_some() {
+                            None
+                        } else {
+                            panel.cue_at(e.position, cx)
+                        };
+                        panel
+                            .cue_hover
+                            .update(hit.as_ref().map(|row| row.marker.id), w);
+                    }
+                }))
+                .on_scroll(cx.listener(|panel, e, window, cx| panel.wheel(e, window, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(Waveform::mouse_down))
+                .context_menu(move |mut menu, window, cx| {
+                    if let Some(panel) = menu_panel.upgrade() {
+                        let player = panel.read(cx).player.clone();
+                        if let Some(row) = panel.read(cx).cue_at(window.mouse_position(), cx) {
+                            menu = Player::cue_context_menu(&player, menu, &row, window, cx);
                         }
-                        menu
-                    }),
-            )
+                        let selected = panel.read(cx).pointer_position(window.mouse_position(), cx);
+                        menu = Player::marker_menu(&player, menu, selected, cx).separator();
+                    }
+                    for (label, vertical, checked) in [
+                        ("Vertical Time Axis", true, settings.vertical),
+                        ("Reverse Time Axis", false, settings.reverse_time_axis),
+                    ] {
+                        let panel = menu_panel.clone();
+                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                            move |_, window, cx| {
+                                let _ = panel.update(cx, |panel, cx| {
+                                    panel.cancel_press(window, cx);
+                                    if vertical {
+                                        panel.settings.vertical = !panel.settings.vertical;
+                                    } else {
+                                        panel.settings.reverse_time_axis =
+                                            !panel.settings.reverse_time_axis;
+                                    }
+                                    panel.displayed.borrow_mut().take();
+                                    panel.layout.set(None);
+                                    cx.emit(SettingsChanged);
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                }),
+        )
     }
 }
 

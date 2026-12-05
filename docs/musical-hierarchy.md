@@ -55,7 +55,7 @@ Native captures at 150 % on a private desktop with a seeded fixture: tagged albu
 | Library tree | [before](evidence/musical-hierarchy/before-tree-library.webp) | [after](evidence/musical-hierarchy/after-tree-library.webp) |
 | Locations tree | [before](evidence/musical-hierarchy/before-tree-locations.webp) | [after](evidence/musical-hierarchy/after-tree-locations.webp) |
 
-The player's play button renders the turned silver transport from Player Assets 01: a machined cap in a dark mount, with separate hover, pressed and pause states. The pause state carries the lit ring that shows playback ([at rest](evidence/musical-hierarchy/after-transport-rest.webp), [playing](evidence/musical-hierarchy/after-transport-playing.webp)). It replaces the hand-drawn gradient disc and its grain rings.
+The unified shell retired this finish: the play button is now a neutral monochrome disc ([Unified shell](unified-shell.md#transport-bar)). Previously, the player's play button rendered the turned silver transport from Player Assets 01: a machined cap in a dark mount, with separate hover, pressed and pause states. The pause state carries the lit ring that shows playback ([at rest](evidence/musical-hierarchy/after-transport-rest.webp), [playing](evidence/musical-hierarchy/after-transport-playing.webp)). It replaces the hand-drawn gradient disc and its grain rings.
 
 ### Table or list for a release page
 

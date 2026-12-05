@@ -550,7 +550,7 @@ impl Render for Form {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .h(px(size::ROW))
+                    .h(px(crate::theme::metrics().row))
                     .px(px(size::INSET))
                     .gap(px(size::GAP))
                     .child(
