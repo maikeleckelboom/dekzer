@@ -139,6 +139,27 @@ def material_pixels(hwnd):
             u.DestroyWindow(W.HWND(plate))
 
 
+def drag_caption(hwnd, start):
+    """Move the native window a short measured distance from verified free space."""
+    assert hit(hwnd, *start) == HTCAPTION
+    before, after = W.RECT(), W.RECT()
+    u.GetWindowRect(hwnd, C.byref(before))
+    u.mouse_event(2, 0, 0, 0, 0)
+    try:
+        for i in range(1, 9):
+            point = W.POINT(start[0] + i * 4, start[1] + i * 2)
+            if u.WindowFromPoint(point) != hwnd:
+                raise RuntimeError("The caption drag left the fixture player")
+            u.SetCursorPos(point.x, point.y)
+            time.sleep(0.05)
+    finally:
+        u.mouse_event(4, 0, 0, 0, 0)
+    u.GetWindowRect(hwnd, C.byref(after))
+    delta = [after.left - before.left, after.top - before.top]
+    assert delta == [32, 16], delta
+    return delta
+
+
 def drag_browser(hwnd, header, name, *, caption_row):
     """Move a browser into Queue by its top-row grip or internal free space."""
     row = top_row(hwnd, header)
@@ -180,7 +201,8 @@ def drag_browser(hwnd, header, name, *, caption_row):
     u.GetWindowRect(hwnd, C.byref(after))
     if bytes(before) != bytes(after):
         raise RuntimeError("Moving the panel also moved the window")
-    return dict(origin=start, destination=end, window_stationary=True)
+    return dict(origin=start, destination=end, window_stationary=True,
+                caption=caption if caption_row else None)
 
 
 def contextual_add(hwnd, out):
@@ -303,6 +325,13 @@ def main():
             result["internal_drag"] = drag_browser(hwnd, header, "Archive", caption_row=False)
             result["panel_drag"] = drag_browser(hwnd, header, "Music", caption_row=True)
             capture(hwnd, out / "after-panel-drag.png")
+            # The browser has moved. Locate free caption in the new tab group.
+            row = top_row(hwnd, header)
+            add = next(c for c in row if c["name"] == "Add Panel")
+            end = next(c for c in row if c["name"] == "Minimize")
+            free = ((add["x"] + add["width"] + end["x"]) // 2, add["y"] + add["height"] // 2)
+            result["window_drag_delta"] = drag_caption(hwnd, free)
+            capture(hwnd, out / "top-header-hover.png")
             result["failures"] = failures(result["workspace"]) + failures(result["settings"])
             result["passed"] = (result["back_click_returned"] and result["settings_free_caption"] == HTCAPTION
                                 and not result["failures"] and visible == result["expected_transparency"] and result["solid_stable"])
