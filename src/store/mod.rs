@@ -149,6 +149,7 @@ pub struct Row {
     /// The track id, or the playlist entry id in a playlist.
     pub key: i64,
     pub id: TrackId,
+    pub performer: Option<ArtistId>,
     pub track: Arc<Track>,
     pub album: Option<AlbumId>,
     /// False when the last scan could not find the track or its source.

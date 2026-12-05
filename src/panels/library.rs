@@ -35,7 +35,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.library",
-    minimum_content: size(168., 104.),
+    minimum_content: |_| size(168., 104.),
     title: "Library",
     instances: super::Instances::Single,
     home: super::Home::Leading,
@@ -577,7 +577,7 @@ impl LibraryPanel {
                 d.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(crate::theme::size::LABEL))
+                        .text_size(px(crate::theme::size::label()))
                         .text_color(m.text_faint)
                         .child(if status.starts_with("Reading") {
                             "Reading"
