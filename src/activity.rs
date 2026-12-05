@@ -38,8 +38,6 @@ pub struct Activity {
     label: SharedString,
     phase: Phase,
     size: f32,
-    /// Drawn over its parent on this backdrop, rather than in a slot of its own.
-    over: Option<Hsla>,
 }
 
 impl Activity {
@@ -49,7 +47,6 @@ impl Activity {
             label: label.into(),
             phase,
             size: SIZE,
-            over: None,
         }
     }
 
@@ -64,33 +61,25 @@ impl Activity {
         self
     }
 
-    /// Cover the parent, such as an identity tile, once revealed: the
-    /// indicator on `backdrop` in place of what the parent shows. Until
-    /// then the parent shows through, and nothing around it ever moves.
-    pub fn over(mut self, backdrop: Hsla) -> Self {
-        self.over = Some(backdrop);
-        self
+    /// A slot shared with another element keeps its normal content until
+    /// the work lasts long enough to replace it.
+    pub fn when_revealed(self, window: &mut Window, cx: &mut App) -> Option<Stateful<Div>> {
+        revealed(&self.id, window, cx).then(|| self.element(true, cx))
     }
-}
 
-impl RenderOnce for Activity {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown = revealed(&self.id, window, cx);
+    fn element(self, shown: bool, cx: &App) -> Stateful<Div> {
         let color = materials(cx).text_faint;
         let (label, size) = (self.label, self.size);
         // The slot keeps its size before the indicator appears, so nothing
         // around it moves when it does.
         div()
             .id(self.id)
-            .map(|d| match self.over {
-                Some(_) => d.absolute().inset_0(),
-                None => d.size(px(size)).flex_shrink_0(),
-            })
+            .size(px(size))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .when(shown, |d| {
-                let d = d.when_some(self.over, |d, backdrop| d.bg(backdrop));
                 let tip = label.clone();
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                     .child(match self.phase {
@@ -117,6 +106,13 @@ impl RenderOnce for Activity {
                             .into_any_element(),
                     })
             })
+    }
+}
+
+impl RenderOnce for Activity {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = revealed(&self.id, window, cx);
+        self.element(shown, cx)
     }
 }
 

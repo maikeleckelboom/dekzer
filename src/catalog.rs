@@ -267,17 +267,6 @@ impl ScanStatus {
     pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::activity::Activity {
         crate::activity::Activity::new(id, self.label(), self.phase())
     }
-
-    /// The scan's indicator over the collection's tile, once the
-    /// collection's own work has begun. One waiting its turn keeps its
-    /// identity, so a queue of collections does not hide them all.
-    pub fn tile_activity(
-        self,
-        id: impl Into<gpui_kit::ElementId>,
-        backdrop: gpui_kit::Hsla,
-    ) -> Option<crate::activity::Activity> {
-        (self != Self::Waiting).then(|| self.activity(id).over(backdrop))
-    }
 }
 
 /// The parts of a playlist that an edit can change.

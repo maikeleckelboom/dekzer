@@ -154,14 +154,19 @@ pub(super) fn icon_button(id: &'static str) -> Button {
         .key_context("PanelIconButton")
 }
 
-/// The side of Kit's extra-small button, which a tab action uses.
+/// Geometry shared by analyzer strips and their width reservation.
 const TAB_ACTION: f32 = 20.;
+const TAB_ACTION_GAP: f32 = 4.;
+
+pub(super) fn tab_controls() -> Div {
+    controls().gap(px(TAB_ACTION_GAP))
+}
 
 /// An icon action that shares its group's tab strip with the tabs, as an
 /// analyzer's settings do. It is smaller than a header action, and the
 /// strip reserves exactly its width.
 pub(super) fn tab_action(id: &'static str) -> Button {
-    icon_button(id).xsmall()
+    icon_button(id).xsmall().size(px(TAB_ACTION))
 }
 
 /// The room `count` [`tab_action`]s take after the tabs: each with the
@@ -170,7 +175,7 @@ pub fn tab_action_room(count: usize) -> f32 {
     if count == 0 {
         0.
     } else {
-        count as f32 * (TAB_ACTION + size::GAP) + size::INSET - 6.
+        count as f32 * (TAB_ACTION + TAB_ACTION_GAP) + size::INSET - 6.
     }
 }
 

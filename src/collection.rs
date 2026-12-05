@@ -1298,11 +1298,13 @@ impl TableDelegate for Discs {
                     .link_detail(link, cx)
                     .unwrap_or_else(|| (String::new(), true, None));
                 let identity = if online {
-                    crate::artwork::identity::tile(link.subject(), SHELF_COVER, window, cx)
-                        .relative()
-                        .children(status.and_then(|status| {
-                            status.tile_activity(("shelf-activity", r), m.control)
-                        }))
+                    crate::artwork::identity::browsing_tile(
+                        link.subject(),
+                        SHELF_COVER,
+                        status,
+                        window,
+                        cx,
+                    )
                 } else {
                     crate::artwork::identity::unavailable(SHELF_COVER, cx)
                 };

@@ -231,7 +231,7 @@ impl Spectrum {
     fn header(&self, header: super::header::HeaderContext, cx: &mut Context<Self>) -> Div {
         let entity = cx.weak_entity();
         let s = self.settings;
-        super::header::controls().child(header.space()).child(
+        super::header::tab_controls().child(header.space()).child(
             super::header::tab_action("spectrum-settings")
                 .icon(Icon::new(IconName::SlidersHorizontal))
                 .accessibility_label("Spectrum settings")

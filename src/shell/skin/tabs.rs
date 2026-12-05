@@ -137,7 +137,9 @@ impl TabLabels {
     /// the strip shows the current tab and a switcher, which stays in place as
     /// the visible tab changes.
     pub fn fit(&self, width: Pixels, snap: impl Fn(f32) -> Pixels) -> StripWidths {
-        let budget = (width - snap(crate::theme::size::TAB_DROP)).max(px(0.));
+        // Add Panel always occupies the area after the tabs. The strip's
+        // dock-payload hitbox already uses this area as the append target.
+        let budget = (width - snap(crate::panels::header::ADD)).max(px(0.));
         let all = snap(f32::from(self.all));
         if !self.several || all <= snap(f32::from(budget)) {
             return StripWidths {
@@ -285,7 +287,7 @@ mod tests {
         assert_eq!(music, px(85.));
         let library = tab_width(px(45.), px);
         let labels = TabLabels::new(&[(0, music), (2, library)], px(SPACING));
-        let needed = music + library + px(SPACING + crate::theme::size::TAB_DROP);
+        let needed = music + library + px(SPACING + crate::panels::header::ADD);
         let natural = labels.fit(needed, px);
         assert!(!natural.overflow && natural.cap.is_none());
         // One pixel less shortens the wider label rather than hiding a tab.
@@ -314,13 +316,17 @@ mod tests {
     #[test]
     fn every_strip_retains_an_append_target() {
         let labels = TabLabels::new(&[(0, px(120.)), (1, px(58.))], px(SPACING));
-        // Natural widths need 188; compact tabs need 58 + 76 + 2 + 8 = 144.
-        for width in [100., 143., 144., 187., 188., 720.] {
+        let add = crate::panels::header::ADD;
+        // Two tabs at their natural widths occupy 180; compact tabs need 136.
+        for width in [100., 135. + add, 136. + add, 179. + add, 180. + add, 720.] {
             let strip = labels.fit(px(width), px);
-            assert_eq!(strip.overflow, width < 144.);
-            assert_eq!(strip.cap.is_some(), (144. ..188.).contains(&width));
+            assert_eq!(strip.overflow, width < 136. + add);
+            assert_eq!(
+                strip.cap.is_some(),
+                (136. + add..180. + add).contains(&width)
+            );
             let switcher = if strip.overflow { px(SWITCHER) } else { px(0.) };
-            assert!(px(width) - strip.tabs - switcher >= px(crate::theme::size::TAB_DROP));
+            assert!(px(width) - strip.tabs - switcher >= px(add));
             if strip.cap.is_none() && !strip.overflow {
                 assert_eq!(strip.tabs, labels.all);
             }

@@ -308,7 +308,7 @@ impl Instrument {
         } else {
             "Freeze history"
         };
-        super::header::controls()
+        super::header::tab_controls()
             .child(header.space())
             .when(matches!(config, Config::Spectral(_)), |row| {
                 row.child(

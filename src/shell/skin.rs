@@ -436,8 +436,7 @@ impl TabGroupRenderer for Tabs {
             // tabs moves below the cluster, onto a row of its own the full
             // width of the pane. The top row stays the window's caption.
             let beside = labels.fit(
-                (size.width - lead - trail - px(crate::panels::header::ADD) - action_room)
-                    .max(px(0.)),
+                (size.width - lead - trail - action_room).max(px(0.)),
                 |width| window.pixel_snap(px(width)),
             );
             let wanted = lead + trail > px(0.) && beside.overflow;
@@ -449,10 +448,7 @@ impl TabGroupRenderer for Tabs {
                 (
                     px(0.),
                     px(0.),
-                    labels.fit(
-                        (size.width - px(crate::panels::header::ADD) - action_room).max(px(0.)),
-                        snap,
-                    ),
+                    labels.fit((size.width - action_room).max(px(0.)), snap),
                 )
             } else {
                 (lead, trail, beside)

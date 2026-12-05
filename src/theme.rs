@@ -192,8 +192,6 @@ pub mod size {
     /// Space between groups of related controls.
     pub const GAP: f32 = 8.;
 
-    /// Minimum usable space for appending a dragged tab to a group.
-    pub const TAB_DROP: f32 = 8.;
     /// The inset of a drop preview from the region it describes.
     pub const PREVIEW_INSET: f32 = 4.;
 }

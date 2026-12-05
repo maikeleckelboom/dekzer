@@ -528,9 +528,9 @@ pub fn preferences(registry: &mut Registry, cx: &App, saved: impl Fn(&mut App) +
     add(
         "Window",
         if !effective && prefs.backdrop != Backdrop::Solid {
-            material.description(
-                "Solid for now: Windows transparency effects or a contrast theme are on.",
-            )
+            material
+                .description("This window uses Solid while the selected material is unavailable.")
+                .layout(Axis::Vertical)
         } else {
             material
         },
@@ -743,6 +743,7 @@ fn swatches(
                             .rounded(px(SWATCH_TARGET / 2.))
                             .role(gpui_kit::Role::RadioButton)
                             .selected(chosen)
+                            .toggled(chosen)
                             .bg(transparent_black())
                             .accessibility_label(*label)
                             .tooltip(*label)
@@ -887,6 +888,7 @@ fn segments<E: IntoElement, F: Fn(&mut App) + 'static>(
                 .px(px(10.))
                 .role(gpui_kit::Role::RadioButton)
                 .selected(chosen)
+                .toggled(chosen)
                 .accessibility_label(label)
                 .child(
                     div()
@@ -1030,7 +1032,7 @@ fn theme_cards(saved: Saved) -> SettingItem {
                                 .top_0()
                                 .bottom_0()
                                 .right_0()
-                                .w(px(CARD_WIDTH - 4.))
+                                .w(relative(2.))
                                 .child(miniature(&light)),
                         ),
                 ),
@@ -1047,6 +1049,7 @@ fn theme_cards(saved: Saved) -> SettingItem {
                     .rounded(px(super::size::radius() + 4.))
                     .role(gpui_kit::Role::RadioButton)
                     .selected(chosen)
+                    .toggled(chosen)
                     .accessibility_label(label)
                     .when(chosen, |b| b.bg(transparent_black()))
                     .child(
