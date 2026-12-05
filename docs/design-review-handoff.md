@@ -2,6 +2,14 @@
 
 This review covers the interface refinements across the shell, tabs, sidebar, browser toolbar, menus, player and track table. The objective was a consistent visual language while keeping the flexible workspace intact. [Design specification](design-foundations.md)
 
+## Stability contracts for the frontend overhaul
+
+- The player waveform owns explicit Fit or a preferred time span in seconds. The docked Waveform panel owns an independent span. Preserve both across playback transitions, including temporary limits imposed by short recordings. Follow and inspection use the shared playback clock independently of rendering detail.
+- Files owns filesystem navigation. Its persisted panel key is `dekzer.files`. Restoration translates the previous key in open and closed panels while preserving instance IDs, paths and placement. General Music Browser locations still include library destinations.
+- Passive Files tables read valid previews under the default policy. The Analysis column reports unregistered file activity. Its Stop command withdraws the observed background preview leases for the exact file and interval. Playback and explicit library work own independent requests.
+- At Fit, an ordinary wheel notch advances or reverses the artwork sequence. Continuous scroll follows the resolved axis. Ctrl+wheel and pinch zoom around the pointer. A magnified image pans. Use the same viewer in panels, the browser and Full Window.
+- Reserve space for both clocks, transport, scope and volume before allocating track metadata. At narrow Artwork widths, place slideshow and Full Window in the existing menu. Split groups retain their saved proportions and scroll at their aggregate minimum. Changing that policy requires a product decision.
+
 ## Advanced artwork mission
 
 The branch is `worktree-artwork-experience`. Product revision `77eaab8` includes the original workspace and reader milestones. The Music Browser’s Artwork destination, booklet arrangement, playback protection and cross-release return routes are implemented. The original workspace and carousel captures and both continuation baselines are preserved alongside the new runs in `C:/dev/dekzer-mission-evidence/artwork-experience`.
