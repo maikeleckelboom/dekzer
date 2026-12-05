@@ -3045,6 +3045,7 @@ impl TableDelegate for MusicTable {
         let targets = self.targets(Some(ix), None);
         let prepare = self.analysis_selection(ix, &track.title);
         let preview_interests = self.preview_interests(ix, &track, cx);
+        let preview_track = track.clone();
         let count = targets.len();
         let (player, catalog) = (self.player.clone(), self.catalog.clone());
         let send = {
@@ -3194,7 +3195,7 @@ impl TableDelegate for MusicTable {
         .when(!preview_interests.is_empty(), |menu| {
             menu.item(
                 PopupMenuItem::new("Stop Preparing Waveform Preview").on_click(move |_, _, cx| {
-                    crate::analysis_observation::stop_previews(preview_interests.clone(), cx)
+                    thumbnails::stop_previews(&preview_track, &preview_interests, cx)
                 }),
             )
         })

@@ -53,6 +53,32 @@ impl Drop for FolderRows {
     }
 }
 
+/// Stop is dispatched to each live table on the UI thread, before the
+/// coordinator withdraws the observed leases on its worker.
+#[derive(Default)]
+struct PreviewTables(HashMap<EntityId, WeakEntity<TableState<MusicTable>>>);
+impl Global for PreviewTables {}
+
+pub(super) fn stop_previews(
+    track: &Track,
+    interests: &[analysis_core::PreviewLeaseId],
+    cx: &mut App,
+) {
+    let mut interests = interests.to_vec();
+    if let Some(tables) = cx.try_global::<PreviewTables>() {
+        let tables: Vec<_> = tables.0.values().cloned().collect();
+        for table in tables {
+            let _ = table.update(cx, |table, cx| {
+                let table = table.delegate_mut();
+                if table.thumbnails.stop(track, &mut interests) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+    crate::analysis_observation::stop_previews(interests, cx);
+}
+
 #[derive(Default)]
 pub(super) struct WindowDemand {
     folder: FolderRows,
@@ -264,6 +290,21 @@ impl MusicTable {
         {
             return;
         }
+        if demand.wanted.is_empty() && !rows.is_empty() {
+            let id = cx.entity_id();
+            let table = cx.weak_entity();
+            if cx
+                .default_global::<PreviewTables>()
+                .0
+                .insert(id, table)
+                .is_none()
+            {
+                cx.on_release(move |_, cx| {
+                    cx.global_mut::<PreviewTables>().0.remove(&id);
+                })
+                .detach();
+            }
+        }
         let wanted_tracks = rows
             .iter()
             .map(|(key, track, _)| (key.clone(), (*track).clone()))
@@ -332,18 +373,17 @@ impl MusicTable {
                 }
                 if table
                     .update(cx, |t, cx| {
-                        let results = &mut t.delegate_mut().thumbnails.results;
+                        let demand = &mut t.delegate_mut().thumbnails;
+                        let mut withdrawn = Vec::new();
                         for (index, result) in std::iter::once((index, result))
                             .chain(std::iter::from_fn(|| receive.try_recv().ok()))
                         {
-                            let previous = results.get(&keys[index]);
-                            if !matches!(
-                                (previous, &result),
-                                (Some(Preview::Ready(_)), _)
-                                    | (Some(Preview::Stopped), Preview::Unanalyzed)
-                            ) {
-                                results.insert(keys[index].clone(), result);
+                            if let Some(id) = demand.receive(&keys[index], result) {
+                                withdrawn.push(id);
                             }
+                        }
+                        if !withdrawn.is_empty() {
+                            crate::analysis_observation::stop_previews(withdrawn, cx);
                         }
                         cx.notify();
                     })
@@ -357,6 +397,48 @@ impl MusicTable {
 }
 
 impl WindowDemand {
+    /// Keep a stopped row cache-only across demand generations for as long
+    /// as this viewport contains it. Leaving the view retires its result.
+    fn stop(&mut self, track: &Track, interests: &mut Vec<analysis_core::PreviewLeaseId>) -> bool {
+        let mut changed = false;
+        for (key, visible) in &self.wanted {
+            if visible.source == track.source
+                && visible.analysis_span() == track.analysis_span()
+                && !matches!(
+                    self.results.get(key),
+                    Some(Preview::Ready(_) | Preview::Stopped)
+                )
+            {
+                if let Some(Preview::Preparing(id)) = self.results.get(key)
+                    && !interests.contains(id)
+                {
+                    interests.push(*id);
+                }
+                self.results.insert(key.clone(), Preview::Stopped);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// A worker may already be binding a source when Stop reaches the table.
+    /// Withdraw its lease as soon as it arrives, leaving other rows alone.
+    fn receive(
+        &mut self,
+        key: &PreviewKey,
+        result: Preview,
+    ) -> Option<analysis_core::PreviewLeaseId> {
+        match (self.results.get(key), &result) {
+            (Some(Preview::Ready(_)), _) => return None,
+            (Some(Preview::Stopped), Preview::Preparing(id)) => return Some(*id),
+            (Some(Preview::Stopped), Preview::Ready(_)) => {}
+            (Some(Preview::Stopped), _) => return None,
+            _ => {}
+        }
+        self.results.insert(key.clone(), result);
+        None
+    }
+
     pub(super) fn preview(&self, track: &Track, row: Option<&store::Row>) -> Option<&Preview> {
         self.results.get(&PreviewKey::new(track, row))
     }

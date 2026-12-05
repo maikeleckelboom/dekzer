@@ -482,7 +482,7 @@ def journey(exe, output, test_exe):
             browser = config["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
             browser["layouts"]["mixed"]["columns"].insert(2, dict(field="Analysis", width=140))
             if phase == "held":
-                browser["current"]["query"] = "Piece 001"
+                browser["current"]["query"] = "Piece 0"
                 (output / "analysis-settings.json").write_text(json.dumps({
                     "visible_previews": "on_demand", "limits": {"free_space_reserve_bytes": 2**64 - 1}
                 }))
@@ -503,7 +503,7 @@ def journey(exe, output, test_exe):
         hwnd = None
         try:
             hwnd = wait_for(app)
-            resize(hwnd, 1440, 900)
+            resize(hwnd, 1440, 480 if phase == "held" else 900, move=False)
             if phase == "passive":
                 wait_for(app, "Piece 001")
                 wait_for(app, "No waveform preview", role="DataItem")
@@ -521,8 +521,28 @@ def journey(exe, output, test_exe):
                 report["passive"] = dict(registered=0, jobs=0, requests=0, artifacts=0)
                 continue
             if phase == "held":
-                click(app, "Stop preparing waveform preview for Piece 001", role="Button")
+                def stop_buttons():
+                    return [c["name"] for c in named_controls(hwnd)
+                            if c["kind"] == "Button" and c["name"].startswith("Stop preparing waveform preview")]
+
+                def visible_files():
+                    return {c["name"] for c in named_controls(hwnd) if c["name"].startswith("Piece ")}
+
+                target = until(lambda: next(iter(stop_buttons()), None), "an active loose-file preview")
+                before = visible_files()
+                _, point = wait_for(app, target, role="Button")
+                # Hold the asynchronous lease deletion while a resize replaces
+                # the visible worker. The stopped row stays in both viewports.
+                with sqlite3.connect(database) as blocker:
+                    blocker.execute("BEGIN IMMEDIATE")
+                    click_control(hwnd, point)
+                    resize(hwnd, 1440, 900, move=False)
+                    until(lambda: len(visible_files() - before) >= 3, "new visible preview demand")
+                    blocker.rollback()
                 wait_for(app, "Waveform preview stopped", role="DataItem")
+                until(lambda: any(label != target for label in stop_buttons()), "neighbor preview remains active")
+                assert target not in stop_buttons()
+                report["stop_across_viewports"] = target
                 assert not rows(database)
                 with sqlite3.connect(output / "library.sqlite3") as db:
                     assert db.execute("SELECT count(*) FROM tracks").fetchone() == (0,)

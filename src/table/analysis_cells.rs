@@ -258,7 +258,7 @@ impl MusicTable {
     pub(super) fn analysis_cell(
         &self,
         row: usize,
-        t: &Track,
+        t: &Arc<Track>,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
@@ -271,12 +271,13 @@ impl MusicTable {
         let Some(key) = self.track_analysis_key(row) else {
             let interests = self.preview_interests(row, t, cx);
             if !interests.is_empty() {
+                let track = t.clone();
                 return action(
                     ("stop-row-preview", self.cell_id(row)),
                     "Stop preview",
                     format!("Stop preparing waveform preview for {}", t.title),
                     false,
-                    move |_, cx| crate::analysis_observation::stop_previews(interests.clone(), cx),
+                    move |_, cx| super::thumbnails::stop_previews(&track, &interests, cx),
                 )
                 .into_any_element();
             }
