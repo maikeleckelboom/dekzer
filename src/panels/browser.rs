@@ -837,7 +837,12 @@ impl Browser {
             .clone();
         let views = self.header_views();
         let selection = views.selection();
-        let layout = ToolbarLayout::new(width, selection.map(|selected| selected.width(window)));
+        // The grip and Add Panel follow the location when the pane shows no tab.
+        let leading = px(header.leading_room());
+        let layout = ToolbarLayout::new(
+            (width - leading).max(px(0.)),
+            selection.map(|selected| selected.width(window)),
+        );
         if let Some(address) = self.address.as_ref().and_then(WeakEntity::upgrade) {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
@@ -872,7 +877,7 @@ impl Browser {
                     .items_center()
                     .children(address),
             )
-            .child(header.space().min_w(px(ADDRESS_GAP)))
+            .child(header.space().min_w(leading + px(ADDRESS_GAP)))
             .child(
                 h_flex()
                     .id("browser-controls")
