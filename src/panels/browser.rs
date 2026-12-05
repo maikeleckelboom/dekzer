@@ -1858,7 +1858,7 @@ mod tests {
 
     #[test]
     fn panel_minimum_fits_the_leaf_ancestor_overflow_and_all_controls() {
-        for density in Density::ALL {
+        for &(density, _) in Density::OPTIONS {
             let metrics = density.metrics();
             let width = px((super::TYPE.minimum_content)(metrics).width);
             let layout = ToolbarLayout::fit(width, Some(px(130.)), metrics.icon_button);
