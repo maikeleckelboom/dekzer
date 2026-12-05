@@ -278,10 +278,7 @@ mod tests {
     fn sidebar_columns_of_an_earlier_layout_become_sidebars() {
         let layout = columns(
             vec![
-                tabs(vec![
-                    panel("dekzer.library", 1),
-                    panel("dekzer.files", 2),
-                ]),
+                tabs(vec![panel("dekzer.library", 1), panel("dekzer.files", 2)]),
                 tabs(vec![panel("dekzer.browser", 3)]),
                 tabs(vec![panel("dekzer.queue", 4), panel("dekzer.artwork", 5)]),
             ],

@@ -28,7 +28,7 @@ The Music Browser presents music by what it is, not as one generic table. Tracks
 - In Tracks, track numbers use an 8 px inset in a 36 px column, so they sit close to the titles they count. On a release page they sit in a 28 px gutter. A CUE lead-in keeps its own row without a number.
 - Titles are no longer indented beneath a heading. Numbers come only from tags or sheets; an unnumbered recording leaves its number cell empty, and loose files appear in Tracks without a number column.
 - A disc folder such as `CD1` without artwork of its own uses its release folder's cover. Track rows already did; headings, pages and Releases now index and group by the same rule.
-- Locations keeps the physical hierarchy: folders, then CUE programs and recordings, as on disk. The Library tree keeps its verified releases and discs.
+- Files keeps the physical hierarchy: folders, then CUE programs and recordings, as on disk. The Library tree keeps its verified releases and discs.
 
 ## Saved configurations
 

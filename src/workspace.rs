@@ -326,8 +326,8 @@ impl Workspace {
                 prefs: saved.collection.clone(),
             })
         });
-        let files = cx
-            .new(|cx| Files::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
+        let files =
+            cx.new(|cx| Files::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
         let identities = Identities::install(
             crate::store::Store::location().as_deref(),
             file.as_ref()
@@ -1259,7 +1259,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use panels::{browser, library, files, queue};
+        use panels::{browser, files, library, queue};
         if initial.is_none() {
             self.remember_layout(None, cx);
         }

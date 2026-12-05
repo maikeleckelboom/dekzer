@@ -21,11 +21,11 @@
 //! creates, places, closes, saves and restores it without knowing the type.
 pub(crate) mod artwork;
 pub mod browser;
+pub mod files;
 pub mod header;
 mod instruments;
 pub mod library;
 pub(crate) mod listening;
-pub mod files;
 pub mod nav;
 pub(crate) mod preparation;
 pub mod queue;
