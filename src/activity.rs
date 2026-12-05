@@ -38,6 +38,8 @@ pub struct Activity {
     label: SharedString,
     phase: Phase,
     size: f32,
+    /// Drawn over its parent on this backdrop, rather than in a slot of its own.
+    over: Option<Hsla>,
 }
 
 impl Activity {
@@ -47,6 +49,7 @@ impl Activity {
             label: label.into(),
             phase,
             size: SIZE,
+            over: None,
         }
     }
 
@@ -60,6 +63,14 @@ impl Activity {
         self.size = 20.;
         self
     }
+
+    /// Cover the parent, such as an identity tile, once revealed: the
+    /// indicator on `backdrop` in place of what the parent shows. Until
+    /// then the parent shows through, and nothing around it ever moves.
+    pub fn over(mut self, backdrop: Hsla) -> Self {
+        self.over = Some(backdrop);
+        self
+    }
 }
 
 impl RenderOnce for Activity {
@@ -71,12 +82,15 @@ impl RenderOnce for Activity {
         // around it moves when it does.
         div()
             .id(self.id)
-            .size(px(size))
-            .flex_shrink_0()
+            .map(|d| match self.over {
+                Some(_) => d.absolute().inset_0(),
+                None => d.size(px(size)).flex_shrink_0(),
+            })
             .flex()
             .items_center()
             .justify_center()
             .when(shown, |d| {
+                let d = d.when_some(self.over, |d, backdrop| d.bg(backdrop));
                 let tip = label.clone();
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                     .child(match self.phase {

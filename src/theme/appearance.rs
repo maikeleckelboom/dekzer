@@ -157,20 +157,26 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Retain the requested hue while bringing interactive text above its contrast floor.
-fn readable(mut foreground: Hsla, background: Hsla) -> Hsla {
+/// Retain the requested hue while bringing interactive text above its contrast
+/// floor on every surface it sits on. The surfaces share one polarity, so the
+/// first decides whether the text lightens or darkens.
+fn readable(mut foreground: Hsla, surfaces: &[Hsla]) -> Hsla {
     let white = hex(0xffffff);
     let black = hex(0x000000);
-    let target = if contrast(white, background) > contrast(black, background) {
+    let target = if contrast(white, surfaces[0]) > contrast(black, surfaces[0]) {
         white
     } else {
         black
     };
-    for _ in 0..24 {
-        if contrast(foreground, background) >= 4.5 {
+    // Small steps stop just past the floor instead of overshooting it.
+    for _ in 0..96 {
+        if surfaces
+            .iter()
+            .all(|&surface| contrast(foreground, surface) >= 4.5)
+        {
             break;
         }
-        foreground = foreground.blend(target.opacity(0.15));
+        foreground = foreground.blend(target.opacity(0.05));
     }
     foreground
 }
@@ -305,21 +311,36 @@ impl AppearancePrefs {
             (Accent::Rose, true) => hex(0x874760),
         };
         let contrast = self.contrast.emphasis();
-        m.text_muted = match contrast {
-            Emphasis::Quiet => m.text_muted.blend(m.canvas.opacity(0.12)),
-            Emphasis::Strong => m.text_muted.blend(m.text.opacity(0.35)),
-            Emphasis::Standard => m.text_muted,
-        };
-        if self.tone == Tone::Custom || contrast != Emphasis::Standard {
-            m.text = readable(m.text, m.canvas);
-            m.text_muted = readable(m.text_muted, m.canvas);
-            m.text_faint = readable(m.text_faint, m.canvas);
+        // Soft quiets both secondary tiers alike, so faint text never reads
+        // stronger than secondary text.
+        match contrast {
+            Emphasis::Quiet => {
+                m.text_muted = m.text_muted.blend(m.canvas.opacity(0.12));
+                m.text_faint = m.text_faint.blend(m.canvas.opacity(0.12));
+            }
+            Emphasis::Strong => m.text_muted = m.text_muted.blend(m.text.opacity(0.35)),
+            Emphasis::Standard => {}
         }
         if self.tone == Tone::Custom || self.accent == Accent::Custom {
-            m.accent = readable(m.accent, m.canvas);
+            m.accent = readable(m.accent, &[m.canvas]);
         }
-        m.on_accent = readable(m.on_accent, m.accent);
+        m.on_accent = readable(m.on_accent, &[m.accent]);
         m.selected = m.accent.opacity(0.15 * contrast.factor());
+        // Text keeps its floor on every surface it sits on, the selected row
+        // included: Porcelain's chrome is darker than its canvas.
+        let surfaces = [
+            m.canvas,
+            m.chrome,
+            m.transport,
+            m.raised,
+            m.canvas.blend(m.selected),
+        ];
+        m.text = readable(m.text, &surfaces);
+        m.text_muted = readable(m.text_muted, &surfaces);
+        m.text_faint = readable(m.text_faint, &surfaces);
+        if self::contrast(m.text_faint, m.canvas) > self::contrast(m.text_muted, m.canvas) {
+            m.text_faint = m.text_muted;
+        }
         m.line = match contrast {
             Emphasis::Quiet => m.canvas.blend(m.line.opacity(0.65)),
             Emphasis::Strong => m.line.blend(m.text.opacity(0.18)),
@@ -1014,9 +1035,13 @@ fn theme_cards(saved: Saved) -> SettingItem {
                         ),
                 ),
             };
+            // The pictures narrow with a narrow window and keep their height.
             row = row.child(
                 Button::new(("theme", ix))
                     .ghost()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(CARD_WIDTH + 8.))
                     .h_auto()
                     .p(px(4.))
                     .rounded(px(super::size::radius() + 4.))
@@ -1026,11 +1051,12 @@ fn theme_cards(saved: Saved) -> SettingItem {
                     .when(chosen, |b| b.bg(transparent_black()))
                     .child(
                         v_flex()
+                            .w_full()
                             .gap(px(8.))
                             .items_center()
                             .child(
                                 div()
-                                    .w(px(CARD_WIDTH))
+                                    .w_full()
                                     .h(px(CARD_HEIGHT))
                                     .rounded(px(super::size::radius() + 2.))
                                     .overflow_hidden()
@@ -1199,7 +1225,11 @@ fn preset_controls(registry: &mut Registry, saved: Saved) {
             SettingField::render(move |_, _, _| {
                 let load = saved.clone();
                 let reset = saved.clone();
+                // In a narrow window the actions wrap at the trailing edge
+                // instead of running past the sheet.
                 h_flex()
+                    .flex_wrap()
+                    .justify_end()
                     .gap(px(6.))
                     .child(
                         Button::new("save-appearance")
@@ -1314,6 +1344,54 @@ mod tests {
         }
         std::fs::write(&file, vec![b' '; 16385]).unwrap();
         assert!(Preset::load(&file).is_err());
+    }
+
+    #[test]
+    fn designed_palettes_keep_readable_ordered_text_on_every_surface() {
+        use super::Contrast;
+        for light in [false, true] {
+            for choice in [Contrast::Soft, Contrast::Standard, Contrast::High] {
+                for tone in [Tone::Neutral, Tone::Slate, Tone::Warm] {
+                    for accent in [Accent::Steel, Accent::Sage, Accent::Amber, Accent::Rose] {
+                        let m = AppearancePrefs {
+                            contrast: choice,
+                            tone,
+                            accent,
+                            ..Default::default()
+                        }
+                        .materials(light, Backdrop::Solid);
+                        let case = format!(
+                            "{light} {choice:?} {tone:?} {accent:?} muted {:.2} faint {:.2} selected {:.2}/{:.2}",
+                            contrast(m.text_muted, m.canvas),
+                            contrast(m.text_faint, m.canvas),
+                            contrast(m.text_muted, m.canvas.blend(m.selected)),
+                            contrast(m.text_faint, m.canvas.blend(m.selected)),
+                        );
+                        for surface in [
+                            m.canvas,
+                            m.chrome,
+                            m.transport,
+                            m.raised,
+                            m.canvas.blend(m.selected),
+                        ] {
+                            for text in [m.text, m.text_muted, m.text_faint] {
+                                assert!(contrast(text, surface) >= 4.5, "{case}");
+                            }
+                        }
+                        assert!(
+                            contrast(m.text, m.canvas) > contrast(m.text_muted, m.canvas),
+                            "{case}"
+                        );
+                        assert!(
+                            contrast(m.text_muted, m.canvas) >= contrast(m.text_faint, m.canvas),
+                            "{case}"
+                        );
+                        assert!(contrast(m.accent, m.canvas) >= 4.5, "{case}");
+                        assert!(contrast(m.on_accent, m.accent) >= 4.5, "{case}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

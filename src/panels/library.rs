@@ -724,8 +724,13 @@ impl LibraryPanel {
             let view = Location::Library(Some(id));
             // A collection is a folder on disk: one that cannot be reached
             // says so in place of its identity.
+            // Its own work shows over its tile, taking nothing from its name.
             let art = if c.online {
                 self.identity(Subject::Collection(id), rows.len(), window, cx)
+                    .relative()
+                    .children(status.filter(|_| scanning).and_then(|status| {
+                        status.tile_activity(("collection-activity", id as usize), m.control)
+                    }))
             } else {
                 identity::unavailable(ART, cx)
             };
@@ -738,9 +743,6 @@ impl LibraryPanel {
                 &m,
             )
             .when(!c.online, |d| d.opacity(0.45))
-            .when_some(status.filter(|_| scanning), |d, status| {
-                d.child(status.activity(("collection-activity", id as usize)))
-            })
             .when_some(tip, |d, tip| {
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             });

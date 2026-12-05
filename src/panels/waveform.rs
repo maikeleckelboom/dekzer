@@ -933,10 +933,16 @@ impl Waveform {
                             })),
                     )
                 })
-                .children(
-                    working
-                        .map(|label| crate::activity::Activity::running("waveform-detail", label)),
-                )
+                // Detail work has a place of its own beside the span, so
+                // nothing in the header moves when it starts or ends.
+                .child(match working {
+                    Some(label) => crate::activity::Activity::running("waveform-detail", label)
+                        .into_any_element(),
+                    None => div()
+                        .size(px(crate::activity::SIZE))
+                        .flex_shrink_0()
+                        .into_any_element(),
+                })
                 .child(self.zoom_control(title, cx)),
         )
     }

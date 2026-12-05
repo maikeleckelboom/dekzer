@@ -10,7 +10,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable,
+        Icon,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -298,8 +298,7 @@ impl Instrument {
         let config = self.config;
         let label = format!("{} settings", config.title());
         let this = cx.weak_entity();
-        let button = super::header::icon_button("instrument-settings")
-            .xsmall()
+        let button = super::header::tab_action("instrument-settings")
             .icon(Icon::new(IconName::SlidersHorizontal))
             .accessibility_label(label.clone())
             .tooltip(label)
@@ -313,8 +312,7 @@ impl Instrument {
             .child(header.space())
             .when(matches!(config, Config::Spectral(_)), |row| {
                 row.child(
-                    super::header::icon_button("history-freeze")
-                        .xsmall()
+                    super::header::tab_action("history-freeze")
                         .icon(Icon::new(if self.frozen {
                             IconName::Play
                         } else {

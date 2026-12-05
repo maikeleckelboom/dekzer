@@ -329,6 +329,9 @@ impl Render for SettingsView {
                 div().flex_1().min_h_0().child(
                     Settings::new(("settings", self.opening))
                         .sidebar_width(px(220.))
+                        // Narrow windows shrink the navigation, never below
+                        // a page name and its disclosure.
+                        .sidebar_size_range(px(200.)..px(360.))
                         .default_selected_index(SelectIndex {
                             page_ix: page,
                             group_ix: None,

@@ -153,8 +153,14 @@ impl Waveform {
                 .into_any_element();
         }
         let m = *materials(cx);
-        // The span across the waveform, read like a dimension: arrows to
-        // both edges, then the duration. Clicking it types an exact one.
+        // The span along the time axis, read like a dimension: arrows to
+        // both edges in the axis's direction, then the duration. Clicking
+        // it types an exact one.
+        let along = if self.settings.vertical {
+            IconName::MoveVertical
+        } else {
+            IconName::MoveHorizontal
+        };
         let control = h_flex()
             .id("waveform-zoom")
             .track_focus(&self.zoom_focus)
@@ -184,7 +190,7 @@ impl Waveform {
                 }
             }))
             .child(
-                Icon::new(IconName::MoveHorizontal)
+                Icon::new(along)
                     .size(px(crate::theme::size::ICON_SMALL))
                     .text_color(m.text_faint),
             )

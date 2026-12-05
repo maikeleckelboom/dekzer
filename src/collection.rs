@@ -386,7 +386,7 @@ impl Discs {
                 if !c.online {
                     ("Not available".into(), false, None)
                 } else {
-                    // While indexing, the extent grows beside the indicator.
+                    // While indexing, the extent grows as the tile shows the work.
                     let status = c.status.filter(|_| catalog.is_scanning(id));
                     let extent = if c.root.tracks == 0 && status.is_some() {
                         String::new()
@@ -1299,6 +1299,10 @@ impl TableDelegate for Discs {
                     .unwrap_or_else(|| (String::new(), true, None));
                 let identity = if online {
                     crate::artwork::identity::tile(link.subject(), SHELF_COVER, window, cx)
+                        .relative()
+                        .children(status.and_then(|status| {
+                            status.tile_activity(("shelf-activity", r), m.control)
+                        }))
                 } else {
                     crate::artwork::identity::unavailable(SHELF_COVER, cx)
                 };
@@ -1319,21 +1323,13 @@ impl TableDelegate for Discs {
                                     .child(title),
                             )
                             .child(
-                                gpui_kit::component::h_flex()
+                                div()
                                     .min_w_0()
-                                    .gap(px(6.))
-                                    .when_some(status, |d, status| {
-                                        d.child(status.activity(("shelf-activity", r)))
-                                    })
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(crate::theme::size::text_small()))
-                                            .text_color(m.text_muted)
-                                            .font_features(crate::theme::number_features())
-                                            .child(detail),
-                                    ),
+                                    .truncate()
+                                    .text_size(px(crate::theme::size::text_small()))
+                                    .text_color(m.text_muted)
+                                    .font_features(crate::theme::number_features())
+                                    .child(detail),
                             ),
                     );
             }

@@ -89,6 +89,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         Pipette,
         MoveHorizontal,
+        MoveVertical,
         ArrowLeft
     ]
 );

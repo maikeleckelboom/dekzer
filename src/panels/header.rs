@@ -17,8 +17,9 @@ use gpui_kit::{
 /// Which part of a header's free space a drag target fills.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DragZone {
-    /// The grip beside a panel that names itself through its controls. It
-    /// stands in for the panel's tab, for the pointer and the keyboard.
+    /// The grip beside a panel that names itself through its controls in
+    /// the window's top row, where its free space is the caption. It stands
+    /// in for the panel's tab, for the pointer and the keyboard.
     Grip,
     /// Free space away from the window's top edge, which also moves the panel.
     Fill,
@@ -37,7 +38,8 @@ pub struct HeaderContext {
     /// The header is in the window's top row, where free space is caption.
     pub caption: bool,
     pub drag: Option<DragSpace>,
-    /// The panel names itself, so a grip beside its controls moves it.
+    /// The panel names itself in the window's top row, so a grip beside its
+    /// controls moves it.
     pub grip: bool,
     /// The group's Add Panel button, when the header itself places it.
     pub add: Option<AddPanel>,
@@ -150,6 +152,26 @@ pub(super) fn icon_button(id: &'static str) -> Button {
         .ghost()
         .size(px(crate::theme::metrics().icon_button))
         .key_context("PanelIconButton")
+}
+
+/// The side of Kit's extra-small button, which a tab action uses.
+const TAB_ACTION: f32 = 20.;
+
+/// An icon action that shares its group's tab strip with the tabs, as an
+/// analyzer's settings do. It is smaller than a header action, and the
+/// strip reserves exactly its width.
+pub(super) fn tab_action(id: &'static str) -> Button {
+    icon_button(id).xsmall()
+}
+
+/// The room `count` [`tab_action`]s take after the tabs: each with the
+/// controls' gap before it, and the controls' trailing inset.
+pub fn tab_action_room(count: usize) -> f32 {
+    if count == 0 {
+        0.
+    } else {
+        count as f32 * (TAB_ACTION + size::GAP) + size::INSET - 6.
+    }
 }
 
 /// What the panel shows, such as its view or measurement.

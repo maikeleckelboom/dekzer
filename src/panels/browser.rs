@@ -28,7 +28,7 @@ use gpui_kit::{
     *,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.browser",
@@ -594,6 +594,8 @@ impl PanelContent for BrowserPane {
 const BAR_INSET: f32 = 6.;
 /// The space between neighboring toolbar controls.
 const CONTROL_GAP: f32 = 2.;
+/// The space around work in progress in the toolbar's free space.
+const ACTIVITY_INSET: f32 = 6.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
 const PICKER_PADDING: f32 = 8.;
@@ -838,17 +840,23 @@ impl Browser {
         let selection = views.selection();
         // The grip and Add Panel follow the location when the pane shows no tab.
         let leading = px(header.leading_room());
-        // Work in progress sits beside the controls it does not displace.
-        let activity = activity(self, cx);
-        let busy = if activity.is_some() {
-            px(crate::activity::SIZE + CONTROL_GAP)
-        } else {
-            px(0.)
-        };
         let layout = ToolbarLayout::new(
-            (width - leading - busy).max(px(0.)),
+            (width - leading).max(px(0.)),
             selection.map(|selected| selected.width(window)),
         );
+        // Work on the listed rows rests at the end of the free space after
+        // the location. It is drawn over that space, so it takes no width
+        // from the location or the controls, and it waits for room there.
+        // An empty view shows the work in place of its rows instead.
+        let free = window
+            .use_keyed_state(("browser-free-space", browser.entity_id()), cx, |_, _| {
+                Rc::new(Cell::new(px(0.)))
+            })
+            .read(cx)
+            .clone();
+        let activity = activity(self, cx)
+            .filter(|_| self.listed_rows(cx) > 0)
+            .filter(|_| free.get() - leading >= px(crate::activity::SIZE + 2. * ACTIVITY_INSET));
         if let Some(address) = self.address.as_ref().and_then(WeakEntity::upgrade) {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
@@ -883,9 +891,27 @@ impl Browser {
                     .items_center()
                     .children(address),
             )
-            .child(header.space().min_w(leading + px(ADDRESS_GAP)))
-            .when_some(activity, |bar, activity| {
-                bar.child(div().flex_shrink_0().mr(px(CONTROL_GAP)).child(activity))
+            .child({
+                let free = free.clone();
+                header
+                    .space()
+                    .min_w(leading + px(ADDRESS_GAP))
+                    .relative()
+                    .when_some(activity, |space, activity| {
+                        // The indicator's spot belongs to it, not to the
+                        // window caption or the panel drag beneath.
+                        space.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(px(ACTIVITY_INSET))
+                                .flex()
+                                .items_center()
+                                .child(div().occlude().child(activity)),
+                        )
+                    })
+                    .on_prepaint(move |bounds, _, _| free.set(bounds.size.width))
             })
             .child(
                 h_flex()

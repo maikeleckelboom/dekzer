@@ -11,7 +11,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, Sizable,
+        Icon,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
@@ -232,8 +232,7 @@ impl Spectrum {
         let entity = cx.weak_entity();
         let s = self.settings;
         super::header::controls().child(header.space()).child(
-            super::header::icon_button("spectrum-settings")
-                .xsmall()
+            super::header::tab_action("spectrum-settings")
                 .icon(Icon::new(IconName::SlidersHorizontal))
                 .accessibility_label("Spectrum settings")
                 .tooltip("Spectrum settings")
