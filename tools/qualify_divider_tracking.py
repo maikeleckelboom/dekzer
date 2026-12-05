@@ -82,21 +82,26 @@ def motion_result(path, inputs, end):
 
 
 def painted_trace(hwnd, scale, output):
-    """Read the Waveform tab's leading edge in a raw window capture before enabling UIA."""
+    """Read the Waveform pane's leading edge in a raw window capture before enabling UIA."""
     frame = W.RECT()
     if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
         raise C.WinError()
 
     def seam(image):
-        # Above the label, the selected tab surface interrupts the tab well.
-        # Only Waveform has a tab start in the right half of this fixture.
-        row = np.asarray(image)[round(53 * scale)].astype(int)
-        well = row[-round(18 * scale)]
-        on_tab = np.any(row != well, axis=1)
-        changes = np.diff(on_tab.astype(int), prepend=0, append=0)
-        runs = zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1))
-        return next((int(left) for left, right in runs
-                     if len(row) * 0.45 < left < len(row) * 0.72 and right - left > 75 * scale), None)
+        # The panes share one surface and a thin line parts them. In the
+        # window's top row, above the headers' labels, only the line between
+        # the Music Browser and Waveform panes lies in the middle of this
+        # fixture.
+        row = np.asarray(image)[round(6 * scale)].astype(int)
+        colors, counts = np.unique(row, axis=0, return_counts=True)
+        surface = colors[np.argmax(counts)]
+        marked = np.any(row != surface, axis=1)
+        changes = np.diff(marked.astype(int), prepend=0, append=0)
+        runs = [(int(left), int(right)) for left, right in
+                zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1))
+                if len(row) * 0.45 < left < len(row) * 0.72]
+        lines = [left for left, right in runs if right - left <= 4 * scale]
+        return lines[0] if len(runs) == 1 and lines else None
 
     deadline = time.monotonic() + 5
     while True:
@@ -106,7 +111,7 @@ def painted_trace(hwnd, scale, output):
             break
         if time.monotonic() >= deadline:
             first.save(output / "missing-seam.png")
-            raise RuntimeError("Waveform tab edge missing from native capture")
+            raise RuntimeError("Waveform pane edge missing from native capture")
     first.save(output / "press.png")
     start = W.POINT(frame.left + initial, frame.top + round(175 * scale))
     native.mouse(hwnd, 0x200, start, 0)
@@ -139,9 +144,9 @@ def painted_trace(hwnd, scale, output):
     return samples, motion
 
 
-def default_sidebars(exe, profile, scale):
+def default_docks(exe, profile, scale):
     # No layout in this disposable profile yet. The default has two explicit
-    # sidebars and a center slot with no saved size.
+    # docks and a center slot with no saved size.
     with patch.dict(os.environ, {"__COMPAT_LAYER": "DPIUNAWARE"} if scale == "100" else {}):
         process = launch(exe, profile)
     try:
@@ -149,9 +154,13 @@ def default_sidebars(exe, profile, scale):
         physical = max(native.user32.GetDpiForWindow(hwnd), native.SYSTEM_DPI) / 96
         rows = native.named_controls(hwnd)
         viewport = control(rows, "Workspace panels", "Group")
+        # The browser's pane begins at its identity handle, just before its
+        # location in the same header.
         location = control(rows, "Location", "Group")
+        handle = max((r for r in rows if r["kind"] == "TabItem" and r["x"] < location["x"]
+                      and abs(r["y"] - location["y"]) < 20 * physical), key=lambda r: r["x"])
         queue = control(rows, "Queue", "TabItem")
-        left = (location["x"] - viewport["x"]) / physical - 6
+        left = (handle["x"] - viewport["x"]) / physical
         right = (viewport["x"] + viewport["width"] - queue["x"]) / physical
         return {"left": round(left, 2), "right": round(right, 2)}
     finally:
@@ -160,7 +169,7 @@ def default_sidebars(exe, profile, scale):
 
 def journey(exe, fixture, output, scale):
     root, expanded = native.seed(fixture, output / "profile")
-    initial = default_sidebars(exe, output / "profile", scale)
+    initial = default_docks(exe, output / "profile", scale)
     layout = native.workspaces(root, expanded)["analysis"]
     stages = output / "stages.csv"
     playback = output / "playback.csv"
@@ -170,10 +179,10 @@ def journey(exe, fixture, output, scale):
     with patch.dict(os.environ, env):
         process = native.launch(exe, output / "profile", layout, scale)
     motion = None
-    result = {"traces": [], "default_sidebar_widths": initial}
+    result = {"traces": [], "default_dock_widths": initial}
     failures = []
     if abs(initial["left"] - 232) > 2 or abs(initial["right"] - 300) > 2:
-        failures.append("default sidebar allocation")
+        failures.append("default dock allocation")
 
     def save():
         (output / "tracking.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -238,16 +247,19 @@ def journey(exe, fixture, output, scale):
 
         before = seams()
         trace("slow, off-center grip", "Waveform", "x", [1, 6, 22, -18, 25, 0], grip=-2)
-        # Library and the mixed Browser column form the left side of this handle.
-        floor = row("Library")["x"] + round((168 + 294) * physical)
+        # The mixed Browser column forms the left side of this handle. The
+        # left dock keeps its width, so the column stops at the Music
+        # Browser's minimum from its own leading edge.
+        floor = row("Reference Library")["x"] + round(298 * physical)
         trace("multi-slot reversal", "Waveform", "x", [-35, [-120, -220, -260, -260], -290, -310, -260, -35, 0], floor=floor)
         trace("nested burst", "Spectrogram", "y", [[8, 40, -25, 32], [-22, 18, 0]])
         trace("nested horizontal", "Stereo Field", "x", [12, -32, 40, 0], grip=2)
-        wave_floor = row("Waveform")["y"] + round(144 * physical)
+        # Waveform's content minimum below the 40 px Standard header.
+        wave_floor = row("Waveform")["y"] + round((108 + 40) * physical)
         trace("nested vertical minimum", "Spectrogram", "y", [-90, -140, -165, -90, 0], floor=wave_floor)
-        click(process, "Hide left sidebar")
+        click(process, "Hide Left Dock")
         trace("hidden leading sibling", "Waveform", "x", [12, 55, -30, 55, 0])
-        click(process, "Show left sidebar")
+        click(process, "Show Left Dock")
         after = seams()
         result["round_trip_max_px"] = max(abs(a - b) for p, q in zip(before, after) for a, b in zip(p, q))
         if result["round_trip_max_px"] > 2:
@@ -262,12 +274,12 @@ def journey(exe, fixture, output, scale):
         trace("nested split in scrolled dock", "Spectrogram", "y", [4, 30, -14, 28, 0])
         # Save a deliberate edit with a sibling hidden and both axes constrained.
         native.resize(hwnd, 1440, 900)
-        click(process, "Hide left sidebar")
-        trace("edit with hidden sidebar", "Waveform", "x", [4, 28, 49])
+        click(process, "Hide Left Dock")
+        trace("edit with hidden dock", "Waveform", "x", [4, 28, 49])
         hidden_edge = row("Waveform")["x"]
-        click(process, "Show left sidebar")
+        click(process, "Show Left Dock")
         saved_seams = seams()
-        click(process, "Hide left sidebar")
+        click(process, "Hide Left Dock")
         native.resize(hwnd, 720, 460)
         result["playing_after"] = native.playing(hwnd)
         if not result["playing_after"]:
@@ -295,9 +307,9 @@ def journey(exe, fixture, output, scale):
     try:
         hwnd = wait_for(process)
         native.resize(hwnd, 1440, 900)
-        wait_for(process, "Show left sidebar")
+        wait_for(process, "Show Left Dock")
         result["hidden_restart_error_px"] = row("Waveform")["x"] - hidden_edge
-        click(process, "Show left sidebar")
+        click(process, "Show Left Dock")
         result["shown_restart_error_px"] = max(abs(a - b) for p, q in zip(saved_seams, seams()) for a, b in zip(p, q))
     finally:
         close(process)
