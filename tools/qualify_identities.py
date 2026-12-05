@@ -33,7 +33,7 @@ def layout(playlist):
     overview = tabs(panel("browser", 1, current=dict(location="Playlists", mode="tracks", query="")))
     page = tabs(panel("browser", 4, current=dict(location=dict(Playlist=playlist), mode="tracks", query="")))
     center = dict(panel_name="StackPanel",
-                  children=[tabs(panel("library", 2), panel("locations", 3)), overview, page],
+                  children=[tabs(panel("library", 2), panel("files", 3)), overview, page],
                   info=dict(stack=dict(axis=0, sizes=[260, 520, 700])))
     return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=4),
                 window=dict(close_to_tray=False),

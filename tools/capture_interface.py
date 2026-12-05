@@ -1,6 +1,6 @@
 """Capture Dekzer's navigation surfaces in a silent, private Windows desktop.
 
-Seeds a fresh fixture library and workspace, opens Library, Locations and a
+Seeds a fresh fixture library and workspace, opens Library, Files and a
 Music Browser side by side, and saves native captures of their rows,
 disclosures and hover states. Every input goes only to the window this run
 creates; playback stays silent and the listener's own profile is untouched.
@@ -182,7 +182,7 @@ def layout(root, sidebar, browser_width, mode="tree", expanded=None, location=No
     if expanded:
         current["tree_expanded"] = expanded
     sidebar_column = dict(panel_name="StackPanel",
-                          children=[tabs(panel("library", 2)), tabs(panel("locations", 3))],
+                          children=[tabs(panel("library", 2)), tabs(panel("files", 3))],
                           info=dict(stack=dict(axis=1, sizes=[360, 300])))
     browser = tabs(panel("browser", 1, current=current))
     center = dict(panel_name="StackPanel", children=[sidebar_column, browser],
@@ -229,7 +229,7 @@ def capture_states(process, output, prefix, results):
         hover(hwnd, heading[0] + heading[2] - round(60 * dpi / 96), heading[1] + heading[3] // 2)
         time.sleep(0.3)
         screenshot(hwnd, output / f"{prefix}library-heading-hover.png")
-    # A Locations place opened beside the others.
+    # A Files place opened beside the others.
     places = [label for label in ("Music", "Home", "Desktop", "Documents") if try_rect(hwnd, label)]
     results[f"{prefix}places"] = places
     if places:
@@ -238,7 +238,7 @@ def capture_states(process, output, prefix, results):
             x = rect[0] + rect[2] // 2 if rect[2] < 40 * dpi / 96 else rect[0] - round(30 * dpi / 96)
             hover(hwnd, x, rect[1] + rect[3] // 2)
             time.sleep(0.3)
-            screenshot(hwnd, output / f"{prefix}locations-chevron-hover.png")
+            screenshot(hwnd, output / f"{prefix}files-chevron-hover.png")
     hover(hwnd, 5, 5)
     if not prefix:
         results["accessibility"] = accessibility(hwnd, list(rects))

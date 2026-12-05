@@ -102,7 +102,7 @@ pub(crate) fn reveal_items(
         .into_iter()
         .chain([
             (Destination::Library, "Show in Library"),
-            (Destination::Locations, "Show in Locations"),
+            (Destination::Files, "Show in Files"),
         ]);
     for (destination, label) in destinations {
         let (player, track) = (player.clone(), track.clone());

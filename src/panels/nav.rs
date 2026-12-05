@@ -12,16 +12,16 @@ use std::path::PathBuf;
 
 /// Library destinations, playlists and section headings.
 pub const ROW: f32 = crate::theme::size::NAV_ROW;
-/// Each level of the Locations filesystem tree.
+/// Each level of the Files filesystem tree.
 pub const INDENT: f32 = 14.;
 
-/// A folder dragged from Locations: onto Library to add it there. Dragging
+/// A folder dragged from Files: onto Library to add it there. Dragging
 /// never moves or copies the folder itself.
 #[derive(Clone)]
 pub struct DraggedFolder {
     pub path: PathBuf,
     pub label: SharedString,
-    /// The Place it is, so Locations can reorder Places by dragging.
+    /// The Place it is, so Files can reorder Places by dragging.
     pub place: bool,
 }
 impl Render for DraggedFolder {

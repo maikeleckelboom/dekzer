@@ -1519,7 +1519,7 @@ impl Browser {
                         b.locate(
                             track,
                             library::DiscContext::Inferred,
-                            Destination::Locations,
+                            Destination::Files,
                             w,
                             cx,
                         );
@@ -1607,7 +1607,7 @@ impl Browser {
             let result = match result {
                 Err(error)
                     if !crate::store::is_canceled(&error)
-                        && matches!(dest, Destination::Current(_) | Destination::Locations) =>
+                        && matches!(dest, Destination::Current(_) | Destination::Files) =>
                 {
                     Ok(TrackSite::default())
                 }
@@ -1615,7 +1615,7 @@ impl Browser {
             };
             let physical = match &result {
                 Ok(site)
-                    if dest == Destination::Locations
+                    if dest == Destination::Files
                         || matches!(dest, Destination::Current(_))
                             && site.registration.is_none()
                             && site.in_scope.is_none()
@@ -1744,7 +1744,7 @@ impl Browser {
             w.push_notification("This entry is no longer in the playlist.", cx);
             return;
         }
-        if dest != Destination::Locations {
+        if dest != Destination::Files {
             if let Some(reg) = registration {
                 let (location, key) = match mode {
                     ViewMode::Tree => (Location::Library(Some(reg.root)), RowKey::Key(reg.track)),

@@ -1,9 +1,9 @@
-//! Locations: the file system. Every Place is the root of its own folder
+//! Files: the file system. Every Place is the root of its own folder
 //! hierarchy and expands in place, so the folders of Music appear under
 //! Music rather than in a second tree.
 //!
 //! The Places, their availability and the folder tree are shared state in
-//! [`Locations`]: closing the panel forgets nothing, and the tree follows
+//! [`Files`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
 use super::{
     Destination, PaneContent, PanelType, Router, Services,
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::disclosure::{Disclosure, VirtualFocus};
 
-/// A folder in the Locations tree.
+/// A folder in the Files tree.
 const ROW: f32 = crate::theme::size::ROW;
 use crate::{
     assets::FileIcon,
@@ -37,36 +37,36 @@ use gpui_kit::{
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
-    key: "dekzer.locations",
+    key: "dekzer.files",
     minimum_content: size(160., 104.),
-    title: "Locations",
+    title: "Files",
     instances: super::Instances::Single,
     home: super::Home::Leading,
     build: |services, _, window, cx| {
-        let panel = cx.new(|cx| LocationsPanel::new(services, window, cx));
+        let panel = cx.new(|cx| FilesPanel::new(services, window, cx));
         Rc::new(panel)
     },
 };
 
 /// The Places changed, or folders were opened or closed: save the workspace.
-pub struct LocationsChanged;
+pub struct FilesChanged;
 
 /// The Places and the folder tree beneath them.
-pub struct Locations {
+pub struct Files {
     pub places: Places,
     available: std::collections::HashMap<PathBuf, bool>,
     availability_task: Option<Task<()>>,
     _expansion: Subscription,
     pub folders: Entity<Folders>,
 }
-impl EventEmitter<LocationsChanged> for Locations {}
+impl EventEmitter<FilesChanged> for Files {}
 
-impl Locations {
+impl Files {
     pub fn new(saved: Option<PlacesState>, expanded: Vec<String>, cx: &mut Context<Self>) -> Self {
         let folders = cx.new(Folders::new);
         folders.update(cx, |f, _| f.restore_expanded(expanded));
         let expansion = cx.subscribe(&folders, |_, _, _: &ExpansionChanged, cx| {
-            cx.emit(LocationsChanged)
+            cx.emit(FilesChanged)
         });
         let mut this = Self {
             places: Places::restore(saved),
@@ -90,7 +90,7 @@ impl Locations {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.check_availability(cx);
         self.share_places(cx);
-        cx.emit(LocationsChanged);
+        cx.emit(FilesChanged);
         cx.notify();
     }
     /// Probes places off the interface thread; a sleeping network share must
@@ -147,8 +147,8 @@ struct PlaceRow {
     available: bool,
 }
 
-pub struct LocationsPanel {
-    model: Entity<Locations>,
+pub struct FilesPanel {
+    model: Entity<Files>,
     router: Entity<Router>,
     catalog: Entity<Catalog>,
     renaming: Option<(PathBuf, Entity<InputState>)>,
@@ -157,11 +157,11 @@ pub struct LocationsPanel {
     focus: FocusHandle,
 }
 
-impl LocationsPanel {
+impl FilesPanel {
     fn new(services: &Services, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model_subscription = cx.observe(&services.locations, |_, _, cx| cx.notify());
+        let model_subscription = cx.observe(&services.files, |_, _, cx| cx.notify());
         Self {
-            model: services.locations.clone(),
+            model: services.files.clone(),
             router: services.router.clone(),
             catalog: services.catalog.clone(),
             renaming: None,
@@ -365,7 +365,7 @@ impl LocationsPanel {
     }
     #[allow(clippy::too_many_arguments)]
     fn folder_menu(
-        model: Entity<Locations>,
+        model: Entity<Files>,
         router: Entity<Router>,
         catalog: Entity<Catalog>,
         root: PathBuf,
@@ -627,7 +627,7 @@ impl LocationsPanel {
     }
 }
 
-impl Render for LocationsPanel {
+impl Render for FilesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
         let menu_model = self.model.clone();
@@ -644,8 +644,8 @@ impl Render for LocationsPanel {
             }
         };
         v_flex()
-            .id("locations")
-            .key_context("Locations")
+            .id("files")
+            .key_context("Files")
             .track_focus(&self.focus)
             .size_full()
             .bg(m.chrome)
@@ -661,7 +661,7 @@ impl Render for LocationsPanel {
             )
             .child(
                 div()
-                    .id("locations-tree")
+                    .id("files-tree")
                     .flex_1()
                     .min_h_0()
                     .pb(px(6.))
@@ -686,7 +686,7 @@ impl Render for LocationsPanel {
     }
 }
 
-impl PaneContent for Entity<LocationsPanel> {
+impl PaneContent for Entity<FilesPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -280,7 +280,7 @@ mod tests {
             vec![
                 tabs(vec![
                     panel("dekzer.library", 1),
-                    panel("dekzer.locations", 2),
+                    panel("dekzer.files", 2),
                 ]),
                 tabs(vec![panel("dekzer.browser", 3)]),
                 tabs(vec![panel("dekzer.queue", 4), panel("dekzer.artwork", 5)]),

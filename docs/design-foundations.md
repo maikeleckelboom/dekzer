@@ -19,7 +19,7 @@ Comfortable is the default. It is generous enough for long listening sessions, w
 | Tab strips and panel headers | `HEADER` | 36 |
 | Content toolbars, such as the Music Browser's | `BAR` | 42 |
 | Table column headings | `HEADING` | 32 |
-| Table, tree, queue and Locations rows | `ROW` | 32 |
+| Table, tree, queue and Files rows | `ROW` | 32 |
 | Library destinations | `NAV_ROW` | 32 |
 | Library rows led by an identity | `nav::ART_ROW`, `nav::ART` | 40, 28 |
 | Standard control | `CONTROL` | 32 |
@@ -50,8 +50,8 @@ Three kinds of control share one visual language and differ by purpose:
 
 | Control | Purpose | Treatment |
 | --- | --- | --- |
-| Navigation sheets | Switch what a sidebar shows, such as Library and Locations | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
-| Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas. The browser that Library and Locations open into keeps a full-strength label while another panel has focus. |
+| Navigation sheets | Switch what a sidebar shows, such as Library and Files | The sheets share the strip's width equally. The selected sheet takes the sidebar's own surface and continues into it. Inactive sheets stay on the recess. |
+| Workspace tabs | Name, reorder and arrange panel instances | Text only, at natural widths, with a close button on hover. The label starts on the same edge as the panel's content below. The selected tab takes its panel's canvas. The browser that Library and Files open into keeps a full-strength label while another panel has focus. |
 | Scope choices | Choose what one surface presents, such as Track and Full CD, a history period or a release's CDs | Text only. The chosen scope is full-strength medium text; the others rest quietly. No fill, so a row of them reads as one control (`panels::header::scope_choice`). Enter and Space choose the focused scope; Space never reaches the global play and pause. |
 
 Tabs and sheets are flat, square blocks the full height of the strip, with medium-weight labels. A selected one takes its panel's surface and continues straight into it, with no rim, rounding or accent rule. Unselected ones rest on the recess. The selected tab of the panel the listener is working in has a full-strength label; another group's selected tab rests a step back. The pointer lifts an unselected tab halfway toward the surface it would take, across its whole block, so hover never outshines the selection. A workspace tab's close button shows only while the pointer is over the tab, selected or not, always in the same place; its space stays reserved so the label never moves. The tab menu, middle-click and Ctrl+W still close a tab. Keyboard focus outlines the tab inside a border it always reserves.
@@ -66,7 +66,7 @@ Collections and playlists lead with an identity: a 28 px tile, 4 px rounded, in 
 
 Section headings are 28 px, in the 12 px label size and semibold, and stand 18 px clear of the section above, so they read as labels for the rows below them rather than as rows. A heading's disclosure sits beside its title and its add button at the trailing edge. While a section is open, both appear with the pointer or keyboard focus; a collapsed section keeps its disclosure, which says so. Their space stays reserved, so the heading never shifts.
 
-Rows run the full width of the sidebar and are square, like tabs. The selected row takes the surface of the browser it opens in, as a selected tab takes its panel's, and its glyph and label brighten to full strength; there is no accent line or colored icon. Identities keep their own colors in every state. The pointer lifts a row halfway toward the selected surface. Locations uses the same selection for folders. [Playlist and collection identities](library-identities.md)
+Rows run the full width of the sidebar and are square, like tabs. The selected row takes the surface of the browser it opens in, as a selected tab takes its panel's, and its glyph and label brighten to full strength; there is no accent line or colored icon. Identities keep their own colors in every state. The pointer lifts a row halfway toward the selected surface. Files uses the same selection for folders. [Playlist and collection identities](library-identities.md)
 
 ## Menus
 
@@ -86,7 +86,7 @@ Each panel type declares its operating width and content height. The dock adds t
 | Panel | Minimum width × height including tabs, logical px | Space reserved for |
 | --- | --- | --- |
 | Music Browser | 294 × 178 | Interactive location, Filter, View and menu, with room for an open filter row, heading and recording |
-| Library / Locations | 168 × 140 / 160 × 140 | Destination or folder label, icon, disclosure and multiple rows |
+| Library / Files | 168 × 140 / 160 × 140 | Destination or folder label, icon, disclosure and multiple rows |
 | Queue / Queue History | 176 × 132 | Title and duration in a compact list |
 | Listening History / Listening Statistics | 272 × 276 / 224 × 200 | Wrapped period controls, search or rankings and result content |
 | Spectrogram / Spectrum / Stereo Field | 208 × 164 / 224 × 164 / 176 × 164 | Settings and measurement header above the plot |
@@ -122,7 +122,7 @@ The surfaces stay neutral graphite: `chrome` frames the window, `tab_well` reces
 ## Browsing direction
 
 - The current implementation of this direction is described in [Musical hierarchy](musical-hierarchy.md).
-- **Tree** gives the available width to the item name in a minimal hierarchical list. Use a disclosure for expandable rows, restrained indentation and contextual counts or durations. Remove permanent column headers and repetitive metadata. Keep lazy loading, virtualization, keyboard and range selection, drag and drop, expansion, exact reveal, scroll restoration and independent browser history. In Library, simplify verified musical relationships. In Locations, show the physical hierarchy. Matching titles alone cannot establish identity.
+- **Tree** gives the available width to the item name in a minimal hierarchical list. Use a disclosure for expandable rows, restrained indentation and contextual counts or durations. Remove permanent column headers and repetitive metadata. Keep lazy loading, virtualization, keyboard and range selection, drag and drop, expansion, exact reveal, scroll restoration and independent browser history. In Library, simplify verified musical relationships. In Files, show the physical hierarchy. Matching titles alone cannot establish identity.
 - **Tracks** provides a flat track table by default, with optional grouping. Preserve configured column order, widths, pinning, sorting, filtering, selection, contextual playback order and each browser’s saved choices. A released column divider stays in place at the same pane width, including while the table scrolls horizontally. Title, Artist and Album still share spare room and can give way as the pane narrows. Only visible waveform rows request work. Browsers share committed previews for the catalog’s known audio revision and exact track interval. Returning to a view or changing its layout can reuse the same preview. [Waveform preview delivery](waveform-preview-delivery.md)
 - **Playlists** and **Collections** list each identity at the Releases list's artwork size beside its name and contents, without a column heading. A playlist page leads with its identity, name, contents and Play Playlist, and compacts in a short pane; collections keep their toolbar and breadcrumb. [Identities](library-identities.md)
 - **Releases** centers artwork, release and artist identity, contextual playback actions and a clear disc-to-track hierarchy. Multi-disc releases and CUE chapters keep stable navigation and playback identities. A release and its CDs are one surface with a scope: **All CDs** or one CD, chosen beneath the actions. A wide page keeps the identity in a column beside the tracks; a narrow page leads the tracks with it. [Browser contracts](unified-music-browser.md) · [Releases](releases.md#browsing)
@@ -152,7 +152,7 @@ The optional Analysis column shows each catalog track’s state in its row: not 
 
 | Agreement | Current runtime | Accepted direction |
 | --- | --- | --- |
-| Files naming | The filesystem panel and reveal actions use Locations. Places supply roots within that panel. | Use **Files** for the filesystem surface and its reveal actions. Preserve Places as the saved roots. |
+| Files naming | The filesystem panel and reveal actions use Files. Places supply roots within that panel. | Implemented, including restoration of open and closed panel instances. |
 | Collection display names | The catalog stores a collection name and initializes it from the registered folder. The Library has no collection rename control. | Let listeners edit the collection's display name independently of its folder name and path. Use the same display name across Library and Music Browser. |
 | Empty sections | Library section actions appear on hover or keyboard focus. | Keep an actionable empty section visible and offer its relevant create or add action in context. |
 | Semantic Tree | The current Tree uses virtualized rows and a configurable table layout. The indexed tree already groups verified releases and discs. | Present a name-first hierarchy with disclosures and contextual metadata. Keep physical folders in Files and verified release, disc and track relationships in Library. Preserve keyboard navigation, selection and reveal. |

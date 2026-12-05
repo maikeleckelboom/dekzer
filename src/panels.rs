@@ -14,7 +14,7 @@
 //! 4. **Panel-local state**: navigation, scroll and view
 //!    settings, owned by the instance's [`PaneContent`] and saved with it.
 //! 5. **Shared state** ([`Services`]): the catalog, playback and queue, and the
-//!    Locations tree. Closing or moving a panel never touches it.
+//!    Files tree. Closing or moving a panel never touches it.
 //!
 //! Adding a panel type is a new module with a `PanelType` and a
 //! [`PaneContent`] implementation, plus one line in [`TYPES`]. The workspace
@@ -25,7 +25,7 @@ pub mod header;
 mod instruments;
 pub mod library;
 pub(crate) mod listening;
-pub mod locations;
+pub mod files;
 pub mod nav;
 pub(crate) mod preparation;
 pub mod queue;
@@ -113,7 +113,7 @@ impl PartialEq for PanelType {
 pub static TYPES: &[&PanelType] = &[
     &browser::TYPE,
     &library::TYPE,
-    &locations::TYPE,
+    &files::TYPE,
     &queue::QUEUE,
     &queue::HISTORY,
     &preparation::TYPE,
@@ -184,7 +184,7 @@ pub trait PaneContent: 'static {
     /// A displayed tab in a visible window can run its presentation work.
     /// Analysis and animations can pause between these edges.
     fn set_presented(&self, presented: bool, cx: &mut App) {}
-    /// A folder dragged from Locations onto this panel's tab.
+    /// A folder dragged from Files onto this panel's tab.
     fn accepts_folder(&self) -> bool {
         false
     }
@@ -581,7 +581,7 @@ pub struct Services {
     pub player: Entity<Player>,
     pub(crate) wave_motion: waveform::Motion,
     pub catalog: Entity<Catalog>,
-    pub locations: Entity<locations::Locations>,
+    pub files: Entity<files::Files>,
     pub router: Entity<Router>,
 }
 

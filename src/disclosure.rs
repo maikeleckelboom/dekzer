@@ -1,5 +1,5 @@
 //! The expand and collapse control shared by Library section headings, the
-//! Locations tree and the Music Browser Tree. Each surface places it where
+//! Files tree and the Music Browser Tree. Each surface places it where
 //! its composition needs it; its size, chevron, materials, accessibility and
 //! event handling are the same everywhere.
 use crate::row_icon_button;

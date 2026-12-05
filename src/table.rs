@@ -3192,12 +3192,12 @@ impl TableDelegate for MusicTable {
         .separator()
         .when_some(prepare, |menu, p| p.items(menu, window, cx))
         .item(
-            PopupMenuItem::new("Reveal in Folder").on_click(move |_, window, cx| {
+            PopupMenuItem::new("Show in Files").on_click(move |_, window, cx| {
                 let _ = browser.update(cx, |b, cx| {
                     b.locate(
                         track.clone(),
                         crate::library::DiscContext::Inferred,
-                        crate::browser::Destination::Locations,
+                        crate::browser::Destination::Files,
                         window,
                         cx,
                     );

@@ -11,7 +11,7 @@ Every playlist and collection carries an identity, drawn from its own music unle
 - **Selection.** The selected row keeps the browser's surface; its glyph and label brighten. The accent color left the selected glyph: color now comes from artwork and from symbols the listener tints.
 - **Identity size.** Natively compared at 24, 28 and 32 logical pixels in 36, 40 and 44 px rows. At 24 a four-cover mosaic stops reading as four covers; at 32 the list loosens without showing more. 28 px in 40 px rows was kept. Destination rows stay 32 px. [Comparison](evidence/sidebar-identities/identity-sizes.webp)
 - **Section headings.** While a section is open, its disclosure and add button appear with the pointer or keyboard focus; a collapsed section keeps its disclosure. Space stays reserved, so nothing shifts. Focused, they are operated by Space and Enter without the pointer.
-- **Tabs.** Library and Locations were evaluated and left unchanged.
+- **Tabs.** Library and Files were evaluated and left unchanged.
 
 ### Playlists and Collections lists
 

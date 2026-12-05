@@ -626,7 +626,7 @@ fn tab(
         .items_center()
         .text_size(px(crate::theme::size::TEXT))
         .font_weight(FontWeight::MEDIUM)
-        // The browser that Library and Locations open into keeps a
+        // The browser that Library and Files open into keeps a
         // full-strength label while the listener works elsewhere.
         .text_color(match (selected, sheet) {
             (true, true) => m.text,
