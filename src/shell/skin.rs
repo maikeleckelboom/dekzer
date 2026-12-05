@@ -51,6 +51,9 @@ const TAB_END: f32 = 6.;
 const HANDLE: f32 = 22.;
 /// The space between a pane's identity and its controls.
 const IDENTITY_GAP: f32 = 4.;
+/// The least room beside a pane's identity for its controls. With less,
+/// they take a row of their own below it, as below a strip of tabs.
+const CONTROLS_ROOM: f32 = 100.;
 
 /// How a panel's tab is presented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,9 @@ pub struct SkinState {
     dwell: RefCell<Dwell<PanelId>>,
     /// The width of each group's content, as last painted.
     widths: RefCell<HashMap<NodeId, Pixels>>,
+    /// The panes of one panel whose controls take a row of their own, as
+    /// their header's last layout decided.
+    own_row: RefCell<HashSet<NodeId>>,
     /// The layout nodes in the docks, whose panels rest on the chrome
     /// surface. The workspace keeps this current with the layout.
     docked: RefCell<HashSet<NodeId>>,
@@ -127,6 +133,7 @@ impl SkinState {
             workspace,
             dwell: RefCell::new(Dwell::default()),
             widths: RefCell::default(),
+            own_row: RefCell::default(),
             docked: RefCell::default(),
             top: RefCell::default(),
             center_empty: Cell::new(false),
@@ -194,6 +201,28 @@ impl SkinState {
         self.widths
             .borrow_mut()
             .retain(|node, _| nodes.contains(node));
+        self.own_row
+            .borrow_mut()
+            .retain(|node| nodes.contains(node));
+    }
+    fn controls_own_row(&self, node: NodeId) -> bool {
+        self.own_row.borrow().contains(&node)
+    }
+    /// Returns whether the decision changed.
+    fn set_controls_own_row(&self, node: NodeId, own_row: bool) -> bool {
+        let mut rows = self.own_row.borrow_mut();
+        if own_row {
+            rows.insert(node)
+        } else {
+            rows.remove(&node)
+        }
+    }
+    /// The width a row of controls below a pane's header may take.
+    fn row_width(&self, node: NodeId) -> Option<f32> {
+        self.widths
+            .borrow()
+            .get(&node)
+            .map(|w| f32::from(*w) - crate::theme::size::INSET)
     }
     /// An item dragged over `panel`'s tab: open the tab once it rests there.
     /// Hovering alone never changes anything but which tab is shown.
@@ -484,12 +513,17 @@ impl TabGroupRenderer for Tabs {
         // whether or not the group shows tabs.
         let (node, headers) = (group.node(), self.state.clone());
         // Below a strip of several tabs, the shown panel's controls take a
-        // row of their own. A pane of one panel holds them in its header.
+        // row of their own. A pane of one panel holds them in its header
+        // while they have room there.
         let several = group.panels().iter().filter(|p| p.visible(cx)).count() > 1;
-        let controls = several
+        let own_row = several || self.state.controls_own_row(node);
+        let controls = own_row
             .then(|| group.active_panel().and_then(|p| panel_of(&p)))
             .flatten()
-            .and_then(|pane| controls_row(&pane, self.state.in_dock(node), window, cx));
+            .and_then(|pane| {
+                let width = self.state.row_width(node);
+                controls_row(&pane, self.state.in_dock(node), width, window, cx)
+            });
         v_flex()
             .id("tab-content")
             .flex_1()
@@ -586,15 +620,32 @@ fn pane_header(
     let (group, state) = (group.clone(), state.clone());
     container_query(move |size, window, cx| {
         let free = (size.width - lead - trail).max(px(0.));
-        // A long name gives way to the controls, keeping a few words.
         let width = match style {
             TabStyle::Handle => natural,
-            _ => natural.min((free * 0.5).max(px(120.))),
+            _ => natural.min(free),
         };
         let compact = (width < natural).then_some(width);
-        let controls = pane
-            .as_ref()
-            .and_then(|pane| panel_controls(pane, HeaderContext { caption }, window, cx));
+        let room = f32::from(free - width) - IDENTITY_GAP;
+        let controls = pane.as_ref().and_then(|pane| {
+            let context = HeaderContext {
+                caption,
+                available: Some(room.max(0.)),
+            };
+            panel_controls(pane, context, window, cx)
+        });
+        // Controls without room beside the name take a row of their own
+        // below it. The content was laid out with the last decision, so a
+        // change shows from the next frame.
+        let wanted = style == TabStyle::Identity && controls.is_some() && room < CONTROLS_ROOM;
+        let own_row = state.controls_own_row(node);
+        if wanted != own_row && state.set_controls_own_row(node, wanted) {
+            // The dock is drawn from cache; it lays the content out again.
+            let workspace = state.workspace.clone();
+            window.on_next_frame(move |_, cx| {
+                let _ = workspace.update(cx, |s, cx| s.dock.update(cx, |_, cx| cx.notify()));
+            });
+        }
+        let controls = controls.filter(|_| !own_row);
         let bounds = Rc::new(RefCell::new(Vec::new()));
         let measured = bounds.clone();
         h_flex()
@@ -647,6 +698,9 @@ fn panel_controls(
             .min_w_0()
             .h_full()
             .items_center()
+            // Controls that still do not fit are cut off rather than drawn
+            // under a corner cluster or a neighboring pane.
+            .overflow_hidden()
             .occlude()
             .track_focus(&focus)
             // Working with a panel's controls makes it the panel the
@@ -666,11 +720,16 @@ fn panel_controls(
 fn controls_row(
     pane: &Entity<Panel>,
     docked: bool,
+    width: Option<f32>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let m = *materials(cx);
-    let controls = panel_controls(pane, HeaderContext { caption: false }, window, cx)?;
+    let context = HeaderContext {
+        caption: false,
+        available: width,
+    };
+    let controls = panel_controls(pane, context, window, cx)?;
     Some(
         h_flex()
             .w_full()

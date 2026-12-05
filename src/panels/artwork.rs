@@ -210,6 +210,17 @@ impl PanelContent for Entity<ArtworkPanel> {
     fn title(&self, _: &App) -> SharedString {
         TYPE.title.into()
     }
+    fn header(
+        &self,
+        context: super::header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let viewer = self.read(cx).viewer.clone();
+        viewer
+            .update(cx, |v, cx| v.pane_header(context, cx))
+            .map(IntoElement::into_any_element)
+    }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings(cx)).unwrap_or_default()
     }

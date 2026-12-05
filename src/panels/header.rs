@@ -19,6 +19,9 @@ use gpui_kit::{
 pub struct HeaderContext {
     /// The header is in the window's top row, where free space is caption.
     pub caption: bool,
+    /// The width the controls may take, when the layout knows it. Controls
+    /// that do not fit leave the least needed out, as their menu holds them.
+    pub available: Option<f32>,
 }
 
 impl HeaderContext {
