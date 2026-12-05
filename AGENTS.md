@@ -36,7 +36,8 @@ For work spanning sessions, keep one short handoff with the branch, revision, ob
 ## GitHub spending and merge checks
 
 - Keep GitHub spending at zero. Use only free capacity. Do not purchase subscriptions, additional Actions minutes, or other paid resources.
-- Hosted CI supplements local qualification when free capacity is available. Check the result of each job before integration. An actual compilation, Clippy, test, or qualification failure blocks the merge.
+- Waveform Native uses its local `tools/qualify_local.ps1 -Mode Merge` gate as authoritative qualification for the pushed engine revision. Keep hosted GitHub Actions disabled for that repository.
+- Dekzer supplements local qualification with trusted hosted Windows CI when free capacity is available. Promote owner-reviewed revisions through the existing same-repository `integrate/` workflow before granting the job read-only access to the private engine. Check every job result before integration. An actual compilation, Clippy, test, or qualification failure blocks the merge.
 - If GitHub blocks a job before execution because of billing, record the run link and the billing diagnostic in the PR. Run the equivalent local checks on the exact reviewed revision and record its commit, tree, commands, and results. Revalidate affected checks if the revision changes.
 - Report hosted and local results separately. Passing local evidence on the reviewed revision satisfies a billing-blocked check. This standing exception needs no additional billing approval or job rerun. Preserve independent review, merge authorization, and unrelated branch protections.
 - Keep Waveform Native private and preserve the existing read-only dependency authentication and trusted integration branch restrictions.
