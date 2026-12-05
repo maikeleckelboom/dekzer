@@ -1,4 +1,4 @@
-use super::Workspace;
+use super::Shell;
 use crate::{
     audio::{Command, Endpoint, OutputPhase, OutputPolicy, TransportState},
     player::{Player, PlayerEvent},
@@ -31,14 +31,14 @@ pub(super) fn bind_keys(cx: &mut App) {
 }
 
 pub(super) struct AudioOutput {
-    workspace: WeakEntity<Workspace>,
+    workspace: WeakEntity<Shell>,
     player: Entity<Player>,
     details_open: bool,
     _subscription: Subscription,
 }
 
 impl AudioOutput {
-    pub(super) fn open(shell: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
+    pub(super) fn open(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
         let player = shell.read(cx).services.player.clone();
         let view = cx.new(|cx| Self {
             _subscription: cx.subscribe(&player, |_, _, event, cx| {

@@ -1,6 +1,6 @@
 //! The detail deck follows a physical source at a fixed center. Each instance
 //! owns its zoom and may hold a separate position for inspection.
-use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
+use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     audio::{PlaybackIdentity, WaveSeekAnchor},
     overview::{self, Surface, Texture, Viewport},
@@ -846,7 +846,7 @@ impl Waveform {
     }
 }
 
-impl PaneContent for Entity<Waveform> {
+impl PanelContent for Entity<Waveform> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -862,9 +862,9 @@ impl PaneContent for Entity<Waveform> {
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &SettingsChanged, cx| {
-            cx.emit(PaneEvent::Changed)
+            cx.emit(PanelRequest::Changed)
         })]
     }
     fn set_presented(&self, presented: bool, cx: &mut App) {

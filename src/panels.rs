@@ -6,18 +6,18 @@
 //!    title and icon, and its instance policy. Types are registered once, in
 //!    [`TYPES`], and each one is installed in GPUI Kit's dock registry so a
 //!    saved layout can rebuild it by name.
-//! 2. A **panel instance** ([`Pane`]): one independently configured
+//! 2. A **panel instance** ([`Panel`]): one independently configured
 //!    occurrence of a type, with a stable [`InstanceId`] that survives
 //!    rearranging, saving and restoring.
 //! 3. **Dock placement**: where the dock keeps the instance. The dock owns
 //!    that tree; nothing here duplicates it.
 //! 4. **Panel-local state**: navigation, scroll and view
-//!    settings, owned by the instance's [`PaneContent`] and saved with it.
+//!    settings, owned by the instance's [`PanelContent`] and saved with it.
 //! 5. **Shared state** ([`Services`]): the catalog, playback and queue, and the
 //!    Locations tree. Closing or moving a panel never touches it.
 //!
 //! Adding a panel type is a new module with a `PanelType` and a
-//! [`PaneContent`] implementation, plus one line in [`TYPES`]. The workspace
+//! [`PanelContent`] implementation, plus one line in [`TYPES`]. The workspace
 //! creates, places, closes, saves and restores it without knowing the type.
 pub(crate) mod artwork;
 pub mod browser;
@@ -101,7 +101,7 @@ pub struct PanelType {
     pub minimum_content: Size<f32>,
     /// Builds an instance from its saved record; a fresh one gets a default
     /// record.
-    pub build: fn(&Services, &PanelRecord, &mut Window, &mut App) -> Rc<dyn PaneContent>,
+    pub build: fn(&Services, &PanelRecord, &mut Window, &mut App) -> Rc<dyn PanelContent>,
 }
 impl PartialEq for PanelType {
     fn eq(&self, other: &Self) -> bool {
@@ -168,7 +168,7 @@ impl PanelRecord {
 /// What every panel draws and saves. Content holds entities, so the methods
 /// take the app rather than a context of their own.
 #[allow(unused_variables)]
-pub trait PaneContent: 'static {
+pub trait PanelContent: 'static {
     /// The content itself, for the workspace to recognize a type it coordinates.
     fn as_any(&self) -> &dyn std::any::Any;
     fn view(&self) -> AnyView;
@@ -191,13 +191,13 @@ pub trait PaneContent: 'static {
     fn drop_folder(&self, path: PathBuf, cx: &mut App) {}
     /// Subscriptions that notify the pane when its title or content changes,
     /// so its tab follows even while another tab is displayed.
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         Vec::new()
     }
 }
 
 /// What a pane asks of the workspace that owns the dock.
-pub enum PaneEvent {
+pub enum PanelRequest {
     /// Something saved with the instance changed.
     Changed,
     Close,
@@ -208,13 +208,13 @@ pub enum PaneEvent {
 }
 
 /// One panel instance in the dock.
-pub struct Pane {
+pub struct Panel {
     pub ty: &'static PanelType,
     pub id: InstanceId,
     pub name: Option<String>,
     pub toolbar_hidden: bool,
     presented: bool,
-    pub content: Rc<dyn PaneContent>,
+    pub content: Rc<dyn PanelContent>,
     reveal_scroll: Option<ScrollHandle>,
     /// The tab group holding the pane, as the dock last reported it.
     pub group: Option<WeakEntity<TabGroup>>,
@@ -227,10 +227,10 @@ pub struct Pane {
     active: bool,
     _subscriptions: Vec<Subscription>,
 }
-impl EventEmitter<PanelEvent> for Pane {}
-impl EventEmitter<PaneEvent> for Pane {}
+impl EventEmitter<PanelEvent> for Panel {}
+impl EventEmitter<PanelRequest> for Panel {}
 
-impl Pane {
+impl Panel {
     pub fn new(
         ty: &'static PanelType,
         id: InstanceId,
@@ -247,7 +247,7 @@ impl Pane {
         for handle in [&focus, &controls_focus, &tab_focus] {
             subscriptions.push(cx.on_focus_in(handle, window, |pane: &mut Self, w, cx| {
                 pane.content.focused(w, cx);
-                cx.emit(PaneEvent::Activated);
+                cx.emit(PanelRequest::Activated);
             }));
         }
         Self {
@@ -325,7 +325,7 @@ impl Pane {
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     pane.content.focus_handle(cx).focus(window, cx);
                 }
-                cx.emit(PaneEvent::Changed);
+                cx.emit(PanelRequest::Changed);
                 pane.refresh(cx);
             }
             _ => {}
@@ -346,7 +346,7 @@ impl Pane {
     }
     pub fn reset_name(&mut self, cx: &mut Context<Self>) {
         if self.name.take().is_some() {
-            cx.emit(PaneEvent::Changed);
+            cx.emit(PanelRequest::Changed);
             self.refresh(cx);
         }
     }
@@ -363,7 +363,7 @@ impl Pane {
         let (b, c, d) = (this.downgrade(), this.downgrade(), this.downgrade());
         menu.item(
             PopupMenuItem::new("Duplicate Tab").on_click(move |_, _, cx| {
-                let _ = b.update(cx, |_, cx| cx.emit(PaneEvent::Duplicate));
+                let _ = b.update(cx, |_, cx| cx.emit(PanelRequest::Duplicate));
             }),
         )
         .item(PopupMenuItem::new("Rename Tab…").on_click(move |_, w, cx| {
@@ -387,20 +387,20 @@ impl Pane {
         };
         let this = this.downgrade();
         gpui_kit::component::menu::PopupMenuItem::new(label)
-            .action(Box::new(crate::workspace::CloseTab))
+            .action(Box::new(crate::shell::CloseTab))
             .on_click(move |_, _, cx| {
-                let _ = this.update(cx, |_, cx| cx.emit(PaneEvent::Close));
+                let _ = this.update(cx, |_, cx| cx.emit(PanelRequest::Close));
             })
     }
 }
 
-impl Focusable for Pane {
+impl Focusable for Panel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.content.focus_handle(cx)
     }
 }
 
-impl BasePanel for Pane {
+impl BasePanel for Panel {
     fn panel_name(&self) -> &'static str {
         self.ty.key
     }
@@ -419,7 +419,7 @@ impl BasePanel for Pane {
     }
 }
 
-impl Render for Pane {
+impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .when_some(self.reveal_scroll.take(), |pane, scroll| {
@@ -445,7 +445,7 @@ impl Render for Pane {
             // the panel makes it the one the workspace addresses.
             .capture_any_mouse_down(cx.listener(|pane, _, w, cx| {
                 pane.content.clone().focused(w, cx);
-                cx.emit(PaneEvent::Activated);
+                cx.emit(PanelRequest::Activated);
             }))
             .size_full()
             .relative()

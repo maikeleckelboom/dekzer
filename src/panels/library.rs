@@ -5,7 +5,7 @@
 //! collection: it is indexed where it is, never moved or copied. Tracks
 //! dropped on a playlist are added to it as new entries.
 use super::{
-    Destination, PaneContent, PanelType, Router, Services,
+    Destination, PanelContent, PanelType, Router, Services,
     nav::{
         ART, ART_ROW, DraggedFolder, EDGE, GROUP_GAP, SECTION_GAP, identity_row, nav_row,
         section_row,
@@ -239,10 +239,9 @@ impl LibraryPanel {
     }
     fn library_menu(menu: PopupMenu) -> PopupMenu {
         menu.item(
-            PopupMenuItem::new("Add Music Folder…")
-                .action(Box::new(crate::workspace::AddMusicFolder)),
+            PopupMenuItem::new("Add Music Folder…").action(Box::new(crate::shell::AddMusicFolder)),
         )
-        .item(PopupMenuItem::new("New Playlist").action(Box::new(crate::workspace::NewPlaylist)))
+        .item(PopupMenuItem::new("New Playlist").action(Box::new(crate::shell::NewPlaylist)))
     }
     /// Open in New Tab and Open Beside for a view. Clicking the row or
     /// pressing Enter opens it here.
@@ -377,7 +376,7 @@ impl LibraryPanel {
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
-            ("Add Music Folder…", crate::workspace::AddMusicFolder),
+            ("Add Music Folder…", crate::shell::AddMusicFolder),
             cx,
         ));
         let collections = if self.collections_closed {
@@ -549,7 +548,7 @@ impl LibraryPanel {
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
-            ("New Playlist", crate::workspace::NewPlaylist),
+            ("New Playlist", crate::shell::NewPlaylist),
             cx,
         )];
         if self.playlists_closed {
@@ -863,7 +862,7 @@ impl Render for LibraryPanel {
     }
 }
 
-impl PaneContent for Entity<LibraryPanel> {
+impl PanelContent for Entity<LibraryPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -879,9 +878,9 @@ impl PaneContent for Entity<LibraryPanel> {
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).state()).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<super::Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<super::Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &LibraryChanged, cx| {
-            cx.emit(super::PaneEvent::Changed)
+            cx.emit(super::PanelRequest::Changed)
         })]
     }
     fn accepts_folder(&self) -> bool {

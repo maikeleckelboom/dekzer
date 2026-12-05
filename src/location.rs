@@ -363,7 +363,7 @@ impl Render for LocationBar {
                     } else {
                         "Go to Folder or File…"
                     })
-                    .action(Box::new(crate::workspace::FocusLocation)),
+                    .action(Box::new(crate::shell::FocusLocation)),
                 )
             })
             .into_any_element()

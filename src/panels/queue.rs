@@ -6,7 +6,7 @@
 //! occurrence, so no queue edit can remove it. Each panel keeps its own
 //! selection and scroll position; switching, splitting or closing them
 //! never changes the sequence.
-use super::{Pane, PaneContent, PanelType, Services};
+use super::{Panel, PanelContent, PanelType, Services};
 use crate::{
     audio::Command,
     library::clock,
@@ -477,7 +477,7 @@ impl Render for Entries {
     }
 }
 
-impl PaneContent for Entity<Entries> {
+impl PanelContent for Entity<Entries> {
     fn set_presented(&self, presented: bool, cx: &mut App) {
         self.update(cx, |s, cx| {
             s.presented = presented;
@@ -501,7 +501,7 @@ impl PaneContent for Entity<Entries> {
             Mode::History => HISTORY.title.into(),
         }
     }
-    fn watch(&self, _: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, _: &mut Context<Panel>) -> Vec<Subscription> {
         Vec::new()
     }
 }

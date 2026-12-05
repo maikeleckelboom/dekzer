@@ -1,6 +1,6 @@
 //! One persisted dock instance. The worker only has a subscription while the
 //! tab is displayed, its native window is visible and the transport is playing.
-use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
+use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::spectrum::Style;
 use crate::{
     player::{Player, PlayerEvent},
@@ -173,7 +173,7 @@ impl Spectrum {
         menu
     }
 }
-impl PaneContent for Entity<Spectrum> {
+impl PanelContent for Entity<Spectrum> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -195,9 +195,9 @@ impl PaneContent for Entity<Spectrum> {
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &SettingsChanged, cx| {
-            cx.emit(PaneEvent::Changed)
+            cx.emit(PanelRequest::Changed)
         })]
     }
 }

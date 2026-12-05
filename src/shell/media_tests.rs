@@ -42,7 +42,7 @@ fn explicit_drop_navigation_and_restart() {
             crate::theme::install(crate::theme::Appearance::Dark, cx);
             let (handle, workspace) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                    cx.new(|cx| Workspace::new(None, w, cx))
+                    cx.new(|cx| Shell::new(None, w, cx))
                 })
                 .unwrap();
             let browser = workspace.read(cx).browser(cx).unwrap();

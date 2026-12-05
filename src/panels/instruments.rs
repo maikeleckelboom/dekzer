@@ -1,4 +1,4 @@
-use super::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, Services};
+use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     player::{Player, PlayerEvent},
     spectral_history as spec,
@@ -287,7 +287,7 @@ impl Instrument {
         menu
     }
 }
-impl PaneContent for Entity<Instrument> {
+impl PanelContent for Entity<Instrument> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -313,8 +313,8 @@ impl PaneContent for Entity<Instrument> {
         }
         .unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<gpui_kit::Subscription> {
-        vec![cx.subscribe(self, |_, _, _: &Changed, cx| cx.emit(PaneEvent::Changed))]
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<gpui_kit::Subscription> {
+        vec![cx.subscribe(self, |_, _, _: &Changed, cx| cx.emit(PanelRequest::Changed))]
     }
 }
 impl Render for Instrument {

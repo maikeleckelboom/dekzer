@@ -1,9 +1,9 @@
 //! Group-local tab strips and navigation above the panel they describe.
 //! The dock owns the layout, panel dragging, tab order and selection.
 mod tabs;
-use super::Workspace;
+use super::Shell;
 use crate::{
-    panels::{Pane, nav::DraggedFolder},
+    panels::{Panel, nav::DraggedFolder},
     table::DraggedTracks,
     theme::materials,
 };
@@ -45,7 +45,7 @@ const TAB_END: f32 = 6.;
 
 /// Shared panel commands and hover activation for all dock groups.
 pub struct SkinState {
-    pub workspace: WeakEntity<Workspace>,
+    pub workspace: WeakEntity<Shell>,
     dwell: RefCell<Dwell<PanelId>>,
     /// The width of each group's content, as last painted.
     widths: RefCell<HashMap<NodeId, Pixels>>,
@@ -98,7 +98,7 @@ impl<T: Copy + PartialEq> Dwell<T> {
     }
 }
 impl SkinState {
-    pub fn new(workspace: WeakEntity<Workspace>) -> Rc<Self> {
+    pub fn new(workspace: WeakEntity<Shell>) -> Rc<Self> {
         Rc::new(Self {
             workspace,
             dwell: RefCell::new(Dwell::default()),
@@ -107,13 +107,13 @@ impl SkinState {
             center_empty: Cell::new(false),
         })
     }
-    pub fn set_sidebar_groups(&self, nodes: HashSet<NodeId>) {
+    pub fn set_dock_panes(&self, nodes: HashSet<NodeId>) {
         *self.sidebar.borrow_mut() = nodes;
     }
     pub fn set_center_empty(&self, empty: bool) {
         self.center_empty.set(empty);
     }
-    fn in_sidebar(&self, node: NodeId) -> bool {
+    fn in_dock(&self, node: NodeId) -> bool {
         self.sidebar.borrow().contains(&node)
     }
     pub fn can_open_beside(&self, node: NodeId) -> bool {
@@ -174,7 +174,7 @@ impl DockAreaRenderer for Skin {
         panel: &dyn gpui_kit::component::dock::BasePanelView,
         cx: &App,
     ) -> Size<Pixels> {
-        if let Some(pane) = panel.as_any().downcast_ref::<Entity<Pane>>() {
+        if let Some(pane) = panel.as_any().downcast_ref::<Entity<Panel>>() {
             let content = pane.read(cx).ty.minimum_content;
             size(px(content.width), px(content.height + STRIP_HEIGHT))
         } else {
@@ -261,7 +261,7 @@ impl TabGroupRenderer for Tabs {
             .map(|(ix, _)| ix)
             .collect::<Vec<_>>();
         let editing = tabs.iter().copied().find(|&ix| {
-            pane_of(&group.panels()[ix]).is_some_and(|p| p.read(cx).renaming.is_some())
+            panel_of(&group.panels()[ix]).is_some_and(|p| p.read(cx).renaming.is_some())
         });
         let several = tabs.len() > 1;
         let tabs = shown_tabs(tabs, editing);
@@ -270,7 +270,7 @@ impl TabGroupRenderer for Tabs {
         }
         // A sidebar's groups present navigation sheets; the main area's
         // present workspace tabs, whatever their panels' types.
-        let utility = self.state.in_sidebar(group.node());
+        let utility = self.state.in_dock(group.node());
         let m = *materials(cx);
         let node = group.node();
         let selected = if tabs.contains(&group.active_ix()) {
@@ -455,12 +455,14 @@ impl TabGroupRenderer for Tabs {
 }
 
 /// The pane behind a dock handle; `None` for a placeholder.
-pub fn pane_of(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>) -> Option<Entity<Pane>> {
-    panel.as_any().downcast_ref::<Entity<Pane>>().cloned()
+pub fn panel_of(
+    panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>,
+) -> Option<Entity<Panel>> {
+    panel.as_any().downcast_ref::<Entity<Panel>>().cloned()
 }
 
 fn tab_label(panel: &Arc<dyn gpui_kit::component::dock::BasePanelView>, cx: &App) -> SharedString {
-    pane_of(panel).map_or_else(
+    panel_of(panel).map_or_else(
         || format!("Unavailable: {}", panel.panel_name(cx)).into(),
         |p| p.read(cx).label(cx),
     )
@@ -479,7 +481,7 @@ fn shown_tabs(visible: Vec<usize>, renaming: Option<usize>) -> Vec<usize> {
 }
 
 /// The main area with no panel in it: a way to open one.
-fn empty_center(workspace: WeakEntity<Workspace>, cx: &mut App) -> AnyElement {
+fn empty_center(workspace: WeakEntity<Shell>, cx: &mut App) -> AnyElement {
     let m = *materials(cx);
     gpui_kit::component::v_flex()
         .absolute()
@@ -529,8 +531,8 @@ fn tab(
     let m = *materials(cx);
     let panel = group.panels()[ix].clone();
     let id = panel.panel_id(cx);
-    let pane = pane_of(&panel);
-    let utility = state.in_sidebar(group.node());
+    let pane = panel_of(&panel);
+    let utility = state.in_dock(group.node());
     let active_browser = pane
         .as_ref()
         .and_then(|p| super::browser_of(p, cx))

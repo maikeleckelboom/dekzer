@@ -16,7 +16,7 @@ const PAGE: usize = 20;
 const HIT_ART: f32 = 28.;
 
 pub(super) struct LibrarySearch {
-    workspace: WeakEntity<Workspace>,
+    workspace: WeakEntity<Shell>,
     catalog: Entity<Catalog>,
     input: Entity<InputState>,
     ticket: Ticket,
@@ -34,7 +34,7 @@ impl Drop for LibrarySearch {
     }
 }
 
-impl Workspace {
+impl Shell {
     pub(super) fn open_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.search_visible = true;
         self.search.update(cx, |s, cx| {
@@ -180,7 +180,7 @@ impl Workspace {
 }
 impl LibrarySearch {
     pub(super) fn new(
-        workspace: WeakEntity<Workspace>,
+        workspace: WeakEntity<Shell>,
         catalog: Entity<Catalog>,
         w: &mut Window,
         cx: &mut Context<Self>,

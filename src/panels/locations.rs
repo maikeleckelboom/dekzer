@@ -6,7 +6,7 @@
 //! [`Locations`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
 use super::{
-    Destination, PaneContent, PanelType, Router, Services,
+    Destination, PanelContent, PanelType, Router, Services,
     nav::{DraggedFolder, INDENT},
 };
 use crate::disclosure::{Disclosure, VirtualFocus};
@@ -650,15 +650,13 @@ impl Render for LocationsPanel {
             .size_full()
             .bg(m.chrome)
             .pt(px(4.))
-            .on_action(
-                cx.listener(|s, _: &crate::workspace::OpenDirectory, w, cx| {
-                    let folders = s.folders(cx);
-                    let item = folders.read(cx).state.read(cx).selected_item().cloned();
-                    if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
-                        Self::open(&s.router, &folders, root, path, false, w, cx);
-                    }
-                }),
-            )
+            .on_action(cx.listener(|s, _: &crate::shell::OpenDirectory, w, cx| {
+                let folders = s.folders(cx);
+                let item = folders.read(cx).state.read(cx).selected_item().cloned();
+                if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
+                    Self::open(&s.router, &folders, root, path, false, w, cx);
+                }
+            }))
             .child(
                 div()
                     .id("locations-tree")
@@ -686,7 +684,7 @@ impl Render for LocationsPanel {
     }
 }
 
-impl PaneContent for Entity<LocationsPanel> {
+impl PanelContent for Entity<LocationsPanel> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -21,7 +21,7 @@ pub(super) fn region_of_home(home: Home) -> DockPlacement {
     }
 }
 
-impl Workspace {
+impl Shell {
     /// The layout of one region, if the workspace has it.
     pub(super) fn tree(&self, region: DockPlacement, cx: &App) -> Option<PaneTree> {
         self.dock.read(cx).layout(region).cloned()
@@ -36,7 +36,7 @@ impl Workspace {
     }
 
     /// The region holding a pane.
-    pub(super) fn region_of(&self, pane: &Entity<Pane>, cx: &App) -> Option<DockPlacement> {
+    pub(super) fn region_of(&self, pane: &Entity<Panel>, cx: &App) -> Option<DockPlacement> {
         let id = Self::panel_id(pane);
         let dock = self.dock.read(cx);
         REGIONS.into_iter().find(|r| {
@@ -46,7 +46,7 @@ impl Workspace {
     }
 
     /// Whether a sidebar is on screen with something in it.
-    pub(super) fn sidebar_shown(&self, side: DockPlacement, cx: &App) -> bool {
+    pub(super) fn dock_shown(&self, side: DockPlacement, cx: &App) -> bool {
         let dock = self.dock.read(cx);
         dock.is_dock_open(side) && !dock.is_empty(side, cx)
     }
@@ -82,7 +82,7 @@ impl Workspace {
                 sidebar.extend(tree.node_ids());
             }
         }
-        self.skin.set_sidebar_groups(sidebar);
+        self.skin.set_dock_panes(sidebar);
         self.skin
             .set_center_empty(dock.is_empty(DockPlacement::Center, cx));
         cx.notify();
@@ -91,7 +91,7 @@ impl Workspace {
 
     /// An emptied sidebar closes, so no blank column remains; the next panel
     /// that opens there shows it again.
-    pub(super) fn close_empty_sidebars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_empty_docks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for side in [DockPlacement::Left, DockPlacement::Right] {
             let dock = self.dock.read(cx);
             if dock.is_dock_open(side) && dock.layout(side).is_some_and(|t| t.panels().count() == 0)
@@ -104,7 +104,7 @@ impl Workspace {
 
     /// The first available panel at home on this side. A singleton the
     /// listener placed elsewhere belongs to that region.
-    fn sidebar_default(&self, side: DockPlacement, cx: &App) -> Option<&'static PanelType> {
+    fn dock_default(&self, side: DockPlacement, cx: &App) -> Option<&'static PanelType> {
         panels::TYPES.iter().copied().find(|ty| {
             region_of_home(ty.home) == side
                 && (ty.instances == Instances::Multiple || !self.is_open(ty, cx))
@@ -113,14 +113,14 @@ impl Workspace {
 
     /// Show or hide one sidebar. A sidebar that holds nothing opens with the
     /// panel whose home it is.
-    pub(super) fn toggle_sidebar(
+    pub(super) fn toggle_dock(
         &mut self,
         side: DockPlacement,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.dock.read(cx).is_empty(side, cx) {
-            if let Some(ty) = self.sidebar_default(side, cx) {
+            if let Some(ty) = self.dock_default(side, cx) {
                 let place = self.home_of(ty, cx);
                 self.open_panel(ty, place, w, cx);
             }
@@ -137,7 +137,7 @@ impl Workspace {
     /// Make sure the region holding `pane` is on screen.
     pub(super) fn show_region_of(
         &mut self,
-        pane: &Entity<Pane>,
+        pane: &Entity<Panel>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -150,12 +150,12 @@ impl Workspace {
         pane.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
     }
 
-    pub(super) fn sidebar_button(
+    pub(super) fn dock_button(
         &self,
         side: DockPlacement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let shown = self.sidebar_shown(side, cx);
+        let shown = self.dock_shown(side, cx);
         let (id, icon, direction, key) = match side {
             DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "left", "Left"),
             DockPlacement::Right => ("toggle-right", IconName::PanelRight, "right", "Right"),
@@ -170,13 +170,12 @@ impl Workspace {
                 .toggled(shown)
                 .small()
                 .disabled(
-                    self.dock.read(cx).is_empty(side, cx)
-                        && self.sidebar_default(side, cx).is_none(),
+                    self.dock.read(cx).is_empty(side, cx) && self.dock_default(side, cx).is_none(),
                 )
                 .icon(Icon::new(icon).text_color(if shown { m.text } else { m.text_muted }))
                 .tooltip(format!("{label} · Ctrl+Alt+{key}"))
                 .accessibility_label(label)
-                .on_click(cx.listener(move |s, _, w, cx| s.toggle_sidebar(side, w, cx))),
+                .on_click(cx.listener(move |s, _, w, cx| s.toggle_dock(side, w, cx))),
         )
     }
 }
@@ -186,7 +185,7 @@ impl Workspace {
 /// in that sidebar becomes the sidebar, shown or hidden as it was; a column
 /// that mixes in content panels stays in the main area, where it was always
 /// visible.
-pub(super) fn sidebars_from_columns(
+pub(super) fn docks_from_columns(
     mut layout: DockAreaState,
     left_hidden: bool,
     right_hidden: bool,
@@ -246,7 +245,7 @@ pub(super) fn sidebars_from_columns(
 mod tests {
     // Named rather than globbed: the workspace's glob brings GPUI's own
     // `test` attribute, which would shadow the standard one here.
-    use super::{LAYOUT_VERSION, sidebars_from_columns};
+    use super::{LAYOUT_VERSION, docks_from_columns};
     use gpui::{Axis, px};
     use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
 
@@ -287,7 +286,7 @@ mod tests {
             ],
             vec![240., 0., 320.],
         );
-        let migrated = sidebars_from_columns(layout, false, true);
+        let migrated = docks_from_columns(layout, false, true);
         assert_eq!(migrated.version, Some(LAYOUT_VERSION));
         let left = migrated
             .left_dock
@@ -317,7 +316,7 @@ mod tests {
             ],
             vec![0., 300., 300.],
         );
-        let migrated = sidebars_from_columns(layout, false, false);
+        let migrated = docks_from_columns(layout, false, false);
         assert!(migrated.left_dock.is_none() && migrated.right_dock.is_none());
         assert_eq!(migrated.center.children.len(), 3);
     }
@@ -325,7 +324,7 @@ mod tests {
     #[test]
     fn the_only_column_is_never_taken_from_the_main_area() {
         let layout = columns(vec![tabs(vec![panel("dekzer.queue", 4)])], vec![0.]);
-        let migrated = sidebars_from_columns(layout, false, false);
+        let migrated = docks_from_columns(layout, false, false);
         assert!(migrated.right_dock.is_none());
         assert_eq!(migrated.center.children.len(), 1);
     }

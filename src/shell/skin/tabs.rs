@@ -42,7 +42,7 @@ pub(super) fn keyboard_tab(
     selected: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let Some(pane) = pane_of(&group.panels()[ix]) else {
+    let Some(pane) = panel_of(&group.panels()[ix]) else {
         return tab;
     };
     let group = group.clone();
@@ -63,7 +63,7 @@ pub(super) fn keyboard_tab(
             if let Some(next) = (1..=count)
                 .map(|n| (ix + direction * n) % count)
                 .find(|&i| group.panels()[i].visible(cx))
-                && let Some(target) = pane_of(&group.panels()[next])
+                && let Some(target) = panel_of(&group.panels()[next])
             {
                 group.select_tab(next, window, cx);
                 target.read(cx).tab_focus.clone().focus(window, cx);

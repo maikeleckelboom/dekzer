@@ -4,7 +4,7 @@
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
 //! catalog, the player and the Locations tree are shared.
-use super::{Pane, PaneContent, PanelType, Router, Services};
+use super::{Panel, PanelContent, PanelType, Router, Services};
 use crate::{
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
@@ -202,7 +202,7 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
 /// and the neighboring CDs or releases. Mouse buttons and shortcuts reach
 /// the same places; this keeps them discoverable and accessible.
 fn go_menu(browser: &Entity<Browser>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
-    use crate::workspace::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
+    use crate::shell::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
     let b = browser.read(cx);
     let target = |action: &str, target: Option<String>| match target {
         Some(target) => format!("{action} · {target}"),
@@ -350,7 +350,7 @@ fn browser_menu(
         let refresh = browser.clone();
         return go_submenu(menu, window, cx).separator().item(
             PopupMenuItem::new("Refresh")
-                .action(Box::new(crate::workspace::Refresh))
+                .action(Box::new(crate::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
         );
     }
@@ -472,7 +472,7 @@ fn browser_menu(
             })
             .item(
                 PopupMenuItem::new("Refresh")
-                    .action(Box::new(crate::workspace::Refresh))
+                    .action(Box::new(crate::shell::Refresh))
                     .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             ),
         Location::Library(root) | Location::Album { root, .. } | Location::Release { root, .. } => {
@@ -482,7 +482,7 @@ fn browser_menu(
                 } else {
                     "Rescan Collections"
                 })
-                .action(Box::new(crate::workspace::Refresh))
+                .action(Box::new(crate::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
@@ -525,7 +525,7 @@ fn status(b: &Browser, cx: &App) -> Option<String> {
     }
 }
 
-impl PaneContent for BrowserPane {
+impl PanelContent for BrowserPane {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -562,14 +562,14 @@ impl PaneContent for BrowserPane {
         self.router
             .update(cx, |r, cx| r.set_active(Some(&browser), cx));
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         let pane = cx.weak_entity();
         self.browser.update(cx, |b, _| b.pane = Some(pane));
         vec![
             cx.observe(&self.browser, |pane, _, cx| pane.refresh(cx)),
             cx.subscribe(
                 &self.browser,
-                |_, _, _: &crate::browser::ViewChanged, cx| cx.emit(super::PaneEvent::Changed),
+                |_, _, _: &crate::browser::ViewChanged, cx| cx.emit(super::PanelRequest::Changed),
             ),
         ]
     }

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::store::markers::automatic_name;
 use crate::{
-    panels::{Home, Instances, Pane, PaneContent, PaneEvent, PanelType, header},
+    panels::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, header},
     theme::{Materials, materials, size},
 };
 use gpui_kit::assets::IconName;
@@ -55,7 +55,7 @@ const STATUS_HEIGHT: f32 = 28.;
 const COMPACT_EDIT_HEIGHT: f32 = 280.;
 
 pub(crate) fn edit_in_panel(
-    pane: &Entity<Pane>,
+    pane: &Entity<Panel>,
     at: MarkerContext,
     row: ProjectedMarker,
     window: &mut Window,
@@ -1305,7 +1305,7 @@ impl Render for CuePoints {
     }
 }
 
-impl PaneContent for Entity<CuePoints> {
+impl PanelContent for Entity<CuePoints> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1321,9 +1321,9 @@ impl PaneContent for Entity<CuePoints> {
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
     }
-    fn watch(&self, cx: &mut Context<Pane>) -> Vec<Subscription> {
+    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         vec![cx.subscribe(self, |_, _, _: &SettingsChanged, cx| {
-            cx.emit(PaneEvent::Changed)
+            cx.emit(PanelRequest::Changed)
         })]
     }
 }

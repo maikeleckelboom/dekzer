@@ -15,11 +15,11 @@ use crate::{
     collection::{Disc, DiscId, Page},
     library::{DiscTrack, Track, TrackList, clock},
     player::Player,
-    store::{self, Mark, PlaylistId, Row, Scope, Ticket},
-    theme::materials,
-    workspace::{
+    shell::{
         ActivateTrackLike, ClearRating, RateFive, RateFour, RateOne, RateThree, RateTwo, ToggleLike,
     },
+    store::{self, Mark, PlaylistId, Row, Scope, Ticket},
+    theme::materials,
 };
 #[cfg(test)]
 use columns::resize_owner;
@@ -3013,7 +3013,7 @@ impl TableDelegate for MusicTable {
                         .small()
                         .label("Add Music Folder…")
                         .on_click(|_, w, cx| {
-                            w.dispatch_action(Box::new(crate::workspace::AddMusicFolder), cx)
+                            w.dispatch_action(Box::new(crate::shell::AddMusicFolder), cx)
                         }),
                 )
             })
@@ -3183,7 +3183,7 @@ impl TableDelegate for MusicTable {
                     "Remove from Playlist",
                     format!("Remove {count} from Playlist"),
                 ))
-                .action(Box::new(crate::workspace::RemoveFromPlaylist))
+                .action(Box::new(crate::shell::RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
                     catalog.update(cx, |c, cx| c.remove_entries(playlist, entries.clone(), cx))
                 }),

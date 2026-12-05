@@ -86,7 +86,7 @@ def navigation(test_exe, asset, profile):
     for phase in ["drop", "restart"]:
         with (profile / f"{phase}.log").open("wb") as log:
             subprocess.run([test_exe, "--ignored", "--exact",
-                            "workspace::media_tests::explicit_drop_navigation_and_restart",
+                            "shell::media_tests::explicit_drop_navigation_and_restart",
                             "--nocapture"], check=True, timeout=40, env=env, stdout=log, stderr=log)
         if "1 passed;" not in (profile / f"{phase}.log").read_text(encoding="utf-8", errors="replace"):
             raise RuntimeError(f"Missing native navigation test in {test_exe}")
