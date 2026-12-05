@@ -19,8 +19,11 @@ pub(super) fn bind_keys(cx: &mut App) {
     )]);
 }
 
+/// A shortcut's title and the action it performs.
+type Shortcut = (&'static str, fn() -> Box<dyn Action>);
+
 /// The shortcuts the Keyboard page lists, by group.
-const SHORTCUTS: &[(&str, &[(&str, fn() -> Box<dyn Action>)])] = &[
+const SHORTCUTS: &[(&str, &[Shortcut])] = &[
     (
         "Playback",
         &[

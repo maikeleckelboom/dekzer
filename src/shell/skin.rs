@@ -518,7 +518,7 @@ impl TabGroupRenderer for Tabs {
         let several = group.panels().iter().filter(|p| p.visible(cx)).count() > 1;
         let own_row = several || self.state.controls_own_row(node);
         let controls = own_row
-            .then(|| group.active_panel().and_then(|p| panel_of(&p)))
+            .then(|| group.active_panel().and_then(panel_of))
             .flatten()
             .and_then(|pane| {
                 let width = self.state.row_width(node);

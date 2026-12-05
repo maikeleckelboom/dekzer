@@ -66,6 +66,9 @@ struct Preference {
     item: SettingItem,
 }
 
+/// A page's group: its title and its items.
+type Group = (&'static str, Vec<SettingItem>);
+
 /// The preferences the domains offer, gathered for one presentation.
 #[derive(Default)]
 pub struct Registry {
@@ -94,7 +97,7 @@ impl Registry {
     /// One page per section, its groups in the order they were first added.
     pub fn pages(self) -> Vec<SettingPage> {
         let sections = self.sections();
-        let mut pages: Vec<(Section, Vec<(&'static str, Vec<SettingItem>)>)> =
+        let mut pages: Vec<(Section, Vec<Group>)> =
             sections.into_iter().map(|s| (s, Vec::new())).collect();
         for preference in self.preferences {
             let Some((_, groups)) = pages.iter_mut().find(|(s, _)| *s == preference.section) else {
