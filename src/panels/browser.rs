@@ -745,10 +745,6 @@ const MIN_WIDTH: f32 =
 impl ToolbarLayout {
     /// Everything but the breadcrumb and the view picker: insets, the gap
     /// after the breadcrumb, Filter and the panel menu.
-    fn fixed(picker: bool) -> f32 {
-        Self::fixed_with(picker, crate::theme::metrics().icon_button)
-    }
-
     const fn fixed_with(picker: bool, icon_button: f32) -> f32 {
         2. * BAR_INSET
             + ADDRESS_GAP
@@ -759,7 +755,12 @@ impl ToolbarLayout {
     /// `picker` is the view picker's full width, when the destination
     /// offers one.
     fn new(width: Pixels, picker: Option<Pixels>) -> Self {
-        let available = (width - px(Self::fixed(picker.is_some()))).max(px(0.));
+        Self::fit(width, picker, crate::theme::metrics().icon_button)
+    }
+
+    /// The layout at a density whose icon buttons are `icon_button` wide.
+    fn fit(width: Pixels, picker: Option<Pixels>, icon_button: f32) -> Self {
+        let available = (width - px(Self::fixed_with(picker.is_some(), icon_button))).max(px(0.));
         let picker =
             picker.map(|full| (available - px(ADDRESS_MIN)).clamp(px(PICKER_MIN).min(full), full));
         Self {
@@ -1820,13 +1821,22 @@ mod tests {
     use super::{ADDRESS_MIN, BrowserState, PICKER_MIN, ToolbarLayout, ViewMode, px};
     use crate::browser::Location;
     use crate::browser::{Route, SavedVisit};
+    use crate::theme::Density;
     use std::path::PathBuf;
 
     #[test]
     fn panel_minimum_fits_the_leaf_ancestor_overflow_and_all_controls() {
-        let layout = ToolbarLayout::new(px(super::TYPE.minimum_content.width), Some(px(130.)));
-        assert_eq!(layout.address, px(ADDRESS_MIN));
-        assert_eq!(layout.picker, Some(px(PICKER_MIN)));
+        // The roomiest density sets the minimum; the others keep some slack.
+        let width = px(super::TYPE.minimum_content.width);
+        for density in Density::ALL {
+            let layout = ToolbarLayout::fit(width, Some(px(130.)), density.metrics().icon_button);
+            assert!(layout.address >= px(ADDRESS_MIN), "{density:?}");
+            assert!(layout.picker >= Some(px(PICKER_MIN)), "{density:?}");
+            if density == Density::Comfortable {
+                assert_eq!(layout.address, px(ADDRESS_MIN));
+                assert_eq!(layout.picker, Some(px(PICKER_MIN)));
+            }
+        }
     }
 
     #[test]
