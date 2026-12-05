@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from capture_interface import control_rects, held_modifier, hover, modified_key, press
+from capture_interface import accessibility, control_rects, held_modifier, hover, modified_key, press
 from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, named_controls, powershell, resize
 from private_desktop import run, verify_worker
@@ -57,6 +57,24 @@ def artwork_pixels(hwnd, bounds):
     # Exclude the keyboard focus border, include the former bottom-right badge.
     inset = round(5 * C.windll.user32.GetDpiForWindow(hwnd) / 96)
     return print_window(hwnd).convert("RGB").crop((x + inset, y + inset, x + w - inset, y + h - inset)).tobytes()
+
+
+def stacked_artist(app, hwnd, output):
+    rows = named_controls(hwnd)
+    row = next(r for r in rows if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
+    artist = next(r for r in rows if r["name"] == "Open artist Mona Vale"
+                  and row["y"] <= r["y"] < row["y"] + row["height"])
+    y = artist["y"] + artist["height"] // 2
+    blank = W.POINT(row["x"] + row["width"] * 2 // 3, y)
+    assert y > row["y"] + row["height"] // 2, (artist, row)
+    assert artist["x"] + artist["width"] < blank.x, (artist, blank.x)
+    click_control(hwnd, blank)
+    expect_selection(hwnd, "1, Mirror Hall")
+    capture(hwnd, output / "stacked-artist.png")
+    click_control(hwnd, W.POINT(artist["x"] + artist["width"] // 2, y))
+    wait_for(app, "Locations for Mona Vale")
+    history(hwnd, blank)
+    wait_for(app, "Artwork of Live Set")
 
 
 def review_navigation(app, hwnd, art, output):
@@ -211,29 +229,47 @@ def journey(exe, test_exe, output):
     root, albums = seed(test_exe, profile)
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     workspace = profile / "workspace-v1.json"
-    app = launch(exe, profile, settings(current, prefs))
+    app = launch(exe, profile, settings(current, dict(prefs, release_layout="two")))
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
         wait_for(app, "Remove from Favorites")
-        def representation(value):
-            click(app, "View · Release layout")
-            click(app, value)
+        def layout_menu(expected):
+            click(app, "Panel menu", role="Button")
+            wait_for(app, "Single column")
+            item = accessibility(hwnd, ["Single column"])["Single column"]
+            assert item["toggle"] == expected, item
+            names = {c["name"] for c in named_controls(hwnd)}
+            assert not {"Automatic", "Two columns"} & names, names
 
         def beside():
             art = control_rects(hwnd, ["Artwork of Live Set"])[0]
             rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem" and r["name"]]
             return bool(rows and rows[0]["x"] >= art[0] + art[2])
 
-        representation("Single column")
+        controls = {c["name"] for c in named_controls(hwnd)}
+        assert {"Library", "Files", "Add Music Folder…", "New Playlist"} <= controls
+        assert "Add Panel" not in controls and "View · Release layout" not in controls
+        until(beside, message="migrated two-column preference uses automatic layout")
+        layout_menu("Off")
+        click(app, "Single column")
         until(lambda: not beside(), message="stacked release preference")
         capture(hwnd, output / "single-column.png")
-        representation("Two columns")
-        until(beside, message="two columns restored")
-        resize(hwnd, 820, 670)
-        until(lambda: not beside(), message="columns yield to the neighboring pane")
+        close(app)
+        assert browser_states(workspace)[1]["prefs"]["release_layout"] == "single"
+        app = launch(exe, profile)
+        hwnd, _ = wait_for(app, "Remove from Favorites")
         resize(hwnd, 1240, 670)
-        until(beside, message="preferred columns return after growing")
+        assert not beside()
+        layout_menu("On")
+        capture(hwnd, output / "release-panel-menu.png")
+        click(app, "Single column")
+        until(beside, message="unchecking Single column restores the adaptive release")
+        resize(hwnd, 720, 840)
+        until(lambda: not beside(), message="columns yield to the neighboring pane")
+        stacked_artist(app, hwnd, output)
+        resize(hwnd, 1240, 670)
+        until(beside, message="adaptive columns return after growing")
         artist = next(r for r in named_controls(hwnd) if r["kind"] == "Hyperlink" and r["name"].startswith("Open artist "))
         control_rects(hwnd, [artist["name"]], focus=True)
         press(hwnd, 0x0D)
@@ -323,7 +359,7 @@ def journey(exe, test_exe, output):
         assert "Artwork of Live Set" in {c["name"] for c in named_controls(hwnd)}
     finally:
         close(app)
-    assert browser_states(workspace)[1]["prefs"]["release_layout"] == "two"
+    assert browser_states(workspace)[1]["prefs"]["release_layout"] == "automatic"
     restored = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
     assert restored["anchor"] == saved["anchor"], (restored, saved)
     assert abs(restored["within_row"] - saved["within_row"]) < 1, (restored, saved)

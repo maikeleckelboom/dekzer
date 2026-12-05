@@ -44,16 +44,9 @@ pub enum ViewMode {
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseLayout {
     #[default]
+    #[serde(alias = "two")]
     Automatic,
     Single,
-    Two,
-}
-impl ReleaseLayout {
-    pub const OPTIONS: [(Self, &'static str); 3] = [
-        (Self::Automatic, "Automatic"),
-        (Self::Single, "Single column"),
-        (Self::Two, "Two columns"),
-    ];
 }
 
 /// How collections are presented and which physical folders include descendants.
@@ -1537,6 +1530,28 @@ pub fn matches(t: &Track, terms: &[Term], mark: impl Fn() -> Mark) -> bool {
 mod tests {
     use super::ViewPrefs;
     use std::path::Path;
+
+    #[test]
+    fn saved_release_layouts_keep_single_and_migrate_two_to_automatic() {
+        for (saved, expected) in [
+            (None, "automatic"),
+            (Some("automatic"), "automatic"),
+            (Some("two"), "automatic"),
+            (Some("single"), "single"),
+        ] {
+            let mut input = serde_json::json!({"grouped": true});
+            if let Some(saved) = saved {
+                input["release_layout"] = saved.into();
+            }
+            let prefs: ViewPrefs = serde_json::from_value(input).unwrap();
+            assert!(prefs.grouped);
+            assert_eq!(
+                serde_json::to_value(prefs).unwrap()["release_layout"],
+                expected
+            );
+        }
+    }
+
     #[test]
     fn subfolder_choices_hold_inside_a_folder_only() {
         let mut prefs = ViewPrefs::default();

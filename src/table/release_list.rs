@@ -18,16 +18,12 @@ const GUTTER: f32 = 12.;
 /// Negotiate the identity's share after reserving a readable track row.
 /// Automatic changes layout at one width for every release, so moving
 /// between releases in a pane never flips it; a long title wraps instead.
-/// A listener who prefers columns accepts a narrower identity.
 fn side_width(width: f32, preference: Preference, scale: f32) -> Option<f32> {
     if preference == Preference::Single {
         return None;
     }
     let tracks = LISTING_ARTIST_COLUMN * scale + GUTTER;
-    let minimum = match preference {
-        Preference::Automatic => 288. * scale,
-        _ => 224. * scale,
-    };
+    let minimum = 288. * scale;
     (width >= minimum + tracks)
         .then(|| (width * 0.29).clamp(minimum, (width - tracks).min(348. * scale).max(minimum)))
 }
@@ -499,16 +495,13 @@ mod tests {
     #[test]
     fn columns_yield_to_the_track_measure_and_restore_the_requested_layout() {
         for scale in [0.92, 1., 1.14] {
-            for pref in [Preference::Automatic, Preference::Two] {
-                assert!(side_width(600., pref, scale).is_none());
-                let side = side_width(1200., pref, scale).unwrap();
-                assert!(1200. - side >= super::LISTING_ARTIST_COLUMN * scale + super::GUTTER);
-            }
+            assert!(side_width(600., Preference::Automatic, scale).is_none());
+            let side = side_width(1200., Preference::Automatic, scale).unwrap();
+            assert!(1200. - side >= super::LISTING_ARTIST_COLUMN * scale + super::GUTTER);
         }
         // Automatic keeps one breakpoint, whatever the release is called.
         assert!(side_width(819., Preference::Automatic, 1.).is_none());
         assert!(side_width(820., Preference::Automatic, 1.).is_some());
-        assert!(side_width(800., Preference::Two, 1.).is_some());
         assert!(side_width(2000., Preference::Single, 1.).is_none());
     }
     #[test]

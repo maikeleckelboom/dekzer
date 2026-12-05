@@ -2199,7 +2199,9 @@ impl MusicTable {
                     .on_click(move |_, w, cx| open(w, cx))
                     .on_action(move |_: &OpenTrackArtist, w, cx| keys(w, cx))
                     .into_any_element()
-            });
+            })
+            // The column can stretch. Only the visible credit opens the artist.
+            .map(|artist| h_flex().min_w_0().child(artist));
         let title = div()
             .id(("track-title", self.cell_id(row)))
             .min_w_0()

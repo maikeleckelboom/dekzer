@@ -8,7 +8,7 @@ use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderCont
 use crate::{
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
-    collection::{ViewMode, ViewPrefs},
+    collection::{ReleaseLayout, ViewMode, ViewPrefs},
     location::LocationBar,
     player::Player,
     table::{Layouts, queue_targets},
@@ -29,6 +29,8 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+gpui_kit::actions!(music_browser, [ToggleSingleColumn]);
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.browser",
@@ -453,6 +455,11 @@ fn browser_menu(
                 },
             ),
         )
+        .menu_with_check(
+            "Single column",
+            b.prefs.release_layout == ReleaseLayout::Single,
+            Box::new(ToggleSingleColumn),
+        )
     });
     // Analysis is an occasional command: after listening, before navigation.
     let menu = if filtered.is_some() || prepare.is_some() {
@@ -611,7 +618,6 @@ const SCOPE_CHOICES: [(bool, &str, IconName); 2] = [
 
 #[derive(Clone, Copy)]
 struct BrowserViews {
-    release: Option<crate::collection::ReleaseLayout>,
     mode: Option<ViewMode>,
     /// Whether Tracks is grouped by release, where it can be.
     grouped: Option<bool>,
@@ -658,13 +664,6 @@ impl BrowserViews {
                 icon,
             })
         } else {
-            if self.release.is_some() && self.subfolders.is_none() {
-                return Some(ViewSelection {
-                    label: "View",
-                    option: "Release layout",
-                    icon: IconName::LayoutDashboard,
-                });
-            }
             let (_, option, icon) = SCOPE_CHOICES[usize::from(self.subfolders?)];
             Some(ViewSelection {
                 label: "Scope",
@@ -695,21 +694,6 @@ impl BrowserViews {
             }
             if self.subfolders.is_some() {
                 menu = menu.separator();
-            }
-        }
-        if let Some(layout) = self.release {
-            menu = menu.label("Release layout");
-            for (value, label) in crate::collection::ReleaseLayout::OPTIONS {
-                let browser = browser.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(value == layout).on_click(
-                    move |_, _, cx| {
-                        browser.update(cx, |b, cx| {
-                            b.prefs.release_layout = value;
-                            cx.emit(crate::browser::ViewChanged);
-                            cx.notify();
-                        })
-                    },
-                ));
             }
         }
         if let Some(include) = self.subfolders {
@@ -801,6 +785,7 @@ impl ToolbarLayout {
 struct ViewFocus {
     view: FocusHandle,
     filter: FocusHandle,
+    menu: FocusHandle,
 }
 
 /// The breadcrumb and the track list belong to the same history even when
@@ -833,12 +818,13 @@ impl Browser {
             .use_keyed_state(("view-focus", browser.entity_id()), cx, |_, cx| ViewFocus {
                 view: cx.focus_handle(),
                 filter: cx.focus_handle(),
+                menu: cx.focus_handle(),
             })
             .read(cx)
             .clone();
         let views = self.header_views();
         let selection = views.selection();
-        // The grip and Add Panel follow the location when the pane shows no tab.
+        // A top-edge browser reserves its drag grip beside the location.
         let leading = px(header.leading_room());
         let layout = ToolbarLayout::new(
             (width - leading).max(px(0.)),
@@ -867,6 +853,14 @@ impl Browser {
         let filter_shown = self.filter_shown(cx);
         h_flex()
             .id("browser-bar")
+            .on_action(cx.listener(|b, _: &ToggleSingleColumn, _, cx| {
+                b.prefs.release_layout = match b.prefs.release_layout {
+                    ReleaseLayout::Automatic => ReleaseLayout::Single,
+                    ReleaseLayout::Single => ReleaseLayout::Automatic,
+                };
+                cx.emit(crate::browser::ViewChanged);
+                cx.notify();
+            }))
             .map(|bar| browser_history(bar, cx))
             .w(width)
             .h_full()
@@ -963,10 +957,17 @@ impl Browser {
                                     .text_color(m.text_muted),
                             )
                             .accessibility_label("Panel menu")
+                            .track_focus(&focus.menu)
                             .tab_stop(true)
                             .tooltip("Panel menu")
                             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
-                                browser_menu(&browser, &player, menu, w, cx)
+                                browser_menu(
+                                    &browser,
+                                    &player,
+                                    menu.action_context(focus.menu.clone()),
+                                    w,
+                                    cx,
+                                )
                             }),
                     ),
             )
@@ -993,7 +994,6 @@ impl Browser {
 
     fn header_views(&self) -> BrowserViews {
         BrowserViews {
-            release: self.is_page().then_some(self.prefs.release_layout),
             mode: self
                 .has_presentations()
                 .then(|| self.presentation())
@@ -1603,12 +1603,11 @@ fn view_picker(
         option,
         icon,
     } = selected;
-    let description =
-        if views.mode.is_some() || (views.release.is_some() && views.subfolders.is_none()) {
-            format!("View · {option}")
-        } else {
-            format!("Folder scope · {option}")
-        };
+    let description = if views.mode.is_some() {
+        format!("View · {option}")
+    } else {
+        format!("Folder scope · {option}")
+    };
     Button::new("browser-view")
         .ghost()
         .w(width)
