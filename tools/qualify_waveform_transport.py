@@ -260,6 +260,17 @@ def cd_seeks(player, case, rates, output):
     # Resume before an authored boundary. The playhead and queue advance into
     # the next chapter without an input event or a new seek.
     seek_at(x_at(17.6), False)
+    resume = performance_counter()
+    player.click("Play")
+    _, before = player.scene(True, True, 1, size, resume, lambda seconds: 17.5 <= seconds < 18, TOTAL)
+    _, after = player.scene(True, True, 2, size, resume, lambda seconds: 18 <= seconds < 18.4, TOTAL)
+    deck, renderer = player.deck(resume, rates[1], source_frame(1, 18), True)
+    screenshot(player.hwnd, output / "full-recording-continued.png")
+    player.click("Pause")
+    player.control("Play")
+
+    # Repeat the same natural transition in Track scope with both cameras zoomed.
+    seek_at(x_at(17.6), False)
     click_control(player.hwnd, track)
     player.scene(False, False, 1, size, 0, lambda seconds: 17.5 <= seconds < 18, DURATIONS[0])
     since = performance_counter()
@@ -294,6 +305,7 @@ def cd_seeks(player, case, rates, output):
         spans.append(dict(chapter=chapter+1, strip=span, panel=panel))
     screenshot(player.hwnd, output / "continued.png")
     return dict(seeks=outcomes, blocked=0, queue_entries=size, natural_chapter_transition=True,
+                full_recording_transition=dict(before=before, after=after, deck_frame=deck, renderer_frame=renderer),
                 chosen_seconds=dict(strip=seconds_visible, panel=deck_seconds), transitions=spans)
 
 

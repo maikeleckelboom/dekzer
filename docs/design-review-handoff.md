@@ -4,9 +4,9 @@ This review covers the interface refinements across the shell, tabs, sidebar, br
 
 ## Stability contracts for the frontend overhaul
 
-- The player waveform owns explicit Fit or a preferred time span in seconds. The docked Waveform panel owns an independent span. Preserve both across playback transitions, including temporary limits imposed by short recordings. Follow and inspection use the shared playback clock independently of rendering detail.
+- The player waveform owns explicit Fit or a preferred time span in seconds. The docked Waveform panel owns an independent span. Preserve both across playback transitions, including temporary limits imposed by short recordings. Follow and inspection use the shared playback clock independently of rendering detail. An inspected frame can be reused only for the same playback anchor, evidence generation, reachable range, overview and viewport.
 - Files owns filesystem navigation. Its persisted panel key is `dekzer.files`. Restoration translates the previous key in open and closed panels while preserving instance IDs, paths and placement. General Music Browser locations still include library destinations.
-- Passive Files tables read valid previews under the default policy. The Analysis column reports unregistered file activity. Its Stop command withdraws the observed background preview leases for the exact file and interval. Playback and explicit library work own independent requests.
+- Passive Files tables read valid previews under the default policy. The Analysis column reports unregistered file activity. Stop keeps the visible file and interval cache-only across viewport refreshes and withdraws its background preview leases. Playback and explicit library work own independent requests.
 - At Fit, an ordinary wheel notch advances or reverses the artwork sequence. Continuous scroll follows the resolved axis. Ctrl+wheel and pinch zoom around the pointer. A magnified image pans. Use the same viewer in panels, the browser and Full Window.
 - Reserve space for both clocks, transport, scope and volume before allocating track metadata. At narrow Artwork widths, place slideshow and Full Window in the existing menu. Split groups retain their saved proportions and scroll at their aggregate minimum. Changing that policy requires a product decision.
 
