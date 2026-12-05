@@ -1094,6 +1094,12 @@ impl Render for Player {
                 div()
                     .id("volume")
                     .group("volume")
+                    .role(Role::Slider)
+                    .aria_label("Volume")
+                    .aria_value(format!("{}%", (v * 100.).round()))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|d| d.border_1().border_color(m.focus_line()))
                     .relative()
                     .w(px(if compact { 54. } else { VOLUME }))
                     .h(px(slider::HIT))
@@ -1109,6 +1115,20 @@ impl Render for Player {
                     // The seek slider's rail and thumb: one gesture, one look.
                     .child(slider::rail("volume", v, m.text_muted, false, &m))
                     .child(slider::thumb("volume", v, false, &m))
+                    .on_key_down(cx.listener(|p, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let volume = match event.keystroke.key.as_str() {
+                            "left" | "down" => p.volume - 0.05,
+                            "right" | "up" => p.volume + 0.05,
+                            "home" => 0.,
+                            "end" => 1.,
+                            _ => return,
+                        };
+                        p.set_volume(volume, cx);
+                        cx.stop_propagation();
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|p, e: &MouseDownEvent, _, cx| {
