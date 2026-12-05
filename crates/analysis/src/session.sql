@@ -4,7 +4,9 @@ CREATE TEMP VIEW needed AS SELECT job,product FROM interests i WHERE active
 CREATE TEMP VIEW missing_inputs AS SELECT d.job FROM job_dependencies d WHERE NOT EXISTS(
     SELECT 1 FROM artifacts a WHERE a.job=d.prerequisite AND a.product=d.product);
 CREATE TEMP VIEW runnable AS SELECT n.* FROM needed n
-    WHERE NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=n.job);
+    WHERE NOT EXISTS(SELECT 1 FROM missing_inputs m WHERE m.job=n.job)
+    AND (NOT (SELECT paused FROM execution_policy)
+         OR EXISTS(SELECT 1 FROM visible_runnable v WHERE v.job=n.job));
 
 -- The foreground queue starts only at the bounded set of actual view leases.
 -- A full-library background submission cannot enlarge this traversal.

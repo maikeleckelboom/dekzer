@@ -22,7 +22,8 @@ const PAGE: usize = 128;
 // A detached playlist/history identity is still a catalog track. Both the
 // logical track and its physical audio must belong to registered collections.
 pub(super) const REGISTERED_TRACKS: &str = "CREATE TEMP VIEW IF NOT EXISTS registered_tracks AS
-    SELECT t.id,t.source FROM tracks t JOIN files s ON s.id=t.source
+    SELECT t.id,t.source,t.present AND s.present AND a.present AS available
+    FROM tracks t JOIN files s ON s.id=t.source JOIN files a ON a.id=t.anchor
     WHERE t.root_id IS NOT NULL AND s.root_id IS NOT NULL";
 
 struct MembershipReader {
@@ -46,7 +47,7 @@ impl MembershipReader {
 impl analysis_core::LibraryMembership for MembershipReader {
     fn contains(&self, key: analysis_core::TrackKey) -> Result<bool> {
         self.check(|db| {
-            Ok(db.prepare_cached("SELECT 1 FROM registered_tracks g, catalog_identity WHERE g.id=? AND instance=?")?
+            Ok(db.prepare_cached("SELECT 1 FROM registered_tracks g, catalog_identity WHERE g.id=? AND instance=? AND g.available")?
                 .exists(params![key.track, key.catalog])?)
         })
     }
@@ -59,9 +60,8 @@ impl analysis_core::LibraryMembership for MembershipReader {
     ) -> Result<bool> {
         self.check(|db| {
             let mut query = db.prepare_cached("SELECT s.verified_container,s.audio_scheme,s.verified_audio,t.first_tick,t.last_tick
-                FROM registered_tracks g JOIN files s ON s.id=g.source JOIN tracks t ON t.id=g.id
-                JOIN files a ON a.id=t.anchor, catalog_identity
-                WHERE g.id=? AND instance=? AND s.path_key=? AND t.present AND s.present AND a.present")?;
+                FROM registered_tracks g JOIN files s ON s.id=g.source JOIN tracks t ON t.id=g.id, catalog_identity
+                WHERE g.id=? AND instance=? AND s.path_key=? AND g.available")?;
             let mut rows = query.query(params![key.track, key.catalog, super::path_key(target.path())])?;
             let Some(row) = rows.next()? else {
                 return Ok(false);
@@ -84,8 +84,8 @@ impl analysis_core::LibraryMembership for MembershipReader {
         self.check(|db| {
             Ok(db
                 .prepare_cached(
-                    "SELECT 1 FROM files f JOIN registered_tracks g ON g.source=f.id JOIN tracks t ON t.id=g.id
-                     WHERE f.path_key=? AND f.present AND t.present",
+                    "SELECT 1 FROM files f JOIN registered_tracks g ON g.source=f.id
+                     WHERE f.path_key=? AND g.available",
                 )?
                 .exists([super::path_key(path)])?)
         })

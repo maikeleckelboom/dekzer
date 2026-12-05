@@ -691,6 +691,122 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
 }
 
 #[test]
+fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recipe() -> Result<()> {
+    let mut f = fixture(2)?;
+    let old_track = f.tracks[0];
+    f.store
+        .create_playlist("Keep historical chapter", &[old_track])?;
+    let c = executor(&f.profile, true)?;
+    let old = submit(
+        &f.profile,
+        &c,
+        "first disc",
+        Scope::Track(old_track),
+        Output::WaveformOverview,
+        &|| true,
+    )?;
+    let other = submit(
+        &f.profile,
+        &c,
+        "unchanged disc",
+        Scope::Track(f.tracks[2]),
+        Output::WaveformOverview,
+        &|| true,
+    )?;
+    drop(c);
+    let sheet = f.media.join("CD1/disc.cue");
+    let changed = fs::read_to_string(&sheet)?.replace("00:00:01", "00:00:02");
+    fs::write(sheet, changed)?;
+    index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
+    let retired: bool = f.store.db.query_row(
+        "SELECT root_id IS NOT NULL AND NOT present FROM tracks WHERE id=?",
+        [old_track],
+        |r| r.get(0),
+    )?;
+    assert!(retired);
+    let recovered = executor(&f.profile, true)?;
+    assert_eq!(recovered.status(old)?.unavailable, 1);
+    recovered.set_pressure(false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while recovered.status(other)?.fulfilled == 0 {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Current CUE owner did not resume"
+        );
+        recovered.wait_for_change(recovered.sequence(), Duration::from_millis(20))?;
+    }
+    assert_eq!(recovered.status(old)?.unavailable, 1);
+    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    assert_eq!(
+        db.query_row("SELECT sum(attempt) FROM jobs", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result<()> {
+    let mut f = fixture(1)?;
+    let alias = f._temp.path().join("Second collection");
+    fs::create_dir(&alias)?;
+    let copy = alias.join("same audio.wav");
+    fs::copy(f.media.join("CD1/image.wav"), &copy)?;
+    let second = f.store.add_root(&alias)?;
+    index_root(&mut f.store, second, None, &|| true, &mut |_| {})?;
+    let track = f
+        .store
+        .db
+        .query_row("SELECT id FROM tracks WHERE root_id=?", [second], |r| {
+            r.get(0)
+        })?;
+    let key = analysis_core::TrackKey {
+        catalog: f.store.catalog_instance()?,
+        track,
+    };
+    let c = executor(&f.profile, true)?;
+    let request = submit(
+        &f.profile,
+        &c,
+        "durable",
+        Scope::Track(f.tracks[0]),
+        Output::WaveformOverview,
+        &|| true,
+    )?;
+    let lease = c.playback_overview(
+        key,
+        &analysis_core::Target::bind(&copy, None, Default::default())?,
+    )?;
+    c.set_paused(true)?;
+    f.store.remove_root(second)?;
+    c.set_pressure(false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !lease.withdrawn()? {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Detached lease remained active"
+        );
+        c.wait_for_change(c.sequence(), Duration::from_millis(20))?;
+    }
+    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let attempts = || db.query_row("SELECT sum(attempt) FROM jobs", [], |r| r.get::<_, i64>(0));
+    assert_eq!(
+        attempts()?,
+        0,
+        "Dormant library interest cannot authorize an attempt during global pause"
+    );
+    c.set_paused(false)?;
+    while c.status(request)?.fulfilled == 0 {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Registered owner did not resume"
+        );
+        c.wait_for_change(c.sequence(), Duration::from_millis(20))?;
+    }
+    assert_eq!(attempts()?, 1);
+    Ok(())
+}
+
+#[test]
 fn repeated_catalog_preparation_pins_verified_payloads_and_repairs_only_damage() -> Result<()> {
     let f = fixture(3)?;
     let invoke = |args: &[&str]| -> Result<serde_json::Value> {

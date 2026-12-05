@@ -18,7 +18,7 @@ The Windows fixture uses registered CUE chapters sharing a source, a separate re
 
 In a separate 25-second private playback run, an external recording produced 750 FFT pairs and 743 spectrum paints. There were zero persistent jobs, attempts, artifacts, capture drops, decoder errors or device errors. The playlist journey restored the same painted waveform after scrolling, returning with the source locked, restarting and toggling the column. Waveform-specific qualification tools register the supplied fixture directory in their disposable catalog before exercising prepared detail.
 
-The storage tests also exercise independent cancellation, shared playback and durable owners, removing library membership after sealing, and recovering a journal with queued detached work. An eligible owner can finish a shared computation after a detached owner is withdrawn.
+The storage tests also exercise independent cancellation, shared playback and durable owners, removing library membership after sealing, and recovering a journal with queued detached work. An eligible owner can finish a shared computation after a detached owner is withdrawn. A retired CUE chapter retained in a playlist loses execution ownership when the new chapter boundaries are indexed. Recovery uses the catalog’s current observation of the track, audio and anchor. Removing a playback lease during global pause leaves the library request waiting for Resume. During a shared decode, a revoked chapter drops out at a bounded work interval and an eligible sibling can finish on the same attempt.
 
 ## In the track row
 

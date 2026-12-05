@@ -208,10 +208,10 @@ fn claim_batch(
     let mut admitted = Vec::with_capacity(jobs.len());
     let current_producer = engine.producer();
     for (job, producer) in jobs {
-        if crate::admission::withdraw(&tx, Some(job.id))?
-            && !tx
-                .prepare_cached("SELECT 1 FROM runnable WHERE job=?")?
-                .exists([job.id])?
+        crate::admission::withdraw(&tx, Some(job.id))?;
+        if !tx
+            .prepare_cached("SELECT 1 FROM runnable WHERE job=?")?
+            .exists([job.id])?
         {
             continue;
         }
@@ -287,6 +287,7 @@ fn drive(
     }
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
+    let participating = RefCell::new(batch.jobs.iter().map(|job| job.id).collect::<Vec<_>>());
     let active_source = RefCell::new(None::<std::path::PathBuf>);
     let checked = std::cell::Cell::new(std::time::Instant::now());
     let current = || {
@@ -318,18 +319,16 @@ fn drive(
                     return false;
                 }
             }
-            wanted.set(batch.jobs.iter().any(|job| {
-                permitted(&db, job).unwrap_or(false)
-                    && (!inner.paused.load(Ordering::Acquire)
-                        || (batch.jobs.len() == 1
-                            && db
-                                .query_row(
-                                    "SELECT EXISTS(SELECT 1 FROM visible_runnable WHERE job=?)",
-                                    [job.id],
-                                    |r| r.get::<_, bool>(0),
-                                )
-                                .unwrap_or(false)))
-            }));
+            let mut active = participating.borrow_mut();
+            active.clear();
+            active.extend(
+                batch
+                    .jobs
+                    .iter()
+                    .filter(|job| permitted(&db, job).unwrap_or(false))
+                    .map(|job| job.id),
+            );
+            wanted.set(!active.is_empty());
             observed.set(epoch);
         }
         wanted.get()
@@ -346,6 +345,7 @@ fn drive(
     let execution = Execution {
         pin,
         active_source: &active_source,
+        participating: &participating,
         wanted: &wanted,
         inner,
         engine: batch.engine,
@@ -438,6 +438,7 @@ fn drive(
 fn open(
     inner: &Inner,
     spec: &Spec,
+    active_source: &RefCell<Option<std::path::PathBuf>>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(VerifiedSource, AudioReader, bool)> {
     // Visit known locations in bounded pages without keeping the database locked while opening or hashing.
@@ -454,6 +455,7 @@ fn open(
         if !inner.membership.includes_source(&path)? {
             continue;
         }
+        *active_source.borrow_mut() = Some(path.clone());
         let opened = {
             let _verification = crate::timing::start(crate::timing::Stage::Verify);
             VerifiedSource::open_while(&path, alive)
@@ -505,7 +507,7 @@ fn wants(db: &Connection, job: i64, output: Output) -> Result<bool> {
     )?)
 }
 fn permitted(db: &Connection, job: &Job) -> Result<bool> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND attempt=? AND state='running' AND EXISTS(SELECT 1 FROM needed WHERE job=jobs.id))",params![job.id,job.attempt],|r|r.get(0))?)
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND attempt=? AND state='running' AND EXISTS(SELECT 1 FROM runnable WHERE job=jobs.id))",params![job.id,job.attempt],|r|r.get(0))?)
 }
 /// Evict only eligible results, and only if eviction could satisfy the reservation.
 fn make_room(inner: &Inner, db: &rusqlite::Transaction<'_>, bytes: i64) -> Result<bool> {
@@ -558,6 +560,7 @@ fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, job: i64, bytes: usize
 /// storage reservation, attempt fencing, source validation and atomic publication.
 pub(crate) struct Execution<'a> {
     active_source: &'a RefCell<Option<std::path::PathBuf>>,
+    participating: &'a RefCell<Vec<i64>>,
     wanted: &'a std::cell::Cell<bool>,
     pin: &'a RefCell<Option<Rc<VerifiedSource>>>,
     pub(crate) inner: &'a Inner,
@@ -585,13 +588,16 @@ impl Execution<'_> {
             self.engine.pcm != crate::PcmAccess::None,
             "Adapter did not declare PCM input"
         );
-        let (source, reader, seek_exact) = open(self.inner, spec, self.alive)?;
-        *self.active_source.borrow_mut() = Some(source.path().to_owned());
+        let (source, reader, seek_exact) = open(self.inner, spec, self.active_source, self.alive)?;
         let _positioning = crate::timing::start(crate::timing::Stage::Open);
         let cursor = Cursor::new(&source, reader, seek_exact, first, self.alive)?;
         let source = Rc::new(source);
         *self.pin.borrow_mut() = Some(source.clone());
         Ok((source, cursor))
+    }
+
+    pub fn participates(&self, job: &Job) -> bool {
+        self.participating.borrow().contains(&job.id)
     }
 
     pub fn wants(&self, job: &Job, product: Output) -> Result<bool> {
@@ -769,6 +775,7 @@ mod tests {
             let execution = Execution {
                 pin: &RefCell::new(None),
                 active_source: &RefCell::new(None),
+                participating: &RefCell::new(Vec::new()),
                 wanted: &std::cell::Cell::new(true),
                 inner: coordinator.inner(),
                 engine: &engine,

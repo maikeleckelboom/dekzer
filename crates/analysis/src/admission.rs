@@ -61,7 +61,7 @@ pub(super) fn install(db: &mut Connection, policy: Arc<dyn LibraryMembership>) -
 
 // An absent prerequisite can be owned through a dependent. Withdraw only
 // unfinished bindings. Other members keep their execution and retention pins.
-pub(super) fn withdraw(db: &Connection, job: Option<i64>) -> Result<bool> {
+pub(super) fn withdraw(db: &Connection, job: Option<i64>) -> Result<()> {
     let affected = "WITH RECURSIVE affected(id) AS (
         SELECT ?1 UNION SELECT d.job FROM affected a JOIN job_dependencies d ON d.prerequisite=a.id
     )";
@@ -70,17 +70,16 @@ pub(super) fn withdraw(db: &Connection, job: Option<i64>) -> Result<bool> {
     } else {
         "?1 IS NULL"
     };
-    let members = db.prepare_cached(&format!("{affected} UPDATE members AS m
-        SET job=NULL,binding_state='unavailable',binding_detail='Register this track in the Library to prepare it'
+    db.prepare_cached(&format!("{affected} UPDATE members AS m
+        SET job=NULL,binding_state='unavailable',binding_detail='Track is no longer available for preparation in the Library'
         WHERE m.job IS NOT NULL AND m.canceled=0 AND {clause}
         AND EXISTS(SELECT 1 FROM requests r WHERE r.id=m.request AND r.control<>'canceled'
           AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=m.job AND a.product=r.product)
           AND NOT analysis_registered(r.catalog,m.recording))"))?.execute([job])?;
-    let leases = db
-        .prepare_cached(&format!(
-            "{affected} DELETE FROM leases
+    db.prepare_cached(&format!(
+        "{affected} DELETE FROM leases
         WHERE {clause} AND NOT analysis_registered(catalog,recording)"
-        ))?
-        .execute([job])?;
-    Ok(members + leases > 0)
+    ))?
+    .execute([job])?;
+    Ok(())
 }
