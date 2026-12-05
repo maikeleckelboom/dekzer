@@ -14,6 +14,7 @@ import traceback
 from PIL import Image
 from capture_reference_workspaces import RATE, mouse, write_mix
 from capture_interface import accessibility, control_rects, held_modifier, modified_key, press
+from qualify_music_browser import register_fixture
 from private_desktop import run, verify_worker
 from qualify_music_browser import click, close, launch, wait_for
 from qualify_spectrum import click_control, screenshot, user32
@@ -40,6 +41,7 @@ def journey(exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
     cue, rates = fixture(output / "music", "multiple")
+    register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
     config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
     stages = output / "stages.csv"
@@ -220,6 +222,7 @@ def standalone(exe, output):
     source.parent.mkdir()
     duration = 40
     write_mix(source, duration)
+    register_fixture(exe, output, source.parent)
     config = settings(source, 1)
     stages = output / "stages.csv"
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
@@ -393,6 +396,7 @@ def partial_cd(exe, output):
     cue, rates = fixture(output / "music", "multiple")
     (cue.parent / "chapter-1.wav").rename(output / "offline.wav")
     rate, duration = rates[2], 30
+    register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
     config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
     stages = output / "stages.csv"
@@ -442,6 +446,7 @@ def quit_during_save(exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
     cue, _ = fixture(output / "music", "multiple")
+    register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
     config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
     db_path = output / "library.sqlite3"

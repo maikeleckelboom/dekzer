@@ -30,13 +30,12 @@ The Windows evidence archive also preserves both proposals and the CUE experimen
 
 ## Profile and presentation
 
-The player automatically prepares its active waveform. Each visible window first restores verified compact spectral previews from the analysis store. Rows that still need analysis can then share neighboring CUE work. Scrolling supersedes the old window, releases its leases and discards its offscreen thumbnails. Returning rows can restore their committed pixels while uncached neighbors wait for analysis. Explicit requests continue and resume on restart. A preview retains color-independent powers alongside its ready-to-render thumbnail. Only an overview request pins the full reusable overview. Zoom uses a bounded cache of verified, generation-scoped detail.
+The player may prepare an overview for a registered track when a waveform is visible. Files and playlist viewports read retained compact spectral previews. Scrolling cancels superseded reads and releases offscreen thumbnails. A missing preview stays empty until an eligible owner prepares it. External audio plays normally and can use a retained overview or the seek slider. Explicit requests retain products through restart. Zoom on registered sources uses a bounded, generation-scoped detail cache.
 
-The command-line executor and desktop read `analysis-settings.json` beside the profile. Absent fields use the defaults below. Changes apply when the executor next opens. Browsing retrieves existing previews by default. Set `visible_previews` to `on_demand` to authorize preparation for visible waveform cells. Both modes observe analysis published while the table is open.
+The desktop and command-line executor read `analysis-settings.json` beside the profile when they acquire the worker lock. The executor removes the obsolete preview option on first read and preserves the remaining configured limits.
 
 ```json
 {
-  "visible_previews": "analyzed_only",
   "limits": {
     "storage_bytes": 2147483648,
     "cache_bytes": 33554432,
@@ -50,7 +49,7 @@ The headless commands and paged Rust interfaces are the entry points for an anal
 
 ## Profile ownership
 
-The library schema is 9 and the separate analysis schema is 3. Persistent musical markers and authored booklet ordering use the catalog. An explicit schema-8 profile copy preserves its catalog namespace, verified revisions and schema-3 analysis journal. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed track with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
+The library schema is 9 and the separate analysis schema is 4. Persistent musical markers and authored booklet ordering use the catalog. An explicit schema-8 profile copy preserves its catalog namespace, verified revisions and schema-3 analysis journal. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed track with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
 
 ## Acceptance evidence
 

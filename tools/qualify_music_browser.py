@@ -79,6 +79,16 @@ def close(process):
         raise RuntimeError("Dekzer did not close and save the fixture workspace")
 
 
+def register_fixture(exe, profile, folder):
+    """Index the requested collection in the disposable profile before a waveform journey."""
+    profile = profile.resolve(strict=True)
+    personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
+    if profile == personal or personal in profile.parents:
+        raise RuntimeError("Qualification requires an isolated profile")
+    subprocess.run([exe, "--qualify-silent", "--index-fixture", folder.resolve(strict=True)],
+                   env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile.resolve(strict=True))), check=True)
+
+
 def launch(exe, output, settings=None, *, source=None):
     desktop = verify_worker()
     output = output.resolve(strict=True)

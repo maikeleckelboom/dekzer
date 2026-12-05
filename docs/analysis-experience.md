@@ -1,6 +1,24 @@
 # Analyzing music in Dekzer
 
-Analysis prepares each track’s waveform preview, waveform overview and spectral summary before the listener needs them. **Analyze** always prepares all three and reuses every result that is still valid. Track rows show each track’s state. The Analysis panel shows only work in progress and problems that need the listener. Finished work leaves the panel and its results stay with the tracks. [Current product contracts](musical-analysis.md)
+Analysis prepares each registered track’s waveform preview, waveform overview and spectral summary before the listener needs them. **Analyze** always prepares all three and reuses every result that is still valid. Track rows show each track’s state. The Analysis panel shows only work in progress and problems that need the listener. Finished work leaves the panel and its results stay with the tracks. [Current product contracts](musical-analysis.md)
+
+## Admission and reuse qualification
+
+The Windows fixture uses registered CUE chapters sharing a source, a separate registered recording and 60 external recordings. It runs on a private desktop with silent audio. The journey records job and attempt counts in the analysis journal, committed artifacts, physical source bindings, retained members and catalog rows. Each restart writes a separate trace. Run `tools/qualify_waveform_library.py` with the qualification executable and a fresh output directory. Supply the Dekzer test executable with `--test-exe` to include grouped catalog and playlist pixel restoration.
+
+| Operation | Measured result |
+| --- | --- |
+| Browse loose music on the integrated baseline with the retired preview preference | 10 preview requests completed for visible external files. |
+| Browse 60 external recordings, scroll, resize, select and switch to a registered folder | Zero new jobs, attempts, artifacts, explicit requests or catalog tracks. |
+| Play an external recording with an empty waveform store | Audio played with a seek slider. Zero persistent preparation jobs or attempts. Normal playback can retain a detached history identity. |
+| Repeat Analyze Library, then reopen and repeat | Each request reused all four eligible tracks. Zero source binds, new jobs, attempts or artifacts. |
+| Replace one registered recording and rescan | Three unchanged CUE tracks reused their products. One source binding, two attempts and three new artifacts prepared the replacement. |
+| Replay an existing 50-track journal with Windows denying access to all 31 source files | The integrated build reported 50 unavailable. The corrected build fulfilled all 50. Both runs preserved the 98 attempts and 147 artifact digests. The corrected worker recorded zero time opening, decoding, extracting, encoding or publishing. |
+| Damage one committed overview | The next authorized request repaired it in one attempt. The resulting product manifest matched the original. |
+
+In a separate 25-second private playback run, an external recording produced 750 FFT pairs and 743 spectrum paints. There were zero persistent jobs, attempts, artifacts, capture drops, decoder errors or device errors. The playlist journey restored the same painted waveform after scrolling, returning with the source locked, restarting and toggling the column. Waveform-specific qualification tools register the supplied fixture directory in their disposable catalog before exercising prepared detail.
+
+The storage tests also exercise independent cancellation, shared playback and durable owners, removing library membership after sealing, and recovering a journal with queued detached work. An eligible owner can finish a shared computation after a detached owner is withdrawn. A retired CUE chapter retained in a playlist loses execution ownership when the new chapter boundaries are indexed. Recovery uses the catalog’s current observation of the track, audio and anchor. Removing a playback lease during global pause leaves the library request waiting for Resume. During a shared decode, a revoked chapter drops out at a bounded work interval and an eligible sibling can finish on the same attempt.
 
 ## In the track row
 
@@ -27,7 +45,7 @@ Click the cell, or focus it and press Enter or Space, to inspect that track. The
 | A playlist or collection | **Analyze Playlist**, **Analyze Collection**, and each with **Next** | Music Browser panel menu |
 | The library | **Analyze Library** | Analysis panel, or the Music Browser panel menu at the library root |
 
-**Choose Product for …** in a scope menu prepares waveform preview, waveform overview or spectral summary independently. **Analyze** prepares all three. The command names its scope, so it runs at once without a confirmation. A notification confirms it, for example “Analyzing Library.” A named scope binds one catalog snapshot. A later playlist edit, search or closed browser leaves its membership intact. Duplicate playlist occurrences share one result. Repeating a command for music that is still being analyzed joins the existing work instead of starting a second copy.
+**Choose Product for …** in a scope menu prepares waveform preview, waveform overview or spectral summary independently. **Analyze** prepares all three. The command names its scope, so it runs at once without a confirmation. A notification confirms it, for example “Analyzing Library.” A named scope resolves one catalog snapshot. Fully prepared members attach their verified committed products directly. Missing products require a fresh media binding. A later playlist edit, search or closed browser leaves its membership intact. Duplicate playlist occurrences share one result. Repeating a command for music that is still being analyzed joins the existing work instead of starting a second copy.
 
 ## The Analysis panel
 

@@ -165,6 +165,10 @@ pub struct Row {
 }
 
 impl Row {
+    pub(crate) fn registered_id(&self) -> Option<TrackId> {
+        (self.root.is_some() && self.source_root.is_some()).then_some(self.id)
+    }
+
     pub(crate) fn catalog_preview(&self) -> Option<analysis_core::CatalogPreview> {
         Some(analysis_core::CatalogPreview::new(
             self.audio_scheme.as_deref()?,
@@ -183,9 +187,7 @@ impl Row {
     }
 }
 
-pub(crate) use analysis_requests::bindings::{
-    BindingIssue as PreviewBindingIssue, Bindings as PreviewBindings,
-};
+pub(crate) use analysis_requests::bindings::Bindings as AnalysisBindings;
 
 /// Per-page observations for sources outside the registered scanner.
 #[derive(Default)]

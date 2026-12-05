@@ -181,6 +181,7 @@ dependencies = [
 name = "analysis-core"
 version = "0.1.0"
 dependencies = [
+ "analysis-core",
  "anyhow",
  "media-core",
  "rusqlite",

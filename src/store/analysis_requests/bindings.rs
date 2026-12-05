@@ -74,6 +74,7 @@ struct Locator {
     start: Option<u64>,
     end: Option<u64>,
     available: bool,
+    registered: bool,
     container: Option<[u8; 32]>,
 }
 impl Locator {
@@ -98,6 +99,7 @@ impl Locator {
             start: tick(9)?,
             end: tick(10)?,
             available: r.get(11)?,
+            registered: r.get(13)?,
             container: r.get(12)?,
         })
     }
@@ -109,6 +111,12 @@ impl Locator {
                     .into(),
             ));
         }
+        crate::diagnostics::stage(
+            crate::diagnostics::begin_stage(),
+            "analysis_source_bind",
+            1,
+            0,
+        );
         let path = Path::new(self.path.as_deref().unwrap());
         let source =
             VerifiedSource::open_while(path, alive).map_err(|e| BindingIssue::io(e.into()))?;
@@ -182,12 +190,12 @@ pub(crate) struct Bindings {
 }
 
 impl Bindings {
-    /// Cold browser admission uses the same verifier as a durable request.
-    pub(crate) fn preview_target(
+    /// Playback uses the same indexed audio and CUE verifier as explicit preparation.
+    pub(crate) fn playback_target(
         &mut self,
         row: &crate::store::Row,
         alive: &dyn Fn() -> bool,
-    ) -> Result<analysis_core::Target> {
+    ) -> Result<(analysis_core::Target, &VerifiedSource, &BoundSource)> {
         let disc = row.track.disc.as_ref();
         let locator = Locator {
             recording: row.id,
@@ -202,19 +210,27 @@ impl Bindings {
             start: disc.map(|disc| disc.start),
             end: disc.and_then(|disc| disc.end),
             available: row.available,
+            registered: row.registered_id().is_some(),
             container: row.container,
         };
         ensure!(
             locator.path.is_some() && (disc.is_none() || locator.sheet.is_some()),
             "Invalid catalog path"
         );
-        self.target(
+        let target = self.target(
             &locator,
             &Scope::Track(row.id),
-            Output::SpectralPreview,
+            Output::WaveformOverview,
             alive,
-        )
-        .map_err(Into::into)
+        )?;
+        let source = self
+            .source
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok((target, &source.verified, &source.binding))
     }
 
     fn target(
@@ -227,6 +243,11 @@ impl Bindings {
         let Some(id) = row.source else {
             return Err(BindingIssue::Failed("No such track in this catalog".into()));
         };
+        if !row.registered {
+            return Err(BindingIssue::Unavailable(
+                "Register this track in the Library to prepare it".into(),
+            ));
+        }
         if !row.available {
             return Err(BindingIssue::Unavailable(
                 "Track or audio source is unavailable in the catalog".into(),
@@ -303,34 +324,74 @@ pub(super) fn resolve(
     scope: &Scope,
     output: Output,
     alive: &dyn Fn() -> bool,
+    reuse: impl Fn(&[(i64, analysis_core::CatalogPreview)]) -> Result<Vec<i64>>,
     mut publish: impl FnMut(&[ResolvedMember]) -> Result<()>,
 ) -> Result<()> {
     let mut stmt = db.prepare(
         "SELECT recording,source,source_path,verified_audio,audio_scheme,
-        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available,source_revision FROM temp.locators
+        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available,source_revision,registered FROM temp.locators
         ORDER BY source,anchor,recording",
     )?;
     let mut bindings = Bindings::default();
-    let mut page = Vec::with_capacity(PAGE);
-    for row in stmt.query_map([], Locator::row)? {
-        ensure!(alive(), "Analysis resolution interrupted");
-        let row = row?;
-        let member = match bindings.target(&row, scope, output, alive) {
-            Ok(target) => ResolvedMember::Bound(Member {
-                recording: row.recording,
-                target,
-            }),
-            Err(issue) => issue.member(row.recording),
-        };
-        page.push(member);
-        if page.len() == PAGE {
-            publish(&page)?;
-            page.clear();
+    let mut rows = stmt.query([])?;
+    loop {
+        let mut locators = Vec::with_capacity(PAGE);
+        let mut observed = Vec::new();
+        while locators.len() < PAGE
+            && let Some(row) = rows.next()?
+        {
+            ensure!(alive(), "Analysis resolution interrupted");
+            let row = Locator::row(row)?;
+            if row.registered
+                && row.available
+                && !matches!(scope, Scope::Region { .. })
+                && output != Output::RegionalStems
+                && let (Some(scheme), Some(audio)) = (&row.scheme, row.audio)
+            {
+                observed.push((
+                    row.recording,
+                    analysis_core::CatalogPreview::new(
+                        scheme,
+                        audio,
+                        CueSpan {
+                            start: row.start.unwrap_or(0),
+                            end: row.end,
+                        },
+                    ),
+                ));
+            }
+            locators.push(row);
         }
-    }
-    ensure!(alive(), "Analysis resolution interrupted");
-    if !page.is_empty() {
-        publish(&page)?;
+        if locators.is_empty() {
+            break;
+        }
+        let reused: HashSet<_> = reuse(&observed)?.into_iter().collect();
+        if !reused.is_empty() {
+            crate::diagnostics::stage(
+                crate::diagnostics::begin_stage(),
+                "analysis_retained_members",
+                reused.len() as u64,
+                0,
+            );
+        }
+        let mut page = Vec::new();
+        for row in locators {
+            if reused.contains(&row.recording) {
+                continue;
+            }
+            ensure!(alive(), "Analysis resolution interrupted");
+            let member = match bindings.target(&row, scope, output, alive) {
+                Ok(target) => ResolvedMember::Bound(Member {
+                    recording: row.recording,
+                    target,
+                }),
+                Err(issue) => issue.member(row.recording),
+            };
+            page.push(member);
+        }
+        if !page.is_empty() {
+            publish(&page)?;
+        }
     }
     Ok(())
 }

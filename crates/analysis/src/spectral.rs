@@ -75,10 +75,11 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
         &mut cursor,
         entries,
         ctx.alive,
+        |i| ctx.participates(missing[i]),
         |pos| {
             if clock.elapsed() >= Duration::from_millis(150) {
                 let mut remaining = 0;
-                for job in &missing {
+                for job in missing.iter().filter(|job| ctx.participates(job)) {
                     let total = job.spec.end - job.spec.first;
                     let done = pos.saturating_sub(job.spec.first).min(total);
                     ctx.progress(job, done, total)?;
@@ -144,6 +145,7 @@ pub(crate) fn measure(
     reader: &mut Cursor,
     entries: Vec<Measurement>,
     alive: &dyn Fn() -> bool,
+    interested: impl Fn(usize) -> bool,
     mut progress: impl FnMut(u64) -> Result<()>,
     mut publish: impl FnMut(usize, Measurement) -> Result<()>,
 ) -> Result<()> {
@@ -154,14 +156,26 @@ pub(crate) fn measure(
         .map(|m| m.spec.first)
         .min()
         .context("No waveform work")?;
-    while let Some(first) = active.iter().flatten().map(|m| m.spec.first.max(pos)).min() {
+    while active.iter().any(Option::is_some) {
+        ensure!(alive(), "Analysis interrupted");
+        for (i, slot) in active.iter_mut().enumerate() {
+            if !interested(i) {
+                *slot = None;
+            }
+        }
+        let Some(first) = active.iter().flatten().map(|m| m.spec.first.max(pos)).min() else {
+            break;
+        };
         let end = active
             .iter()
             .flatten()
             .filter(|m| m.spec.first <= first)
             .map(|m| m.spec.end)
             .max()
-            .unwrap();
+            .unwrap()
+            // Bound the next read so a revoked chapter can leave a shared
+            // pass while authorized siblings keep their decoder and analysis.
+            .min(first.saturating_add(8192));
         reader.visit(first..end, alive, |origin, chunk| {
             let last = origin + chunk.len() as u64;
             for (i, slot) in active.iter_mut().enumerate() {

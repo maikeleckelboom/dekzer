@@ -42,7 +42,7 @@ class ProfileCopy(unittest.TestCase):
             config = source / "Custom"
             config.mkdir()
             (config / "operator.json").write_bytes(b"custom")
-            (source / "analysis-settings.json").write_bytes(b'{"visible_previews":"analyzed_only"}')
+            (source / "analysis-settings.json").write_bytes(b'{"limits":{"chapter_window":2}}')
             original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
             trial = root / "trial"
             copy_profile(source, trial)

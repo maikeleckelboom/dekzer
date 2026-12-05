@@ -11,6 +11,7 @@ import time
 
 from capture_interface import resize
 from capture_reference_workspaces import split
+from qualify_music_browser import register_fixture
 from private_desktop import run, verify_worker
 from qualify_cue_latency import process_cpu
 from qualify_markers import add_at_pointer
@@ -31,6 +32,7 @@ def exercise(args):
     config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
     config["workspace"] = dict(player_height=150)
     config["layout"]["center"] = split(0, [250, 560, 400], browser, waveform, tabs(panel("cue-points", 9)))
+    register_fixture(args.exe, out, args.source.parent)
     app = launch(args.exe, out, config, source=args.source)
     spans = {}
     frequency = counter_frequency()

@@ -16,6 +16,7 @@ import time
 import traceback
 import wave
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import performance_counter, settings, wheel
@@ -319,6 +320,7 @@ def cd_seeks(player, case, rates, output):
 def measure(exe, output, case):
     output.mkdir(parents=True, exist_ok=False)
     source, rates = fixture(output / "fixture", case)
+    register_fixture(exe, output, source.parent)
     config = settings(source, 1)
     config["full_cd"] = False
     config["collection"] = dict(mode="tracks", subfolders=[])

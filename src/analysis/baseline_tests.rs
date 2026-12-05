@@ -54,7 +54,11 @@ fn timeline_waveform_baseline() {
     };
     let track = Arc::new(track);
     let temp = tempfile::tempdir().unwrap();
-    let coordinator = analysis_core::Coordinator::open(temp.path(), Default::default()).unwrap();
+    let host = AnalysisHost::new(temp.path().to_owned());
+    let mut store = crate::store::Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let root = store.add_root(track.source.parent().unwrap()).unwrap();
+    crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+    let coordinator = host.coordinator().unwrap();
     let artifacts = rusqlite::Connection::open(temp.path().join("analysis.sqlite3")).unwrap();
     let mut cold_geometry = None;
     println!(
@@ -65,6 +69,7 @@ fn timeline_waveform_baseline() {
         let began = Instant::now();
         let program = Program::resolve(&track, DiscContext::Inferred, Some(&cache)).unwrap();
         assert_eq!(program.segments.len(), segments);
+        let catalog = PlaybackCatalog::lookup(Some(&host), &program);
         let active = program.index(&track).unwrap();
         let focus = AtomicUsize::new(active);
         let observations =
@@ -109,7 +114,8 @@ fn timeline_waveform_baseline() {
             active,
             &focus,
             DecoderSession {
-                coordinator: Some(&coordinator),
+                coordinator: Some(coordinator),
+                catalog: &catalog,
                 reader: &mut reader,
             },
             || true,
@@ -137,7 +143,8 @@ fn timeline_waveform_baseline() {
         // The live worker drains remaining detail requests during its idle pass.
         // A cached single-source overview can finish after loading just one tile.
         let mut session = DecoderSession {
-            coordinator: Some(&coordinator),
+            coordinator: Some(coordinator),
+            catalog: &catalog,
             reader: &mut reader,
         };
         while !detail.borrow().is_empty() {

@@ -42,7 +42,6 @@ def measure(args):
     catalog = out / "library.sqlite3"
     with sqlite3.connect(args.catalog.as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(catalog) as dst:
         src.backup(dst)
-    (out / "analysis-settings.json").write_text('{"visible_previews":"analyzed_only"}')
     results = []
     with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
         initial = personal_rows(db)

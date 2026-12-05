@@ -15,6 +15,35 @@ use waveform::{
     presentation::SUPPORTED_OCTAVE_RATES,
 };
 
+/// Register and verify a qualification collection before opening the player.
+pub(crate) fn index_fixture(mut args: impl Iterator<Item = OsString>) -> Result<()> {
+    let path = std::path::PathBuf::from(args.next().context("Expected a fixture directory")?);
+    ensure!(
+        path.is_absolute() && path.is_dir() && args.next().is_none(),
+        "Expected an absolute fixture directory"
+    );
+    let mut store = crate::store::Store::open(
+        &crate::store::Store::location().context("Missing fixture profile")?,
+    )?;
+    let existing = store
+        .roots()?
+        .into_iter()
+        .find(|r| crate::store::path_key(&r.path) == crate::store::path_key(&path));
+    let root = match existing {
+        Some(root) => root.id,
+        None => store.add_root(&path)?,
+    };
+    crate::store::scan_root(
+        &mut store,
+        root,
+        None,
+        crate::store::ScanMode::Verify,
+        &|| true,
+        &mut |_| {},
+    )?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct Case {
     id: String,

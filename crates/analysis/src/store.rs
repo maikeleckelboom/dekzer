@@ -1,4 +1,6 @@
-use crate::{Member, Output, RequestId, Status, Target, target::path_bytes};
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::Member;
+use crate::{Output, RequestId, Status, Target, target::path_bytes};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
@@ -158,20 +160,33 @@ pub(crate) fn job(tx: &Transaction<'_>, target: &Target, output: Output) -> Resu
     Ok(id)
 }
 
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn submit(
     db: &mut Connection,
     token: &str,
     catalog: [u8; 16],
     members: impl IntoIterator<Item = Member>,
     output: Output,
+    membership: &dyn crate::LibraryMembership,
 ) -> Result<RequestId> {
     ensure!(
         !token.is_empty() && token.len() <= 1024,
         "Invalid request token"
     );
     let tx = db.transaction()?;
-    tx.execute("DELETE FROM incoming", [])?;
+    tx.execute("CREATE TEMP TABLE IF NOT EXISTS incoming(recording INTEGER PRIMARY KEY, job INTEGER NOT NULL)", [])?;
     for member in members {
+        ensure!(
+            membership.admits(
+                crate::TrackKey {
+                    catalog,
+                    track: member.recording
+                },
+                &member.target,
+                None
+            )?,
+            "The track is outside the registered Library"
+        );
         let job = job(&tx, &member.target, output)?;
         let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(recording) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.recording, job])?;
         ensure!(
@@ -303,6 +318,15 @@ pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+pub(crate) struct ChecksumFailure;
+impl std::fmt::Display for ChecksumFailure {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Artifact checksum failed")
+    }
+}
+impl std::error::Error for ChecksumFailure {}
+
 pub(crate) fn payload(db: &Connection, job: i64, product: Output) -> Result<Option<Vec<u8>>> {
     let entry: Option<(Vec<u8>, [u8; 32])> = db
         .query_row(
@@ -316,7 +340,7 @@ pub(crate) fn payload(db: &Connection, job: i64, product: Output) -> Result<Opti
     };
     if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
         discard_payload(db, job, product)?;
-        anyhow::bail!("Artifact checksum failed");
+        return Err(ChecksumFailure.into());
     }
     Ok(Some(data))
 }

@@ -1,7 +1,9 @@
 # Dekzer engineering
 
 - Use American English. Keep domain names, types, documentation, interface wording, and runtime behavior in agreement. Use Track for the logical playable entity and reserve recording for the music or audio.
+- Dekzer is unreleased. Remove superseded APIs, configuration, behavior, tests and documentation. Migrate valuable settings or retained products deliberately when needed.
 - Give each concern one authoritative domain definition, state owner, and policy. Remove superseded implementations and trace every affected consumer and test.
+- Register a track and its backing audio in the library before admitting persistent musical analysis. Files browsing only reads retained evidence. Verify new work and reuse compatible committed products.
 - Preserve stable track identities, independent browser state, and explicit ownership of asynchronous work. Share interface primitives across surfaces with the same interaction.
 - Preserve Favorites, ratings, playlists, listening history, registered collections, and workspace settings. Create disposable profiles directly with the current schema. Refuse incompatible library databases without altering them. Handle actual personal data through an isolated, one-time conversion or export and import with the owner's explicit approval.
 - Qualify Windows changes with isolated profiles, silent audio, and the private native desktop tools. Keep the Waveform Native dependency and Windows presentation patch pinned together.

@@ -5,7 +5,7 @@ mod regional_retention;
 
 use analysis_core::{
     ArtifactState, BoundSource, CatalogPreview, Control, Coordinator, CueSpan, Limits, Member,
-    Output, RequestId, Scope, Status, TRACK_OBSERVATION_WINDOW, Target,
+    Output, RequestId, Scope, Status, TRACK_OBSERVATION_WINDOW, Target, TrackKey,
 };
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -75,32 +75,13 @@ fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Resul
     let c = Coordinator::open(&profile, Default::default())?;
     c.set_paused(true)?;
     let old = submit(&c, "earlier", 7, &target, Output::SpectralSummary)?;
-    let files = [
-        (path.clone(), CueSpan::default()),
-        (
-            path.clone(),
-            CueSpan {
-                start: 5,
-                end: None,
-            },
-        ),
-    ];
-    let row_preview = c.lease(&target, Output::SpectralPreview)?;
-    let first = c.file_activity(&files)?;
-    assert!(first[0].paused);
-    assert_eq!(
-        first[0].previews,
-        vec![row_preview.preview_interest().unwrap()]
-    );
-    assert!(first[1].previews.is_empty());
-    c.stop_previews(&first[0].previews)?;
-    assert!(row_preview.withdrawn()?);
-    drop(row_preview);
-    let next_preview = c.lease(&target, Output::SpectralPreview)?;
-    c.stop_previews(&first[0].previews)?;
-    assert!(!next_preview.withdrawn()?);
-    drop(next_preview);
-    let lease = c.interactive_overview(&target)?;
+    let lease = c.playback_overview(
+        TrackKey {
+            catalog: CATALOG,
+            track: 7,
+        },
+        &target,
+    )?;
     let newer = submit(&c, "newer", 7, &target, Output::WaveformOverview)?;
     wait(&c, newer, |s| s.fulfilled == 1)?;
     drop(lease);
@@ -617,6 +598,92 @@ fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_fai
         at = chunk.frames.end;
     }
     assert_eq!(at, target.interval().end);
+    Ok(())
+}
+
+#[test]
+fn active_shared_pass_releases_revoked_interval_and_finishes_its_sibling() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Membership(AtomicBool);
+    impl analysis_core::LibraryMembership for Membership {
+        fn contains(&self, key: TrackKey) -> Result<bool> {
+            Ok(key.track != 1 || self.0.load(Ordering::Acquire))
+        }
+        fn admits(
+            &self,
+            key: TrackKey,
+            _: &Target,
+            _: Option<std::ops::Range<u64>>,
+        ) -> Result<bool> {
+            self.contains(key)
+        }
+        fn includes_source(&self, _: &Path) -> Result<bool> {
+            Ok(true)
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("shared.au");
+    let end = 12_000_000;
+    audio(&path, end, 2)?;
+    let source = BoundSource::open(&path, None)?;
+    let policy = Arc::new(Membership(AtomicBool::new(true)));
+    let c = Coordinator::open_with_membership(
+        dir.path(),
+        || Ok(Default::default()),
+        true,
+        policy.clone(),
+    )?;
+    let long = submit(
+        &c,
+        "first chapter",
+        1,
+        &source.frames(0, u64::from(end) - 8000)?,
+        Output::WaveformOverview,
+    )?;
+    let short = submit(
+        &c,
+        "last chapter",
+        2,
+        &source.frames(u64::from(end) - 8000, u64::from(end))?,
+        Output::WaveformOverview,
+    )?;
+    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let first_job: i64 =
+        db.query_row("SELECT job FROM members WHERE request=?", [long.0], |r| {
+            r.get(0)
+        })?;
+    c.set_pressure(false);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let seq = c.sequence();
+        let started = db.query_row(
+            "SELECT state='running' AND completed>0 FROM jobs WHERE id=?",
+            [first_job],
+            |r| r.get::<_, bool>(0),
+        )?;
+        if started {
+            break;
+        }
+        ensure!(Instant::now() < deadline, "Shared decoder never advanced");
+        c.wait_for_change(seq, Duration::from_millis(20))?;
+    }
+    policy.0.store(false, Ordering::Release);
+    wait(&c, long, |s| s.unavailable == 1)?;
+    wait(&c, short, |s| s.fulfilled == 1)?;
+    let (processed, attempts, artifacts): (i64, i64, i64) = db.query_row(
+        "SELECT completed,
+        (SELECT sum(attempt) FROM jobs),(SELECT count(*) FROM artifacts) FROM jobs WHERE id=?",
+        [first_job],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert!(
+        processed < i64::from(end) - 8000,
+        "Revoked chapter ran to completion"
+    );
+    assert_eq!((attempts, artifacts), (2, 1));
     Ok(())
 }
 

@@ -21,6 +21,7 @@ from array import array
 
 from PIL import Image, ImageChops
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import find_window, screenshot
 from qualify_waveform import settings
@@ -143,6 +144,7 @@ def measure(exe, folder, band, control_wav, axis):
     cue.write_text('FILE "Stereo zoom.wav" WAVE\n'
                    f'TRACK 01 AUDIO\nTITLE "Stereo reference"\nINDEX 01 {index}\n'
                    f'TRACK 02 AUDIO\nTITLE "Continuation"\nINDEX 01 {next_index}\n', encoding="ascii")
+    register_fixture(exe, folder, recordings)
     profile = settings(cue, 1)
     def restore(node):
         if node["panel_name"] == "dekzer.waveform":
