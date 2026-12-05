@@ -353,7 +353,7 @@ def playlist_return(exe, test_exe, output):
     hwnd = None
     try:
         hwnd = wait_for(app)
-        dpi = resize(hwnd, 1060, 760)
+        dpi = resize(hwnd, 1060, 760, move=False)
         d = dpi / 96
         player = NativePlayer(hwnd, stages)
 
@@ -361,6 +361,10 @@ def playlist_return(exe, test_exe, output):
             controls = named_controls(hwnd)
             artist = next((c for c in controls if c["name"] == "Artist" and c["kind"] == "DataItem"), None)
             return {c["name"]: c for c in controls if artist and c["y"] == artist["y"] and c["kind"] == "DataItem"}
+
+        def column_geometry(items):
+            left = min(cell["x"] for cell in items.values())
+            return {name: (cell["x"] - left, cell["width"]) for name, cell in items.items()}
 
         def preview():
             return painted_waveform(hwnd, title)
@@ -397,10 +401,12 @@ def playlist_return(exe, test_exe, output):
         assert pixels.tobytes() == returned.tobytes(), "Returning playlist waveform pixels changed"
         returned_at = performance_counter()
 
-        resize(hwnd, 1600, 760)
+        resize(hwnd, 1600, 760, move=False)
         until(lambda: headers()["Artist"]["width"] > released["Artist"]["width"], "wider pane shares spare room")
-        resize(hwnd, 1060, 760)
-        until(lambda: headers() == released, "narrow pane restores divider positions")
+        resize(hwnd, 1060, 760, move=False)
+        saved_geometry = column_geometry(released)
+        until(lambda: (cells := headers()) and column_geometry(cells) == saved_geometry,
+              "narrow pane restores divider positions")
         locked = until(lambda: exclusive_audio(profile / "Presentation Library" / f"{title}.wav"),
                        "private lock on the analyzed track")
         try:
@@ -408,7 +414,7 @@ def playlist_return(exe, test_exe, output):
             wait_for(app, "Evening Session", role="TabItem")
             click(app, "Preview Return", role="Button")
             wait_for(app, title)
-            assert headers() == released, "Navigation changed the saved column geometry"
+            assert column_geometry(headers()) == saved_geometry, "Navigation changed the saved column geometry"
             _, navigated = until(preview, "playlist waveform without source access")
             assert pixels.tobytes() == navigated.tobytes()
         finally:
@@ -431,9 +437,9 @@ def playlist_return(exe, test_exe, output):
     hwnd = None
     try:
         hwnd = wait_for(app)
-        resize(hwnd, 1060, 760)
+        resize(hwnd, 1060, 760, move=False)
         wait_for(app, title)
-        until(lambda: headers() == released, "restarted playlist geometry")
+        until(lambda: (cells := headers()) and column_geometry(cells) == saved_geometry, "restarted playlist geometry")
         until(preview, "restarted playlist waveform pixels")
         resize(hwnd, 1600, 760)
         def toggle_waveform():
