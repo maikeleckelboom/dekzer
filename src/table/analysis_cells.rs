@@ -1,6 +1,7 @@
 //! A viewport owns one metadata subscription. The open inspector belongs to
 //! the occurrence that opened it, even when a playlist repeats a Track.
 use super::*;
+use crate::musical_analysis::previews::Preview;
 use crate::{
     analysis_observation::{Observer, Query, RequestAction, Snapshot, State},
     musical_analysis::presentation::{self, Preparation, TrackState, product},
@@ -29,7 +30,7 @@ struct Inspector {
 
 fn summary(observer: &Observer, key: TrackKey) -> Option<&TrackSummary> {
     if let State::Ready(s) = observer.state()
-        && let Snapshot::Summary(rows) = &s.data
+        && let Snapshot::Summary { tracks: rows, .. } = &s.data
     {
         rows.iter().find(|r| r.key == key)
     } else {
@@ -111,6 +112,7 @@ impl MusicTable {
     pub(super) fn sync_analysis(&mut self, presented: bool, cx: &mut Context<TableState<Self>>) {
         let mut tracks: Vec<(i64, Option<CatalogPreview>)> = Vec::new();
         let mut seen = HashSet::new();
+        let mut files = Vec::new();
         let mut anchored = false;
         let catalog = self.analysis_catalog();
         if presented
@@ -131,6 +133,10 @@ impl MusicTable {
                         anchored |= self.rows.key(i).as_ref() == Some(key)
                             && Some(inspector.read(cx).key) == self.track_analysis_key(i);
                     }
+                } else if self.folder_lookup_done(i)
+                    && let Some(track) = self.rows.track(i)
+                {
+                    files.push((track.source.clone(), track.analysis_span()));
                 }
             }
         }
@@ -138,8 +144,12 @@ impl MusicTable {
             self.analysis.inspector.take();
         }
         let query = catalog
-            .filter(|_| !tracks.is_empty())
-            .map(|catalog| Query::Summary { catalog, tracks });
+            .filter(|_| !tracks.is_empty() || !files.is_empty())
+            .map(|catalog| Query::Summary {
+                catalog,
+                tracks,
+                files,
+            });
         if self.analysis.query == query {
             return;
         }
@@ -162,19 +172,45 @@ impl MusicTable {
         summary(observer.read(cx), self.track_analysis_key(row)?)
     }
 
-    fn analysis_state(&self, row: usize, cx: &App) -> Result<TrackState, &'static str> {
-        if self.track_analysis_key(row).is_none() {
-            return Err(
-                if matches!(self.rows.data, Contents::Folder { .. }) && self.folder_lookup_done(row)
-                {
-                    "Not in Library"
-                } else if self.folder_lookup_failed() {
-                    "Status unavailable"
-                } else {
-                    "Reading…"
-                },
-            );
+    fn file_activity<'a>(
+        &'a self,
+        track: &Track,
+        cx: &'a App,
+    ) -> Option<&'a analysis_core::FileActivity> {
+        let observer = self.analysis.watch.as_ref()?.0.read(cx);
+        let Query::Summary { files, .. } = observer.query()? else {
+            return None;
+        };
+        let index = files
+            .iter()
+            .position(|(path, span)| *path == track.source && *span == track.analysis_span())?;
+        let State::Ready(snapshot) = observer.state() else {
+            return None;
+        };
+        let Snapshot::Summary { files, .. } = &snapshot.data else {
+            return None;
+        };
+        files.get(index)
+    }
+
+    pub(super) fn preview_interests(
+        &self,
+        row: usize,
+        track: &Track,
+        cx: &App,
+    ) -> Vec<analysis_core::PreviewLeaseId> {
+        let mut interests = self
+            .file_activity(track, cx)
+            .map_or_else(Vec::new, |f| f.previews.clone());
+        if let Some(Preview::Preparing(id)) = self.thumbnails.preview(track, self.catalog_row(row))
+            && !interests.contains(id)
+        {
+            interests.push(*id);
         }
+        interests
+    }
+
+    fn analysis_state(&self, row: usize, cx: &App) -> Result<TrackState, &'static str> {
         if self
             .analysis
             .watch
@@ -182,6 +218,32 @@ impl MusicTable {
             .is_some_and(|(o, _)| matches!(o.read(cx).state(), State::Unavailable(_)))
         {
             return Err("Status unavailable");
+        }
+        if self.track_analysis_key(row).is_none() {
+            if self.folder_lookup_failed() {
+                return Err("Status unavailable");
+            }
+            if !self.folder_lookup_done(row) {
+                return Err("Reading…");
+            }
+            let track = self.rows.track(row).ok_or("Status unavailable")?;
+            if let Some(activity) = self.file_activity(track, cx) {
+                if activity.paused {
+                    return Err("Waveform preview paused");
+                }
+                if !activity.previews.is_empty() {
+                    return Err("Preparing waveform preview");
+                }
+                if activity.playback {
+                    return Err("Preparing playback waveform");
+                }
+            }
+            return match self.thumbnails.preview(track, None) {
+                Some(Preview::Unanalyzed) => Err("No waveform preview"),
+                Some(_) => Err(self.thumbnails.label(track, None, true, cx)),
+                None if self.unreadable.contains(&track.source) => Err("Status unavailable"),
+                None => Err("Reading…"),
+            };
         }
         self.analysis_summary(row, cx)
             .map(TrackState::of)
@@ -207,7 +269,18 @@ impl MusicTable {
             .text_size(px(crate::theme::size::TEXT_SMALL))
             .text_color(m.text_faint);
         let Some(key) = self.track_analysis_key(row) else {
-            return muted.child(label).into_any_element();
+            let interests = self.preview_interests(row, t, cx);
+            if !interests.is_empty() {
+                return action(
+                    ("stop-row-preview", self.cell_id(row)),
+                    "Stop preview",
+                    format!("Stop preparing waveform preview for {}", t.title),
+                    false,
+                    move |_, cx| crate::analysis_observation::stop_previews(interests.clone(), cx),
+                )
+                .into_any_element();
+            }
+            return state_mark(state, &label, &m).into_any_element();
         };
         let Some(anchor) = self.rows.key(row) else {
             return muted.into_any_element();

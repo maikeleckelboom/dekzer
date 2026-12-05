@@ -29,7 +29,7 @@ impl Residency {
     fn trace(&self) {
         crate::diagnostics::stage(
             crate::diagnostics::begin_stage(),
-            "thumbnail_residency",
+            "artwork_thumbnail_residency",
             self.visible.len() as u64,
             self.idle_bytes as u64,
         );

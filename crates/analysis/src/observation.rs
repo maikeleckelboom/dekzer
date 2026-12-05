@@ -9,6 +9,78 @@ use crate::{
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+/// A live, non-reusable presentation interest within this coordinator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewLeaseId(pub(crate) i64);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FileActivity {
+    pub previews: Vec<PreviewLeaseId>,
+    pub playback: bool,
+    pub paused: bool,
+}
+
+impl Coordinator {
+    /// Observe work opened for these paths and authored intervals without opening
+    /// media or reading payloads. Revision verification still owns artifact reuse.
+    pub fn file_activity(
+        &self,
+        files: &[(std::path::PathBuf, crate::CueSpan)],
+    ) -> Result<Vec<FileActivity>> {
+        ensure!(
+            files.len() <= TRACK_OBSERVATION_WINDOW,
+            "File observation window is too large"
+        );
+        let db = self.inner().db();
+        let mut query = db.prepare_cached("SELECT l.id,l.interactive,j.spec
+            FROM leases l JOIN jobs j ON j.id=l.job WHERE l.path=? AND (l.interactive OR l.product=?) AND j.obsolete=0
+            AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=l.product)
+            ORDER BY l.id")?;
+        files
+            .iter()
+            .map(|(path, span)| {
+                let mut active = FileActivity::default();
+                let mut rows = query.query(params![
+                    crate::target::path_bytes(path),
+                    Output::SpectralPreview as i64
+                ])?;
+                while let Some(row) = rows.next()? {
+                    let spec: crate::target::Spec =
+                        serde_json::from_str(row.get_ref(2)?.as_str()?)?;
+                    if spec
+                        .stream
+                        .span(*span)
+                        .is_ok_and(|s| s.first == spec.first && s.end == spec.end)
+                    {
+                        if row.get::<_, bool>(1)? {
+                            active.playback = true;
+                        } else {
+                            active.previews.push(PreviewLeaseId(row.get(0)?));
+                        }
+                    }
+                }
+                active.paused = !active.previews.is_empty() && self.paused();
+                Ok(active)
+            })
+            .collect()
+    }
+
+    /// Withdraw the preview interests observed by the listener. Interactive
+    /// playback and explicit musical preparation keep their own ownership.
+    pub fn stop_previews(&self, interests: &[PreviewLeaseId]) -> Result<()> {
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        for id in interests {
+            tx.execute(
+                "DELETE FROM leases WHERE id=? AND interactive=0 AND product=?",
+                params![id.0, Output::SpectralPreview as i64],
+            )?;
+        }
+        tx.commit()?;
+        self.inner().update_interest(&db)
+    }
+}
+
 pub const TRACK_OBSERVATION_WINDOW: usize = 128;
 pub const TRACK_OBSERVATION_PAGE: usize = 8;
 pub const REQUEST_OBSERVATION_PAGE: usize = 32;

@@ -57,6 +57,7 @@ impl Drop for FolderRows {
 pub(super) struct WindowDemand {
     folder: FolderRows,
     presented: bool,
+    waveform_column: bool,
     tracks: bool,
     revision: (u64, u64),
     wanted: Vec<(PreviewKey, Arc<Track>)>,
@@ -218,9 +219,10 @@ impl MusicTable {
         let presented = self.thumbnails.presented && self.thumbnails.tracks;
         self.sync_folder_rows(presented, cx);
         self.sync_analysis(presented, cx);
-        let visible = self.thumbnails.presented
-            && self.thumbnails.tracks
-            && self.layout().has(Field::Waveform);
+        let waveform_column = self.layout().has(Field::Waveform);
+        let observe_loose =
+            self.context != ContextKind::Release && self.layout().has(Field::Analysis);
+        let visible = presented && (waveform_column || observe_loose);
         let revision = (self.view, self.media_revision);
         let mut wanted = HashSet::new();
         let rows: Vec<_> = if visible {
@@ -230,6 +232,9 @@ impl MusicTable {
                 .filter_map(|index| {
                     let track = self.rows.track(index)?;
                     let row = self.catalog_row(index);
+                    if !waveform_column && row.is_some() {
+                        return None;
+                    }
                     if matches!(self.rows.data, Contents::Folder { .. })
                         && !self.folder_lookup_done(index)
                     {
@@ -248,6 +253,7 @@ impl MusicTable {
         };
         let demand = &self.thumbnails;
         if demand.revision == revision
+            && demand.waveform_column == waveform_column
             && rows
                 .iter()
                 .map(|(key, track, _)| (key, Arc::as_ptr(track)))
@@ -262,18 +268,21 @@ impl MusicTable {
             .iter()
             .map(|(key, track, _)| (key.clone(), (*track).clone()))
             .collect();
-        let (keys, tracks): (Vec<_>, Vec<_>) = rows
+        let (keys, mut tracks): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .filter(|(key, _, _)| {
                 demand.revision != revision
                     || !matches!(demand.results.get(key), Some(Preview::Ready(_)))
             })
             .map(|(key, track, row)| {
+                let stopped = demand.revision == revision
+                    && matches!(demand.results.get(&key), Some(Preview::Stopped));
                 (
                     key,
                     Demand {
                         track: track.clone(),
                         row: row.cloned(),
+                        allow_preparation: waveform_column && !stopped,
                     },
                 )
             })
@@ -285,6 +294,10 @@ impl MusicTable {
             demand.results.clear();
             demand.revision = revision;
         }
+        demand
+            .results
+            .retain(|_, result| !matches!(result, Preview::Preparing(_)));
+        demand.waveform_column = waveform_column;
         demand.wanted = wanted_tracks;
         let ticket = demand.ticket.clone();
         let generation = ticket.next();
@@ -302,7 +315,7 @@ impl MusicTable {
             let _worker = cx.background_spawn(async move {
                 let alive = move || worker_ticket.is_current(generation);
                 if let Err(error) =
-                    previews::deliver(&host, &tracks, &executor, &send, &alive).await
+                    previews::deliver(&host, &mut tracks, &executor, &send, &alive).await
                     && alive()
                 {
                     eprintln!("Deliver waveform previews: {error:#}");
@@ -323,7 +336,12 @@ impl MusicTable {
                         for (index, result) in std::iter::once((index, result))
                             .chain(std::iter::from_fn(|| receive.try_recv().ok()))
                         {
-                            if !matches!(results.get(&keys[index]), Some(Preview::Ready(_))) {
+                            let previous = results.get(&keys[index]);
+                            if !matches!(
+                                (previous, &result),
+                                (Some(Preview::Ready(_)), _)
+                                    | (Some(Preview::Stopped), Preview::Unanalyzed)
+                            ) {
                                 results.insert(keys[index].clone(), result);
                             }
                         }
@@ -339,6 +357,10 @@ impl MusicTable {
 }
 
 impl WindowDemand {
+    pub(super) fn preview(&self, track: &Track, row: Option<&store::Row>) -> Option<&Preview> {
+        self.results.get(&PreviewKey::new(track, row))
+    }
+
     pub(super) fn label(
         &self,
         track: &Track,
@@ -354,6 +376,8 @@ impl WindowDemand {
             Some(Preview::Ready(_)) => "Waveform ready",
             Some(Preview::Outdated) => "Waveform outdated",
             _ if key.resident(cx).is_some() => "Waveform ready",
+            Some(Preview::Preparing(_)) => "Preparing waveform preview",
+            Some(Preview::Stopped) => "Waveform preview stopped",
             Some(Preview::Unavailable) => "Waveform unavailable",
             Some(Preview::Unanalyzed) => "Waveform not analyzed",
             None => "Waveform pending",
