@@ -12,6 +12,7 @@ import sys
 import time
 
 from benchmark_analysis import load_arguments, load_sample, seed_load
+from qualify_music_browser import register_fixture
 from private_desktop import run, verify_worker
 from qualify_markers import add_at_pointer, saved_rows
 from qualify_music_browser import click, close, launch, wait_for
@@ -64,6 +65,7 @@ def measure(args):
     config = settings(args.source, 2)
     config.update(full_cd=args.disc, workspace=dict(player_height=136), collection=dict(mode="tracks", subfolders=[]))
     seed_load(args)
+    register_fixture(args.exe, out, args.source.parent)
     app = launch(args.exe, out, config, source=args.source)
     load = {}
     inputs = []

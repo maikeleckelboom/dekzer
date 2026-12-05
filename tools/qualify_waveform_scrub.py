@@ -19,6 +19,7 @@ import time
 import traceback
 import wave
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import Memory, W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import counter_frequency, drive, percentiles, performance_counter, settings, wheel
@@ -117,6 +118,7 @@ def measure(args):
         wait_for(lambda: any(int(row["detail"]) == bits for row in stage("wave_playhead", since)),
                  f"the drawn {frames:,}-frame transform")
 
+    register_fixture(args.exe, output, source.parent)
     hwnd = None
     with (output / "player.log").open("x", encoding="utf-8") as log:
         app = subprocess.Popen([str(args.exe), "--qualify-silent", str(source)], env=env, stdout=log, stderr=log)

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_compact_playhead import tone
 from qualify_spectrum import find_window, user32
@@ -25,6 +26,7 @@ def measure(exe, output):
     (output / "workspace-v1.json").write_text(json.dumps(profile), encoding="utf-8")
     stages = output / "stages.csv"
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PRESENTATION_STAGES=str(stages))
+    register_fixture(exe, output, source.parent)
     sent = []
     with (output / "player.log").open("x") as log:
         process = subprocess.Popen([exe, "--qualify-silent", source], env=env, stdout=log, stderr=log)

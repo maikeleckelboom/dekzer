@@ -1,5 +1,6 @@
 """Run paired, muted foreground captures with one PresentMon elevation."""
 
+from qualify_music_browser import register_fixture
 import argparse
 import ctypes as C
 import hashlib
@@ -93,6 +94,7 @@ def launch_player(exe, directory, source, mode, warm_cache, layout="split"):
     )
     if mode not in ("baseline", "default"):
         env["GPUI_WINDOWS_PRESENTATION"] = mode
+    register_fixture(exe, directory, source.parent)
     with (directory / "player.log").open("wb") as log:
         return subprocess.Popen([str(exe), "--qualify-silent", str(source)], cwd=exe.parent,
                                 env=env, stdout=log, stderr=subprocess.STDOUT)

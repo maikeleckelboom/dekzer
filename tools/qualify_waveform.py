@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import (GpuTime, W, click_control, control_centers, find_window, kernel,
                              profile, sample, screenshot, user32)
@@ -267,6 +268,7 @@ def measure(args):
     if args.exercise_host_recovery:
         env["DEKZER_QUALIFY_TARGET_FAILURE"] = "1"
         env["DEKZER_QUALIFY_DEVICE_RECREATION_MS"] = "5000"
+    register_fixture(args.exe, args.output, args.source.parent)
     process = subprocess.Popen([str(args.exe), "--qualify-silent", str(args.source)], env=env)
     hwnd = thread = None
     memory = []
@@ -500,6 +502,7 @@ def qualify_deck_lifecycle(args):
 
     hwnd = None
     with (output / "player.log").open("x", encoding="utf-8") as log:
+        register_fixture(args.exe, output, args.source.parent)
         process = subprocess.Popen([str(args.exe), "--qualify-silent", str(args.source)],
                                    env=env, stdout=log, stderr=log)
         try:

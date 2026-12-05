@@ -22,6 +22,7 @@ import time
 import traceback
 import wave
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import find_window, profile, user32
 from qualify_waveform import counter_frequency, performance_counter, settings
@@ -97,6 +98,7 @@ def measure(args):
     args.output.mkdir(parents=True, exist_ok=False)
     source = args.output / "Playhead Tone.wav"
     tone(source, args.duration)
+    register_fixture(args.exe, args.output, source.parent)
     config = settings(source, 1) if args.deck else profile("baseline", source)
     config["volume"] = 0.0
     config["full_cd"] = False

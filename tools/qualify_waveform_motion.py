@@ -22,6 +22,7 @@ import time
 import traceback
 from typing import NamedTuple
 
+from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import (GpuTime, W, click_control, find_window,
                              kernel, sample, user32)
@@ -378,6 +379,7 @@ def measure(args):
         env["DEKZER_QUALIFY_BUFFER_FRAMES"] = str(args.buffer_frames)
     if args.reactive:
         env["DEKZER_RESIDENCY_REACTIVE"] = "1"
+    register_fixture(args.exe, args.output, args.source.parent)
     frequency = counter_frequency()
     phases = []
     with (args.output / "player.log").open("x", encoding="utf-8") as log:

@@ -82,6 +82,14 @@ fn main() {
         }
         audio::qualify_silently();
         source = args.next();
+        #[cfg(all(windows, feature = "qualification"))]
+        if source.as_deref() == Some(std::ffi::OsStr::new("--index-fixture")) {
+            if let Err(error) = waveform_qualification::index_fixture(args) {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+            return;
+        }
     }
     if source.as_deref() == Some(std::ffi::OsStr::new("--artwork-inventory")) {
         match artwork::inspect(args)
