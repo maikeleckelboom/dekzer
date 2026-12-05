@@ -246,6 +246,7 @@ pub(super) fn image_actions(
 pub(super) fn reader_menu(
     viewer: &Entity<ArtworkViewer>,
     menu: PopupMenu,
+    compact: bool,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -255,6 +256,27 @@ pub(super) fn reader_menu(
     let several = v.count() > 1;
     let target = v.edition.clone();
     let mut menu = menu;
+    if compact && target.is_some() {
+        let view = viewer.downgrade();
+        menu = menu.item(PopupMenuItem::new("Full Window").on_click(move |_, w, cx| {
+            let _ = view.update(cx, |v, cx| v.toggle_immersive(w, cx));
+        }));
+        if several {
+            let playing = v.slideshow();
+            let view = viewer.downgrade();
+            menu = menu.item(
+                PopupMenuItem::new(if playing {
+                    "Stop Slideshow"
+                } else {
+                    "Start Slideshow"
+                })
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |v, cx| v.set_slideshow(!playing, cx));
+                }),
+            );
+        }
+        menu = menu.separator();
+    }
     if let Some(edition) = target.clone() {
         let subject = viewer.clone();
         let image = edition.clone();

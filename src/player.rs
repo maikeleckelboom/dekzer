@@ -665,6 +665,7 @@ impl Render for Player {
         let m = *materials(cx);
         let s = &self.status;
         let active = s.track.is_some();
+        let compact = window.viewport_size().width < px(900.);
         let (position, duration) = self.wave_time();
 
         let mut art = div()
@@ -901,7 +902,7 @@ impl Render for Player {
                 Command::Shuffle(!s.shuffle),
                 cx,
             ))
-            .child(div().w(px(8.)))
+            .child(div().w(px(if compact { 2. } else { 8. })))
             .child(self.key(
                 "previous",
                 crate::assets::SKIP_BACK_FILL,
@@ -910,7 +911,7 @@ impl Render for Player {
                 || Command::Step(-1),
                 cx,
             ))
-            .child(div().px(px(8.)).child(play))
+            .child(div().px(px(if compact { 2. } else { 8. })).child(play))
             .child(self.key(
                 "next",
                 crate::assets::SKIP_FORWARD_FILL,
@@ -919,7 +920,7 @@ impl Render for Player {
                 || Command::Step(1),
                 cx,
             ))
-            .child(div().w(px(8.)))
+            .child(div().w(px(if compact { 2. } else { 8. })))
             .child(self.mode(
                 "repeat",
                 if s.repeat == Repeat::One {
@@ -968,7 +969,7 @@ impl Render for Player {
                     .id("volume")
                     .group("volume")
                     .relative()
-                    .w(px(112.))
+                    .w(px(if compact { 54. } else { 112. }))
                     .h(px(20.))
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
@@ -1049,15 +1050,19 @@ impl Render for Player {
                     .into_any_element()
             });
         // With nothing playing the clock keeps its place but shows nothing.
-        let time = |t: f64| {
+        let time = |t: f64, id: &'static str, label: &'static str| {
+            let time = clock(t);
             div()
+                .id(id)
+                .role(Role::Label)
+                .aria_value(format!("{label} {time}"))
                 .flex_shrink_0()
                 .w(px(CLOCK))
                 .when(!active, |d| d.invisible())
                 .text_size(px(crate::theme::size::TEXT_SMALL))
                 .font_features(crate::theme::tabular())
                 .text_color(m.text_faint)
-                .child(clock(t))
+                .child(time)
         };
 
         let height = self.panel_height.clone();
@@ -1110,7 +1115,7 @@ impl Render for Player {
             .flex_1()
             .flex_basis(px(0.))
             .min_w_0()
-            .gap(px(14.))
+            .gap(px(if compact { 6. } else { 14. }))
             .items_center()
             .child(art)
             .child(
@@ -1155,13 +1160,14 @@ impl Render for Player {
         let scope = self.scope_selector(self.overview(), &m, cx);
         let listening = h_flex()
             .flex_1()
+            // Reserve the intrinsic width of the scope and volume controls.
+            // Above that minimum, the side lanes share surplus space equally.
             .flex_basis(px(0.))
-            .min_w_0()
-            .gap(px(12.))
+            .gap(px(if compact { 4. } else { 12. }))
             .items_center()
             .justify_end()
             .when(
-                self.camera.view.span < 1. && !self.camera.following,
+                !compact && self.camera.view.span < 1. && !self.camera.following,
                 |row| {
                     row.child(
                         Button::new("follow-overview")
@@ -1184,17 +1190,21 @@ impl Render for Player {
         // left, how long it runs on the right.
         let deck = h_flex()
             .flex_shrink_0()
-            .gap(px(10.))
+            .gap(px(if compact { 4. } else { 10. }))
             .items_center()
-            .child(time(position).text_right().text_color(m.text_muted))
+            .child(
+                time(position, "elapsed-time", "Elapsed")
+                    .text_right()
+                    .text_color(m.text_muted),
+            )
             .child(transport)
-            .child(time(duration));
+            .child(time(duration, "total-time", "Duration"));
         let controls = h_flex()
             .w_full()
             .h(px(CONTROL_ROW))
             .flex_shrink_0()
             .px(px(EDGE))
-            .gap(px(16.))
+            .gap(px(if compact { 6. } else { 16. }))
             .items_center()
             .child(identity)
             .child(deck)
