@@ -892,7 +892,9 @@ impl Waveform {
         let track = self.player.read(cx).wave_track()?;
         let seconds = self.position.viewport.span / f64::from(track.source.rate);
         let title = format!("{} visible", zoom::duration_label(seconds));
-        let status = if self.texture.unavailable() {
+        let status = if self.player.read(cx).overview_unprepared() {
+            Some("No prepared waveform")
+        } else if self.texture.unavailable() {
             Some("Waveform display unavailable")
         } else if self.texture.limited() {
             Some("Waveform display limit reached")

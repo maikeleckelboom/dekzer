@@ -1,4 +1,3 @@
-CREATE TEMP TABLE incoming(recording INTEGER PRIMARY KEY, job INTEGER NOT NULL);
 CREATE TEMP VIEW pinned AS SELECT job,product FROM interests;
 CREATE TEMP VIEW needed AS SELECT job,product FROM interests i WHERE active
     AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=i.job AND a.product=i.product);

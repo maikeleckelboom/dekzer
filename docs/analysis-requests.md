@@ -14,7 +14,7 @@ Use the request ID printed by `submit`. PowerShell's pipeline waits for the Wind
 
 ## Submitting work
 
-`submit TOKEN OUTPUT SCOPE` first prints a durable submission receipt. It then verifies the snapshot and prints the request record when membership is sealed. A token identifies one intent within a catalog. Repeating the same token, scope and output returns the original sealed membership, even after the originating playlist has been deleted. Use a new token to take another snapshot.
+`submit TOKEN OUTPUT SCOPE` first prints a durable submission receipt. It then resolves the catalog snapshot and prints the request record when membership is sealed. A token identifies one intent within a catalog. Repeating the same token, scope and output returns the original sealed membership, even after the originating playlist has been deleted. Use a new token to take another snapshot.
 
 | Scope arguments | Members |
 | --- | --- |
@@ -45,6 +45,10 @@ The coordinator upgrades its own v3 analysis store to v4 in one transaction. Exi
 
 The adapter materializes track IDs and locators from one read transaction in a disk-backed temporary database. It releases the catalog transaction before touching audio, then streams members ordered by physical source and CUE sheet. SQLite's temporary database is capped at 65,536 pages and its page cache is limited to 2 MiB. An oversized scope retains its request and reports a resolution error.
 
-Bindings compare the indexed audio revision scheme and digest with a worker-verified source. For each distinct CUE sheet they read the verified container and check the track's part, resolved source and interval. A missing file, obsolete revision or unsupported operation becomes a per-track result. The executor rechecks its source at publication. Resolving interrupted scopes takes a fresh catalog snapshot. Membership becomes fixed when sealed. These operations run outside browsing and rendering.
+Each member needs a stable Track ID in this catalog and registered ownership of both its logical track and its backing audio. A detached history or playlist identity remains valuable, but does not confer admission. A mixed selection or playlist records the ineligible member as unavailable. Browsing never creates a member.
+
+For a whole-track request the resolver checks the catalog’s last verified audio revision, default stream manifest, exact CUE span, current recipes and committed payload digests. A complete match pins the existing products to the new request without opening the physical source. This fulfills the indexed observation. An explicit rescan detects physical changes that occurred since that observation.
+
+When a product is missing or damaged, binding verifies the current audio, selected stream and CUE sheet, including the authored part, source and interval. The scheduler shares compatible existing work and executes only the missing products. Retry verifies unresolved members against current media. Recovery and execution recheck registered ownership. Withdrawing unfinished work for a detached track preserves other owners and retained evidence.
 
 See the [coordinator and artifact contracts](musical-analysis.md).

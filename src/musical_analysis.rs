@@ -4,7 +4,7 @@ pub(crate) mod presentation;
 pub(crate) mod previews;
 
 use analysis_core::{BoundSource, Coordinator, Limits, Target};
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use gpui::{App, Global};
 use media_core::VerifiedSource;
 use std::{
@@ -17,19 +17,10 @@ use std::{
     },
 };
 
-#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PreviewPolicy {
-    OnDemand,
-    #[default]
-    AnalyzedOnly,
-}
-
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     limits: Limits,
-    visible_previews: PreviewPolicy,
 }
 impl Settings {
     fn read(profile: &Path) -> Result<Self> {
@@ -42,7 +33,17 @@ impl Settings {
         let mut bytes = Vec::new();
         file.take(65537).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= 65536, "Analysis settings exceed 64 KiB");
-        serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&bytes).with_context(|| path.display().to_string())?;
+        let obsolete = value
+            .as_object_mut()
+            .and_then(|object| object.remove("visible_previews"));
+        let settings =
+            serde_json::from_value(value.clone()).with_context(|| path.display().to_string())?;
+        if obsolete.is_some() {
+            write_settings(profile, &value)?;
+        }
+        Ok(settings)
     }
 }
 
@@ -69,9 +70,13 @@ fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
     } else {
         limits.insert("storage_bytes".into(), bytes.into());
     }
-    let staged = profile.join("analysis-settings.json.next");
-    std::fs::write(&staged, serde_json::to_vec_pretty(&value)?)?;
-    std::fs::rename(&staged, &path)?;
+    write_settings(profile, &value)
+}
+
+fn write_settings(profile: &Path, value: &serde_json::Value) -> Result<()> {
+    let mut staged = tempfile::NamedTempFile::new_in(profile)?;
+    serde_json::to_writer_pretty(staged.as_file_mut(), value)?;
+    staged.persist(profile.join("analysis-settings.json"))?;
     Ok(())
 }
 
@@ -81,7 +86,7 @@ pub(crate) fn limits(profile: &Path) -> Result<Limits> {
 
 struct State {
     profile: PathBuf,
-    runtime: OnceLock<(Coordinator, PreviewPolicy)>,
+    runtime: OnceLock<Coordinator>,
     startup_error: OnceLock<String>,
     opening: Mutex<()>,
     foreground: Mutex<usize>,
@@ -97,7 +102,7 @@ pub(crate) struct AnalysisHost(Arc<State>);
 impl Global for AnalysisHost {}
 
 impl AnalysisHost {
-    fn new(profile: PathBuf) -> Self {
+    pub(crate) fn new(profile: PathBuf) -> Self {
         Self(Arc::new(State {
             profile,
             runtime: OnceLock::new(),
@@ -258,12 +263,8 @@ impl AnalysisHost {
     }
 
     /// Opening a profile and recovering its journal require a worker.
-    pub fn coordinator(&self) -> Result<&Coordinator> {
-        Ok(&self.runtime()?.0)
-    }
-
     pub(crate) fn observed_coordinator(&self) -> Result<Option<&Coordinator>> {
-        if let Some((coordinator, _)) = self.0.runtime.get() {
+        if let Some(coordinator) = self.0.runtime.get() {
             return Ok(Some(coordinator));
         }
         if let Some(error) = self.0.startup_error.get() {
@@ -272,11 +273,18 @@ impl AnalysisHost {
         Ok(None)
     }
 
+    pub fn playback_rows(
+        &self,
+        program: &crate::timeline::Program,
+    ) -> anyhow::Result<([u8; 16], Vec<Option<crate::store::Row>>)> {
+        crate::store::analysis_requests::playback_rows(&self.0.profile, program)
+    }
+
     pub(crate) fn preview_binding(&self) -> &async_lock::Semaphore {
         &self.0.preview_binding
     }
 
-    pub fn runtime(&self) -> Result<&(Coordinator, PreviewPolicy)> {
+    pub fn coordinator(&self) -> Result<&Coordinator> {
         if let Some(runtime) = self.0.runtime.get() {
             return Ok(runtime);
         }
@@ -284,14 +292,10 @@ impl AnalysisHost {
         if let Some(runtime) = self.0.runtime.get() {
             return Ok(runtime);
         }
-        let settings = Settings::read(&self.0.profile)?;
-        let coordinator = Coordinator::open_with_pressure(&self.0.profile, settings.limits, true)?;
+        let coordinator = crate::store::analysis_requests::executor(&self.0.profile, true)?;
         let foreground = self.0.foreground.lock().unwrap();
         coordinator.set_pressure(*foreground != 0);
-        Ok(self
-            .0
-            .runtime
-            .get_or_init(|| (coordinator, settings.visible_previews)))
+        Ok(self.0.runtime.get_or_init(|| coordinator))
     }
 
     /// Called only on control workers, outside the audio render callback.
@@ -299,7 +303,7 @@ impl AnalysisHost {
         let mut count = self.0.foreground.lock().unwrap();
         *count += 1;
         if *count == 1
-            && let Some((coordinator, _)) = self.0.runtime.get()
+            && let Some(coordinator) = self.0.runtime.get()
         {
             coordinator.set_pressure(true);
         }
@@ -313,7 +317,7 @@ impl Drop for Foreground {
         let mut count = host.0.foreground.lock().unwrap();
         *count -= 1;
         if *count == 0
-            && let Some((coordinator, _)) = host.0.runtime.get()
+            && let Some(coordinator) = host.0.runtime.get()
         {
             coordinator.set_pressure(false);
         }
@@ -327,23 +331,20 @@ pub(crate) struct PinnedStream {
     pub stream: BoundSource,
 }
 impl PinnedStream {
-    pub fn open(path: &Path, alive: &dyn Fn() -> bool) -> Result<Self> {
-        let source = VerifiedSource::open_while(path, alive)?;
-        let stream = BoundSource::from_verified(&source, None, alive)?;
-        Ok(Self { source, stream })
-    }
-    pub fn for_path<'a>(
+    pub fn retained<'a>(
         slot: &'a mut Option<Self>,
+        coordinator: &Coordinator,
         path: &Path,
         alive: &dyn Fn() -> bool,
-    ) -> Result<&'a Self> {
+    ) -> Result<Option<&'a Self>> {
         if slot.as_ref().is_none_or(|pin| pin.source.path() != path) {
-            // Release the previous pin before blocking on the next source.
             slot.take();
-            *slot = Some(Self::open(path, alive)?);
+            let source = VerifiedSource::open_while(path, alive)?;
+            if let Some(stream) = coordinator.retained_stream(&source)? {
+                *slot = Some(Self { source, stream });
+            }
         }
-        slot.as_ref()
-            .ok_or_else(|| anyhow!("Source binding is unavailable"))
+        Ok(slot.as_ref())
     }
     pub fn track(&self, track: &crate::library::Track) -> Result<Target> {
         ensure!(
@@ -420,9 +421,7 @@ mod tests {
     #[test]
     fn profile_controls_apply_partial_overrides_and_reject_unknown_settings() {
         let profile = tempfile::tempdir().unwrap();
-        assert!(
-            Settings::read(profile.path()).unwrap().visible_previews == PreviewPolicy::AnalyzedOnly
-        );
+        Settings::read(profile.path()).unwrap();
         let file = profile.path().join("analysis-settings.json");
         std::fs::write(
             &file,
@@ -430,7 +429,6 @@ mod tests {
         )
         .unwrap();
         let settings = Settings::read(profile.path()).unwrap();
-        assert!(settings.visible_previews == PreviewPolicy::OnDemand);
         assert_eq!(settings.limits.chapter_window, 1);
         assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
         std::fs::write(&file, b"{\"unknown\":true}").unwrap();
@@ -450,6 +448,10 @@ mod tests {
             analysis_core::UNLIMITED_STORAGE
         );
         assert_eq!(settings.limits.chapter_window, 1);
-        assert!(settings.visible_previews == PreviewPolicy::OnDemand);
+        assert!(
+            !std::fs::read_to_string(file)
+                .unwrap()
+                .contains("visible_previews")
+        );
     }
 }

@@ -76,6 +76,15 @@ impl BoundSource {
         })
     }
 
+    pub(crate) fn from_manifest(source: &VerifiedSource, stream: Stream) -> Self {
+        Self {
+            path: source.path().into(),
+            container: *source.revision().as_bytes(),
+            stream,
+            default_stream: true,
+        }
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.stream.rate
     }
@@ -120,6 +129,40 @@ pub struct Target {
 impl Target {
     pub fn bind(path: &Path, stream: Option<u32>, span: CueSpan) -> Result<Self> {
         BoundSource::open(path, stream)?.target(span)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Check the exact catalog chapter, or an explicitly requested subrange
+    /// relative to it, against a worker-verified target.
+    pub fn matches_catalog(
+        &self,
+        container: Option<[u8; 32]>,
+        scheme: Option<&str>,
+        audio: Option<[u8; 32]>,
+        span: CueSpan,
+        region: Option<std::ops::Range<u64>>,
+    ) -> bool {
+        if !self.default_stream
+            || (container != Some(self.container)
+                && (scheme != Some(&self.spec.stream.scheme)
+                    || audio != Some(self.spec.stream.audio)))
+        {
+            return false;
+        }
+        let Ok(chapter) = self.spec.stream.span(span) else {
+            return false;
+        };
+        let expected = match region {
+            Some(r) if r.start < r.end && r.end <= chapter.end - chapter.first => {
+                chapter.first + r.start..chapter.first + r.end
+            }
+            Some(_) => return false,
+            None => chapter.first..chapter.end,
+        };
+        expected == self.interval()
     }
 
     pub fn interval(&self) -> std::ops::Range<u64> {

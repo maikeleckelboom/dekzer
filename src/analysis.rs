@@ -24,10 +24,12 @@ use waveform::analysis::{EVIDENCE_FRAMES, OVERVIEW_COLUMNS, Plan};
 #[derive(Clone, Default)]
 pub struct Shape {
     pub track: Arc<Page>,
+    pub unprepared: bool,
 }
 pub enum Update {
     Program(Arc<Program>),
     Wave(usize, Shape),
+    NoOverview(usize),
     Failed(String),
     Changed,
     Detail,
@@ -43,6 +45,35 @@ struct Watch {
     id: u64,
     program: Arc<Program>,
     measured: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct PlaybackCatalog {
+    instance: [u8; 16],
+    rows: Vec<Option<crate::store::Row>>,
+}
+
+impl PlaybackCatalog {
+    fn lookup(host: Option<&AnalysisHost>, program: &Program) -> Self {
+        host.and_then(|h| {
+            h.playback_rows(program)
+                .inspect_err(|error| eprintln!("Read playback catalog: {error:#}"))
+                .ok()
+        })
+        .map(|(instance, rows)| Self { instance, rows })
+        .unwrap_or_default()
+    }
+
+    fn registered(&self, index: usize) -> Option<(analysis_core::TrackKey, &crate::store::Row)> {
+        let row = self.rows.get(index)?.as_ref()?;
+        Some((
+            analysis_core::TrackKey {
+                catalog: self.instance,
+                track: row.registered_id()?,
+            },
+            row,
+        ))
+    }
 }
 pub struct Analysis {
     next: Arc<Mutex<Option<Request>>>,
@@ -109,11 +140,8 @@ impl Analysis {
                             Ok(_) if !current() => continue,
                             Ok(program) => {
                                 let p = Arc::new(program);
-                                active.store(p.index(&job.track).unwrap_or(0), Relaxed);
-                                tiles
-                                    .lock()
-                                    .unwrap()
-                                    .set_sources(job.id, p.segments.iter().map(|s| &s.source));
+                                let index = p.index(&job.track).unwrap_or(0);
+                                active.store(index, Relaxed);
                                 if send(Update::Program(p.clone())) {
                                     watching = Some(Watch {
                                         id: job.id,
@@ -148,12 +176,35 @@ impl Analysis {
                             !canceled.get()
                         };
                         let send = |u| drawing() && tx.send_blocking((id, u)).is_ok();
+                        let catalog = PlaybackCatalog::lookup(host.as_ref(), &watch.program);
+                        tiles.lock().unwrap().set_sources(
+                            id,
+                            watch
+                                .program
+                                .segments
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| catalog.registered(*index).is_some())
+                                .map(|(_, segment)| &segment.source),
+                        );
+                        crate::diagnostics::stage(
+                            crate::diagnostics::begin_stage(),
+                            "wave_catalog_members",
+                            catalog
+                                .rows
+                                .iter()
+                                .flatten()
+                                .filter(|row| row.registered_id().is_some())
+                                .count() as u64,
+                            watch.program.segments.len() as u64,
+                        );
                         analyze(
                             &watch.program,
                             active.load(Relaxed),
                             &active,
                             DecoderSession {
                                 reader: &mut overview_reader,
+                                catalog: &catalog,
                                 coordinator: host.as_ref().and_then(|host| host.coordinator().ok()),
                             },
                             drawing,
@@ -223,6 +274,7 @@ impl Analysis {
 
 struct DecoderSession<'a> {
     reader: &'a mut Option<Reader>,
+    catalog: &'a PlaybackCatalog,
     coordinator: Option<&'a analysis_core::Coordinator>,
 }
 
@@ -308,6 +360,7 @@ fn analyze(
 ) {
     let mut held = vec![None::<Arc<Page>>; program.segments.len()];
     let mut pinned = None;
+    let mut bindings = crate::store::AnalysisBindings::default();
     for preview in [true, false] {
         let mut done = vec![false; held.len()];
         let mut active = if preview {
@@ -332,47 +385,100 @@ fn analyze(
                 playable: segment.frames.clone(),
                 plan,
             };
-            let publish = |page| send(Update::Wave(i, Shape { track: page }));
+            let publish = |page| {
+                send(Update::Wave(
+                    i,
+                    Shape {
+                        track: page,
+                        unprepared: false,
+                    },
+                ))
+            };
             before_chunk(&mut session);
-            if let Some(coordinator) = session.coordinator
+            let catalog = session.catalog;
+            let registered = catalog.registered(i);
+            let Some(coordinator) = session.coordinator else {
+                if preview {
+                    send(Update::NoOverview(i));
+                }
+                continue;
+            };
+            if registered.is_none()
                 && (!preview
-                    || coordinator
+                    || !coordinator
                         .has_candidate(
                             &segment.source.path,
                             analysis_core::Output::WaveformOverview,
                         )
                         .unwrap_or(false))
             {
-                let result =
-                    shared_overview(coordinator, &mut pinned, segment, preview, &current, || {
-                        before_chunk(&mut session)
-                    });
-                match result {
-                    Ok(Some(page)) => {
-                        let page = Arc::new(page);
-                        held[i] = Some(page.clone());
-                        if !publish(page) {
-                            return;
-                        }
+                if preview {
+                    send(Update::NoOverview(i));
+                }
+                continue;
+            }
+            let bound = match registered {
+                Some((_, row)) => bindings.playback_target(row, &current),
+                None => match PinnedStream::retained(
+                    &mut pinned,
+                    coordinator,
+                    &segment.source.path,
+                    &current,
+                ) {
+                    Ok(Some(pin)) => pin
+                        .track(&segment.track)
+                        .map(|target| (target, &pin.source, &pin.stream)),
+                    Ok(None) => {
+                        send(Update::NoOverview(i));
                         continue;
                     }
-                    Ok(None) => {}
-                    Err(_) if !current() => return,
-                    // A read-only/full analysis store must still allow listening
-                    // and an in-memory waveform. Never publish that fallback as
-                    // a durable artifact.
-                    Err(_) => {
-                        pinned = None;
+                    Err(error) => Err(error),
+                },
+            };
+            let result = bound.and_then(|(target, source, stream)| {
+                anyhow::ensure!(
+                    segment
+                        .source
+                        .object
+                        .is_none_or(|id| Some(id) == source.object())
+                        && stream.sample_rate() == segment.source.rate
+                        && stream.frame_count() == segment.source.frames as u64
+                        && target.interval()
+                            == (segment.frames.start as u64..segment.frames.end as u64),
+                    "Playback timeline changed"
+                );
+                let owner = registered.map(|(key, _)| key).filter(|_| !preview);
+                let page = shared_overview(coordinator, &target, owner, &current, || {
+                    before_chunk(&mut session)
+                })?;
+                source.revalidate_while(&current)?;
+                Ok(page)
+            });
+            match result {
+                Ok(Some(page)) => {
+                    let page = Arc::new(page);
+                    held[i] = Some(page.clone());
+                    if !publish(page) {
+                        return;
                     }
+                    continue;
+                }
+                Ok(None) if registered.is_some() && preview => {}
+                Ok(None) => {
+                    send(Update::NoOverview(i));
+                    continue;
+                }
+                Err(_) if !current() => return,
+                Err(error) => {
+                    eprintln!("Read playback waveform: {error:#}");
+                    send(Update::NoOverview(i));
+                    send(Update::Failed(format!("Waveform unavailable · {error}")));
+                    continue;
                 }
             }
-            let request = if preview {
-                Evidence {
-                    plan: plan.preview(),
-                    ..exact
-                }
-            } else {
-                exact
+            let request = Evidence {
+                plan: plan.preview(),
+                ..exact
             };
             let result = measure_overview(
                 &segment.source,
@@ -403,32 +509,21 @@ fn analyze(
 
 fn shared_overview(
     coordinator: &analysis_core::Coordinator,
-    pinned: &mut Option<PinnedStream>,
-    segment: &crate::timeline::Segment,
-    cached_only: bool,
+    target: &analysis_core::Target,
+    owner: Option<analysis_core::TrackKey>,
     current: &dyn Fn() -> bool,
     mut service_detail: impl FnMut(),
 ) -> anyhow::Result<Option<Page>> {
-    let input = PinnedStream::for_path(pinned, &segment.source.path, current)?;
-    let target = input.track(&segment.track)?;
-    anyhow::ensure!(
-        segment
-            .source
-            .object
-            .is_none_or(|id| Some(id) == input.source.object())
-            && input.stream.sample_rate() == segment.source.rate
-            && input.stream.frame_count() == segment.source.frames as u64
-            && target.interval() == (segment.frames.start as u64..segment.frames.end as u64),
-        "Playback timeline changed"
-    );
-    let mut page = coordinator.overview(&target)?;
+    let mut page = coordinator.overview(target)?;
     if page.is_some()
         && let Some(trace) = crate::diagnostics::get()
     {
         trace.page_hits.fetch_add(1, Relaxed);
     }
-    if page.is_none() && !cached_only {
-        let lease = coordinator.interactive_overview(&target)?;
+    if page.is_none()
+        && let Some(key) = owner
+    {
+        let lease = coordinator.playback_overview(key, target)?;
         loop {
             anyhow::ensure!(current(), "Waveform superseded");
             service_detail();
@@ -439,7 +534,6 @@ fn shared_overview(
             std::thread::sleep(Duration::from_millis(8));
         }
     }
-    input.source.revalidate_while(current)?;
     Ok(page)
 }
 
@@ -534,7 +628,12 @@ mod evidence_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tone.wav");
         write_wav(&path, 2);
-        let (analysis, updates) = Analysis::new(None);
+        let host = AnalysisHost::new(dir.path().join("profile"));
+        let mut store =
+            crate::store::Store::open(&dir.path().join("profile/library.sqlite3")).unwrap();
+        let root = store.add_root(dir.path()).unwrap();
+        crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        let (analysis, updates) = Analysis::new(Some(host));
         analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, false);
         // The program resolves for scope, cues and seeking; nothing measures
         // the overview while only a slider shows the timeline.

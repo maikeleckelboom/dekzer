@@ -98,9 +98,33 @@ struct Binding<'a> {
     detail: Option<&'a str>,
 }
 impl ResolvedMember {
-    fn binding(&self, tx: &rusqlite::Transaction<'_>, output: Output) -> Result<Binding<'_>> {
+    fn binding(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        output: Output,
+        request: &RequestInfo,
+        policy: &dyn crate::LibraryMembership,
+    ) -> Result<Binding<'_>> {
         let (recording, state, detail) = match self {
             Self::Bound(m) => {
+                if !policy.admits(
+                    crate::TrackKey {
+                        catalog: request.catalog,
+                        track: m.recording,
+                    },
+                    &m.target,
+                    match &request.scope {
+                        Scope::Region { first, end, .. } => Some(*first..*end),
+                        _ => None,
+                    },
+                )? {
+                    return Ok(Binding {
+                        recording: m.recording,
+                        job: None,
+                        state: Some("unavailable"),
+                        detail: Some("Register this track in the Library to prepare it"),
+                    });
+                }
                 return Ok(Binding {
                     recording: m.recording,
                     job: Some(store::job(tx, &m.target, output)?),
@@ -189,6 +213,76 @@ pub(crate) fn group(db: &Connection, id: RequestId) -> Result<Vec<RequestId>> {
     Ok(statement
         .query_map([id.0], |row| Ok(RequestId(row.get(0)?)))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+fn append_bindings<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    submission: Submission,
+    count: usize,
+    mut bind: impl FnMut(usize, &RequestInfo) -> Result<Binding<'a>>,
+) -> Result<()> {
+    let requests = group(tx, submission.id)?;
+    let leader = requests[0];
+    let mut added = Vec::new();
+    for id in requests {
+        let r = info(tx, id)?;
+        ensure!(
+            !r.sealed
+                && r.generation == submission.generation
+                && r.control != "canceled"
+                && r.resolution_error.is_none(),
+            "Scope resolution was superseded"
+        );
+        for index in 0..count {
+            let item = bind(index, &r)?;
+            ensure!(
+                r.scope.admits(item.recording),
+                "Track falls outside the explicit selection"
+            );
+            if id == leader
+                && item.job.is_some()
+                && !tx
+                    .prepare_cached("SELECT 1 FROM members WHERE request=? AND recording=?")?
+                    .exists(params![id.0, item.recording])?
+            {
+                added.push(item.recording);
+            }
+            let changed=tx.prepare_cached("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
+                ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
+                WHERE members.job IS excluded.job AND members.binding_state IS excluded.binding_state
+                  AND members.binding_detail IS excluded.binding_detail")?
+                .execute(params![r.id.0,item.recording,item.job,item.state,item.detail])?;
+            ensure!(
+                changed == 1,
+                "Conflicting track observations in one snapshot"
+            );
+        }
+    }
+    // A track counts as reused when every product of the workload was
+    // already committed for its binding before this request computed it.
+    // Unsealed members supply no execution demand, so nothing here ran.
+    let mut reused = 0_i64;
+    {
+        let mut complete = tx.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM members m JOIN requests r ON r.id=m.request
+                LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product
+                WHERE m.recording=?2 AND a.id IS NULL AND m.request IN (
+                    SELECT request FROM request_batches WHERE batch=?1 UNION SELECT ?1))",
+        )?;
+        for recording in added {
+            if complete.query_row(params![leader.0, recording], |r| r.get::<_, bool>(0))? {
+                reused += 1;
+            }
+        }
+    }
+    if reused > 0 {
+        tx.execute(
+            "INSERT INTO request_reuse VALUES(?1,?2)
+                ON CONFLICT(request) DO UPDATE SET tracks=tracks+excluded.tracks",
+            params![leader.0, reused],
+        )?;
+    }
+    Ok(())
 }
 
 impl Coordinator {
@@ -415,70 +509,107 @@ impl Coordinator {
         );
         let mut db = self.inner().db();
         let tx = db.transaction()?;
-        let requests = group(&tx, submission.id)?;
-        let leader = requests[0];
-        let mut added = Vec::new();
-        for id in requests {
-            let r = info(&tx, id)?;
-            ensure!(
-                !r.sealed
-                    && r.generation == submission.generation
-                    && r.control != "canceled"
-                    && r.resolution_error.is_none(),
-                "Scope resolution was superseded"
-            );
-            for member in members {
-                let item = member.binding(&tx, r.output)?;
-                ensure!(
-                    r.scope.admits(item.recording),
-                    "Track falls outside the explicit selection"
-                );
-                if id == leader
-                    && item.job.is_some()
-                    && !tx
-                        .prepare_cached("SELECT 1 FROM members WHERE request=? AND recording=?")?
-                        .exists(params![id.0, item.recording])?
-                {
-                    added.push(item.recording);
-                }
-                let changed=tx.prepare_cached("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
-                ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
-                WHERE members.job IS excluded.job AND members.binding_state IS excluded.binding_state
-                  AND members.binding_detail IS excluded.binding_detail")?
-                .execute(params![r.id.0,item.recording,item.job,item.state,item.detail])?;
-                ensure!(
-                    changed == 1,
-                    "Conflicting track observations in one snapshot"
-                );
-            }
-        }
-        // A track counts as reused when every product of the workload was
-        // already committed for its binding before this request computed it.
-        // Unsealed members supply no execution demand, so nothing here ran.
-        let mut reused = 0_i64;
-        {
-            let mut complete = tx.prepare_cached(
-                "SELECT NOT EXISTS(SELECT 1 FROM members m JOIN requests r ON r.id=m.request
-                LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product
-                WHERE m.recording=?2 AND a.id IS NULL AND m.request IN (
-                    SELECT request FROM request_batches WHERE batch=?1 UNION SELECT ?1))",
-            )?;
-            for recording in added {
-                if complete.query_row(params![leader.0, recording], |r| r.get::<_, bool>(0))? {
-                    reused += 1;
-                }
-            }
-        }
-        if reused > 0 {
-            tx.execute(
-                "INSERT INTO request_reuse VALUES(?1,?2)
-                ON CONFLICT(request) DO UPDATE SET tracks=tracks+excluded.tracks",
-                params![leader.0, reused],
-            )?;
-        }
+        append_bindings(&tx, submission, members.len(), |index, r| {
+            members[index].binding(&tx, r.output, r, self.inner().membership.as_ref())
+        })?;
         tx.commit()?;
         self.inner().notify();
         Ok(())
+    }
+
+    /// Acquire retention pins for fully committed whole-track products in the
+    /// same transaction that verifies them. A catalog observation cannot mint
+    /// a target, add a source location or create a missing job.
+    pub fn append_retained(
+        &self,
+        submission: Submission,
+        observations: &[(i64, crate::CatalogPreview)],
+        alive: &dyn Fn() -> bool,
+    ) -> Result<Vec<i64>> {
+        ensure!(
+            observations.len() <= MEMBER_PAGE,
+            "Retained page exceeds the page limit"
+        );
+        let mut reused = Vec::new();
+        // The resolver can consult this coordinator while checking cancellation
+        // or yielding to playback. Call it outside the writer lock.
+        for chunk in observations.chunks(4) {
+            ensure!(alive(), "Analysis resolution interrupted");
+            reused.extend(self.retain_committed(submission, chunk)?);
+        }
+        Ok(reused)
+    }
+
+    fn retain_committed(
+        &self,
+        submission: Submission,
+        observations: &[(i64, crate::CatalogPreview)],
+    ) -> Result<Vec<i64>> {
+        let mut db = self.inner().db();
+        let tx = db.transaction()?;
+        let request = info(&tx, submission.id)?;
+        ensure!(
+            !matches!(request.scope, Scope::Region { .. } | Scope::BoundMembers)
+                && request.output != Output::RegionalStems,
+            "Expected whole-track products"
+        );
+        let products = group(&tx, submission.id)?
+            .into_iter()
+            .map(|id| info(&tx, id).map(|r| r.output))
+            .collect::<Result<Vec<_>>>()?;
+        let mut manifests = crate::previews::CatalogManifests::new(&tx)?;
+        let mut ready = Vec::new();
+        for (recording, observation) in observations {
+            if !self.inner().membership.contains(crate::TrackKey {
+                catalog: request.catalog,
+                track: *recording,
+            })? {
+                continue;
+            }
+            let Some(spec) = manifests.resolve(observation)? else {
+                continue;
+            };
+            let mut jobs = Vec::new();
+            for &product in &products {
+                let recipe = store::recipe_key(&spec, product)?;
+                let id = tx.prepare_cached("SELECT id FROM jobs WHERE key=? AND NOT obsolete AND computation IS NOT NULL")?
+                    .query_row([recipe], |r|r.get(0)).optional()?;
+                let Some(job) = id else { break };
+                // The publisher validated the typed payload before hashing it.
+                match store::payload(&tx, job, product) {
+                    Ok(Some(_)) => jobs.push((product, job)),
+                    Ok(None) => break,
+                    Err(error) if error.is::<store::ChecksumFailure>() => break,
+                    Err(error) => return Err(error),
+                }
+            }
+            if jobs.len() == products.len() {
+                ready.push((*recording, jobs));
+            }
+        }
+        drop(manifests);
+        if ready.is_empty() {
+            tx.commit()?;
+            return Ok(Vec::new());
+        }
+        append_bindings(&tx, submission, ready.len(), |index, r| {
+            let output = r.output;
+            let (recording, jobs) = &ready[index];
+            let job = jobs
+                .iter()
+                .find(|(p, _)| *p == output)
+                .context("Workload products changed")?
+                .1;
+            Ok(Binding {
+                recording: *recording,
+                job: Some(job),
+                state: None,
+                detail: None,
+            })
+        })?;
+        tx.commit()?;
+        self.inner().notify();
+        Ok(ready.into_iter().map(|(recording, _)| recording).collect())
     }
 
     /// Report the size of a scope's catalog snapshot before its pages arrive,
@@ -591,7 +722,7 @@ impl Coordinator {
             if !eligible {
                 continue;
             }
-            let item = member.binding(&tx, r.output)?;
+            let item = member.binding(&tx, r.output, &r, self.inner().membership.as_ref())?;
             tx.execute("UPDATE members SET job=?,binding_state=?,binding_detail=? WHERE request=? AND recording=?",
                 params![item.job,item.state,item.detail,id.0,recording])?;
         }

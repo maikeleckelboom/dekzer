@@ -5,7 +5,7 @@ mod regional_retention;
 
 use analysis_core::{
     ArtifactState, BoundSource, CatalogPreview, Control, Coordinator, CueSpan, Limits, Member,
-    Output, RequestId, Scope, Status, TRACK_OBSERVATION_WINDOW, Target,
+    Output, RequestId, Scope, Status, TRACK_OBSERVATION_WINDOW, Target, TrackKey,
 };
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -75,32 +75,13 @@ fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Resul
     let c = Coordinator::open(&profile, Default::default())?;
     c.set_paused(true)?;
     let old = submit(&c, "earlier", 7, &target, Output::SpectralSummary)?;
-    let files = [
-        (path.clone(), CueSpan::default()),
-        (
-            path.clone(),
-            CueSpan {
-                start: 5,
-                end: None,
-            },
-        ),
-    ];
-    let row_preview = c.lease(&target, Output::SpectralPreview)?;
-    let first = c.file_activity(&files)?;
-    assert!(first[0].paused);
-    assert_eq!(
-        first[0].previews,
-        vec![row_preview.preview_interest().unwrap()]
-    );
-    assert!(first[1].previews.is_empty());
-    c.stop_previews(&first[0].previews)?;
-    assert!(row_preview.withdrawn()?);
-    drop(row_preview);
-    let next_preview = c.lease(&target, Output::SpectralPreview)?;
-    c.stop_previews(&first[0].previews)?;
-    assert!(!next_preview.withdrawn()?);
-    drop(next_preview);
-    let lease = c.interactive_overview(&target)?;
+    let lease = c.playback_overview(
+        TrackKey {
+            catalog: CATALOG,
+            track: 7,
+        },
+        &target,
+    )?;
     let newer = submit(&c, "newer", 7, &target, Output::WaveformOverview)?;
     wait(&c, newer, |s| s.fulfilled == 1)?;
     drop(lease);

@@ -432,6 +432,20 @@ impl Player {
         }
         cx.emit(PlayerEvent::StateChanged);
     }
+    pub(crate) fn overview_unprepared(&self) -> bool {
+        self.segment
+            .and_then(|i| self.shapes.get(i))
+            .is_some_and(|shape| shape.unprepared)
+    }
+
+    fn presented_timeline(&self) -> Timeline {
+        if self.overview_unprepared() {
+            Timeline::Slider
+        } else {
+            self.timeline
+        }
+    }
+
     /// Shows the slider or the overview waveform. Playback, scope and any
     /// pending seek are unaffected; a drag in progress is let go.
     pub fn set_timeline(&mut self, timeline: Timeline, cx: &mut Context<Self>) {
@@ -778,7 +792,7 @@ impl Render for Player {
         crate::diagnostics::stage(crate::diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
         let metrics = *crate::theme::metrics();
-        let slider = self.timeline == Timeline::Slider;
+        let slider = self.presented_timeline() == Timeline::Slider;
         if slider {
             // No strip draws a playhead of its own, so position redraws the
             // slider.

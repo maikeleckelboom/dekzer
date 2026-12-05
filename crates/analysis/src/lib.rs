@@ -1,16 +1,18 @@
 //! Durable, profile-scoped musical analysis. Catalog IDs belong to request members;
 //! computations and artifacts are shared by verified stream interpretation and interval.
+mod admission;
+pub use admission::LibraryMembership;
 mod dependencies;
 mod engine;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
 mod observation;
 pub use observation::{
-    FileActivity, FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation,
-    PreviewLeaseId, ProblemTrack, ProductProgress, REQUEST_OBSERVATION_PAGE,
-    RUNNING_OBSERVATION_LIMIT, RequestCount, RequestObservation, RunningTrack,
-    TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey, TrackObservation, TrackRequest,
-    TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount, WorkIdentity, WorkloadObservation,
-    WorkloadPage, WorkloadProgress, WorkloadQuery, WorkloadsObservation,
+    FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack,
+    ProductProgress, REQUEST_OBSERVATION_PAGE, RUNNING_OBSERVATION_LIMIT, RequestCount,
+    RequestObservation, RunningTrack, TRACK_OBSERVATION_PAGE, TRACK_OBSERVATION_WINDOW, TrackKey,
+    TrackObservation, TrackRequest, TrackSummary, WORKLOAD_OBSERVATION_LIMIT, WorkCount,
+    WorkIdentity, WorkloadObservation, WorkloadPage, WorkloadProgress, WorkloadQuery,
+    WorkloadsObservation,
 };
 mod pcm;
 mod previews;
@@ -130,6 +132,7 @@ struct Inner {
     observation_db: Mutex<Option<Connection>>,
     profile: PathBuf,
     limits: Limits,
+    membership: Arc<dyn LibraryMembership>,
     /// The listener can raise or lower the payload budget while work runs.
     storage_bytes: AtomicU64,
     disk: storage::Volume,
@@ -195,20 +198,28 @@ impl Drop for Owner {
 #[derive(Clone)]
 pub struct Coordinator(Arc<Owner>);
 impl Coordinator {
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn open(profile: &Path, limits: Limits) -> Result<Self> {
         Self::open_with_pressure(profile, limits, false)
     }
 
     /// Install foreground admission pressure before a recovered job can start.
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn open_with_pressure(profile: &Path, limits: Limits, busy: bool) -> Result<Self> {
-        ensure!(
-            limits.max_leases > 0
-                && (1..=16).contains(&limits.chapter_window)
-                && (1..=2).contains(&limits.cpu_lanes)
-                && limits.cache_bytes <= limits.storage_bytes
-                && limits.storage_bytes <= i64::MAX as u64,
-            "Invalid analysis limits"
-        );
+        Self::open_with_membership(
+            profile,
+            || Ok(limits),
+            busy,
+            Arc::new(admission::FixtureCatalog),
+        )
+    }
+
+    pub fn open_with_membership(
+        profile: &Path,
+        load_limits: impl FnOnce() -> Result<Limits>,
+        busy: bool,
+        membership: Arc<dyn LibraryMembership>,
+    ) -> Result<Self> {
         fs::create_dir_all(profile)?;
         let lock = File::options()
             .create(true)
@@ -218,7 +229,17 @@ impl Coordinator {
             .open(profile.join("analysis.lock"))?;
         lock.try_lock()
             .context("Another executor owns this analysis profile")?;
+        let limits = load_limits()?;
+        ensure!(
+            limits.max_leases > 0
+                && (1..=16).contains(&limits.chapter_window)
+                && (1..=2).contains(&limits.cpu_lanes)
+                && limits.cache_bytes <= limits.storage_bytes
+                && limits.storage_bytes <= i64::MAX as u64,
+            "Invalid analysis limits"
+        );
         let mut db = store::open(profile)?;
+        admission::install(&mut db, membership.clone())?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
         if limits.storage_bytes == UNLIMITED_STORAGE {
             store::recover_legacy_storage(&db)?;
@@ -233,6 +254,7 @@ impl Coordinator {
             observation_db: Mutex::new(None),
             profile: profile.to_owned(),
             limits,
+            membership,
             storage_bytes: limits.storage_bytes.into(),
             disk: storage::Volume::default(),
             discovered: Mutex::default(),
@@ -291,6 +313,7 @@ impl Coordinator {
 
     /// Supply catalog members from one snapshot. Publication is atomic and duplicate
     /// logical IDs collapse. Relisting or deleting a playlist never changes a sealed request.
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn submit(
         &self,
         token: &str,
@@ -298,7 +321,14 @@ impl Coordinator {
         members: impl IntoIterator<Item = Member>,
         output: Output,
     ) -> Result<RequestId> {
-        let id = store::submit(&mut self.inner().db(), token, catalog, members, output)?;
+        let id = store::submit(
+            &mut self.inner().db(),
+            token,
+            catalog,
+            members,
+            output,
+            self.inner().membership.as_ref(),
+        )?;
         self.inner().notify();
         Ok(id)
     }
@@ -500,6 +530,7 @@ impl Coordinator {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn lease(&self, target: &Target, output: Output) -> Result<Lease> {
         self.lease_group(std::slice::from_ref(target), output)?
             .pop()
@@ -507,10 +538,15 @@ impl Coordinator {
     }
 
     /// Demand for the waveform a listener opened on the playing timeline.
-    pub fn interactive_overview(&self, target: &Target) -> Result<Lease> {
-        self.acquire(std::slice::from_ref(target), Output::WaveformOverview, true)?
-            .pop()
-            .context("Empty overview demand")
+    pub fn playback_overview(&self, track: TrackKey, target: &Target) -> Result<Lease> {
+        self.acquire(
+            std::slice::from_ref(target),
+            Output::WaveformOverview,
+            true,
+            track,
+        )?
+        .pop()
+        .context("Empty overview demand")
     }
 
     pub fn chapter_window(&self) -> usize {
@@ -519,11 +555,26 @@ impl Coordinator {
 
     /// Admit a prefix atomically so a physical decoder can see neighboring
     /// chapter demands before choosing its pass. Each lease withdraws independently.
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn lease_group(&self, targets: &[Target], output: Output) -> Result<Vec<Lease>> {
-        self.acquire(targets, output, false)
+        self.acquire(
+            targets,
+            output,
+            false,
+            TrackKey {
+                catalog: [0; 16],
+                track: 0,
+            },
+        )
     }
 
-    fn acquire(&self, targets: &[Target], output: Output, interactive: bool) -> Result<Vec<Lease>> {
+    fn acquire(
+        &self,
+        targets: &[Target],
+        output: Output,
+        interactive: bool,
+        track: TrackKey,
+    ) -> Result<Vec<Lease>> {
         ensure!(!targets.is_empty(), "Empty presentation demand");
         let mut db = self.inner().db();
         let tx = db.transaction()?;
@@ -536,15 +587,14 @@ impl Coordinator {
         ensure!(free != 0, "Presentation demand limit reached");
         let mut inserted = Vec::new();
         for target in targets.iter().take(free.min(self.chapter_window())) {
+            ensure!(
+                self.inner().membership.admits(track, target, None)?,
+                "The track is outside the registered Library"
+            );
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product,interactive,path) VALUES(?,?,?,?)",
-                params![
-                    job,
-                    output as i64,
-                    interactive,
-                    target::path_bytes(&target.path)
-                ],
+                "INSERT INTO leases(job,product,interactive,catalog,recording) VALUES(?,?,?,?,?)",
+                params![job, output as i64, interactive, track.catalog, track.track],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
         }
@@ -640,10 +690,6 @@ pub struct Lease {
     output: Output,
 }
 impl Lease {
-    pub fn preview_interest(&self) -> Option<PreviewLeaseId> {
-        (self.output == Output::SpectralPreview).then_some(PreviewLeaseId(self.id))
-    }
-
     pub fn withdrawn(&self) -> Result<bool> {
         Ok(!self
             .owner
@@ -652,23 +698,12 @@ impl Lease {
             .prepare_cached("SELECT 1 FROM leases WHERE id=?")?
             .exists([self.id])?)
     }
-    pub fn poll_preview(&self, known: Option<&CatalogPreview>) -> Result<Option<Arc<Thumbnail>>> {
-        ensure!(
-            self.output == Output::SpectralPreview,
-            "Lease is for a different product"
-        );
-        if let Some(preview) = self.owner.verified_preview(&self.target, known)? {
-            return Ok(Some(preview));
-        }
-        self.check()?;
-        Ok(None)
-    }
-
     pub fn poll_overview(&self) -> Result<Option<EvidencePage>> {
         ensure!(
             self.output == Output::WaveformOverview,
             "Lease is for a different product"
         );
+        ensure!(!self.withdrawn()?, "Playback waveform demand withdrawn");
         self.check()?;
         self.owner.overview(&self.target)
     }

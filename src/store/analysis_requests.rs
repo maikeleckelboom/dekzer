@@ -11,9 +11,115 @@ use analysis_core::{Control, Coordinator, Output, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
 use rusqlite::{Connection, OpenFlags, params};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 const PAGE: usize = 128;
+
+// A detached playlist/history identity is still a catalog track. Both the
+// logical track and its physical audio must belong to registered collections.
+pub(super) const REGISTERED_TRACKS: &str = "CREATE TEMP VIEW IF NOT EXISTS registered_tracks AS
+    SELECT t.id,t.source FROM tracks t JOIN files s ON s.id=t.source
+    WHERE t.root_id IS NOT NULL AND s.root_id IS NOT NULL";
+
+struct MembershipReader {
+    profile: PathBuf,
+    reader: Mutex<Option<Connection>>,
+}
+
+impl MembershipReader {
+    fn check(&self, query: impl FnOnce(&Connection) -> Result<bool>) -> Result<bool> {
+        let mut reader = self.reader.lock().unwrap();
+        if reader.is_none() {
+            if !self.profile.join("library.sqlite3").try_exists()? {
+                return Ok(false);
+            }
+            *reader = Some(catalog(&self.profile)?.0);
+        }
+        query(reader.as_ref().unwrap())
+    }
+}
+
+impl analysis_core::LibraryMembership for MembershipReader {
+    fn contains(&self, key: analysis_core::TrackKey) -> Result<bool> {
+        self.check(|db| {
+            Ok(db.prepare_cached("SELECT 1 FROM registered_tracks g, catalog_identity WHERE g.id=? AND instance=?")?
+                .exists(params![key.track, key.catalog])?)
+        })
+    }
+
+    fn admits(
+        &self,
+        key: analysis_core::TrackKey,
+        target: &analysis_core::Target,
+        region: Option<std::ops::Range<u64>>,
+    ) -> Result<bool> {
+        self.check(|db| {
+            let mut query = db.prepare_cached("SELECT s.verified_container,s.audio_scheme,s.verified_audio,t.first_tick,t.last_tick
+                FROM registered_tracks g JOIN files s ON s.id=g.source JOIN tracks t ON t.id=g.id
+                JOIN files a ON a.id=t.anchor, catalog_identity
+                WHERE g.id=? AND instance=? AND s.path_key=? AND t.present AND s.present AND a.present")?;
+            let mut rows = query.query(params![key.track, key.catalog, super::path_key(target.path())])?;
+            let Some(row) = rows.next()? else {
+                return Ok(false);
+            };
+            let span = analysis_core::CueSpan {
+                start: u64::try_from(row.get::<_, Option<i64>>(3)?.unwrap_or(0))?,
+                end: row.get::<_, Option<i64>>(4)?.map(u64::try_from).transpose()?,
+            };
+            Ok(target.matches_catalog(
+                row.get(0)?,
+                row.get::<_, Option<String>>(1)?.as_deref(),
+                row.get(2)?,
+                span,
+                region,
+            ))
+        })
+    }
+
+    fn includes_source(&self, path: &Path) -> Result<bool> {
+        self.check(|db| {
+            Ok(db
+                .prepare_cached(
+                    "SELECT 1 FROM files f JOIN registered_tracks g ON g.source=f.id JOIN tracks t ON t.id=g.id
+                     WHERE f.path_key=? AND f.present AND t.present",
+                )?
+                .exists([super::path_key(path)])?)
+        })
+    }
+}
+
+pub(crate) fn executor(profile: &Path, busy: bool) -> Result<Coordinator> {
+    let membership = MembershipReader {
+        profile: profile.to_owned(),
+        reader: Mutex::default(),
+    };
+    Coordinator::open_with_membership(
+        profile,
+        || crate::musical_analysis::limits(profile),
+        busy,
+        Arc::new(membership),
+    )
+}
+
+pub(crate) fn playback_rows(
+    profile: &Path,
+    program: &crate::timeline::Program,
+) -> Result<([u8; 16], Vec<Option<super::Row>>)> {
+    let (db, catalog) = catalog(profile)?;
+    let store = super::Store { db };
+    let tx = store.db.unchecked_transaction()?;
+    let mut rows = Vec::with_capacity(program.segments.len());
+    for page in program.segments.chunks(PAGE) {
+        let tracks: Vec<_> = page.iter().map(|s| s.track.clone()).collect();
+        rows.extend(store.preview_rows(&tracks)?);
+    }
+    tx.commit()?;
+    Ok((catalog, rows))
+}
 
 fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
     let db = Connection::open_with_flags(
@@ -28,6 +134,8 @@ fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
         "Library schema {version} cannot be analyzed by this build (schema {})",
         schema::VERSION
     );
+    db.execute_batch("PRAGMA temp_store=FILE")?;
+    db.execute_batch(REGISTERED_TRACKS)?;
     let id = schema::catalog_instance(&db)?;
     Ok((db, id))
 }
@@ -98,8 +206,9 @@ impl super::Store {
             schema::catalog_instance(&tx)? == catalog,
             "The Library changed"
         );
+        tx.execute_batch(REGISTERED_TRACKS)?;
         let count: i64 = tx.query_row(
-            "SELECT count(*) FROM tracks WHERE root_id IS NOT NULL AND present=1",
+            "SELECT count(*) FROM registered_tracks g JOIN tracks t ON t.id=g.id WHERE t.present=1",
             [],
             |r| r.get(0),
         )?;
@@ -147,7 +256,7 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
             }
         }
         Scope::Library => {
-            db.execute("INSERT INTO temp.selected SELECT id FROM tracks WHERE root_id IS NOT NULL AND present=1", [])?;
+            db.execute("INSERT INTO temp.selected SELECT t.id FROM registered_tracks g JOIN tracks t ON t.id=g.id WHERE t.present=1", [])?;
         }
         Scope::Collection(root) => {
             ensure!(
@@ -156,7 +265,7 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
                 "The collection is no longer registered"
             );
             db.execute(
-                "INSERT INTO temp.selected SELECT id FROM tracks WHERE root_id=?1 AND present=1",
+                "INSERT INTO temp.selected SELECT t.id FROM registered_tracks g JOIN tracks t ON t.id=g.id WHERE t.root_id=?1 AND t.present=1",
                 [root],
             )?;
         }
@@ -194,8 +303,7 @@ fn snapshot(
     alive: &dyn Fn() -> bool,
 ) -> Result<()> {
     db.execute_batch(
-        "PRAGMA temp_store=FILE;
-        CREATE TEMP TABLE selected(id INTEGER PRIMARY KEY);
+        "CREATE TEMP TABLE selected(id INTEGER PRIMARY KEY);
         PRAGMA temp.cache_size=-2048;
         PRAGMA temp.max_page_count=65536;",
     )?;
@@ -206,7 +314,8 @@ fn snapshot(
           t.source,s.path AS source_path,s.verified_audio,s.audio_scheme,
           t.anchor,a.path AS sheet_path,a.verified_container AS sheet_revision,
           t.part,t.first_tick,t.last_tick,s.verified_container AS source_revision,
-          coalesce(t.present AND a.present AND s.present,0) AS available
+          coalesce(t.present AND a.present AND s.present,0) AS available,
+          EXISTS(SELECT 1 FROM registered_tracks g WHERE g.id=t.id) AS registered
         FROM temp.selected q LEFT JOIN tracks t ON t.id=q.id
         LEFT JOIN files s ON s.id=t.source LEFT JOIN files a ON a.id=t.anchor;
         DROP TABLE temp.selected;",
@@ -234,9 +343,14 @@ fn fill(
     snapshot(&mut db, Membership::Scope(&info.scope), alive)?;
     let discovered: i64 = db.query_row("SELECT count(*) FROM locators", [], |r| r.get(0))?;
     coordinator.note_discovered(submission, discovered as u64)?;
-    resolve(&db, &info.scope, info.output, alive, |page| {
-        coordinator.append_page(submission, page)
-    })?;
+    resolve(
+        &db,
+        &info.scope,
+        info.output,
+        alive,
+        |observed| coordinator.append_retained(submission, observed, alive),
+        |page| coordinator.append_page(submission, page),
+    )?;
     ensure!(
         catalog_instance(profile)? == info.catalog,
         "Catalog replaced during analysis resolution"
@@ -355,17 +469,24 @@ pub(crate) fn reconcile_pending(
     let id = info.id;
     if info.scope != Scope::BoundMembers {
         snapshot(&mut db, Membership::Retry(coordinator, id), alive)?;
-        resolve(&db, &info.scope, info.output, alive, |page| {
-            ensure!(
-                catalog_instance(profile)? == catalog_id,
-                "Catalog replaced during analysis retry"
-            );
-            for id in coordinator.workload_requests(id)? {
-                ensure!(alive(), "Analysis retry interrupted");
-                coordinator.reconcile_if_current(id, catalog_id, page, info.generation)?;
-            }
-            Ok(())
-        })?;
+        resolve(
+            &db,
+            &info.scope,
+            info.output,
+            alive,
+            |_| Ok(Vec::new()),
+            |page| {
+                ensure!(
+                    catalog_instance(profile)? == catalog_id,
+                    "Catalog replaced during analysis retry"
+                );
+                for id in coordinator.workload_requests(id)? {
+                    ensure!(alive(), "Analysis retry interrupted");
+                    coordinator.reconcile_if_current(id, catalog_id, page, info.generation)?;
+                }
+                Ok(())
+            },
+        )?;
     }
     ensure!(alive(), "Analysis retry interrupted");
     coordinator.finish_retry(id, info.generation)

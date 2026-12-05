@@ -337,7 +337,10 @@ impl Store {
     pub(crate) fn preview_rows(&self, tracks: &[Arc<Track>]) -> Result<Vec<Option<Row>>> {
         let ids = tracks
             .iter()
-            .map(|track| self.find(&super::Locator::of(track)))
+            .map(|track| match track.library_id {
+                Some(id) => Ok(Some(id)),
+                None => self.find(&super::Locator::of(track)),
+            })
             .collect::<Result<Vec<_>>>()?;
         let wanted = ids.iter().flatten().copied().collect::<Vec<_>>();
         let rows: HashMap<_, _> = self

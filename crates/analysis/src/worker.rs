@@ -208,6 +208,13 @@ fn claim_batch(
     let mut admitted = Vec::with_capacity(jobs.len());
     let current_producer = engine.producer();
     for (job, producer) in jobs {
+        if crate::admission::withdraw(&tx, Some(job.id))?
+            && !tx
+                .prepare_cached("SELECT 1 FROM runnable WHERE job=?")?
+                .exists([job.id])?
+        {
+            continue;
+        }
         if producer != current_producer {
             tx.execute(
                 "UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE id=?",
@@ -280,13 +287,37 @@ fn drive(
     }
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
+    let active_source = RefCell::new(None::<std::path::PathBuf>);
+    let checked = std::cell::Cell::new(std::time::Instant::now());
     let current = || {
         if !wanted.get() || inner.stop.load(Ordering::Acquire) {
             return false;
         }
         let epoch = inner.generation.load(Ordering::Acquire);
-        if epoch != observed.get() {
-            let db = inner.db();
+        let check_catalog = checked.get().elapsed() >= Duration::from_millis(250);
+        if epoch != observed.get() || check_catalog {
+            let mut db = inner.db();
+            if check_catalog {
+                let result = (|| -> Result<()> {
+                    if let Some(path) = active_source.borrow().as_ref() {
+                        ensure!(
+                            inner.membership.includes_source(path)?,
+                            "Analysis source was detached"
+                        );
+                    }
+                    let tx = db.transaction()?;
+                    for job in &batch.jobs {
+                        crate::admission::withdraw(&tx, Some(job.id))?;
+                    }
+                    tx.commit()?;
+                    Ok(())
+                })();
+                checked.set(std::time::Instant::now());
+                if result.is_err() {
+                    wanted.set(false);
+                    return false;
+                }
+            }
             wanted.set(batch.jobs.iter().any(|job| {
                 permitted(&db, job).unwrap_or(false)
                     && (!inner.paused.load(Ordering::Acquire)
@@ -314,6 +345,8 @@ fn drive(
     };
     let execution = Execution {
         pin,
+        active_source: &active_source,
+        wanted: &wanted,
         inner,
         engine: batch.engine,
         alive: &alive,
@@ -418,6 +451,9 @@ fn open(
         let Some((raw, container)) = entry else { break };
         let path = decode_path(raw.clone())?;
         after = raw;
+        if !inner.membership.includes_source(&path)? {
+            continue;
+        }
         let opened = {
             let _verification = crate::timing::start(crate::timing::Stage::Verify);
             VerifiedSource::open_while(&path, alive)
@@ -521,6 +557,8 @@ fn reserve(inner: &Inner, db: &rusqlite::Transaction<'_>, job: i64, bytes: usize
 /// Scoped authority for one admitted batch. The coordinator owns demand checks,
 /// storage reservation, attempt fencing, source validation and atomic publication.
 pub(crate) struct Execution<'a> {
+    active_source: &'a RefCell<Option<std::path::PathBuf>>,
+    wanted: &'a std::cell::Cell<bool>,
     pin: &'a RefCell<Option<Rc<VerifiedSource>>>,
     pub(crate) inner: &'a Inner,
     engine: &'a Engine,
@@ -548,6 +586,7 @@ impl Execution<'_> {
             "Adapter did not declare PCM input"
         );
         let (source, reader, seek_exact) = open(self.inner, spec, self.alive)?;
+        *self.active_source.borrow_mut() = Some(source.path().to_owned());
         let _positioning = crate::timing::start(crate::timing::Stage::Open);
         let cursor = Cursor::new(&source, reader, seek_exact, first, self.alive)?;
         let source = Rc::new(source);
@@ -601,6 +640,15 @@ impl Execution<'_> {
         Ok(())
     }
 
+    fn verify_input(&self, source: &VerifiedSource) -> Result<()> {
+        if !self.inner.membership.includes_source(source.path())? {
+            self.wanted.set(false);
+            anyhow::bail!("Analysis source was detached");
+        }
+        source.revalidate_while(self.alive)?;
+        Ok(())
+    }
+
     pub fn checkpoint(
         &self,
         job: &Job,
@@ -608,10 +656,14 @@ impl Execution<'_> {
         bytes: usize,
         write: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
     ) -> Result<()> {
-        source.revalidate_while(self.alive)?;
+        self.verify_input(source)?;
         let mut db = self.inner.db();
         let tx = db.transaction()?;
-        ensure!(permitted(&tx, job)?, "Checkpoint demand withdrawn");
+        crate::admission::withdraw(&tx, Some(job.id))?;
+        if !permitted(&tx, job)? {
+            tx.commit()?;
+            anyhow::bail!("Checkpoint demand withdrawn");
+        }
         reserve(self.inner, &tx, job.id, bytes)?;
         write(&tx)?;
         tx.commit()?;
@@ -657,11 +709,13 @@ impl Execution<'_> {
             (self.engine.validate_payload)(&job.spec, *product, data)?;
         }
         if let Some(source) = source {
-            source.revalidate_while(self.alive)?;
+            self.verify_input(source)?;
         }
         let mut db = self.inner.db();
         let tx = db.transaction()?;
+        crate::admission::withdraw(&tx, Some(job.id))?;
         if !permitted(&tx, job)? {
+            tx.commit()?;
             return Ok(());
         }
         let mut wanted = Vec::new();
@@ -714,6 +768,8 @@ mod tests {
             };
             let execution = Execution {
                 pin: &RefCell::new(None),
+                active_source: &RefCell::new(None),
+                wanted: &std::cell::Cell::new(true),
                 inner: coordinator.inner(),
                 engine: &engine,
                 alive: &|| true,

@@ -141,6 +141,20 @@ impl<'a> CatalogManifests<'a> {
 }
 
 impl Coordinator {
+    /// Match the currently verified bytes to a known default stream without
+    /// opening a decoder to determine its length.
+    pub fn retained_stream(
+        &self,
+        source: &media_core::VerifiedSource,
+    ) -> Result<Option<crate::BoundSource>> {
+        let audio = source.audio_revision();
+        let key = CatalogPreview::new(audio.scheme(), *audio.as_bytes(), crate::CueSpan::default());
+        let db = self.inner().db();
+        Ok(CatalogManifests::new(&db)?
+            .resolve(&key)?
+            .map(|spec| crate::BoundSource::from_manifest(source, spec.stream)))
+    }
+
     /// A nonblocking resident lookup for the renderer. The worker serves misses.
     pub fn resident_preview(&self, key: &CatalogPreview) -> Option<Arc<Thumbnail>> {
         self.inner().previews.try_lock().ok()?.get(key)

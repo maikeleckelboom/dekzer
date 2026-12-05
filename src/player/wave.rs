@@ -327,7 +327,7 @@ impl Player {
         }
         let structural = matches!(
             event,
-            Update::Program(_) | Update::Changed | Update::Failed(_)
+            Update::Program(_) | Update::NoOverview(_) | Update::Changed | Update::Failed(_)
         );
         match event {
             Update::Program(mut p) => {
@@ -359,6 +359,11 @@ impl Player {
                 self.rebase_camera();
                 self.refresh_markers(cx);
             }
+            Update::NoOverview(i) => {
+                if let Some(shape) = self.shapes.get_mut(i) {
+                    shape.unprepared = true;
+                }
+            }
             Update::Wave(i, shape) => {
                 if let Some(slot) = self.shapes.get_mut(i) {
                     *slot = shape;
@@ -379,7 +384,8 @@ impl Player {
             Update::Changed => self.request_wave(),
             Update::Detail => {
                 if self.visible {
-                    if self.timeline == Timeline::Waveform && self.camera.view.span < 1. {
+                    if self.presented_timeline() == Timeline::Waveform && self.camera.view.span < 1.
+                    {
                         App::notify(cx, self.wave_strip.entity_id());
                     }
                     cx.emit(PlayerEvent::WaveEvidence);
@@ -395,7 +401,7 @@ impl Player {
             });
             if structural {
                 cx.notify();
-            } else if self.timeline == Timeline::Waveform {
+            } else if self.presented_timeline() == Timeline::Waveform {
                 App::notify(cx, self.wave_strip.entity_id());
             }
         }
@@ -580,7 +586,7 @@ impl Player {
             seek.preview = available.then_some(fraction);
             #[cfg(windows)]
             if first
-                && self.timeline == Timeline::Waveform
+                && self.presented_timeline() == Timeline::Waveform
                 && let Some(fraction) = seek.preview
             {
                 // The input can arrive before an already queued scene is presented.
@@ -593,7 +599,7 @@ impl Player {
             }
             self.scrub = Some(seek);
         }
-        match self.timeline {
+        match self.presented_timeline() {
             Timeline::Waveform => self
                 .wave_strip
                 .read(cx)
@@ -622,7 +628,7 @@ impl Player {
         }) else {
             return false;
         };
-        let camera = match self.timeline {
+        let camera = match self.presented_timeline() {
             Timeline::Slider => camera::Camera::default(),
             Timeline::Waveform => self.camera,
         };
@@ -1326,7 +1332,7 @@ impl WaveStrip {
             return false;
         };
         let p = player.read(cx);
-        if !p.visible || p.timeline != Timeline::Waveform || p.status.track.is_none() {
+        if !p.visible || p.presented_timeline() != Timeline::Waveform || p.status.track.is_none() {
             return false;
         }
         let place = self.cursor.borrow_mut().place(p.wave_track().as_ref(), now);
