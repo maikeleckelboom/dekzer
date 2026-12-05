@@ -177,12 +177,19 @@ def journey(exe, test_exe, output):
         time.sleep(0.4)
         screenshot(hwnd, output / "child-selected.png")
 
-        def move_row(source, target, min_y=None):
+        def move_row(source, target, place, min_y=None):
+            """Drop `source` in the half of `target` that places it `before`
+            or `after` it, where the insertion line shows."""
             start = wait_for(process, source, min_y=min_y)[1]
-            end = wait_for(process, target, min_y=min_y)[1]
+            x, y, width, height = control_rects(hwnd, [target], min_y=min_y)[0]
+            fraction = 1 if place == "before" else 3
+            end = W.POINT(x + width // 2, y + height * fraction // 4)
             path = [W.POINT(start.x + (end.x-start.x)*i//16, start.y + (end.y-start.y)*i//16)
                     for i in range(1,17)]
-            drag(hwnd, start, path)
+            def insertion(index, _):
+                if index == len(path) - 1:
+                    screenshot(hwnd, output / f"insert-{place}-{target.lower().replace(' ', '-')}.png")
+            drag(hwnd, start, path, step=insertion)
 
         # Both registered roots are fixtures. The catalog ID stays the same as
         # its row and the active breadcrumb acquire the new display name.
@@ -194,10 +201,11 @@ def journey(exe, test_exe, output):
         type_text(hwnd, "Studio archive")
         press(hwnd, 0x0D)
         wait_for(process, "Locations for Studio archive")
-        move_row("Studio archive", "Imported")
+        move_row("Studio archive", "Imported", "before")
         playlist_header = next(r for r in named_controls(hwnd) if r["name"] == "Browse Playlists")
-        move_row("Evening Session", "New Playlist", min_y=playlist_header["y"] + playlist_header["height"])
-        move_row("Browse Playlists", "Browse Collections")
+        move_row("Evening Session", "New Playlist", "after",
+                 min_y=playlist_header["y"] + playlist_header["height"])
+        move_row("Browse Playlists", "Browse Collections", "before")
         assert wait(lambda: library_state(output / "workspace-v1.json").get("playlists_first"))
         ordered = library_state(output / "workspace-v1.json")
         assert ordered["collections"][0] == root and len(ordered["playlists"]) == 2, ordered

@@ -21,7 +21,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from capture_interface import modified_key
-from capture_reference_workspaces import capture, named_controls
+from capture_reference_workspaces import capture, focus, named_controls, press
 from qualify_spectrum import find_window
 from qualify_settings import windows_effects
 
@@ -84,7 +84,7 @@ def failures(rows):
 
 def material_pixels(hwnd):
     """Sample the compositor over two fixture windows, entirely inside the player."""
-    from qualify_settings import click, control, middle, type_text
+    from qualify_settings import choice, click, control, middle, type_text
     from qualify_spectrum import click_control
 
     def choose(material):
@@ -93,11 +93,9 @@ def material_pixels(hwnd):
         search = next(c for c in named_controls(hwnd) if c["kind"] == "Edit")
         click_control(hwnd, middle(search))
         type_text(hwnd, "Backdrop")
-        field = wait(lambda: next((c for c in named_controls(hwnd)
-                                   if c["name"].startswith("Backdrop: ")), None), "Missing Backdrop")
-        click_control(hwnd, middle(field))
-        click(hwnd, material, "MenuItem")
-        wait(lambda: control(hwnd, "Backdrop: " + material), "Material did not change")
+        option = wait(lambda: choice(hwnd, "Material", material), "Missing Material")
+        click_control(hwnd, middle(option))
+        time.sleep(0.5)
         click(hwnd, BACK, "Button")
 
     r = W.RECT()
@@ -141,17 +139,25 @@ def material_pixels(hwnd):
             u.DestroyWindow(W.HWND(plate))
 
 
-def drag_browser(hwnd, header):
-    """Move the single browser by its free header space into the Queue's tab group."""
+def drag_browser(hwnd, header, name, *, caption_row):
+    """Move a browser into Queue by its top-row grip or internal free space."""
     row = top_row(hwnd, header)
-    source = next(c for c in row if c["kind"] == "TabItem" and c["name"] == "Music")
+    source = next(c for c in named_controls(hwnd) if c["kind"] == "TabItem" and c["name"] == name)
     target = next(c for c in row if c["kind"] == "TabItem" and c["name"] == "Queue")
     start = (source["x"] + source["width"] // 2, source["y"] + source["height"] // 2)
     end = (target["x"] + target["width"] // 2, target["y"] + target["height"] // 2)
-    # The adjacent trailing half of the same flexible space moves the window.
-    caption = (start[0] + source["width"], start[1])
-    if (hit(hwnd, *start), hit(hwnd, *caption)) != (HTCLIENT, HTCAPTION):
-        raise RuntimeError(f"Panel and caption ownership disagreed at {start}, {caption}")
+    assert hit(hwnd, *start) == HTCLIENT
+    if caption_row:
+        add = next(c for c in row if c["name"] == "Add Panel" and c["x"] > source["x"])
+        controls = next(c for c in row if c["name"] == "Filter this view")
+        caption = ((add["x"] + add["width"] + controls["x"]) // 2, start[1])
+        assert hit(hwnd, *caption) == HTCAPTION
+    else:
+        # In an internal browser the area after Add Panel moves the panel.
+        # Its width is whatever the breadcrumb and actions leave available.
+        add = next(c for c in named_controls(hwnd) if c["name"] == "Add Panel"
+                   and abs(c["y"] + c["height"] // 2 - start[1]) < 3)
+        assert start[1] > end[1] + header and start[0] >= add["x"] + add["width"], source
     before = W.RECT()
     u.GetWindowRect(hwnd, C.byref(before))
     u.SetForegroundWindow(hwnd)
@@ -174,7 +180,51 @@ def drag_browser(hwnd, header):
     u.GetWindowRect(hwnd, C.byref(after))
     if bytes(before) != bytes(after):
         raise RuntimeError("Moving the panel also moved the window")
-    return dict(origin=start, destination=end, caption=caption, window_stationary=True)
+    return dict(origin=start, destination=end, window_stationary=True)
+
+
+def contextual_add(hwnd, out):
+    """Measure the plus glyph in the same slot at rest, on hover and on focus."""
+    from PIL import Image, ImageStat
+    from qualify_settings import control
+
+    def button():
+        return next(c for c in named_controls(hwnd) if c["name"] == "Add Panel"
+                    and abs(c["y"] + c["height"] / 2 - y) < 3)
+
+    source = next(c for c in named_controls(hwnd) if c["kind"] == "TabItem" and c["name"] == "Archive")
+    x, y = source["x"] + source["width"] // 2, source["y"] + source["height"] // 2
+    slot = button()
+    frame = W.RECT()
+    if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
+        raise RuntimeError("Cannot locate the captured window frame")
+    cx = slot["x"] + slot["width"] // 2 - frame.left
+    cy = slot["y"] + slot["height"] // 2 - frame.top
+    half = slot["height"] // 4
+    def ink(state):
+        assert button() == slot
+        path = out / f"internal-add-{state}.png"
+        capture(hwnd, path)
+        with Image.open(path) as image:
+            roi = image.crop((cx-half, cy-half, cx+half, cy+half)).convert("L")
+            return round(ImageStat.Stat(roi).stddev[0], 2)
+
+    assert focus(hwnd, "Queue")
+    hit(hwnd, x, y + source["height"] * 2)
+    hidden = ink("rest")
+    hit(hwnd, x, y)
+    hover = ink("hover")
+    hit(hwnd, x, y + source["height"] * 2)
+    assert focus(hwnd, "Archive")
+    focused = ink("focus")
+    assert min(hover, focused) > hidden + 5, (hidden, hover, focused)
+    # Focus the Add Panel button by its position, since each group has one.
+    from capture_interface import control_rects
+    control_rects(hwnd, ["Add Panel"], min_y=slot["y"], focus=True)
+    press(hwnd, 0x0d)
+    wait(lambda: control(hwnd, "Music Browser", "MenuItem"), "Add Panel did not open by keyboard")
+    press(hwnd, 0x1b)
+    return dict(slot=slot, ink=[hidden, hover, focused])
 
 
 def main():
@@ -184,8 +234,12 @@ def main():
     from qualify_music_browser import panel, tabs
     music = out / "Music"
     music.mkdir()
+    archive = music / "Archive"
+    archive.mkdir()
     fixture = settings(split(0, [700, 580],
-                             tabs(panel("browser", 1, current={"location": {"Folder": str(music)}})),
+                             split(1, [400, 400],
+                                   tabs(panel("browser", 1, current={"location": {"Folder": str(music)}})),
+                                   tabs(panel("browser", 4, current={"location": {"Folder": str(archive)}}))),
                              tabs(panel("queue", 2), panel("waveform", 3))))
     (out / "workspace-v1.json").write_text(json.dumps(fixture), encoding="utf-8")
     result = dict(exe=str(exe))
@@ -245,7 +299,9 @@ def main():
             result["expected_transparency"] = windows_effects() and os.environ.get(
                 "GPUI_DISABLE_DIRECT_COMPOSITION") not in ("1", "true")
             result["solid_stable"] = max(abs(a-b) for a,b in zip(*solid)) <= 2
-            result["panel_drag"] = drag_browser(hwnd, header)
+            result["contextual_add"] = contextual_add(hwnd, out)
+            result["internal_drag"] = drag_browser(hwnd, header, "Archive", caption_row=False)
+            result["panel_drag"] = drag_browser(hwnd, header, "Music", caption_row=True)
             capture(hwnd, out / "after-panel-drag.png")
             result["failures"] = failures(result["workspace"]) + failures(result["settings"])
             result["passed"] = (result["back_click_returned"] and result["settings_free_caption"] == HTCAPTION
@@ -274,7 +330,7 @@ def main():
                         yield from groups(child)
                 result["panel_drag"]["saved_groups"] = list(groups(center))
                 result["passed"] = result.get("passed", False) and any(
-                    set(group) == {"dekzer.browser", "dekzer.queue", "dekzer.waveform"}
+                    sorted(group) == ["dekzer.browser", "dekzer.browser", "dekzer.queue", "dekzer.waveform"]
                     for group in result["panel_drag"]["saved_groups"])
             save()
     print(json.dumps({k: result.get(k) for k in ("passed", "back_click_returned", "failures")}, indent=2))

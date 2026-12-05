@@ -1,8 +1,9 @@
 """Operate Settings natively in a silent, private Windows desktop.
 
-Opens Settings with Ctrl+, over a playing workspace, changes density from
-its dropdown, visits every page, searches, and returns with Escape. The
-workspace must come back as it was and playback must continue throughout.
+Opens Settings with Ctrl+, over a playing workspace, chooses each window
+material, both designed themes and every density from their one-click
+choices, opens More options, visits every page, searches, and returns with
+Escape. The workspace must come back as it was and playback must continue throughout.
 Audio Output… in the Dekzer menu must open the Audio page, and the choices
 must be saved with the workspace. Every input goes only to the window this
 run creates.
@@ -22,7 +23,7 @@ from pathlib import Path
 
 from capture_interface import modified_key
 from capture_reference_workspaces import (capture, focused_name, launch, named_controls, play, playing,
-                                          press, resize, seed, tabs_shown, workspaces)
+                                          powershell, press, resize, seed, tabs_shown, workspaces)
 from private_desktop import run
 from qualify_music_browser import close, wait_for
 from qualify_spectrum import click_control
@@ -46,6 +47,38 @@ def click(hwnd, name, kind=None, timeout=6.0):
         raise RuntimeError(f"{name!r} is not shown")
     click_control(hwnd, middle(target))
     time.sleep(0.5)
+
+
+def inside(inner, outer):
+    return (outer["x"] <= inner["x"] and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + 1
+            and outer["y"] <= inner["y"] and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + 1)
+
+
+def choice(hwnd, group, value):
+    """The radio button `value` inside the choice named `group`."""
+    rows = named_controls(hwnd)
+    groups = [c for c in rows if c["name"] == group and c["kind"] not in ("RadioButton", "Text")]
+    return next((c for c in rows if c["name"] == value and c["kind"] == "RadioButton"
+                 and any(inside(c, g) for g in groups)), None)
+
+
+def selected_choice(hwnd, group, value):
+    """Read the selected state Windows exposes for a named radio option."""
+    lines = powershell(hwnd, r"""
+$name = [Windows.Automation.AutomationElement]::NameProperty
+$groups = $root.FindAll([Windows.Automation.TreeScope]::Descendants,
+    [Windows.Automation.PropertyCondition]::new($name, $env:DEKZER_GROUP))
+foreach ($group in $groups) {
+    $item = $group.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new($name, $env:DEKZER_OPTION))
+    if ($item) {
+        $pattern = $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        $pattern.Current.IsSelected
+        break
+    }
+}
+""", DEKZER_GROUP=group, DEKZER_OPTION=value)
+    return lines == ["True"]
 
 
 def wait(check, timeout=6.0):
@@ -111,13 +144,13 @@ def journey(exe, test_exe, output):
             type_text(hwnd, term)
             time.sleep(0.35)
 
-        def choose(prefix, value):
-            current = wait(lambda: next((c for c in named_controls(hwnd)
-                                         if c["name"].startswith(prefix + ": ")), None))
-            assert current, prefix
-            click_control(hwnd, middle(current))
-            click(hwnd, value, "MenuItem")
-            assert wait(lambda: control(hwnd, f"{prefix}: {value}")), (prefix, value)
+        # Each choice is one click on its option, saved as it is made.
+        def choose(group, value, key, expected):
+            option = wait(lambda: choice(hwnd, group, value))
+            assert option, (group, value)
+            click_control(hwnd, middle(option))
+            return (bool(wait(lambda: saved(profile).get("appearance", {}).get(key) == expected, 4))
+                    and selected_choice(hwnd, group, value))
 
         search("Backdrop")
         build = sys.getwindowsversion().build
@@ -125,11 +158,9 @@ def journey(exe, test_exe, output):
         notes["windows_build"] = build
         notes["windows_effects"] = system_effects
         notes["native_materials"] = {}
-        for label, key in [("Transparent", "transparent"), ("Desktop Acrylic", "acrylic"),
+        for label, key in [("Transparent", "transparent"), ("Acrylic", "acrylic"),
                            ("Mica", "mica"), ("Mica Alt", "mica_alt"), ("Solid", "solid")]:
-            choose("Backdrop", label)
-            checks[f"{label} requested"] = bool(wait(
-                lambda: saved(profile).get("appearance", {}).get("backdrop") == key))
+            checks[f"{label} requested"] = choose("Material", label, "backdrop", key)
             checks[f"Playback during {label}"] = playing(hwnd)
             if build >= 22621:
                 value = ctypes.c_int()
@@ -147,29 +178,31 @@ def journey(exe, test_exe, output):
                 search("Backdrop")
 
         search("Theme")
-        choose("Theme", "Porcelain")
+        checks["Porcelain chosen"] = choose("Theme", "Porcelain", "theme", "light")
         click(hwnd, BACK, "Button")
         wait(lambda: control(hwnd, "Workspace panels"))
         capture(hwnd, output / "porcelain.png")
         modified_key(hwnd, 0x11, 0xBC)
         wait(lambda: control(hwnd, BACK, "Button"))
         search("Theme")
-        choose("Theme", "Graphite")
+        checks["Graphite chosen"] = choose("Theme", "Graphite", "theme", "dark")
         search("Density")
         for density in ["Compact", "Comfortable", "Standard"]:
-            current = next((c for c in named_controls(hwnd) if c["name"].startswith("Density: ")), None)
-            if not current:
-                checks[f"Density {density} chosen"] = False
-                continue
-            click_control(hwnd, middle(current))
-            time.sleep(0.5)
-            click(hwnd, density, "MenuItem")
-            changed = wait(lambda: control(hwnd, f"Density: {density}"))
-            checks[f"Density {density} chosen"] = bool(changed)
+            checks[f"Density {density} saved"] = choose("Density", density, "density", density.lower())
             if density != "Standard":
                 capture(hwnd, output / f"settings-{density.lower()}.png")
-                checks[f"Density {density} saved"] = bool(wait(
-                    lambda: saved(profile).get("appearance", {}).get("density") == density.lower(), 4))
+
+        # Finer choices open in place under More options and close again.
+        search("Corners")
+        more = wait(lambda: control(hwnd, "More options", "Button"))
+        checks["Search reaches More options"] = bool(more)
+        if more:
+            click_control(hwnd, middle(more))
+            checks["More options opens in place"] = bool(wait(
+                lambda: control(hwnd, "Fewer options", "Button") and choice(hwnd, "Corners", "Round")))
+            capture(hwnd, output / "settings-more-options.png")
+            click(hwnd, "Fewer options", "Button")
+            checks["Fewer options closes them"] = bool(wait(lambda: not choice(hwnd, "Corners", "Round")))
 
         click_control(hwnd, middle(next(c for c in named_controls(hwnd) if c["kind"] == "Edit")))
         press(hwnd, 0x1B)
@@ -193,7 +226,7 @@ def journey(exe, test_exe, output):
             click_control(hwnd, middle(field))
             time.sleep(0.3)
             type_text(hwnd, "tray")
-            found = wait(lambda: control(hwnd, "Close to Tray") and not control(hwnd, "Density: Standard"))
+            found = wait(lambda: control(hwnd, "Close to Tray") and not choice(hwnd, "Density", "Standard"))
             checks["Search finds Close to Tray"] = bool(found)
             capture(hwnd, output / "settings-search.png")
             press(hwnd, 0x1B)  # clears the query
@@ -242,15 +275,16 @@ def journey(exe, test_exe, output):
     fallback = subprocess.Popen([exe, "--qualify-silent"], env=dict(
         os.environ, DEKZER_PROFILE_DIR=str(profile), GPUI_DISABLE_DIRECT_COMPOSITION="1"))
     try:
-        hwnd = wait_for(fallback)
+        hwnd, _ = wait_for(fallback, "Workspace panels")
         modified_key(hwnd, 0x11, 0xBC)
         wait(lambda: control(hwnd, BACK, "Button"))
         search("Backdrop")
-        checks["Opaque fallback retains Mica"] = bool(wait(lambda: control(hwnd, "Backdrop: Mica")))
-        # Kit indexes a preference's displayed description alongside its title.
-        search("Solid is active")
-        checks["Settings explains fallback"] = bool(wait(
-            lambda: control(hwnd, "Backdrop: Mica") and not control(hwnd, "Density: Standard")))
+        # The requested material stays chosen while one line says why the
+        # window is solid for now.
+        checks["Opaque fallback retains Mica"] = bool(wait(lambda: selected_choice(hwnd, "Material", "Mica")))
+        # Kit indexes the displayed description as part of the preference.
+        search("selected material is unavailable")
+        checks["Settings explains fallback"] = bool(wait(lambda: choice(hwnd, "Material", "Mica")))
         capture(hwnd, output / "opaque-fallback.png")
         if build >= 22621:
             value = ctypes.c_int()
