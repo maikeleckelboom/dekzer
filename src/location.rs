@@ -139,6 +139,10 @@ impl LocationBar {
             _view: view,
         }
     }
+    /// Whether the address is being typed.
+    pub(crate) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
     pub(crate) fn set_width(&self, width: Pixels, cx: &mut App) {
         self.trail
             .update(cx, |trail, cx| trail.set_field_width(width, cx));
@@ -280,7 +284,6 @@ impl Render for LocationBar {
             .id("location")
             .key_context("LocationBar")
             .relative()
-            .flex_1()
             .min_w_0()
             .h(px(crate::theme::metrics().control))
             .items_center()
@@ -290,6 +293,7 @@ impl Render for LocationBar {
             .on_action(cx.listener(|bar, _: &CancelEdit, w, cx| bar.cancel(w, cx)));
         if self.editing.is_some() {
             return base
+                .flex_1()
                 .bg(m.canvas)
                 .border_color(if self.error.is_some() {
                     m.danger.opacity(0.7)

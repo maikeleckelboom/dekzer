@@ -1,23 +1,12 @@
 use super::*;
 
-pub(super) fn tab_width(text: Pixels, sheet: bool, snap: impl Fn(f32) -> Pixels) -> Pixels {
-    let end = if sheet {
-        snap(TAB_X)
-    } else {
-        snap(TAB_CLOSE) + snap(TAB_GAP) + snap(TAB_END)
-    };
+pub(super) fn tab_width(text: Pixels, snap: impl Fn(f32) -> Pixels) -> Pixels {
+    let end = snap(TAB_CLOSE) + snap(TAB_GAP) + snap(TAB_END);
     (text + snap(1.) * 2. + snap(TAB_X) + end).clamp(snap(40.), snap(220.))
 }
 
 /// Natural width includes both focus edges and the reserved close button.
-/// `sheet` says whether the group's tabs are navigation sheets.
-pub(super) fn label_width(
-    group: &TabGroupContext,
-    ix: usize,
-    sheet: bool,
-    window: &Window,
-    cx: &App,
-) -> Pixels {
+pub(super) fn label_width(group: &TabGroupContext, ix: usize, window: &Window, cx: &App) -> Pixels {
     let panel = &group.panels()[ix];
     let text = crate::theme::label_width_weighted(
         tab_label(panel, cx),
@@ -25,7 +14,7 @@ pub(super) fn label_width(
         FontWeight::MEDIUM,
         window,
     );
-    let natural = tab_width(text, sheet, |width| window.pixel_snap(px(width)));
+    let natural = tab_width(text, |width| window.pixel_snap(px(width)));
     device_ceil(natural, window.scale_factor())
 }
 
@@ -75,8 +64,13 @@ pub(super) fn keyboard_tab(
 /// The switcher has the same width in the fit calculation and the rendered strip.
 pub(super) const SWITCHER: f32 = 26.;
 pub(super) const SPACING: f32 = 2.;
+/// The narrowest a tab becomes before the strip shows one tab and a
+/// switcher: room for a few letters of its label beside the close button.
+pub(super) const COMPACT_TAB: f32 = 76.;
 
 pub(super) struct TabLabels {
+    widths: Vec<Pixels>,
+    gaps: Pixels,
     all: Pixels,
     single: Pixels,
     several: bool,
@@ -86,6 +80,20 @@ pub(super) struct StripWidths {
     pub tabs: Pixels,
     pub overflow: bool,
     pub switcher: Pixels,
+    /// The widest any tab may be while the strip compresses its tabs to
+    /// keep every one of them in view.
+    pub cap: Option<Pixels>,
+}
+
+impl StripWidths {
+    /// The width of a tab whose label needs `natural`.
+    pub fn tab(&self, natural: Pixels) -> Pixels {
+        match (self.overflow, self.cap) {
+            (true, _) => self.tabs,
+            (false, Some(cap)) => natural.min(cap),
+            (false, None) => natural,
+        }
+    }
 }
 
 impl TabLabels {
@@ -95,25 +103,63 @@ impl TabLabels {
             .fold((px(0.), px(0.)), |(total, widest), &(_, width)| {
                 (total + width, widest.max(width))
             });
+        let gaps = gap * tabs.len().saturating_sub(1) as f32;
         Self {
-            all: total + gap * tabs.len().saturating_sub(1) as f32,
+            widths: tabs.iter().map(|&(_, width)| width).collect(),
+            gaps,
+            all: total + gaps,
             single: widest,
             several: tabs.len() > 1,
         }
     }
 
+    /// The widest a tab may be so that every tab fits in `budget`, the
+    /// widest labels giving way first.
+    fn cap(&self, budget: Pixels) -> Pixels {
+        let mut widths = self.widths.clone();
+        widths.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut room = budget - self.gaps;
+        for (i, &width) in widths.iter().enumerate() {
+            let rest = (widths.len() - i) as f32;
+            if width * rest > room {
+                return room / rest;
+            }
+            room -= width;
+        }
+        self.single
+    }
+
     /// A strip holds only tabs. When they no longer fit beside an append
-    /// target, the switcher stays in place as the visible tab changes.
+    /// target, the widest labels shorten; when even compact tabs do not fit,
+    /// the strip shows the current tab and a switcher, which stays in place as
+    /// the visible tab changes.
     pub fn fit(&self, width: Pixels, snap: impl Fn(f32) -> Pixels) -> StripWidths {
         let budget = (width - snap(crate::theme::size::TAB_DROP)).max(px(0.));
         let all = snap(f32::from(self.all));
-        let overflow = self.several && all > snap(f32::from(budget));
-        let switcher = if overflow { snap(SWITCHER) } else { px(0.) };
-        let natural = if overflow { self.single } else { all };
+        if !self.several || all <= snap(f32::from(budget)) {
+            return StripWidths {
+                tabs: all.min(budget),
+                overflow: false,
+                switcher: px(0.),
+                cap: None,
+            };
+        }
+        let cap = snap(f32::from(self.cap(budget)).floor());
+        if cap >= snap(COMPACT_TAB) {
+            let tabs = self.widths.iter().map(|&w| w.min(cap)).sum::<Pixels>() + self.gaps;
+            return StripWidths {
+                tabs: tabs.min(budget),
+                overflow: false,
+                switcher: px(0.),
+                cap: Some(cap),
+            };
+        }
+        let switcher = snap(SWITCHER);
         StripWidths {
-            tabs: natural.min((budget - switcher).max(px(0.))),
-            overflow,
+            tabs: self.single.min((budget - switcher).max(px(0.))),
+            overflow: true,
             switcher,
+            cap: None,
         }
     }
 }
@@ -231,15 +277,19 @@ mod tests {
 
     #[test]
     fn music_tab_fits_its_name_and_close_slot_at_the_last_inline_pixel() {
-        let music = tab_width(px(35.), false, px);
+        let music = tab_width(px(35.), px);
         // Text plus focus edges, insets, one gap and the close target.
         assert_eq!(music, px(85.));
-        let library = tab_width(px(35.), true, px);
-        assert_eq!(library, px(65.));
+        let library = tab_width(px(45.), px);
         let labels = TabLabels::new(&[(0, music), (2, library)], px(SPACING));
         let needed = music + library + px(SPACING + crate::theme::size::TAB_DROP);
-        assert!(!labels.fit(needed, px).overflow);
-        assert!(labels.fit(needed - px(1.), px).overflow);
+        let natural = labels.fit(needed, px);
+        assert!(!natural.overflow && natural.cap.is_none());
+        // One pixel less shortens the wider label rather than hiding a tab.
+        let compressed = labels.fit(needed - px(1.), px);
+        assert!(!compressed.overflow);
+        assert_eq!(compressed.tab(library), library - px(1.));
+        assert_eq!(compressed.tab(music), music);
     }
 
     #[test]
@@ -261,12 +311,14 @@ mod tests {
     #[test]
     fn every_strip_retains_an_append_target() {
         let labels = TabLabels::new(&[(0, px(120.)), (1, px(58.))], px(SPACING));
-        for width in [100., 187., 188., 720.] {
+        // Natural widths need 188; compact tabs need 58 + 76 + 2 + 8 = 144.
+        for width in [100., 143., 144., 187., 188., 720.] {
             let strip = labels.fit(px(width), px);
-            assert_eq!(strip.overflow, width < 188.);
+            assert_eq!(strip.overflow, width < 144.);
+            assert_eq!(strip.cap.is_some(), (144. ..188.).contains(&width));
             let switcher = if strip.overflow { px(SWITCHER) } else { px(0.) };
             assert!(px(width) - strip.tabs - switcher >= px(crate::theme::size::TAB_DROP));
-            if !strip.overflow {
+            if strip.cap.is_none() && !strip.overflow {
                 assert_eq!(strip.tabs, labels.all);
             }
         }

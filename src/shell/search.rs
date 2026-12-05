@@ -36,6 +36,7 @@ impl Drop for LibrarySearch {
 
 impl Shell {
     pub(super) fn open_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
         self.search_visible = true;
         self.search.update(cx, |s, cx| {
             s.input.update(cx, |i, cx| {
@@ -56,6 +57,14 @@ impl Shell {
         });
         cx.notify();
     }
+    /// Closes the field and its suggestions, and returns to the browser.
+    pub(super) fn close_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.hide_suggestions(cx);
+        if let Some(b) = self.browser(cx) {
+            b.read(cx).list_focus(cx).focus(w, cx);
+        }
+    }
     pub(super) fn hide_suggestions(&mut self, cx: &mut Context<Self>) {
         self.search_visible = false;
         self.search.update(cx, |s, _| {
@@ -65,20 +74,24 @@ impl Shell {
         cx.notify();
     }
     /// Library search: always the whole library, so the field never changes
-    /// meaning. Each browser filters its own rows in its own bar.
+    /// meaning. Each browser filters its own rows in its own bar. The field
+    /// opens centered over the window's top row, and closes when the
+    /// listener leaves it.
     pub(super) fn search_field(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
         let m = *materials(cx);
-        let narrow = w.viewport_size().width < px(860.);
+        let room = w.viewport_size().width
+            - px(chrome::leading_width() + chrome::trailing_width() + 2. * crate::theme::size::GAP);
+        let width = room.clamp(px(180.), px(440.));
         let input = self.search.read(cx).input.clone();
         let focused = input.read(cx).focus_handle(cx).is_focused(w);
         let empty = input.read(cx).value().is_empty();
         let popup = self.search_visible && !self.search.read(cx).full_results() && !empty;
-        h_flex()
+        let field = h_flex()
             .id("shell-search")
             .occlude()
             .relative()
             .flex_shrink_0()
-            .w(px(if narrow { 180. } else { 320. }))
+            .w(width)
             .h(px(crate::theme::metrics().control))
             .pl(px(10.))
             .pr(px(6.))
@@ -86,15 +99,12 @@ impl Shell {
             .items_center()
             .rounded(px(crate::theme::size::RADIUS))
             .border_1()
-            .map(|d| {
-                if focused {
-                    d.bg(m.canvas).border_color(m.accent.opacity(0.6))
-                } else {
-                    // A hairline at rest: findable without a filled block in
-                    // the title bar.
-                    d.border_color(m.line)
-                        .hover(|d| d.bg(m.field()).border_color(m.control_line))
-                }
+            .bg(m.overlay)
+            .shadow_md()
+            .border_color(if focused {
+                m.accent.opacity(0.6)
+            } else {
+                m.control_line
             })
             .child(
                 Icon::new(IconName::Search)
@@ -111,7 +121,7 @@ impl Shell {
                         .aria_label("Search library"),
                 ),
             )
-            .when(empty && !focused && !narrow, |d| {
+            .when(empty && !focused, |d| {
                 d.child(
                     div()
                         .flex_shrink_0()
@@ -126,12 +136,7 @@ impl Shell {
                     return;
                 }
                 match e.keystroke.key.as_str() {
-                    "escape" => {
-                        s.hide_suggestions(cx);
-                        if let Some(b) = s.browser(cx) {
-                            b.read(cx).list_focus(cx).focus(w, cx);
-                        }
-                    }
+                    "escape" => s.close_search(w, cx),
                     key @ ("up" | "down") if s.search_visible => {
                         s.search.update(cx, |search, cx| {
                             if key == "up" {
@@ -162,19 +167,27 @@ impl Shell {
                     .with_priority(2),
                 )
             })
-            .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                if !s
+            .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                let in_suggestions = s
                     .search
                     .read(cx)
                     .bounds
                     .get()
-                    .is_some_and(|b| s.search_visible && b.contains(&e.position))
-                    && !s.search.read(cx).full_results()
-                    && s.search_visible
-                {
-                    s.hide_suggestions(cx);
+                    .is_some_and(|b| s.search_visible && b.contains(&e.position));
+                if !in_suggestions && !s.search.read(cx).full_results() {
+                    s.close_search(w, cx);
                 }
-            }))
+            }));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(crate::theme::metrics().header))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(field)
             .into_any_element()
     }
 }
@@ -319,6 +332,7 @@ impl LibrarySearch {
         self.ticket.next();
         let _ = self.workspace.update(cx, |ws, cx| {
             ws.search_visible = false;
+            ws.search_open = false;
             if let Some(b) = ws.browser(cx) {
                 b.read(cx).list_focus(cx).focus(w, cx);
             }
@@ -341,6 +355,7 @@ impl LibrarySearch {
         self.page = None;
         workspace.update(cx, |ws, cx| {
             ws.search_visible = false;
+            ws.search_open = false;
             ws.reveal_active_browser(w, cx);
             cx.notify();
         });

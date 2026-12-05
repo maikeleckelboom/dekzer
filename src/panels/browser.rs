@@ -4,7 +4,7 @@
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
 //! catalog, the player and the Locations tree are shared.
-use super::{Panel, PanelContent, PanelType, Router, Services};
+use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
 use crate::{
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
@@ -564,6 +564,20 @@ impl PanelContent for BrowserPane {
         self.router
             .update(cx, |r, cx| r.set_active(Some(&browser), cx));
     }
+    fn header(&self, header: HeaderContext, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        let browser = self.browser.clone();
+        Some(
+            container_query(move |size, window, cx| {
+                browser.update(cx, |b, cx| b.bar(size.width, header, window, cx))
+            })
+            .flex_1()
+            .h_full()
+            .into_any_element(),
+        )
+    }
+    fn names_itself(&self) -> bool {
+        true
+    }
     fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
         let pane = cx.weak_entity();
         self.browser.update(cx, |b, _| b.pane = Some(pane));
@@ -770,8 +784,15 @@ struct ViewFocus {
 }
 
 impl Browser {
-    /// The shared toolbar for standalone and tabbed browsers.
-    fn bar(&self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The browser's controls in its pane's header: the location, which
+    /// names the browser, then Filter, the view picker and the panel menu.
+    fn bar(
+        &self,
+        width: Pixels,
+        header: HeaderContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let m = *materials(cx);
         let browser = cx.entity();
         let focus = window
@@ -788,33 +809,39 @@ impl Browser {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
         let address = self.address.as_ref().and_then(WeakEntity::upgrade);
+        let editing = address.as_ref().is_some_and(|a| a.read(cx).is_editing());
         let player = self.table.read(cx).delegate().player.clone();
         let filter_applied = !self.search.read(cx).value().is_empty();
         let filter_shown = self.filter_shown(cx);
         h_flex()
             .id("browser-bar")
             .w(width)
-            .h(px(crate::theme::metrics().header))
+            .h_full()
             .flex_shrink_0()
             .items_center()
-            .px(px(BAR_INSET))
-            .gap(px(ADDRESS_GAP))
+            .pr(px(BAR_INSET))
             .overflow_hidden()
-            .bg(m.canvas)
-            .when(!filter_shown, |bar| bar.border_b_1().border_color(m.line))
+            // The location is as wide as its trail, so the space beside it
+            // stays free; typing an address takes the whole width.
             .child(
                 h_flex()
-                    .w(layout.address)
+                    .map(|d| {
+                        if editing {
+                            d.w(layout.address)
+                        } else {
+                            d.max_w(layout.address)
+                        }
+                    })
                     .flex_shrink_0()
                     .h_full()
                     .min_w_0()
                     .items_center()
                     .children(address),
             )
+            .child(header.space().min_w(px(ADDRESS_GAP)))
             .child(
                 h_flex()
                     .id("browser-controls")
-                    .ml_auto()
                     .w(layout.controls())
                     .flex_shrink_0()
                     .gap(px(CONTROL_GAP))
@@ -1574,15 +1601,6 @@ impl Render for Browser {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|b, _, w, cx| b.forward(w, cx)),
             );
-        let browser = cx.entity();
-        view = view.child(
-            container_query(move |size, window, cx| {
-                browser.update(cx, |b, cx| b.bar(size.width, window, cx))
-            })
-            .w_full()
-            .h(px(crate::theme::metrics().header))
-            .flex_shrink_0(),
-        );
         if let Some(row) = self.filter_row(cx) {
             view = view.child(row);
         }

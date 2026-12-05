@@ -45,12 +45,6 @@ impl Shell {
         })
     }
 
-    /// Whether a sidebar is on screen with something in it.
-    pub(super) fn dock_shown(&self, side: DockPlacement, cx: &App) -> bool {
-        let dock = self.dock.read(cx);
-        dock.is_dock_open(side) && !dock.is_empty(side, cx)
-    }
-
     pub(super) fn sync_panel_display(&self, cx: &mut Context<Self>) {
         let dock = self.dock.read(cx);
         let mut groups = Vec::new();
@@ -74,31 +68,43 @@ impl Shell {
                 }
             }
         }
-        // Tab strips present sidebar groups as navigation sheets.
-        let mut sidebar = std::collections::HashSet::new();
+        // Docked panes rest on the chrome surface; the panes along the top
+        // edge are the window's caption.
+        let mut docked = std::collections::HashSet::new();
         let dock = self.dock.read(cx);
         for side in [DockPlacement::Left, DockPlacement::Right] {
             if let Some(tree) = dock.layout(side) {
-                sidebar.extend(tree.node_ids());
+                docked.extend(tree.node_ids());
             }
         }
-        self.skin.set_dock_panes(sidebar);
-        self.skin
-            .set_center_empty(dock.is_empty(DockPlacement::Center, cx));
+        let empty = |side| dock.is_dock_open(side) && dock.is_empty(side, cx);
+        let empty_docks = [empty(DockPlacement::Left), empty(DockPlacement::Right)];
+        let center_empty = dock.is_empty(DockPlacement::Center, cx);
+        let top = self.top_row(cx);
+        if self.skin.set_layout(docked, top, center_empty, empty_docks) {
+            // Headers read the layout from the skin, not from an entity, so
+            // every one of them draws again.
+            cx.refresh_windows();
+        }
         cx.notify();
         self.dock.update(cx, |_, cx| cx.notify());
     }
 
-    /// An emptied sidebar closes, so no blank column remains; the next panel
-    /// that opens there shows it again.
+    /// A dock whose last panel left closes, so no blank column remains; the
+    /// next panel that opens there shows it again. A dock the listener shows
+    /// empty stays, offering panels to open there.
     pub(super) fn close_empty_docks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for side in [DockPlacement::Left, DockPlacement::Right] {
+        for (ix, side) in [DockPlacement::Left, DockPlacement::Right]
+            .into_iter()
+            .enumerate()
+        {
             let dock = self.dock.read(cx);
-            if dock.is_dock_open(side) && dock.layout(side).is_some_and(|t| t.panels().count() == 0)
-            {
+            let populated = dock.layout(side).is_some_and(|t| t.panels().count() > 0);
+            if self.docks_populated[ix] && !populated && dock.is_dock_open(side) {
                 self.dock
                     .update(cx, |d, cx| d.toggle_dock(side, window, cx));
             }
+            self.docks_populated[ix] = populated;
         }
     }
 
@@ -111,15 +117,18 @@ impl Shell {
         })
     }
 
-    /// Show or hide one sidebar. A sidebar that holds nothing opens with the
-    /// panel whose home it is.
+    /// Show or hide one dock. Its composition, sizes and active tabs stay as
+    /// they are while it is hidden. A dock that holds nothing shows empty and
+    /// offers panels to open there; nothing is created behind the listener's
+    /// back.
     pub(super) fn toggle_dock(
         &mut self,
         side: DockPlacement,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dock.read(cx).is_empty(side, cx) {
+        // A layout without this dock at all gets it with its home panel.
+        if !self.dock.read(cx).has_dock(side) {
             if let Some(ty) = self.dock_default(side, cx) {
                 let place = self.home_of(ty, cx);
                 self.open_panel(ty, place, w, cx);
@@ -127,6 +136,7 @@ impl Shell {
             return;
         }
         self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
+        self.sync_panel_display(cx);
         if !self.dock.read(cx).is_dock_open(side)
             && let Some(b) = self.browser(cx)
         {
@@ -150,33 +160,34 @@ impl Shell {
         pane.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
     }
 
+    /// A dock's button in a corner of the window. A dock shown empty counts
+    /// as shown.
     pub(super) fn dock_button(
         &self,
         side: DockPlacement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let shown = self.dock_shown(side, cx);
+        let shown = self.dock.read(cx).is_dock_open(side);
         let (id, icon, direction, key) = match side {
-            DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "left", "Left"),
-            DockPlacement::Right => ("toggle-right", IconName::PanelRight, "right", "Right"),
-            _ => unreachable!("only the sidebars have title bar buttons"),
+            DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "Left", "Left"),
+            DockPlacement::Right => ("toggle-right", IconName::PanelRight, "Right", "Right"),
+            _ => unreachable!("only the docks have corner buttons"),
         };
         let verb = if shown { "Hide" } else { "Show" };
-        let label = format!("{verb} {direction} sidebar");
+        let label = format!("{verb} {direction} Dock");
         let m = *materials(cx);
-        div().occlude().child(
-            Button::new(id)
-                .ghost()
-                .toggled(shown)
-                .small()
-                .disabled(
-                    self.dock.read(cx).is_empty(side, cx) && self.dock_default(side, cx).is_none(),
-                )
-                .icon(Icon::new(icon).text_color(if shown { m.text } else { m.text_muted }))
-                .tooltip(format!("{label} · Ctrl+Alt+{key}"))
-                .accessibility_label(label)
-                .on_click(cx.listener(move |s, _, w, cx| s.toggle_dock(side, w, cx))),
-        )
+        Button::new(id)
+            .ghost()
+            .toggled(shown)
+            .size(px(crate::theme::metrics().icon_button))
+            .icon(
+                Icon::new(icon)
+                    .size(px(crate::theme::size::ICON))
+                    .text_color(if shown { m.text } else { m.text_muted }),
+            )
+            .tooltip(format!("{label} · Ctrl+Alt+{key}"))
+            .accessibility_label(label)
+            .on_click(cx.listener(move |s, _, w, cx| s.toggle_dock(side, w, cx)))
     }
 }
 

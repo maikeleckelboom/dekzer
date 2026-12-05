@@ -313,12 +313,20 @@ impl PanelContent for Entity<Instrument> {
         }
         .unwrap_or_default()
     }
+    fn header(
+        &self,
+        header: super::header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        Some(self.update(cx, |s, cx| s.header(header, cx).into_any_element()))
+    }
     fn watch(&self, cx: &mut Context<Panel>) -> Vec<gpui_kit::Subscription> {
         vec![cx.subscribe(self, |_, _, _: &Changed, cx| cx.emit(PanelRequest::Changed))]
     }
 }
-impl Render for Instrument {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Instrument {
+    fn header(&self, header: super::header::HeaderContext, cx: &mut Context<Self>) -> Div {
         let m = *materials(cx);
         let config = self.config;
         let (name, detail) = match config {
@@ -338,44 +346,45 @@ impl Render for Instrument {
         } else {
             "Freeze history"
         };
+        super::header::controls()
+            // The tab already names the default view.
+            .when(name != config.title(), |row| {
+                row.child(super::header::summary(name, &m))
+            })
+            .child(header.detail(if self.frozen { "Frozen" } else { detail }, &m))
+            .when(matches!(config, Config::Spectral(_)), |row| {
+                row.child(
+                    super::header::icon_button("history-freeze")
+                        .xsmall()
+                        .icon(Icon::new(if self.frozen {
+                            IconName::Play
+                        } else {
+                            IconName::Pause
+                        }))
+                        .tooltip(freeze)
+                        .accessibility_label(freeze)
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            p.frozen = !p.frozen;
+                            if !p.frozen {
+                                p.plot.update(cx, |plot, cx| plot.clear(cx));
+                            }
+                            p.sync(cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(button)
+    }
+}
+
+impl Render for Instrument {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = *materials(cx);
         v_flex()
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
             .bg(m.canvas)
-            .child(
-                super::header::panel_header()
-                    // The tab already names the default view.
-                    .when(name != config.title(), |row| {
-                        row.child(super::header::summary(name, &m))
-                    })
-                    .child(super::header::detail(
-                        if self.frozen { "Frozen" } else { detail },
-                        &m,
-                    ))
-                    .when(matches!(config, Config::Spectral(_)), |row| {
-                        row.child(
-                            super::header::icon_button("history-freeze")
-                                .xsmall()
-                                .icon(Icon::new(if self.frozen {
-                                    IconName::Play
-                                } else {
-                                    IconName::Pause
-                                }))
-                                .tooltip(freeze)
-                                .accessibility_label(freeze)
-                                .on_click(cx.listener(|p, _, _, cx| {
-                                    p.frozen = !p.frozen;
-                                    if !p.frozen {
-                                        p.plot.update(cx, |plot, cx| plot.clear(cx));
-                                    }
-                                    p.sync(cx);
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(button),
-            )
             .child(div().flex_1().min_h_0().child(if w.is_a11y_active() {
                 self.plot.clone().into_any_element()
             } else {

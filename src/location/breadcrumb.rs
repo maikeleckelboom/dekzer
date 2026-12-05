@@ -735,7 +735,6 @@ impl Render for Breadcrumbs {
             .role(Role::Group)
             .aria_label("Location")
             .h_full()
-            .flex_1()
             .min_w_0()
             .px(px(INSET))
             .items_center()

@@ -1,9 +1,14 @@
-//! Group-local tab strips and navigation above the panel they describe.
-//! The dock owns the layout, panel dragging, tab order and selection.
+//! Pane headers: a pane names its panel and holds the panel's controls in
+//! one row, or shows a tab strip while it holds several panels. Headers in
+//! the window's top row are its caption. The dock owns the layout, panel
+//! dragging, tab order and selection.
 mod tabs;
-use super::Shell;
+use super::{
+    Shell,
+    chrome::{Corner, TopRow},
+};
 use crate::{
-    panels::{Panel, nav::DraggedFolder},
+    panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
     table::DraggedTracks,
     theme::materials,
 };
@@ -14,13 +19,14 @@ use gpui_kit::{
         ElementExt, Icon, Sizable,
         button::{Button, ButtonVariants},
         dock::{
-            DockAreaRenderer, DockContext, DockSkin, DragPanel, DropIndicator, NodeId, PanelId,
-            PanelState, TabGroupContext, TabGroupRenderer,
+            DockAreaRenderer, DockContext, DockPlacement, DockSkin, DragPanel, DropIndicator,
+            NodeId, PanelId, PanelState, TabGroupContext, TabGroupRenderer,
         },
         h_flex,
         input::Input,
         menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         tooltip::Tooltip,
+        v_flex,
     },
     prelude::*,
     *,
@@ -41,6 +47,21 @@ pub const TAB_X: f32 = 14.;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;
+/// The grip that stands for a panel whose controls name it.
+const HANDLE: f32 = 22.;
+/// The space between a pane's identity and its controls.
+const IDENTITY_GAP: f32 = 4.;
+
+/// How a panel's tab is presented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabStyle {
+    /// One of several tabs in a strip.
+    Strip,
+    /// The name of the only panel in a pane, at the head of its controls.
+    Identity,
+    /// A grip for the only panel in a pane, whose controls name it.
+    Handle,
+}
 
 /// Shared panel commands and hover activation for all dock groups.
 pub struct SkinState {
@@ -48,11 +69,15 @@ pub struct SkinState {
     dwell: RefCell<Dwell<PanelId>>,
     /// The width of each group's content, as last painted.
     widths: RefCell<HashMap<NodeId, Pixels>>,
-    /// The layout nodes in the sidebars, whose groups present navigation
-    /// sheets. The workspace keeps this current with the layout.
-    sidebar: RefCell<HashSet<NodeId>>,
+    /// The layout nodes in the docks, whose panels rest on the chrome
+    /// surface. The workspace keeps this current with the layout.
+    docked: RefCell<HashSet<NodeId>>,
+    /// The panes that make up the window's top row.
+    top: RefCell<TopRow>,
     /// Whether the main area holds no panel, so it offers to open one.
     center_empty: Cell<bool>,
+    /// The docks shown with nothing in them, leading and trailing.
+    empty_docks: Cell<[bool; 2]>,
 }
 
 /// Which tab a dragged item rests over. Each arrival starts a new rest, and
@@ -102,18 +127,62 @@ impl SkinState {
             workspace,
             dwell: RefCell::new(Dwell::default()),
             widths: RefCell::default(),
-            sidebar: RefCell::default(),
+            docked: RefCell::default(),
+            top: RefCell::default(),
             center_empty: Cell::new(false),
+            empty_docks: Cell::new([false; 2]),
         })
     }
-    pub fn set_dock_panes(&self, nodes: HashSet<NodeId>) {
-        *self.sidebar.borrow_mut() = nodes;
-    }
-    pub fn set_center_empty(&self, empty: bool) {
-        self.center_empty.set(empty);
+    /// Follows the layout: which panes are docked, which make up the top
+    /// row, and which regions are empty.
+    /// Returns whether anything a header draws changed.
+    pub fn set_layout(
+        &self,
+        docked: HashSet<NodeId>,
+        top: TopRow,
+        center_empty: bool,
+        empty_docks: [bool; 2],
+    ) -> bool {
+        let changed = *self.docked.borrow() != docked
+            || *self.top.borrow() != top
+            || self.center_empty.get() != center_empty
+            || self.empty_docks.get() != empty_docks;
+        *self.docked.borrow_mut() = docked;
+        *self.top.borrow_mut() = top;
+        self.center_empty.set(center_empty);
+        self.empty_docks.set(empty_docks);
+        changed
     }
     fn in_dock(&self, node: NodeId) -> bool {
-        self.sidebar.borrow().contains(&node)
+        self.docked.borrow().contains(&node)
+    }
+    /// Whether a pane's header is part of the window's caption.
+    fn caption(&self, node: NodeId) -> bool {
+        self.top.borrow().panes.contains(&node)
+    }
+    /// The room a header leaves at its leading and trailing ends for the
+    /// shell's corner clusters.
+    fn reserves(&self, at: Corner) -> (Pixels, Pixels) {
+        let top = self.top.borrow();
+        let leading = if top.leading == Some(at) {
+            super::chrome::leading_width()
+        } else {
+            0.
+        };
+        let trailing = if top.trailing == Some(at) {
+            super::chrome::trailing_width()
+        } else {
+            0.
+        };
+        (px(leading), px(trailing))
+    }
+    fn dock_empty(&self, side: DockPlacement) -> bool {
+        let [leading, trailing] = self.empty_docks.get();
+        match side {
+            DockPlacement::Left => leading,
+            DockPlacement::Right => trailing,
+            _ => false,
+        }
     }
     pub fn can_open_beside(&self, node: NodeId) -> bool {
         // Keep both tables readable when opening a browser beside this group.
@@ -214,6 +283,7 @@ impl DockAreaRenderer for Skin {
     fn closed_dock_extent(&self, placement: gpui_kit::component::dock::DockPlacement) -> Pixels {
         self.inner.closed_dock_extent(placement)
     }
+    /// A dock shown with nothing in it offers panels to open there.
     fn render_dock(
         &self,
         dock: &DockContext,
@@ -221,6 +291,12 @@ impl DockAreaRenderer for Skin {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        let side = dock.placement();
+        let content = if self.state.dock_empty(side) {
+            empty_dock(side, &self.state, cx)
+        } else {
+            content
+        };
         self.inner.render_dock(dock, content, window, cx)
     }
     /// A panel type this build does not know, from a layout a newer build
@@ -270,11 +346,20 @@ impl TabGroupRenderer for Tabs {
         if tabs.is_empty() {
             return Empty.into_any_element();
         }
-        // A sidebar's groups present navigation sheets; the main area's
-        // present workspace tabs, whatever their panels' types.
-        let utility = self.state.in_dock(group.node());
         let m = *materials(cx);
         let node = group.node();
+        let header = px(crate::theme::metrics().header);
+        let caption = self.state.caption(node);
+        let (lead, trail) = self.state.reserves(Corner::Pane(node));
+        let surface = if self.state.in_dock(node) {
+            m.chrome
+        } else {
+            m.canvas
+        };
+        let state = self.state.clone();
+        if !several {
+            return pane_header(group, tabs[0], editing.is_some(), &state, window, cx);
+        }
         let selected = if tabs.contains(&group.active_ix()) {
             group.active_ix()
         } else {
@@ -283,42 +368,33 @@ impl TabGroupRenderer for Tabs {
         let shown = editing.unwrap_or(selected);
         let tabs: Vec<_> = tabs
             .into_iter()
-            .map(|ix| (ix, tabs::label_width(group, ix, utility, window, cx)))
+            .map(|ix| (ix, tabs::label_width(group, ix, window, cx)))
             .collect();
         let group = group.clone();
-        let state = self.state.clone();
         container_query(move |size, window, cx| {
             let snap = |width| window.pixel_snap(px(width));
             let gap = snap(tabs::SPACING);
             let labels = tabs::TabLabels::new(&tabs, gap);
-            let mut widths = labels.fit(size.width, snap);
+            let widths = labels.fit((size.width - lead - trail).max(px(0.)), snap);
             let overflow = widths.overflow;
-            let inline = !overflow && tabs.len() > 1;
-            // A sidebar's navigation sheets share its width equally, so they
-            // read as related surfaces rather than a row of document tabs.
-            let sheet = (utility && inline)
-                .then(|| {
-                    let count = tabs.len() as f32;
-                    let free = size.width - snap(crate::theme::size::TAB_DROP) - gap * (count - 1.);
-                    px((f32::from(free) / count).floor())
-                })
-                .filter(|share| tabs.iter().all(|&(_, natural)| natural <= *share));
-            if let Some(share) = sheet {
-                widths.tabs = share * tabs.len() as f32 + gap * (tabs.len() - 1) as f32;
-            }
             let visible: Vec<_> = tabs
                 .iter()
                 .filter(|&&(ix, _)| !overflow || ix == shown)
                 .map(|&(ix, natural)| {
-                    let width = match sheet {
-                        Some(share) => share,
-                        None if inline => natural,
-                        None => widths.tabs,
-                    };
+                    let width = widths.tab(natural);
                     let compact_width = (width < natural).then_some(width);
                     (
                         ix,
-                        tab(&group, ix, &state, width, compact_width, utility, cx),
+                        tab(
+                            &group,
+                            ix,
+                            &state,
+                            width,
+                            compact_width,
+                            TabStyle::Strip,
+                            surface,
+                            cx,
+                        ),
                     )
                 })
                 .collect();
@@ -330,48 +406,48 @@ impl TabGroupRenderer for Tabs {
             // too narrow to show every tab.
             let switcher = overflow.then(|| {
                 let select = group.clone();
-                Button::new("tab-switcher")
-                    .ghost()
-                    .xsmall()
-                    .w(widths.switcher)
-                    .icon(
-                        Icon::new(IconName::ChevronDown)
-                            .size(px(12.))
-                            .text_color(m.text_muted),
-                    )
-                    .accessibility_label("Show another panel")
-                    .tooltip("Show another panel")
-                    .tab_stop(true)
-                    .dropdown_menu(move |mut menu, _, cx| {
-                        for (ix, panel) in select
-                            .panels()
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p.visible(cx))
-                        {
-                            let label = tab_label(panel, cx);
-                            let select = select.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(ix == selected)
-                                    .on_click(move |_, w, cx| select.select_tab(ix, w, cx)),
-                            );
-                        }
-                        menu
-                    })
+                div().occlude().child(
+                    Button::new("tab-switcher")
+                        .ghost()
+                        .xsmall()
+                        .w(widths.switcher)
+                        .icon(
+                            Icon::new(IconName::ChevronDown)
+                                .size(px(12.))
+                                .text_color(m.text_muted),
+                        )
+                        .accessibility_label("Show another panel")
+                        .tooltip("Show another panel")
+                        .tab_stop(true)
+                        .dropdown_menu(move |mut menu, _, cx| {
+                            for (ix, panel) in select
+                                .panels()
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| p.visible(cx))
+                            {
+                                let label = tab_label(panel, cx);
+                                let select = select.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(label)
+                                        .checked(ix == selected)
+                                        .on_click(move |_, w, cx| select.select_tab(ix, w, cx)),
+                                );
+                            }
+                            menu
+                        }),
+                )
             });
             h_flex()
                 .id(("tab-strip", node.as_u64()))
                 .relative()
                 .w(size.width)
-                .h(px(crate::theme::metrics().header))
+                .h(header)
                 .flex_shrink_0()
                 .items_center()
-                .bg(if utility && !several {
-                    m.chrome
-                } else {
-                    m.tab_well
-                })
+                .bg(m.tab_well)
+                .when(caption, |d| d.window_control_area(WindowControlArea::Drag))
+                .child(div().w(lead).h_full().flex_shrink_0())
                 .child(
                     h_flex()
                         .on_children_prepainted(move |rects, _, _| {
@@ -389,9 +465,11 @@ impl TabGroupRenderer for Tabs {
                         .children(visible.into_iter().map(|(_, tab)| tab)),
                 )
                 .children(switcher)
+                .child(div().flex_1().min_w_0().h_full())
+                .child(div().w(trail).h_full().flex_shrink_0())
                 .child(tabs::drop_targets(&group, bounds, widths.switcher, cx))
         })
-        .h(px(crate::theme::metrics().header))
+        .h(header)
         .flex_shrink_0()
         .into_any_element()
     }
@@ -400,35 +478,50 @@ impl TabGroupRenderer for Tabs {
         panel: AnyView,
         group: &TabGroupContext,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> AnyElement {
         // Each group's width decides whether a browser can open beside it,
         // whether or not the group shows tabs.
         let (node, headers) = (group.node(), self.state.clone());
-        div()
+        // Below a strip of several tabs, the shown panel's controls take a
+        // row of their own. A pane of one panel holds them in its header.
+        let several = group.panels().iter().filter(|p| p.visible(cx)).count() > 1;
+        let controls = several
+            .then(|| group.active_panel().and_then(|p| panel_of(&p)))
+            .flatten()
+            .and_then(|pane| controls_row(&pane, self.state.in_dock(node), window, cx));
+        v_flex()
             .id("tab-content")
             .flex_1()
-            .relative()
-            .on_prepaint(move |bounds, _window, _| {
-                #[cfg(all(windows, feature = "qualification"))]
-                if let Some(start) = crate::diagnostics::begin_stage() {
-                    let x = (f32::from(bounds.left()) * _window.scale_factor()).round() as i32;
-                    crate::diagnostics::stage(
-                        Some(start),
-                        "dock_group_left",
-                        x as u32 as u64,
-                        node.as_u64(),
-                    );
-                }
-                headers.widths.borrow_mut().insert(node, bounds.size.width);
-            })
-            .child(if window.is_a11y_active() {
-                div().absolute().size_full().child(panel).into_any_element()
-            } else {
-                panel
-                    .cached(StyleRefinement::default().absolute().size_full())
-                    .into_any_element()
-            })
+            .min_h_0()
+            .children(controls)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .on_prepaint(move |bounds, _window, _| {
+                        #[cfg(all(windows, feature = "qualification"))]
+                        if let Some(start) = crate::diagnostics::begin_stage() {
+                            let x =
+                                (f32::from(bounds.left()) * _window.scale_factor()).round() as i32;
+                            crate::diagnostics::stage(
+                                Some(start),
+                                "dock_group_left",
+                                x as u32 as u64,
+                                node.as_u64(),
+                            );
+                        }
+                        headers.widths.borrow_mut().insert(node, bounds.size.width);
+                    })
+                    .child(if window.is_a11y_active() {
+                        div().absolute().size_full().child(panel).into_any_element()
+                    } else {
+                        panel
+                            .cached(StyleRefinement::default().absolute().size_full())
+                            .into_any_element()
+                    }),
+            )
             .into_any_element()
     }
     fn render_drop_indicator(
@@ -454,6 +547,191 @@ impl TabGroupRenderer for Tabs {
                 .into_any_element(),
         )
     }
+}
+
+/// A pane holding one panel: the panel's identity and its controls in one
+/// row. A panel whose controls name it is represented by a grip.
+fn pane_header(
+    group: &TabGroupContext,
+    ix: usize,
+    renaming: bool,
+    state: &Rc<SkinState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let m = *materials(cx);
+    let node = group.node();
+    let header = px(crate::theme::metrics().header);
+    let caption = state.caption(node);
+    let (lead, trail) = state.reserves(Corner::Pane(node));
+    let surface = if state.in_dock(node) {
+        m.chrome
+    } else {
+        m.canvas
+    };
+    let pane = panel_of(&group.panels()[ix]);
+    let style = if !renaming
+        && pane
+            .as_ref()
+            .is_some_and(|p| p.read(cx).content.names_itself())
+    {
+        TabStyle::Handle
+    } else {
+        TabStyle::Identity
+    };
+    let natural = match style {
+        TabStyle::Handle => window.pixel_snap(px(HANDLE)),
+        _ => tabs::label_width(group, ix, window, cx),
+    };
+    let (group, state) = (group.clone(), state.clone());
+    container_query(move |size, window, cx| {
+        let free = (size.width - lead - trail).max(px(0.));
+        // A long name gives way to the controls, keeping a few words.
+        let width = match style {
+            TabStyle::Handle => natural,
+            _ => natural.min((free * 0.5).max(px(120.))),
+        };
+        let compact = (width < natural).then_some(width);
+        let controls = pane
+            .as_ref()
+            .and_then(|pane| panel_controls(pane, HeaderContext { caption }, window, cx));
+        let bounds = Rc::new(RefCell::new(Vec::new()));
+        let measured = bounds.clone();
+        h_flex()
+            .id(("pane-header", node.as_u64()))
+            .relative()
+            .w(size.width)
+            .h(header)
+            .flex_shrink_0()
+            .items_center()
+            .bg(surface)
+            .when(caption, |d| d.window_control_area(WindowControlArea::Drag))
+            .child(div().w(lead).h_full().flex_shrink_0())
+            .child(
+                h_flex()
+                    .h_full()
+                    .flex_shrink_0()
+                    .pr(px(IDENTITY_GAP))
+                    .on_children_prepainted(move |rects, _, _| {
+                        *measured.borrow_mut() = rects.into_iter().map(|r| (ix, r)).collect();
+                    })
+                    .child(tab(&group, ix, &state, width, compact, style, surface, cx)),
+            )
+            .child(controls.unwrap_or_else(|| div().flex_1().into_any_element()))
+            .child(div().w(trail).h_full().flex_shrink_0())
+            .child(tabs::drop_targets(&group, bounds, px(0.), cx))
+    })
+    .h(header)
+    .flex_shrink_0()
+    .into_any_element()
+}
+
+/// A panel's controls in its pane's header. They take input, so they are
+/// never caption; the panel marks its own flexible space as caption.
+fn panel_controls(
+    pane: &Entity<Panel>,
+    header: HeaderContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let (content, focus) = {
+        let p = pane.read(cx);
+        (p.content.clone(), p.controls_focus.clone())
+    };
+    let controls = content.header(header, window, cx)?;
+    let pane = pane.downgrade();
+    Some(
+        h_flex()
+            .id("panel-controls")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .occlude()
+            .track_focus(&focus)
+            // Working with a panel's controls makes it the panel the
+            // workspace addresses, as a press inside the panel does.
+            .capture_any_mouse_down(move |_, w, cx| {
+                let _ = pane.update(cx, |p, cx| {
+                    p.content.clone().focused(w, cx);
+                    cx.emit(PanelRequest::Activated);
+                });
+            })
+            .child(controls)
+            .into_any_element(),
+    )
+}
+
+/// The shown panel's controls below a strip of several tabs.
+fn controls_row(
+    pane: &Entity<Panel>,
+    docked: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let m = *materials(cx);
+    let controls = panel_controls(pane, HeaderContext { caption: false }, window, cx)?;
+    Some(
+        h_flex()
+            .w_full()
+            .h(px(crate::theme::metrics().header))
+            .flex_shrink_0()
+            .pl(px(crate::theme::size::INSET))
+            .items_center()
+            .bg(if docked { m.chrome } else { m.canvas })
+            .child(controls)
+            .into_any_element(),
+    )
+}
+
+/// A dock shown with nothing in it: the top of the dock is still part of
+/// the window's top row, and the dock offers panels to open there. Hiding
+/// it, or opening a panel, ends the offer.
+fn empty_dock(side: DockPlacement, state: &Rc<SkinState>, cx: &mut App) -> AnyElement {
+    let m = *materials(cx);
+    let (lead, trail) = state.reserves(Corner::EmptyDock(side));
+    let workspace = state.workspace.clone();
+    let name = match side {
+        DockPlacement::Left => "left",
+        _ => "right",
+    };
+    v_flex()
+        .size_full()
+        .bg(m.chrome)
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(crate::theme::metrics().header))
+                .flex_shrink_0()
+                .window_control_area(WindowControlArea::Drag)
+                .child(div().w(lead).flex_shrink_0())
+                .child(div().flex_1())
+                .child(div().w(trail).flex_shrink_0()),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .px(px(crate::theme::size::INSET))
+                .child(
+                    div()
+                        .text_center()
+                        .text_size(px(crate::theme::size::TEXT_SMALL))
+                        .text_color(m.text_muted)
+                        .child(format!("Nothing is in the {name} dock")),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("empty-dock-open-{name}")))
+                        .small()
+                        .label("Open a Panel Here")
+                        .dropdown_menu(move |menu, _, cx| {
+                            super::panel_menu(&workspace, menu, Some(side), cx)
+                        }),
+                ),
+        )
+        .into_any_element()
 }
 
 /// The pane behind a dock handle; `None` for a placeholder.
@@ -485,7 +763,7 @@ fn shown_tabs(visible: Vec<usize>, renaming: Option<usize>) -> Vec<usize> {
 /// The main area with no panel in it: a way to open one.
 fn empty_center(workspace: WeakEntity<Shell>, cx: &mut App) -> AnyElement {
     let m = *materials(cx);
-    gpui_kit::component::v_flex()
+    v_flex()
         .absolute()
         .inset_0()
         .items_center()
@@ -511,30 +789,32 @@ fn empty_center(workspace: WeakEntity<Shell>, cx: &mut App) -> AnyElement {
                     let menu = menu
                         .menu("New Music Browser Tab", Box::new(super::NewBrowserTab))
                         .separator();
-                    super::panel_menu(&workspace, menu, cx)
+                    super::panel_menu(&workspace, menu, None, cx)
                 }),
         )
         .into_any_element()
 }
 
-/// One tab: its label and a close button that shows while the pointer is
-/// over it. As a navigation sheet (`sheet`) it shows its label alone. It selects on click, closes on middle-click, drags to another
-/// group or edge, takes tabs dropped on it, and opens when a track or folder
-/// rests over it while being dragged.
+/// One panel's tab: its label and a close button that shows while the
+/// pointer is over it, or a grip for a panel whose controls name it. It
+/// selects on click, closes on middle-click, drags to another group or edge,
+/// takes tabs dropped on it, and opens when a track or folder rests over it
+/// while being dragged. `surface` is the panel's own surface.
+#[allow(clippy::too_many_arguments)]
 fn tab(
     group: &TabGroupContext,
     ix: usize,
     state: &Rc<SkinState>,
     width: Pixels,
     compact_width: Option<Pixels>,
-    sheet: bool,
+    style: TabStyle,
+    surface: Hsla,
     cx: &mut App,
 ) -> AnyElement {
     let m = *materials(cx);
     let panel = group.panels()[ix].clone();
     let id = panel.panel_id(cx);
     let pane = panel_of(&panel);
-    let utility = state.in_dock(group.node());
     let active_browser = pane
         .as_ref()
         .and_then(|p| super::browser_of(p, cx))
@@ -569,8 +849,18 @@ fn tab(
     let compact = compact_width.is_some();
     // Keep at least three ems for the name when the strip compresses a tab.
     let fits_close = compact_width
-        .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::theme::size::TEXT), false, px));
+        .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::theme::size::TEXT), px));
     let label_element = match renaming {
+        _ if style == TabStyle::Handle => div()
+            .flex_1()
+            .flex()
+            .justify_center()
+            .child(
+                Icon::new(IconName::GripVertical)
+                    .size(px(crate::theme::size::ICON_SMALL))
+                    .text_color(m.text_faint),
+            )
+            .into_any_element(),
         Some(input) => {
             let pane = pane.clone();
             div()
@@ -602,9 +892,8 @@ fn tab(
     let drag = (!editing && group.is_draggable())
         .then(|| group.drag_panel(ix, cx))
         .flatten();
-    // A selected workspace tab takes its panel's canvas. A sidebar's
-    // selected sheet takes the sidebar's own surface.
-    let surface = if utility { m.chrome } else { m.canvas };
+    let strip = style == TabStyle::Strip;
+    let handle = style == TabStyle::Handle;
     let tab = h_flex()
         .id(("tab", id.as_u64()))
         .group(hover_group.clone())
@@ -617,11 +906,11 @@ fn tab(
         // A flat block the full height of the strip. Selected, it takes its
         // panel's surface and continues straight into it; otherwise it rests
         // on the recess, and the pointer lifts it halfway toward the surface.
+        // As a pane's identity it already rests on that surface.
         .h(px(crate::theme::metrics().header))
         .w(width)
         .min_w_0()
-        .pl(px(TAB_X))
-        .pr(px(if sheet { TAB_X } else { TAB_END }))
+        .when(!handle, |d| d.pl(px(TAB_X)).pr(px(TAB_END)))
         .gap(px(TAB_GAP))
         .flex_shrink_0()
         // Reserved for the keyboard focus outline.
@@ -632,22 +921,23 @@ fn tab(
         .font_weight(FontWeight::MEDIUM)
         // The browser that Library and Locations open into keeps a
         // full-strength label while the listener works elsewhere.
-        .text_color(match (selected, sheet) {
-            (true, true) => m.text,
-            (true, false) if active_pane || active_browser => m.text,
-            _ => m.text_muted,
+        .text_color(if selected && (active_pane || active_browser || !strip) {
+            m.text
+        } else {
+            m.text_muted
         })
-        .when(selected, |d| d.bg(surface))
-        .when(!selected, |d| {
+        .when(strip && selected, |d| d.bg(surface))
+        .when(strip && !selected, |d| {
             d.hover(|d| {
                 d.bg(m.tab_well.blend(surface.opacity(0.5)))
                     .text_color(m.text)
             })
         })
+        .when(!strip, |d| d.cursor_grab().hover(|d| d.bg(m.hover)))
         .child(label_element)
         // Keep hover geometry stable. In overflow the tab menu and middle
         // click still close the panel when its label needs this space.
-        .when(!sheet && !editing && fits_close, |d| {
+        .when(!handle && !editing && fits_close, |d| {
             d.child(
                 div()
                     .id(("tab-close", id.as_u64()))
@@ -676,7 +966,7 @@ fn tab(
                     }),
             )
         })
-        .when(long || compact, |d| {
+        .when(long || compact || handle, |d| {
             let tip = label.clone();
             d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
         })

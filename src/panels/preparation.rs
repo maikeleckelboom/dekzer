@@ -1091,7 +1091,12 @@ impl AnalysisPanel {
             })
     }
 
-    fn header(&self, s: Option<&WorkloadsObservation>, cx: &Context<Self>) -> Div {
+    fn header(
+        &self,
+        s: Option<&WorkloadsObservation>,
+        context: header::HeaderContext,
+        cx: &Context<Self>,
+    ) -> Div {
         let m = *materials(cx);
         let (summary, detail) = match s {
             None => ("Analysis".to_owned(), String::new()),
@@ -1122,14 +1127,14 @@ impl AnalysisPanel {
         } else {
             "Pause All Analysis"
         };
-        header::panel_header()
+        header::controls()
             .child(
                 header::summary(summary.clone(), &m)
                     .id("analysis-summary")
                     .role(Role::Label)
                     .aria_value(summary),
             )
-            .child(header::detail(detail, &m))
+            .child(context.detail(detail, &m))
             .child(
                 header::icon_button("analysis-pause-all")
                     .icon(
@@ -1446,7 +1451,6 @@ impl Render for AnalysisPanel {
             .bg(m.canvas)
             .text_size(px(size::TEXT_SMALL))
             .text_color(m.text_muted)
-            .child(self.header(snapshot, cx))
             .child(
                 v_flex()
                     .id("analysis-content")
@@ -1483,6 +1487,17 @@ impl PanelContent for Entity<AnalysisPanel> {
     }
     fn title(&self, _: &App) -> SharedString {
         TYPE.title.into()
+    }
+    fn header(
+        &self,
+        context: header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        Some(self.update(cx, |p, cx| {
+            let snapshot = p.snapshot(cx);
+            p.header(snapshot, context, cx).into_any_element()
+        }))
     }
     fn set_presented(&self, value: bool, cx: &mut App) {
         self.update(cx, |p, cx| {

@@ -7,6 +7,7 @@
 //! and coordinates the one thing that spans them, the active Music Browser.
 //! The player is not a dock panel: it is part of the window, so no
 //! arrangement of panels can close it or interrupt playback.
+mod chrome;
 mod docks;
 #[cfg(all(test, windows))]
 mod media_tests;
@@ -241,7 +242,12 @@ pub struct Shell {
     /// Recent closed instances, with their former group companions.
     closed: Vec<ClosedPanel>,
     search: Entity<search::LibrarySearch>,
+    /// The Library search field is open over the top row.
+    search_open: bool,
     search_visible: bool,
+    /// Which docks held panels at the last layout change, so a dock closes
+    /// when its last panel leaves but stays open when shown empty.
+    docks_populated: [bool; 2],
     dock_covered: bool,
     player_height: f32,
     profile: Option<Arc<profile::ProfileFile>>,
@@ -526,7 +532,9 @@ impl Shell {
             undo: None,
             drag_checkpoint: None,
             search,
+            search_open: false,
             search_visible: false,
+            docks_populated: [false; 2],
             dock_covered: false,
             closed: workspace.closed,
             player_height: workspace
@@ -1691,22 +1699,26 @@ impl Shell {
                 .update(cx, |p, cx| p.command(Command::Toggle, cx));
         }
     }
-    /// The application menu: what belongs to the whole window rather than
-    /// to one panel. Panels are shown from one submenu; layout recovery and
-    /// the window's own lifetime follow.
-    fn workspace_menu(&self, cx: &Context<Self>) -> AnyElement {
+    /// The application menu in the leading corner: what belongs to the whole
+    /// window rather than to one panel. Panels are shown from one submenu;
+    /// layout recovery and the window's own lifetime follow.
+    fn application_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let prefs = self.prefs;
         let tray = self.tray_available();
         let can_undo = self.undo.is_some();
         let can_reopen = !self.closed.is_empty();
-        Button::new("workspace")
+        Button::new("application-menu")
             .ghost()
-            .small()
-            .icon(Icon::new(IconName::Ellipsis).text_color(materials(cx).text_muted))
-            .accessibility_label("Workspace")
-            .tooltip("Workspace")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
+            .size(px(crate::theme::metrics().icon_button))
+            .icon(
+                Icon::new(IconName::Menu)
+                    .size(px(crate::theme::size::ICON))
+                    .text_color(materials(cx).text_muted),
+            )
+            .accessibility_label("Dekzer menu")
+            .tooltip("Dekzer menu")
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, w, cx| {
                 let panels = shell.clone();
                 let output = shell.clone();
                 let (reopen, undo, reset) = (shell.clone(), shell.clone(), shell.clone());
@@ -1719,7 +1731,7 @@ impl Shell {
                     .separator()
                     .menu("New Music Browser Tab", Box::new(NewBrowserTab))
                     .submenu("Panels", w, cx, move |menu, _, cx| {
-                        panel_menu(&panels, menu, cx)
+                        panel_menu(&panels, menu, None, cx)
                     })
                     .item(
                         PopupMenuItem::new("Reopen Closed Panel")
@@ -1772,76 +1784,18 @@ impl Shell {
             })
             .into_any_element()
     }
-    /// One composed surface: the Library sidebar at the leading edge, Library
-    /// search centered on the window, and at the trailing edge the master
-    /// output meter, the right sidebar and the application menu, before
-    /// the window controls. Navigation belongs to each browser.
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        // Kit marks its underlying title bar as native caption. Occlude only
-        // the client controls, leaving the flexible space between them draggable.
-        let client = || {
-            h_flex()
-                .h_full()
-                .items_center()
-                .gap(px(2.))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
-        let leading = client()
-            .flex_shrink_0()
-            .child(self.dock_button(DockPlacement::Left, cx));
-        let meter = self.services.player.read(cx).output_meter();
-        let trailing = h_flex()
-            .h_full()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(14.))
-            // The meter informs; it takes no input, so the window can still
-            // be dragged from it.
-            .child(meter)
-            .child(
-                client()
-                    .child(self.dock_button(DockPlacement::Right, cx))
-                    .child(div().occlude().child(self.workspace_menu(cx))),
-            );
-        // Equal flexible sides keep the search field centered in the window.
-        h_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .pl(px(4.))
-            .pr(px(10.))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .items_center()
-                    .child(leading),
-            )
-            .child(
-                client()
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .child(self.search_field(window, cx)),
-            )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .items_center()
-                    .justify_end()
-                    .child(trailing),
-            )
-            .into_any_element()
-    }
 }
 
 /// The panel picker: every other type this build provides. A single-instance
 /// panel is checked while it is open, and choosing it shows it where it is;
-/// any other choice adds an instance.
-fn panel_menu(workspace: &WeakEntity<Shell>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
+/// any other choice adds an instance, in `region` when one is given and
+/// otherwise where its type opens.
+fn panel_menu(
+    workspace: &WeakEntity<Shell>,
+    mut menu: PopupMenu,
+    region: Option<DockPlacement>,
+    cx: &App,
+) -> PopupMenu {
     // A Music Browser has its own command, New Music Browser Tab.
     for ty in panels::TYPES
         .iter()
@@ -1864,7 +1818,8 @@ fn panel_menu(workspace: &WeakEntity<Shell>, mut menu: PopupMenu, cx: &App) -> P
                 })
                 .checked(open)
                 .on_click(move |_, w, cx| {
-                    let _ = workspace.update(cx, |s, cx| s.open_panel(ty, None, w, cx));
+                    let place = region.map(|region| Place::Region(region, None));
+                    let _ = workspace.update(cx, |s, cx| s.open_panel(ty, place, w, cx));
                 }),
         );
     }
@@ -1904,7 +1859,6 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let title = self.title_bar(window, cx);
         let player_height = self.player_height;
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
@@ -2108,40 +2062,61 @@ impl Render for Shell {
                 }
             }))
             .child(
-                TitleBar::new()
-                    .h(px(crate::theme::metrics().header))
-                    .pl(px(6.))
-                    .child(title),
-            )
-            .child(div().flex_1().min_h_0().relative().map(|area| {
-                if full_results {
-                    area.bg(m.canvas).child(self.search.clone())
-                } else {
-                    area.child(
-                        div()
-                            .id("workspace-viewport")
-                            .role(Role::Group)
-                            .aria_label("Workspace panels")
-                            .size_full()
-                            .overflow_scroll()
-                            .track_scroll(&self.dock_scroll)
-                            .child(
-                                div()
+                div()
+                    .id("workspace-region")
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .map(|area| {
+                        if full_results {
+                            // Full results replace the workspace. Their top row is
+                            // the caption, as the panes' headers are.
+                            area.child(
+                                v_flex()
                                     .size_full()
-                                    .min_w(minimum.width)
-                                    .min_h(minimum.height)
-                                    .child(dock),
-                            ),
-                    )
-                    .child(
-                        div().absolute().inset_0().child(
-                            Scrollbar::new(&self.dock_scroll)
-                                .mode(ScrollbarMode::Always)
-                                .viewport_from_layout(),
-                        ),
-                    )
-                }
-            }))
+                                    .bg(m.canvas)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(px(crate::theme::metrics().header))
+                                            .flex_shrink_0()
+                                            .bg(m.chrome)
+                                            .window_control_area(WindowControlArea::Drag),
+                                    )
+                                    .child(div().flex_1().min_h_0().child(self.search.clone())),
+                            )
+                        } else {
+                            area.child(
+                                div()
+                                    .id("workspace-viewport")
+                                    .role(Role::Group)
+                                    .aria_label("Workspace panels")
+                                    .size_full()
+                                    .overflow_scroll()
+                                    .track_scroll(&self.dock_scroll)
+                                    .child(
+                                        div()
+                                            .size_full()
+                                            .min_w(minimum.width)
+                                            .min_h(minimum.height)
+                                            .child(dock),
+                                    ),
+                            )
+                            .child(
+                                div().absolute().inset_0().child(
+                                    Scrollbar::new(&self.dock_scroll)
+                                        .mode(ScrollbarMode::Always)
+                                        .viewport_from_layout(),
+                                ),
+                            )
+                        }
+                    })
+                    .child(self.leading_corner(cx))
+                    .child(self.trailing_corner(window, cx))
+                    .when(self.search_open, |area| {
+                        area.child(self.search_field(window, cx))
+                    }),
+            )
             .child(
                 div()
                     .id("player")

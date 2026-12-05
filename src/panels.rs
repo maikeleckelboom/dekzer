@@ -189,6 +189,26 @@ pub trait PanelContent: 'static {
         false
     }
     fn drop_folder(&self, path: PathBuf, cx: &mut App) {}
+    /// The panel's contextual controls: what it shows and how. Its pane
+    /// draws them in its header beside the panel's identity, or in a row
+    /// below the tab strip while the pane holds several panels.
+    ///
+    /// The pane keeps the controls out of the window caption. Flexible space
+    /// made with [`header::HeaderContext::space`] moves the window when the
+    /// header is in the window's top row.
+    fn header(
+        &self,
+        header: header::HeaderContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+    /// The controls name the panel, as the Music Browser's location does, so
+    /// a pane holding only this panel shows them in place of its label.
+    fn names_itself(&self) -> bool {
+        false
+    }
     /// Subscriptions that notify the pane when its title or content changes,
     /// so its tab follows even while another tab is displayed.
     fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {

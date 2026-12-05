@@ -1,9 +1,8 @@
-//! The header row shared by content panels such as the analyzers and the
-//! Waveform deck: one height, inset and type scale, so headers of panels
-//! that sit side by side line up and read alike.
+//! The parts of a pane header that panels supply: one height, inset and type
+//! scale, so headers of panels that sit side by side line up and read alike.
 //!
-//! The dock tab names the panel, so a header never repeats that name. It
-//! summarizes the panel's settings and holds the panel's own controls.
+//! The pane names the panel, so its controls never repeat that name. They
+//! summarize the panel's settings and hold the panel's own actions.
 use crate::theme::{Materials, size};
 use gpui_kit::{
     component::{
@@ -15,13 +14,54 @@ use gpui_kit::{
     *,
 };
 
-/// An empty header row. Callers add a [`summary`], [`detail`] and trailing
+/// Where a panel's header controls are drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderContext {
+    /// The header is in the window's top row, where free space is caption.
+    pub caption: bool,
+}
+
+impl HeaderContext {
+    /// Flexible space between controls. In the window's top row, dragging
+    /// it moves the window and double-clicking it maximizes the window.
+    pub fn space(&self) -> Div {
+        div().flex_1().min_w_0().h_full().when(self.caption, |d| {
+            d.window_control_area(WindowControlArea::Drag)
+        })
+    }
+
+    /// [`detail`] that fills the header's free space, which stays caption.
+    pub fn detail(&self, label: impl Into<SharedString>, m: &Materials) -> Div {
+        detail(label, m)
+            .h_full()
+            .flex()
+            .items_center()
+            .when(self.caption, |d| {
+                d.window_control_area(WindowControlArea::Drag)
+            })
+    }
+}
+
+/// A row of panel controls below a tab strip, and the frame of headers
+/// inside a panel. Callers add a [`summary`], [`detail`] and trailing
 /// controls.
 pub fn panel_header() -> Div {
     h_flex()
         .h(px(crate::theme::metrics().header))
         .flex_shrink_0()
         .pl(px(size::INSET))
+        .pr(px(size::INSET - 6.))
+        .gap(px(size::GAP))
+        .items_center()
+}
+
+/// A panel's controls inside its pane's header: a summary, details and
+/// trailing actions in one row.
+pub fn controls() -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .h_full()
         .pr(px(size::INSET - 6.))
         .gap(px(size::GAP))
         .items_center()

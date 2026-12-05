@@ -934,7 +934,7 @@ impl Render for CuePoints {
                 .text_color(m.text_muted)
                 .child(message)
         };
-        let Some(track) = p.status.track.clone() else {
+        let Some(_) = p.status.track.as_ref() else {
             self.crossing = None;
             return root.child(note("Play a track to see or add cue points.".into()));
         };
@@ -956,17 +956,6 @@ impl Render for CuePoints {
         });
         let player = self.player.downgrade();
         let captured = at.clone();
-        let title = if full && !track.album.is_empty() {
-            track.album.clone()
-        } else if full {
-            p.program
-                .as_ref()
-                .and_then(|program| program.sheet.as_ref()?.0.file_stem()?.to_str())
-                .unwrap_or(scope_label)
-                .to_owned()
-        } else {
-            track.title.clone()
-        };
         let add_cue: Action = Rc::new(move |_, cx| {
             let _ = player.update(cx, |p, cx| {
                 if let Some(at) = captured.as_ref().filter(|at| at.current())
@@ -976,35 +965,7 @@ impl Render for CuePoints {
                 }
             });
         });
-        let add = pressable(
-            Button::new("add-cue-at-playhead")
-                .small()
-                .icon(IconName::Plus)
-                .label("Add cue")
-                .tooltip("Add a cue point at the playhead")
-                .accessibility_label("Add cue point at playhead"),
-            playable && at.is_some(),
-            {
-                let add_cue = add_cue.clone();
-                move |w, cx| add_cue(w, cx)
-            },
-        );
-        let views = self.view_choice(cx);
         let p = self.player.read(cx);
-        let root = root.child(
-            header::panel_header()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(size::TEXT_SMALL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(views)
-                .child(add),
-        );
         let (Some(program), Some(scope), Some(snapshot)) = (p.program.clone(), scope, snapshot)
         else {
             self.crossing = None;
@@ -1305,6 +1266,70 @@ impl Render for CuePoints {
     }
 }
 
+impl CuePoints {
+    /// What the cue points belong to, the view choice and Add cue.
+    fn header(&mut self, context: header::HeaderContext, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.player.read(cx);
+        let track = p.status.track.clone()?;
+        let full = p.disc_view();
+        let scope_label = if full {
+            p.overview().map_or("Full CD", |o| o.label)
+        } else {
+            "Track"
+        };
+        let at = p.marker_context();
+        let snapshot = p.program_markers();
+        let playable = p.marker_playhead().is_some_and(|point| {
+            snapshot
+                .and_then(|s| s.segments.get(point.segment))
+                .is_some_and(Option::is_some)
+        });
+        let title = if full && !track.album.is_empty() {
+            track.album.clone()
+        } else if full {
+            p.program
+                .as_ref()
+                .and_then(|program| program.sheet.as_ref()?.0.file_stem()?.to_str())
+                .unwrap_or(scope_label)
+                .to_owned()
+        } else {
+            track.title.clone()
+        };
+        let player = self.player.downgrade();
+        let enabled = playable && at.is_some();
+        let add = pressable(
+            Button::new("add-cue-at-playhead")
+                .small()
+                .icon(IconName::Plus)
+                .label("Add cue")
+                .tooltip("Add a cue point at the playhead")
+                .accessibility_label("Add cue point at playhead"),
+            enabled,
+            move |_, cx| {
+                let _ = player.update(cx, |p, cx| {
+                    if let Some(at) = at.as_ref().filter(|at| at.current())
+                        && let Some(point) = p.marker_playhead()
+                    {
+                        p.add_cue_point(at.clone(), point, cx);
+                    }
+                });
+            },
+        );
+        let m = *crate::theme::materials(cx);
+        Some(
+            header::controls()
+                .child(
+                    context
+                        .detail(title, &m)
+                        .text_color(m.text)
+                        .font_weight(FontWeight::MEDIUM),
+                )
+                .child(self.view_choice(cx))
+                .child(add),
+        )
+    }
+}
+
 impl PanelContent for Entity<CuePoints> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1317,6 +1342,15 @@ impl PanelContent for Entity<CuePoints> {
     }
     fn title(&self, _: &App) -> SharedString {
         TYPE.title.into()
+    }
+    fn header(
+        &self,
+        context: header::HeaderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.update(cx, |panel, cx| panel.header(context, cx))
+            .map(IntoElement::into_any_element)
     }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
