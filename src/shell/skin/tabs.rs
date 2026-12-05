@@ -132,14 +132,11 @@ impl TabLabels {
         self.single
     }
 
-    /// A strip holds only tabs. When they no longer fit beside an append
-    /// target, the widest labels shorten; when even compact tabs do not fit,
+    /// The budget excludes the strip's controls. When tabs no longer fit,
+    /// the widest labels shorten; when even compact tabs do not fit,
     /// the strip shows the current tab and a switcher, which stays in place as
     /// the visible tab changes.
-    pub fn fit(&self, width: Pixels, snap: impl Fn(f32) -> Pixels) -> StripWidths {
-        // Add Panel always occupies the area after the tabs. The strip's
-        // dock-payload hitbox already uses this area as the append target.
-        let budget = (width - snap(crate::panels::header::ADD)).max(px(0.));
+    pub fn fit(&self, budget: Pixels, snap: impl Fn(f32) -> Pixels) -> StripWidths {
         let all = snap(f32::from(self.all));
         if !self.several || all <= snap(f32::from(budget)) {
             return StripWidths {
@@ -287,7 +284,7 @@ mod tests {
         assert_eq!(music, px(85.));
         let library = tab_width(px(45.), px);
         let labels = TabLabels::new(&[(0, music), (2, library)], px(SPACING));
-        let needed = music + library + px(SPACING + crate::panels::header::ADD);
+        let needed = music + library + px(SPACING);
         let natural = labels.fit(needed, px);
         assert!(!natural.overflow && natural.cap.is_none());
         // One pixel less shortens the wider label rather than hiding a tab.
@@ -314,19 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn every_strip_retains_an_append_target() {
+    fn tab_overflow_uses_the_space_left_by_strip_controls() {
         let labels = TabLabels::new(&[(0, px(120.)), (1, px(58.))], px(SPACING));
-        let add = crate::panels::header::ADD;
         // Two tabs at their natural widths occupy 180; compact tabs need 136.
-        for width in [100., 135. + add, 136. + add, 179. + add, 180. + add, 720.] {
+        for width in [100., 135., 136., 179., 180., 720.] {
             let strip = labels.fit(px(width), px);
-            assert_eq!(strip.overflow, width < 136. + add);
-            assert_eq!(
-                strip.cap.is_some(),
-                (136. + add..180. + add).contains(&width)
-            );
+            assert_eq!(strip.overflow, width < 136.);
+            assert_eq!(strip.cap.is_some(), (136.0..180.0).contains(&width));
             let switcher = if strip.overflow { px(SWITCHER) } else { px(0.) };
-            assert!(px(width) - strip.tabs - switcher >= px(add));
+            assert!(strip.tabs + switcher <= px(width));
             if strip.cap.is_none() && !strip.overflow {
                 assert_eq!(strip.tabs, labels.all);
             }

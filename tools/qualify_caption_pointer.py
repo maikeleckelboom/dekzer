@@ -169,16 +169,14 @@ def drag_browser(hwnd, header, name, *, caption_row):
     end = (target["x"] + target["width"] // 2, target["y"] + target["height"] // 2)
     assert hit(hwnd, *start) == HTCLIENT
     if caption_row:
-        add = next(c for c in row if c["name"] == "Add Panel" and c["x"] > source["x"])
         controls = next(c for c in row if c["name"] == "Filter this view")
-        caption = ((add["x"] + add["width"] + controls["x"]) // 2, start[1])
+        caption = ((source["x"] + source["width"] + controls["x"]) // 2, start[1])
         assert hit(hwnd, *caption) == HTCAPTION
     else:
-        # In an internal browser the area after Add Panel moves the panel.
-        # Its width is whatever the breadcrumb and actions leave available.
-        add = next(c for c in named_controls(hwnd) if c["name"] == "Add Panel"
-                   and abs(c["y"] + c["height"] // 2 - start[1]) < 3)
-        assert start[1] > end[1] + header and start[0] >= add["x"] + add["width"], source
+        # The internal browser's drag target fills the free space after its location.
+        address = next(c for c in named_controls(hwnd) if c["name"] == "Location"
+                       and abs(c["y"] + c["height"] // 2 - start[1]) < 3)
+        assert start[1] > end[1] + header and start[0] >= address["x"] + address["width"], source
     before = W.RECT()
     u.GetWindowRect(hwnd, C.byref(before))
     u.SetForegroundWindow(hwnd)
@@ -211,12 +209,16 @@ def contextual_add(hwnd, out):
     from qualify_settings import control
 
     def button():
-        return next(c for c in named_controls(hwnd) if c["name"] == "Add Panel"
-                    and abs(c["y"] + c["height"] / 2 - y) < 3)
+        slot, = (c for c in named_controls(hwnd) if c["name"] == "Add Panel")
+        return slot
 
-    source = next(c for c in named_controls(hwnd) if c["kind"] == "TabItem" and c["name"] == "Archive")
+    rows = named_controls(hwnd)
+    source = next(c for c in rows if c["kind"] == "TabItem" and c["name"] == "Queue")
+    last = next(c for c in rows if c["kind"] == "TabItem" and c["name"] == "Waveform")
     x, y = source["x"] + source["width"] // 2, source["y"] + source["height"] // 2
     slot = button()
+    assert slot["x"] >= last["x"] + last["width"] - 1
+    assert abs(slot["y"] + slot["height"] / 2 - y) < 3
     frame = W.RECT()
     if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
         raise RuntimeError("Cannot locate the captured window frame")
@@ -225,24 +227,24 @@ def contextual_add(hwnd, out):
     half = slot["height"] // 4
     def ink(state):
         assert button() == slot
-        path = out / f"internal-add-{state}.png"
+        path = out / f"tab-add-{state}.png"
         capture(hwnd, path)
         with Image.open(path) as image:
             roi = image.crop((cx-half, cy-half, cx+half, cy+half)).convert("L")
             return round(ImageStat.Stat(roi).stddev[0], 2)
 
-    assert focus(hwnd, "Queue")
+    assert focus(hwnd, "Archive")
     hit(hwnd, x, y + source["height"] * 2)
     hidden = ink("rest")
     hit(hwnd, x, y)
     hover = ink("hover")
     hit(hwnd, x, y + source["height"] * 2)
-    assert focus(hwnd, "Archive")
+    assert focus(hwnd, "Queue")
     focused = ink("focus")
     assert min(hover, focused) > hidden + 5, (hidden, hover, focused)
-    # Focus the Add Panel button by its position, since each group has one.
+    # Only the main multi-tab group exposes this control to the keyboard.
     from capture_interface import control_rects
-    control_rects(hwnd, ["Add Panel"], min_y=slot["y"], focus=True)
+    control_rects(hwnd, ["Add Panel"], focus=True)
     press(hwnd, 0x0d)
     wait(lambda: control(hwnd, "Music Browser", "MenuItem"), "Add Panel did not open by keyboard")
     press(hwnd, 0x1b)

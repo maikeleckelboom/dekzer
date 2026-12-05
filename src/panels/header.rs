@@ -27,8 +27,6 @@ pub enum DragZone {
 
 /// Builds the dock-owned drag target in a panel header.
 pub type DragSpace = std::rc::Rc<dyn Fn(DragZone) -> AnyElement>;
-/// Builds the group's contextual Add Panel button.
-pub type AddPanel = std::rc::Rc<dyn Fn() -> AnyElement>;
 
 /// The width of the grip that moves a panel without a tab.
 pub const GRIP: f32 = 24.;
@@ -41,8 +39,6 @@ pub struct HeaderContext {
     /// The panel names itself in the window's top row, so a grip beside its
     /// controls moves it.
     pub grip: bool,
-    /// The group's Add Panel button, when the header itself places it.
-    pub add: Option<AddPanel>,
     /// The width the controls may take, when the layout knows it. Controls
     /// that do not fit leave the least needed out, as their menu holds them.
     pub available: Option<f32>,
@@ -55,19 +51,17 @@ impl HeaderContext {
             caption: false,
             drag: None,
             grip: false,
-            add: None,
             available,
         }
     }
 
     /// The fixed width [`space`](Self::space) reserves before its free part.
     pub fn leading_room(&self) -> f32 {
-        let grip = if self.grip && self.drag.is_some() {
+        if self.grip && self.drag.is_some() {
             GRIP
         } else {
             0.
-        };
-        grip + if self.add.is_some() { ADD } else { 0. }
+        }
     }
 
     /// The header's free space. A tab or a grip moves the panel. In the
@@ -88,7 +82,6 @@ impl HeaderContext {
                         .child(drag(DragZone::Grip)),
                 )
             })
-            .when_some(self.add.as_ref(), |space, add| space.child(add()))
             .map(|space| {
                 if self.caption {
                     space.child(
@@ -117,9 +110,6 @@ impl HeaderContext {
             })
     }
 }
-
-/// The width of a group's Add Panel button.
-pub const ADD: f32 = 26.;
 
 /// A row of panel controls below a tab strip, and the frame of headers
 /// inside a panel. Callers add a [`summary`], [`detail`] and trailing
