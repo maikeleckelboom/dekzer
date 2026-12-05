@@ -10,8 +10,9 @@ These are full-resolution lossless captures from Dekzer on Windows 11 build 2630
 | --- | --- | --- |
 | Appearance | [Graphite at 1440 px](appearance-graphite.webp) · [Porcelain at 720 px](appearance-porcelain.webp) · [Expanded options at 720 px](appearance-advanced.webp) | The three theme previews share one row. With large text, the navigation keeps its width and the preset actions wrap. Both themes were also exercised at 900 px and with all five material choices. |
 | Playback | [Porcelain](analyzers-porcelain.webp) · [Graphite](analyzers-graphite.webp) · [Vertical Waveform](waveform-vertical.webp) | The waveform, scrolling spectrogram and stereo field show the same registered stereo source. The span glyph turns with the time axis. |
-| Release browsing | [Wide release](release-wide.webp) · [Constrained release](release-constrained.webp) | With the same release and window, dragging the sidebar divider changes the introduction and track rows. Returning the divider restores the two-column release. |
-| Header controls | [Pointer hover](header-hover.webp) · [Keyboard focus](header-focus.webp) | Add Panel appears in the same slot and Enter opens its menu. Separate physical drags moved each browser into Queue and then moved the whole window by 32 × 16 physical pixels. |
+| Release browsing | [Wide release](release-wide.webp) · [Constrained release](release-constrained.webp) · [Panel menu](release-panel-menu.webp) | Dragging the sidebar divider changes the introduction and track rows. Returning the divider restores two columns. Checking Single column in the panel menu keeps the introduction above the tracks across restarts. |
+| Track rows | [Scrollbar beside a selected track](release-scrollbar.webp) · [Artist beneath the title](stacked-artist.webp) | Selection ends one shared gap before the scrollbar. The duration stays aligned as the thumb appears. Clicking the space beside an artist selects the track. Clicking the credit opens the artist. |
+| Header controls | [Pointer hover](header-hover.webp) · [Keyboard focus](header-focus.webp) | A center group with multiple tabs reveals Add Panel in the same slot for hover and focus. Enter opens its menu. Single-panel and sidebar headers keep their ordinary controls. Separate physical drags moved each browser into Queue and then moved the whole window by 32 × 16 physical pixels. |
 | Sidebar | [First scan](collection-scan.webp) · [Insertion before drop](sidebar-insertion.webp) | The active collection uses its artwork tile for progress. The insertion line identifies the destination. The resulting order survived restart. |
 
 ### Playback control
@@ -22,4 +23,8 @@ The earlier blank captures used tracks whose PCM samples were all zero. The repe
 
 All 72 combinations of designed palette, tone, accent and contrast met 4.5:1 for primary, secondary and faint text on the five tested solid surfaces, including selected rows. The forced-solid journey preserved the requested material and displayed the fallback reason. Physical compositor samples changed over black and white backdrops with Transparent and matched with Solid.
 
-The raw frames, traces, profiles, workspace checks and integration rehearsal are in `C:/dev/dekzer-mission-evidence/appearance-review/acceptance-continuation`. [Interface handoff](../../design-review-handoff.md#appearance-review)
+### Scrollbar geometry
+
+The wide and single-column release layouts kept identical row bounds and duration pixels as the thumb appeared and faded. This held in Compact, Standard and Comfortable at native 144 DPI and with the Windows 96 DPI compatibility surface. At each density the gutter measured 24 logical pixels. Dragging the thumb scrolled both the release and the ordinary Tracks table.
+
+The raw frames, traces, profiles, workspace checks and integration rehearsal are under `C:/dev/dekzer-mission-evidence/appearance-review` in `acceptance-continuation` and `composition-review`. [Interface handoff](../../design-review-handoff.md#appearance-review)
