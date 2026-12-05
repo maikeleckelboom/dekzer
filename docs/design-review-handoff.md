@@ -37,6 +37,19 @@ The independent review compared the delivery head `3d2391e` with its base on `ma
 
 The owner’s Thunderdome workspace reproduced the seven-to-nine-column failure at 144 DPI. The old allocator evicted pending and displayed thumbnails in the same pass. All 36 scans and three sidebar playlist mosaics disappeared. Frame-owned rendition leases, fitted resolution buckets and a separate idle-raster budget restored the complete view. The deep return journey also exercised verified disk rehydration after the idle raster pool filled. The private evidence, before-and-after captures and optimized evaluation player are under `artwork-experience/residency-closeout`. [Delivery and resource limits](release-artwork.md#thumbnail-residency)
 
+## Visual identity refinement
+
+Branch `code/visual-refinement`, for owner review. Waveform Native `code/host-background` (8af7b45) adds `Style::background`, an optional host color the shader composites over, with GPU-to-reference tests for the plate, light and host appearances.
+
+- Settings Back: the caption row's Drag area answered `HTCAPTION` under the button, so Windows moved the window instead of delivering the click. The button now occludes the row. `tools/qualify_caption_pointer.py` hit-tests every top-row control with `WM_NCHITTEST` and clicks Back with the physical mouse; all other caption controls already answered `HTCLIENT`.
+- Surfaces: one content surface (`canvas`) for every panel and header regardless of placement, `chrome` for the frame, `transport` for the player. Waveforms and analyzers continue their surface.
+- Tabs: three label steps, surface-connected selected strip tabs, inset hover fills, no underlines.
+- Transport: shared slider rail and thumb for seek and volume; the play button stays a monochrome disc.
+- Queue: title over artist below 380 px, columns above.
+- Settings: larger page titles, filled groups, caption joined to the page list.
+- Evidence: `dekzer-mission-evidence/visual-refinement` (`back-before`, `back-after`, `review-baseline`, `review-1` to `review-3`), captured by `tools/capture_visual_review.py`.
+- Open: the release page's large artwork and the vertical dock's caption title were not changed; Settings pages remain sparse by design.
+
 ## Decisions
 
 Use the design specification for the current interface. This handoff records the decisions from the shell review and links to later refinements where they changed the interface.
