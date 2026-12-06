@@ -213,7 +213,8 @@ impl MusicTable {
             .text_size(px(crate::theme::size::text_small()))
             .text_color(m.text_faint);
         let Some(key) = self.track_analysis_key(row) else {
-            return state_mark(state, &label, &m, ("analysis-state", self.cell_id(row))).into_any_element();
+            return state_mark(state, &label, &m, ("analysis-state", self.cell_id(row)))
+                .into_any_element();
         };
         let Some(anchor) = self.rows.key(row) else {
             return muted.into_any_element();
