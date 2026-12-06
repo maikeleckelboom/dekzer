@@ -143,7 +143,7 @@ def journey(exe, output):
         hwnd, _ = wait_for(app, "Now Playing actions")
         native = NativePlayer(hwnd, stages)
         wait_for(app, "Play Break")
-        # Hide the optional trailing panel to restore the known deck pixel geometry.
+        # Hide Cue Points to return to the original workspace.
         hwnd, tab = wait_for(app, "Cue Points", role="TabItem")
         mouse(hwnd, 0x204, tab, 2)
         mouse(hwnd, 0x205, tab, 0)

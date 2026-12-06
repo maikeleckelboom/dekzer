@@ -23,8 +23,8 @@ use crate::{
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
-        self, Destination, Home, InstanceId, Instances, Panel, PanelRecord, PanelRequest,
-        PanelType, Router, RouterEvent, Services, Template,
+        self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
+        Router, RouterEvent, Services, Template,
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
@@ -212,9 +212,8 @@ struct Tracked {
 enum Place {
     Pane(NodeId, Option<usize>),
     Beside(NodeId, gpui_kit::base::Placement, Option<Pixels>),
-    /// The first group of a region, or a new one when it holds none, with
-    /// the width a new sidebar starts at.
-    Region(DockPlacement, Option<Pixels>),
+    /// The first tab group of a region, creating one if needed.
+    Region(DockPlacement),
 }
 
 /// A saved layout this build lays out, or `None` for one written with another
@@ -1001,25 +1000,23 @@ impl Shell {
         let services = self.services.clone();
         cx.new(|cx| Panel::new(ty, id, &record, &services, window, cx))
     }
-    /// Where a type goes when nothing else decides: its home region. Main
-    /// content joins the active browser's group wherever that is.
-    fn home_of(&self, ty: &PanelType, cx: &App) -> Option<Place> {
-        let region = docks::region_of_home(ty.home);
-        if region == DockPlacement::Center
-            && let Some(node) = self
-                .active_browser_pane(cx)
-                .and_then(|p| self.node_of(&p, cx))
-        {
-            return Some(Place::Pane(node, None));
-        }
-        let width = match ty.home {
-            Home::Leading => Some(px(LEADING_WIDTH)),
-            Home::Trailing => Some(px(TRAILING_WIDTH)),
-            Home::Main => None,
-        };
-        Some(Place::Region(region, width))
+    fn central_group(&self, pane: &Entity<Panel>, cx: &App) -> Option<NodeId> {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)?
+            .find_panel_node(Self::panel_id(pane))
     }
-    /// Puts a new pane in the dock and shows it, with the sidebar it joins.
+
+    /// New panels join the active browser's central group when available.
+    /// Only a placement command or a saved location can target a sidebar.
+    fn default_place(&self, cx: &App) -> Place {
+        self.active_browser_pane(cx)
+            .and_then(|pane| self.central_group(&pane, cx))
+            .map_or(Place::Region(DockPlacement::Center), |node| {
+                Place::Pane(node, None)
+            })
+    }
+
     fn place(
         &mut self,
         pane: &Entity<Panel>,
@@ -1029,12 +1026,12 @@ impl Shell {
     ) {
         self.close_settings(window, cx);
         let id = Self::panel_id(pane);
-        let place = place.unwrap_or(Place::Region(DockPlacement::Center, None));
+        let place = place.unwrap_or_else(|| self.default_place(cx));
         let region = match &place {
             Place::Pane(node, _) | Place::Beside(node, ..) => self
                 .region_of_node(*node, cx)
                 .unwrap_or(DockPlacement::Center),
-            Place::Region(region, _) => *region,
+            Place::Region(region) => *region,
         };
         // GPUI adds a panel to its region's first tab group. When the new
         // panel moves elsewhere, restore the tab that group originally showed.
@@ -1044,12 +1041,8 @@ impl Shell {
         let previous = first_group
             .and_then(|node| self.pane_tabs(node, cx))
             .and_then(|(panels, ix)| panels.get(ix).copied());
-        let size = match place {
-            Place::Region(_, size) => size,
-            _ => None,
-        };
         self.dock.update(cx, |d, cx| {
-            d.add_panel(pane.clone(), region, size, window, cx);
+            d.add_panel(pane.clone(), region, None, window, cx);
             if first_group.is_some() {
                 match place {
                     Place::Pane(node, ix) => d.move_panel(
@@ -1072,7 +1065,7 @@ impl Shell {
                         window,
                         cx,
                     ),
-                    Place::Region(..) => {}
+                    Place::Region(_) => {}
                 }
             }
             if let Some(previous) = previous
@@ -1089,7 +1082,7 @@ impl Shell {
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
     /// Opens a panel of `ty`: shows the open one of a single-instance type,
-    /// otherwise adds one at the requested place, its last place, or its home.
+    /// otherwise opens the saved instance or creates one in the workspace.
     fn open_panel(
         &mut self,
         ty: &'static PanelType,
@@ -1125,9 +1118,7 @@ impl Shell {
             .map(|c| c.record.clone())
             .unwrap_or_default();
         let pane = self.new_pane(ty, record, window, cx);
-        let place = place
-            .or_else(|| self.closed_place(closed.as_ref()?, cx))
-            .or_else(|| self.home_of(ty, cx));
+        let place = place.or_else(|| self.closed_place(closed.as_ref()?, cx));
         self.place(&pane, place, window, cx);
         if let Some(browser) = browser_of(&pane, cx) {
             self.services
@@ -1146,10 +1137,19 @@ impl Shell {
                 return Some(Place::Pane(node, Some(ix)));
             }
         }
-        closed.beside.iter().find_map(|id| {
-            let peer = self.pane_with(*id, cx)?;
-            self.node_of(&peer, cx).map(|node| Place::Pane(node, None))
-        })
+        closed
+            .beside
+            .iter()
+            .find_map(|id| {
+                let peer = self.pane_with(*id, cx)?;
+                self.node_of(&peer, cx).map(|node| Place::Pane(node, None))
+            })
+            .or_else(|| {
+                closed
+                    .region
+                    .filter(|region| docks::REGIONS.contains(region))
+                    .map(Place::Region)
+            })
     }
     /// Opens a Music Browser, in `node` or the active content group, showing
     /// `destination` or the view `state` describes.
@@ -1164,7 +1164,6 @@ impl Shell {
         self.remember_layout(None, cx);
         let record = state.map(PanelRecord::with_state).unwrap_or_default();
         let pane = self.new_pane(&panels::browser::TYPE, record, window, cx);
-        let place = place.or_else(|| self.home_of(&panels::browser::TYPE, cx));
         self.place(&pane, place, window, cx);
         let browser = browser_of(&pane, cx).expect("a Music Browser pane shows a browser");
         self.services
@@ -1183,7 +1182,7 @@ impl Shell {
         }
     }
     fn duplicate(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        let node = self.node_of(pane, cx);
+        let node = self.central_group(pane, cx);
         match browser_of(pane, cx) {
             Some(browser) => {
                 let state = BrowserPane::new_tab_state(browser.read(cx), cx);
@@ -1247,6 +1246,7 @@ impl Shell {
         let closed = ClosedPanel {
             key: p.ty.key.to_string(),
             record: p.record(cx),
+            region: self.region_of(pane, cx),
             before,
             beside: group
                 .iter()
@@ -1850,7 +1850,7 @@ impl Shell {
 /// The panel picker: every other type this build provides. A single-instance
 /// panel is checked while it is open, and choosing it shows it where it is;
 /// any other choice adds an instance, in `region` when one is given and
-/// otherwise where its type opens.
+/// otherwise in the center.
 fn panel_menu(
     workspace: &WeakEntity<Shell>,
     mut menu: PopupMenu,
@@ -1879,7 +1879,7 @@ fn panel_menu(
                 })
                 .checked(open)
                 .on_click(move |_, w, cx| {
-                    let place = region.map(|region| Place::Region(region, None));
+                    let place = region.map(Place::Region);
                     let _ = workspace.update(cx, |s, cx| s.open_panel(ty, place, w, cx));
                 }),
         );

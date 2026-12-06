@@ -84,10 +84,20 @@ def journey(exe, test_exe, output):
         before = visible_tabs(hwnd)
         checks["two visible browser instances"] = sum(t[0] == browser[0] for t in before) == 2
 
-        # Queue is in the main area. An empty right dock takes the next
-        # available panel at home there, leaving the listener's group intact.
+        # Showing the absent right dock offers its local picker. Only an
+        # explicit selection puts a panel there.
         click(process, "Hide Left Dock")
         click(process, "Show Right Dock")
+        wait_for(process, "Open a Panel Here", role="Button")
+        checks["showing an empty sidebar creates no panel"] = "Queue History" not in [t[0] for t in visible_tabs(hwnd)]
+        click(process, "Open a Panel Here")
+        click(process, "Queue History", role="MenuItem")
+        wait_for(process, "Queue History", role="TabItem")
+        click(process, "Dekzer menu")
+        click(process, "Undo Layout Change")
+        wait_for(process, "Open a Panel Here", role="Button")
+        click(process, "Open a Panel Here")
+        click(process, "Queue History", role="MenuItem")
         wait_for(process, "Queue History", role="TabItem")
         opened = [t[0] for t in visible_tabs(hwnd)]
         checks["right dock opens without moving Queue"] = (

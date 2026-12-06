@@ -50,7 +50,7 @@ The window has no title bar. The workspace runs edge to edge and its top row is 
 
 ## Docks
 
-- Both docks and the center are regions of one `DockArea`. Moving a panel transfers its containment; its type's home only decides where a new instance opens.
+- The center and both docks are regions of one `DockArea`. The workspace places new panels in the center by default. Local add commands and dragging target the chosen group. Revealing a panel selects it in its existing region.
 - Hiding a dock keeps its composition, sizes and active tabs. Showing it restores them. Hiding never stops playback, analysis or other work owned outside the panel.
 - An **empty dock** is different from a hidden one. Its button still shows it, as an empty region offering panels to open there, so nothing is created behind the listener's back. Removing its last panel closes it.
 

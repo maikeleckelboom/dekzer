@@ -113,14 +113,14 @@ def journey(exe, test_exe, output):
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
 
-        # 1. The cover reveals the following panel beside the workspace.
+        # 1. The cover opens a following Artwork tab in the central workspace.
         click(app, "Show playing artwork in panel")
         wait_for(app, "Following, keep this release", timeout=30)
         expect_position(hwnd, 1, "the following panel starts at the front cover")
         print_window(hwnd).save(output / "following.png")
 
         # 2. Turning to a page examines it, and the next track keeps it.
-        _, image = wait_for(app, "Front cover, 1 of 4")
+        _, image = wait_for(app, "Front cover, 1 of 4", role="Image")
         click_control(hwnd, image)
         press(hwnd, VK_NEXT)
         expect_position(hwnd, 2, "Page Down turns to the first booklet page")
@@ -130,7 +130,7 @@ def journey(exe, test_exe, output):
         expect_position(hwnd, 2, "reopening the cover keeps the examined booklet page")
         click(app, "Next")
         click(app, "Pause")
-        wait_for(app, "Live Set · Paused")
+        wait_for(app, "Play", role="Button")
         until(lambda: try_rects(hwnd, "Return to Playing"), timeout=4,
               message="the examined page survives the next track")
         expect_position(hwnd, 2, "the next track keeps the examined page")
@@ -160,7 +160,7 @@ def journey(exe, test_exe, output):
         wait_for(app, "Following, keep this release")
 
         # 6. A page being examined is kept across a restart.
-        _, image = wait_for(app, "Front cover, 1 of 4")
+        _, image = wait_for(app, "Front cover, 1 of 4", role="Image")
         click_control(hwnd, image)
         press(hwnd, VK_NEXT)
         press(hwnd, VK_NEXT)
@@ -177,6 +177,8 @@ def journey(exe, test_exe, output):
     result["saved"] = states
 
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
+    center = saved["layout"]["center"]
+    assert any(n.get("panel_name") == "dekzer.artwork" for n in find_states(center))
     result["constrained"] = constrained_layout(exe, profile, saved, output)
     app = launch(exe, profile, saved)
     try:
@@ -195,6 +197,7 @@ def journey(exe, test_exe, output):
         click(app, "Play", min_y=add[1])
         click(app, "Pause")
         wait_for(app, "Long Form · Paused")
+        click(app, "Artwork", role="TabItem")
         expect_position(hwnd, 3, "playing a different release preserves the examined page")
         click(app, "Return to Playing")
         wait_for(app, "Following, keep this release")

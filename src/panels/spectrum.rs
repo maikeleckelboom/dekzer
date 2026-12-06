@@ -1,6 +1,6 @@
 //! One persisted dock instance. The worker only has a subscription while the
 //! tab is displayed, its native window is visible and the transport is playing.
-use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::spectrum::Style;
 use crate::{
     player::{Player, PlayerEvent},
@@ -27,7 +27,6 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(224., 128.),
     title: "Spectrum",
     instances: Instances::Multiple,
-    home: Home::Main,
     build: |s, r, w, cx| Rc::new(cx.new(|cx| Spectrum::new(s, r.state(), w, cx))),
 };
 

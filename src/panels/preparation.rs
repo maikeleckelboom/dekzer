@@ -2,7 +2,7 @@
 //! and the one whole-library command. Finished work is history and leaves
 //! the panel; each track row keeps its own result. Closing the pane drops
 //! only its observation.
-use super::{Home, Instances, Panel, PanelContent, PanelType, Router, Services, header};
+use super::{Instances, Panel, PanelContent, PanelType, Router, Services, header};
 use crate::{
     analysis_observation::{
         self as observe, Observer, Query, RequestAction, Snapshot, State, WorkloadAction,
@@ -37,7 +37,6 @@ use std::{
 pub(crate) static TYPE: PanelType = PanelType {
     key: "dekzer.analysis",
     title: "Analysis",
-    home: Home::Trailing,
     instances: Instances::Single,
     minimum_content: |_| size(252., 130.),
     build: |services, _, _, cx| Rc::new(cx.new(|cx| AnalysisPanel::new(services, cx))),

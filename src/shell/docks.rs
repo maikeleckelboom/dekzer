@@ -1,8 +1,4 @@
-//! Where panels are: the leading and trailing sidebars are docks of their
-//! own beside the main area, and a panel belongs to the region the layout
-//! places it in. Its type's [`Home`] only says where it opens when nothing
-//! else decides. Hiding a sidebar closes its dock and nothing else, so a
-//! panel moved into the main area stays there whatever its type.
+//! The workspace layout owns panel membership in the center and both sidebars.
 use super::*;
 
 /// The regions in reading order.
@@ -11,15 +7,6 @@ pub(super) const REGIONS: [DockPlacement; 3] = [
     DockPlacement::Center,
     DockPlacement::Right,
 ];
-
-/// The region a type opens in when nothing else decides.
-pub(super) fn region_of_home(home: Home) -> DockPlacement {
-    match home {
-        Home::Leading => DockPlacement::Left,
-        Home::Main => DockPlacement::Center,
-        Home::Trailing => DockPlacement::Right,
-    }
-}
 
 impl Shell {
     /// The layout of one region, if the workspace has it.
@@ -101,15 +88,6 @@ impl Shell {
         }
     }
 
-    /// The first available panel at home on this side. A singleton the
-    /// listener placed elsewhere belongs to that region.
-    fn dock_default(&self, side: DockPlacement, cx: &App) -> Option<&'static PanelType> {
-        panels::TYPES.iter().copied().find(|ty| {
-            region_of_home(ty.home) == side
-                && (ty.instances == Instances::Multiple || !self.is_open(ty, cx))
-        })
-    }
-
     /// Show or hide one dock. Its composition, sizes and active tabs stay as
     /// they are while it is hidden. A dock that holds nothing shows empty and
     /// offers panels to open there; nothing is created behind the listener's
@@ -121,15 +99,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.close_settings(w, cx);
-        // A layout without this dock at all gets it with its home panel.
-        if !self.dock.read(cx).has_dock(side) {
-            if let Some(ty) = self.dock_default(side, cx) {
-                let place = self.home_of(ty, cx);
-                self.open_panel(ty, place, w, cx);
+        self.dock.update(cx, |dock, cx| {
+            if dock.has_dock(side) {
+                dock.toggle_dock(side, w, cx);
+            } else {
+                let width = match side {
+                    DockPlacement::Left => LEADING_WIDTH,
+                    DockPlacement::Right => TRAILING_WIDTH,
+                    _ => return,
+                };
+                dock.set_dock(side, DockLayout::tabs(), w, cx);
+                dock.set_dock_size(side, px(width), w, cx);
             }
-            return;
-        }
-        self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
+        });
         self.sync_panel_display(cx);
         if !self.dock.read(cx).is_dock_open(side)
             && let Some(b) = self.browser(cx)
@@ -186,8 +168,8 @@ impl Shell {
 }
 
 /// A layout written before the sidebars were docks of their own kept them
-/// as the outer columns of the main area. A column whose every panel opens
-/// in that sidebar becomes the sidebar, shown or hidden as it was; a column
+/// as the outer columns of the main area. A column made entirely of types
+/// assigned to that side in version 3 becomes the original sidebar. A column
 /// that mixes in content panels stays in the main area, where it was always
 /// visible.
 pub(super) fn docks_from_columns(
@@ -196,21 +178,24 @@ pub(super) fn docks_from_columns(
     right_hidden: bool,
 ) -> DockAreaState {
     use gpui_kit::component::dock::{DockState, PanelInfo, PanelState};
-    fn homes(state: &PanelState, out: &mut Vec<Option<Home>>) {
+    fn collect_v3_regions(state: &PanelState, regions: &mut Vec<DockPlacement>) {
         match &state.info {
-            PanelInfo::Panel(_) => out.push(
-                panels::TYPES
-                    .iter()
-                    .find(|t| t.key == state.panel_name)
-                    .map(|t| t.home),
-            ),
-            _ => state.children.iter().for_each(|c| homes(c, out)),
+            PanelInfo::Panel(_) => regions.push(match state.panel_name.as_str() {
+                "dekzer.library" | "dekzer.files" => DockPlacement::Left,
+                "dekzer.queue" | "dekzer.history" | "dekzer.analysis" | "dekzer.cue-points"
+                | "dekzer.artwork" => DockPlacement::Right,
+                _ => DockPlacement::Center,
+            }),
+            _ => state
+                .children
+                .iter()
+                .for_each(|c| collect_v3_regions(c, regions)),
         }
     }
-    let belongs = |state: &PanelState, home: Home| {
-        let mut found = Vec::new();
-        homes(state, &mut found);
-        !found.is_empty() && found.iter().all(|h| *h == Some(home))
+    let belongs = |state: &PanelState, side| {
+        let mut regions = Vec::new();
+        collect_v3_regions(state, &mut regions);
+        !regions.is_empty() && regions.iter().all(|region| *region == side)
     };
     let center = &mut layout.center;
     let horizontal = matches!(center.info, PanelInfo::Stack { axis: 0, .. });
@@ -218,7 +203,7 @@ pub(super) fn docks_from_columns(
         let mut sizes = center.info.sizes().cloned().unwrap_or_default();
         sizes.resize(center.children.len(), px(0.));
         let size = |s: Pixels, default: f32| if s > px(0.) { s } else { px(default) };
-        if belongs(&center.children[0], Home::Leading) {
+        if belongs(&center.children[0], DockPlacement::Left) {
             let column = center.children.remove(0);
             let width = size(sizes.remove(0), LEADING_WIDTH);
             layout.left_dock = Some(DockState::new(
@@ -229,7 +214,10 @@ pub(super) fn docks_from_columns(
             ));
         }
         if center.children.len() >= 2
-            && belongs(center.children.last().expect("two columns"), Home::Trailing)
+            && belongs(
+                center.children.last().expect("two columns"),
+                DockPlacement::Right,
+            )
         {
             let column = center.children.pop().expect("two columns");
             let width = size(sizes.pop().unwrap_or_default(), TRAILING_WIDTH);

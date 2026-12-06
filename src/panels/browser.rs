@@ -42,7 +42,6 @@ pub static TYPE: PanelType = PanelType {
     },
     title: "Music Browser",
     instances: super::Instances::Multiple,
-    home: super::Home::Main,
     build: |services, record, window, cx| {
         let state: BrowserState = record.state();
         Rc::new(BrowserPane::new(services, state, window, cx))

@@ -20,7 +20,7 @@ import capture_reference_workspaces as reference
 from private_desktop import run
 from capture_interface import modified_key
 from qualify_music_browser import click, close, launch, panel, tabs, wait_for
-from qualify_workspace_dock import drag, tab, visible_tabs
+from qualify_workspace_dock import center, drag, tab, visible_tabs
 
 
 def names(hwnd):
@@ -37,6 +37,45 @@ def keys(node):
         yield from keys(child)
 
 
+def check_default_placement(exe, profile, root, checks):
+    # The user's only browser is in the right dock and the center is empty.
+    # Ctrl+T copies its view. Duplicate Tab copies the selected instance.
+    side = tabs(reference.browser(1, root, "tracks"), panel("history", 2))
+    config = reference.settings(tabs())
+    config["layout"] = dict(version=4, center=tabs(),
+                            right_dock=dict(panel=side, placement="right", size=440, open=True))
+    process = launch(exe, profile, config)
+    try:
+        hwnd, _ = wait_for(process, "Opening Notes")
+        reference.resize(hwnd, 1440, 900)
+        click(process, "Reference Library", role="TabItem")
+        before = tab(visible_tabs(hwnd), "Reference Library")
+        reference.mouse(hwnd, 0x204, center(before), 2)
+        reference.mouse(hwnd, 0x205, center(before), 0)
+        click(process, "Duplicate Tab")
+        click(process, "Hide Right Dock")
+        wait_for(process, "Opening Notes")
+        checks["duplicating a sidebar tab opens the copy in the center"] = "Queue History" not in names(hwnd)
+        click(process, "Show Right Dock")
+        right = max((t for t in visible_tabs(hwnd) if t[0] == "Reference Library"), key=lambda t: t[1])
+        reference.mouse(hwnd, 0x201, center(right), 1)
+        reference.mouse(hwnd, 0x202, center(right), 0)
+        modified_key(hwnd, 0x11, ord("T"))
+        click(process, "Hide Right Dock")
+        checks["Ctrl+T from a sidebar creates a central browser"] = names(hwnd).count("Reference Library") == 2
+        modified_key(hwnd, 0x12, ord("Q"))
+        wait_for(process, "Queue", role="TabItem")
+        wait_for(process, "Show Right Dock")
+    finally:
+        close(process)
+    layout = saved_layout(profile)
+    checks["a fresh Queue opens in the center"] = "dekzer.queue" in set(keys(layout["center"]))
+    checks["the original sidebar browser keeps its identity and location"] = (
+        layout["right_dock"]["panel"]["children"][0]["info"]["panel"]["id"] == 1
+        and list(keys(layout["right_dock"]["panel"])).count("dekzer.browser") == 1
+        and not layout["right_dock"]["open"] and not layout.get("left_dock"))
+
+
 def journey(exe, test_exe, output):
     profile = output / "profile"
     root, _ = reference.seed(test_exe, profile)
@@ -46,7 +85,7 @@ def journey(exe, test_exe, output):
     # the trailing one, holding Queue and Artwork, was hidden.
     layout = reference.split(0, [250, 890, 300],
                              tabs(panel("library", 2)),
-                             tabs(reference.browser(1, root, "tracks")),
+                             tabs(reference.browser(1, root, "tracks"), panel("waveform", 5)),
                              tabs(panel("queue", 3), panel("artwork", 4)))
     config = reference.settings(layout)
     config["workspace"]["right_hidden"] = True
@@ -127,7 +166,7 @@ def journey(exe, test_exe, output):
 
     process = launch(exe, profile)
     try:
-        hwnd, _ = wait_for(process, "Opening Notes")
+        hwnd, _ = wait_for(process, "Artwork", role="TabItem")
         reference.resize(hwnd, 1440, 900)
         time.sleep(0.4)
         shown = names(hwnd)
@@ -142,6 +181,8 @@ def journey(exe, test_exe, output):
         reference.capture(hwnd, output / "restored.png")
     finally:
         close(process)
+
+    check_default_placement(exe, profile, root, checks)
 
     (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     failed = [name for name, passed in checks.items() if not passed]

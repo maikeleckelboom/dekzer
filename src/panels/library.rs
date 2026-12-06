@@ -38,7 +38,6 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(168., 104.),
     title: "Library",
     instances: super::Instances::Single,
-    home: super::Home::Leading,
     build: |services, record, window, cx| {
         let state: LibraryState = record.state();
         let panel = cx.new(|cx| LibraryPanel::new(services, state, window, cx));

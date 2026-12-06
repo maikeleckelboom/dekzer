@@ -79,24 +79,12 @@ pub enum Instances {
     Multiple,
 }
 
-/// Where a type opens when nothing else decides: the leading sidebar, the
-/// main area, or the trailing sidebar. It is a default only. Once open, a
-/// panel belongs to the region the layout places it in, which decides its
-/// tab presentation and whether a sidebar toggle hides it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Home {
-    Leading,
-    Main,
-    Trailing,
-}
-
 /// One kind of panel.
 pub struct PanelType {
     /// The name saved layouts know the type by. Never change it once shipped.
     pub key: &'static str,
     pub title: &'static str,
     pub instances: Instances,
-    pub home: Home,
     /// Operating width and height in logical pixels, below the group's tab strip.
     pub minimum_content: fn(&crate::theme::Metrics) -> Size<f32>,
     /// Builds an instance from its saved record; a fresh one gets a default

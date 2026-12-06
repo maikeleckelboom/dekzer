@@ -117,6 +117,7 @@ def journey(exe, test_exe, output):
         wait_for(app, "Artwork of Live Set")
         print_window(hwnd).save(output / "music-narrow.png")
         resize(hwnd, 1320, 780)
+        click(app, "Artwork", role="TabItem")
         _, pin = wait_for(app, "Pinned, follow playback")
         click(app, "Artwork menu", min_x=pin.x)
         click(app, "Artwork Library")
