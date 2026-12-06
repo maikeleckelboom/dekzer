@@ -736,7 +736,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
 
 /// Writes the current source and authored slices in one transaction.
 fn write_group<'a>(
-    tx: &Transaction,
+    tx: &Connection,
     group: &Group,
     tracks: &[Arc<Track>],
     anchor: &FileInfo,
@@ -770,7 +770,7 @@ fn write_group<'a>(
     Ok(())
 }
 
-fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
+fn upsert_file(tx: &Connection, f: &FileInfo, generation: i64) -> Result<i64> {
     let e = &f.evidence;
     let existing = tx
         .prepare_cached(
@@ -815,7 +815,7 @@ fn upsert_file(tx: &Transaction, f: &FileInfo, generation: i64) -> Result<i64> {
 /// A CUE program is its own disc. Tagged files group by folder, album and
 /// disc number, so identical album names never merge editions.
 fn album_for(
-    tx: &Transaction,
+    tx: &Connection,
     t: &Track,
     group: &Group,
     anchor_id: i64,
@@ -864,7 +864,7 @@ fn album_for(
 
 #[allow(clippy::too_many_arguments)]
 fn upsert_track(
-    tx: &Transaction,
+    tx: &Connection,
     anchor: i64,
     part: i64,
     source: i64,
@@ -1089,7 +1089,7 @@ fn enrich(
 /// Gives a track met while browsing an identity outside any collection. A
 /// CUE chapter brings its whole program, so every chapter has its own part.
 pub(super) fn adopt(
-    db: &mut Connection,
+    db: &Connection,
     t: &Track,
     mut touched: impl FnMut(&str),
     alive: &dyn Fn() -> bool,
@@ -1134,19 +1134,25 @@ pub(super) fn adopt(
             sources.get(path)
         }
     };
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = db
+        .is_autocommit()
+        .then(|| Transaction::new_unchecked(db, TransactionBehavior::Immediate))
+        .transpose()?;
+    let tx = db;
     let tracks = group
         .tracks
         .iter()
-        .map(|track| enriched(&tx, track, source(&track.source)))
+        .map(|track| enriched(tx, track, source(&track.source)))
         .collect::<Result<Vec<_>>>()?;
     if group.sheet {
         // Folder edits also reconcile chapters removed from the program.
         tx.execute("UPDATE tracks SET present = 0 WHERE anchor = (SELECT id FROM files WHERE path_key = ?1)", [&anchor.key])?;
     }
-    write_group(&tx, &group, &tracks, &anchor, &source, 0)?;
+    write_group(tx, &group, &tracks, &anchor, &source, 0)?;
     ensure!(alive(), super::Canceled);
-    tx.commit()?;
+    if let Some(tx) = transaction {
+        tx.commit()?;
+    }
     touched(&anchor.key);
     for source in sources.values() {
         touched(&source.key);

@@ -1,7 +1,7 @@
 //! Indexed performer and album-artist credits.
 use super::{Store, Track};
 use anyhow::Result;
-use rusqlite::Transaction;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub(super) struct Credits {
     pub album_artist: Option<i64>,
 }
 
-fn record(tx: &Transaction<'_>, name: &str, key: &str) -> Result<()> {
+fn record(tx: &Connection, name: &str, key: &str) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO artists(key, name) VALUES (?1, ?2) ON CONFLICT(key) DO NOTHING",
     )?
@@ -30,7 +30,7 @@ fn record(tx: &Transaction<'_>, name: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn record_credits(tx: &Transaction<'_>, track: &Track) -> Result<Credits> {
+pub(super) fn record_credits(tx: &Connection, track: &Track) -> Result<Credits> {
     let performer = track.artist.trim();
     let performer_key = performer.to_lowercase();
     if !performer.is_empty() {

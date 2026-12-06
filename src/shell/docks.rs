@@ -99,6 +99,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.close_settings(w, cx);
+        let edit = self.begin_layout(cx);
         self.dock.update(cx, |dock, cx| {
             if dock.has_dock(side) {
                 dock.toggle_dock(side, w, cx);
@@ -112,6 +113,7 @@ impl Shell {
                 dock.set_dock_size(side, px(width), w, cx);
             }
         });
+        self.finish_layout("Toggle Sidebar", edit, cx);
         self.sync_panel_display(cx);
         if !self.dock.read(cx).is_dock_open(side)
             && let Some(b) = self.browser(cx)

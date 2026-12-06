@@ -104,10 +104,12 @@ impl ArtworkViewer {
         let pages = a.pages.clone();
         let printed = a.printed;
         cx.notify();
+        let intent = crate::editing::begin(cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move { gallery.arrange_booklet(&pages, printed, &|| true) })
                 .await;
+            let result = result.map(|delta| Self::record_artwork(intent, delta, "Arrange Booklet"));
             let _ = this.update_in(cx, |v, w, cx| {
                 let Some(a) = &mut v.arrangement else { return };
                 if !Arc::ptr_eq(&a.edition, &edition) {

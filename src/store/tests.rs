@@ -333,7 +333,7 @@ fn removing_a_collection_keeps_personal_tracks_and_rejoins_them() {
     assert!(s.add_root(&root.join("Singles")).is_ok());
     assert!(s.add_root(&root).is_err(), "collections may not overlap");
     let r = s.roots().unwrap()[0].id;
-    s.remove_root(r).unwrap();
+    s.unregister_folder(r, None).unwrap();
     let r = s.add_root(&root).unwrap();
     index(&mut s, r);
     let rows = all(&s, Scope::Library(Some(r)));
@@ -350,8 +350,9 @@ fn removing_a_collection_keeps_personal_tracks_and_rejoins_them() {
         three
     );
 
-    s.remove_root(r).unwrap();
+    s.unregister_folder(r, None).unwrap();
     assert!(s.roots().unwrap().is_empty());
+    s.release_retired().unwrap();
     let count = |s: &Store| -> i64 {
         s.db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))
             .unwrap()
@@ -434,7 +435,8 @@ fn playlists_order_duplicates_and_queries() {
         s.unique_playlist_name(&title).unwrap(),
         format!("{} 2", "é".repeat(198))
     );
-    let copy = s.duplicate_playlist(p, "Set 2").unwrap();
+    let reserved = s.reserve_playlist_copy(p).unwrap();
+    let copy = s.duplicate_playlist(p, reserved).unwrap();
     s.rename_playlist(p, "Renamed").unwrap();
     assert_eq!(
         order(&s),
@@ -612,7 +614,7 @@ fn a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan() {
     assert!(is_canceled(&error));
     let mut remove = |p| {
         if matches!(p, Progress::Walking) {
-            newer.remove_root(id).unwrap();
+            newer.unregister_folder(id, None).unwrap();
         }
     };
     let error = index_root(&mut older, id, None, &|| true, &mut remove).unwrap_err();
@@ -928,7 +930,7 @@ fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
     assert_eq!(before.catalog_preview(), after.catalog_preview());
     assert_ne!(before.cover_revision(0), after.cover_revision(0));
 
-    store.remove_root(root).unwrap();
+    store.unregister_folder(root, None).unwrap();
     let detached = all(&store, Scope::Liked).remove(0);
     assert!(detached.source_root.is_none());
     fs::write(&path, frames).unwrap();
@@ -1329,7 +1331,7 @@ fn catalog_search_follows_cue_identity_and_catalog_edits() {
             .iter()
             .any(|h| h.target == Target::Track(track))
     );
-    s.remove_root(root).unwrap();
+    s.unregister_folder(root, None).unwrap();
     assert!(s.search_library("Deux", 5, 0).unwrap().hits.is_empty());
     assert_eq!(
         s.search_library("Two", 5, 0).unwrap().hits[0].target,
@@ -1957,4 +1959,86 @@ fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_leng
     index(&mut store, root);
     assert_eq!(all(&store, scope)[0].id, whole.id);
     assert!(all(&store, Scope::Liked)[0].available);
+}
+
+#[test]
+fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow::Result<()> {
+    use super::edits::Domain;
+    use crate::editing::Direction::{Redo, Undo};
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join("library.sqlite3");
+    let mut store = Store::open(&path)?;
+    let (registration, _) = store.register_folder(&music)?;
+    index(&mut store, registration.id);
+    let rows = all(&store, Scope::Library(Some(registration.id)));
+    let (a, b) = (rows[0].id, rows[1].id);
+    let playlist = store.create_playlist("Working set", &[a, b, a])?;
+    let entries = store.entries(playlist)?;
+    let (_, deleted) = store.capture(Domain::Playlist, |s| s.delete_playlist(playlist))?;
+    let deleted = deleted.unwrap();
+    let mut external = Store::open(&path)?;
+    external.set_rating(&[a], 4)?;
+    store.replay(&deleted, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    let added = external.add_entries(playlist, &[b], None)?;
+    assert!(store.replay(&deleted, Redo, |_| Ok(())).is_err());
+    let mut survived = entries.clone();
+    survived.push((added[0], b));
+    assert_eq!(
+        store.entries(playlist)?,
+        survived,
+        "late parent conflict rolls every child deletion back"
+    );
+    external.remove_entries(playlist, &added)?;
+    // A genuinely newer parent timestamp is a conflict too.
+    let (_, removed) = store.capture(Domain::Playlist, |s| {
+        s.remove_entries(playlist, &[entries[0].0, entries[2].0])
+    })?;
+    let removed = removed.unwrap();
+    store.replay(&removed, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    store.replay(&removed, Redo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    assert_eq!(store.marks_for(&[a])?[0].2.rating, 4);
+    let (_, noop) = store.capture(Domain::Marks, |s| s.set_rating(&[a], 4))?;
+    assert!(noop.is_none());
+    let (_, both) = store.capture(Domain::Marks, |s| s.set_rating(&[a, b], 5))?;
+    external.set_rating(&[a], 2)?;
+    assert!(store.replay(&both.unwrap(), Undo, |_| Ok(())).is_err());
+    assert_eq!(
+        store
+            .marks_for(&[a, b])?
+            .iter()
+            .map(|m| m.2.rating)
+            .collect::<Vec<_>>(),
+        [2, 5]
+    );
+    assert!(
+        store
+            .capture(Domain::Playlist, |s| {
+                s.rename_playlist(playlist, "Discard")?;
+                Err::<(), _>(anyhow::anyhow!("projection failed"))
+            })
+            .is_err()
+    );
+    assert_eq!(store.playlists()?[0].name, "Working set");
+    store.unregister_folder(registration.id, Some(&registration))?;
+    assert!(all(&store, Scope::Library(None)).is_empty());
+    store.restore_registration(&registration)?;
+    assert!(
+        all(&store, Scope::Library(Some(registration.id))).is_empty(),
+        "restoration awaits a fresh scan"
+    );
+    index(&mut store, registration.id);
+    assert_eq!(
+        all(&store, Scope::Library(Some(registration.id)))
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        rows.iter().map(|r| r.id).collect::<Vec<_>>()
+    );
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    Ok(())
 }

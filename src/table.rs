@@ -1070,13 +1070,16 @@ pub fn queue_targets(
     command: impl FnOnce(crate::queue::Selection) -> Command + 'static,
     cx: &mut App,
 ) {
+    let intent = crate::editing::begin(cx);
     let selection = catalog.read(cx).queue_selection(targets, cx);
     let catalog = catalog.clone();
     let player = player.clone();
     cx.spawn(async move |cx| match selection.await {
-        Ok(selection) if !selection.tracks.is_empty() => {
-            player.update(cx, |p, cx| p.command(command(selection), cx))
-        }
+        Ok(selection) if !selection.tracks.is_empty() => player.update(cx, |p, cx| {
+            if let Err(e) = p.resolved_command(command(selection), intent, None, cx) {
+                cx.emit(crate::player::PlayerEvent::Notice(e.to_string()));
+            }
+        }),
         result => catalog.update(cx, |_, cx| {
             cx.emit(crate::catalog::CatalogEvent::Notice(
                 result.err().map_or_else(
@@ -1768,12 +1771,12 @@ impl MusicTable {
             _ => {}
         }
     }
-    /// Header clicks cycle ascending, descending, and the view's own order.
-    fn cycle_sort(&mut self, field: Field, cx: &mut Context<TableState<Self>>) {
-        if !field.sortable() {
-            return;
-        }
-        self.sort = next_sort(self.sort, field);
+    fn apply_table_sort(
+        &mut self,
+        sort: Option<(Field, ColumnSort)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        self.sort = sort;
         match self.rows.data {
             Contents::Folder { .. } => self.apply_sort(cx),
             Contents::Library(_) => self.query(cx),
@@ -2534,6 +2537,12 @@ impl TableColumns for MusicTable {
     fn layout_mut(&mut self) -> &mut Layout {
         self.layout_mut()
     }
+    fn layout_context(&self) -> Option<ContextKind> {
+        Some(self.context)
+    }
+    fn saved_layout_mut(&mut self, context: Option<ContextKind>) -> &mut Layout {
+        self.layouts.get_mut(context.expect("music table context"))
+    }
     fn interaction(&self) -> &ColumnInteraction {
         &self.columns
     }
@@ -2555,10 +2564,14 @@ impl TableColumns for MusicTable {
     fn clear_sort_if_hidden(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
         table.delegate_mut().clear_hidden_sort(cx);
     }
-    fn sort_rows(t: &mut TableState<Self>, field: Field, cx: &mut Context<TableState<Self>>) {
+    fn set_sort(
+        t: &mut TableState<Self>,
+        sort: Option<(Field, ColumnSort)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         let selected = t.selected_row().and_then(|i| t.delegate().rows.key(i));
         let viewport = top_anchor(t);
-        t.delegate_mut().cycle_sort(field, cx);
+        t.delegate_mut().apply_table_sort(sort, cx);
         let ix = selected.and_then(|k| t.delegate().position(&k));
         reselect(t, ix, cx);
         restore_anchor(t, &viewport);

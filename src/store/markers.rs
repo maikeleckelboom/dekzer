@@ -150,15 +150,84 @@ pub(crate) enum MarkerEdit {
     },
 }
 
-impl Store {
-    fn marker_catalog(&self) -> Result<[u8; 16]> {
-        Ok(self.db.query_row(
-            "SELECT instance FROM catalog_identity WHERE id=1",
-            [],
-            |r| r.get(0),
-        )?)
+#[derive(Clone, Debug)]
+pub(crate) struct MarkerChange {
+    segment: Segment,
+    binding: MarkerBinding,
+    before: Option<SavedMarker>,
+    after: Option<SavedMarker>,
+}
+
+impl MarkerChange {
+    pub fn created_id(&self) -> Option<i64> {
+        if self.before.is_none() {
+            self.after.as_ref().map(|m| m.id)
+        } else {
+            None
+        }
+    }
+    pub fn belongs_to(&self, program: &Program) -> bool {
+        program
+            .segments
+            .iter()
+            .any(|s| s.track.same_item(&self.segment.track))
     }
 
+    pub(crate) fn label(&self) -> &'static str {
+        match (&self.before, &self.after) {
+            (None, _) => "Add Cue Point",
+            (_, None) => "Delete Cue Point",
+            (Some(a), Some(b)) if a.frame != b.frame => "Move Cue Point",
+            _ => "Edit Cue Point",
+        }
+    }
+
+    pub(crate) fn replay(&self, store: &mut Store, dir: crate::editing::Direction) -> Result<()> {
+        let (expected, target) = dir.values(&self.before, &self.after);
+        let (command, restore) = match expected {
+            Some(expected) => {
+                let current = store
+                    .markers_for_track(expected.track_id)?
+                    .into_iter()
+                    .find(|m| m.id == expected.id)
+                    .context("The cue point no longer exists.")?;
+                // Older history entries can observe a newer revision issued by our own replay.
+                let mut comparable = current.clone();
+                comparable.revision = expected.revision;
+                ensure!(
+                    &comparable == expected,
+                    "The cue point has changed since the edit."
+                );
+                match target {
+                    Some(m) => (
+                        MarkerEdit::Update {
+                            expected: current,
+                            frame: m.frame,
+                            name: m.name.clone(),
+                            color: m.color,
+                        },
+                        None,
+                    ),
+                    None => (MarkerEdit::Remove { expected: current }, None),
+                }
+            }
+            None => {
+                let m = target.as_ref().context("Missing cue point")?;
+                (
+                    MarkerEdit::Create {
+                        frame: m.frame,
+                        label: Some((m.name.clone(), m.color)),
+                    },
+                    Some(m),
+                )
+            }
+        };
+        store.write_marker(&self.segment, &self.binding, command, restore, &|| true)?;
+        Ok(())
+    }
+}
+
+impl Store {
     /// The catalog resolves the logical owner. Equivalent audio alone cannot
     /// attach a marker to another track sharing that media.
     fn marker_owner(
@@ -186,7 +255,7 @@ impl Store {
     /// Includes offline tracks. Raw saved positions require a fresh binding
     /// before presentation or seeking. The per-track limit bounds this result.
     pub(crate) fn markers_for_track(&self, track_id: TrackId) -> Result<Vec<SavedMarker>> {
-        let catalog = self.marker_catalog()?;
+        let catalog = self.catalog_instance()?;
         Ok(self
             .db
             .prepare_cached(
@@ -222,7 +291,7 @@ impl Store {
         program: &Program,
         alive: &dyn Fn() -> bool,
     ) -> Result<ProgramMarkers> {
-        let catalog = self.marker_catalog()?;
+        let catalog = self.catalog_instance()?;
         let mut result = ProgramMarkers::default();
         // CUE chapters usually share one file. Keep at most one audio and sheet
         // pinned while walking, independent of the number of segments.
@@ -318,7 +387,7 @@ impl Store {
         let check = crate::diagnostics::begin_stage();
         let tx = self.db.unchecked_transaction()?;
         ensure!(
-            self.marker_catalog()? == binding.catalog,
+            self.catalog_instance()? == binding.catalog,
             "Marker catalog changed"
         );
         let track_id = self
@@ -347,7 +416,18 @@ impl Store {
         binding: &MarkerBinding,
         edit: MarkerEdit,
         alive: &dyn Fn() -> bool,
-    ) -> Result<()> {
+    ) -> Result<Option<MarkerChange>> {
+        self.write_marker(segment, binding, edit, None, alive)
+    }
+
+    fn write_marker(
+        &mut self,
+        segment: &Segment,
+        binding: &MarkerBinding,
+        edit: MarkerEdit,
+        restore: Option<&SavedMarker>,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<Option<MarkerChange>> {
         let frame = match &edit {
             MarkerEdit::Create { frame, .. } | MarkerEdit::Update { frame, .. } => Some(frame),
             MarkerEdit::Remove { .. } => None,
@@ -371,8 +451,9 @@ impl Store {
             ensure!(*color <= 0xFFFFFF, "Invalid marker color");
         }
         let (lease, _) = MarkerLease::open(segment, binding, alive)?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         ensure!(
-            self.marker_catalog()? == binding.catalog,
+            self.catalog_instance()? == binding.catalog,
             "Marker catalog changed"
         );
         if self
@@ -383,9 +464,8 @@ impl Store {
                 matches!(edit, MarkerEdit::Create { .. }),
                 "Marker has no current track"
             );
-            super::index::adopt(&mut self.db, &segment.track, |_| {}, alive)?;
+            super::index::adopt(&self.db, &segment.track, |_| {}, alive)?;
         }
-        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let track_id = self
             .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
             .context("Cue point track is unavailable")?;
@@ -401,7 +481,13 @@ impl Store {
                 "Marker binding changed"
             );
         }
-        match edit {
+        let before = match &edit {
+            MarkerEdit::Update { expected, .. } | MarkerEdit::Remove { expected } => {
+                Some(expected.clone())
+            }
+            MarkerEdit::Create { .. } => None,
+        };
+        let after = match edit {
             MarkerEdit::Create { frame, label } => {
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM musical_markers WHERE track_id=?1",
@@ -417,10 +503,34 @@ impl Store {
                     None => default_label(count as usize),
                 };
                 let b = lease.frames();
+                if let Some(m) = restore {
+                    ensure!(
+                        m.catalog == binding.catalog && m.track_id == track_id && m.frames == *b,
+                        "Cue point source changed"
+                    );
+                }
+                // Restored IDs get a fresh version so previously prepared actions stay stale.
+                let revision = restore.map_or(1, |m| {
+                    let clock = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos() as i64;
+                    clock.max(m.revision.saturating_add(1))
+                });
                 tx.execute(
-                    "INSERT INTO musical_markers(track_id,audio_scheme,audio_digest,stream_id,sample_rate,source_frames,first_frame,end_frame,frame,name,color)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                    params![track_id, b.scheme, b.audio, b.stream, b.rate, b.length as i64, b.first as i64, b.end as i64, frame as i64, name.trim(), color])?;
+                    "INSERT INTO musical_markers(track_id,audio_scheme,audio_digest,stream_id,sample_rate,source_frames,first_frame,end_frame,frame,name,color,id,revision)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                    params![track_id, b.scheme, b.audio, b.stream, b.rate, b.length as i64, b.first as i64, b.end as i64, frame as i64, name.trim(), color, restore.map(|m|m.id),revision])?;
+                Some(SavedMarker {
+                    catalog: binding.catalog,
+                    track_id,
+                    id: tx.last_insert_rowid(),
+                    revision,
+                    frame,
+                    name: name.trim().into(),
+                    color,
+                    frames: b.clone(),
+                })
             }
             MarkerEdit::Update {
                 expected,
@@ -428,6 +538,14 @@ impl Store {
                 name,
                 color,
             } => {
+                if expected.frame == frame
+                    && expected.name == name.trim()
+                    && expected.color == color
+                {
+                    let present = tx.prepare_cached("SELECT 1 FROM musical_markers WHERE id=?1 AND track_id=?2 AND revision=?3")?.exists(params![expected.id,track_id,expected.revision])?;
+                    ensure!(present, "Marker changed");
+                    return Ok(None);
+                }
                 let changed = tx.execute(
                     "UPDATE musical_markers SET frame=?1,name=?2,color=?3,revision=revision+1
                      WHERE id=?4 AND track_id=?5 AND revision=?6",
@@ -441,6 +559,13 @@ impl Store {
                     ],
                 )?;
                 ensure!(changed == 1, "Marker changed");
+                Some(SavedMarker {
+                    revision: expected.revision + 1,
+                    frame,
+                    name: name.trim().into(),
+                    color,
+                    ..expected
+                })
             }
             MarkerEdit::Remove { expected } => {
                 let changed = tx.execute(
@@ -448,12 +573,21 @@ impl Store {
                     params![expected.id, track_id, expected.revision],
                 )?;
                 ensure!(changed == 1, "Marker changed");
+                None
             }
-        }
+        };
         lease.validate(alive)?;
         ensure!(alive(), super::Canceled);
         tx.commit()?;
-        Ok(())
+        let mut binding = binding.clone();
+        binding.track_id = Some(track_id);
+        binding.frames = Some(lease.frames().clone());
+        Ok(Some(MarkerChange {
+            segment: segment.clone(),
+            binding,
+            before,
+            after,
+        }))
     }
 }
 

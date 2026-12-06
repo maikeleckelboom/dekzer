@@ -424,6 +424,12 @@ impl Player {
         if self.full_cd == full_cd || !self.full_cd_available() {
             return;
         }
+        self.prefer_full_program(full_cd, cx);
+    }
+    pub(super) fn apply_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
+        if !self.full_cd_available() {
+            return;
+        }
         let _timer = crate::diagnostics::Timer::measure(|d| &d.switch_us);
         if let Some(d) = crate::diagnostics::get() {
             self.view_trace

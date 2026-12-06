@@ -309,6 +309,18 @@ pub struct PlaylistEntriesChange {
     pub adopted_files: HashSet<String>,
 }
 
+#[derive(Clone)]
+enum CatalogEdit {
+    Marks,
+    Playlist(PlaylistId),
+    CollectionName,
+}
+enum EditPublication {
+    Marks(Vec<store::TrackMark>),
+    Playlist(PlaylistId, Vec<store::Playlist>, Vec<store::EntryId>),
+    Roots(Vec<store::Root>),
+}
+
 pub enum CatalogEvent {
     Marks(MarkChanges),
     PlaylistChanged {
@@ -331,8 +343,6 @@ pub enum CatalogEvent {
     Structure(RootId),
     /// A playlist was just created and can be named.
     Created(PlaylistId),
-    /// A playlist was deleted or a collection removed from the library.
-    Removed(Subject),
     /// Live subjects and issued IDs from one library snapshot.
     Listed(Arc<ListedSubjects>),
     Notice(String),
@@ -504,19 +514,13 @@ impl Catalog {
     }
     pub fn listening_handle(&mut self) -> Option<Handle> {
         if self.listening_reads.is_none() {
-            self.listening_reads = self
-                .store
-                .as_ref()
-                .map(|s| Handle::spawn(s.path().to_path_buf()));
+            self.listening_reads = self.store.as_ref().map(|s| s.independent());
         }
         self.listening_reads.clone()
     }
     pub fn statistics_handle(&mut self) -> Option<Handle> {
         if self.statistics_reads.is_none() {
-            self.statistics_reads = self
-                .store
-                .as_ref()
-                .map(|s| Handle::spawn(s.path().to_path_buf()));
+            self.statistics_reads = self.store.as_ref().map(|s| s.independent());
         }
         self.statistics_reads.clone()
     }
@@ -576,10 +580,13 @@ impl Catalog {
                 c.set_roots(listing.roots);
                 c.playlists = listing.playlists;
                 c.set_marks(marks);
+                let first_listing = !c.loaded;
                 c.loaded = true;
                 c.reload_artwork(cx);
                 c.watch_artwork(artwork_revision, cx);
-                cx.emit(CatalogEvent::Listed(subjects));
+                if first_listing {
+                    cx.emit(CatalogEvent::Listed(subjects));
+                }
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
                 cx.notify();
@@ -849,34 +856,107 @@ impl Catalog {
         }));
     }
 
+    fn publish_marks(&mut self, marks: Vec<store::TrackMark>, cx: &mut Context<Self>) {
+        let mut changes = MarkChanges::default();
+        for (id, locator, mark) in &marks {
+            let before = self.mark(*id);
+            if before != *mark && changes.ids.insert(*id) {
+                changes.transitions.push((before, *mark));
+                changes.locators.extend(locator.iter().cloned());
+            }
+        }
+        self.apply_marks(marks);
+        if !changes.ids.is_empty() {
+            cx.emit(CatalogEvent::Marks(changes));
+        }
+    }
+
     fn edit_marks(
         &mut self,
+        label: &'static str,
         targets: Targets,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Store, &[TrackId]) -> anyhow::Result<()> + Send + 'static,
     ) {
+        let intent = crate::editing::begin(cx);
         self.request(
             cx,
             move |s| {
-                let ids = targets.resolve(s)?;
-                edit(s, &ids)?;
-                s.marks_for(&ids)
+                s.capture(store::edits::Domain::Marks, |s| {
+                    let ids = targets.resolve(s)?;
+                    edit(s, &ids)?;
+                    s.marks_for(&ids)
+                })
             },
-            |c, marks, cx| {
-                let mut changes = MarkChanges::default();
-                for (id, locator, mark) in &marks {
-                    let before = c.mark(*id);
-                    if before != *mark && changes.ids.insert(*id) {
-                        changes.transitions.push((before, *mark));
-                        changes.locators.extend(locator.iter().cloned());
-                    }
-                }
-                c.apply_marks(marks);
-                if !changes.ids.is_empty() {
-                    cx.emit(CatalogEvent::Marks(changes));
+            move |c, (marks, delta), cx| {
+                c.publish_marks(marks, cx);
+                if let Some(delta) = delta {
+                    c.record_edit(intent, label, delta, CatalogEdit::Marks, cx);
                 }
             },
         );
+    }
+
+    fn record_edit(
+        &self,
+        intent: crate::editing::Intent,
+        label: &'static str,
+        delta: Arc<store::edits::Delta>,
+        edit: CatalogEdit,
+        cx: &mut Context<Self>,
+    ) {
+        let catalog = cx.weak_entity();
+        intent.commit(label, delta.bytes, move |dir, w, cx, replay| {
+            let delta = delta.clone();
+            let edit = edit.clone();
+            let result = catalog.update(cx, |c, cx| {
+                c.request(
+                    cx,
+                    move |s| {
+                        s.replay(&delta, dir, |s| match edit {
+                            CatalogEdit::Marks => {
+                                Ok(EditPublication::Marks(s.marks_for(&delta.mark_ids())?))
+                            }
+                            CatalogEdit::Playlist(id) => Ok(EditPublication::Playlist(
+                                id,
+                                s.playlists()?,
+                                delta.removed_entries(dir),
+                            )),
+                            CatalogEdit::CollectionName => Ok(EditPublication::Roots(s.roots()?)),
+                        })
+                    },
+                    move |c, publication, cx| {
+                        match publication {
+                            EditPublication::Marks(marks) => c.publish_marks(marks, cx),
+                            EditPublication::Playlist(id, playlists, removed) => {
+                                c.playlists = playlists;
+                                if c.playlist(id).is_some() {
+                                    c.refresh_playlist_artwork(id, cx);
+                                } else {
+                                    c.artwork.remove(&Subject::Playlist(id));
+                                }
+                                cx.emit(CatalogEvent::PlaylistChanged {
+                                    id,
+                                    entries: Some(PlaylistEntriesChange {
+                                        removed,
+                                        adopted_files: HashSet::new(),
+                                    }),
+                                });
+                            }
+                            EditPublication::Roots(roots) => {
+                                c.set_roots(roots);
+                                cx.emit(CatalogEvent::Changed);
+                            }
+                        }
+                        replay.complete();
+                        cx.notify();
+                    },
+                );
+            });
+            if result.is_err() {
+                crate::editing::notify(w, "The library is unavailable.", cx);
+            }
+        });
     }
 
     /// Runs a playlist edit. Once it commits, the playlists are read again
@@ -884,34 +964,40 @@ impl Catalog {
     /// failure there cannot turn a committed edit into a reported failure.
     fn edit_playlist<T: Send + 'static>(
         &mut self,
+        label: &'static str,
         source: Option<PlaylistSource>,
         change: PlaylistEdit,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<T> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> PlaylistId + 'static,
     ) {
+        let intent = crate::editing::begin(cx);
         self.request(
             cx,
             move |s| {
-                let (mut adopted_files, mut marks) = (HashSet::new(), Vec::new());
-                let ids = match source {
-                    Some(PlaylistSource::Selection(Targets::Tracks(tracks))) => {
-                        let ids = s.resolve_tracking_files(&tracks, |key| {
-                            adopted_files.insert(key.to_owned());
-                        })?;
-                        marks = s.marks_for(&ids)?;
-                        ids
-                    }
-                    Some(source) => source.resolve(s)?,
-                    None => Vec::new(),
-                };
-                let value = edit(s, ids)?;
-                Ok((value, s.playlists()?, marks, adopted_files))
+                s.capture(store::edits::Domain::Playlist, |s| {
+                    let (mut adopted_files, mut marks) = (HashSet::new(), Vec::new());
+                    let ids = match source {
+                        Some(PlaylistSource::Selection(Targets::Tracks(tracks))) => {
+                            let ids = s.resolve_tracking_files(&tracks, |key| {
+                                adopted_files.insert(key.to_owned());
+                            })?;
+                            marks = s.marks_for(&ids)?;
+                            ids
+                        }
+                        Some(source) => source.resolve(s)?,
+                        None => Vec::new(),
+                    };
+                    Ok((edit(s, ids)?, s.playlists()?, marks, adopted_files))
+                })
             },
-            move |c, (value, playlists, marks, adopted_files), cx| {
+            move |c, ((value, playlists, marks, adopted_files), delta), cx| {
                 c.apply_marks(marks);
                 c.playlists = playlists;
                 let id = done(c, value, cx);
+                if let Some(delta) = delta {
+                    c.record_edit(intent, label, delta, CatalogEdit::Playlist(id), cx);
+                }
                 if matches!(change, PlaylistEdit::Created) {
                     cx.emit(CatalogEvent::Created(id));
                 }
@@ -933,7 +1019,7 @@ impl Catalog {
 
     /// Likes every target, or unlikes them all when all are liked.
     pub fn toggle_like(&mut self, targets: Targets, cx: &mut Context<Self>) {
-        self.edit_marks(targets, cx, Store::toggle_liked);
+        self.edit_marks("Change Favorites", targets, cx, Store::toggle_liked);
     }
     pub fn all_liked(&self, targets: &Targets) -> bool {
         match targets {
@@ -948,13 +1034,17 @@ impl Catalog {
         if targets.is_empty() {
             return;
         }
-        self.edit_marks(targets, cx, move |s, ids| s.set_liked(ids, liked));
+        self.edit_marks("Change Favorites", targets, cx, move |s, ids| {
+            s.set_liked(ids, liked)
+        });
     }
     pub fn rate(&mut self, targets: Targets, stars: u8, cx: &mut Context<Self>) {
         if targets.is_empty() {
             return;
         }
-        self.edit_marks(targets, cx, move |s, ids| s.set_rating(ids, stars));
+        self.edit_marks("Rate Tracks", targets, cx, move |s, ids| {
+            s.set_rating(ids, stars)
+        });
     }
 
     pub fn add_to_playlist(
@@ -968,6 +1058,7 @@ impl Catalog {
             return;
         }
         self.edit_playlist(
+            "Add to Playlist",
             Some(source),
             PlaylistEdit::Entries(Vec::new()),
             cx,
@@ -987,6 +1078,7 @@ impl Catalog {
         cx: &mut Context<Self>,
     ) {
         self.edit_playlist(
+            "Create Playlist",
             Some(source),
             PlaylistEdit::Created,
             cx,
@@ -1002,6 +1094,7 @@ impl Catalog {
             return;
         }
         self.edit_playlist(
+            "Rename Playlist",
             None,
             PlaylistEdit::Metadata,
             cx,
@@ -1011,47 +1104,72 @@ impl Catalog {
     }
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.edit_playlist(
+            "Delete Playlist",
             None,
             PlaylistEdit::Metadata,
             cx,
             move |s, _| s.delete_playlist(id),
-            move |c, _, cx| {
+            move |c, _, _| {
                 c.artwork.remove(&Subject::Playlist(id));
-                cx.emit(CatalogEvent::Removed(Subject::Playlist(id)));
                 id
             },
         );
     }
     pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        let destination = crate::artwork::identity::authority(cx)
-            .map(|authority| authority.update(cx, |s, _| s.duplicate(Subject::Playlist(id))));
-        let base = self
-            .playlist(id)
-            .map_or_else(|| "Playlist".into(), |p| format!("{} Copy", p.name));
-        self.edit_playlist(
-            None,
-            PlaylistEdit::Created,
+        let Some(identities) = crate::artwork::identity::authority(cx) else {
+            cx.emit(CatalogEvent::Notice(
+                "The artwork store is unavailable.".into(),
+            ));
+            return;
+        };
+        let copy_identity = match identities.read(cx).reserve_copy(Subject::Playlist(id)) {
+            Ok(copy) => copy,
+            Err(error) => {
+                cx.emit(CatalogEvent::Notice(error.to_string()));
+                return;
+            }
+        };
+        let intent = crate::editing::begin(cx);
+        self.request(
             cx,
-            move |s, _| {
-                let name = s.unique_playlist_name(&base)?;
-                let copy = s.duplicate_playlist(id, &name)?;
-                if let Some(destination) = destination {
-                    let _ = destination.send(Subject::Playlist(copy));
-                }
-                Ok(copy)
+            move |s| {
+                let copy = s.reserve_playlist_copy(id)?;
+                let ((playlists, choice), delta) =
+                    s.capture(store::edits::Domain::Playlist, |s| {
+                        s.duplicate_playlist(id, copy)?;
+                        let playlists = s.playlists()?;
+                        let choice = copy_identity(Subject::Playlist(copy))?;
+                        Ok((playlists, choice))
+                    })?;
+                Ok((copy, playlists, choice, delta))
             },
-            move |c, copy, _| {
-                // Until its own are read, the copy shows the original's
-                // artwork, which is the same.
-                if let Some(artwork) = c.artwork.get(&Subject::Playlist(id)).cloned() {
-                    c.artwork.insert(Subject::Playlist(copy), artwork);
+            move |c, (copy, playlists, choice, delta), cx| {
+                c.playlists = playlists;
+                identities.update(cx, |i, cx| {
+                    i.publish_copy(Subject::Playlist(copy), choice, cx)
+                });
+                if let Some(delta) = delta {
+                    c.record_edit(
+                        intent,
+                        "Duplicate Playlist",
+                        delta,
+                        CatalogEdit::Playlist(copy),
+                        cx,
+                    );
                 }
-                copy
+                c.refresh_playlist_artwork(copy, cx);
+                cx.emit(CatalogEvent::Created(copy));
+                cx.emit(CatalogEvent::PlaylistChanged {
+                    id: copy,
+                    entries: None,
+                });
+                cx.notify();
             },
         );
     }
     pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
         self.edit_playlist(
+            "Remove from Playlist",
             None,
             PlaylistEdit::Entries(entries.clone()),
             cx,
@@ -1067,6 +1185,7 @@ impl Catalog {
         cx: &mut Context<Self>,
     ) {
         self.edit_playlist(
+            "Reorder Playlist",
             None,
             PlaylistEdit::Entries(Vec::new()),
             cx,
@@ -1292,19 +1411,81 @@ impl Catalog {
     // Collections
 
     pub fn add_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let intent = crate::editing::begin(cx);
         self.request(
             cx,
-            move |s| {
-                let id = s.add_root(&path)?;
-                Ok((id, s.roots()?))
-            },
-            |c, (id, roots), cx| {
-                c.set_roots(roots);
-                c.rescan(id, cx);
-                cx.emit(CatalogEvent::Changed);
-                cx.notify();
+            move |s| s.register_folder(&path),
+            move |c, (registration, roots), cx| {
+                c.publish_registration(registration.id, true, roots, cx);
+                c.record_registration(intent, registration, true, cx);
             },
         );
+    }
+
+    fn record_registration(
+        &self,
+        intent: crate::editing::Intent,
+        registration: store::registrations::Registration,
+        added: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let catalog = cx.weak_entity();
+        intent.commit(
+            if added {
+                "Add Collection"
+            } else {
+                "Remove Collection"
+            },
+            512,
+            move |dir, w, cx, replay| {
+                let register = (dir == crate::editing::Direction::Redo) == added;
+                let registration = registration.clone();
+                let id = registration.id;
+                let result = catalog.update(cx, |c, cx| {
+                    if !register {
+                        c.cancel_scan(id);
+                    }
+                    c.request(
+                        cx,
+                        move |s| {
+                            if register {
+                                s.restore_registration(&registration)
+                            } else {
+                                s.unregister_folder(id, Some(&registration))
+                                    .map(|(_, roots)| roots)
+                            }
+                        },
+                        move |c, roots, cx| {
+                            c.publish_registration(id, register, roots, cx);
+                            replay.complete();
+                        },
+                    );
+                });
+                if result.is_err() {
+                    crate::editing::notify(w, "The library is unavailable.", cx);
+                }
+            },
+        );
+    }
+
+    fn publish_registration(
+        &mut self,
+        id: RootId,
+        register: bool,
+        roots: Vec<store::Root>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_roots(roots);
+        if register {
+            self.rescan(id, cx);
+        } else {
+            self.reload_artwork(cx);
+            self.refresh_listening_locations();
+        }
+        cx.emit(CatalogEvent::Changed);
+        cx.emit(CatalogEvent::Content);
+        cx.emit(CatalogEvent::Structure(id));
+        cx.notify();
     }
     pub fn rename_root(&mut self, id: RootId, name: String, cx: &mut Context<Self>) {
         if name.trim().is_empty()
@@ -1314,13 +1495,25 @@ impl Catalog {
         {
             return;
         }
+        let intent = crate::editing::begin(cx);
         self.request(
             cx,
             move |s| {
-                s.rename_root(id, &name)?;
-                s.roots()
+                s.capture(store::edits::Domain::CollectionName, |s| {
+                    s.rename_root(id, &name)?;
+                    s.roots()
+                })
             },
-            |c, roots, cx| {
+            move |c, (roots, delta), cx| {
+                if let Some(delta) = delta {
+                    c.record_edit(
+                        intent,
+                        "Rename Collection",
+                        delta,
+                        CatalogEdit::CollectionName,
+                        cx,
+                    );
+                }
                 c.set_roots(roots);
                 cx.emit(CatalogEvent::Changed);
                 cx.notify();
@@ -1329,30 +1522,25 @@ impl Catalog {
     }
 
     pub fn remove_root(&mut self, id: RootId, cx: &mut Context<Self>) {
+        self.cancel_scan(id);
+        let intent = crate::editing::begin(cx);
+        self.request(
+            cx,
+            move |s| s.unregister_folder(id, None),
+            move |c, (registration, roots), cx| {
+                c.publish_registration(id, false, roots, cx);
+                c.record_registration(intent, registration, false, cx);
+            },
+        );
+    }
+
+    fn cancel_scan(&mut self, id: RootId) {
         self.pending.retain(|(r, _)| *r != id);
         if let Some((root, _, alive)) = &self.scanning
             && *root == id
         {
             alive.store(false, Ordering::SeqCst);
         }
-        self.request(
-            cx,
-            move |s| {
-                s.remove_root(id)?;
-                Ok((s.roots()?, s.marks()?))
-            },
-            move |c, (roots, marks), cx| {
-                c.set_roots(roots);
-                c.set_marks(marks);
-                c.reload_artwork(cx);
-                cx.emit(CatalogEvent::Removed(Subject::Collection(id)));
-                c.refresh_listening_locations();
-                cx.emit(CatalogEvent::Changed);
-                cx.emit(CatalogEvent::Content);
-                cx.emit(CatalogEvent::Structure(id));
-                cx.notify();
-            },
-        );
     }
     pub fn is_scanning(&self, id: RootId) -> bool {
         self.scanning.as_ref().is_some_and(|(r, _, _)| *r == id)
@@ -1371,7 +1559,8 @@ impl Catalog {
             }
             return;
         }
-        if let Some((active, active_mode, _)) = &self.scanning
+        if let Some((active, active_mode, alive)) = &self.scanning
+            && alive.load(Ordering::SeqCst)
             && *active == id
             && (*active_mode == store::ScanMode::Verify || mode == store::ScanMode::Discover)
         {

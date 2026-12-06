@@ -86,10 +86,7 @@ struct PreparedCue {
 impl Markers {
     pub(super) fn new(catalog: &Entity<Catalog>, cx: &mut Context<Player>) -> Self {
         cx.subscribe(catalog, |player, _, event, cx| {
-            if matches!(
-                event,
-                CatalogEvent::Content | CatalogEvent::SourcesMoved(_) | CatalogEvent::Removed(_)
-            ) {
+            if matches!(event, CatalogEvent::Content | CatalogEvent::SourcesMoved(_)) {
                 player.refresh_markers(cx);
             }
         })
@@ -97,14 +94,8 @@ impl Markers {
         Self {
             // Media verification can read a complete source. Keep catalog commands
             // responsive on their own connection while this serial worker runs.
-            store: catalog
-                .read(cx)
-                .handle()
-                .map(|h| Handle::spawn(h.path().into())),
-            preparer: catalog
-                .read(cx)
-                .handle()
-                .map(|h| Handle::spawn(h.path().into())),
+            store: catalog.read(cx).handle().map(|h| h.independent()),
+            preparer: catalog.read(cx).handle().map(|h| h.independent()),
             readiness: Default::default(),
             ready: Default::default(),
             priority: None,
@@ -163,7 +154,7 @@ impl Drop for Markers {
 }
 
 enum EditOutcome {
-    Saved,
+    Saved(Option<Arc<crate::store::markers::MarkerChange>>),
     Canceled,
 }
 
@@ -806,6 +797,8 @@ impl Player {
             }
             MarkerEdit::Remove { .. } => None,
         };
+        let intent = crate::editing::begin(cx);
+        let history_store = store.clone();
         let edit = store.call(move |store| {
             // Media verification can wrap an interrupted read in a source
             // error. Record whether it actually observed a superseded context.
@@ -819,7 +812,7 @@ impl Player {
                 return Ok(EditOutcome::Canceled);
             }
             match store.edit_marker(&program.segments[segment], &binding, edit, &alive) {
-                Ok(()) => Ok(EditOutcome::Saved),
+                Ok(delta) => Ok(EditOutcome::Saved(delta.map(Arc::new))),
                 Err(_) if canceled.get() => Ok(EditOutcome::Canceled),
                 Err(error) => Err(error),
             }
@@ -837,8 +830,42 @@ impl Player {
         });
         cx.emit(PlayerEvent::CueActivity);
         cx.spawn(async move |player, cx| {
+            let mut created = None;
             let (result, save_error) = match edit.await {
-                Ok(EditOutcome::Saved) => (Ok(()), None),
+                Ok(EditOutcome::Saved(delta)) => {
+                    if let Some(change) = delta {
+                        created = change.created_id();
+                        let label = change.label();
+                        let player = player.clone();
+                        intent.commit(label, 2048, move |dir, window, cx, replay| {
+                            let work = change.clone();
+                            let change = change.clone();
+                            let result = history_store.call(move |s| work.replay(s, dir));
+                            let player = player.clone();
+                            window
+                                .spawn(cx, async move |cx| {
+                                    let result = result.await;
+                                    let _ = cx.update(|w, cx| match result {
+                                        Ok(()) => {
+                                            replay.complete();
+                                            let _ = player.update(cx, |p, cx| {
+                                                if p.program.as_ref().is_some_and(|program| {
+                                                    change.belongs_to(program)
+                                                }) {
+                                                    p.refresh_markers(cx);
+                                                }
+                                            });
+                                        }
+                                        Err(e) => {
+                                            crate::editing::notify(w, format!("{e:#}"), cx);
+                                        }
+                                    });
+                                })
+                                .detach();
+                        });
+                    }
+                    (Ok(()), None)
+                }
                 Ok(EditOutcome::Canceled) => (Err(Canceled.to_string()), None),
                 Err(error) => {
                     let error = error.to_string();
@@ -855,6 +882,9 @@ impl Player {
                     }
                     pending.sequence != sequence || committed
                 });
+                if let Some(id) = created {
+                    cx.emit(PlayerEvent::CueCreated(id));
+                }
                 cx.emit(PlayerEvent::CueActivity);
                 if player.markers.pending_edits.is_empty() {
                     player.read_markers(cx);

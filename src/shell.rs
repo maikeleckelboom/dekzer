@@ -53,6 +53,8 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration
 gpui_kit::actions!(
     dekzer,
     [
+        UndoEdit,
+        RedoEdit,
         OpenFolder,
         FindTrack,
         SearchLibrary,
@@ -105,6 +107,9 @@ pub fn bind_keys(cx: &mut App) {
     output::bind_keys(cx);
     settings::bind_keys(cx);
     cx.bind_keys([
+        KeyBinding::new("ctrl-z", UndoEdit, Some("Dekzer && !Input")),
+        KeyBinding::new("ctrl-shift-z", RedoEdit, Some("Dekzer && !Input")),
+        KeyBinding::new("ctrl-y", RedoEdit, Some("Dekzer && !Input")),
         KeyBinding::new("ctrl-,", OpenSettings, Some("Dekzer")),
         KeyBinding::new("alt-w", TogglePlaybackScope, Some("Dekzer && !Input")),
         KeyBinding::new("ctrl-o", OpenFolder, Some("Dekzer")),
@@ -245,10 +250,11 @@ pub struct Shell {
     dock_scroll: ScrollHandle,
     skin: Rc<SkinState>,
     panes: HashMap<PanelId, Tracked>,
-    undo: Option<recovery::Checkpoint>,
+    closed_live: HashMap<InstanceId, WeakEntity<Panel>>,
+    player_resize: Option<f32>,
     drag_checkpoint: Option<(PanelId, NodeId, usize, recovery::Checkpoint)>,
     /// Recent closed instances, with their former group companions.
-    closed: Vec<ClosedPanel>,
+    closed: Arc<Vec<ClosedPanel>>,
     search: Entity<search::LibrarySearch>,
     /// The Library search field is open over the top row.
     search_open: bool,
@@ -410,11 +416,15 @@ impl Shell {
                     s.layout_changed(w, cx)
                 }
             }),
+            cx.subscribe(
+                &dock,
+                |s: &mut Self, _, e: &gpui_kit::base::dock::DockResize, cx| s.record_resize(e, cx),
+            ),
             cx.subscribe(&files, |s: &mut Self, _, _: &FilesChanged, cx| {
                 s.schedule_save(cx)
             }),
             cx.subscribe_in(&identities, window, |_: &mut Self, _, e, w, cx| match e {
-                IdentityEvent::Notice(text) => w.push_notification(text.clone(), cx),
+                IdentityEvent::Notice(text) => crate::editing::notify(w, text.clone(), cx),
             }),
             cx.observe(&router, |s: &mut Self, _, cx| {
                 s.schedule_save(cx);
@@ -469,7 +479,7 @@ impl Shell {
                     App::notify(cx, s.services.player.entity_id());
                 }
                 if let CatalogEvent::Notice(text) = e {
-                    window.push_notification(text.clone(), cx);
+                    crate::editing::notify(window, text.clone(), cx);
                 }
             }),
             cx.subscribe_in(&player, window, |s: &mut Self, _, e, w, cx| match e {
@@ -523,13 +533,14 @@ impl Shell {
                     s.open_panel(&crate::player::markers::TYPE, None, w, cx);
                 }
                 PlayerEvent::Notice(text) => {
-                    w.push_notification(text.clone(), cx);
+                    crate::editing::notify(w, text.clone(), cx);
                 }
                 PlayerEvent::TimelineChanged => s.schedule_save(cx),
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
                 | PlayerEvent::MarkersChanged
+                | PlayerEvent::CueCreated(_)
                 | PlayerEvent::CueActivity
                 | PlayerEvent::WaveEvidence => {}
             }),
@@ -558,7 +569,8 @@ impl Shell {
             dock_scroll: ScrollHandle::default(),
             skin,
             panes: HashMap::new(),
-            undo: None,
+            closed_live: Default::default(),
+            player_resize: None,
             drag_checkpoint: None,
             search,
             search_open: false,
@@ -567,7 +579,7 @@ impl Shell {
             dock_covered: false,
             settings: None,
             settings_return: None,
-            closed: workspace.closed,
+            closed: Arc::new(workspace.closed),
             playing_artwork: None,
             player_height: workspace
                 .player_height
@@ -605,7 +617,7 @@ impl Shell {
                     .update(cx, |r, cx| r.set_active(Some(&browser), cx));
             }
         } else {
-            app.reset(None, window, cx);
+            app.reset(Some(BrowserState::default()), window, cx);
         }
         app.sync_active_browser(cx);
         if let Some(saved) = saved.queue.take()
@@ -682,13 +694,6 @@ impl Shell {
 
     // ----- Panes ---------------------------------------------------------
 
-    fn center(&self, cx: &App) -> PaneTree {
-        self.dock
-            .read(cx)
-            .layout(DockPlacement::Center)
-            .cloned()
-            .unwrap_or_else(|| PaneTree::new(RootKind::Split))
-    }
     /// Every panel in the layout: the leading sidebar, the main area, then
     /// the trailing sidebar.
     fn panel_ids(&self, cx: &App) -> Vec<PanelId> {
@@ -749,8 +754,9 @@ impl Shell {
             .iter()
             .find(|(panel, _)| panel.read(cx).association() == Association::Following);
         let shown = showing.or(following).cloned();
+        let reused = shown.is_some();
         if let Some(panel) = self.reveal_artwork(shown, window, cx) {
-            panel.update(cx, |p, cx| p.pin(pin, cx));
+            panel.update(cx, |p, cx| p.pin(pin, reused, cx));
         }
     }
     /// Borrow the window for the shared artwork reader. Closing releases the
@@ -885,8 +891,8 @@ impl Shell {
     /// Follows the dock after any edit: tracks new panes, forgets closed
     /// ones, and keeps navigation directed at an open browser.
     fn layout_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.finish_panel_drag(cx);
         self.close_empty_docks(window, cx);
+        self.finish_panel_drag(cx);
         self.skin.retain_groups(&self.panel_nodes(cx));
         self.sync_panes(window, cx);
         self.sync_active_browser(cx);
@@ -1096,14 +1102,16 @@ impl Shell {
             self.reveal(&pane, window, cx);
             return pane;
         }
-        self.remember_layout(None, cx);
+        let edit = self.begin_layout(cx);
         let closed = (ty.instances == Instances::Single)
             .then(|| {
                 let ix = self.closed.iter().position(|c| c.key == ty.key)?;
-                Some(self.closed.remove(ix))
+                Some(Arc::make_mut(&mut self.closed).remove(ix))
             })
             .flatten();
-        self.open_record(ty, place, closed, window, cx)
+        let pane = self.open_record(ty, place, closed, window, cx);
+        self.finish_layout("Open Panel", edit, cx);
+        pane
     }
     fn open_record(
         &mut self,
@@ -1117,7 +1125,7 @@ impl Shell {
             .as_ref()
             .map(|c| c.record.clone())
             .unwrap_or_default();
-        let pane = self.new_pane(ty, record, window, cx);
+        let pane = self.restore_pane(ty, record, window, cx);
         let place = place.or_else(|| self.closed_place(closed.as_ref()?, cx));
         self.place(&pane, place, window, cx);
         if let Some(browser) = browser_of(&pane, cx) {
@@ -1126,6 +1134,18 @@ impl Shell {
                 .update(cx, |r, cx| r.set_active(Some(&browser), cx));
         }
         pane
+    }
+    fn restore_pane(
+        &mut self,
+        ty: &'static PanelType,
+        record: PanelRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Panel> {
+        record
+            .id
+            .and_then(|id| self.closed_live.get(&id)?.upgrade())
+            .unwrap_or_else(|| self.new_pane(ty, record, window, cx))
     }
     fn closed_place(&self, closed: &ClosedPanel, cx: &App) -> Option<Place> {
         if let Some(next) = closed.before.and_then(|id| self.pane_with(id, cx)) {
@@ -1161,7 +1181,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Browser> {
-        self.remember_layout(None, cx);
+        let edit = self.begin_layout(cx);
         let record = state.map(PanelRecord::with_state).unwrap_or_default();
         let pane = self.new_pane(&panels::browser::TYPE, record, window, cx);
         self.place(&pane, place, window, cx);
@@ -1172,6 +1192,7 @@ impl Shell {
         if let Some(destination) = destination {
             browser.update(cx, |b, cx| destination.apply(b, window, cx));
         }
+        self.finish_layout("Open Browser", edit, cx);
         browser
     }
     /// The active browser, opening one when none is open.
@@ -1195,12 +1216,13 @@ impl Shell {
                 );
             }
             None => {
-                self.remember_layout(None, cx);
+                let edit = self.begin_layout(cx);
                 let p = pane.read(cx);
                 let (ty, mut record) = (p.ty, p.record(cx));
                 record.id = None;
                 let copy = self.new_pane(ty, record, window, cx);
                 self.place(&copy, node.map(|node| Place::Pane(node, None)), window, cx);
+                self.finish_layout("Duplicate Panel", edit, cx);
             }
         }
     }
@@ -1230,8 +1252,10 @@ impl Shell {
     }
     /// Closing is one recoverable layout edit.
     fn close_pane(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        self.remember_layout(Some(pane.read(cx).id), cx);
+        let edit = self.begin_layout(cx);
         self.remove_pane(pane, window, cx);
+        self.close_empty_docks(window, cx);
+        self.finish_layout("Close Panel", edit, cx);
     }
     fn remove_pane(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
         let p = pane.read(cx);
@@ -1255,8 +1279,10 @@ impl Shell {
                 .collect(),
         };
         // Keep the most recently closed instance of each type in the picker.
-        self.closed.retain(|c| c.key != closed.key);
-        self.closed.push(closed);
+        Arc::make_mut(&mut self.closed).retain(|c| c.key != closed.key);
+        self.closed_live.retain(|_, pane| pane.upgrade().is_some());
+        self.closed_live.insert(p.id, pane.downgrade());
+        Arc::make_mut(&mut self.closed).push(closed);
         self.dock
             .update(cx, |d, cx| d.remove_panel(pane.clone(), window, cx));
     }
@@ -1271,18 +1297,10 @@ impl Shell {
         else {
             return;
         };
-        if closed.record.id.is_some()
-            && self
-                .undo
-                .as_ref()
-                .is_some_and(|u| u.closed_id == closed.record.id)
-        {
-            self.undo_layout(window, cx);
-            return;
-        }
-        self.remember_layout(None, cx);
-        let closed = self.closed.pop();
+        let edit = self.begin_layout(cx);
+        let closed = Arc::make_mut(&mut self.closed).pop();
         self.open_record(ty, None, closed, window, cx);
+        self.finish_layout("Reopen Panel", edit, cx);
     }
     /// Closes the panel behind a tab; `false` when it is not a pane, such as
     /// a placeholder for a type this build does not know.
@@ -1313,7 +1331,7 @@ impl Shell {
         if self.pane_members(node, cx).len() < 2 {
             return;
         }
-        self.remember_layout(None, cx);
+        let edit = self.begin_layout(cx);
         let id = Self::panel_id(pane);
         // A move, not `split_at`: the tab leaves its group for the new one.
         let target = InsertTarget::Split {
@@ -1323,6 +1341,7 @@ impl Shell {
         };
         self.dock
             .update(cx, |d, cx| d.move_panel(id, target, window, cx));
+        self.finish_layout("Split Panel", edit, cx);
     }
     /// The pane holding keyboard focus.
     fn focused_pane(&self, window: &Window, cx: &App) -> Option<Entity<Panel>> {
@@ -1343,9 +1362,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use panels::{browser, files, library, queue};
-        if initial.is_none() {
-            self.remember_layout(None, cx);
-        }
+        let edit = initial.is_none().then(|| self.begin_layout(cx));
         let mut initial = initial;
         let mut get = |s: &mut Self, ty: &'static PanelType, cx: &mut Context<Self>| {
             let open = if ty == &browser::TYPE {
@@ -1371,7 +1388,7 @@ impl Shell {
                         }
                     })
                     .unwrap_or_default();
-                s.new_pane(ty, record, window, cx)
+                s.restore_pane(ty, record, window, cx)
             })
         };
         let library = get(self, &library::TYPE, cx);
@@ -1379,7 +1396,7 @@ impl Shell {
         let browser = get(self, &browser::TYPE, cx);
         let queue = get(self, &queue::QUEUE, cx);
         let history = get(self, &queue::HISTORY, cx);
-        self.closed.retain(|c| {
+        Arc::make_mut(&mut self.closed).retain(|c| {
             ![&library, &files, &browser, &queue, &history]
                 .iter()
                 .any(|p| {
@@ -1423,6 +1440,9 @@ impl Shell {
             self.services
                 .router
                 .update(cx, |r, cx| r.set_active(Some(&b), cx));
+        }
+        if let Some(edit) = edit {
+            self.finish_layout("Restore Default Layout", edit, cx);
         }
         self.schedule_save(cx);
         cx.notify();
@@ -1468,7 +1488,7 @@ impl Shell {
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
                 active,
-                closed: self.closed.clone(),
+                closed: self.closed.as_ref().clone(),
                 player_height: Some(self.player_height),
                 ..Default::default()
             },
@@ -1609,6 +1629,9 @@ impl Shell {
         system.update(p.now_playing().as_ref(), &p.status);
     }
     fn system_event(&mut self, e: SystemEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
         let send = |s: &Self, c: Command, cx: &mut Context<Self>| {
             s.services.player.update(cx, |p, cx| p.command(c, cx))
         };
@@ -1661,9 +1684,12 @@ impl Shell {
         }
         let file = self.profile.clone();
         self.quitting = true;
+        window.close_all_dialogs(cx);
+        self.focus.focus(window, cx);
+        cx.notify();
         self.save_revision += 1;
         let revision = self.save_revision;
-        let mut snapshot = self.snapshot(cx);
+        let edits = crate::editing::drain(cx);
         let commands = self.transport.sender();
         let shutdown = commands.clone();
         let listening = self.listening.clone();
@@ -1672,10 +1698,15 @@ impl Shell {
             .services
             .player
             .update(cx, |p, _| p.finish_marker_edits());
-        let flushed = self.services.catalog.read(cx).handle().map(|s| s.drain());
+        let store = self.services.catalog.read(cx).handle();
+        let flushed = store.as_ref().map(|s| s.drain());
         // Cover choices too, including an image being stored.
         let identities = crate::artwork::identity::authority(cx).and_then(|i| i.read(cx).drain());
         cx.spawn_in(window, async move |this, cx| {
+            let _ = edits.recv().await;
+            let Ok(mut snapshot) = this.update(cx, |s, cx| s.snapshot(cx)) else {
+                return;
+            };
             let result = cx
                 .background_spawn(async move {
                     // The transport snapshot advances the preparation generation
@@ -1719,6 +1750,8 @@ impl Shell {
                 if answer.await != Ok(1) {
                     let _ = this.update(cx, |s, cx| {
                         s.quitting = false;
+                        cx.notify();
+                        crate::editing::resume(cx);
                         s.services.player.update(cx, |p, _| p.resume_marker_edits());
                         if s.save_dirty {
                             s.schedule_save(cx);
@@ -1726,6 +1759,11 @@ impl Shell {
                     });
                     return;
                 }
+            }
+            if let Some(store) = store
+                && let Err(error) = store.retire().await
+            {
+                eprintln!("Deferred library cleanup: {error:#}");
             }
             cx.background_spawn(async move { shutdown.shutdown() })
                 .await;
@@ -1778,7 +1816,7 @@ impl Shell {
     fn application_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let tray = self.tray_available();
-        let can_undo = self.undo.is_some();
+        use crate::editing::{self, Direction};
         let can_reopen = !self.closed.is_empty();
         Button::new("application-menu")
             .ghost()
@@ -1793,9 +1831,38 @@ impl Shell {
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, w, cx| {
                 let panels = shell.clone();
                 let output = shell.clone();
-                let (reopen, undo, reset) = (shell.clone(), shell.clone(), shell.clone());
+                let (reopen, reset) = (shell.clone(), shell.clone());
                 let (hide, quit) = (shell.clone(), shell.clone());
-                menu.min_w(px(248.))
+                let mut menu = menu.min_w(px(248.));
+                for (dir, verb, action) in [
+                    (
+                        Direction::Undo,
+                        "Undo",
+                        Box::new(UndoEdit) as Box<dyn Action>,
+                    ),
+                    (
+                        Direction::Redo,
+                        "Redo",
+                        Box::new(RedoEdit) as Box<dyn Action>,
+                    ),
+                ] {
+                    if let Some(label) = editing::label(dir, cx) {
+                        menu =
+                            menu.item(PopupMenuItem::new(format!("{verb} {label}")).action(action));
+                    }
+                }
+                if let Some(failure) = editing::failed(cx) {
+                    let title = if failure.0 == Direction::Undo {
+                        "Skip Failed Undo"
+                    } else {
+                        "Discard Failed Redo"
+                    };
+                    menu = menu.item(
+                        PopupMenuItem::new(title)
+                            .on_click(move |_, _, cx| editing::skip_failed(failure, cx)),
+                    );
+                }
+                menu.separator()
                     .menu("Open Folder…", Box::new(OpenFolder))
                     .menu("Go to Folder or File…", Box::new(FocusLocation))
                     .menu("Add Music Folder to Library…", Box::new(AddMusicFolder))
@@ -1810,13 +1877,6 @@ impl Shell {
                             .disabled(!can_reopen)
                             .on_click(move |_, w, cx| {
                                 let _ = reopen.update(cx, |s, cx| s.reopen_closed(w, cx));
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new("Undo Layout Change")
-                            .disabled(!can_undo)
-                            .on_click(move |_, w, cx| {
-                                let _ = undo.update(cx, |s, cx| s.undo_layout(w, cx));
                             }),
                     )
                     .item(
@@ -1914,6 +1974,20 @@ fn tab_menu(
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.quitting {
+            let palette = materials(cx);
+            return v_flex()
+                .id("saving-workspace")
+                .role(Role::Status)
+                .aria_label("Saving changes…")
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(palette.canvas)
+                .text_color(palette.text)
+                .child("Saving changes…")
+                .into_any_element();
+        }
         crate::theme::sync_window(window, cx);
         let full_results = self.search_visible && self.search.read(cx).full_results();
         let covered = full_results || self.settings.is_some();
@@ -1955,6 +2029,12 @@ impl Render for Shell {
             })
             .text_color(m.text)
             .text_size(px(crate::theme::size::text()))
+            .on_action(|_: &UndoEdit, w, cx| {
+                crate::editing::travel(crate::editing::Direction::Undo, w, cx)
+            })
+            .on_action(|_: &RedoEdit, w, cx| {
+                crate::editing::travel(crate::editing::Direction::Redo, w, cx)
+            })
             .on_action(cx.listener(|s, _: &OpenFolder, w, cx| {
                 let browser = s.ensure_browser(w, cx);
                 browser.update(cx, |b, cx| b.choose(w, cx))
@@ -2126,12 +2206,20 @@ impl Render for Shell {
                     });
                 }
             }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| s.finish_player_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| s.finish_player_resize(cx)),
+            )
             .on_drag_move(cx.listener(|s, e: &DragMoveEvent<PlayerResize>, w, cx| {
                 let bottom = w.viewport_size().height;
                 let height = f32::from(bottom - e.event.position.y).clamp(PLAYER_MIN, PLAYER_MAX);
                 if (height - s.player_height).abs() >= 1. {
+                    s.player_resize.get_or_insert(s.player_height);
                     s.player_height = height;
-                    s.schedule_save(cx);
                     cx.notify();
                 }
             }))
@@ -2223,6 +2311,7 @@ impl Render for Shell {
             .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
                 shell.child(div().absolute().inset_0().child(viewer.clone()))
             })
+            .into_any_element()
     }
 }
 

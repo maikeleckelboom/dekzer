@@ -181,7 +181,29 @@ fn commit(tx: Transaction, faults: &Faults) -> Result<()> {
     Ok(())
 }
 
+pub(super) struct ChoiceChange {
+    pub before: Identity,
+    pub after: Identity,
+}
+
+fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
+    let (kind, id) = kind(subject);
+    let json: Option<String> = tx
+        .query_row(
+            "SELECT identity FROM identities WHERE kind=?1 AND subject=?2",
+            params![kind, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(json
+        .map(|value| serde_json::from_str(&value))
+        .transpose()?
+        .unwrap_or_else(|| subject.default_identity()))
+}
+
 pub struct Ledger {
+    session: Option<crate::store::session::Session>,
+    pins: std::collections::HashMap<String, usize>,
     db: Connection,
     /// The image folder.
     dir: PathBuf,
@@ -226,6 +248,8 @@ impl Ledger {
             db,
             dir,
             faults: Faults::default(),
+            pins: Default::default(),
+            session: None,
         })
     }
 
@@ -312,28 +336,112 @@ impl Ledger {
     }
 
     /// An explicit default is a durable choice that prevents stale adoption.
+    #[cfg(test)]
     pub fn set(&mut self, subject: Subject, identity: Option<&Identity>) -> Result<()> {
+        self.choose(
+            subject,
+            identity
+                .cloned()
+                .unwrap_or_else(|| subject.default_identity()),
+            None,
+            false,
+        )
+        .map(|_| ())
+    }
+
+    pub(super) fn choose(
+        &mut self,
+        subject: Subject,
+        choice: Identity,
+        expected: Option<&Identity>,
+        hold: bool,
+    ) -> Result<ChoiceChange> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let default = subject.default_identity();
-        let released = write(&tx, subject, Some(identity.unwrap_or(&default)))?;
+        let before = current_choice(&tx, subject)?;
+        ensure!(
+            expected.is_none_or(|e| e == &before),
+            "This artwork choice has changed."
+        );
+        if expected.is_some()
+            && let Some(file) = choice.image()
+        {
+            let hash: String = tx.query_row(
+                "SELECT digest FROM images WHERE file=?1 AND reclaimed=0",
+                [file],
+                |r| r.get(0),
+            )?;
+            let path = image_path(&self.dir, file).context("The saved artwork is unavailable")?;
+            let bytes =
+                crate::artwork::file_bytes(&path).context("The saved artwork is unavailable")?;
+            ensure!(
+                !hash.is_empty() && hash == digest(&bytes),
+                "The saved artwork has changed."
+            );
+        }
+        let released = write(&tx, subject, Some(&choice))?;
         commit(tx, &self.faults)?;
+        let change = ChoiceChange {
+            before,
+            after: choice,
+        };
+        if hold {
+            self.hold(&change);
+        }
         self.cleanup(released);
-        Ok(())
+        Ok(change)
+    }
+
+    fn hold(&mut self, change: &ChoiceChange) {
+        if change.before != change.after {
+            for file in [change.before.image(), change.after.image()]
+                .into_iter()
+                .flatten()
+            {
+                *self.pins.entry(file.into()).or_default() += 1;
+            }
+        }
+    }
+
+    pub(super) fn release(&mut self, change: &ChoiceChange) {
+        for file in [change.before.image(), change.after.image()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(count) = self.pins.get_mut(file) {
+                *count -= 1;
+                if *count == 0 {
+                    self.pins.remove(file);
+                    self.cleanup(Some(file.to_owned()));
+                }
+            }
+        }
     }
 
     /// Stores a prepared image and makes it `subject`'s identity in one
     /// transaction. A picture already stored is referred to again when its
     /// file still holds exactly that content.
+    #[cfg(test)]
     pub fn adopt(
         &mut self,
         subject: Subject,
         image: &Prepared,
     ) -> Result<(String, ThumbnailSource)> {
+        self.import(subject, image, false)
+            .map(|(change, cover)| (change.after.image().unwrap().into(), cover))
+    }
+
+    pub(super) fn import(
+        &mut self,
+        subject: Subject,
+        image: &Prepared,
+        hold: bool,
+    ) -> Result<(ChoiceChange, ThumbnailSource)> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let before = current_choice(&tx, subject)?;
         let stored: Vec<String> = tx
             .prepare("SELECT file FROM images WHERE digest = ?1 AND reclaimed = 0 ORDER BY id")?
             .query_map([&image.digest], |r| r.get(0))?
@@ -373,8 +481,15 @@ impl Ledger {
         let released = write(&tx, subject, Some(&identity))?;
         let cover = ThumbnailSource::new(self.dir.join(&file)).context("Read the stored image")?;
         commit(tx, &self.faults)?;
+        let change = ChoiceChange {
+            before,
+            after: identity,
+        };
+        if hold {
+            self.hold(&change);
+        }
         self.cleanup(released);
-        Ok((file, cover))
+        Ok((change, cover))
     }
 
     /// Gives `to` the identity `from` has, sharing any authored image, and
@@ -404,12 +519,22 @@ impl Ledger {
         Ok(identity)
     }
 
+    fn when_alone<T>(&mut self, job: impl FnOnce(&mut Ledger) -> Result<T>) -> Result<Option<T>> {
+        let Some(session) = self.session.take() else {
+            return job(self).map(Some);
+        };
+        let result = session.when_alone(|| job(self));
+        self.session = Some(session);
+        result
+    }
     pub fn prune_unlisted(&mut self, subjects: &ListedSubjects) -> Result<Vec<Subject>> {
         let bounds = [
             (0, subjects.bounds.playlists),
             (1, subjects.bounds.collections),
         ];
-        self.prune(&[], &subjects.live, &bounds)
+        Ok(self
+            .when_alone(|l| l.prune(&[], &subjects.live, &bounds))?
+            .unwrap_or_default())
     }
 
     /// Forgets the choices of subjects that no longer exist: those listed,
@@ -466,10 +591,18 @@ impl Ledger {
     /// finishes every reclamation an earlier session left unfinished. Runs
     /// only after the references were removed and committed.
     fn reclaim(&mut self, candidates: impl IntoIterator<Item = String>) -> Result<()> {
+        self.when_alone(|ledger| ledger.reclaim_unreferenced(candidates))?;
+        Ok(())
+    }
+
+    fn reclaim_unreferenced(&mut self, candidates: impl IntoIterator<Item = String>) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for file in candidates {
+            if self.pins.contains_key(&file) {
+                continue;
+            }
             tx.execute(
                 "UPDATE images SET reclaimed = 1 WHERE file = ?1 AND reclaimed = 0
                  AND NOT EXISTS (SELECT 1 FROM identities WHERE image = ?1)",
@@ -594,7 +727,12 @@ impl Handle {
         std::thread::Builder::new()
             .name("dekzer-identities".into())
             .spawn(move || {
-                let mut ledger = Ledger::open(&path, dir).map_err(|e| format!("{e:#}"));
+                let mut ledger = Ledger::open(&path, dir)
+                    .and_then(|mut ledger| {
+                        ledger.session = Some(crate::store::session::Session::open(&path)?);
+                        Ok(ledger)
+                    })
+                    .map_err(|e| format!("{e:#}"));
                 while let Ok(job) = rx.recv_blocking() {
                     job(ledger.as_mut().map_err(|e| anyhow::anyhow!("{e}")));
                 }

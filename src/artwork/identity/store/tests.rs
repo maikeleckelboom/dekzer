@@ -380,3 +380,28 @@ fn adoption_preserves_an_image_named_by_an_unopened_workspace() {
     assert_eq!(recovered.get(Subject::Collection(2)), Some(&image(name)));
     assert_eq!(std::fs::read(original).unwrap(), bytes);
 }
+
+#[test]
+fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("identities.sqlite3");
+    let file = picture(dir.path(), "cover.png", 9, 9, 40);
+    let mut ledger = open(dir.path());
+    ledger.session = Some(crate::store::session::Session::open(&path)?);
+    let subject = Subject::Playlist(3);
+    let (change, _) = ledger.import(subject, &prepare(&file).unwrap(), true)?;
+    let name = change.after.image().unwrap().to_owned();
+    let next = ledger.choose(subject, STAR, Some(&change.after), true)?;
+    let mut peer = open(dir.path());
+    peer.session = Some(crate::store::session::Session::open(&path)?);
+    choices(&mut peer);
+    assert_eq!(files(dir.path()), std::slice::from_ref(&name));
+    ledger.choose(subject, next.before.clone(), Some(&next.after), false)?;
+    assert_eq!(choices(&mut peer).get(subject), Some(&image(&name)));
+    ledger.choose(subject, next.after.clone(), Some(&next.before), false)?;
+    drop(peer);
+    ledger.release(&change);
+    ledger.release(&next);
+    assert!(files(dir.path()).is_empty());
+    Ok(())
+}

@@ -19,7 +19,7 @@ pub(crate) struct Binding {
     pub generation: i64,
     pub edit: i64,
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Edit {
     pub path: PathBuf,
     pub digest: String,
@@ -162,7 +162,11 @@ impl Store {
     }
 
     pub(crate) fn artwork_edits(&self, binding: &Binding) -> Result<Vec<Edit>> {
-        let mut stmt = self.db.prepare(
+        Self::read_edits(&self.db, binding)
+    }
+
+    fn read_edits(db: &rusqlite::Connection, binding: &Binding) -> Result<Vec<Edit>> {
+        let mut stmt = db.prepare(
             "WITH occurrences AS (
             SELECT path,digest FROM artwork_edits WHERE owner=?1
             UNION SELECT path,digest FROM artwork_booklet_order WHERE owner=?1)
@@ -230,6 +234,101 @@ impl Store {
         Ok(tx)
     }
 
+    fn finish_artwork_edit(
+        tx: rusqlite::Transaction<'_>,
+        binding: &Binding,
+        before: Vec<Edit>,
+    ) -> Result<Option<ArtworkDelta>> {
+        let after = Self::read_edits(&tx, binding)?;
+        if after == before {
+            return Ok(None);
+        }
+        let old = by_key(before);
+        let new = by_key(after);
+        let mut delta = ArtworkDelta {
+            before: Vec::new(),
+            after: Vec::new(),
+            bytes: 0,
+        };
+        for (key, row) in &old {
+            if new.get(key) != Some(row) {
+                delta.before.push(row.clone());
+            }
+        }
+        for (key, row) in new {
+            if old.get(&key) != Some(&row) {
+                delta.after.push(row);
+            }
+        }
+        delta.bytes = delta
+            .before
+            .iter()
+            .chain(&delta.after)
+            .map(|row| row.path.as_os_str().len() * 2 + row.digest.len() + 192)
+            .sum();
+        ensure!(
+            delta.bytes <= crate::editing::MAX_BYTES,
+            "The artwork edit is too large to undo."
+        );
+        Self::publish_artwork_edit(tx)?;
+        Ok(Some(delta))
+    }
+
+    pub(crate) fn restore_artwork(
+        &mut self,
+        member: AlbumId,
+        binding: &Binding,
+        delta: &ArtworkDelta,
+        dir: crate::editing::Direction,
+        images: &[VerifiedImage],
+    ) -> Result<()> {
+        let (expected, target) = dir.values(&delta.before, &delta.after);
+        ensure!(target.len() == images.len(), "Missing verified artwork");
+        let tx = self.begin_artwork_edit(member, binding)?;
+        let current = by_key(Self::read_edits(&tx, binding)?);
+        for row in expected {
+            ensure!(
+                current.get(&(row.path.clone(), row.digest.clone())) == Some(row),
+                "The artwork choice has changed."
+            );
+            let args = params![binding.owner, row.path.to_str(), row.digest];
+            tx.execute(
+                "DELETE FROM artwork_edits WHERE owner=?1 AND path=?2 AND digest=unhex(?3)",
+                args,
+            )?;
+            tx.execute(
+                "DELETE FROM artwork_booklet_order WHERE owner=?1 AND path=?2 AND digest=unhex(?3)",
+                args,
+            )?;
+        }
+        for (row, image) in target.iter().zip(images) {
+            let path = row
+                .path
+                .to_str()
+                .context("Unsupported artwork path encoding")?;
+            ensure!(hex(image.digest()) == row.digest, "Artwork content changed");
+            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(&row.path)? {
+                super::artwork::check_picture_source(
+                    &tx,
+                    member,
+                    binding.kind,
+                    locator.file,
+                    image.source(),
+                )?;
+            }
+            ensure!(!tx.prepare_cached("SELECT 1 FROM artwork_edits WHERE owner=?1 AND path=?2 AND digest=unhex(?3) UNION ALL SELECT 1 FROM artwork_booklet_order WHERE owner=?1 AND path=?2 AND digest=unhex(?3)")?.exists(params![binding.owner,path,row.digest])?,"The artwork choice has changed.");
+            if row.is_cover || row.role.is_some() {
+                let role = row.role.as_ref().map(serde_json::to_string).transpose()?;
+                tx.execute("INSERT INTO artwork_edits(owner,path,digest,role,chosen) VALUES(?1,?2,unhex(?3),?4,?5)",params![binding.owner,path,row.digest,role,row.is_cover])?;
+            }
+            if let Some(position) = row.booklet_order {
+                tx.execute("INSERT INTO artwork_booklet_order(owner,path,digest,position) VALUES(?1,?2,unhex(?3),?4)",params![binding.owner,path,row.digest,position])?;
+            }
+            image.revalidate()?;
+        }
+        Self::publish_artwork_edit(tx)
+    }
+
     fn publish_artwork_edit(tx: rusqlite::Transaction<'_>) -> Result<()> {
         tx.execute(
             "UPDATE artwork_publication SET revision=revision+1 WHERE id=1",
@@ -246,8 +345,9 @@ impl Store {
         member: AlbumId,
         binding: &Binding,
         pages: &[(PathBuf, VerifiedImage)],
-    ) -> Result<()> {
+    ) -> Result<Option<ArtworkDelta>> {
         let tx = self.begin_artwork_edit(member, binding)?;
+        let before = Self::read_edits(&tx, binding)?;
         if pages.is_empty() {
             tx.execute(
                 "DELETE FROM artwork_booklet_order WHERE owner=?1",
@@ -276,7 +376,7 @@ impl Store {
                 ],
             )?;
         }
-        Self::publish_artwork_edit(tx)
+        Self::finish_artwork_edit(tx, binding, before)
     }
 
     /// The caller derived the location from this owner's current inventory and
@@ -286,7 +386,7 @@ impl Store {
         member: AlbumId,
         request: &EditRequest,
         source: Option<&VerifiedImage>,
-    ) -> Result<()> {
+    ) -> Result<Option<ArtworkDelta>> {
         if let Change::SetRole {
             role: Role::BookletPage { first, last },
             ..
@@ -299,6 +399,7 @@ impl Store {
         }
         let b = &request.binding;
         let tx = self.begin_artwork_edit(member, b)?;
+        let before = Self::read_edits(&tx, b)?;
         if matches!(request.change, Change::SetCover { .. } | Change::ResetCover) {
             tx.execute(
                 "DELETE FROM artwork_edits WHERE owner=?1 AND chosen=1 AND role IS NULL",
@@ -358,6 +459,19 @@ impl Store {
             }
             src.revalidate()?;
         }
-        Self::publish_artwork_edit(tx)
+        Self::finish_artwork_edit(tx, b, before)
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct ArtworkDelta {
+    pub before: Vec<Edit>,
+    pub after: Vec<Edit>,
+    pub bytes: usize,
+}
+
+fn by_key(rows: Vec<Edit>) -> std::collections::BTreeMap<(PathBuf, String), Edit> {
+    rows.into_iter()
+        .map(|r| ((r.path.clone(), r.digest.clone()), r))
+        .collect()
 }

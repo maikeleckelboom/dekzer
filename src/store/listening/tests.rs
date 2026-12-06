@@ -399,7 +399,7 @@ fn authored_release_survives_detachment_retagging_and_reattachment() {
     let root = s.add_root(root_path).unwrap();
     index(&mut s, root);
     listen(&mut s, &first, 10 * SECOND);
-    s.remove_root(root).unwrap();
+    s.unregister_folder(root, None).unwrap();
     listen(&mut s, &second, 20 * SECOND);
     listen(&mut s, &other, 30 * SECOND);
 

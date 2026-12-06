@@ -92,6 +92,7 @@ pub struct PlacesState {
     pub dismissed: Vec<DefaultKey>,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Places {
     pub items: Vec<Place>,
     dismissed: Vec<DefaultKey>,

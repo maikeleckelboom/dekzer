@@ -10,7 +10,9 @@ use crate::{
     release::artwork::{self, Budget, Issue, Owner, Role, Scope},
     store::{
         AlbumId, PictureSources, Store,
-        artwork_edits::{Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex},
+        artwork_edits::{
+            ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex,
+        },
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -130,6 +132,54 @@ pub(crate) enum Observation {
     EditsChanged,
     MembershipChanged,
     Unavailable,
+}
+
+#[derive(Debug)]
+pub(crate) struct ArtworkHistory {
+    database: PathBuf,
+    member: AlbumId,
+    binding: Binding,
+    pub delta: ArtworkDelta,
+}
+impl ArtworkHistory {
+    fn new(database: &Path, member: AlbumId, binding: &Binding, delta: ArtworkDelta) -> Self {
+        Self {
+            database: database.into(),
+            member,
+            binding: binding.clone(),
+            delta,
+        }
+    }
+    pub fn apply(&self, dir: crate::editing::Direction) -> Result<()> {
+        let mut gallery = Gallery::open(&self.database, self.member, self.binding.kind, &|| true)?;
+        let binding = gallery
+            .binding
+            .clone()
+            .context("The artwork owner is unavailable.")?;
+        ensure!(
+            binding.catalog == self.binding.catalog && binding.owner == self.binding.owner,
+            "The release's artwork owner has changed."
+        );
+        let (_, target) = dir.values(&self.delta.before, &self.delta.after);
+        let mut images = Vec::with_capacity(target.len());
+        for row in target {
+            if let Some(locator) = PictureLocator::parse(&row.path)?
+                && !gallery.enumerated_files.contains(&locator.file)
+            {
+                gallery = gallery.with_pictures(locator.file, &|| true)?;
+            }
+            let image = gallery.open_asset(&row.path, u64::MAX, &|| true)?;
+            ensure!(hex(image.digest()) == row.digest, "Artwork content changed");
+            images.push(image);
+        }
+        Store::open_artwork_writer(&self.database)?.restore_artwork(
+            self.member,
+            &binding,
+            &self.delta,
+            dir,
+            &images,
+        )
+    }
 }
 
 impl Gallery {
@@ -409,7 +459,11 @@ impl Gallery {
 
     /// A UI commits against the binding it displayed. All filesystem work
     /// precedes the short SQLite transaction and runs on the caller's worker.
-    pub fn commit(&self, request: &EditRequest, active: &dyn Fn() -> bool) -> Result<()> {
+    pub fn commit(
+        &self,
+        request: &EditRequest,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Option<ArtworkHistory>> {
         let (database, member, binding) = self.catalog()?;
         ensure!(
             request.binding == *binding,
@@ -472,7 +526,9 @@ impl Gallery {
             None
         };
         ensure!(active(), "Gallery request canceled");
-        store.apply_artwork_change(member, &request, image.as_ref())
+        Ok(store
+            .apply_artwork_change(member, &request, image.as_ref())?
+            .map(|delta| ArtworkHistory::new(database, member, binding, delta)))
     }
 
     /// The printed sequence ignores ranks while retaining role corrections.
@@ -487,7 +543,7 @@ impl Gallery {
         order: &[usize],
         printed: bool,
         active: &dyn Fn() -> bool,
-    ) -> Result<()> {
+    ) -> Result<Option<ArtworkHistory>> {
         let (database, member, binding) = self.catalog()?;
         let mut expected = self.booklet.clone();
         expected.sort_unstable();
@@ -505,7 +561,9 @@ impl Gallery {
             }
         }
         ensure!(active(), "Arrangement canceled");
-        Store::open_artwork_writer(database)?.replace_booklet_order(member, binding, &pages)
+        Ok(Store::open_artwork_writer(database)?
+            .replace_booklet_order(member, binding, &pages)?
+            .map(|delta| ArtworkHistory::new(database, member, binding, delta)))
     }
 
     fn project(&mut self, edits: Vec<Edit>, active: &dyn Fn() -> bool) -> Result<()> {

@@ -655,6 +655,14 @@ fn active_shared_pass_releases_revoked_interval_and_finishes_its_sibling() -> Re
         db.query_row("SELECT job FROM members WHERE request=?", [long.0], |r| {
             r.get(0)
         })?;
+    // Reclamation may delete the revoked job before the independent reader
+    // sees the sibling finish. Keep its final counters in this fixture.
+    db.execute_batch(
+        "CREATE TABLE reclaimed_jobs(id INTEGER PRIMARY KEY, completed INTEGER, attempt INTEGER);
+         CREATE TRIGGER observe_reclaimed_job BEFORE DELETE ON jobs BEGIN
+            INSERT INTO reclaimed_jobs VALUES(OLD.id, OLD.completed, OLD.attempt);
+         END;",
+    )?;
     c.set_pressure(false);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -674,8 +682,9 @@ fn active_shared_pass_releases_revoked_interval_and_finishes_its_sibling() -> Re
     wait(&c, long, |s| s.unavailable == 1)?;
     wait(&c, short, |s| s.fulfilled == 1)?;
     let (processed, attempts, artifacts): (i64, i64, i64) = db.query_row(
-        "SELECT completed,
-        (SELECT sum(attempt) FROM jobs),(SELECT count(*) FROM artifacts) FROM jobs WHERE id=?",
+        "WITH observed AS (SELECT id,completed,attempt FROM jobs UNION ALL SELECT * FROM reclaimed_jobs)
+         SELECT completed, (SELECT sum(attempt) FROM observed), (SELECT count(*) FROM artifacts)
+         FROM observed WHERE id=?",
         [first_job],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
@@ -1278,6 +1287,21 @@ fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
     let c = Coordinator::open(&d.path().join("profile"), limits)?;
     assert_eq!(c.storage_budget(), limits.storage_bytes);
     assert!(c.set_storage_budget(limits.cache_bytes - 1).is_err());
+    assert!(
+        c.change_storage_budget(Some(0), limits.cache_bytes, |_| panic!(
+            "conflict reached persistence"
+        ))
+        .is_err()
+    );
+    assert!(
+        c.change_storage_budget(
+            Some(limits.storage_bytes),
+            limits.cache_bytes,
+            |_| anyhow::bail!("disk full")
+        )
+        .is_err()
+    );
+    assert_eq!(c.storage_budget(), limits.storage_bytes);
     c.set_storage_budget(limits.cache_bytes)?;
     assert_eq!(c.storage_budget(), limits.cache_bytes);
     assert_eq!(limits.storage_bytes, analysis_core::UNLIMITED_STORAGE);

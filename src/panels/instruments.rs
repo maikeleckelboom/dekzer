@@ -157,6 +157,19 @@ impl Instrument {
         self.stream = Some((sub, task));
     }
     fn configure(&mut self, config: Config, cx: &mut Context<Self>) {
+        let before = self.config;
+        if before == config {
+            return;
+        }
+        let panel = cx.weak_entity();
+        crate::editing::record(cx, "Configure Analyzer", move |dir, _, cx| {
+            let (_, to) = dir.values(&before, &config);
+            panel.update(cx, |p, cx| p.apply_config(*to, cx))?;
+            Ok(())
+        });
+        self.apply_config(config, cx);
+    }
+    fn apply_config(&mut self, config: Config, cx: &mut Context<Self>) {
         if self.config == config {
             return;
         }

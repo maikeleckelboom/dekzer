@@ -206,7 +206,9 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     );
     let request: EditRequest = serde_json::from_str(&json)?;
     if request.change.location().is_none() {
-        return Store::open_artwork_writer(&db)?.apply_artwork_change(member, &request, None);
+        return Store::open_artwork_writer(&db)?
+            .apply_artwork_change(member, &request, None)
+            .map(|_| ());
     }
     let mut gallery = super::gallery::Gallery::open(&db, member, request.binding.kind, &|| true)?;
     if let Some((path, _)) = request.change.location()
@@ -219,7 +221,7 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     {
         gallery = gallery.with_pictures(locator.file, &|| true)?;
     }
-    gallery.commit(&request, &|| true)
+    gallery.commit(&request, &|| true).map(|_| ())
 }
 #[cfg(test)]
 mod tests {

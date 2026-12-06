@@ -42,7 +42,7 @@ pub(super) enum Pin {
     None,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutColumn {
     pub(super) field: Field,
     pub(super) width: f32,
@@ -50,7 +50,7 @@ pub struct LayoutColumn {
     pub(super) pin: Pin,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub(super) columns: Vec<LayoutColumn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

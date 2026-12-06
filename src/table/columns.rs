@@ -8,6 +8,7 @@ pub(crate) struct ColumnInteraction {
     pub(super) viewport: f32,
     horizontal_scroll: Option<VirtualListScrollHandle>,
     resizing: Option<Resize>,
+    before_resize: Option<Layout>,
 }
 
 impl ColumnInteraction {
@@ -82,12 +83,71 @@ fn fit_columns<D: TableColumns>(
 pub(crate) trait TableColumns: TableDelegate {
     fn layout(&self) -> &Layout;
     fn layout_mut(&mut self) -> &mut Layout;
+    fn layout_context(&self) -> Option<ContextKind> {
+        None
+    }
+    fn saved_layout_mut(&mut self, _context: Option<ContextKind>) -> &mut Layout {
+        self.layout_mut()
+    }
+
+    fn sort_location(
+        &self,
+        cx: &App,
+    ) -> Option<(crate::browser::Location, Option<crate::collection::Page>)> {
+        let browser = self.browser()?.upgrade()?;
+        let b = browser.read(cx);
+        Some((b.location.clone(), b.page.clone()))
+    }
+    fn record_columns(
+        &self,
+        before: Layout,
+        prior_sort: Option<(Field, ColumnSort)>,
+        label: &'static str,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let after = self.layout().clone();
+        if before == after {
+            return;
+        }
+        let context = self.layout_context();
+        let sort = self.sort();
+        let location = self.sort_location(cx);
+        let table = cx.weak_entity();
+        crate::editing::record(cx, label, move |dir, _, cx| {
+            let (expected, target) = dir.values(&before, &after);
+            table.update(cx, |t, cx| {
+                let active = t.delegate().layout_context() == context;
+                let layout = t.delegate_mut().saved_layout_mut(context);
+                anyhow::ensure!(
+                    layout == expected,
+                    "The table columns have changed since the edit."
+                );
+                *layout = target.clone();
+                if active {
+                    if prior_sort != sort && t.delegate().sort_location(cx) == location {
+                        let (_, target_sort) = dir.values(&prior_sort, &sort);
+                        Self::set_sort(t, *target_sort, cx);
+                    } else {
+                        Self::clear_sort_if_hidden(t, cx);
+                    }
+                    t.refresh(cx);
+                    cx.notify();
+                }
+                t.delegate().save_layout(cx);
+                Ok(())
+            })?
+        });
+    }
     fn interaction(&self) -> &ColumnInteraction;
     fn interaction_mut(&mut self) -> &mut ColumnInteraction;
     fn default_layout(&self) -> Layout;
     fn browser(&self) -> Option<WeakEntity<crate::browser::Browser>>;
     fn sort(&self) -> Option<(Field, ColumnSort)>;
-    fn sort_rows(table: &mut TableState<Self>, field: Field, cx: &mut Context<TableState<Self>>);
+    fn set_sort(
+        table: &mut TableState<Self>,
+        sort: Option<(Field, ColumnSort)>,
+        cx: &mut Context<TableState<Self>>,
+    );
     fn clear_sort_if_hidden(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>);
 
     fn available_fields(&self) -> &'static [Field] {
@@ -145,7 +205,11 @@ pub(crate) trait TableColumns: TableDelegate {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        if !self.layout_mut().move_column(ix, to) {
+        let before = self.layout().clone();
+        if self.layout_mut().move_column(ix, to) {
+            self.record_columns(before, self.sort(), "Move Column", cx);
+            self.save_layout(cx);
+        } else {
             // Kit moves its own groups after calling the delegate. Undo a drop
             // across a pin temporarily released in a narrow pane.
             cx.defer_in(window, |table, _, cx| table.refresh(cx));
@@ -199,7 +263,30 @@ pub(crate) trait TableColumns: TableDelegate {
             d.hover(|d| d.text_color(m.text_muted))
                 .cursor_pointer()
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    Self::sort_rows(t, field, cx);
+                    let before = t.delegate().sort();
+                    let after = next_sort(before, field);
+                    let location = t.delegate().sort_location(cx);
+                    let table = cx.weak_entity();
+                    Self::set_sort(t, after, cx);
+                    crate::editing::record(cx, "Sort Table", move |dir, _, cx| {
+                        table.update(cx, |t, cx| {
+                            // Navigation owns the sort of a different page.
+                            anyhow::ensure!(
+                                t.delegate().sort_location(cx) == location,
+                                "Return to the edited table to change its sort."
+                            );
+                            let (expected, to) = dir.values(&before, &after);
+                            anyhow::ensure!(
+                                &t.delegate().sort() == expected,
+                                "The table order has changed."
+                            );
+                            Self::set_sort(t, *to, cx);
+                            t.refresh(cx);
+                            t.delegate().save_layout(cx);
+                            cx.notify();
+                            Ok(())
+                        })?
+                    });
                     t.refresh(cx);
                     cx.notify();
                     if let Some(browser) = t.delegate().browser() {
@@ -230,6 +317,8 @@ pub(crate) trait TableColumns: TableDelegate {
                     move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                         let _ = table.update(cx, |t, cx| {
                             let d = t.delegate_mut();
+                            let before = d.layout().clone();
+                            let prior = d.sort();
                             match action {
                                 Edit::Pin(pin) => d.layout_mut().set_pin(field, pin),
                                 Edit::Toggle(field) => d.layout_mut().toggle(field),
@@ -238,6 +327,8 @@ pub(crate) trait TableColumns: TableDelegate {
                                 }
                             }
                             Self::clear_sort_if_hidden(t, cx);
+                            t.delegate()
+                                .record_columns(before, prior, "Change Columns", cx);
                             t.refresh(cx);
                             t.delegate().save_layout(cx);
                             cx.notify();
@@ -355,6 +446,11 @@ pub(crate) trait TableColumns: TableDelegate {
             }
         }
         table.delegate_mut().interaction_mut().resizing = None;
+        if let Some(before) = table.delegate_mut().interaction_mut().before_resize.take() {
+            table
+                .delegate()
+                .record_columns(before, table.delegate().sort(), "Resize Column", cx);
+        }
     }
     /// Each half of a resize grip sits inside its host header. Right-fixed
     /// columns grow from their left edge, toward the scrolling area.
@@ -404,6 +500,8 @@ pub(crate) trait TableColumns: TableDelegate {
                         (scrolling.end < widths.len() && ix + 1 >= scrolling.end && gap >= -1.)
                             .then(|| gap.clamp(0., scroll_tail(&scrolling, widths.len())));
                     let width = t.col_width(ix).map(f32::from);
+                    let before = d.layout().clone();
+                    t.delegate_mut().interaction_mut().before_resize = Some(before);
                     t.delegate_mut().interaction_mut().resizing = width.map(|width| Resize {
                         ix,
                         x: e.position.x,

@@ -366,7 +366,10 @@ mod tests {
         gallery.commit(
             &crate::store::artwork_edits::EditRequest {
                 binding: gallery.binding.clone().unwrap(),
-                change: crate::store::artwork_edits::Change::ResetCover,
+                change: crate::store::artwork_edits::Change::SetCover {
+                    path: "front.png".into(),
+                    digest: gallery.edit_digest(Path::new("front.png"), &|| true)?,
+                },
             },
             &|| true,
         )?;

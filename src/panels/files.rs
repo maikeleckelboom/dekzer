@@ -80,9 +80,36 @@ impl Files {
         self.folders.read(cx).expanded_state()
     }
     pub fn add(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.places.add(path) {
-            self.changed(cx);
+        self.edit_places("Add Place", cx, |p| {
+            p.add(path);
+        });
+    }
+    fn edit_places(
+        &mut self,
+        label: &'static str,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Places),
+    ) {
+        let before = self.places.clone();
+        change(&mut self.places);
+        if self.places == before {
+            return;
         }
+        let after = self.places.clone();
+        let files = cx.weak_entity();
+        crate::editing::record(cx, label, move |dir, _, cx| {
+            let (expected, target) = dir.values(&before, &after);
+            files.update(cx, |files, cx| {
+                anyhow::ensure!(
+                    &files.places == expected,
+                    "Places have changed since the edit."
+                );
+                files.places = target.clone();
+                files.changed(cx);
+                Ok(())
+            })?
+        });
+        self.changed(cx);
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.check_availability(cx);
@@ -192,8 +219,9 @@ impl FilesPanel {
                 s.renaming = None;
                 s.model.update(cx, |m, cx| {
                     if let Some(ix) = m.places.position(&editing) {
-                        m.places.rename(ix, &label);
-                        m.changed(cx);
+                        m.edit_places("Rename Place", cx, |p| {
+                            p.rename(ix, &label);
+                        });
                     }
                 });
                 if matches!(e, InputEvent::PressEnter { .. }) {
@@ -249,8 +277,9 @@ impl FilesPanel {
                     let _ = this.update(cx, |s, cx| {
                         s.renaming = None;
                         s.model.update(cx, |m, cx| {
-                            m.places.reset();
-                            m.changed(cx);
+                            m.edit_places("Reset Places", cx, |p| {
+                                p.reset();
+                            });
                         });
                     });
                     true
@@ -306,8 +335,9 @@ impl FilesPanel {
             .on_click(move |_, _, cx| {
                 let _ = b.update(cx, |s, cx| {
                     s.model.update(cx, |m, cx| {
-                        m.places.restore_missing();
-                        m.changed(cx);
+                        m.edit_places("Restore Default Places", cx, |p| {
+                            p.restore_missing();
+                        });
                     })
                 });
             }),
@@ -352,8 +382,9 @@ impl FilesPanel {
                     s.renaming = None;
                     s.model.update(cx, |m, cx| {
                         if let Some(ix) = m.places.position(&path) {
-                            m.places.remove(ix);
-                            m.changed(cx);
+                            m.edit_places("Remove Place", cx, |p| {
+                                p.remove(ix);
+                            });
                         }
                     });
                 });
@@ -583,8 +614,9 @@ impl FilesPanel {
                                         m.places.position(&d.path),
                                         m.places.position(&destination),
                                     ) {
-                                        m.places.move_item(from, to);
-                                        m.changed(cx);
+                                        m.edit_places("Move Place", cx, |p| {
+                                            p.move_item(from, to);
+                                        });
                                     }
                                 });
                             }
@@ -634,8 +666,9 @@ impl Render for FilesPanel {
                 model.update(cx, |m, cx| {
                     let end = m.places.items.len();
                     if let Some(from) = m.places.position(&d.path) {
-                        m.places.move_item(from, end);
-                        m.changed(cx);
+                        m.edit_places("Move Place", cx, |p| {
+                            p.move_item(from, end);
+                        });
                     }
                 });
             }

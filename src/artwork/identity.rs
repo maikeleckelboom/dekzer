@@ -56,6 +56,23 @@ pub enum IdentityEvent {
     Notice(String),
 }
 
+struct HeldChoice {
+    change: store::ChoiceChange,
+    ledger: store::Handle,
+}
+impl Drop for HeldChoice {
+    fn drop(&mut self) {
+        let change = store::ChoiceChange {
+            before: self.change.before.clone(),
+            after: self.change.after.clone(),
+        };
+        self.ledger.submit(move |l| {
+            if let Ok(l) = l {
+                l.release(&change);
+            }
+        });
+    }
+}
 pub struct Identities {
     choices: Choices,
     catalog: Entity<Catalog>,
@@ -65,6 +82,8 @@ pub struct Identities {
     /// absent is still being looked up; `None` is an image that is gone.
     images: HashMap<String, Option<ThumbnailSource>>,
     publications: publication::Publications,
+    replay: Option<crate::editing::Replay>,
+    intents: HashMap<u64, crate::editing::Intent>,
     /// One foreground receiver preserves the order of the worker's replies.
     updates: async_channel::Sender<Update>,
     /// Choices an earlier build saved with this session's workspace file.
@@ -104,10 +123,10 @@ impl Identities {
         catalog: Entity<Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.subscribe(&catalog, |s: &mut Self, _, e, cx| match e {
-            CatalogEvent::Removed(subject) => s.forget(*subject, cx),
-            CatalogEvent::Listed(subjects) => s.prune(subjects.clone()),
-            _ => {}
+        let subscription = cx.subscribe(&catalog, |s: &mut Self, _, e, _| {
+            if let CatalogEvent::Listed(subjects) = e {
+                s.prune(subjects.clone());
+            }
         });
         let (updates, replies) = async_channel::unbounded::<Update>();
         cx.spawn(async move |this, cx| {
@@ -129,6 +148,8 @@ impl Identities {
             store,
             images: HashMap::new(),
             publications: publication::Publications::default(),
+            replay: None,
+            intents: Default::default(),
             updates,
             legacy,
             _catalog: subscription,
@@ -210,7 +231,58 @@ impl Identities {
 
     fn publish(&mut self, subject: Subject, edit: Edit, cx: &mut Context<Self>) {
         let (revision, job) = self.publications.begin(subject, edit);
+        self.intents.insert(revision, crate::editing::begin(cx));
         self.record(job, move |s, result, cx| {
+            let intent = s.intents.remove(&revision);
+            let result = result.map(|change| {
+                let choice = change.after.clone();
+                if let Some(intent) = intent
+                    && change.before != choice
+                    && let Some(ledger) = s.store.clone()
+                {
+                    let owner = cx.weak_entity();
+                    let hold = Arc::new(HeldChoice {
+                        change,
+                        ledger: ledger.clone(),
+                    });
+                    intent.commit("Change Library Artwork", 512, move |dir, w, cx, replay| {
+                        let Some(entity) = owner.upgrade() else {
+                            return;
+                        };
+                        if !entity.read(cx).catalog.read(cx).exists(subject) {
+                            crate::editing::notify(w, "This library item is unavailable.", cx);
+                            return;
+                        }
+                        let (expected, to) = dir.values(&hold.change.before, &hold.change.after);
+                        let (expected, to) = (expected.clone(), to.clone());
+                        entity.update(cx, |s, _| {
+                            s.replay = Some(replay);
+                            s.record(
+                                move |ledger| ledger.choose(subject, to, Some(&expected), false),
+                                move |s, result, cx| {
+                                    let replay =
+                                        s.replay.take().expect("one active history reversal");
+                                    match result {
+                                        Ok(change) => {
+                                            s.publications.committed(
+                                                subject,
+                                                change.after,
+                                                &mut s.choices,
+                                            );
+                                            s.forget_unused_images();
+                                            s.locate_images();
+                                            cx.notify();
+                                            replay.complete();
+                                        }
+                                        Err(e) => s.failed(e, cx),
+                                    }
+                                },
+                            );
+                        });
+                    });
+                }
+                choice
+            });
             if let Some(status) =
                 s.publications
                     .acknowledge(subject, revision, result, &mut s.choices)
@@ -241,50 +313,38 @@ impl Identities {
         }
     }
 
-    fn forget(&mut self, subject: Subject, cx: &mut Context<Self>) {
-        self.publications.forget(subject);
-        self.choices.set(subject, None);
-        self.forget_unused_images();
-        self.record(
-            move |ledger| ledger.prune(&[subject], &[], &[]),
-            move |s, result, cx| {
-                if let Err(error) = result {
-                    s.failed(error, cx);
-                }
-                s.choices.set(subject, None);
-                s.forget_unused_images();
-                cx.notify();
-            },
-        );
-        cx.notify();
+    /// Queue the identity copy at user intent. Only the catalog worker waits
+    /// for the second writer, and only for a destination ID it already owns.
+    pub fn reserve_copy(
+        &self,
+        from: Subject,
+    ) -> anyhow::Result<impl FnOnce(Subject) -> anyhow::Result<Identity> + Send + use<>> {
+        let store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("The artwork store is unavailable."))?;
+        let (created, destination) = std::sync::mpsc::channel();
+        let (saved, receipt) = std::sync::mpsc::channel();
+        store.submit(move |ledger| {
+            let result = ledger.and_then(|ledger| {
+                let to = destination.recv()?;
+                Ok(ledger
+                    .copy(from, to)?
+                    .unwrap_or_else(|| to.default_identity()))
+            });
+            let _ = saved.send(result);
+        });
+        Ok(move |to| {
+            created.send(to)?;
+            receipt.recv()?
+        })
     }
 
-    /// Reserve the copy in user order before the library assigns its new ID.
-    /// Later source edits and Quit's barrier both follow this job. A failed
-    /// library transaction drops the sender and releases the reservation.
-    pub fn duplicate(&self, from: Subject) -> std::sync::mpsc::Sender<Subject> {
-        let (created, destination) = std::sync::mpsc::channel();
-        self.record(
-            move |ledger| {
-                let Ok(to) = destination.recv() else {
-                    return Ok(None);
-                };
-                let choice = ledger
-                    .copy(from, to)?
-                    .unwrap_or_else(|| to.default_identity());
-                Ok(Some((to, choice)))
-            },
-            |s, result, cx| match result {
-                Ok(Some((to, choice))) => {
-                    s.publications.committed(to, choice, &mut s.choices);
-                    s.locate_images();
-                    cx.notify();
-                }
-                Ok(None) => {}
-                Err(error) => s.failed(error, cx),
-            },
-        );
-        created
+    pub fn publish_copy(&mut self, subject: Subject, choice: Identity, cx: &mut Context<Self>) {
+        self.publications
+            .committed(subject, choice, &mut self.choices);
+        self.locate_images();
+        cx.notify();
     }
 
     /// Forgets choices for subjects deleted while no session was running.
