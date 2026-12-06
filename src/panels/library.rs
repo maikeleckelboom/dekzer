@@ -35,7 +35,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.library",
-    minimum_content: size(168., 104.),
+    minimum_content: |_| size(168., 104.),
     title: "Library",
     instances: super::Instances::Single,
     home: super::Home::Leading,
@@ -52,6 +52,12 @@ pub static TYPE: PanelType = PanelType {
 pub struct LibraryState {
     #[serde(skip_serializing_if = "is_zero")]
     pub scroll: f32,
+    #[serde(skip_serializing_if = "is_false")]
+    playlists_first: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    collections: Vec<RootId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    playlists: Vec<PlaylistId>,
     #[serde(skip_serializing_if = "is_false")]
     pub collections_closed: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -71,6 +77,66 @@ enum Section {
     Playlists,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Group(Section),
+    Collection(RootId),
+    Playlist(PlaylistId),
+}
+impl Item {
+    fn accepts(self, from: Self) -> bool {
+        self != from && std::mem::discriminant(&self) == std::mem::discriminant(&from)
+    }
+}
+#[derive(Clone)]
+struct SidebarDrag(Item, SharedString);
+impl Render for SidebarDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::nav::chip(self.1.clone(), cx)
+    }
+}
+/// A sidebar order a drop or a move produces.
+enum Reorder {
+    Groups(bool),
+    Collections(Vec<i64>),
+    Playlists(Vec<i64>),
+}
+fn order_by<T>(rows: &mut [T], order: &[i64], id: impl Fn(&T) -> i64) {
+    if order.is_empty() {
+        return;
+    }
+    let ranks: std::collections::HashMap<_, _> = order
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    rows.sort_by_key(|r| ranks.get(&id(r)).copied().unwrap_or(usize::MAX));
+}
+/// Moves `from` to the `to` side of `to`, where `after` says which side,
+/// and returns the whole order. The insertion line shows the same edge.
+fn move_to(
+    order: &[i64],
+    ids: impl Iterator<Item = i64>,
+    from: i64,
+    (to, after): (i64, bool),
+) -> Vec<i64> {
+    let mut ids: Vec<_> = ids.collect();
+    order_by(&mut ids, order, |id| *id);
+    if from == to {
+        return ids;
+    }
+    if let Some(a) = ids.iter().position(|&id| id == from) {
+        let id = ids.remove(a);
+        if let Some(b) = ids.iter().position(|&id| id == to) {
+            ids.insert(b + usize::from(after), id);
+        } else {
+            ids.insert(a, id);
+        }
+    }
+    ids
+}
+
 /// Rows beyond the viewport, on either side, that resolve artwork before
 /// they are scrolled into view.
 const OVERSCAN: usize = 8;
@@ -86,9 +152,11 @@ pub struct LibraryPanel {
     catalog: Entity<Catalog>,
     router: Entity<Router>,
     player: Entity<Player>,
-    renaming: Option<(PlaylistId, Entity<InputState>)>,
-    collections_closed: bool,
-    playlists_closed: bool,
+    state: LibraryState,
+    renaming: Option<(Subject, Entity<InputState>)>,
+    /// Where a dragged sidebar item would land: beside this item, and
+    /// whether after it. Only a drop that changes the order has one.
+    insertion: Option<(Item, bool)>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     /// Follows the active browser, whose view the rows mark.
@@ -109,7 +177,7 @@ impl LibraryPanel {
         }
         cx.subscribe_in(&services.catalog, window, |s, _, e, window, cx| {
             if let CatalogEvent::Created(id) = e {
-                s.rename_playlist(*id, window, cx);
+                s.rename(Subject::Playlist(*id), window, cx);
             }
         })
         .detach();
@@ -124,9 +192,9 @@ impl LibraryPanel {
             catalog: services.catalog.clone(),
             router: services.router.clone(),
             player: services.player.clone(),
+            state,
             renaming: None,
-            collections_closed: state.collections_closed,
-            playlists_closed: state.playlists_closed,
+            insertion: None,
             scroll,
             focus: cx.focus_handle(),
             browser: None,
@@ -144,14 +212,13 @@ impl LibraryPanel {
     fn state(&self) -> LibraryState {
         LibraryState {
             scroll: -f32::from(self.scroll.offset().y),
-            collections_closed: self.collections_closed,
-            playlists_closed: self.playlists_closed,
+            ..self.state.clone()
         }
     }
     fn closed(&self, section: Section) -> bool {
         match section {
-            Section::Collections => self.collections_closed,
-            Section::Playlists => self.playlists_closed,
+            Section::Collections => self.state.collections_closed,
+            Section::Playlists => self.state.playlists_closed,
         }
     }
     /// Expands or collapses a section. It never navigates, so the browser's
@@ -161,8 +228,8 @@ impl LibraryPanel {
             return;
         }
         match section {
-            Section::Collections => self.collections_closed = closed,
-            Section::Playlists => self.playlists_closed = closed,
+            Section::Collections => self.state.collections_closed = closed,
+            Section::Playlists => self.state.playlists_closed = closed,
         }
         cx.emit(LibraryChanged);
         cx.notify();
@@ -183,20 +250,31 @@ impl LibraryPanel {
     ) {
         Router::open(router, Destination::View(location), new_tab, w, cx);
     }
-    /// Starts editing a playlist's name in place.
-    fn rename_playlist(&mut self, id: PlaylistId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self.catalog.read(cx).playlist(id).map(|p| p.name.clone()) else {
+    /// Edits the display name while keeping the catalog identity.
+    fn rename(&mut self, id: Subject, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = (match id {
+            Subject::Playlist(id) => self.catalog.read(cx).playlist(id).map(|p| p.name.clone()),
+            Subject::Collection(id) => self
+                .catalog
+                .read(cx)
+                .collection(id)
+                .map(|c| c.root.name.clone()),
+        }) else {
             return;
         };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.subscribe_in(&input, window, move |s, input, e, window, cx| match e {
             InputEvent::PressEnter { .. } | InputEvent::Blur
-                if s.renaming.as_ref().is_some_and(|(p, _)| *p == id) =>
+                if s.renaming
+                    .as_ref()
+                    .is_some_and(|(p, editor)| *p == id && editor == input) =>
             {
                 let name = input.read(cx).value().to_string();
                 s.renaming = None;
-                s.catalog
-                    .update(cx, |c, cx| c.rename_playlist(id, name, cx));
+                s.catalog.update(cx, |c, cx| match id {
+                    Subject::Playlist(id) => c.rename_playlist(id, name, cx),
+                    Subject::Collection(id) => c.rename_root(id, name, cx),
+                });
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     s.focus.focus(window, cx);
                 }
@@ -212,6 +290,243 @@ impl LibraryPanel {
         self.renaming = Some((id, input));
         cx.notify();
     }
+    /// The order `from` would take if dropped beside `to`, or `None` when
+    /// the drop would leave the order as it is.
+    fn reordered(&self, from: Item, (to, after): (Item, bool), cx: &App) -> Option<Reorder> {
+        let catalog = self.catalog.read(cx);
+        let reorder = match (from, to) {
+            // Two groups: the dragged one leads when dropped before the other.
+            (Item::Group(from), Item::Group(_)) => {
+                Reorder::Groups((from == Section::Playlists) != after)
+            }
+            (Item::Collection(from), Item::Collection(to)) => Reorder::Collections(move_to(
+                &self.state.collections,
+                catalog.collections.iter().map(|c| c.root.id),
+                from,
+                (to, after),
+            )),
+            (Item::Playlist(from), Item::Playlist(to)) => Reorder::Playlists(move_to(
+                &self.state.playlists,
+                catalog.playlists.iter().map(|p| p.id),
+                from,
+                (to, after),
+            )),
+            _ => return None,
+        };
+        let unchanged = match &reorder {
+            Reorder::Groups(first) => *first == self.state.playlists_first,
+            Reorder::Collections(ids) => {
+                let mut current: Vec<_> = catalog.collections.iter().map(|c| c.root.id).collect();
+                order_by(&mut current, &self.state.collections, |id| *id);
+                current == *ids
+            }
+            Reorder::Playlists(ids) => {
+                let mut current: Vec<_> = catalog.playlists.iter().map(|p| p.id).collect();
+                order_by(&mut current, &self.state.playlists, |id| *id);
+                current == *ids
+            }
+        };
+        (!unchanged).then_some(reorder)
+    }
+
+    fn apply(&mut self, reorder: Reorder, cx: &mut Context<Self>) {
+        match reorder {
+            Reorder::Groups(first) => self.state.playlists_first = first,
+            Reorder::Collections(ids) => self.state.collections = ids,
+            Reorder::Playlists(ids) => self.state.playlists = ids,
+        }
+        cx.emit(LibraryChanged);
+        cx.notify();
+    }
+
+    /// Moves an item one place up or down among its siblings, for the
+    /// keyboard and the context menu.
+    fn nudge(&mut self, item: Item, down: bool, cx: &mut Context<Self>) {
+        let catalog = self.catalog.read(cx);
+        let siblings: Vec<Item> = match item {
+            Item::Group(_) => return,
+            Item::Collection(_) => {
+                let mut ids: Vec<_> = catalog.collections.iter().map(|c| c.root.id).collect();
+                order_by(&mut ids, &self.state.collections, |id| *id);
+                ids.into_iter().map(Item::Collection).collect()
+            }
+            Item::Playlist(_) => {
+                let mut ids: Vec<_> = catalog.playlists.iter().map(|p| p.id).collect();
+                order_by(&mut ids, &self.state.playlists, |id| *id);
+                ids.into_iter().map(Item::Playlist).collect()
+            }
+        };
+        let Some(at) = siblings.iter().position(|i| *i == item) else {
+            return;
+        };
+        let neighbor = if down {
+            siblings.get(at + 1)
+        } else {
+            at.checked_sub(1).and_then(|i| siblings.get(i))
+        };
+        if let Some(reorder) = neighbor.and_then(|n| self.reordered(item, (*n, down), cx)) {
+            self.apply(reorder, cx);
+        }
+    }
+
+    /// Whether `item` can move one place up and one place down.
+    fn movable(&self, item: Item, cx: &App) -> (bool, bool) {
+        let catalog = self.catalog.read(cx);
+        let mut ids: Vec<i64> = match item {
+            Item::Collection(_) => catalog.collections.iter().map(|c| c.root.id).collect(),
+            Item::Playlist(_) => catalog.playlists.iter().map(|p| p.id).collect(),
+            Item::Group(_) => return (false, false),
+        };
+        let (Item::Collection(id) | Item::Playlist(id)) = item else {
+            return (false, false);
+        };
+        match item {
+            Item::Collection(_) => order_by(&mut ids, &self.state.collections, |id| *id),
+            _ => order_by(&mut ids, &self.state.playlists, |id| *id),
+        }
+        let at = ids.iter().position(|i| *i == id);
+        (
+            at.is_some_and(|at| at > 0),
+            at.is_some_and(|at| at + 1 < ids.len()),
+        )
+    }
+
+    /// Move Up and Move Down, the keyboard's way to reorder `item`.
+    fn order_items(
+        menu: PopupMenu,
+        panel: WeakEntity<Self>,
+        item: Item,
+        (up, down): (bool, bool),
+    ) -> PopupMenu {
+        let lower = panel.clone();
+        menu.item(
+            PopupMenuItem::new("Move Up")
+                .disabled(!up)
+                .on_click(move |_, _, cx| {
+                    let _ = panel.update(cx, |p, cx| p.nudge(item, false, cx));
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Move Down")
+                .disabled(!down)
+                .on_click(move |_, _, cx| {
+                    let _ = lower.update(cx, |p, cx| p.nudge(item, true, cx));
+                }),
+        )
+    }
+
+    /// Makes a row draggable among its siblings. While a sibling is dragged
+    /// over it, the half under the pointer decides whether the item lands
+    /// before or after it, and a line on that edge shows where. The line
+    /// overlays the boundary, so nothing moves while dragging.
+    fn reorderable(
+        &self,
+        row: Stateful<Div>,
+        item: Item,
+        label: String,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let panel = cx.weak_entity();
+        let tracker = cx.weak_entity();
+        let accent = materials(cx).accent;
+        let line = self
+            .insertion
+            .filter(|(target, _)| *target == item && cx.has_active_drag())
+            .map(|(_, after)| {
+                div()
+                    .absolute()
+                    .left(px(2.))
+                    .right(px(2.))
+                    .h(px(2.))
+                    .rounded(px(1.))
+                    .bg(accent)
+                    .map(|d| {
+                        if after {
+                            d.bottom(px(-1.))
+                        } else {
+                            d.top(px(-1.))
+                        }
+                    })
+            });
+        row.relative()
+            .children(line)
+            .on_drag(SidebarDrag(item, label.into()), |drag, _, _, cx| {
+                cx.new(|_| drag.clone())
+            })
+            .on_drag_move::<SidebarDrag>(move |event, _, cx| {
+                let bounds = event.bounds;
+                let position = event.event.position;
+                let from = event.drag(cx).0;
+                let over = bounds.contains(&position) && item.accepts(from);
+                let after = position.y > bounds.center().y;
+                let _ = tracker.update(cx, |p, cx| {
+                    let next = if over {
+                        p.reordered(from, (item, after), cx).map(|_| (item, after))
+                    } else if p.insertion.is_some_and(|(target, _)| target == item) {
+                        None
+                    } else {
+                        return;
+                    };
+                    if p.insertion != next {
+                        p.insertion = next;
+                        cx.notify();
+                    }
+                });
+            })
+            .on_drop(move |drag: &SidebarDrag, _, cx| {
+                if !item.accepts(drag.0) {
+                    return;
+                }
+                cx.stop_propagation();
+                let _ = panel.update(cx, |p, cx| {
+                    let target = p.insertion.take().filter(|(target, _)| *target == item);
+                    if let Some(reorder) = target.and_then(|t| p.reordered(drag.0, t, cx)) {
+                        p.apply(reorder, cx);
+                    }
+                    cx.notify();
+                });
+            })
+    }
+
+    fn name_editor(
+        &self,
+        subject: Subject,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (_, input) = self.renaming.as_ref().filter(|(id, _)| *id == subject)?;
+        let label = match subject {
+            Subject::Playlist(_) => "Playlist name",
+            Subject::Collection(_) => "Collection name",
+        };
+        let art = self.identity(subject, row, window, cx);
+        Some(
+            h_flex()
+                .h(px(crate::theme::metrics().art_row))
+                .pl(px(EDGE))
+                .pr(px(EDGE - 4.))
+                .gap(px(6.))
+                .flex_shrink_0()
+                .items_center()
+                .key_context("LocationBar")
+                .on_action(cx.listener(|s, _: &crate::location::CancelEdit, w, cx| {
+                    if s.renaming.take().is_some() {
+                        s.focus.focus(w, cx);
+                        cx.notify();
+                    }
+                }))
+                .child(art.mr(px(4.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(input).xsmall().aria_label(label)),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn confirm_remove_root(&mut self, id: RootId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.catalog.read(cx).collection(id) else {
             return;
@@ -370,21 +685,30 @@ impl LibraryPanel {
         for (name, icon, target, selected, gap) in destinations {
             rows.push(self.destination_row(name, icon, target, selected, gap, &m));
         }
+        let first = rows.len();
+        if self.state.playlists_first {
+            rows.extend(self.render_playlists(location.clone(), first, window, cx));
+        }
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
             ("Add Music Folder…", crate::shell::AddMusicFolder),
             cx,
         ));
-        let collections = if self.collections_closed {
+        let mut collections = if self.state.collections_closed {
             vec![]
         } else {
             self.catalog.read(cx).collections.clone()
         };
+        order_by(&mut collections, &self.state.collections, |c| c.root.id);
         for c in collections {
             let id = c.root.id;
+            if let Some(edit) = self.name_editor(Subject::Collection(id), rows.len(), window, cx) {
+                rows.push(edit);
+                continue;
+            }
             let path = c.root.path.clone();
-            let status = c.status.clone();
+            let status = c.status;
             let tip = (!c.online).then(|| format!("{} is not available", path.display()));
             let this = cx.weak_entity();
             let router = self.router.clone();
@@ -400,10 +724,19 @@ impl LibraryPanel {
             let view = Location::Library(Some(id));
             // A collection is a folder on disk: one that cannot be reached
             // says so in place of its identity.
-            let art = if c.online {
-                self.identity(Subject::Collection(id), rows.len(), window, cx)
-            } else {
+            // Its own work shows over its tile, taking nothing from its name.
+            let art = if !c.online {
                 identity::unavailable(ART, cx)
+            } else if self.near_view(rows.len()) {
+                identity::browsing_tile(
+                    Subject::Collection(id),
+                    ART,
+                    status.filter(|_| scanning),
+                    window,
+                    cx,
+                )
+            } else {
+                identity::placeholder(ART, cx)
             };
             let name = c.root.name.clone();
             let row = identity_row(
@@ -414,25 +747,14 @@ impl LibraryPanel {
                 &m,
             )
             .when(!c.online, |d| d.opacity(0.45))
-            .when_some(status.filter(|_| scanning), |d, status| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(crate::theme::size::LABEL))
-                        .text_color(m.text_faint)
-                        .child(if status.starts_with("Reading") {
-                            "Reading"
-                        } else {
-                            "Scanning"
-                        }),
-                )
-            })
             .when_some(tip, |d, tip| {
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             });
+            let row = self.reorderable(row, Item::Collection(id), name.clone(), cx);
+            let movable = self.movable(Item::Collection(id), cx);
             let row =
                 Self::opens(row, &self.router, view.clone()).context_menu(move |menu, _, _| {
-                    let (b, c) = (this.clone(), this.clone());
+                    let (b, c, rename) = (this.clone(), this.clone(), this.clone());
                     let folder = path.clone();
                     let name = name.clone();
                     let r = router.clone();
@@ -446,6 +768,12 @@ impl LibraryPanel {
                                 Router::open(&r, destination, false, w, cx)
                             }),
                         )
+                        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
+                            let _ =
+                                rename.update(cx, |s, cx| s.rename(Subject::Collection(id), w, cx));
+                        }));
+                    let menu = Self::order_items(menu, b.clone(), Item::Collection(id), movable)
+                        .separator()
                         .item(PopupMenuItem::new("Appearance…").on_click(move |_, w, cx| {
                             Editor::open(Subject::Collection(id), name.clone().into(), w, cx)
                         }))
@@ -466,8 +794,9 @@ impl LibraryPanel {
                 });
             rows.push(row.into_any_element());
         }
-        let playlists = self.render_playlists(location, rows.len(), window, cx);
-        rows.extend(playlists);
+        if !self.state.playlists_first {
+            rows.extend(self.render_playlists(location, rows.len(), window, cx));
+        }
         rows
     }
     /// A section heading: its chevron collapses the section, the heading
@@ -492,16 +821,21 @@ impl LibraryPanel {
                 cx.stop_propagation();
                 w.dispatch_action(Box::new(action.clone()), cx);
             });
-        section_row(
-            title.into(),
-            title.into(),
-            open,
-            selected,
-            &m,
-            move |_, cx| {
-                let _ = toggle.update(cx, |s, cx| s.set_closed(section, open, cx));
-            },
-            add,
+        self.reorderable(
+            section_row(
+                title.into(),
+                title.into(),
+                open,
+                selected,
+                &m,
+                move |_, cx| {
+                    let _ = toggle.update(cx, |s, cx| s.set_closed(section, open, cx));
+                },
+                add,
+            ),
+            Item::Group(section),
+            title.to_owned(),
+            cx,
         )
         .mt(px(crate::theme::metrics().section))
         .on_click(move |e, w, cx| {
@@ -541,46 +875,24 @@ impl LibraryPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let m = *materials(cx);
-        let playlists = self.catalog.read(cx).playlists.clone();
+        let mut playlists = self.catalog.read(cx).playlists.clone();
+        order_by(&mut playlists, &self.state.playlists, |p| p.id);
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
             ("New Playlist", crate::shell::NewPlaylist),
             cx,
         )];
-        if self.playlists_closed {
+        if self.state.playlists_closed {
             return rows;
         }
         for p in playlists {
             let id = p.id;
             let selected = location == Some(Location::Playlist(id));
-            if let Some((_, input)) = self.renaming.as_ref().filter(|(r, _)| *r == id) {
-                // The label gives way to the name field; the identity stays.
-                let art = self.identity(Subject::Playlist(id), first + rows.len(), window, cx);
-                rows.push(
-                    h_flex()
-                        .h(px(crate::theme::metrics().art_row))
-                        .pl(px(EDGE))
-                        .pr(px(EDGE - 4.))
-                        .gap(px(6.))
-                        .flex_shrink_0()
-                        .items_center()
-                        .key_context("LocationBar")
-                        .on_action(cx.listener(|s, _: &crate::location::CancelEdit, w, cx| {
-                            if s.renaming.take().is_some() {
-                                s.focus.focus(w, cx);
-                                cx.notify();
-                            }
-                        }))
-                        .child(art.mr(px(4.)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(input).xsmall().aria_label("Playlist name")),
-                        )
-                        .into_any_element(),
-                );
+            if let Some(edit) =
+                self.name_editor(Subject::Playlist(id), first + rows.len(), window, cx)
+            {
+                rows.push(edit);
                 continue;
             }
             let row = identity_row(
@@ -597,6 +909,8 @@ impl LibraryPanel {
             );
             let this = cx.weak_entity();
             let name = p.name.clone();
+            let row = self.reorderable(row, Item::Playlist(id), name.clone(), cx);
+            let movable = self.movable(Item::Playlist(id), cx);
             rows.push(
                 playlist_target(
                     Self::opens(row, &self.router, Location::Playlist(id)),
@@ -611,9 +925,14 @@ impl LibraryPanel {
                     let this = this.clone();
                     let menu = playlist_playback(menu, id, catalog.clone(), player.clone())
                         .separator()
-                        .item(PopupMenuItem::new("Rename").on_click(move |_, w, cx| {
-                            let _ = this.update(cx, |s, cx| s.rename_playlist(id, w, cx));
+                        .item(PopupMenuItem::new("Rename").on_click({
+                            let this = this.clone();
+                            move |_, w, cx| {
+                                let _ =
+                                    this.update(cx, |s, cx| s.rename(Subject::Playlist(id), w, cx));
+                            }
                         }));
+                    let menu = Self::order_items(menu, this, Item::Playlist(id), movable);
                     playlist_editing(menu, &name, id, catalog.clone(), w, cx)
                 })
                 .into_any_element(),
@@ -913,6 +1232,31 @@ mod tests {
             serde_json::to_value(LibraryState::default()).unwrap(),
             serde_json::json!({})
         );
+    }
+
+    #[test]
+    fn saved_sidebar_order_survives_additions_and_deletions() {
+        let ids = super::move_to(&[4, 2, 1], [1, 2, 3].into_iter(), 3, (2, false));
+        assert_eq!(ids, [3, 2, 1]);
+        // The edge the insertion line shows is where the item lands, in
+        // either direction.
+        let moved = |from, to| super::move_to(&[], [1, 2, 3].into_iter(), from, to);
+        assert_eq!(moved(1, (2, true)), [2, 1, 3]);
+        assert_eq!(moved(1, (2, false)), [1, 2, 3]);
+        assert_eq!(moved(3, (1, false)), [3, 1, 2]);
+        assert_eq!(moved(3, (2, true)), [1, 2, 3]);
+        assert_eq!(moved(1, (3, true)), [2, 3, 1]);
+        let state = LibraryState {
+            collections: ids,
+            playlists_first: true,
+            ..Default::default()
+        };
+        let restored: LibraryState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        let mut current = [1, 2, 3, 7];
+        super::order_by(&mut current, &restored.collections, |id| *id);
+        assert!(restored.playlists_first);
+        assert_eq!(current, [3, 2, 1, 7]);
     }
 
     #[test]

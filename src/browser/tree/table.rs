@@ -518,10 +518,24 @@ impl TableDelegate for TreeTable {
             return cell;
         };
         match row {
-            TreeRow::Message { depth, text, .. } => cell
+            TreeRow::Message {
+                depth,
+                text,
+                loading,
+                ..
+            } => cell
                 .pl(px((*depth).min(10) as f32 * INDENT + MESSAGE_INSET))
                 .text_color(m.text_faint)
-                .child(div().truncate().child(text.clone())),
+                .map(|cell| {
+                    if *loading {
+                        cell.child(crate::activity::Activity::running(
+                            ("tree-loading", index),
+                            "Loading folder",
+                        ))
+                    } else {
+                        cell.child(div().truncate().child(text.clone()))
+                    }
+                }),
             TreeRow::Released { .. } => cell,
             TreeRow::Node {
                 node,
@@ -601,9 +615,9 @@ impl TableDelegate for TreeTable {
                             .flex_shrink_0()
                             .pl(px(crate::theme::size::GAP))
                             .pr(px(crate::theme::size::GAP))
-                            .text_size(px(crate::theme::size::TEXT_SMALL))
+                            .text_size(px(crate::theme::size::text_small()))
                             .text_color(m.text_faint)
-                            .font_features(crate::theme::tabular())
+                            .font_features(crate::theme::number_features())
                             .child(extent)
                     }))
             }

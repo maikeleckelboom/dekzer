@@ -1,7 +1,9 @@
 //! Column and viewport behavior shared by the browser's virtualized tables.
 use super::layout::Pin;
 use super::*;
-use gpui_kit::component::{FocusableExt as _, Size, table::DataTable};
+use gpui_kit::component::{
+    ElementExt as _, FocusableExt as _, Size, scroll::Scrollbar, table::DataTable,
+};
 
 #[derive(Default)]
 pub(crate) struct ColumnInteraction {
@@ -27,22 +29,31 @@ pub(crate) fn managed_table<D: TableDelegate>(
         .sortable(false)
 }
 
-pub(crate) fn browser_table<D: TableDelegate>(
+pub(crate) fn browser_table<D: TableColumns>(
     state: &Entity<TableState<D>>,
     height: f32,
+    heading: Pixels,
     label: &'static str,
-) -> DataTable<D> {
-    DataTable::new(state)
+    cx: &App,
+) -> Div {
+    let table = DataTable::new(state)
         .accessibility_label(label)
         .focus_ring(false)
         .fixed_cols_border(false)
         .bordered(false)
         .stripe(false)
-        .header_row_height(px(crate::theme::metrics().heading))
-        .with_size(Size::Size(px(height)))
+        .header_row_height(heading)
+        .scrollbar_visible(false, true)
+        .with_size(Size::Size(px(height)));
+    let scrollbar = Scrollbar::vertical(&state.read(cx).vertical_scroll_handle).max_fps(60);
+    let state = state.clone();
+    let rows = div().child(table).on_prepaint(move |bounds, w, cx| {
+        fit_columns(&state, f32::from(bounds.size.width).floor(), w, cx);
+    });
+    rows_with_scrollbar(rows, scrollbar, heading)
 }
 
-pub(crate) fn fit_columns<D: TableColumns>(
+fn fit_columns<D: TableColumns>(
     table: &Entity<TableState<D>>,
     width: f32,
     window: &mut Window,

@@ -89,6 +89,9 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     if ($element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) {
         $states[$label].selected = $p.Current.IsSelected
     }
+    if ($element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$p)) {
+        $states[$label].toggle = $p.Current.ToggleState.ToString()
+    }
 }
 $states | ConvertTo-Json -Depth 5
 """

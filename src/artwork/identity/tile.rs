@@ -51,6 +51,30 @@ pub fn unavailable(size: f32, cx: &App) -> Div {
     )
 }
 
+/// A library or shelf tile. Once a scan is visible it owns the tile's
+/// contents, including when the tile material is translucent.
+pub fn browsing_tile(
+    subject: Subject,
+    size: f32,
+    status: Option<crate::catalog::ScanStatus>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    if let Subject::Collection(id) = subject
+        && let Some(status) = status.filter(|s| *s != crate::catalog::ScanStatus::Waiting)
+        && let Some(indicator) = status
+            .activity(("collection-scan", id as u64))
+            .when_revealed(window, cx)
+    {
+        return placeholder(size, cx)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(indicator);
+    }
+    tile(subject, size, window, cx)
+}
+
 /// `subject`'s identity, `size` logical pixels square.
 pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> Div {
     let m = *materials(cx);

@@ -37,7 +37,7 @@ use scrub::Press;
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.waveform",
-    minimum_content: size(256., 108.),
+    minimum_content: |_| size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,
     home: Home::Main,
@@ -634,6 +634,9 @@ impl Waveform {
     /// surface's viewport counts from their start.
     /// The panel's waveform continues the panel's surface.
     fn surface(&self, track: &WaveTrack, cx: &App) -> Surface {
+        let m = materials(cx);
+        self.texture
+            .set_background_opacity(if m.canvas.a < 1. { 0 } else { 255 });
         let reach = track.navigable.clone();
         let viewport = self.position.viewport;
         Surface {
@@ -644,7 +647,10 @@ impl Waveform {
                 ..viewport
             },
             playable: reach,
-            background: crate::theme::display_code(materials(cx).canvas),
+            background: crate::theme::display_code(m.canvas),
+            light: m.light,
+            intensity: m.waveform_intensity,
+            translucent: m.canvas.a < 1.,
         }
     }
 
@@ -714,9 +720,9 @@ impl Waveform {
             })
         } else if coverage.pending > 0 {
             Some(if coverage.approximate > 0 {
-                "Refining waveform"
+                REFINING
             } else {
-                "Loading detail"
+                LOADING_DETAIL
             })
         } else {
             None
@@ -880,9 +886,13 @@ impl Waveform {
     }
 }
 
+/// Detail on its way: shown as an indicator, named by its tooltip.
+const LOADING_DETAIL: &str = "Loading detail";
+const REFINING: &str = "Refining waveform";
+
 impl Waveform {
-    /// The visible span, which edits as a zoom, the display's status, and
-    /// a way back to following playback while the listener inspects.
+    /// The display's status, a way back to following playback while the
+    /// listener inspects, and the visible span, which edits as a zoom.
     fn header(
         &mut self,
         context: super::header::HeaderContext,
@@ -891,7 +901,7 @@ impl Waveform {
         let material = *materials(cx);
         let track = self.player.read(cx).wave_track()?;
         let seconds = self.position.viewport.span / f64::from(track.source.rate);
-        let title = format!("{} visible", zoom::duration_label(seconds));
+        let title = zoom::scale_label(seconds);
         let status = if self.player.read(cx).overview_unprepared() {
             Some("No prepared waveform")
         } else if self.texture.unavailable() {
@@ -902,10 +912,14 @@ impl Waveform {
             self.coverage
         };
         let inspecting = self.position.inspecting.is_some() && !self.grabbed();
+        // Work in progress is an indicator; a limit or a failure keeps its words.
+        let (notice, working) = match status {
+            Some(status @ (LOADING_DETAIL | REFINING)) => (None, Some(status)),
+            status => (status, None),
+        };
         Some(
             super::header::controls()
-                .child(self.zoom_control(title, cx))
-                .child(match status {
+                .child(match notice {
                     Some(status) => context.detail(status, &material),
                     None => context.space(),
                 })
@@ -920,7 +934,18 @@ impl Waveform {
                                 cx.notify();
                             })),
                     )
-                }),
+                })
+                // Detail work has a place of its own beside the span, so
+                // nothing in the header moves when it starts or ends.
+                .child(match working {
+                    Some(label) => crate::activity::Activity::running("waveform-detail", label)
+                        .into_any_element(),
+                    None => div()
+                        .size(px(crate::activity::SIZE))
+                        .flex_shrink_0()
+                        .into_any_element(),
+                })
+                .child(self.zoom_control(title, cx)),
         )
     }
 }
