@@ -143,6 +143,12 @@ def journey(exe, test_exe, output):
         # 4. The chip keeps the release, then follows playback again.
         click(app, "Following, keep this release")
         wait_for(app, "Pinned, follow playback")
+        click(app, "Dekzer menu")
+        click(app, "Undo Change Artwork Association")
+        wait_for(app, "Following, keep this release")
+        click(app, "Dekzer menu")
+        click(app, "Redo Change Artwork Association")
+        wait_for(app, "Pinned, follow playback")
         click(app, "Pinned, follow playback")
         wait_for(app, "Following, keep this release")
 

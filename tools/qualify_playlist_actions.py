@@ -9,11 +9,11 @@ import subprocess
 import sys
 import traceback
 
-from capture_interface import control_rects, press
+from capture_interface import control_rects, modified_key, press
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, profile, wait_for
-from qualify_spectrum import click_control, screenshot
+from qualify_spectrum import click_control, screenshot, user32
 
 
 def contents(db, name):
@@ -57,7 +57,10 @@ def journey(exe, test_exe, output):
             press(hwnd, 0x0D)
             click(process, "New Playlist…")
             wait_for(process, "Playlist name")
-            press(hwnd, 0x1B)
+            press(hwnd, 0x23)  # End collapses the selected default name.
+            user32.SendMessageW(hwnd, 0x0102, ord("Q"), 1)
+            modified_key(hwnd, 0x11, ord("Z"))
+            press(hwnd, 0x0D)
             until(lambda: contents(db, "Live Set") == full, message="the whole release in authored order")
         finally:
             close(process)
@@ -88,12 +91,45 @@ def journey(exe, test_exe, output):
             click(process, "Evening Session", role="MenuItem")
             until(lambda: contents(db, "Evening Session") == original + full + programs[1],
                   message="every playlist occurrence in authored order")
+            def occurrences():
+                return db.execute("SELECT e.id,e.track_id,e.position,e.added_at FROM playlist_entries e "
+                                  "JOIN playlists p ON p.id=e.playlist_id WHERE p.name='Evening Session' "
+                                  "ORDER BY e.position,e.id").fetchall()
+            saved = occurrences()
+            click(process, "Dekzer menu")
+            click(process, "Undo Add to Playlist")
+            until(lambda: contents(db, "Evening Session") == original, message="undo the complete append")
+            click(process, "Dekzer menu")
+            click(process, "Redo Add to Playlist")
+            until(lambda: occurrences() == saved, message="restore every playlist occurrence with its ID")
+            # A second writer changes the first appended occurrence. Undo will
+            # reach it after attempting to remove later rows in this transaction.
+            entry, _, _, added_at = saved[len(original)]
+            with closing(sqlite3.connect(database)) as peer:
+                peer.execute("UPDATE playlist_entries SET added_at=? WHERE id=?", (added_at + 1, entry))
+                peer.commit()
+                concurrent = occurrences()
+                click(process, "Dekzer menu")
+                click(process, "Undo Add to Playlist")
+                wait_for(process, "This item has changed since the edit.")
+                assert occurrences() == concurrent
+                click(process, "Dekzer menu")
+                wait_for(process, "Skip Failed Undo")
+                press(hwnd, 0x1B)
+                peer.execute("UPDATE playlist_entries SET added_at=? WHERE id=?", (added_at, entry))
+                peer.commit()
+            click(process, "Dekzer menu")
+            click(process, "Undo Add to Playlist")
+            until(lambda: contents(db, "Evening Session") == original, message="retry after conflict")
+            click(process, "Dekzer menu")
+            click(process, "Redo Add to Playlist")
+            until(lambda: occurrences() == saved, message="redo after conflict")
             assert contents(db, "Live Set") == full + programs[1]
         finally:
             close(process)
     (output / "result.json").write_text(json.dumps(dict(desktop=desktop, release_tracks=len(full),
         cd_tracks=len(programs[1]), combined_entries=len(original + full + programs[1]),
-        filtered=True, sorted=True, original_preserved=True), indent=2), encoding="utf-8")
+        filtered=True, sorted=True, original_preserved=True, local_text_undo=True, bulk_redo_preserved_ids=True, concurrent_change_rolled_back=True), indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

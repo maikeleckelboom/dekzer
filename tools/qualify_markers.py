@@ -293,6 +293,17 @@ def standalone(exe, output):
         click(app, "Save")
         moved = until(lambda: (r := saved_rows(db))[1][3] == expected and r[1], "the sampled playhead frame")
         assert moved[0] == rows[1][0]
+        wait_for(app, "Go to Kick enters")
+        control_rects(hwnd, ["Go to Kick enters"], focus=True)
+        modified_key(hwnd, 0x11, ord("Z"))
+        until(lambda: saved_rows(db)[1][3] == rows[1][3], "undo restoring the cue frame")
+        def kick_before_bass():
+            kick, bass = control_rects(hwnd, ["Go to Kick enters", "Go to Bass enters"])
+            return kick[1] < bass[1]
+        until(kick_before_bass, "the cue list to publish the reversed move")
+        click(app, "Dekzer menu")
+        click(app, "Redo Move Cue Point", role="MenuItem")
+        moved = until(lambda: (r := saved_rows(db)[1])[:4] == moved[:4] and r[4] > moved[4] and r, "redo restoring the moved cue by ID")
         activated = performance_counter()
         click(app, "Go to Kick enters")
         until(lambda: any(r[4] == expected for r in native.stage("cue_execute", activated)),
@@ -377,7 +388,7 @@ def standalone(exe, output):
         return node[0] == "split" and any(joined(child) for child in node[2])
 
     layout = layout_shape(output)
-    assert joined(layout), layout
+    assert joined(layout[0]), layout
     app = launch(exe, output)
     try:
         wait_for(app, "Go to Kick enters")
@@ -477,11 +488,15 @@ def quit_during_save(exe, output):
             # its transaction. Normal window close invokes the Quit barrier.
             until(cue_is_pinned, "the submitted edit to pin its CUE sheet")
             user32.SendMessageW(hwnd, 0x0010, 0, 0)
-            click(app, "Now Playing actions", timeout=2)
-            click(app, "Add Cue Point at Playhead", role="MenuItem", timeout=2)
+            wait_for(app, "Saving changes…", timeout=2)
+            # Replay the last cue click and the application New Playlist shortcut.
+            click_control(hwnd, add)
+            modified_key(hwnd, 0x11, ord("N"))
             assert cue_is_pinned() and not saved_rows(db_path), "Quit must wait for the pending edit"
             lock.rollback()
         assert app.wait(10) == 0
+        with closing(sqlite3.connect(db_path)) as db:
+            assert db.execute("SELECT COUNT(*) FROM playlists").fetchone()[0] == 0
         saved = saved_rows(db_path)
         assert len(saved) == 1 and saved[0][1:3] == ("Cue 1", 0xE7AB46), saved
     finally:

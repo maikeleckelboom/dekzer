@@ -75,6 +75,15 @@ def journey(exe, test_exe, output):
         # The first chapter is visible above the nested divider at the operating height.
         reference.play(process, ["Chapter 01"])
         wait_for(process, "Pause")
+        # reference.play selected Repeat All to keep the fixture running.
+        wait_for(process, "Repeat all")
+        click(process, "Dekzer menu")
+        click(process, "Undo Change Repeat")
+        wait_for(process, "Repeat off")
+        click(process, "Dekzer menu")
+        click(process, "Redo Change Repeat")
+        wait_for(process, "Repeat all")
+        checks["queue mode undo and redo during playback"] = reference.playing(hwnd)
         start = visible_tabs(hwnd)
         browser = tab(start, "Reference Library")
         point = center(browser)
@@ -94,10 +103,10 @@ def journey(exe, test_exe, output):
         click(process, "Queue History", role="MenuItem")
         wait_for(process, "Queue History", role="TabItem")
         click(process, "Dekzer menu")
-        click(process, "Undo Layout Change")
+        click(process, "Undo Open Panel")
         wait_for(process, "Open a Panel Here", role="Button")
-        click(process, "Open a Panel Here")
-        click(process, "Queue History", role="MenuItem")
+        click(process, "Dekzer menu")
+        click(process, "Redo Open Panel")
         wait_for(process, "Queue History", role="TabItem")
         opened = [t[0] for t in visible_tabs(hwnd)]
         checks["right dock opens without moving Queue"] = (
@@ -120,6 +129,18 @@ def journey(exe, test_exe, output):
         checks["restored tab order and geometry"] = geometry_matches(before, restored)
         checks["playing after toggles"] = reference.playing(hwnd)
 
+        # The split handle lies just to the left of the Waveform pane.
+        wave = tab(restored, "Waveform")
+        grip = W.POINT(wave[1] - round(2 * result["dpi"] / 96), wave[2] + wave[4] + 35)
+        reference.drag(hwnd, grip, [W.POINT(grip.x + i * 4, grip.y) for i in range(1, 21)])
+        resized = visible_tabs(hwnd)
+        assert tab(resized, "Waveform")[1] > wave[1] + 40, (wave, tab(resized, "Waveform"))
+        click(process, "Dekzer menu")
+        click(process, "Undo Resize Split")
+        checks["one undo reverses a continuous divider drag"] = geometry_matches(restored, visible_tabs(hwnd))
+        click(process, "Dekzer menu")
+        click(process, "Redo Resize Split")
+        checks["one redo restores the final divider sizes"] = geometry_matches(resized, visible_tabs(hwnd))
         tabs = visible_tabs(hwnd)
         queue = tab(tabs, "Queue")
         statistics = tab(tabs, "Listening Statistics")
@@ -138,7 +159,7 @@ def journey(exe, test_exe, output):
             tab(joined, "Queue")[2] == tab(joined, "Waveform")[2] and
             tab(joined, "Queue")[1] > tab(joined, "Waveform")[1])
         click(process, "Dekzer menu")
-        click(process, "Undo Layout Change")
+        click(process, "Undo Move Panel")
         checks["undo restores both groups"] = geometry_matches(tabs, visible_tabs(hwnd))
         tabs = visible_tabs(hwnd)
 

@@ -90,7 +90,8 @@ Rows run the full width of the sidebar and are square, like tabs. The selected r
 
 Menus carry what is specific to where they open. Apply this order: remove redundant actions, prefer direct manipulation, centralize what is global, group related secondary choices in a meaningful submenu, and keep important contextual actions at the top level.
 
-- The **Application menu** in the leading corner provides commands for opening folders and files, adding music, new playlist, New Music Browser Tab, a **Panels** submenu with every other panel type, Reopen Closed Panel, Undo Layout Change, Restore Default Layout, **Settings…**, **Audio Output…** (Settings at its Audio page), Hide to Tray and Quit. Close to Tray is a Window preference in Settings.
+- The **Application menu** in the leading corner provides commands for opening folders and files, adding music, new playlist, New Music Browser Tab, a **Panels** submenu with every other panel type, Reopen Closed Panel, descriptive Undo and Redo actions, Restore Default Layout, **Settings…**, **Audio Output…** (Settings at its Audio page), Hide to Tray and Quit. Close to Tray is a Window preference in Settings.
+- Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z act on the session editing history. Text editors handle local undo while focused. Browser mouse buttons retain Back and Forward. [Transactional editing](transactional-editing.md)
 - **Tab menu**: the instance's own actions only, such as Duplicate Tab, Rename Tab…, Copy Address and Close Tab. Arranging is direct, so split and stacking commands are not menu entries.
 - **Music Browser panel menu**: play and queue what the browser shows, a **Go** submenu (Back, Forward, Up, and stepping between CDs or releases, each with its shortcut), then actions on the place itself such as Refresh or Rescan. Tab commands stay on the tab.
 - **Row menus**: the row's actions. Clicking a row or pressing Enter opens it, so navigation menus begin with Open in New Tab and Open Beside.
