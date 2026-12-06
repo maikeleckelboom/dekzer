@@ -840,6 +840,7 @@ impl Render for Player {
             .size(px(play_size))
             .p_0()
             .rounded_full()
+            .bg(m.text)
             .icon(
                 Icon::default()
                     .path(if play_will_pause {
