@@ -649,7 +649,7 @@ impl Waveform {
             playable: reach,
             background: crate::theme::display_code(m.canvas),
             light: m.light,
-            intensity: m.waveform_intensity,
+            intensity: 1.0,
             translucent: m.canvas.a < 1.,
         }
     }

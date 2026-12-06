@@ -1211,7 +1211,7 @@ fn strip_surface(
         viewport,
         background: crate::theme::display_code(m.transport),
         light: m.light,
-        intensity: m.waveform_intensity,
+        intensity: 1.0,
         translucent: m.transport.a < 1.,
     }
 }

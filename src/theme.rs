@@ -56,7 +56,6 @@ pub struct Materials {
     pub warning: Hsla,
     pub wave: Wave,
     pub light: bool,
-    pub waveform_intensity: f64,
 }
 
 /// The waveform keeps its own colors so it never tints the interface. Its
@@ -101,7 +100,6 @@ impl Materials {
             danger: hex(0xe5675f),
             warning: hex(0xd8ad5c),
             light: false,
-            waveform_intensity: 1.0,
             wave: Wave {
                 cursor: hex(0xf1f1f3),
             },
