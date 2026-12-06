@@ -84,12 +84,6 @@ impl PlayerGeometry {
         let play = metrics.control + 6.;
         let artwork = metrics.art_row + 8.;
         let bottom_inset = (metrics.section - 4.) / 2.;
-        // In the stacked deck, the seek row's invisible hit area already adds
-        // space below the clocks. Give the play disc clearance above it.
-        let top_inset = match timeline {
-            Timeline::Slider => bottom_inset.max(8.),
-            Timeline::Waveform => bottom_inset,
-        };
         let clock_line = (crate::theme::size::text_small() * 1.3).ceil();
         let scope = 24.;
         let transport = match timeline {
@@ -100,7 +94,12 @@ impl PlayerGeometry {
             .ceil()
             .max(IDENTITY_ACTION);
         let metadata = title_row + 2. + clock_line;
-        let controls = top_inset + artwork.max(metadata).max(transport) + bottom_inset;
+        let content_height = artwork.max(metadata).max(transport);
+        // Leave one play-disc radius above the transport. A taller identity
+        // row already supplies part of that space by centering the transport.
+        let centered_space = (content_height - transport) / 2.;
+        let top_inset = (play / 2. - centered_space).max(bottom_inset);
+        let controls = top_inset + content_height + bottom_inset;
         Self {
             play,
             artwork,

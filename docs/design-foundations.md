@@ -33,7 +33,7 @@ Standard is the default density. It is generous enough for long listening sessio
 | Library rows led by an identity | `metrics().art_row` | 40 |
 | Standard control | `metrics().control` | 30 |
 | Icon button in a toolbar or header | `metrics().icon_button` | 30 |
-| Player bar with the seek slider, including its divider | Play button, timeline row, density insets | 78 |
+| Player bar with the seek slider, including its divider | Play button, timeline row, density insets | 88 |
 | Icons | `ICON`, `ICON_SMALL` | 16, 14 |
 | Content inset, group gap, section gap | `INSET`, `GAP`, `SECTION` | 12, 8, 16 |
 | Controls, rows and selection | `radius()` | 6 |
@@ -161,7 +161,7 @@ Listening, Library preparation and Analysis are reference arrangements of the sa
 
 The full-width player centers Shuffle, Previous, Play, Next and Repeat between two equally flexible side regions. At the leading edge, activating the artwork reveals a docked reader for the playing release. An open booklet keeps its page. A following panel supplies the reader when the release is not already open, and a new reader opens in the central workspace. The cover menu offers Full Window explicitly. The title locates the playing track or playlist occurrence, and the release name opens its music page. The cover menu and Now Playing actions retain the other destinations.
 
-The shell and player derive the controls’ height from the play disc, the active typography, the timeline row and density insets. Both clocks stay on one line and reserve the width of the longest time in their scope in tabular figures. On narrow windows the bar reduces gaps and shortens the master control. Metadata ellipsizes within its own region. The saved overview height is a preference applied above the controls’ operating minimum.
+The shell and player derive the controls’ height from the play disc, the active typography, the timeline row and density insets. Both timeline views reserve at least one Play-button radius between the top divider and the disc. Both clocks stay on one line and reserve the width of the longest time in their scope in tabular figures. On narrow windows the bar reduces gaps and shortens the master control. Metadata ellipsizes within its own region. The saved overview height is a preference applied above the controls’ operating minimum.
 
 The seek slider is the default. **Show Overview Waveform** in the timeline menu or Settings → Playback switches to a resizable full-width waveform. Both representations use the same authored position, duration and scrub gesture. A fixed-size icon beside the clocks shows a note for Track and a highlighted disc for the whole program. Its accessible name identifies the effective scope. The tooltip names the next perspective. Expanding offers Album, Disc, Full CD, Full Recording or Full Program as appropriate. Returning offers Track. Alt+W and the timeline menu also switch scope. In the program view, chapter widths follow authored durations. Hover reveals each chapter’s title and time range, and a quiet tint identifies the current chapter.
 

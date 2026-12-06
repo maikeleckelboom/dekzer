@@ -73,9 +73,9 @@ def journey(exe, out):
             assert abs((2 * play["x"] + play["width"]) - (2 * slot["x"] + slot["width"])) <= 3
             assert all(r["height"] <= 22 * notes["dpi"] / 96 for r in clocks)
             assert "1:17:45" in clocks[1]["name"] or value(hwnd, clocks[1]["name"]).endswith("1:17:45")
+            clearance = play["y"] - slot["y"]
+            assert clearance >= play["height"] / 2 - 1, (label, clearance, play)
             if label == "compact-slider":
-                clearance = (play["y"] - slot["y"]) * 96 / notes["dpi"]
-                assert clearance >= 8, clearance
                 scope = accessibility(hwnd, ["Track scope"])["Track scope"]
                 assert not scope["enabled"] and scope["toggle"] == "Off", scope
             notes[label] = dict(slot=slot, play=play, clocks=clocks)

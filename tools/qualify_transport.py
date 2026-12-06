@@ -204,8 +204,11 @@ def journey(exe, test_exe, output):
         click(process, "Go to release Live Set")
         checks["Release link opens the playing release"] = bool(wait(lambda: control(hwnd, "Artwork of Live Set")) and playing(hwnd))
 
-        # The timeline's menu shows the overview waveform; playback goes on.
+        # Keep both representation switches inside this CD, including on slow
+        # UI Automation runs where navigating artwork uses the rest of its tail.
         bar = control(hwnd, SLIDER)
+        click_control(hwnd, screen(bar["x"] + bar["width"] * .1, bar["y"] + bar["height"] / 2))
+        assert wait(lambda: (p := position(hwnd)) and p[1] == disc[1] and abs(p[0] - .1 * p[1]) <= 3)
         choose(process, hwnd, screen(bar["x"] + bar["width"] * 0.3, bar["y"] + bar["height"] / 2), TOGGLE)
         checks["The timeline menu shows the overview waveform"] = bool(wait(lambda: control(hwnd, SLIDER) is None))
         checks["Playback continues while the waveform is shown"] = playing(hwnd)
