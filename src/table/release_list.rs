@@ -217,13 +217,13 @@ fn surface_at(
     let list_width = page.width - side.unwrap_or_default();
     let width = (list_width - viewport::scrollbar_gutter()).max(px(1.));
     let table = &browser.table;
-    let scroll = browser.release_scroll.clone();
     let scope: Vec<_> = browser
         .disc_choices()
         .iter()
         .map(|c| (c.number, c.current))
         .collect();
     let d = table.read(cx).delegate();
+    let scroll = d.scroll.clone();
     let measured = d
         .release_layout
         .intro

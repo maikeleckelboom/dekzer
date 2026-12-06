@@ -845,6 +845,9 @@ impl Disc {
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
             crate::table::Heading::Album(totals) => {
+                let title: SharedString = self.release_title().to_owned().into();
+                let label = StyledText::new(title.clone());
+                let layout = label.layout().clone();
                 let mut credit = Vec::new();
                 if let Some(artist) = self.album_artist() {
                     credit.push(artist.to_owned());
@@ -854,6 +857,7 @@ impl Disc {
                 }
                 block.child(
                     h_flex()
+                        .relative()
                         .h(px(row * crate::table::RELEASE_ROWS as f32))
                         .w_full()
                         .min_w_0()
@@ -873,7 +877,7 @@ impl Disc {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_size(px(size::text()))
                                         .text_color(playback.title_color(m.text, m.accent))
-                                        .child(self.release_title().to_owned()),
+                                        .child(label),
                                 )
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
@@ -898,6 +902,24 @@ impl Disc {
                                     totals.duration,
                                     totals.complete,
                                 )),
+                        )
+                        // Use the text GPUI actually laid out, including ellipsis.
+                        .child(
+                            container_query(move |_, _, _| {
+                                div().id("release-title-tooltip").size_full().when(
+                                    layout.text() != title.as_ref(),
+                                    |d| {
+                                        d.tooltip(move |w, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                title.clone(),
+                                            )
+                                            .build(w, cx)
+                                        })
+                                    },
+                                )
+                            })
+                            .absolute()
+                            .inset_0(),
                         ),
                 )
             }
