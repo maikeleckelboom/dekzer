@@ -787,15 +787,30 @@ impl Shell {
         cx.notify();
     }
 
-    /// Show the playing release's artwork in an Artwork panel following
-    /// playback, else a new one. Panels examining a release keep their subject.
+    /// Reopen the current release where the listener is reading it, preserving
+    /// its page and association. Otherwise use a following panel or open one.
     fn show_playing_artwork_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use panels::artwork::Association;
-        let following = self
-            .artwork_panels(cx)
-            .into_iter()
-            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
-        if let Some(panel) = self.reveal_artwork(following, window, cx) {
+        let Some(track) = self.services.player.read(cx).status.track.as_deref() else {
+            return;
+        };
+        let member = self
+            .services
+            .catalog
+            .read(cx)
+            .playing_disc(track)
+            .map(|d| d.album);
+        let candidates = self.artwork_panels(cx);
+        let showing = candidates
+            .iter()
+            .filter(|(panel, _)| panel.read(cx).viewer.read(cx).shows_track(track, member))
+            .min_by_key(|(_, pane)| !self.is_displayed(pane, cx));
+        let target = showing.or_else(|| {
+            candidates
+                .iter()
+                .find(|(panel, _)| panel.read(cx).association() == Association::Following)
+        });
+        if let Some(panel) = self.reveal_artwork(target.cloned(), window, cx) {
             let viewer = panel.read(cx).viewer.clone();
             viewer.read(cx).focus_handle().focus(window, cx);
         }

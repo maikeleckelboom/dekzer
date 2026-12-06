@@ -98,7 +98,7 @@ def journey(exe, output):
         # The empty panel offers an add pad where the first cue will appear.
         click(app, "Add cue at playhead", role="Button")
         first = until(lambda: rows() or None, "a persistent playhead cue point")[0]
-        click(app, "Full CD scope")
+        click(app, "Track scope")
         left, width = native.bounds()
         # Another source file, with its own frame zero and a different rate.
         x = round(left + width * 24 / 60)
@@ -129,7 +129,7 @@ def journey(exe, output):
         saved = until(lambda: (r := rows()) and r[1][1] == "Break" and r[1], "the edited cue point")
         assert saved == (second[0], "Break", 0xE159AA, second[3] + 150, second[4] + 1), saved
         wait_for(app, "Play Break")
-        click(app, "Full CD scope")
+        click(app, "Track scope")
         wait_for(app, "Full CD · 2 cues")
         wait_for(app, "Play Cue 1")
         screenshot(hwnd, output / "full-cd.webp", attempts=3)

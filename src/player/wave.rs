@@ -409,16 +409,16 @@ impl Player {
         }
     }
     pub(super) fn overview(&self) -> Option<Overview> {
-        self.status
-            .track
-            .as_ref()
-            .and_then(|t| Overview::for_track(t, self.program.as_deref()))
+        let track = self.status.track.as_deref()?;
+        let mut scope = Overview::for_track(track, self.program.as_deref())?;
+        scope.enabled &= self.segment.is_some();
+        Some(scope)
     }
     fn full_cd_available(&self) -> bool {
         self.overview().is_some_and(|overview| overview.enabled)
     }
     pub(super) fn disc_view(&self) -> bool {
-        self.full_cd && self.segment.is_some() && self.full_cd_available()
+        self.full_cd && self.full_cd_available()
     }
     pub(crate) fn set_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
         if self.full_cd == full_cd || !self.full_cd_available() {
@@ -833,7 +833,8 @@ impl Player {
                 .size(px(15.))
                 .text_color(if full { m.accent } else { m.text_faint }),
             )
-            .accessibility_label(format!("{label} scope"))
+            .accessibility_id("timeline-scope")
+            .accessibility_label(format!("{} scope", if full { label } else { "Track" }))
             .tooltip(tip)
             .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
     }

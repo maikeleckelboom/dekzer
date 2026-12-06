@@ -370,6 +370,22 @@ impl ArtworkViewer {
         self.subject.as_ref()
     }
 
+    pub fn shows_track(
+        &self,
+        track: &crate::library::Track,
+        member: Option<crate::store::AlbumId>,
+    ) -> bool {
+        if let Some(member) = member {
+            return self.subject() == Some(&Subject::Catalog(member))
+                || self
+                    .edition
+                    .as_ref()
+                    .is_some_and(|e| e.gallery.discs.iter().any(|d| d.member == member));
+        }
+        matches!(&self.request, Some(Request::Track { track: previous, .. })
+            if crate::collection::DiscId::of(previous).contains(track))
+    }
+
     /// The release and image shown, to show again.
     pub fn pin(&self) -> Option<Pin> {
         Some(Pin {

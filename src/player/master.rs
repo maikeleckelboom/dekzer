@@ -111,6 +111,7 @@ impl Render for MasterFader {
             .group("volume")
             .role(Role::Slider)
             .aria_label("Volume")
+            .aria_description("Right-click to inspect left and right sample peaks.")
             .aria_value(value.clone())
             .track_focus(&self.focus)
             .absolute()
@@ -179,6 +180,7 @@ impl Render for MasterFader {
                     cx.stop_propagation();
                 }
             }));
+        let meter = self.meter.downgrade();
         h_flex()
             .w_full()
             .gap(px(8.))
@@ -193,7 +195,16 @@ impl Render for MasterFader {
                     .flex()
                     .items_center()
                     .child(self.meter.clone())
-                    .child(slider),
+                    .child(slider)
+                    .context_menu(move |menu, _, cx| {
+                        let Some(meter) = meter.upgrade() else {
+                            return menu;
+                        };
+                        let [left, right] = meter.read(cx).sample_peaks();
+                        menu.label("Sample peak snapshot")
+                            .label(format!("Left  {left:.1} dBFS"))
+                            .label(format!("Right  {right:.1} dBFS"))
+                    }),
             )
     }
 }

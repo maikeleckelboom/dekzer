@@ -77,6 +77,11 @@ impl LevelMeter {
         }
     }
 
+    /// Stereo sample peaks in dBFS from the last observed measurement window.
+    pub fn sample_peaks(&self) -> [f32; 2] {
+        self.measured.peak.map(dbfs)
+    }
+
     /// What the display shows, at the precision it can show it. Movement
     /// below this precision never repaints.
     fn appearance(&self) -> [[i32; 4]; 2] {

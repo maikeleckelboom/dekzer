@@ -18,7 +18,7 @@ import traceback
 from ctypes import wintypes as W
 from pathlib import Path
 
-from capture_interface import hover, modified_key
+from capture_interface import accessibility, hover, modified_key
 from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing, powershell,
                                           press, resize, seed, workspaces)
 from private_desktop import run
@@ -108,15 +108,20 @@ def journey(exe, test_exe, output):
         track = wait(lambda: position(hwnd))
         notes["track"] = track
 
-        scope_before = control(hwnd, "Full CD scope")
+        scope_before = control(hwnd, "Track scope")
+        before_state = accessibility(hwnd, ["Track scope"]).get("Track scope", {})
+        checks["Track scope is announced and unpressed"] = before_state.get("enabled") and before_state.get("toggle") == "Off"
         # The whole CD: the slider's length becomes the program's.
         modified_key(hwnd, 0x12, ord("W"))
         disc = wait(lambda: (p := position(hwnd)) and p[1] > (track or (0, 0))[1] + 10 and p)
         notes["disc"] = disc
         checks["Alt+W shows the whole CD on the slider"] = bool(disc)
-        checks["The scope switch reports the whole CD"] = control(hwnd, "Full CD scope") is not None
+        after_state = accessibility(hwnd, ["Full CD scope"]).get("Full CD scope", {})
+        notes["scope"] = [before_state, after_state]
+        checks["Full CD scope is announced and pressed"] = after_state.get("enabled") and after_state.get("toggle") == "On"
         scope_after = control(hwnd, "Full CD scope")
-        checks["Scope retains its bounds"] = scope_before == scope_after and bool(scope_after)
+        checks["Scope retains its bounds"] = bool(scope_before and scope_after and all(
+            scope_before[key] == scope_after[key] for key in ("x", "y", "width", "height")))
         capture(hwnd, output / "slider-disc.png")
         pause = control(hwnd, "Pause")
         hover(hwnd, pause["x"] + pause["width"] // 2, pause["y"] + pause["height"] // 2)
@@ -172,6 +177,13 @@ def journey(exe, test_exe, output):
         notes["signal"] = [value(hwnd, "Master output " + channel) for channel in ("left", "right")]
         checks["Both meter lanes measure signal"] = all(
             re.match(r"-?\d+\.\d+ dBFS sample peak", reading or "") for reading in notes["signal"])
+        right_click(hwnd, level_point(0.7))
+        wait_for(process, "Sample peak snapshot")
+        readings = [r["name"] for r in named_controls(hwnd) if re.fullmatch(r"(Left|Right)\s+-?\d+\.\d+ dBFS", r["name"])]
+        notes["inspected_peaks"] = readings
+        checks["Inspecting both sample peaks preserves gain"] = len(readings) == 2 and value(hwnd, "Volume") == adjusted
+        capture(hwnd, output / "sample-peaks.png")
+        press(hwnd, 0x1b)
         assert focus(hwnd, "Mute")
         press(hwnd, 0x20)
         checks["Space on Mute keeps playback running"] = bool(wait(lambda: control(hwnd, "Unmute")) and playing(hwnd))
@@ -182,11 +194,12 @@ def journey(exe, test_exe, output):
         press(hwnd, 0x0d)
         checks["Enter restores previous gain"] = bool(wait(lambda: value(hwnd, "Volume") == adjusted) and playing(hwnd))
 
-        assert focus(hwnd, "View playing artwork")
+        assert focus(hwnd, "Show playing artwork in panel")
         press(hwnd, 0x20)
-        wait_for(process, "Exit Full Window", timeout=5)
-        press(hwnd, 0x1b)
-        checks["Artwork closes back to playback"] = bool(wait(lambda: not control(hwnd, "Exit Full Window")) and playing(hwnd))
+        wait_for(process, "Following, keep this release")
+        checks["Artwork opens beside the playing transport"] = bool(control(hwnd, SLIDER) and playing(hwnd)
+                                                                      and not control(hwnd, "Exit Full Window"))
+        capture(hwnd, output / "docked-artwork.png")
         click(process, "Go to Playing Track")
         click(process, "Go to release Live Set")
         checks["Release link opens the playing release"] = bool(wait(lambda: control(hwnd, "Artwork of Live Set")) and playing(hwnd))

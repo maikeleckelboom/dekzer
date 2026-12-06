@@ -88,9 +88,9 @@ impl Overview {
     pub fn unavailable_tip(self, reason: Option<&str>, checking: bool) -> String {
         let label = self.label;
         match reason {
-            Some(reason) => format!("{label} waveform unavailable · {reason}"),
-            None if checking => format!("Checking {label} waveform availability"),
-            None => format!("{label} waveform unavailable"),
+            Some(reason) => format!("{label} timeline unavailable · {reason}"),
+            None if checking => format!("Checking {label} timeline availability"),
+            None => format!("{label} timeline unavailable"),
         }
     }
 }

@@ -35,7 +35,7 @@ impl Player {
             .group("playing-artwork")
             .relative()
             .when(active, |art| {
-                let label = "View playing artwork";
+                let label = "Show playing artwork in panel";
                 art.role(Role::Button)
                     .child(
                         div()
@@ -60,7 +60,7 @@ impl Player {
                     .cursor_pointer()
                     .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
                     .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(PlayerEvent::ShowArtwork { full_window: true });
+                        cx.emit(PlayerEvent::ShowArtwork { full_window: false });
                     }))
             });
         // The artwork's own menu: the way back to the recording, and ways to

@@ -2,7 +2,7 @@
 examines, returns to the playing release and keeps a release, and the
 now-playing cover's artwork actions, on a private Windows desktop.
 
-The cover's menu opens an Artwork panel that follows the paused release.
+The cover opens an Artwork panel that follows the paused release.
 Turning to a booklet page keeps that page through the next track, Return to
 Playing travels back to the front cover, and the chip keeps the release and
 follows playback again. The cover's menu then shows the artwork in the full
@@ -55,7 +55,7 @@ def constrained_layout(exe, profile, saved, output):
 
             buttons = [transport(label) for label in ("Shuffle ", "Previous", "Play", "Next", "Repeat ")]
             timeline = [transport(label) for label in ("Elapsed ", "Playback position", "Duration ")]
-            master = [transport(label) for label in ("Full CD scope", "Unmute")]
+            master = [transport(label) for label in ("Track scope", "Unmute")]
             for lane in (buttons + master, timeline + master):
                 for a, b in zip(lane, lane[1:]):
                     assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)
@@ -113,10 +113,8 @@ def journey(exe, test_exe, output):
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
 
-        # 1. The cover's menu shows the playing release in a following panel.
-        _, cover = wait_for(app, "View playing artwork")
-        right_click(hwnd, cover)
-        click(app, "Show in Artwork Panel")
+        # 1. The cover reveals the following panel beside the workspace.
+        click(app, "Show playing artwork in panel")
         wait_for(app, "Following, keep this release", timeout=30)
         expect_position(hwnd, 1, "the following panel starts at the front cover")
         print_window(hwnd).save(output / "following.png")
@@ -127,6 +125,9 @@ def journey(exe, test_exe, output):
         press(hwnd, VK_NEXT)
         expect_position(hwnd, 2, "Page Down turns to the first booklet page")
         wait_for(app, "Return to Playing")
+        click(app, "Show playing artwork in panel")
+        wait_for(app, "Return to Playing")
+        expect_position(hwnd, 2, "reopening the cover keeps the examined booklet page")
         click(app, "Next")
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
@@ -147,7 +148,7 @@ def journey(exe, test_exe, output):
 
         # 5. The cover's menu shows the artwork in the full window. The
         # right-click helper turns its point into window coordinates in place.
-        _, cover = wait_for(app, "View playing artwork")
+        _, cover = wait_for(app, "Show playing artwork in panel")
         right_click(hwnd, cover)
         click(app, "Show Artwork in Full Window")
         wait_for(app, "Exit Full Window")
@@ -172,7 +173,7 @@ def journey(exe, test_exe, output):
         close(app)
     states = artwork_states(profile)
     exploring = [s["exploring"] for s in states if "exploring" in s]
-    assert exploring and exploring[0]["path"].endswith("booklet page 2.png"), states
+    assert len(states) == 1 and exploring and exploring[0]["path"].endswith("booklet page 2.png"), states
     result["saved"] = states
 
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))

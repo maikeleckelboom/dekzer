@@ -342,7 +342,7 @@ def measure(args):
         if activity:
             from capture_interface import control_rects
             (x, y, width, height), = control_rects(hwnd, ["Full CD scope"])
-            # The right edge stays beside master volume as the scope label changes.
+            # The scope icon keeps this footprint when the perspective changes.
             scope = W.POINT(x + width - round(6 * scale), y + height // 2)
         phases = [("activity" if activity else "steady", 25)]
         if args.exercise_resize or args.scenario in ("off", "two", "all"):

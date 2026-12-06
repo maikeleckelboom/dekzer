@@ -75,13 +75,21 @@ struct PlayerGeometry {
     clock_line: f32,
     scope: f32,
     controls: f32,
+    top_inset: f32,
+    bottom_inset: f32,
 }
 impl PlayerGeometry {
     fn new(timeline: Timeline) -> Self {
         let metrics = crate::theme::metrics();
         let play = metrics.control + 6.;
         let artwork = metrics.art_row + 8.;
-        let inset = (metrics.section - 4.) / 2.;
+        let bottom_inset = (metrics.section - 4.) / 2.;
+        // In the stacked deck, the seek row's invisible hit area already adds
+        // space below the clocks. Give the play disc clearance above it.
+        let top_inset = match timeline {
+            Timeline::Slider => bottom_inset.max(8.),
+            Timeline::Waveform => bottom_inset,
+        };
         let clock_line = (crate::theme::size::text_small() * 1.3).ceil();
         let scope = 24.;
         let transport = match timeline {
@@ -92,13 +100,15 @@ impl PlayerGeometry {
             .ceil()
             .max(IDENTITY_ACTION);
         let metadata = title_row + 2. + clock_line;
-        let controls = 2. * inset + artwork.max(metadata).max(transport);
+        let controls = top_inset + artwork.max(metadata).max(transport) + bottom_inset;
         Self {
             play,
             artwork,
             clock_line,
             scope,
             controls,
+            top_inset,
+            bottom_inset,
         }
     }
 }
@@ -1027,6 +1037,8 @@ impl Render for Player {
         let controls = h_flex()
             .w_full()
             .h(px(geometry.controls))
+            .pt(px(geometry.top_inset))
+            .pb(px(geometry.bottom_inset))
             .flex_shrink_0()
             .px(px(EDGE))
             .gap(px(if compact { 6. } else { 16. }))
