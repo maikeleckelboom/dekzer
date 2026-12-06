@@ -45,6 +45,7 @@ pub(crate) use wave::WaveTrack;
 const EDGE: f32 = 16.;
 const OVERVIEW_MIN_HEIGHT: f32 = 36.;
 const IDENTITY_ACTION: f32 = 22.;
+const METADATA_LINE_GAP: f32 = 2.;
 /// How the player shows where playback is. Both seek the same position,
 /// length and scope, by the same gesture, and switching interrupts nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +76,7 @@ struct PlayerGeometry {
     clock_line: f32,
     scope: f32,
     controls: f32,
-    top_inset: f32,
+    play_clearance: f32,
     bottom_inset: f32,
 }
 impl PlayerGeometry {
@@ -84,29 +85,29 @@ impl PlayerGeometry {
         let play = metrics.control + 6.;
         let artwork = metrics.art_row + 8.;
         let bottom_inset = (metrics.section - 4.) / 2.;
+        let play_clearance = (play / 3.).round();
         let clock_line = (crate::theme::size::text_small() * 1.3).ceil();
         let scope = 24.;
-        let transport = match timeline {
-            Timeline::Slider => play + 2. + clock_line.max(slider::HIT).max(scope),
-            Timeline::Waveform => play.max(clock_line).max(scope),
+        let deck_height = match timeline {
+            Timeline::Slider => {
+                play_clearance + play + 2. + clock_line.max(slider::HIT).max(scope) + bottom_inset
+            }
+            Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
         };
         let title_row = (crate::theme::size::title() * 1.25)
             .ceil()
             .max(IDENTITY_ACTION);
-        let metadata = title_row + 2. + clock_line;
-        let content_height = artwork.max(metadata).max(transport);
-        // Leave one play-disc radius above the transport. A taller identity
-        // row already supplies part of that space by centering the transport.
-        let centered_space = (content_height - transport) / 2.;
-        let top_inset = (play / 2. - centered_space).max(bottom_inset);
-        let controls = top_inset + content_height + bottom_inset;
+        let metadata = title_row + clock_line + 2. * METADATA_LINE_GAP;
+        // Center the side sections across the whole row. Only the stacked
+        // transport needs different insets above Play and below its clocks.
+        let controls = deck_height.max(artwork.max(metadata) + 2. * bottom_inset);
         Self {
             play,
             artwork,
             clock_line,
             scope,
             controls,
-            top_inset,
+            play_clearance,
             bottom_inset,
         }
     }
@@ -995,6 +996,8 @@ impl Render for Player {
         // framed by the elapsed time and the length.
         let deck = if slider {
             v_flex()
+                .pt(px(geometry.play_clearance))
+                .pb(px(geometry.bottom_inset))
                 .flex_shrink_0()
                 .w(relative(0.4))
                 .min_w(px(300.))
@@ -1036,8 +1039,6 @@ impl Render for Player {
         let controls = h_flex()
             .w_full()
             .h(px(geometry.controls))
-            .pt(px(geometry.top_inset))
-            .pb(px(geometry.bottom_inset))
             .flex_shrink_0()
             .px(px(EDGE))
             .gap(px(if compact { 6. } else { 16. }))

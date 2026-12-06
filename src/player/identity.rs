@@ -295,7 +295,9 @@ impl Player {
             .child(
                 v_flex()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(px(METADATA_LINE_GAP))
+                    // A little trailing leading centers the painted text beside the cover.
+                    .pb(px(METADATA_LINE_GAP))
                     .child(
                         h_flex()
                             .min_w_0()

@@ -74,8 +74,21 @@ def journey(exe, out):
             assert all(r["height"] <= 22 * notes["dpi"] / 96 for r in clocks)
             assert "1:17:45" in clocks[1]["name"] or value(hwnd, clocks[1]["name"]).endswith("1:17:45")
             clearance = play["y"] - slot["y"]
-            assert clearance >= play["height"] / 2 - 1, (label, clearance, play)
+            cover = rows["Show playing artwork in panel"]
+            meter = rows["Volume"]
+            title = rows["Go to Playing Track"]
+            credit = next(r for r in rows.values() if r["name"].startswith("Go to release "))
+
+            def center_y(control):
+                return control["y"] + control["height"] / 2
+            row_center = center_y(slot) + notes["dpi"] / 192 if label.endswith("slider") else center_y(play)
+            for item in (cover, meter):
+                assert abs(center_y(item) - row_center) <= 1, (label, item, row_center)
+            text_center = (title["y"] + credit["y"] + credit["height"]) / 2
+            assert abs(text_center - center_y(cover)) <= 2 * notes["dpi"] / 96, (label, title, credit, cover)
+            assert clearance >= play["height"] / 3 - 1, (label, clearance, play)
             if label == "compact-slider":
+                assert clearance <= play["height"] / 3 + 3, clearance
                 scope = accessibility(hwnd, ["Track scope"])["Track scope"]
                 assert not scope["enabled"] and scope["toggle"] == "Off", scope
             notes[label] = dict(slot=slot, play=play, clocks=clocks)

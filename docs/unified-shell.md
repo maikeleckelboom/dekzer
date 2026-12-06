@@ -69,7 +69,7 @@ Density changes vertical rhythm: rows, headers, controls and thumbnails. Horizon
 | `icon_button` | 26 | 30 | 32 |
 | `art_row` / `art` (identity rows in Library) | 34 / 24 | 40 / 28 | 46 / 32 |
 | `section` (vertical gap between list sections) | 14 | 18 | 22 |
-| Derived player height with the seek slider and standard type, including divider | 80 | 88 | 96 |
+| Derived player height with the seek slider and standard type, including divider | 75 | 82 | 89 |
 
 Standard is the default and keeps the previously approved geometry.
 
