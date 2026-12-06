@@ -5,47 +5,42 @@ use super::*;
 use crate::theme::Materials;
 
 /// The height that takes pointer input; the rail itself is thinner.
-pub(super) const HIT: f32 = 16.;
+pub(super) const HIT: f32 = 24.;
 /// The rail at rest, and under the pointer or while it is held: it
 /// thickens to say it can be taken, without moving its center.
 const RAIL: f32 = 3.;
 const RAIL_ACTIVE: f32 = 5.;
 const THUMB: f32 = 12.;
 
-/// The rail every transport slider shares, the seek slider's and the
-/// volume's: filled to `fraction` in `ink`, rounded, thickening while the
-/// pointer is over `group` or `held`. Callers add marks such as chapters.
-pub(super) fn rail(
-    group: &'static str,
-    fraction: f32,
-    ink: Hsla,
-    held: bool,
-    m: &Materials,
-) -> Div {
-    let at_rest = |d: Div, h: f32| d.top(px((HIT - h) / 2.)).h(px(h));
-    at_rest(
+fn rail_band(held: bool) -> Div {
+    let band = |d: Div, height: f32| d.top(px((HIT - height) / 2.)).h(px(height));
+    band(
         div().absolute().left_0().right_0(),
         if held { RAIL_ACTIVE } else { RAIL },
     )
-    .rounded_full()
-    .overflow_hidden()
-    .bg(m.control_hover)
-    .group_hover(group, |d| {
+    .group_hover("seek-slider", |d| {
         d.top(px((HIT - RAIL_ACTIVE) / 2.)).h(px(RAIL_ACTIVE))
     })
-    .child(
-        div()
-            .h_full()
-            .w(relative(fraction.clamp(0., 1.)))
-            .rounded_full()
-            .bg(ink)
-            .group_hover(group, |d| d.bg(m.text)),
-    )
+}
+
+fn rail(fraction: f32, ink: Hsla, held: bool, m: &Materials) -> Div {
+    rail_band(held)
+        .rounded_full()
+        .overflow_hidden()
+        .bg(m.control_hover)
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction.clamp(0., 1.)))
+                .rounded_full()
+                .bg(ink)
+                .group_hover("seek-slider", |d| d.bg(m.text)),
+        )
 }
 
 /// The thumb at `fraction` of a [`rail`]: shown while the pointer is over
-/// `group` or the slider is held, so a resting transport stays quiet.
-pub(super) fn thumb(group: &'static str, fraction: f32, held: bool, m: &Materials) -> Div {
+/// the slider or while it is held.
+fn thumb(fraction: f32, held: bool, m: &Materials) -> Div {
     div()
         .absolute()
         .top(px((HIT - THUMB) / 2.))
@@ -55,7 +50,9 @@ pub(super) fn thumb(group: &'static str, fraction: f32, held: bool, m: &Material
         .rounded_full()
         .bg(m.text)
         .shadow_sm()
-        .when(!held, |d| d.invisible().group_hover(group, |d| d.visible()))
+        .when(!held, |d| {
+            d.invisible().group_hover("seek-slider", |d| d.visible())
+        })
 }
 /// How far an arrow key moves playback.
 const STEP_SECONDS: f64 = 5.;
@@ -70,17 +67,10 @@ impl Player {
         let bounds = self.seek_bounds.clone();
         let listener = cx.weak_entity();
         let menu_player = cx.weak_entity();
-        // Showing a whole program, the rail parts at each chapter, so the
-        // larger scope reads at a glance.
-        let chapters: Vec<f32> = match self.program.as_deref() {
-            Some(p) if self.disc_view() && p.duration > 0 => p
-                .segments
-                .iter()
-                .skip(1)
-                .map(|s| (s.time.start as f64 / p.duration as f64) as f32)
-                .collect(),
-            _ => Vec::new(),
-        };
+        let program = self
+            .program
+            .as_ref()
+            .filter(|p| self.disc_view() && p.duration > 0);
         let shown = shown.clamp(0., 1.) as f32;
         let ink = if grabbed { m.text } else { m.text_muted };
         div()
@@ -105,23 +95,41 @@ impl Player {
                 .absolute()
                 .size_full(),
             )
-            .child(
-                rail("seek-slider", shown, ink, grabbed, &m).children(chapters.into_iter().map(
-                    |at| {
+            .child(rail(shown, ink, grabbed, &m))
+            .when_some(program, |mut surface, p| {
+                // Chapter hits tile the same continuous axis as the rail. All
+                // pointer gestures still bubble to the single scrub owner.
+                for (i, segment) in p.segments.iter().enumerate() {
+                    let start = (segment.time.start as f64 / p.duration as f64) as f32;
+                    let width =
+                        ((segment.time.end - segment.time.start) as f64 / p.duration as f64) as f32;
+                    let program = p.clone();
+                    surface = surface.child(
                         div()
+                            .id(("seek-chapter", i))
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(relative(at))
-                            .ml(px(-1.))
-                            .w(px(2.))
-                            .bg(m.transport)
-                    },
-                )),
-            )
+                            .left(relative(start))
+                            .w(relative(width))
+                            .child(
+                                rail_band(grabbed)
+                                    .when(Some(i) == self.segment, |d| d.bg(m.accent.opacity(0.42)))
+                                    .when(i > 0, |d| d.border_l_1().border_color(m.transport)),
+                            )
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(program.segments[i].timeline_label()).build(w, cx)
+                            }),
+                    );
+                }
+                surface
+            })
+            .when(!active, |d| {
+                d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+            })
             .when(active, |d| {
                 d.cursor_pointer()
-                    .child(thumb("seek-slider", shown, grabbed, &m))
+                    .child(thumb(shown, grabbed, &m))
                     .focusable()
                     .tab_stop(true)
                     .focus_visible(|d| d.border_1().border_color(m.focus_line()))

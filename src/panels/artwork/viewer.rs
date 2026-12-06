@@ -53,6 +53,8 @@ pub(crate) const DEFAULT_INTERVAL: u64 = 10;
 /// Where a reader appears.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Chrome {
+    /// A temporary full-window reader opened from the player.
+    Player,
     /// In a Music Browser, in place of a release's tracks.
     Browser,
     /// In an Artwork panel, with its own title.
@@ -1039,6 +1041,9 @@ impl ArtworkViewer {
         match immersive.restore {
             Some(handle) => handle.focus(window, cx),
             None => self.focus.focus(window, cx),
+        }
+        if self.chrome == Chrome::Player {
+            cx.emit(ViewerEvent::Close);
         }
         cx.notify();
     }

@@ -197,7 +197,7 @@ const LAYOUT_VERSION: usize = 4;
 /// The player's height while it shows the overview waveform, which the
 /// listener can change. With the seek slider it is as tall as its controls.
 const PLAYER_HEIGHT: f32 = 140.;
-const PLAYER_MIN: f32 = 128.;
+const PLAYER_MIN: f32 = 64.;
 const PLAYER_MAX: f32 = 240.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
@@ -263,6 +263,7 @@ pub struct Shell {
     /// Where focus was when Settings opened, to return it there.
     settings_return: Option<FocusHandle>,
     player_height: f32,
+    playing_artwork: Option<(Entity<panels::artwork::ArtworkViewer>, Subscription)>,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
     quitting: bool,
@@ -396,7 +397,15 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
+        let mut presented = player.read(cx).presented_timeline();
         let subscriptions = vec![
+            cx.observe(&player, move |_: &mut Self, player, cx| {
+                let timeline = player.read(cx).presented_timeline();
+                if timeline != presented {
+                    presented = timeline;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| {
                 if let DockEvent::LayoutChanged = e {
                     s.layout_changed(w, cx)
@@ -457,21 +466,22 @@ impl Shell {
                 ) {
                     s.services.player.update(cx, |p, cx| p.refresh_cover(cx));
                 }
+                if matches!(e, CatalogEvent::PlayingDisc { .. }) {
+                    App::notify(cx, s.services.player.entity_id());
+                }
                 if let CatalogEvent::Notice(text) = e {
                     window.push_notification(text.clone(), cx);
                 }
             }),
             cx.subscribe_in(&player, window, |s: &mut Self, _, e, w, cx| match e {
                 PlayerEvent::Locate(track, context, dest) => {
-                    if let Some(browser) = s.browser(cx) {
-                        s.reveal_active_browser(w, cx);
-                        browser.update(cx, |b, cx| b.locate(track.clone(), *context, *dest, w, cx));
-                    } else {
-                        w.push_notification("Open a Music Browser to show this track.", cx);
-                    }
+                    let browser = s.ensure_browser(w, cx);
+                    s.reveal_active_browser(w, cx);
+                    browser.update(cx, |b, cx| b.locate(track.clone(), *context, *dest, w, cx));
                 }
-                PlayerEvent::ShowArtwork { full_window } => {
-                    s.show_playing_artwork(*full_window, w, cx)
+                PlayerEvent::ShowArtwork { full_window: true } => s.view_playing_artwork(w, cx),
+                PlayerEvent::ShowArtwork { full_window: false } => {
+                    s.show_playing_artwork_panel(w, cx)
                 }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
                     Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
@@ -504,6 +514,7 @@ impl Shell {
                     s.update_system(cx);
                     s.schedule_save(cx);
                 }
+                PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
                     let pane = s.open_panel(&crate::player::markers::TYPE, None, w, cx);
@@ -515,11 +526,7 @@ impl Shell {
                 PlayerEvent::Notice(text) => {
                     w.push_notification(text.clone(), cx);
                 }
-                // The player's height follows its timeline.
-                PlayerEvent::TimelineChanged => {
-                    cx.notify();
-                    s.schedule_save(cx);
-                }
+                PlayerEvent::TimelineChanged => s.schedule_save(cx),
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
@@ -562,6 +569,7 @@ impl Shell {
             settings: None,
             settings_return: None,
             closed: workspace.closed,
+            playing_artwork: None,
             player_height: workspace
                 .player_height
                 .unwrap_or(PLAYER_HEIGHT)
@@ -746,15 +754,42 @@ impl Shell {
             panel.update(cx, |p, cx| p.pin(pin, cx));
         }
     }
+    /// Borrow the window for the shared artwork reader. Closing releases the
+    /// reader and its workers without adding a panel or changing browser history.
+    fn view_playing_artwork(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use panels::artwork::{ArtworkViewer, Chrome, ViewerEvent};
+        let Some(track) = self.services.player.read(cx).status.track.clone() else {
+            return;
+        };
+        let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Player, &self.services.catalog, cx));
+        let subscription = cx.subscribe_in(&viewer, w, |s, _, e, w, cx| {
+            match e {
+                ViewerEvent::Close => {}
+                ViewerEvent::ShowInPanel(pin) => s.show_artwork(pin.clone(), w, cx),
+                ViewerEvent::Browse(location) => panels::Router::open(
+                    &s.services.router,
+                    panels::Destination::View(location.clone()),
+                    false,
+                    w,
+                    cx,
+                ),
+                _ => return,
+            }
+            s.playing_artwork = None;
+            cx.notify();
+        });
+        viewer.update(cx, |v, cx| {
+            v.set_presented(true, cx);
+            v.follow_track(track, cx);
+            v.enter_immersive(w, cx);
+        });
+        self.playing_artwork = Some((viewer, subscription));
+        cx.notify();
+    }
+
     /// Show the playing release's artwork in an Artwork panel following
-    /// playback, else a new one, optionally in the full-window view. A panel
-    /// keeping or examining a release is left as it is.
-    fn show_playing_artwork(
-        &mut self,
-        full_window: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// playback, else a new one. Panels examining a release keep their subject.
+    fn show_playing_artwork_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use panels::artwork::Association;
         let following = self
             .artwork_panels(cx)
@@ -762,11 +797,7 @@ impl Shell {
             .find(|(panel, _)| panel.read(cx).association() == Association::Following);
         if let Some(panel) = self.reveal_artwork(following, window, cx) {
             let viewer = panel.read(cx).viewer.clone();
-            if full_window {
-                viewer.update(cx, |v, cx| v.enter_immersive(window, cx));
-            } else {
-                viewer.read(cx).focus_handle().focus(window, cx);
-            }
+            viewer.read(cx).focus_handle().focus(window, cx);
         }
     }
     /// The Artwork panels, in workspace order, with their panes.
@@ -1415,7 +1446,7 @@ impl Shell {
                 .map(|p| p.read(cx).id)
         });
         Profile {
-            volume: p.saved_volume(),
+            volume: p.saved_volume(cx),
             output: self.output_policy.clone(),
             full_cd: p.full_cd,
             timeline: p.timeline(),
@@ -1877,12 +1908,12 @@ impl Render for Shell {
         }
         let m = *materials(cx);
         let resizable =
-            self.services.player.read(cx).timeline() == crate::player::Timeline::Waveform;
-        let player_height = if resizable {
-            self.player_height
-        } else {
-            crate::theme::metrics().transport
-        };
+            self.services.player.read(cx).presented_timeline() == crate::player::Timeline::Waveform;
+        let player_height = self
+            .services
+            .player
+            .read(cx)
+            .allocated_height(self.player_height);
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
@@ -2149,7 +2180,9 @@ impl Render for Shell {
             )
             .child(
                 div()
-                    .id("player")
+                    .id("player-slot")
+                    .role(Role::Group)
+                    .aria_label("Player bar")
                     .h(px(player_height))
                     .flex_shrink_0()
                     .relative()
@@ -2172,6 +2205,9 @@ impl Render for Shell {
                         )
                     }),
             )
+            .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
+                shell.child(div().absolute().inset_0().child(viewer.clone()))
+            })
     }
 }
 

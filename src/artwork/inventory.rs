@@ -2,12 +2,12 @@
 //! browsing never starts an inventory or hashes a collection.
 use crate::{
     collection::{Discs, Shelf},
-    discovery, library,
+    library,
     release::artwork::Scope,
     store::{AlbumId, Store},
 };
-use anyhow::{Context, Result, bail, ensure};
-use std::{cell::Cell, path::Path};
+use anyhow::{Context, Result, ensure};
+use std::path::Path;
 
 /// Use the same enriched tracks, program deduplication and release grouping as
 /// direct browsing. Reject a partial musical scope before interpreting its artwork.
@@ -70,60 +70,7 @@ fn observe_release(
     recursive: bool,
     active: &dyn Fn() -> bool,
 ) -> Result<(DirectRelease, Vec<std::sync::Arc<crate::collection::Disc>>)> {
-    let root = std::path::absolute(root)?;
-    let mut tracks = Vec::new();
-    let mut issue = None;
-    let mut notices = Vec::new();
-    let folders = Cell::new(0);
-    let entries = Cell::new(0);
-    let exhausted = Cell::new(false);
-    let alive = || active() && !exhausted.get();
-    discovery::scan_with(
-        &root,
-        recursive,
-        None,
-        &alive,
-        &mut |batch| {
-            if let Some(path) = batch.incomplete.first().or(batch.failed_sheets.first()) {
-                issue.get_or_insert_with(|| {
-                    format!("Incomplete musical structure at {}", path.display())
-                });
-            }
-            for (index, track) in batch.rows {
-                if index >= library::GROUPED_FILES {
-                    exhausted.set(true);
-                    return false;
-                }
-                if index == tracks.len() {
-                    tracks.push(track)
-                } else {
-                    tracks[index] = track
-                }
-            }
-            true
-        },
-        &mut |folder| {
-            folders.set(folders.get() + 1);
-            if folders.get() > 256 {
-                exhausted.set(true);
-                bail!("Too many folders for one release");
-            }
-            let listing = library::browse_while(folder, || {
-                entries.set(entries.get() + 1);
-                if entries.get() > 65_536 {
-                    exhausted.set(true);
-                }
-                alive()
-            })?;
-            notices.extend(listing.notices.iter().take(256 - notices.len()).cloned());
-            Ok(listing)
-        },
-    );
-    ensure!(alive(), "Release discovery canceled or over budget");
-    if let Some(issue) = issue {
-        bail!(issue)
-    }
-    let discs = Discs::group(tracks.iter().flatten(), &root);
+    let (discs, notices) = Discs::inspect_folder(root, recursive, active)?;
     let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
         Shelf::Release(r) => Some(r.discs.clone()),
         Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),

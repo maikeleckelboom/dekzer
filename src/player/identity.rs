@@ -1,0 +1,311 @@
+use super::*;
+
+impl Player {
+    pub(super) fn identity(
+        &self,
+        geometry: &PlayerGeometry,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let s = &self.status;
+        let active = s.track.is_some();
+        let m = *materials(cx);
+        let art_size = geometry.artwork;
+        let art = match &self.cover {
+            Some(cover) => div()
+                .size(px(art_size))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .rounded(px(crate::theme::size::radius()))
+                .child(img(cover.clone()).size_full().object_fit(ObjectFit::Cover)),
+            None => crate::artwork::absent_cover(art_size, crate::theme::size::radius(), cx),
+        };
+
+        use crate::browser::Destination;
+        let disc_context = self
+            .playing_entry()
+            .map_or_default(|entry| entry.disc_context);
+        let occurrence = self
+            .playing_entry()
+            .and_then(|entry| entry.playlist_occurrence);
+        let playing_destination = Destination::Current(occurrence);
+        let art = art
+            .overflow_hidden()
+            .id("playing-artwork")
+            .group("playing-artwork")
+            .relative()
+            .when(active, |art| {
+                let label = "View playing artwork";
+                art.role(Role::Button)
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(black().opacity(0.45))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .invisible()
+                            .group_hover("playing-artwork", |d| d.visible())
+                            .child(
+                                Icon::new(IconName::Images)
+                                    .size(px(18.))
+                                    .text_color(white()),
+                            ),
+                    )
+                    .aria_label(label)
+                    .tab_index(0)
+                    .key_context("PanelIconButton")
+                    .focus_visible(|d| d.border_1().border_color(m.accent))
+                    .cursor_pointer()
+                    .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(PlayerEvent::ShowArtwork { full_window: true });
+                    }))
+            });
+        // The artwork's own menu: the way back to the recording, and ways to
+        // look at the release's artwork.
+        let art = match s.track.clone() {
+            Some(track) => {
+                let player = cx.entity();
+                art.context_menu(move |menu, _, _| {
+                    let locate = player.clone();
+                    let track = track.clone();
+                    let menu = menu
+                        .item(PopupMenuItem::new("Go to Playing Track").on_click(
+                            move |_, _, cx| {
+                                locate.update(cx, |_, cx| {
+                                    cx.emit(PlayerEvent::Locate(
+                                        track.clone(),
+                                        disc_context,
+                                        playing_destination,
+                                    ))
+                                });
+                            },
+                        ))
+                        .separator();
+                    artwork_items(menu, &player)
+                })
+                .into_any_element()
+            }
+            None => art.into_any_element(),
+        };
+        let reveal_menu = s.track.clone().map(|track| {
+            let player = cx.entity();
+            let source = self.queue.source.clone();
+            let entry = self
+                .playing_entry()
+                .filter(|entry| entry.disc_context.allows(&entry.track))
+                .cloned();
+            Button::new("now-playing-menu")
+                .key_context("PanelIconButton")
+                .ghost()
+                .xsmall()
+                .size(px(IDENTITY_ACTION))
+                .icon(
+                    Icon::new(IconName::Ellipsis)
+                        .size(px(16.))
+                        .text_color(m.text_faint),
+                )
+                .accessibility_label("Now Playing actions")
+                .tooltip("Now Playing actions")
+                .dropdown_menu(move |menu, _, cx| {
+                    let menu = Player::marker_menu(&player, menu, None, cx);
+                    let menu = menu.when_some(source.as_ref(), |menu, label| {
+                        menu.item(PopupMenuItem::label(format!("Started from {label}")))
+                            .separator()
+                    });
+                    let menu = reveal_items(menu, &player, &track, disc_context, occurrence)
+                        .when_some(entry.clone(), |menu, entry| {
+                            let player = player.clone();
+                            menu.item(PopupMenuItem::new("Continue This CD").on_click(
+                                move |_, _, cx| {
+                                    player.update(cx, |_, cx| {
+                                        cx.emit(PlayerEvent::ContinueCd(entry.clone()))
+                                    });
+                                },
+                            ))
+                        });
+                    artwork_items(menu.separator(), &player)
+                })
+        });
+
+        let now = self.now_playing();
+        let title = now
+            .as_ref()
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| "Nothing playing".into());
+        let title = div()
+            .id("now-playing-title")
+            .min_w_0()
+            .mr(px(4.))
+            .truncate()
+            .text_size(px(crate::theme::size::title()))
+            .line_height(relative(1.25))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(m.text)
+            .when_some(s.track.clone(), |d, track| {
+                let tip = format!("{title} · Go to Playing Track");
+                d.role(Role::Link)
+                    .aria_label("Go to Playing Track")
+                    .aria_description(title.clone())
+                    .key_context("PanelIconButton")
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .focus_visible(|d| d.underline().text_color(m.accent))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PlayerEvent::Locate(
+                            track.clone(),
+                            disc_context,
+                            playing_destination,
+                        ))
+                    }))
+            })
+            .child(title);
+        let release = self
+            .catalog
+            .upgrade()
+            .and_then(|catalog| {
+                let disc = catalog.read(cx).playing_disc(s.track.as_deref()?)?;
+                Some(
+                    disc.release
+                        .as_ref()
+                        .map_or_else(|| disc.title.clone(), |r| r.title.clone()),
+                )
+            })
+            .or_else(|| now.as_ref().map(|n| n.album.clone()))
+            .filter(|name| !name.trim().is_empty());
+        let waiting = s.playing
+            && !s.output_advancing
+            && matches!(
+                s.output.phase,
+                crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
+            );
+        let note = s.error.as_deref().or(if waiting {
+            Some("Waiting for audio output · Settings → Audio")
+        } else if s.scrub.is_some() {
+            Some("Scrubbing")
+        } else if !active {
+            Some("Double-click a track to start listening")
+        } else {
+            None
+        });
+        let subtitle = h_flex()
+            .min_w_0()
+            .gap(px(4.))
+            .items_center()
+            .text_size(px(crate::theme::size::text_small()))
+            .line_height(px(geometry.clock_line))
+            .text_color(if s.error.is_some() {
+                m.danger
+            } else {
+                m.text_muted
+            });
+        let subtitle = if let Some(note) = note {
+            subtitle.child(div().truncate().child(note.to_owned()))
+        } else {
+            let artist = now
+                .as_ref()
+                .map(|n| n.artist.clone())
+                .filter(|name| !name.is_empty());
+            let separator = artist.is_some() && release.is_some();
+            let format = (artist.is_none() && release.is_none())
+                .then(|| s.track.as_ref().map(|t| t.format()))
+                .flatten();
+            subtitle
+                .when_some(artist.or(format), |row, name| {
+                    row.child(
+                        div()
+                            .id("playing-credit")
+                            .min_w_0()
+                            .truncate()
+                            .child(name.clone())
+                            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
+                    )
+                })
+                .when(separator, |row| row.child("·"))
+                .when_some(release.zip(s.track.clone()), |row, (name, track)| {
+                    let tip = format!("{name} · Go to Release");
+                    row.child(
+                        div()
+                            .id("playing-release")
+                            .role(Role::Link)
+                            .aria_label(format!("Go to release {name}"))
+                            .tab_index(0)
+                            .key_context("PanelIconButton")
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .focus_visible(|d| d.underline().text_color(m.accent))
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(PlayerEvent::Locate(
+                                    track.clone(),
+                                    disc_context,
+                                    Destination::Release,
+                                ))
+                            }))
+                            .child(name),
+                    )
+                })
+        };
+
+        let favorite = s.track.clone().map(|track| {
+            let liked = self.favorite;
+            let label = if liked {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            };
+            Button::new("now-playing-favorite")
+                .key_context("PanelIconButton")
+                .ghost()
+                .xsmall()
+                .size(px(IDENTITY_ACTION))
+                .icon(if liked {
+                    Icon::default()
+                        .path(crate::assets::HEART_FILL)
+                        .size(px(16.))
+                        .text_color(m.accent)
+                } else {
+                    Icon::new(IconName::Heart)
+                        .size(px(16.))
+                        .text_color(m.text_faint)
+                })
+                .accessibility_label(label)
+                .toggled(liked)
+                .tooltip(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(PlayerEvent::ToggleFavorite(track.clone()))
+                }))
+        });
+
+        // The recording: artwork, title with its Favorite and actions, and
+        // where it comes from.
+        h_flex()
+            .flex_1()
+            .flex_basis(px(0.))
+            .min_w_0()
+            .gap(px(if compact { 6. } else { 14. }))
+            .items_center()
+            .child(art)
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .items_center()
+                            .child(title)
+                            .children(favorite)
+                            .children(reveal_menu),
+                    )
+                    .child(subtitle),
+            )
+    }
+}

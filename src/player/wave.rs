@@ -325,6 +325,7 @@ impl Player {
         if self.generation != generation {
             return;
         }
+        let previous_timeline = self.presented_timeline();
         let structural = matches!(
             event,
             Update::Program(_) | Update::NoOverview(_) | Update::Changed | Update::Failed(_)
@@ -394,6 +395,7 @@ impl Player {
             }
         }
         if self.visible {
+            let structural = structural || self.presented_timeline() != previous_timeline;
             cx.emit(if structural {
                 PlayerEvent::WaveChanged
             } else {
@@ -799,35 +801,41 @@ impl Player {
             .or_else(|| self.program.as_ref()?.limitation.as_deref())
     }
 
-    /// The scope switch beside the volume: shown for a recording that belongs
-    /// to a larger program, lit while the timeline shows all of it.
-    pub(super) fn scope_toggle(&self, m: &Materials, cx: &Context<Self>) -> Option<AnyElement> {
-        let overview = self.overview()?;
+    /// One slot in either perspective, including while program membership resolves.
+    pub(super) fn scope_toggle(&self, size: f32, m: &Materials, cx: &Context<Self>) -> Button {
+        let overview = self.overview();
         let full = self.disc_view();
-        let label = overview.label;
-        let tip = if !overview.enabled {
-            overview.unavailable_tip(self.scope_reason(), self.program.is_none())
-        } else if full {
-            format!("Showing the {label} · Show Track · Alt+W")
-        } else {
-            format!("Show the {label} · Alt+W")
+        let enabled = overview.is_some_and(|o| o.enabled);
+        let label = overview.map_or("Track", |o| o.label);
+        let tip = match overview {
+            None => "Track timeline".to_owned(),
+            Some(o) if !enabled => format!(
+                "Track timeline · {}",
+                o.unavailable_tip(self.scope_reason(), self.program.is_none())
+            ),
+            Some(_) if full => format!("{label} timeline · Show Track · Alt+W"),
+            Some(_) => format!("Track timeline · Show {label} · Alt+W"),
         };
-        let button = Button::new("timeline-scope")
+        Button::new("timeline-scope")
             .ghost()
             .xsmall()
-            .h(px(crate::theme::metrics().icon_button))
+            .size(px(size))
+            .p_0()
+            .key_context("PanelIconButton")
             .toggled(full)
-            .disabled(!overview.enabled)
+            .disabled(!enabled)
             .icon(
-                Icon::new(IconName::Disc3)
-                    .size(px(crate::theme::size::ICON))
-                    .text_color(if full { m.accent } else { m.text_faint }),
+                Icon::new(if full {
+                    IconName::Disc3
+                } else {
+                    IconName::Music
+                })
+                .size(px(15.))
+                .text_color(if full { m.accent } else { m.text_faint }),
             )
-            .when(full, |b| b.label(label))
             .accessibility_label(format!("{label} scope"))
             .tooltip(tip)
-            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)));
-        Some(button.into_any_element())
+            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
     }
 
     /// The timeline's own menu: its scope and how it is drawn.
@@ -1043,13 +1051,7 @@ impl Player {
                     image.cues.clear();
                 }
                 if full {
-                    let mut label = s.track.title.clone();
-                    if let Some(n) = s.track.display_number() {
-                        label = format!("{n:02} · {label}");
-                    }
-                    if !s.source.available {
-                        label.push_str(" · Source file unavailable");
-                    }
+                    let label = s.timeline_label();
                     part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
                     if i > 0 && viewport.first == 0. {
                         part = part.child(

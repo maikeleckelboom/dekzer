@@ -879,7 +879,7 @@ impl Render for ArtworkViewer {
                 (height, width)
             };
             let fits = match self.chrome {
-                Chrome::Browser => main >= 260.,
+                Chrome::Browser | Chrome::Player => main >= 260.,
                 Chrome::Panel => main >= 320. && cross >= 240.,
             };
             let strip = fits.then(|| self.strip_element(axis, window, cx)).flatten();

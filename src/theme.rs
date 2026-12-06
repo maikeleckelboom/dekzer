@@ -245,8 +245,6 @@ pub struct Metrics {
     pub art_row: f32,
     /// Space between sections of a list, such as Library's.
     pub section: f32,
-    /// The transport bar when it shows the seek slider.
-    pub transport: f32,
 }
 
 impl Metrics {
@@ -259,7 +257,6 @@ impl Metrics {
         icon_button: 26.,
         art_row: 34.,
         section: 14.,
-        transport: 64.,
     };
     pub const STANDARD: Self = Self {
         row: 32.,
@@ -270,7 +267,6 @@ impl Metrics {
         icon_button: 30.,
         art_row: 40.,
         section: 18.,
-        transport: 72.,
     };
     pub const COMFORTABLE: Self = Self {
         row: 38.,
@@ -281,7 +277,6 @@ impl Metrics {
         icon_button: 32.,
         art_row: 46.,
         section: 22.,
-        transport: 80.,
     };
 }
 
@@ -318,18 +313,21 @@ thread_local! {
 
 /// OpenType numeral metrics shared by durations, counts, levels and times.
 ///
-/// Rows and the player's clock ask for these on every frame, so they share
-/// one allocation.
+/// Table rows share the selected numeral features across frames.
 pub fn number_features() -> FontFeatures {
-    static TABULAR: std::sync::LazyLock<FontFeatures> =
-        std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
     static PROPORTIONAL: std::sync::LazyLock<FontFeatures> =
         std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("pnum".into(), 1)])));
     if PROPORTIONAL_FIGURES.get() {
         PROPORTIONAL.clone()
     } else {
-        TABULAR.clone()
+        tabular_figures()
     }
+}
+
+pub fn tabular_figures() -> FontFeatures {
+    static TABULAR: std::sync::LazyLock<FontFeatures> =
+        std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
+    TABULAR.clone()
 }
 
 /// `color` in the 8-bit sRGB display codes Waveform Native composes in, so

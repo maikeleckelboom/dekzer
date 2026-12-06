@@ -18,11 +18,11 @@ import traceback
 from ctypes import wintypes as W
 from pathlib import Path
 
-from capture_interface import modified_key
-from capture_reference_workspaces import (capture, focus, launch, named_controls, play, playing, powershell,
+from capture_interface import hover, modified_key
+from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing, powershell,
                                           press, resize, seed, workspaces)
 from private_desktop import run
-from qualify_music_browser import close, right_click, wait_for
+from qualify_music_browser import click, close, right_click, wait_for
 from qualify_spectrum import click_control
 
 user32 = C.windll.user32
@@ -42,14 +42,16 @@ if ($e -and $e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, 
 
 
 def seconds(text):
-    minutes, rest = text.split(":")
-    return int(minutes) * 60 + int(rest)
+    result = 0
+    for component in text.split(":"):
+        result = result * 60 + int(component)
+    return result
 
 
 def position(hwnd):
     """The slider's position and length in seconds."""
     text = value(hwnd, SLIDER)
-    match = re.fullmatch(r"(\d+:\d\d) of (\d+:\d\d)", text or "")
+    match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})", text or "")
     return (seconds(match[1]), seconds(match[2])) if match else None
 
 
@@ -99,24 +101,34 @@ def journey(exe, test_exe, output):
     process = launch(exe, profile, center, "native")
     try:
         hwnd, _ = wait_for(process, "Opening Notes", timeout=20)
-        resize(hwnd, 1440, 900)
+        notes["dpi"] = resize(hwnd, 1440, 900)
         time.sleep(0.8)
         notes["played"] = play(process, ["Chapter 05", "Chapter 02"])
         checks["Playback starts with the slider shown"] = bool(wait(lambda: playing(hwnd) and control(hwnd, SLIDER)))
         track = wait(lambda: position(hwnd))
         notes["track"] = track
 
+        scope_before = control(hwnd, "Full CD scope")
         # The whole CD: the slider's length becomes the program's.
         modified_key(hwnd, 0x12, ord("W"))
         disc = wait(lambda: (p := position(hwnd)) and p[1] > (track or (0, 0))[1] + 10 and p)
         notes["disc"] = disc
         checks["Alt+W shows the whole CD on the slider"] = bool(disc)
         checks["The scope switch reports the whole CD"] = control(hwnd, "Full CD scope") is not None
+        scope_after = control(hwnd, "Full CD scope")
+        checks["Scope retains its bounds"] = scope_before == scope_after and bool(scope_after)
         capture(hwnd, output / "slider-disc.png")
+        pause = control(hwnd, "Pause")
+        hover(hwnd, pause["x"] + pause["width"] // 2, pause["y"] + pause["height"] // 2)
+        time.sleep(0.9)
+        capture(hwnd, output / "play-tooltip.png")
 
         # A click at two fifths of the slider seeks there, leaving the rest of
         # the CD to play through the switches below.
         bar = control(hwnd, SLIDER)
+        hover(hwnd, bar["x"] + bar["width"] // 5, bar["y"] + bar["height"] // 2)
+        time.sleep(0.9)
+        capture(hwnd, output / "chapter-tooltip.png")
         target = screen(bar["x"] + bar["width"] * 0.4, bar["y"] + bar["height"] / 2)
         click_control(hwnd, target)
         clicked = wait(lambda: (p := position(hwnd)) and abs(p[0] - 0.4 * p[1]) <= 3 and p, timeout=4)
@@ -143,6 +155,41 @@ def journey(exe, test_exe, output):
                 muted and wait(lambda: value(hwnd, "Volume") == "5%" and control(hwnd, "Mute")))
         else:
             checks["Volume keys update gain and mute state"] = False
+
+        # Set gain through the rendered control. The stereo meters continue to
+        # describe the signal while the independent slider describes the setting.
+        def level_point(fraction):
+            return screen(level["x"] + fraction * level["width"], level["y"] + level["height"] / 2)
+
+        drag(hwnd, level_point(0.25), [level_point(n / 100) for n in range(30, 71, 5)])
+        gain = value(hwnd, "Volume")
+        checks["Dragging sets gain"] = gain is not None and abs(int(gain.rstrip("%")) - 70) <= 1
+        capture(hwnd, output / "gain-interaction.png")
+        point = level_point(0.7)
+        user32.SendMessageW(hwnd, 0x20a, 120 << 16, (point.y << 16) | (point.x & 0xffff))
+        adjusted = value(hwnd, "Volume")
+        checks["Wheel raises gain"] = int(adjusted.rstrip("%")) > int(gain.rstrip("%"))
+        notes["signal"] = [value(hwnd, "Master output " + channel) for channel in ("left", "right")]
+        checks["Both meter lanes measure signal"] = all(
+            re.match(r"-?\d+\.\d+ dBFS sample peak", reading or "") for reading in notes["signal"])
+        assert focus(hwnd, "Mute")
+        press(hwnd, 0x20)
+        checks["Space on Mute keeps playback running"] = bool(wait(lambda: control(hwnd, "Unmute")) and playing(hwnd))
+        notes["muted_signal"] = [value(hwnd, "Master output " + channel) for channel in ("left", "right")]
+        checks["Muting silences both measured lanes"] = all(
+            reading and reading.startswith("-inf dBFS sample peak") for reading in notes["muted_signal"])
+        assert focus(hwnd, "Unmute")
+        press(hwnd, 0x0d)
+        checks["Enter restores previous gain"] = bool(wait(lambda: value(hwnd, "Volume") == adjusted) and playing(hwnd))
+
+        assert focus(hwnd, "View playing artwork")
+        press(hwnd, 0x20)
+        wait_for(process, "Exit Full Window", timeout=5)
+        press(hwnd, 0x1b)
+        checks["Artwork closes back to playback"] = bool(wait(lambda: not control(hwnd, "Exit Full Window")) and playing(hwnd))
+        click(process, "Go to Playing Track")
+        click(process, "Go to release Live Set")
+        checks["Release link opens the playing release"] = bool(wait(lambda: control(hwnd, "Artwork of Live Set")) and playing(hwnd))
 
         # The timeline's menu shows the overview waveform; playback goes on.
         bar = control(hwnd, SLIDER)

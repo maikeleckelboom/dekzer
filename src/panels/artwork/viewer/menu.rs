@@ -434,7 +434,7 @@ pub(super) fn reader_menu(
     }
     menu = menu.item(visit("Artwork Library", Location::artwork()));
     match chrome {
-        Chrome::Browser => {
+        Chrome::Browser | Chrome::Player => {
             let viewer = viewer.clone();
             menu.separator().item(
                 PopupMenuItem::new("Show in Artwork Panel")

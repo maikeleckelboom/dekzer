@@ -502,6 +502,72 @@ impl Discs {
         }
         rows
     }
+    /// Resolve musical membership for an explicit folder request on a worker.
+    /// Both release navigation and artwork inspection require a complete scan.
+    pub(crate) fn inspect_folder(
+        root: &Path,
+        recursive: bool,
+        active: &dyn Fn() -> bool,
+    ) -> anyhow::Result<(Vec<Arc<Disc>>, Vec<String>)> {
+        use anyhow::{bail, ensure};
+        use std::cell::Cell;
+        let root = std::path::absolute(root)?;
+        let mut tracks = Vec::new();
+        let mut issue = None;
+        let mut notices = Vec::new();
+        let folders = Cell::new(0);
+        let entries = Cell::new(0);
+        let exhausted = Cell::new(false);
+        let alive = || active() && !exhausted.get();
+        crate::discovery::scan_with(
+            &root,
+            recursive,
+            None,
+            &alive,
+            &mut |batch| {
+                if let Some(path) = batch.incomplete.first().or(batch.failed_sheets.first()) {
+                    issue.get_or_insert_with(|| {
+                        format!("Incomplete musical structure at {}", path.display())
+                    });
+                }
+                for (index, track) in batch.rows {
+                    if index >= library::GROUPED_FILES {
+                        exhausted.set(true);
+                        return false;
+                    }
+                    if index == tracks.len() {
+                        tracks.push(track)
+                    } else {
+                        tracks[index] = track
+                    }
+                }
+                true
+            },
+            &mut |folder| {
+                folders.set(folders.get() + 1);
+                if folders.get() > 256 {
+                    exhausted.set(true);
+                    bail!("Too many folders for one release");
+                }
+                let listing = library::browse_while(folder, || {
+                    entries.set(entries.get() + 1);
+                    if entries.get() > 65_536 {
+                        exhausted.set(true);
+                    }
+                    alive()
+                })?;
+                notices.extend(listing.notices.iter().take(256 - notices.len()).cloned());
+                Ok(listing)
+            },
+        );
+        ensure!(alive(), "Release discovery canceled or over budget");
+        if let Some(issue) = issue {
+            bail!(issue)
+        }
+        let discs = Discs::group(tracks.iter().flatten(), &root);
+        Ok((discs, notices))
+    }
+
     pub fn group<'a>(
         rows: impl IntoIterator<Item = &'a Arc<Track>>,
         root: &Path,

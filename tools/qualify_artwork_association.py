@@ -114,7 +114,7 @@ def journey(exe, test_exe, output):
         wait_for(app, "Live Set · Paused")
 
         # 1. The cover's menu shows the playing release in a following panel.
-        _, cover = wait_for(app, "Go to Playing Track")
+        _, cover = wait_for(app, "View playing artwork")
         right_click(hwnd, cover)
         click(app, "Show in Artwork Panel")
         wait_for(app, "Following, keep this release", timeout=30)
@@ -147,7 +147,7 @@ def journey(exe, test_exe, output):
 
         # 5. The cover's menu shows the artwork in the full window. The
         # right-click helper turns its point into window coordinates in place.
-        _, cover = wait_for(app, "Go to Playing Track")
+        _, cover = wait_for(app, "View playing artwork")
         right_click(hwnd, cover)
         click(app, "Show Artwork in Full Window")
         wait_for(app, "Exit Full Window")
@@ -156,7 +156,7 @@ def journey(exe, test_exe, output):
         until(lambda: not try_rects(hwnd, "Exit Full Window"), timeout=4,
               message="Escape leaves the full-window view")
 
-        wait_for(app, "Return to Playing")
+        wait_for(app, "Following, keep this release")
 
         # 6. A page being examined is kept across a restart.
         _, image = wait_for(app, "Front cover, 1 of 4")
