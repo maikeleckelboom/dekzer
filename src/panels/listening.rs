@@ -19,6 +19,7 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+        scroll::Scrollbar,
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         tooltip::Tooltip,
         v_flex,
@@ -40,7 +41,7 @@ pub fn bind_keys(cx: &mut App) {
 
 pub static HISTORY: PanelType = PanelType {
     key: "dekzer.listening-history",
-    minimum_content: size(272., 240.),
+    minimum_content: |_| size(272., 240.),
     title: "Listening History",
     instances: super::Instances::Single,
     home: super::Home::Main,
@@ -51,7 +52,7 @@ pub static HISTORY: PanelType = PanelType {
 
 pub static STATISTICS: PanelType = PanelType {
     key: "dekzer.listening-statistics",
-    minimum_content: size(224., 164.),
+    minimum_content: |_| size(224., 164.),
     title: "Listening Statistics",
     instances: super::Instances::Single,
     home: super::Home::Main,
@@ -115,7 +116,8 @@ impl History {
                 HistoryTable {
                     rows: Vec::new(),
                     player: services.player.clone(),
-                    message: "Loading history…".into(),
+                    message: "Loading history".into(),
+                    loading: true,
                 },
                 w,
                 cx,
@@ -299,6 +301,7 @@ impl History {
                                 selected.and_then(|id| rows.iter().position(|r| r.id == id));
                             let d = t.delegate_mut();
                             d.rows = rows;
+                            d.loading = false;
                             d.message = if !filtered {
                                 "No listening history yet."
                             } else {
@@ -494,7 +497,7 @@ impl Render for History {
             .size_full()
             .min_w_0()
             .bg(m.canvas)
-            .text_size(px(size::TEXT))
+            .text_size(px(size::text()))
             .child(toolbar)
             .when(self.dates_open, |d| d.child(dates))
             .children(
@@ -532,14 +535,20 @@ impl Render for History {
                             erase(&s.player, Some(id), cx);
                         }
                     }))
-                    .child(
-                        DataTable::new(&self.table)
-                            .accessibility_label("Listening occurrences")
-                            .bordered(false)
-                            .stripe(false)
-                            .header_row_height(px(crate::theme::metrics().header))
-                            .with_size(gpui_kit::component::Size::Size(px(28.))),
-                    ),
+                    .child(crate::table::rows_with_scrollbar(
+                        div().child(
+                            DataTable::new(&self.table)
+                                .accessibility_label("Listening occurrences")
+                                .bordered(false)
+                                .stripe(false)
+                                .header_row_height(px(crate::theme::metrics().header))
+                                .scrollbar_visible(false, true)
+                                .with_size(gpui_kit::component::Size::Size(px(28.))),
+                        ),
+                        Scrollbar::vertical(&self.table.read(cx).vertical_scroll_handle)
+                            .max_fps(60),
+                        px(crate::theme::metrics().header),
+                    )),
             )
             .child(footer)
     }
@@ -549,6 +558,8 @@ struct HistoryTable {
     rows: Vec<HistoryRow>,
     player: Entity<Player>,
     message: SharedString,
+    /// The first page has not arrived yet.
+    loading: bool,
 }
 impl HistoryTable {
     fn label(&self, row: usize, col: usize) -> String {
@@ -597,13 +608,22 @@ impl TableDelegate for HistoryTable {
             .size_full()
             .justify_center()
             .text_color(materials(cx).text_muted)
-            .child(
-                div()
-                    .id("history-empty")
-                    .role(Role::Label)
-                    .aria_label(self.message.clone())
-                    .child(self.message.clone()),
-            )
+            .map(|d| {
+                if self.loading {
+                    d.child(
+                        crate::activity::Activity::running("history-loading", self.message.clone())
+                            .large(),
+                    )
+                } else {
+                    d.child(
+                        div()
+                            .id("history-empty")
+                            .role(Role::Label)
+                            .aria_label(self.message.clone())
+                            .child(self.message.clone()),
+                    )
+                }
+            })
     }
     fn cell_label(&self, row: usize, col: usize, _: &App) -> Option<SharedString> {
         Some(self.label(row, col).into())
@@ -909,8 +929,10 @@ impl Render for Stats {
             div()
                 .px_3()
                 .py_2()
-                .text_color(m.text_muted)
-                .child("Loading statistics…")
+                .child(
+                    crate::activity::Activity::running("statistics-loading", "Loading statistics")
+                        .large(),
+                )
                 .into_any_element()
         };
         v_flex()
@@ -918,7 +940,7 @@ impl Render for Stats {
             .size_full()
             .min_w_0()
             .bg(m.canvas)
-            .text_size(px(size::TEXT))
+            .text_size(px(size::text()))
             .child(
                 h_flex()
                     .flex_wrap()

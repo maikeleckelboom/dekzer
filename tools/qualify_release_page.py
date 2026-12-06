@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from capture_interface import control_rects, held_modifier, hover, modified_key, press
+from capture_interface import accessibility, control_rects, held_modifier, hover, modified_key, press
 from capture_music_presentation import scenarios, seed, settings
 from capture_reference_workspaces import capture, named_controls, powershell, resize
 from private_desktop import run, verify_worker
@@ -57,6 +57,33 @@ def artwork_pixels(hwnd, bounds):
     # Exclude the keyboard focus border, include the former bottom-right badge.
     inset = round(5 * C.windll.user32.GetDpiForWindow(hwnd) / 96)
     return print_window(hwnd).convert("RGB").crop((x + inset, y + inset, x + w - inset, y + h - inset)).tobytes()
+
+
+def check_scrollbar_region(hwnd, dpi):
+    controls = named_controls(hwnd)
+    grid = next(r for r in controls if r["kind"] == "DataGrid" and r["name"] == "Track list")
+    row = next(r for r in controls if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
+    gutter = grid["x"] + grid["width"] - row["x"] - row["width"]
+    # One Kit scrollbar (16 logical pixels) and the standard 8 px gap.
+    assert abs(gutter - 24 * dpi / 96) <= 1, (grid, row, dpi)
+
+
+def stacked_artist(app, hwnd, output):
+    rows = named_controls(hwnd)
+    row = next(r for r in rows if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
+    artist = next(r for r in rows if r["name"] == "Open artist Mona Vale"
+                  and row["y"] <= r["y"] < row["y"] + row["height"])
+    y = artist["y"] + artist["height"] // 2
+    blank = W.POINT(row["x"] + row["width"] * 2 // 3, y)
+    assert y > row["y"] + row["height"] // 2, (artist, row)
+    assert artist["x"] + artist["width"] < blank.x, (artist, blank.x)
+    click_control(hwnd, blank)
+    expect_selection(hwnd, "1, Mirror Hall")
+    capture(hwnd, output / "stacked-artist.png")
+    click_control(hwnd, W.POINT(artist["x"] + artist["width"] // 2, y))
+    wait_for(app, "Locations for Mona Vale")
+    history(hwnd, blank)
+    wait_for(app, "Artwork of Live Set")
 
 
 def review_navigation(app, hwnd, art, output):
@@ -169,7 +196,7 @@ def long_credits(exe, profile, root, albums, output):
         sheet.write_text(cue.replace('PERFORMER "Various Artists"', f'PERFORMER "{credit}"', 1))
     current = dict(location=dict(Album=dict(root=root, id=album, title=title)))
     cfg = settings(current, {})
-    cfg["layout"]["center"]["info"]["stack"]["sizes"] = [900, 294]
+    cfg["layout"]["center"]["info"]["stack"]["sizes"] = [680, 294]
     app = launch(exe, profile, cfg)
     try:
         hwnd = wait_for(app)
@@ -178,6 +205,7 @@ def long_credits(exe, profile, root, albums, output):
         wait_for(app, "Artwork of " + title)
         grid, = control_rects(hwnd, ["Track list"])
         heading, play, add = control_rects(hwnd, [title, "Play CD", "Add to Playlist"], min_y=grid[1])
+        # The 294 px functional pane has 4 px table insets on each side.
         assert abs(grid[2] * 96 / dpi - 286) <= 1, grid
         rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem"]
         assert rows and heading[1] >= grid[1] and heading[1] + heading[3] <= play[1], (heading, play)
@@ -210,11 +238,55 @@ def journey(exe, test_exe, output):
     root, albums = seed(test_exe, profile)
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     workspace = profile / "workspace-v1.json"
-    app = launch(exe, profile, settings(current, prefs))
+    app = launch(exe, profile, settings(current, dict(prefs, release_layout="two")))
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
         wait_for(app, "Remove from Favorites")
+        def layout_menu(expected):
+            click(app, "Panel menu", role="Button")
+            wait_for(app, "Single column")
+            item = accessibility(hwnd, ["Single column"])["Single column"]
+            assert item["toggle"] == expected, item
+            names = {c["name"] for c in named_controls(hwnd)}
+            assert not {"Automatic", "Two columns"} & names, names
+
+        def beside():
+            art = control_rects(hwnd, ["Artwork of Live Set"])[0]
+            rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem" and r["name"]]
+            return bool(rows and rows[0]["x"] >= art[0] + art[2])
+
+        controls = {c["name"] for c in named_controls(hwnd)}
+        assert {"Library", "Files", "Add Music Folder…", "New Playlist"} <= controls
+        assert "Add Panel" not in controls and "View · Release layout" not in controls
+        until(beside, message="migrated two-column preference uses automatic layout")
+        check_scrollbar_region(hwnd, dpi)
+        layout_menu("Off")
+        click(app, "Single column")
+        until(lambda: not beside(), message="stacked release preference")
+        capture(hwnd, output / "single-column.png")
+        close(app)
+        assert browser_states(workspace)[1]["prefs"]["release_layout"] == "single"
+        app = launch(exe, profile)
+        hwnd, _ = wait_for(app, "Remove from Favorites")
+        resize(hwnd, 1240, 670)
+        assert not beside()
+        layout_menu("On")
+        capture(hwnd, output / "release-panel-menu.png")
+        click(app, "Single column")
+        until(beside, message="unchecking Single column restores the adaptive release")
+        resize(hwnd, 720, 840)
+        until(lambda: not beside(), message="columns yield to the neighboring pane")
+        check_scrollbar_region(hwnd, dpi)
+        stacked_artist(app, hwnd, output)
+        resize(hwnd, 1240, 670)
+        until(beside, message="adaptive columns return after growing")
+        artist = next(r for r in named_controls(hwnd) if r["kind"] == "Hyperlink" and r["name"].startswith("Open artist "))
+        control_rects(hwnd, [artist["name"]], focus=True)
+        press(hwnd, 0x0D)
+        wait_for(app, "Locations for " + artist["name"].removeprefix("Open artist "))
+        history(hwnd, screen_point(hwnd, .66, .64))
+        wait_for(app, "Artwork of Live Set")
         toolbar, art, add, heart = control_rects(
             hwnd, ["Location", "Artwork of Live Set", "Add to Playlist", "Remove from Favorites"])
         play = control_rects(hwnd, ["Play"], min_y=add[1])[0]
@@ -290,10 +362,15 @@ def journey(exe, test_exe, output):
     assert len(queue) == 21 and queue[0]["track"]["title"] == "Disc lead-in", queue
     app = launch(exe, profile)
     try:
-        hwnd, _ = wait_for(app, visible_row)
+        # Playback status in a CD divider can change across a restart.
+        hwnd, _ = wait_for(app, "Artwork of Live Set")
+        identity = visible_row.split(" · Now playing")[0].split(" · Paused")[0]
+        until(lambda: any(c["kind"] == "DataItem" and c["name"].startswith(identity)
+                          for c in named_controls(hwnd)), message="restored release row")
         assert "Artwork of Live Set" in {c["name"] for c in named_controls(hwnd)}
     finally:
         close(app)
+    assert browser_states(workspace)[1]["prefs"]["release_layout"] == "automatic"
     restored = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
     assert restored["anchor"] == saved["anchor"], (restored, saved)
     assert abs(restored["within_row"] - saved["within_row"]) < 1, (restored, saved)

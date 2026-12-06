@@ -118,20 +118,25 @@ impl Registry {
                     // groups by space rather than a rule.
                     .header_style(
                         &StyleRefinement::default()
-                            .text_size(px(crate::theme::size::PAGE_TITLE))
+                            .text_size(px(crate::theme::size::page_title()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .pt(px(28.))
                             .pb(px(6.))
                             .border_0(),
                     )
                     .groups(groups.into_iter().map(|(title, items)| {
-                        SettingGroup::new()
+                        let group = SettingGroup::new()
                             .max_w(px(MEASURE))
-                            .title(title)
                             // Each group sits on a raised sheet, so related
                             // preferences read as one unit.
                             .variant(GroupBoxVariant::Fill)
-                            .items(items)
+                            .items(items);
+                        // An untitled group continues the page without a heading.
+                        if title.is_empty() {
+                            group
+                        } else {
+                            group.title(title)
+                        }
                     }))
             })
             .collect()

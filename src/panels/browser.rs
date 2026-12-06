@@ -8,7 +8,7 @@ use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderCont
 use crate::{
     audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
-    collection::{ViewMode, ViewPrefs},
+    collection::{ReleaseLayout, ViewMode, ViewPrefs},
     location::LocationBar,
     player::Player,
     table::{Layouts, queue_targets},
@@ -28,16 +28,18 @@ use gpui_kit::{
     *,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+gpui_kit::actions!(music_browser, [ToggleSingleColumn]);
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.browser",
-    minimum_content: size(
-        MIN_WIDTH,
-        2. * crate::theme::Metrics::COMFORTABLE.header
-            + crate::theme::Metrics::COMFORTABLE.heading
-            + crate::theme::Metrics::COMFORTABLE.row,
-    ),
+    minimum_content: |metrics| {
+        size(
+            ToolbarLayout::fixed_with(true, metrics.icon_button) + PICKER_MIN + ADDRESS_MIN,
+            2. * metrics.header + metrics.heading + metrics.row,
+        )
+    },
     title: "Music Browser",
     instances: super::Instances::Multiple,
     home: super::Home::Main,
@@ -453,6 +455,11 @@ fn browser_menu(
                 },
             ),
         )
+        .menu_with_check(
+            "Single column",
+            b.prefs.release_layout == ReleaseLayout::Single,
+            Box::new(ToggleSingleColumn),
+        )
     });
     // Analysis is an occasional command: after listening, before navigation.
     let menu = if filtered.is_some() || prepare.is_some() {
@@ -507,24 +514,23 @@ fn browser_menu(
     }
 }
 
-/// What the browser is doing, when it is worth saying: a slow folder scan or
+/// What the browser is doing, when it is worth showing: a slow folder scan or
 /// a collection being indexed.
-fn status(b: &Browser, cx: &App) -> Option<String> {
+fn activity(b: &Browser, cx: &App) -> Option<crate::activity::Activity> {
     let catalog = b.catalog.read(cx);
-    let indexing = match &b.location {
-        Location::Library(Some(r)) => catalog.collection(*r).and_then(|c| c.status.clone()),
-        Location::Library(None) => catalog.collections.iter().find_map(|c| c.status.clone()),
-        _ => None,
-    };
     if b.busy && b.slow {
         let n = b.count;
-        Some(format!(
-            "Scanning · {n} {}",
-            if n == 1 { "track" } else { "tracks" }
-        ))
-    } else {
-        indexing
+        return Some(crate::activity::Activity::running(
+            "browser-activity",
+            format!("Scanning · {n} {}", if n == 1 { "track" } else { "tracks" }),
+        ));
     }
+    match &b.location {
+        Location::Library(Some(r)) => catalog.collection(*r).and_then(|c| c.status),
+        Location::Library(None) => catalog.collections.iter().find_map(|c| c.status),
+        _ => None,
+    }
+    .map(|status| status.activity("browser-activity"))
 }
 
 impl PanelContent for BrowserPane {
@@ -568,7 +574,7 @@ impl PanelContent for BrowserPane {
         let browser = self.browser.clone();
         Some(
             container_query(move |size, window, cx| {
-                browser.update(cx, |b, cx| b.bar(size.width, header, window, cx))
+                browser.update(cx, |b, cx| b.bar(size.width, header.clone(), window, cx))
             })
             .flex_1()
             .h_full()
@@ -595,6 +601,8 @@ impl PanelContent for BrowserPane {
 const BAR_INSET: f32 = 6.;
 /// The space between neighboring toolbar controls.
 const CONTROL_GAP: f32 = 2.;
+/// The space around work in progress in the toolbar's free space.
+const ACTIVITY_INSET: f32 = 6.;
 /// The space between the breadcrumb and the controls on either side.
 const ADDRESS_GAP: f32 = size::GAP;
 const PICKER_PADDING: f32 = 8.;
@@ -630,7 +638,7 @@ impl ViewSelection {
         // The medium Kit button uses 1-rem icon and caret slots and two
         // half-rem gaps. Allow for the button border and layout rounding
         // on both sides of the measured label.
-        crate::theme::label_width(self.label.into(), px(size::TEXT_SMALL), window)
+        crate::theme::label_width(self.label.into(), px(size::text_small()), window)
             + window.rem_size() * 3.
             + px(2. * (PICKER_PADDING + 2.))
     }
@@ -737,11 +745,6 @@ const ADDRESS_MIN: f32 = 132.;
 /// The narrowest view picker: its icon, caret and the start of its label.
 const PICKER_MIN: f32 = 78.;
 
-const MIN_WIDTH: f32 =
-    ToolbarLayout::fixed_with(true, crate::theme::Metrics::COMFORTABLE.icon_button)
-        + PICKER_MIN
-        + ADDRESS_MIN;
-
 impl ToolbarLayout {
     /// Everything but the breadcrumb and the view picker: insets, the gap
     /// after the breadcrumb, Filter and the panel menu.
@@ -782,6 +785,21 @@ impl ToolbarLayout {
 struct ViewFocus {
     view: FocusHandle,
     filter: FocusHandle,
+    menu: FocusHandle,
+}
+
+/// The breadcrumb and the track list belong to the same history even when
+/// the dock renders the breadcrumb in its own header.
+fn browser_history<E: InteractiveElement>(surface: E, cx: &Context<Browser>) -> E {
+    surface
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Back),
+            cx.listener(|b, _, w, cx| b.back(w, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Forward),
+            cx.listener(|b, _, w, cx| b.forward(w, cx)),
+        )
 }
 
 impl Browser {
@@ -800,12 +818,31 @@ impl Browser {
             .use_keyed_state(("view-focus", browser.entity_id()), cx, |_, cx| ViewFocus {
                 view: cx.focus_handle(),
                 filter: cx.focus_handle(),
+                menu: cx.focus_handle(),
             })
             .read(cx)
             .clone();
         let views = self.header_views();
         let selection = views.selection();
-        let layout = ToolbarLayout::new(width, selection.map(|selected| selected.width(window)));
+        // A top-edge browser reserves its drag grip beside the location.
+        let leading = px(header.leading_room());
+        let layout = ToolbarLayout::new(
+            (width - leading).max(px(0.)),
+            selection.map(|selected| selected.width(window)),
+        );
+        // Work on the listed rows rests at the end of the free space after
+        // the location. It is drawn over that space, so it takes no width
+        // from the location or the controls, and it waits for room there.
+        // An empty view shows the work in place of its rows instead.
+        let free = window
+            .use_keyed_state(("browser-free-space", browser.entity_id()), cx, |_, _| {
+                Rc::new(Cell::new(px(0.)))
+            })
+            .read(cx)
+            .clone();
+        let activity = activity(self, cx)
+            .filter(|_| self.listed_rows(cx) > 0)
+            .filter(|_| free.get() - leading >= px(crate::activity::SIZE + 2. * ACTIVITY_INSET));
         if let Some(address) = self.address.as_ref().and_then(WeakEntity::upgrade) {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
@@ -816,11 +853,20 @@ impl Browser {
         let filter_shown = self.filter_shown(cx);
         h_flex()
             .id("browser-bar")
+            .on_action(cx.listener(|b, _: &ToggleSingleColumn, _, cx| {
+                b.prefs.release_layout = match b.prefs.release_layout {
+                    ReleaseLayout::Automatic => ReleaseLayout::Single,
+                    ReleaseLayout::Single => ReleaseLayout::Automatic,
+                };
+                cx.emit(crate::browser::ViewChanged);
+                cx.notify();
+            }))
+            .map(|bar| browser_history(bar, cx))
             .w(width)
             .h_full()
             .flex_shrink_0()
             .items_center()
-            .pr(px(BAR_INSET))
+            .px(px(BAR_INSET))
             .overflow_hidden()
             // The location is as wide as its trail, so the space beside it
             // stays free; typing an address takes the whole width.
@@ -839,7 +885,28 @@ impl Browser {
                     .items_center()
                     .children(address),
             )
-            .child(header.space().min_w(px(ADDRESS_GAP)))
+            .child({
+                let free = free.clone();
+                header
+                    .space()
+                    .min_w(leading + px(ADDRESS_GAP))
+                    .relative()
+                    .when_some(activity, |space, activity| {
+                        // The indicator's spot belongs to it, not to the
+                        // window caption or the panel drag beneath.
+                        space.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(px(ACTIVITY_INSET))
+                                .flex()
+                                .items_center()
+                                .child(div().occlude().child(activity)),
+                        )
+                    })
+                    .on_prepaint(move |bounds, _, _| free.set(bounds.size.width))
+            })
             .child(
                 h_flex()
                     .id("browser-controls")
@@ -890,10 +957,17 @@ impl Browser {
                                     .text_color(m.text_muted),
                             )
                             .accessibility_label("Panel menu")
+                            .track_focus(&focus.menu)
                             .tab_stop(true)
                             .tooltip("Panel menu")
                             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
-                                browser_menu(&browser, &player, menu, w, cx)
+                                browser_menu(
+                                    &browser,
+                                    &player,
+                                    menu.action_context(focus.menu.clone()),
+                                    w,
+                                    cx,
+                                )
                             }),
                     ),
             )
@@ -1040,7 +1114,7 @@ fn play_action(
         .pr(px(size::INSET + 2.))
         .gap(px(size::GAP))
         .items_center()
-        .rounded(px(size::RADIUS))
+        .rounded(px(size::radius()))
         .bg(m.control)
         .border_1()
         .border_color(m.line)
@@ -1060,7 +1134,7 @@ fn play_action(
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
-                .text_size(px(size::TEXT))
+                .text_size(px(size::text()))
                 .text_color(m.text)
                 .child(label),
         )
@@ -1140,12 +1214,12 @@ impl Browser {
             .min_w_0()
             .truncate()
             .text_size(px(if compact {
-                size::TEXT
+                size::text()
             } else {
-                size::TEXT_SMALL
+                size::text_small()
             }))
             .text_color(if compact { m.text_muted } else { m.text_faint })
-            .font_features(crate::theme::tabular())
+            .font_features(crate::theme::number_features())
             .child(holds);
         let header = if compact {
             h_flex()
@@ -1157,7 +1231,7 @@ impl Browser {
                         .flex_1()
                         .min_w_0()
                         .gap(px(size::INSET))
-                        .child(title.text_size(px(size::TITLE)))
+                        .child(title.text_size(px(size::title())))
                         .child(detail),
                 )
                 .child(play)
@@ -1190,7 +1264,6 @@ impl Browser {
                 .items_center()
                 .pl(px(PAGE_EDGE))
                 .pr(px(20.))
-                .bg(m.canvas)
                 .into_any_element(),
         )
     }
@@ -1229,7 +1302,7 @@ impl Browser {
         let title_size = if side {
             SIDE_TITLE
         } else {
-            (width * 0.06).clamp(size::TITLE + 2., size::RELEASE_TITLE)
+            (width * 0.06).clamp(size::title() + 2., size::release_title())
         };
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
@@ -1334,7 +1407,7 @@ impl Browser {
                 Button::new("play-page")
                     .small()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(size::TEXT))
+                    .text_size(px(size::text()))
                     .h(px(crate::theme::metrics().icon_button))
                     .key_context("PanelIconButton")
                     .icon(Icon::default().path(crate::assets::PLAY_FILL))
@@ -1375,7 +1448,7 @@ impl Browser {
             .focusable()
             .tab_stop(true)
             .flex_shrink_0()
-            .rounded(px(size::RADIUS))
+            .rounded(px(size::radius()))
             .border_1()
             .border_color(transparent_black())
             .focus_visible(|d| d.border_color(m.focus_line()))
@@ -1405,7 +1478,7 @@ impl Browser {
             .when(!credit.is_empty(), |d| {
                 d.child(
                     div()
-                        .text_size(px(size::TEXT))
+                        .text_size(px(size::text()))
                         .text_color(m.text_muted)
                         .line_height(px(20.))
                         .child(credit),
@@ -1414,10 +1487,10 @@ impl Browser {
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(size::LABEL))
+                    .text_size(px(size::label()))
                     .line_height(px(16.))
                     .text_color(m.text_faint)
-                    .font_features(crate::theme::tabular())
+                    .font_features(crate::theme::number_features())
                     .child(holds.join("  \u{b7}  ")),
             );
         let navigator = self.disc_navigator(&m, cx);
@@ -1551,7 +1624,7 @@ fn view_picker(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(size::TEXT_SMALL))
+                .text_size(px(size::text_small()))
                 .text_color(m.text)
                 .child(label),
         )
@@ -1594,28 +1667,12 @@ impl Render for Browser {
             .on_scroll(cx.listener(|b, _: &ScrollEvent, _, cx| {
                 b.cancel_context_for_input(cx);
             }))
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|b, _, w, cx| b.back(w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|b, _, w, cx| b.forward(w, cx)),
-            );
+            .map(|body| browser_history(body, cx));
         if let Some(row) = self.filter_row(cx) {
             view = view.child(row);
         }
         if let Some(library) = &self.visual_library {
             return view.child(div().flex_1().min_h_0().child(library.clone()));
-        }
-        if let Some(message) = status(self, cx) {
-            view = view.child(
-                div()
-                    .px(px(10.))
-                    .text_size(px(size::TEXT_SMALL))
-                    .text_color(m.text_muted)
-                    .child(message),
-            );
         }
         if let Some(notice) = &self.notice {
             view = view.child(
@@ -1627,7 +1684,7 @@ impl Render for Browser {
                     .gap(px(8.))
                     .rounded(px(5.))
                     .bg(m.warning.opacity(0.08))
-                    .text_size(px(crate::theme::size::LABEL))
+                    .text_size(px(crate::theme::size::label()))
                     .text_color(m.warning)
                     .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
                     .child(div().truncate().child(notice.clone())),
@@ -1646,14 +1703,6 @@ impl Render for Browser {
                     .mx(px(4.))
                     .flex_1()
                     .min_h_0()
-                    .on_prepaint(move |bounds, w, cx| {
-                        crate::table::fit_columns(
-                            &table,
-                            f32::from(bounds.size.width).floor(),
-                            w,
-                            cx,
-                        );
-                    })
                     .capture_key_down(
                         cx.listener(|b, e: &KeyDownEvent, w, cx| b.tree_key_down(e, w, cx)),
                     )
@@ -1670,14 +1719,13 @@ impl Render for Browser {
                         }
                     })
                     // A hierarchy of names: no column headings to label.
-                    .child(
-                        crate::table::browser_table(
-                            &self.tree,
-                            crate::table::row_height(),
-                            "Music tree",
-                        )
-                        .header_row_height(px(0.)),
-                    )
+                    .child(crate::table::browser_table(
+                        &self.tree,
+                        crate::table::row_height(),
+                        px(0.),
+                        "Music tree",
+                        cx,
+                    ))
                     .children(focus_outline(focused, &m)),
             );
         }
@@ -1695,14 +1743,6 @@ impl Render for Browser {
                     .mx(px(4.))
                     .flex_1()
                     .min_h_0()
-                    .on_prepaint(move |bounds, w, cx| {
-                        crate::table::fit_columns(
-                            &table,
-                            f32::from(bounds.size.width).floor(),
-                            w,
-                            cx,
-                        );
-                    })
                     .on_key_down(cx.listener(|b, e: &KeyDownEvent, w, cx| {
                         if e.keystroke.key == "enter"
                             && !e.keystroke.modifiers.modified()
@@ -1713,10 +1753,17 @@ impl Render for Browser {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(
-                        crate::table::browser_table(&self.discs, height, label)
-                            .when(identities, |table| table.header_row_height(px(0.))),
-                    )
+                    .child(crate::table::browser_table(
+                        &self.discs,
+                        height,
+                        px(if identities {
+                            0.
+                        } else {
+                            crate::theme::metrics().heading
+                        }),
+                        label,
+                        cx,
+                    ))
                     .children(focus_outline(focused, &m)),
             );
         }
@@ -1726,7 +1773,6 @@ impl Render for Browser {
             self.open_artwork(cx);
             return view.child(div().flex_1().min_h_0().child(viewer));
         }
-        let fit = table.clone();
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
         if self.table.read(cx).delegate().is_listing() {
             return view.child(crate::table::release_list::surface(cx));
@@ -1763,12 +1809,11 @@ impl Render for Browser {
                 )
                 // Keep the outermost header grips clear of the dock splitters.
                 .mx(px(4.))
-                .on_prepaint(move |bounds, w, cx| {
+                .on_prepaint(move |bounds, w, _| {
                     if let Some(d) = crate::diagnostics::get() {
                         d.browser_prepaints
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
-                    crate::table::fit_columns(&fit, f32::from(bounds.size.width).floor(), w, cx);
                     // A short pane gives the tracks the room a full header
                     // would take.
                     if let Some(header) = header_height {
@@ -1787,11 +1832,13 @@ impl Render for Browser {
                 .key_context("MusicTracks")
                 .flex_1()
                 .min_h_0()
-                .text_size(px(crate::theme::size::TEXT))
+                .text_size(px(crate::theme::size::text()))
                 .child(crate::table::browser_table(
                     &self.table,
                     row_height,
+                    px(crate::theme::metrics().heading),
                     "Track list",
+                    cx,
                 ))
                 .children(focus_outline(focused, &m)),
         )
@@ -1826,16 +1873,12 @@ mod tests {
 
     #[test]
     fn panel_minimum_fits_the_leaf_ancestor_overflow_and_all_controls() {
-        // The roomiest density sets the minimum; the others keep some slack.
-        let width = px(super::TYPE.minimum_content.width);
-        for density in Density::ALL {
-            let layout = ToolbarLayout::fit(width, Some(px(130.)), density.metrics().icon_button);
-            assert!(layout.address >= px(ADDRESS_MIN), "{density:?}");
-            assert!(layout.picker >= Some(px(PICKER_MIN)), "{density:?}");
-            if density == Density::Comfortable {
-                assert_eq!(layout.address, px(ADDRESS_MIN));
-                assert_eq!(layout.picker, Some(px(PICKER_MIN)));
-            }
+        for &(density, _) in Density::OPTIONS {
+            let metrics = density.metrics();
+            let width = px((super::TYPE.minimum_content)(metrics).width);
+            let layout = ToolbarLayout::fit(width, Some(px(130.)), metrics.icon_button);
+            assert_eq!(layout.address, px(ADDRESS_MIN), "{density:?}");
+            assert_eq!(layout.picker, Some(px(PICKER_MIN)), "{density:?}");
         }
     }
 

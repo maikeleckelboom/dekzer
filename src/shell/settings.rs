@@ -157,7 +157,7 @@ impl SettingsView {
     fn registry(&self, cx: &App) -> Registry {
         let mut registry = Registry::default();
         let shell = self.shell.clone();
-        crate::theme::preferences(&mut registry, move |cx| {
+        crate::theme::preferences(&mut registry, cx, move |cx| {
             let _ = shell.update(cx, |s, cx| s.schedule_save(cx));
         });
         crate::player::preferences(&self.player, &mut registry);
@@ -320,7 +320,7 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(crate::theme::size::TITLE))
+                            .text_size(px(crate::theme::size::title()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     ),
@@ -329,6 +329,9 @@ impl Render for SettingsView {
                 div().flex_1().min_h_0().child(
                     Settings::new(("settings", self.opening))
                         .sidebar_width(px(220.))
+                        // Narrow windows shrink the navigation, never below
+                        // a page name and its disclosure.
+                        .sidebar_size_range(px(200.)..px(360.))
                         .default_selected_index(SelectIndex {
                             page_ix: page,
                             group_ix: None,

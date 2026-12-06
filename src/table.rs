@@ -8,6 +8,7 @@ mod playback;
 pub(crate) mod release_list;
 mod thumbnails;
 mod transfer;
+mod viewport;
 use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
 use crate::{
     audio::Command,
@@ -16,16 +17,15 @@ use crate::{
     library::{DiscTrack, Track, TrackList, clock},
     player::Player,
     shell::{
-        ActivateTrackLike, ClearRating, RateFive, RateFour, RateOne, RateThree, RateTwo, ToggleLike,
+        ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
+        RateTwo, ToggleLike,
     },
     store::{self, Mark, PlaylistId, Row, Scope, Ticket},
     theme::materials,
 };
 #[cfg(test)]
 use columns::resize_owner;
-pub(crate) use columns::{
-    ColumnInteraction, TableColumns, browser_table, fit_columns, managed_table,
-};
+pub(crate) use columns::{ColumnInteraction, TableColumns, browser_table, managed_table};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     component::{
@@ -50,6 +50,7 @@ use std::{
     sync::Arc,
 };
 pub use transfer::{DraggedTracks, playlist_target};
+pub(crate) use viewport::rows_with_scrollbar;
 
 /// The standard row of the current density, which holds a default 24-pixel
 /// cover.
@@ -2149,9 +2150,9 @@ impl MusicTable {
                 .into_any_element()
         } else {
             div()
-                .text_size(px(size::TEXT_SMALL))
+                .text_size(px(size::text_small()))
                 .text_color(m.text_faint)
-                .font_features(crate::theme::tabular())
+                .font_features(crate::theme::number_features())
                 .child(
                     t.display_number()
                         .map(|n| n.to_string())
@@ -2161,22 +2162,51 @@ impl MusicTable {
         };
         let artist = self
             .compilation
-            .then(|| t.artist.trim().to_owned())
-            .filter(|artist| !artist.is_empty())
-            .map(|artist| {
-                div()
+            .then(|| t.artist.trim())
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                let label = div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(size::TEXT_SMALL))
+                    .text_size(px(size::text_small()))
                     .line_height(px(17.))
                     .text_color(m.text_muted)
-                    .child(artist)
-            });
+                    .child(name.to_owned());
+                let Some(id) = self.rows.row(row).and_then(|r| r.performer) else {
+                    return label.into_any_element();
+                };
+                let browser = self.browser.clone();
+                let target = crate::browser::Location::Artist {
+                    id,
+                    name: name.to_owned(),
+                };
+                let open = move |w: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    let _ = browser.update(cx, |b, cx| b.show(target.clone(), w, cx));
+                };
+                let keys = open.clone();
+                label
+                    .id(("release-track-artist", self.cell_id(row)))
+                    .role(Role::Link)
+                    .key_context("TrackArtist")
+                    .aria_label(format!("Open artist {name}"))
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(|s| s.underline().text_color(m.accent))
+                    .focus_visible(|s| s.underline())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, w, cx| open(w, cx))
+                    .on_action(move |_: &OpenTrackArtist, w, cx| keys(w, cx))
+                    .into_any_element()
+            })
+            // The column can stretch. Only the visible credit opens the artist.
+            .map(|artist| h_flex().min_w_0().child(artist));
         let title = div()
             .id(("track-title", self.cell_id(row)))
             .min_w_0()
             .truncate()
-            .text_size(px(size::TEXT))
+            .text_size(px(size::text()))
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(m.text)
@@ -2220,6 +2250,19 @@ impl MusicTable {
                 .children(artist)
                 .into_any_element()
         };
+        let like = self.render_like(row, self.mark(row, cx), window, cx);
+        let time = div()
+            .w(px(LISTING_TIME))
+            .flex_shrink_0()
+            .flex()
+            .justify_end()
+            .font_features(crate::theme::number_features())
+            .text_size(px(size::text_small()))
+            .text_color(m.text_faint)
+            .child(t.duration.map(clock).unwrap_or_default());
+        // Two-line rows put the time on the title's line and Favorite on the
+        // artist's, so a narrow list gives the names the whole width.
+        let stacked = self.compilation && !self.listing_wide;
         h_flex()
             .size_full()
             .min_w_0()
@@ -2234,23 +2277,30 @@ impl MusicTable {
                     .child(number),
             )
             .child(names)
-            .child(div().size(px(28.)).flex_shrink_0().child(self.render_like(
-                row,
-                self.mark(row, cx),
-                window,
-                cx,
-            )))
-            .child(
-                div()
-                    .w(px(LISTING_TIME))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .font_features(crate::theme::tabular())
-                    .text_size(px(size::TEXT_SMALL))
-                    .text_color(m.text_faint)
-                    .child(t.duration.map(clock).unwrap_or_default()),
-            )
+            .map(|row| {
+                if stacked {
+                    row.child(
+                        gpui_kit::component::v_flex()
+                            .w(px(LISTING_TIME))
+                            .flex_shrink_0()
+                            .items_end()
+                            .gap(px(2.))
+                            .child(time.h(px(20.)).items_center())
+                            .child(
+                                div()
+                                    .h(px(18.))
+                                    .w(px(28.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(like),
+                            ),
+                    )
+                } else {
+                    row.child(div().size(px(28.)).flex_shrink_0().child(like))
+                        .child(time)
+                }
+            })
             .into_any_element()
     }
     /// A stable element id for the cells of row `ix`.
@@ -2457,7 +2507,7 @@ pub(crate) fn sort_heading(
         .size_full()
         .gap_1()
         .when(right_aligned, |d| d.justify_end())
-        .text_size(px(crate::theme::size::LABEL))
+        .text_size(px(crate::theme::size::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if sorted.is_some() {
             m.text_muted
@@ -2763,10 +2813,10 @@ impl TableDelegate for MusicTable {
                     _ => m.text_muted,
                 })
                 .when(f.right_aligned(), |d| {
-                    d.font_features(crate::theme::tabular())
+                    d.font_features(crate::theme::number_features())
                 })
                 .when(f == Field::Format, |d| {
-                    d.text_size(px(crate::theme::size::TEXT_SMALL))
+                    d.text_size(px(crate::theme::size::text_small()))
                 })
                 .child(
                     div()
@@ -2970,20 +3020,31 @@ impl TableDelegate for MusicTable {
             Contents::Library(_) => Icon::new(IconName::Music2),
             _ => Icon::new(IconName::FolderOpen),
         };
+        // Rows still on their way show the work, not an empty place.
+        let pending = self.is_loading()
+            || self
+                .browser
+                .upgrade()
+                .is_some_and(|b| b.read(cx).indexing(cx));
         gpui_kit::component::v_flex()
             .size_full()
             .items_center()
             .justify_center()
             .gap(px(8.))
             .px(px(24.))
-            .when(!self.empty.is_empty() && !self.is_loading(), |d| {
+            .when(pending, |d| {
+                d.child(
+                    crate::activity::Activity::running("table-loading", "Loading tracks").large(),
+                )
+            })
+            .when(!self.empty.is_empty() && !pending, |d| {
                 d.child(icon.size(px(24.)).text_color(m.text_faint)).child(
                     div()
                         .id("empty-table-message")
                         .w_full()
                         .max_w(px(320.))
                         .text_center()
-                        .text_size(px(crate::theme::size::TEXT))
+                        .text_size(px(crate::theme::size::text()))
                         .text_color(m.text_muted)
                         .role(Role::Label)
                         .aria_value(self.empty.clone())
@@ -3001,7 +3062,7 @@ impl TableDelegate for MusicTable {
                         }),
                 )
             })
-            .when(self.offer_library, |d| {
+            .when(self.offer_library && !pending, |d| {
                 d.child(
                     Button::new("add-music-folder")
                         .outline()

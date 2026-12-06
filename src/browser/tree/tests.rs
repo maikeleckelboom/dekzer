@@ -762,6 +762,9 @@ fn seed_music_browser_qualification() {
     let release = library.join("Live Set");
     let image_cd = release.join("CD 1");
     cue(&image_cd, "Live Set (CD1)", 20, false);
+    if let Some(image) = std::env::var_os("DEKZER_BROWSER_WAV_IMAGE") {
+        fs::copy(image, image_cd.join("Source 01.wav")).unwrap();
+    }
     if let Some(image) = std::env::var_os("DEKZER_BROWSER_FLAC_IMAGE") {
         fs::copy(image, image_cd.join("Source 01.flac")).unwrap();
         fs::remove_file(image_cd.join("Source 01.wav")).unwrap();

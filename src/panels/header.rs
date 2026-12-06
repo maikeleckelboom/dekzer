@@ -14,23 +14,89 @@ use gpui_kit::{
     *,
 };
 
-/// Where a panel's header controls are drawn.
-#[derive(Clone, Copy, Debug)]
+/// Which part of a header's free space a drag target fills.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DragZone {
+    /// The grip beside a panel that names itself through its controls in
+    /// the window's top row, where its free space is the caption. It stands
+    /// in for the panel's tab, for the pointer and the keyboard.
+    Grip,
+    /// Free space away from the window's top edge, which also moves the panel.
+    Fill,
+}
+
+/// Builds the dock-owned drag target in a panel header.
+pub type DragSpace = std::rc::Rc<dyn Fn(DragZone) -> AnyElement>;
+
+/// The width of the grip that moves a panel without a tab.
+pub const GRIP: f32 = 24.;
+
+#[derive(Clone)]
 pub struct HeaderContext {
     /// The header is in the window's top row, where free space is caption.
     pub caption: bool,
+    pub drag: Option<DragSpace>,
+    /// The panel names itself in the window's top row, so a grip beside its
+    /// controls moves it.
+    pub grip: bool,
     /// The width the controls may take, when the layout knows it. Controls
     /// that do not fit leave the least needed out, as their menu holds them.
     pub available: Option<f32>,
 }
 
 impl HeaderContext {
-    /// Flexible space between controls. In the window's top row, dragging
-    /// it moves the window and double-clicking it maximizes the window.
+    /// A header that only holds controls, below a strip or inside a panel.
+    pub fn plain(available: Option<f32>) -> Self {
+        Self {
+            caption: false,
+            drag: None,
+            grip: false,
+            available,
+        }
+    }
+
+    /// The fixed width [`space`](Self::space) reserves before its free part.
+    pub fn leading_room(&self) -> f32 {
+        if self.grip && self.drag.is_some() {
+            GRIP
+        } else {
+            0.
+        }
+    }
+
+    /// The header's free space. A tab or a grip moves the panel. In the
+    /// window's top row the rest is the window's caption, so it moves and
+    /// maximizes the window; elsewhere the rest moves the panel too.
     pub fn space(&self) -> Div {
-        div().flex_1().min_w_0().h_full().when(self.caption, |d| {
-            d.window_control_area(WindowControlArea::Drag)
-        })
+        let grip = self.drag.as_ref().filter(|_| self.grip);
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when_some(grip, |space, drag| {
+                space.child(
+                    h_flex()
+                        .w(px(GRIP))
+                        .flex_shrink_0()
+                        .h_full()
+                        .child(drag(DragZone::Grip)),
+                )
+            })
+            .map(|space| {
+                if self.caption {
+                    space.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                } else if let Some(drag) = &self.drag {
+                    space.child(drag(DragZone::Fill))
+                } else {
+                    space.child(div().flex_1().min_w_0().h_full())
+                }
+            })
     }
 
     /// [`detail`] that fills the header's free space, which stays caption.
@@ -78,11 +144,36 @@ pub(super) fn icon_button(id: &'static str) -> Button {
         .key_context("PanelIconButton")
 }
 
+/// Geometry shared by analyzer strips and their width reservation.
+const TAB_ACTION: f32 = 20.;
+const TAB_ACTION_GAP: f32 = 4.;
+
+pub(super) fn tab_controls() -> Div {
+    controls().gap(px(TAB_ACTION_GAP))
+}
+
+/// An icon action that shares its group's tab strip with the tabs, as an
+/// analyzer's settings do. It is smaller than a header action, and the
+/// strip reserves exactly its width.
+pub(super) fn tab_action(id: &'static str) -> Button {
+    icon_button(id).xsmall().size(px(TAB_ACTION))
+}
+
+/// The room `count` [`tab_action`]s take after the tabs: each with the
+/// controls' gap before it, and the controls' trailing inset.
+pub fn tab_action_room(count: usize) -> f32 {
+    if count == 0 {
+        0.
+    } else {
+        count as f32 * (TAB_ACTION + TAB_ACTION_GAP) + size::INSET - 6.
+    }
+}
+
 /// What the panel shows, such as its view or measurement.
 pub fn summary(label: impl Into<SharedString>, m: &Materials) -> Div {
     div()
         .flex_shrink_0()
-        .text_size(px(size::TEXT_SMALL))
+        .text_size(px(size::text_small()))
         .text_color(m.text)
         .child(label.into())
 }
@@ -93,7 +184,7 @@ pub fn detail(label: impl Into<SharedString>, m: &Materials) -> Div {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(px(size::TEXT_SMALL))
+        .text_size(px(size::text_small()))
         .text_color(m.text_muted)
         .child(label.into())
 }
@@ -122,7 +213,7 @@ pub fn scope_choice(
         .h(px(24.))
         .px(px(SCOPE_PADDING))
         .label(label)
-        .text_size(px(size::TEXT_SMALL))
+        .text_size(px(size::text_small()))
         .text_color(text)
         .when(selected, |b| b.font_weight(FontWeight::MEDIUM))
         .selected(selected)

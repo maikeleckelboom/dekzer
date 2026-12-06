@@ -40,6 +40,15 @@ pub enum ViewMode {
     Tree,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseLayout {
+    #[default]
+    #[serde(alias = "two")]
+    Automatic,
+    Single,
+}
+
 /// How collections are presented and which physical folders include descendants.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,6 +57,7 @@ pub struct ViewPrefs {
     /// Whether Tracks groups a collection's recordings by release. Tracks
     /// is a flat table unless the listener groups it.
     pub grouped: bool,
+    pub release_layout: ReleaseLayout,
     pub subfolders: Vec<SubfolderRule>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -345,8 +355,13 @@ impl Discs {
     pub(crate) fn lists_identities(&self) -> bool {
         self.directory_label.is_some_and(|label| label != ARTIST)
     }
-    /// What a playlist or collection holds, or why it cannot be browsed.
-    fn link_detail(&self, link: ShelfLink, cx: &App) -> Option<(String, bool)> {
+    /// What a playlist or collection holds, or why it cannot be browsed,
+    /// and the indexer's work on a collection.
+    fn link_detail(
+        &self,
+        link: ShelfLink,
+        cx: &App,
+    ) -> Option<(String, bool, Option<crate::catalog::ScanStatus>)> {
         let browser = self.browser.as_ref()?.upgrade()?;
         let catalog = browser.read(cx).catalog.read(cx);
         Some(match link {
@@ -357,16 +372,21 @@ impl Discs {
                 } else {
                     Disc::extent(1, p.entries, p.duration.unwrap_or(0.), p.duration.is_some())
                 };
-                (text, true)
+                (text, true, None)
             }
             ShelfLink::Collection(id) => {
                 let c = catalog.collection(id)?;
                 if !c.online {
-                    ("Not available".into(), false)
-                } else if let Some(status) = c.status.clone().filter(|_| catalog.is_scanning(id)) {
-                    (status, true)
+                    ("Not available".into(), false, None)
                 } else {
-                    (Disc::extent(1, c.root.tracks, c.root.duration, true), true)
+                    // While indexing, the extent grows as the tile shows the work.
+                    let status = c.status.filter(|_| catalog.is_scanning(id));
+                    let extent = if c.root.tracks == 0 && status.is_some() {
+                        String::new()
+                    } else {
+                        Disc::extent(1, c.root.tracks, c.root.duration, true)
+                    };
+                    (extent, true, status)
                 }
             }
         })
@@ -851,7 +871,7 @@ impl Disc {
                                         .min_w_0()
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(size::TEXT))
+                                        .text_size(px(size::text()))
                                         .text_color(playback.title_color(m.text, m.accent))
                                         .child(self.release_title().to_owned()),
                                 )
@@ -860,7 +880,7 @@ impl Disc {
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(size::TEXT_SMALL))
+                                            .text_size(px(size::text_small()))
                                             .text_color(m.text_muted)
                                             .child(credit.join("  ·  ")),
                                     )
@@ -869,9 +889,9 @@ impl Disc {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(size::TEXT_SMALL))
+                                .text_size(px(size::text_small()))
                                 .text_color(m.text_faint)
-                                .font_features(crate::theme::tabular())
+                                .font_features(crate::theme::number_features())
                                 .child(Self::extent(
                                     totals.discs,
                                     totals.count,
@@ -893,9 +913,9 @@ impl Disc {
                     .filter(|s| !s.is_empty());
                 let extent = div()
                     .flex_shrink_0()
-                    .text_size(px(size::TEXT_SMALL))
+                    .text_size(px(size::text_small()))
                     .text_color(m.text_faint)
-                    .font_features(crate::theme::tabular())
+                    .font_features(crate::theme::number_features())
                     .child(Self::extent(
                         1,
                         count,
@@ -906,7 +926,7 @@ impl Disc {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(size::TEXT_SMALL))
+                        .text_size(px(size::text_small()))
                         .text_color(m.text_muted)
                         .child(subtitle)
                 });
@@ -946,7 +966,7 @@ impl Disc {
                             div()
                                 .flex_shrink_0()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(size::TEXT_SMALL))
+                                .text_size(px(size::text_small()))
                                 .text_color(playback.title_color(m.text_muted, m.accent))
                                 .child(self.disc_label()),
                         )
@@ -974,7 +994,7 @@ impl Disc {
                                     div()
                                         .flex_shrink_0()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(size::TITLE))
+                                        .text_size(px(size::title()))
                                         .text_color(playback.title_color(m.text, m.accent))
                                         .child(self.disc_label()),
                                 )
@@ -1214,7 +1234,7 @@ impl TableDelegate for Discs {
             .justify_center()
             .items_center()
             .px(px(12.))
-            .text_size(px(crate::theme::size::TEXT))
+            .text_size(px(crate::theme::size::text()))
             .text_color(materials(cx).text_muted)
             .child(self.empty.clone())
     }
@@ -1244,9 +1264,10 @@ impl TableDelegate for Discs {
             .size_full()
             .min_w_0()
             .gap(px(10.))
-            .text_size(px(crate::theme::size::TEXT))
+            .text_size(px(crate::theme::size::text()))
             .when(field.right_aligned(), |d| {
-                d.justify_end().font_features(crate::theme::tabular())
+                d.justify_end()
+                    .font_features(crate::theme::number_features())
             })
             .text_color(if field == Field::Title {
                 m.text
@@ -1266,11 +1287,17 @@ impl TableDelegate for Discs {
             ),
             Shelf::Link(link, title) => {
                 let (link, title) = (*link, title.clone());
-                let (detail, online) = self
+                let (detail, online, status) = self
                     .link_detail(link, cx)
-                    .unwrap_or_else(|| (String::new(), true));
+                    .unwrap_or_else(|| (String::new(), true, None));
                 let identity = if online {
-                    crate::artwork::identity::tile(link.subject(), SHELF_COVER, window, cx)
+                    crate::artwork::identity::browsing_tile(
+                        link.subject(),
+                        SHELF_COVER,
+                        status,
+                        window,
+                        cx,
+                    )
                 } else {
                     crate::artwork::identity::unavailable(SHELF_COVER, cx)
                 };
@@ -1294,9 +1321,9 @@ impl TableDelegate for Discs {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(crate::theme::size::TEXT_SMALL))
+                                    .text_size(px(crate::theme::size::text_small()))
                                     .text_color(m.text_muted)
-                                    .font_features(crate::theme::tabular())
+                                    .font_features(crate::theme::number_features())
                                     .child(detail),
                             ),
                     );
@@ -1385,7 +1412,7 @@ impl TableDelegate for Discs {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(crate::theme::size::TEXT_SMALL))
+                                .text_size(px(crate::theme::size::text_small()))
                                 .text_color(m.text_muted)
                                 .child(second.join("  \u{b7}  ")),
                         )
@@ -1503,6 +1530,28 @@ pub fn matches(t: &Track, terms: &[Term], mark: impl Fn() -> Mark) -> bool {
 mod tests {
     use super::ViewPrefs;
     use std::path::Path;
+
+    #[test]
+    fn saved_release_layouts_keep_single_and_migrate_two_to_automatic() {
+        for (saved, expected) in [
+            (None, "automatic"),
+            (Some("automatic"), "automatic"),
+            (Some("two"), "automatic"),
+            (Some("single"), "single"),
+        ] {
+            let mut input = serde_json::json!({"grouped": true});
+            if let Some(saved) = saved {
+                input["release_layout"] = saved.into();
+            }
+            let prefs: ViewPrefs = serde_json::from_value(input).unwrap();
+            assert!(prefs.grouped);
+            assert_eq!(
+                serde_json::to_value(prefs).unwrap()["release_layout"],
+                expected
+            );
+        }
+    }
+
     #[test]
     fn subfolder_choices_hold_inside_a_folder_only() {
         let mut prefs = ViewPrefs::default();

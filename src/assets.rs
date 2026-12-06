@@ -87,6 +87,9 @@ gpui_kit::assets::icon_assets!(
         Minimize2,
         AppWindow,
         Keyboard,
+        Pipette,
+        MoveHorizontal,
+        MoveVertical,
         ArrowLeft
     ]
 );

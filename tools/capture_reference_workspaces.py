@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import wave
@@ -144,11 +145,14 @@ def artwork(path, seed):
 
 def seed(test_exe, output, recording_seconds=45):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
-                   stdout=subprocess.DEVNULL)
+    # Register the same PCM the player will analyze, including its length and witnesses.
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        image = Path(temp) / "reference.wav"
+        write_mix(image, recording_seconds)
+        subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+                       env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)),
+                       check=True, stdout=subprocess.DEVNULL)
     library = output / "Reference Library"
-    write_mix(library / "Live Set" / "CD 1" / "Source 01.wav", recording_seconds)
     for i, folder in enumerate([library / "Live Set", library / "Live Set" / "CD 1", library / "Live Set" / "CD 2",
                                 library / "Archive", output / "Imported"]):
         artwork(folder / "cover.jpg", i + 3)
@@ -184,14 +188,17 @@ def capture(hwnd, path):
         image.crop((0, 0, round(image.width * scale), round(image.height * scale))).save(path)
 
 
-def launch(exe, profile, center, scale, *, workspace=None):
+def launch(exe, profile, center, scale, *, workspace=None, source=None):
     record = settings(center) if workspace is None else workspace
     (profile / "workspace-v1.json").write_text(json.dumps(record), encoding="utf-8")
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile))
     if scale == "100":
         env["__COMPAT_LAYER"] = "DPIUNAWARE"
     with (profile / "native.log").open("ab") as log:
-        return subprocess.Popen([exe, "--qualify-silent"], env=env, stdout=log, stderr=log)
+        args = [exe, "--qualify-silent"]
+        if source is not None:
+            args.append(source)
+        return subprocess.Popen(args, env=env, stdout=log, stderr=log)
 
 
 UIA_PRELUDE = r"""
@@ -299,15 +306,21 @@ def press(hwnd, key):
 
 
 def capture_workspace(exe, output, profile, name, center, scale, results):
-    process = launch(exe, profile, center, scale)
+    # The second disc has duplicate chapter names and intentionally silent PCM.
+    source = profile / "Reference Library/Live Set/CD 1/Live Set (CD1).cue" if name == "analysis" else None
+    process = launch(exe, profile, center, scale, source=source)
     try:
-        hwnd, _ = wait_for(process, "Opening Notes", timeout=20)
+        hwnd, _ = wait_for(process, "Spectrogram settings" if source else "Opening Notes", timeout=20)
         for width, height in [(1440, 900), (1100, 720)]:
             dpi = resize(hwnd, width, height)
             results.setdefault("dpi", dpi)
             time.sleep(0.6)
             if width == 1440:
-                results[f"{name}-played"] = play(process, ["Chapter 05", "Chapter 02", "Opening Notes"])
+                if source is None:
+                    results[f"{name}-played"] = play(process, ["Chapter 05", "Chapter 02", "Opening Notes"])
+                else:
+                    wait_for(process, "Pause", role="Button")
+                    results[f"{name}-played"] = source.name
                 time.sleep(4.0)
             else:
                 time.sleep(1.5)
