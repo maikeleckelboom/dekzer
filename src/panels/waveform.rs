@@ -1,6 +1,6 @@
 //! The detail deck follows a physical source at a fixed center. Each instance
 //! owns its zoom and may hold a separate position for inspection.
-use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     audio::{PlaybackIdentity, WaveSeekAnchor},
     overview::{self, Surface, Texture, Viewport},
@@ -40,7 +40,6 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,
-    home: Home::Main,
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
     },
@@ -649,7 +648,7 @@ impl Waveform {
             playable: reach,
             background: crate::theme::display_code(m.canvas),
             light: m.light,
-            intensity: m.waveform_intensity,
+            intensity: 1.0,
             translucent: m.canvas.a < 1.,
         }
     }

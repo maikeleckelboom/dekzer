@@ -147,6 +147,7 @@ pub enum Reveal {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Destination {
     Current(Option<crate::queue::PlaylistOccurrence>),
+    Release,
     Library,
     Files,
     Playlist(crate::queue::PlaylistOccurrence),

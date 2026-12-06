@@ -200,7 +200,7 @@ def cd_seeks(player, case, rates, output):
     def set_scope(full):
         nonlocal full_scope
         if full_scope != full:
-            player.click("Full CD scope")
+            player.click("Full CD scope" if full_scope else "Track scope")
             full_scope = full
 
     left, width = player.bounds()

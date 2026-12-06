@@ -1,6 +1,6 @@
 # Playback signal and stereo levels
 
-The transport bar’s **Master output** meter reads the program Dekzer hands to the selected endpoint. The two rows show RMS, sample peak and a one-second peak hold. A channel that reaches digital full scale lights the danger segment. The tooltip gives each channel’s sample peak in dBFS. [Meter design](design-foundations.md#shell)
+The transport bar’s **Master output** meter reads the program Dekzer hands to the selected endpoint. The two rows show RMS, sample peak and a one-second peak hold. A channel that reaches digital full scale lights the danger segment. The two accessible meter lanes report sample peak and RMS in dBFS. Right-clicking the meter shows a snapshot of both channels’ sample peaks at that instant. The fader reports the configured volume. [Meter design](design-foundations.md#shell)
 
 ## Observation point
 

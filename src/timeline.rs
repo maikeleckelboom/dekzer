@@ -88,9 +88,9 @@ impl Overview {
     pub fn unavailable_tip(self, reason: Option<&str>, checking: bool) -> String {
         let label = self.label;
         match reason {
-            Some(reason) => format!("{label} waveform unavailable · {reason}"),
-            None if checking => format!("Checking {label} waveform availability"),
-            None => format!("{label} waveform unavailable"),
+            Some(reason) => format!("{label} timeline unavailable · {reason}"),
+            None if checking => format!("Checking {label} timeline availability"),
+            None => format!("{label} timeline unavailable"),
         }
     }
 }
@@ -144,6 +144,20 @@ pub struct Segment {
     pub time: Range<u64>,
 }
 impl Segment {
+    pub fn timeline_label(&self) -> String {
+        let start = crate::library::clock(self.time.start as f64 / SECOND as f64);
+        let end = crate::library::clock(self.time.end as f64 / SECOND as f64);
+        let mut label = match self.track.display_number() {
+            Some(n) => format!("{n:02} · {}", self.track.title),
+            None => self.track.title.clone(),
+        };
+        label.push_str(&format!(" · {start}–{end}"));
+        if !self.source.available {
+            label.push_str(" · Source file unavailable");
+        }
+        label
+    }
+
     pub fn at(&self, frame: usize) -> u64 {
         self.time.start
             + (frame_time(

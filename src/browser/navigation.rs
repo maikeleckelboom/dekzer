@@ -66,6 +66,42 @@ impl Route {
         }
     }
 
+    /// Discover a direct release through the same bounded grouping as the browser.
+    /// Artwork ownership can be ambiguous even when musical membership is certain.
+    fn playing_release(track: &Track, active: &dyn Fn() -> bool) -> Option<(Self, Arrival)> {
+        if !active()
+            || !track.source.is_file()
+            || track.disc.as_ref().is_some_and(|d| !d.sheet.is_file())
+        {
+            return None;
+        }
+        let disc = DiscId::of(track);
+        let folder = disc.folder()?;
+        let release_in = |root: &Path, recursive| {
+            let (discs, _) = Discs::inspect_folder(root, recursive, active).ok()?;
+            let membership = discs.iter().find(|d| d.id.same(&disc))?.release.as_ref()?;
+            Some(Page::Release(membership.key.clone()))
+        };
+        if folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(crate::release::disc_folder)
+            .is_some()
+            && let Some(parent) = folder.parent().filter(|p| p.parent().is_some())
+            && let Some(page) = release_in(parent, true)
+        {
+            return Some((
+                Self::new(Location::Folder(parent.to_owned()), Some(page)),
+                Arrival::Sequence(true),
+            ));
+        }
+        let location = Location::Folder(folder.to_owned());
+        let page = release_in(folder, false).unwrap_or(Page::Disc(disc));
+        let mut route = Self::new(location, Some(page));
+        route.admit(&track.source);
+        Some((route, Arrival::Regular))
+    }
+
     fn admit(&mut self, source: &Path) {
         if let Location::Folder(root) = &self.location
             && source
@@ -1613,6 +1649,46 @@ impl Browser {
                 }
                 other => other,
             };
+            if dest == Destination::Release
+                && let Ok(site) = &result
+            {
+                let route = if let Some(reg) = &site.registration {
+                    let root = Some(reg.root);
+                    let location = match &reg.release {
+                        Some(r) => Location::Release {
+                            id: r.first,
+                            title: r.title.clone(),
+                            root,
+                        },
+                        None => Location::Album {
+                            id: reg.album,
+                            title: reg.title.clone(),
+                            root,
+                        },
+                    };
+                    Some((Route::new(location, None), Arrival::Regular))
+                } else {
+                    let track = track.clone();
+                    cx.background_spawn(async move {
+                        Route::playing_release(&track, &|| intent.is_current(request))
+                    })
+                    .await
+                };
+                let _ = this.update_in(cx, |b, w, cx| {
+                    if b.navigation_is_current(request) {
+                        if let Some((route, arrival)) = route {
+                            if route.page.is_some() {
+                                b.move_to(route, arrival, w, cx);
+                            } else {
+                                b.open_indexed_program(route.location, w, cx);
+                            }
+                        } else {
+                            w.push_notification("This release is unavailable.", cx);
+                        }
+                    }
+                });
+                return;
+            }
             let physical = match &result {
                 Ok(site)
                     if dest == Destination::Files
@@ -1920,6 +1996,40 @@ mod tests {
     };
     use crate::collection::ViewMode;
     use crate::library::DiscTrack;
+
+    #[test]
+    fn playing_release_uses_only_verified_disc_groups() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for n in 1..=2 {
+            let folder = root.join(format!("CD{n}"));
+            std::fs::create_dir(&folder).unwrap();
+            crate::audio::tests::fixture(&folder.join("disc.wav"), 32000, 64000);
+            std::fs::write(folder.join("disc.cue"), format!(
+                "TITLE \"Volume (CD{n})\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n"
+            )).unwrap();
+        }
+        let playing = crate::library::browse(&root.join("CD2"))
+            .unwrap()
+            .tracks
+            .remove(0);
+        let (route, arrival) = Route::playing_release(&playing, &|| true).unwrap();
+        assert_eq!(route.location, Location::Folder(root.to_owned()));
+        assert_eq!(
+            route.page,
+            Some(Page::Release(DiscId::Cue(root.join("CD1/disc.cue"))))
+        );
+        assert!(matches!(arrival, Arrival::Sequence(true)));
+
+        // Another edition in the parent removes its shared musical identity.
+        crate::audio::tests::fixture(&root.join("other.wav"), 32000, 64000);
+        std::fs::write(root.join("other.cue"),
+            "TITLE \"Other edition\"\nFILE \"other.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
+        let (route, arrival) = Route::playing_release(&playing, &|| true).unwrap();
+        assert_eq!(route.location, Location::Folder(root.join("CD2")));
+        assert_eq!(route.page, Some(Page::Disc(DiscId::of(&playing))));
+        assert!(matches!(arrival, Arrival::Regular));
+    }
 
     fn playlist(id: PlaylistId) -> SavedVisit {
         SavedVisit::new(Route::new(Location::Playlist(id), None), ViewMode::Tracks)

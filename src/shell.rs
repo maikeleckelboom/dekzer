@@ -23,8 +23,8 @@ use crate::{
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
-        self, Destination, Home, InstanceId, Instances, Panel, PanelRecord, PanelRequest,
-        PanelType, Router, RouterEvent, Services, Template,
+        self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
+        Router, RouterEvent, Services, Template,
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
@@ -197,7 +197,7 @@ const LAYOUT_VERSION: usize = 4;
 /// The player's height while it shows the overview waveform, which the
 /// listener can change. With the seek slider it is as tall as its controls.
 const PLAYER_HEIGHT: f32 = 140.;
-const PLAYER_MIN: f32 = 128.;
+const PLAYER_MIN: f32 = 64.;
 const PLAYER_MAX: f32 = 240.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
@@ -212,9 +212,8 @@ struct Tracked {
 enum Place {
     Pane(NodeId, Option<usize>),
     Beside(NodeId, gpui_kit::base::Placement, Option<Pixels>),
-    /// The first group of a region, or a new one when it holds none, with
-    /// the width a new sidebar starts at.
-    Region(DockPlacement, Option<Pixels>),
+    /// The first tab group of a region, creating one if needed.
+    Region(DockPlacement),
 }
 
 /// A saved layout this build lays out, or `None` for one written with another
@@ -263,6 +262,7 @@ pub struct Shell {
     /// Where focus was when Settings opened, to return it there.
     settings_return: Option<FocusHandle>,
     player_height: f32,
+    playing_artwork: Option<(Entity<panels::artwork::ArtworkViewer>, Subscription)>,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
     quitting: bool,
@@ -396,7 +396,15 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
+        let mut presented = player.read(cx).presented_timeline();
         let subscriptions = vec![
+            cx.observe(&player, move |_: &mut Self, player, cx| {
+                let timeline = player.read(cx).presented_timeline();
+                if timeline != presented {
+                    presented = timeline;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| {
                 if let DockEvent::LayoutChanged = e {
                     s.layout_changed(w, cx)
@@ -457,21 +465,22 @@ impl Shell {
                 ) {
                     s.services.player.update(cx, |p, cx| p.refresh_cover(cx));
                 }
+                if matches!(e, CatalogEvent::PlayingDisc { .. }) {
+                    App::notify(cx, s.services.player.entity_id());
+                }
                 if let CatalogEvent::Notice(text) = e {
                     window.push_notification(text.clone(), cx);
                 }
             }),
             cx.subscribe_in(&player, window, |s: &mut Self, _, e, w, cx| match e {
                 PlayerEvent::Locate(track, context, dest) => {
-                    if let Some(browser) = s.browser(cx) {
-                        s.reveal_active_browser(w, cx);
-                        browser.update(cx, |b, cx| b.locate(track.clone(), *context, *dest, w, cx));
-                    } else {
-                        w.push_notification("Open a Music Browser to show this track.", cx);
-                    }
+                    let browser = s.ensure_browser(w, cx);
+                    s.reveal_active_browser(w, cx);
+                    browser.update(cx, |b, cx| b.locate(track.clone(), *context, *dest, w, cx));
                 }
-                PlayerEvent::ShowArtwork { full_window } => {
-                    s.show_playing_artwork(*full_window, w, cx)
+                PlayerEvent::ShowArtwork { full_window: true } => s.view_playing_artwork(w, cx),
+                PlayerEvent::ShowArtwork { full_window: false } => {
+                    s.show_playing_artwork_panel(w, cx)
                 }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
                     Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
@@ -504,6 +513,7 @@ impl Shell {
                     s.update_system(cx);
                     s.schedule_save(cx);
                 }
+                PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
                     let pane = s.open_panel(&crate::player::markers::TYPE, None, w, cx);
@@ -515,11 +525,7 @@ impl Shell {
                 PlayerEvent::Notice(text) => {
                     w.push_notification(text.clone(), cx);
                 }
-                // The player's height follows its timeline.
-                PlayerEvent::TimelineChanged => {
-                    cx.notify();
-                    s.schedule_save(cx);
-                }
+                PlayerEvent::TimelineChanged => s.schedule_save(cx),
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
@@ -562,6 +568,7 @@ impl Shell {
             settings: None,
             settings_return: None,
             closed: workspace.closed,
+            playing_artwork: None,
             player_height: workspace
                 .player_height
                 .unwrap_or(PLAYER_HEIGHT)
@@ -746,27 +753,65 @@ impl Shell {
             panel.update(cx, |p, cx| p.pin(pin, cx));
         }
     }
-    /// Show the playing release's artwork in an Artwork panel following
-    /// playback, else a new one, optionally in the full-window view. A panel
-    /// keeping or examining a release is left as it is.
-    fn show_playing_artwork(
-        &mut self,
-        full_window: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use panels::artwork::Association;
-        let following = self
-            .artwork_panels(cx)
-            .into_iter()
-            .find(|(panel, _)| panel.read(cx).association() == Association::Following);
-        if let Some(panel) = self.reveal_artwork(following, window, cx) {
-            let viewer = panel.read(cx).viewer.clone();
-            if full_window {
-                viewer.update(cx, |v, cx| v.enter_immersive(window, cx));
-            } else {
-                viewer.read(cx).focus_handle().focus(window, cx);
+    /// Borrow the window for the shared artwork reader. Closing releases the
+    /// reader and its workers without adding a panel or changing browser history.
+    fn view_playing_artwork(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use panels::artwork::{ArtworkViewer, Chrome, ViewerEvent};
+        let Some(track) = self.services.player.read(cx).status.track.clone() else {
+            return;
+        };
+        let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Player, &self.services.catalog, cx));
+        let subscription = cx.subscribe_in(&viewer, w, |s, _, e, w, cx| {
+            match e {
+                ViewerEvent::Close => {}
+                ViewerEvent::ShowInPanel(pin) => s.show_artwork(pin.clone(), w, cx),
+                ViewerEvent::Browse(location) => panels::Router::open(
+                    &s.services.router,
+                    panels::Destination::View(location.clone()),
+                    false,
+                    w,
+                    cx,
+                ),
+                _ => return,
             }
+            s.playing_artwork = None;
+            cx.notify();
+        });
+        viewer.update(cx, |v, cx| {
+            v.set_presented(true, cx);
+            v.follow_track(track, cx);
+            v.enter_immersive(w, cx);
+        });
+        self.playing_artwork = Some((viewer, subscription));
+        cx.notify();
+    }
+
+    /// Reopen the current release where the listener is reading it, preserving
+    /// its page and association. Otherwise use a following panel or open one.
+    fn show_playing_artwork_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use panels::artwork::Association;
+        let Some(track) = self.services.player.read(cx).status.track.as_deref() else {
+            return;
+        };
+        let member = self
+            .services
+            .catalog
+            .read(cx)
+            .playing_disc(track)
+            .map(|d| d.album);
+        let candidates = self.artwork_panels(cx);
+        let showing = candidates
+            .iter()
+            .filter(|(panel, _)| panel.read(cx).viewer.read(cx).shows_track(track, member))
+            .min_by_key(|(_, pane)| !self.is_displayed(pane, cx));
+        let target = showing.or_else(|| {
+            candidates
+                .iter()
+                .find(|(panel, _)| panel.read(cx).association() == Association::Following)
+        });
+        if let Some(panel) = self.reveal_artwork(target.cloned(), window, cx) {
+            let viewer = panel.read(cx).viewer.clone();
+            viewer.read(cx).focus_handle().focus(window, cx);
         }
     }
     /// The Artwork panels, in workspace order, with their panes.
@@ -955,25 +1000,23 @@ impl Shell {
         let services = self.services.clone();
         cx.new(|cx| Panel::new(ty, id, &record, &services, window, cx))
     }
-    /// Where a type goes when nothing else decides: its home region. Main
-    /// content joins the active browser's group wherever that is.
-    fn home_of(&self, ty: &PanelType, cx: &App) -> Option<Place> {
-        let region = docks::region_of_home(ty.home);
-        if region == DockPlacement::Center
-            && let Some(node) = self
-                .active_browser_pane(cx)
-                .and_then(|p| self.node_of(&p, cx))
-        {
-            return Some(Place::Pane(node, None));
-        }
-        let width = match ty.home {
-            Home::Leading => Some(px(LEADING_WIDTH)),
-            Home::Trailing => Some(px(TRAILING_WIDTH)),
-            Home::Main => None,
-        };
-        Some(Place::Region(region, width))
+    fn central_group(&self, pane: &Entity<Panel>, cx: &App) -> Option<NodeId> {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)?
+            .find_panel_node(Self::panel_id(pane))
     }
-    /// Puts a new pane in the dock and shows it, with the sidebar it joins.
+
+    /// New panels join the active browser's central group when available.
+    /// Only a placement command or a saved location can target a sidebar.
+    fn default_place(&self, cx: &App) -> Place {
+        self.active_browser_pane(cx)
+            .and_then(|pane| self.central_group(&pane, cx))
+            .map_or(Place::Region(DockPlacement::Center), |node| {
+                Place::Pane(node, None)
+            })
+    }
+
     fn place(
         &mut self,
         pane: &Entity<Panel>,
@@ -983,12 +1026,12 @@ impl Shell {
     ) {
         self.close_settings(window, cx);
         let id = Self::panel_id(pane);
-        let place = place.unwrap_or(Place::Region(DockPlacement::Center, None));
+        let place = place.unwrap_or_else(|| self.default_place(cx));
         let region = match &place {
             Place::Pane(node, _) | Place::Beside(node, ..) => self
                 .region_of_node(*node, cx)
                 .unwrap_or(DockPlacement::Center),
-            Place::Region(region, _) => *region,
+            Place::Region(region) => *region,
         };
         // GPUI adds a panel to its region's first tab group. When the new
         // panel moves elsewhere, restore the tab that group originally showed.
@@ -998,12 +1041,8 @@ impl Shell {
         let previous = first_group
             .and_then(|node| self.pane_tabs(node, cx))
             .and_then(|(panels, ix)| panels.get(ix).copied());
-        let size = match place {
-            Place::Region(_, size) => size,
-            _ => None,
-        };
         self.dock.update(cx, |d, cx| {
-            d.add_panel(pane.clone(), region, size, window, cx);
+            d.add_panel(pane.clone(), region, None, window, cx);
             if first_group.is_some() {
                 match place {
                     Place::Pane(node, ix) => d.move_panel(
@@ -1026,7 +1065,7 @@ impl Shell {
                         window,
                         cx,
                     ),
-                    Place::Region(..) => {}
+                    Place::Region(_) => {}
                 }
             }
             if let Some(previous) = previous
@@ -1043,7 +1082,7 @@ impl Shell {
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
     /// Opens a panel of `ty`: shows the open one of a single-instance type,
-    /// otherwise adds one at the requested place, its last place, or its home.
+    /// otherwise opens the saved instance or creates one in the workspace.
     fn open_panel(
         &mut self,
         ty: &'static PanelType,
@@ -1079,9 +1118,7 @@ impl Shell {
             .map(|c| c.record.clone())
             .unwrap_or_default();
         let pane = self.new_pane(ty, record, window, cx);
-        let place = place
-            .or_else(|| self.closed_place(closed.as_ref()?, cx))
-            .or_else(|| self.home_of(ty, cx));
+        let place = place.or_else(|| self.closed_place(closed.as_ref()?, cx));
         self.place(&pane, place, window, cx);
         if let Some(browser) = browser_of(&pane, cx) {
             self.services
@@ -1100,10 +1137,19 @@ impl Shell {
                 return Some(Place::Pane(node, Some(ix)));
             }
         }
-        closed.beside.iter().find_map(|id| {
-            let peer = self.pane_with(*id, cx)?;
-            self.node_of(&peer, cx).map(|node| Place::Pane(node, None))
-        })
+        closed
+            .beside
+            .iter()
+            .find_map(|id| {
+                let peer = self.pane_with(*id, cx)?;
+                self.node_of(&peer, cx).map(|node| Place::Pane(node, None))
+            })
+            .or_else(|| {
+                closed
+                    .region
+                    .filter(|region| docks::REGIONS.contains(region))
+                    .map(Place::Region)
+            })
     }
     /// Opens a Music Browser, in `node` or the active content group, showing
     /// `destination` or the view `state` describes.
@@ -1118,7 +1164,6 @@ impl Shell {
         self.remember_layout(None, cx);
         let record = state.map(PanelRecord::with_state).unwrap_or_default();
         let pane = self.new_pane(&panels::browser::TYPE, record, window, cx);
-        let place = place.or_else(|| self.home_of(&panels::browser::TYPE, cx));
         self.place(&pane, place, window, cx);
         let browser = browser_of(&pane, cx).expect("a Music Browser pane shows a browser");
         self.services
@@ -1137,7 +1182,7 @@ impl Shell {
         }
     }
     fn duplicate(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        let node = self.node_of(pane, cx);
+        let node = self.central_group(pane, cx);
         match browser_of(pane, cx) {
             Some(browser) => {
                 let state = BrowserPane::new_tab_state(browser.read(cx), cx);
@@ -1201,6 +1246,7 @@ impl Shell {
         let closed = ClosedPanel {
             key: p.ty.key.to_string(),
             record: p.record(cx),
+            region: self.region_of(pane, cx),
             before,
             beside: group
                 .iter()
@@ -1415,7 +1461,7 @@ impl Shell {
                 .map(|p| p.read(cx).id)
         });
         Profile {
-            volume: p.saved_volume(),
+            volume: p.saved_volume(cx),
             output: self.output_policy.clone(),
             full_cd: p.full_cd,
             timeline: p.timeline(),
@@ -1804,7 +1850,7 @@ impl Shell {
 /// The panel picker: every other type this build provides. A single-instance
 /// panel is checked while it is open, and choosing it shows it where it is;
 /// any other choice adds an instance, in `region` when one is given and
-/// otherwise where its type opens.
+/// otherwise in the center.
 fn panel_menu(
     workspace: &WeakEntity<Shell>,
     mut menu: PopupMenu,
@@ -1833,7 +1879,7 @@ fn panel_menu(
                 })
                 .checked(open)
                 .on_click(move |_, w, cx| {
-                    let place = region.map(|region| Place::Region(region, None));
+                    let place = region.map(Place::Region);
                     let _ = workspace.update(cx, |s, cx| s.open_panel(ty, place, w, cx));
                 }),
         );
@@ -1877,12 +1923,12 @@ impl Render for Shell {
         }
         let m = *materials(cx);
         let resizable =
-            self.services.player.read(cx).timeline() == crate::player::Timeline::Waveform;
-        let player_height = if resizable {
-            self.player_height
-        } else {
-            crate::theme::metrics().transport
-        };
+            self.services.player.read(cx).presented_timeline() == crate::player::Timeline::Waveform;
+        let player_height = self
+            .services
+            .player
+            .read(cx)
+            .allocated_height(self.player_height);
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
@@ -2149,7 +2195,9 @@ impl Render for Shell {
             )
             .child(
                 div()
-                    .id("player")
+                    .id("player-slot")
+                    .role(Role::Group)
+                    .aria_label("Player bar")
                     .h(px(player_height))
                     .flex_shrink_0()
                     .relative()
@@ -2172,6 +2220,9 @@ impl Render for Shell {
                         )
                     }),
             )
+            .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
+                shell.child(div().absolute().inset_0().child(viewer.clone()))
+            })
     }
 }
 

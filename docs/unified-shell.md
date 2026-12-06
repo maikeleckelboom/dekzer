@@ -50,7 +50,7 @@ The window has no title bar. The workspace runs edge to edge and its top row is 
 
 ## Docks
 
-- Both docks and the center are regions of one `DockArea`. Moving a panel transfers its containment; its type's home only decides where a new instance opens.
+- The center and both docks are regions of one `DockArea`. The workspace places new panels in the center by default. Local add commands and dragging target the chosen group. Revealing a panel selects it in its existing region.
 - Hiding a dock keeps its composition, sizes and active tabs. Showing it restores them. Hiding never stops playback, analysis or other work owned outside the panel.
 - An **empty dock** is different from a hidden one. Its button still shows it, as an empty region offering panels to open there, so nothing is created behind the listener's back. Removing its last panel closes it.
 
@@ -69,16 +69,16 @@ Density changes vertical rhythm: rows, headers, controls and thumbnails. Horizon
 | `icon_button` | 26 | 30 | 32 |
 | `art_row` / `art` (identity rows in Library) | 34 / 24 | 40 / 28 | 46 / 32 |
 | `section` (vertical gap between list sections) | 14 | 18 | 22 |
-| `transport` (transport bar height) | 64 | 72 | 80 |
+| Derived player height with the seek slider and standard type, including divider | 75 | 82 | 89 |
 
 Standard is the default and keeps the previously approved geometry.
 
 ## Transport bar
 
-- One integrated, edge-anchored surface. Three zones with constrained width: the **deck** (artwork, title, artist and release), the **transport** (Shuffle, Previous, Play, Next, Repeat above the timeline with elapsed and total time), and the **master section** (volume and master output meter).
+- One integrated, edge-anchored surface. Three zones with constrained width: the **deck** (artwork, title, artist and release), the **transport** (Shuffle, Previous, Play, Next, Repeat above the timeline with elapsed and total time), and the **master section** (metered fader and mute).
 - The play button is neutral and monochrome. Its prominence comes from contrast, size and a circular form, not from a finish.
 - The default timeline is a seek slider. The overview waveform is an optional representation of the same timeline, chosen from the timeline's context menu and saved as a preference. Both share position, duration, scope and press-hold-release seeking. Switching never touches playback. The slider does not request waveform evidence; the overview or an open Waveform panel does.
-- Track and whole-program scope (Full CD, Full Recording) left the permanent text buttons. A scope switch beside the volume shows a disc glyph for a recording that belongs to a larger program, and is lit and labeled with the program's name while the timeline spans it, so the wider scope stays perceptible. The timeline's context menu and Alt+W switch too. In that scope the slider parts at each chapter and the times read the whole program.
+- The fixed scope button beside the clocks shows a note for Track and a highlighted disc for the whole program. Its tooltip names the current perspective and action. The timeline menu and Alt+W reach the same perspectives. Chapter lengths, clocks and seek targets follow the selected scope.
 
 ## Preferences
 

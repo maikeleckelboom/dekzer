@@ -3,7 +3,6 @@ use crate::{
     artwork,
     audio::{Command, Status, Transport},
     library::{DiscContext, clock},
-    location::ActivateLocationControl,
     playback_indicator::{Playback, PlaybackIndicator},
     queue::{PlaylistOccurrence, Queue, Repeat},
     theme::materials,
@@ -13,7 +12,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{
     component::{
         Disableable, Icon, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         h_flex,
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
         tooltip::Tooltip,
@@ -32,7 +31,9 @@ use std::{
 
 mod camera;
 pub(crate) mod cursor;
+mod identity;
 pub(crate) mod markers;
+mod master;
 mod slider;
 mod wave;
 use crate::level_meter::LevelMeter;
@@ -42,13 +43,9 @@ pub(crate) use wave::WaveTrack;
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
-/// The artwork's inset from the top and bottom of the controls row.
-const ART_INSET: f32 = 12.;
-/// The elapsed and total time either side of the timeline.
-const CLOCK: f32 = 44.;
-/// The volume slider's length.
-const VOLUME: f32 = 96.;
-
+const OVERVIEW_MIN_HEIGHT: f32 = 36.;
+const IDENTITY_ACTION: f32 = 22.;
+const METADATA_LINE_GAP: f32 = 2.;
 /// How the player shows where playback is. Both seek the same position,
 /// length and scope, by the same gesture, and switching interrupts nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +65,50 @@ impl Timeline {
         match self {
             Self::Slider => "Seek Slider",
             Self::Waveform => "Overview Waveform",
+        }
+    }
+}
+
+/// Logical geometry shared by the shell allocation and the controls it contains.
+struct PlayerGeometry {
+    play: f32,
+    artwork: f32,
+    clock_line: f32,
+    scope: f32,
+    controls: f32,
+    play_clearance: f32,
+    bottom_inset: f32,
+}
+impl PlayerGeometry {
+    fn new(timeline: Timeline) -> Self {
+        let metrics = crate::theme::metrics();
+        let play = metrics.control + 6.;
+        let artwork = metrics.art_row + 8.;
+        let bottom_inset = (metrics.section - 4.) / 2.;
+        let play_clearance = (play / 3.).round();
+        let clock_line = (crate::theme::size::text_small() * 1.3).ceil();
+        let scope = 24.;
+        let deck_height = match timeline {
+            Timeline::Slider => {
+                play_clearance + play + 2. + clock_line.max(slider::HIT).max(scope) + bottom_inset
+            }
+            Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
+        };
+        let title_row = (crate::theme::size::title() * 1.25)
+            .ceil()
+            .max(IDENTITY_ACTION);
+        let metadata = title_row + clock_line + 2. * METADATA_LINE_GAP;
+        // Center the side sections across the whole row. Only the stacked
+        // transport needs different insets above Play and below its clocks.
+        let controls = deck_height.max(artwork.max(metadata) + 2. * bottom_inset);
+        Self {
+            play,
+            artwork,
+            clock_line,
+            scope,
+            controls,
+            play_clearance,
+            bottom_inset,
         }
     }
 }
@@ -126,6 +167,7 @@ pub enum PlayerEvent {
     PlaySelection,
     QueueChanged,
     OutputChanged,
+    GainChanged,
     WaveChanged,
     WaveEvidence,
     /// The current program's personal marker snapshot was invalidated or published.
@@ -195,14 +237,6 @@ pub struct NowPlaying {
     pub cover: Option<Arc<Vec<u8>>>,
 }
 
-#[derive(Clone)]
-struct LevelDrag;
-impl Render for LevelDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
 pub struct Player {
     pub spectra: crate::spectrum_worker::Hub,
     pub can_start: bool,
@@ -214,14 +248,12 @@ pub struct Player {
     markers: markers::Markers,
     pub status: Status,
     queue: Arc<Queue>,
-    pub volume: f32,
-    muted_from: Option<f32>,
-    level_bounds: Rc<Cell<Bounds<Pixels>>>,
-    panel_height: Rc<Cell<Option<Pixels>>>,
+    master: Entity<master::MasterFader>,
     camera: camera::Camera,
     scrub: Option<wave::StripSeek>,
     pending_seek: Option<wave::PendingSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    catalog: WeakEntity<crate::catalog::Catalog>,
     source_info: artwork::MediaInfo,
     cover_ticket: crate::store::Ticket,
     cover_job: Option<Task<()>>,
@@ -272,6 +304,9 @@ impl Player {
             .cloned();
         let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
+        let master = cx.new(|cx| {
+            master::MasterFader::new(player.downgrade(), output_meter.clone(), volume, cx)
+        });
         let cursor_retained = Rc::new(Cell::new(false));
         let retained = cursor_retained.clone();
         let indicator = cx.new(|_| PlaybackIndicator::new(motion.clone()));
@@ -317,14 +352,12 @@ impl Player {
             markers,
             status: Status::default(),
             queue: Arc::default(),
-            volume,
-            muted_from: None,
-            level_bounds: Default::default(),
-            panel_height: Default::default(),
+            master,
             camera: Default::default(),
             scrub: None,
             pending_seek: None,
             seek_bounds: Default::default(),
+            catalog: catalog.downgrade(),
             source_info: Default::default(),
             cover_ticket: Default::default(),
             cover_job: None,
@@ -361,8 +394,8 @@ impl Player {
         }
     }
     /// The volume to remember: muting is temporary.
-    pub fn saved_volume(&self) -> f32 {
-        self.muted_from.unwrap_or(self.volume)
+    pub fn saved_volume(&self, cx: &App) -> f32 {
+        self.master.read(cx).saved_volume()
     }
     pub fn queue(&self) -> &Arc<Queue> {
         &self.queue
@@ -438,11 +471,20 @@ impl Player {
             .is_some_and(|shape| shape.unprepared)
     }
 
-    fn presented_timeline(&self) -> Timeline {
+    pub(crate) fn presented_timeline(&self) -> Timeline {
         if self.overview_unprepared() {
             Timeline::Slider
         } else {
             self.timeline
+        }
+    }
+
+    pub fn allocated_height(&self, requested: f32) -> f32 {
+        let timeline = self.presented_timeline();
+        let controls_and_divider = 1. + PlayerGeometry::new(timeline).controls;
+        match timeline {
+            Timeline::Slider => controls_and_divider,
+            Timeline::Waveform => requested.max(controls_and_divider + OVERVIEW_MIN_HEIGHT),
         }
     }
 
@@ -704,34 +746,6 @@ impl Player {
             cx.notify();
         }
     }
-    fn set_volume(&mut self, v: f32, cx: &mut Context<Self>) {
-        self.apply_volume(v.clamp(0., 1.), None, cx);
-    }
-    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        if self.volume > 0. {
-            self.apply_volume(0., Some(self.volume), cx);
-        } else {
-            self.apply_volume(self.muted_from.unwrap_or(0.65), None, cx);
-        }
-    }
-    fn apply_volume(&mut self, volume: f32, muted_from: Option<f32>, cx: &mut Context<Self>) {
-        match self
-            .transport
-            .send(Command::Volume(volume), self.status.entry)
-        {
-            Ok(()) => {
-                self.volume = volume;
-                self.muted_from = muted_from;
-                cx.emit(PlayerEvent::StateChanged);
-            }
-            Err(e) => self.status.error = Some(e.to_string()),
-        }
-        cx.notify();
-    }
-    fn fraction_at(&self, x: Pixels, bounds: Bounds<Pixels>) -> f32 {
-        let w = f32::from(bounds.size.width).max(1.);
-        (f32::from(x - bounds.origin.x) / w).clamp(0., 1.)
-    }
     fn key(
         &self,
         id: &'static str,
@@ -744,6 +758,7 @@ impl Player {
         let m = materials(cx);
         let size = crate::theme::metrics().icon_button;
         Button::new(id)
+            .key_context("PanelIconButton")
             .ghost()
             .w(px(size))
             .h(px(size))
@@ -767,6 +782,7 @@ impl Player {
         let cmd = Rc::new(Cell::new(Some(cmd)));
         let size = crate::theme::metrics().icon_button - 2.;
         Button::new(id)
+            .key_context("PanelIconButton")
             .ghost()
             .w(px(size))
             .h(px(size))
@@ -777,6 +793,7 @@ impl Player {
                 m.text_faint
             }))
             .accessibility_label(label)
+            .toggled(on)
             .tooltip(label)
             .on_click(cx.listener(move |p, _, _, cx| {
                 if let Some(c) = cmd.take() {
@@ -791,7 +808,6 @@ impl Render for Player {
         let _timer = crate::diagnostics::Timer::measure(|d| &d.ui_us);
         crate::diagnostics::stage(crate::diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
-        let metrics = *crate::theme::metrics();
         let slider = self.presented_timeline() == Timeline::Slider;
         if slider {
             // No strip draws a playhead of its own, so position redraws the
@@ -815,188 +831,27 @@ impl Render for Player {
             position
         };
 
-        let art_size = metrics.transport - 2. * ART_INSET;
-        let art = match &self.cover {
-            Some(cover) => div()
-                .size(px(art_size))
-                .flex_shrink_0()
-                .overflow_hidden()
-                .rounded(px(crate::theme::size::radius()))
-                .child(img(cover.clone()).size_full().object_fit(ObjectFit::Cover)),
-            None => crate::artwork::absent_cover(art_size, crate::theme::size::radius(), cx),
-        };
-
-        use crate::browser::Destination;
-        let disc_context = self
-            .playing_entry()
-            .map_or_default(|entry| entry.disc_context);
-        let occurrence = self
-            .playing_entry()
-            .and_then(|entry| entry.playlist_occurrence);
-        let playing_destination = Destination::Current(occurrence);
-        let art = art
-            .overflow_hidden()
-            .id("playing-artwork")
-            .group("playing-artwork")
-            .relative()
-            .when_some(s.track.clone(), |art, track| {
-                let label = "Go to Playing Track";
-                let keyboard_track = track.clone();
-                // The artwork is the way back to the recording; the badge
-                // says so when the pointer arrives.
-                art.role(Role::Button)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(black().opacity(0.45))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .invisible()
-                            .group_hover("playing-artwork", |d| d.visible())
-                            .child(
-                                Icon::new(IconName::LocateFixed)
-                                    .size(px(18.))
-                                    .text_color(m.text),
-                            ),
-                    )
-                    .aria_label(label)
-                    .tab_index(0)
-                    .key_context("LocationControl")
-                    .focus_visible(|d| d.border_1().border_color(m.accent))
-                    .cursor_pointer()
-                    .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(PlayerEvent::Locate(
-                            track.clone(),
-                            disc_context,
-                            playing_destination,
-                        ));
-                    }))
-                    .on_action(cx.listener(move |_, _: &ActivateLocationControl, _, cx| {
-                        cx.emit(PlayerEvent::Locate(
-                            keyboard_track.clone(),
-                            disc_context,
-                            playing_destination,
-                        ));
-                    }))
-            });
-        // The artwork's own menu: the way back to the recording, and ways to
-        // look at the release's artwork.
-        let art = match s.track.clone() {
-            Some(track) => {
-                let player = cx.entity();
-                art.context_menu(move |menu, _, _| {
-                    let locate = player.clone();
-                    let track = track.clone();
-                    let menu = menu
-                        .item(PopupMenuItem::new("Go to Playing Track").on_click(
-                            move |_, _, cx| {
-                                locate.update(cx, |_, cx| {
-                                    cx.emit(PlayerEvent::Locate(
-                                        track.clone(),
-                                        disc_context,
-                                        playing_destination,
-                                    ))
-                                });
-                            },
-                        ))
-                        .separator();
-                    artwork_items(menu, &player)
-                })
-                .into_any_element()
-            }
-            None => art.into_any_element(),
-        };
-        let reveal_menu = s.track.clone().map(|track| {
-            let player = cx.entity();
-            let source = self.queue.source.clone();
-            let entry = self
-                .playing_entry()
-                .filter(|entry| entry.disc_context.allows(&entry.track))
-                .cloned();
-            Button::new("now-playing-menu")
-                .ghost()
-                .xsmall()
-                .icon(
-                    Icon::new(IconName::Ellipsis)
-                        .size(px(16.))
-                        .text_color(m.text_faint),
-                )
-                .accessibility_label("Now Playing actions")
-                .tooltip("Now Playing actions")
-                .dropdown_menu(move |menu, _, cx| {
-                    let menu = Player::marker_menu(&player, menu, None, cx);
-                    let menu = menu.when_some(source.as_ref(), |menu, label| {
-                        menu.item(PopupMenuItem::label(format!("Started from {label}")))
-                            .separator()
-                    });
-                    let menu = reveal_items(menu, &player, &track, disc_context, occurrence)
-                        .when_some(entry.clone(), |menu, entry| {
-                            let player = player.clone();
-                            menu.item(PopupMenuItem::new("Continue This CD").on_click(
-                                move |_, _, cx| {
-                                    player.update(cx, |_, cx| {
-                                        cx.emit(PlayerEvent::ContinueCd(entry.clone()))
-                                    });
-                                },
-                            ))
-                        });
-                    artwork_items(menu.separator(), &player)
-                })
-        });
-
-        let now = self.now_playing();
-        let title = now
-            .as_ref()
-            .map(|n| n.title.clone())
-            .unwrap_or_else(|| "Nothing playing".into());
-        let subtitle = s.error.clone().unwrap_or_else(|| match &now {
-            Some(_)
-                if s.playing
-                    && !s.output_advancing
-                    && matches!(
-                        s.output.phase,
-                        crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
-                    ) =>
-            {
-                "Waiting for audio output · Settings → Audio".into()
-            }
-            Some(_) if s.scrub.is_some() => "Scrubbing".into(),
-            None => "Double-click a track to start listening".into(),
-            Some(n) => {
-                let parts: Vec<&str> = [n.artist.as_str(), n.album.as_str()]
-                    .into_iter()
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                if parts.is_empty() {
-                    s.track.as_ref().map(|t| t.format()).unwrap_or_default()
-                } else {
-                    parts.join("  ·  ")
-                }
-            }
-        });
-
+        let geometry = PlayerGeometry::new(self.presented_timeline());
+        let identity = self.identity(&geometry, compact, cx);
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
         // One light disc with a dark glyph: the transport's only filled
         // control, monochrome like the rest of the window.
-        let play_size = metrics.control + 6.;
-        let play = div()
-            .id("play-pause")
-            .role(Role::Button)
-            .aria_label(if play_will_pause { "Pause" } else { "Play" })
+        let play_size = geometry.play;
+        let play = Button::new("play-pause")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(m.text)
+                    .foreground(m.transport)
+                    .hover(m.text.opacity(0.88))
+                    .active(m.text.opacity(0.72)),
+            )
+            .key_context("PanelIconButton")
             .size(px(play_size))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
+            .p_0()
             .rounded_full()
             .bg(m.text)
-            .border_2()
-            .border_color(transparent_black())
-            .child(
+            .icon(
                 Icon::default()
                     .path(if play_will_pause {
                         crate::assets::PLAYBACK_PAUSE
@@ -1005,24 +860,18 @@ impl Render for Player {
                     })
                     .size(px((play_size * 0.42).round()))
                     .text_color(m.transport)
-                    // The triangle's weight sits left of its box.
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(|d| d.bg(m.text.opacity(0.88)))
-                    .active(|d| d.bg(m.text.opacity(0.72)))
-                    .focusable()
-                    .tab_stop(true)
-                    .key_context("TransportControl")
-                    .focus_visible(|d| d.border_color(m.focus_line()))
-                    .on_click(cx.listener(|p, _, _, cx| p.command(Command::Toggle, cx)))
+            .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
+            .tooltip(if play_will_pause {
+                "Pause · Space"
+            } else {
+                "Play · Space"
             })
-            .when(!enabled, |d| {
-                d.opacity(0.4)
-                    .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-            })
-            .tooltip(|w, cx| Tooltip::new("Play or pause · Space").build(w, cx));
+            .tooltip_placement(gpui_kit::base::Placement::Top)
+            .disabled(!enabled)
+            .when(!enabled, |b| b.opacity(0.4))
+            .on_click(cx.listener(|p, _, _, cx| p.command(Command::Toggle, cx)));
 
         // One control group: the inner keys sit close to the play button and
         // the quieter modes stand a little apart at either end.
@@ -1078,212 +927,44 @@ impl Render for Player {
                 cx,
             ));
 
-        let muted = self.volume <= 0.;
-        let volume = h_flex()
-            .flex_shrink_0()
-            .gap(px(6.))
-            .items_center()
-            .child(
-                Button::new("mute")
-                    .ghost()
-                    .xsmall()
-                    .icon(
-                        Icon::new(if muted {
-                            IconName::VolumeX
-                        } else if self.volume < 0.5 {
-                            IconName::Volume1
-                        } else {
-                            IconName::Volume2
-                        })
-                        .size(px(16.))
-                        .text_color(m.text_muted),
-                    )
-                    .accessibility_label(if muted { "Unmute" } else { "Mute" })
-                    .tooltip(if muted { "Unmute" } else { "Mute" })
-                    .on_click(cx.listener(|p, _, _, cx| p.toggle_mute(cx))),
-            )
-            .child({
-                let bounds = self.level_bounds.clone();
-                let v = self.volume;
-                div()
-                    .id("volume")
-                    .group("volume")
-                    .role(Role::Slider)
-                    .aria_label("Volume")
-                    .aria_value(format!("{}%", (v * 100.).round()))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|d| d.border_1().border_color(m.focus_line()))
-                    .relative()
-                    .w(px(if compact { 54. } else { VOLUME }))
-                    .h(px(slider::HIT))
-                    .cursor_pointer()
-                    .tooltip(move |w, cx| {
-                        Tooltip::new(format!("Volume {}%", (v * 100.).round())).build(w, cx)
-                    })
-                    .child(
-                        canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                            .absolute()
-                            .size_full(),
-                    )
-                    // The seek slider's rail and thumb: one gesture, one look.
-                    .child(slider::rail("volume", v, m.text_muted, false, &m))
-                    .child(slider::thumb("volume", v, false, &m))
-                    .on_key_down(cx.listener(|p, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.modifiers.modified() {
-                            return;
-                        }
-                        let volume = match event.keystroke.key.as_str() {
-                            "left" | "down" => p.volume - 0.05,
-                            "right" | "up" => p.volume + 0.05,
-                            "home" => 0.,
-                            "end" => 1.,
-                            _ => return,
-                        };
-                        p.set_volume(volume, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|p, e: &MouseDownEvent, _, cx| {
-                            let f = p.fraction_at(e.position.x, p.level_bounds.get());
-                            p.set_volume(f, cx);
-                        }),
-                    )
-                    .on_drag(LevelDrag, |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.new(|_| LevelDrag)
-                    })
-                    .on_drag_move(cx.listener(|p, e: &DragMoveEvent<LevelDrag>, _, cx| {
-                        let f = p.fraction_at(e.event.position.x, e.bounds);
-                        p.set_volume(f, cx);
-                    }))
-                    .on_scroll(cx.listener(|p, e: &ScrollEvent, w, cx| {
-                        // One wheel notch moves about 5%; touchpads move smoothly.
-                        let dy = f32::from(e.delta.pixel_delta(w.line_height()).y);
-                        let step = dy / (f32::from(w.line_height()) * 20.);
-                        if step != 0. {
-                            p.set_volume(p.volume + step, cx);
-                        }
-                    }))
-            });
-
-        // With nothing playing the clock keeps its place but shows nothing.
+        // Measure the longest clock in this scope with the same tabular face as
+        // the labels. Both clocks retain that width as seconds roll over.
+        let clock_size = px(crate::theme::size::text_small());
+        let mut style = window.text_style();
+        style.font_features = crate::theme::tabular_figures();
+        let sample = clock(duration.max(elapsed).max(600.));
+        let run = style.to_run(sample.len());
+        let clock_width = window
+            .text_system()
+            .layout_line(sample, clock_size, &[run], None)
+            .width
+            .ceil()
+            + px(2.);
         let time = |t: f64, id: &'static str, label: &'static str| {
             let time = clock(t);
             div()
                 .id(id)
                 .role(Role::Label)
+                .aria_label(label)
                 .aria_value(format!("{label} {time}"))
                 .flex_shrink_0()
-                .w(px(CLOCK))
+                .w(clock_width)
+                .whitespace_nowrap()
                 .when(!active, |d| d.invisible())
-                .text_size(px(crate::theme::size::text_small()))
-                .font_features(crate::theme::number_features())
+                .text_size(clock_size)
+                .line_height(px(geometry.clock_line))
+                .font_features(crate::theme::tabular_figures())
                 .text_color(m.text_faint)
                 .child(time)
         };
 
-        let height = self.panel_height.clone();
-        let player = cx.entity_id();
-        // The dock can clip its 100px minimum panel in a shorter window.
-        // Measure the visible slot independently of the player content.
-        let measure = canvas(
-            move |b, w, _| {
-                let h = b.intersect(&w.content_mask().bounds).size.height;
-                if h > px(0.) && height.replace(Some(h)) != Some(h) {
-                    w.on_next_frame(move |_, cx| cx.notify(player));
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-
-        let favorite = s.track.clone().map(|track| {
-            let liked = self.favorite;
-            let label = if liked {
-                "Remove from Favorites"
-            } else {
-                "Add to Favorites"
-            };
-            Button::new("now-playing-favorite")
-                .ghost()
-                .xsmall()
-                .icon(if liked {
-                    Icon::default()
-                        .path(crate::assets::HEART_FILL)
-                        .size(px(16.))
-                        .text_color(m.accent)
-                } else {
-                    Icon::new(IconName::Heart)
-                        .size(px(16.))
-                        .text_color(m.text_faint)
-                })
-                .accessibility_label(label)
-                .toggled(liked)
-                .tooltip(label)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(PlayerEvent::ToggleFavorite(track.clone()))
-                }))
-        });
-
-        // The recording: artwork, title with its Favorite and actions, and
-        // where it comes from.
-        let identity = h_flex()
-            .flex_1()
-            .flex_basis(px(0.))
-            .min_w_0()
-            .gap(px(if compact { 6. } else { 14. }))
-            .items_center()
-            .child(art)
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("now-playing-title")
-                                    .role(Role::Label)
-                                    .aria_value(title.clone())
-                                    .min_w_0()
-                                    .mr(px(4.))
-                                    .truncate()
-                                    .text_size(px(crate::theme::size::title()))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(m.text)
-                                    .child(title),
-                            )
-                            .children(favorite)
-                            .children(reveal_menu),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(crate::theme::size::text_small()))
-                            .text_color(if s.error.is_some() {
-                                m.danger
-                            } else {
-                                m.text_muted
-                            })
-                            .child(subtitle),
-                    ),
-            );
-        // The master section: what is heard and how loud. Scope belongs with
-        // how the recording is heard, so its switch sits beside the volume.
         let master = h_flex()
             .flex_1()
-            // Reserve the intrinsic width of the scope and volume controls.
-            // Above that minimum, the side lanes share surplus space equally.
+            .min_w_0()
             .flex_basis(px(0.))
-            .gap(px(if compact { 4. } else { 12. }))
             .items_center()
             .justify_end()
+            .gap(px(8.))
             .when(
                 !slider && !compact && self.camera.view.span < 1. && !self.camera.following,
                 |row| {
@@ -1291,7 +972,7 @@ impl Render for Player {
                         Button::new("follow-overview")
                             .ghost()
                             .xsmall()
-                            .label("Follow")
+                            .icon(IconName::LocateFixed)
                             .key_context("PanelIconButton")
                             .accessibility_label("Follow playback in overview")
                             .tooltip("Recenter the overview on playback")
@@ -1302,14 +983,21 @@ impl Render for Player {
                     )
                 },
             )
-            .children(self.scope_toggle(&m, cx))
-            .child(volume)
-            .child(div().flex_shrink_0().child(self.output_meter.clone()));
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(px(if compact { 156. } else { 216. }))
+                    .child(self.master.clone()),
+            );
+        let scope = self.scope_toggle(geometry.scope, &m, cx);
         // The deck: the transport, with the timeline beneath it as a slider
         // or, when the overview waveform runs beneath the whole player,
         // framed by the elapsed time and the length.
         let deck = if slider {
             v_flex()
+                .pt(px(geometry.play_clearance))
+                .pb(px(geometry.bottom_inset))
                 .flex_shrink_0()
                 .w(relative(0.4))
                 .min_w(px(300.))
@@ -1328,14 +1016,16 @@ impl Render for Player {
                                 .text_color(m.text_muted),
                         )
                         .child(self.seek_slider(shown, cx))
-                        .child(time(duration, "total-time", "Duration")),
+                        .child(time(duration, "total-time", "Duration"))
+                        .child(scope),
                 )
                 .into_any_element()
         } else {
             h_flex()
                 .flex_shrink_0()
-                .gap(px(10.))
+                .gap(px(if compact { 4. } else { 8. }))
                 .items_center()
+                .child(div().w(px(geometry.scope)))
                 .child(
                     time(elapsed, "elapsed-time", "Elapsed")
                         .text_right()
@@ -1343,11 +1033,12 @@ impl Render for Player {
                 )
                 .child(transport)
                 .child(time(duration, "total-time", "Duration"))
+                .child(scope)
                 .into_any_element()
         };
         let controls = h_flex()
             .w_full()
-            .h(px(metrics.transport))
+            .h(px(geometry.controls))
             .flex_shrink_0()
             .px(px(EDGE))
             .gap(px(if compact { 6. } else { 16. }))
@@ -1356,10 +1047,11 @@ impl Render for Player {
             .child(deck)
             .child(master);
         if slider {
-            return div()
+            return v_flex()
                 .id("player")
                 .size_full()
                 .bg(m.transport)
+                .justify_center()
                 .child(controls);
         }
         let strip = self.wave_strip.clone();
@@ -1381,23 +1073,15 @@ impl Render for Player {
             .id("timeline-lane")
             .w_full()
             .flex_1()
-            .min_h(px(22.))
+            .min_h(px(OVERVIEW_MIN_HEIGHT))
             .flex()
             .bg(m.transport)
             .child(seek);
-        let panel_height = self.panel_height.get().unwrap_or(px(100.));
-        div()
+        v_flex()
             .id("player")
-            .relative()
             .size_full()
             .bg(m.transport)
-            .child(measure)
-            .child(
-                v_flex()
-                    .w_full()
-                    .h(panel_height)
-                    .child(controls)
-                    .child(lane),
-            )
+            .child(controls)
+            .child(lane)
     }
 }

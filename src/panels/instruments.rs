@@ -1,4 +1,4 @@
-use super::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     player::{Player, PlayerEvent},
     spectral_history as spec,
@@ -26,7 +26,6 @@ pub static SPECTROGRAM: PanelType = PanelType {
     minimum_content: |_| size(208., 128.),
     title: "Spectrogram",
     instances: Instances::Multiple,
-    home: Home::Main,
     build: |s, r, w, cx| {
         Rc::new(cx.new(|cx| Instrument::new(s, Config::Spectral(r.state()), w, cx)))
     },
@@ -36,7 +35,6 @@ pub static STEREO_FIELD: PanelType = PanelType {
     minimum_content: |_| size(176., 128.),
     title: "Stereo Field",
     instances: Instances::Multiple,
-    home: Home::Main,
     build: |s, r, w, cx| Rc::new(cx.new(|cx| Instrument::new(s, Config::Field(r.state()), w, cx))),
 };
 #[derive(Clone, Copy, PartialEq)]

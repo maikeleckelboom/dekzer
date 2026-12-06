@@ -1,4 +1,4 @@
-//! The title bar's master output meter. The player samples it on its
+//! The player bar's stereo output meter. The player samples it on its
 //! existing visible transport updates (~25 Hz); it owns no timer, audio
 //! buffers or playback commands.
 //!
@@ -8,11 +8,7 @@ use crate::{
     signal::{LevelReader, SignalMonitor},
     theme::{Materials, materials},
 };
-use gpui_kit::{
-    component::{tooltip::Tooltip, v_flex},
-    prelude::*,
-    *,
-};
+use gpui_kit::{component::v_flex, prelude::*, *};
 use std::time::Instant;
 
 const FLOOR: f32 = -60.;
@@ -49,24 +45,16 @@ impl Lane {
 
 /// The level at which each output segment lights, in dBFS. Resolution
 /// gathers toward full scale, where listening decisions are made.
-const SEGMENTS: [f32; 16] = [
-    -48., -42., -36., -31., -27., -23., -20., -17., -14., -12., -10., -8., -6., -4., -2., -0.5,
+const SEGMENTS: [f32; 32] = [
+    -54., -48., -44., -40., -37., -34., -31., -29., -27., -25., -23., -21., -19., -18., -17., -16.,
+    -15., -14., -13., -12., -11., -10., -9., -8., -7., -6., -5., -4., -3., -2., -1., -0.5,
 ];
-/// The first segment drawn in the warning color.
-const HOT_SEGMENT: usize = 14;
-const SEGMENT_WIDTH: f32 = 4.;
 const SEGMENT_HEIGHT: f32 = 3.;
-const SEGMENT_GAP: f32 = 2.;
-const ROW_GAP: f32 = 3.;
+const ROW_GAP: f32 = 2.;
 
-/// How many segments `db` lights.
 fn lit(db: f32) -> usize {
-    SEGMENTS.iter().take_while(|&&at| db >= at).count()
+    SEGMENTS.partition_point(|&threshold| threshold <= db)
 }
-
-/// The output meter's width, so the title bar can reserve it.
-pub(crate) const SEGMENTS_WIDTH: f32 =
-    SEGMENTS.len() as f32 * (SEGMENT_WIDTH + SEGMENT_GAP) - SEGMENT_GAP;
 
 pub(crate) struct LevelMeter {
     monitor: SignalMonitor,
@@ -87,6 +75,11 @@ impl LevelMeter {
             last: Instant::now(),
             measured: Levels::default(),
         }
+    }
+
+    /// Stereo sample peaks in dBFS from the last observed measurement window.
+    pub fn sample_peaks(&self) -> [f32; 2] {
+        self.measured.peak.map(dbfs)
     }
 
     /// What the display shows, at the precision it can show it. Movement
@@ -137,9 +130,12 @@ impl LevelMeter {
 /// peak hold keeps a single segment lit above them.
 fn paint_segments(bounds: Bounds<Pixels>, lane: Lane, m: Materials, w: &mut Window) {
     let (body, peak, held) = (lit(lane.rms), lit(lane.peak), lit(lane.held));
-    let step = px(SEGMENT_WIDTH + SEGMENT_GAP);
-    for ix in 0..SEGMENTS.len() {
-        let tone = if ix >= HOT_SEGMENT {
+    let step = bounds.size.width / SEGMENTS.len() as f32;
+    let width = step * 0.78;
+    for (ix, &threshold) in SEGMENTS.iter().enumerate() {
+        let tone = if threshold >= -1. {
+            m.danger
+        } else if threshold >= -6. {
             m.warning
         } else {
             m.accent
@@ -158,11 +154,7 @@ fn paint_segments(bounds: Bounds<Pixels>, lane: Lane, m: Materials, w: &mut Wind
         };
         let origin = point(bounds.left() + step * ix as f32, bounds.top());
         w.paint_quad(
-            fill(
-                Bounds::new(origin, size(px(SEGMENT_WIDTH), px(SEGMENT_HEIGHT))),
-                color,
-            )
-            .corner_radii(px(1.)),
+            fill(Bounds::new(origin, size(width, px(SEGMENT_HEIGHT))), color).corner_radii(px(1.)),
         );
     }
 }
@@ -182,7 +174,7 @@ impl Render for LevelMeter {
                     dbfs(levels.peak[ch]),
                     dbfs(levels.rms[ch])
                 ))
-                .w(px(SEGMENTS_WIDTH))
+                .w_full()
                 .h(px(SEGMENT_HEIGHT))
                 .child(
                     canvas(
@@ -196,25 +188,9 @@ impl Render for LevelMeter {
             .id("output-levels")
             .role(Role::Group)
             .aria_label("Master output")
-            .py(px(6.))
+            .w_full()
             .gap(px(ROW_GAP))
             .child(row(0, "Master output left"))
             .child(row(1, "Master output right"))
-            .tooltip(move |w, cx| {
-                let reading = |ch: usize| {
-                    let peak = dbfs(levels.peak[ch]);
-                    if peak.is_finite() {
-                        format!("{peak:.1} dB")
-                    } else {
-                        "silent".into()
-                    }
-                };
-                Tooltip::new(format!(
-                    "Master output · sample peak\nL {}   R {}",
-                    reading(0),
-                    reading(1)
-                ))
-                .build(w, cx)
-            })
     }
 }

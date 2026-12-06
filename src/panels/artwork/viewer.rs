@@ -53,6 +53,8 @@ pub(crate) const DEFAULT_INTERVAL: u64 = 10;
 /// Where a reader appears.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Chrome {
+    /// A temporary full-window reader opened from the player.
+    Player,
     /// In a Music Browser, in place of a release's tracks.
     Browser,
     /// In an Artwork panel, with its own title.
@@ -366,6 +368,22 @@ impl ArtworkViewer {
 
     pub fn subject(&self) -> Option<&Subject> {
         self.subject.as_ref()
+    }
+
+    pub fn shows_track(
+        &self,
+        track: &crate::library::Track,
+        member: Option<crate::store::AlbumId>,
+    ) -> bool {
+        if let Some(member) = member {
+            return self.subject() == Some(&Subject::Catalog(member))
+                || self
+                    .edition
+                    .as_ref()
+                    .is_some_and(|e| e.gallery.discs.iter().any(|d| d.member == member));
+        }
+        matches!(&self.request, Some(Request::Track { track: previous, .. })
+            if crate::collection::DiscId::of(previous).contains(track))
     }
 
     /// The release and image shown, to show again.
@@ -1039,6 +1057,9 @@ impl ArtworkViewer {
         match immersive.restore {
             Some(handle) => handle.focus(window, cx),
             None => self.focus.focus(window, cx),
+        }
+        if self.chrome == Chrome::Player {
+            cx.emit(ViewerEvent::Close);
         }
         cx.notify();
     }

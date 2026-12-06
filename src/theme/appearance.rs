@@ -35,7 +35,6 @@ choices!(Appearance = Dark { Dark => "Graphite", Light => "Porcelain", System =>
 choices!(Backdrop = Solid { Solid => "Solid", Mica => "Mica", MicaAlt => "Mica Alt", Acrylic => "Acrylic", Transparent => "Transparent" });
 choices!(Tone = Neutral { Neutral => "Neutral", Slate => "Slate", Warm => "Warm gray", Custom => "Custom" });
 choices!(Accent = Steel { Steel => "Steel blue", Sage => "Sage", Amber => "Amber", Rose => "Rose", Custom => "Custom" });
-choices!(Emphasis = Standard { Quiet => "Subdued", Standard => "Standard", Strong => "Vivid" });
 choices!(Contrast = Standard { Soft => "Soft", Standard => "Standard", High => "High" });
 choices!(Opacity = Balanced { Airy => "Airy", Balanced => "Balanced", Dense => "Dense" });
 choices!(InterfaceFont = System { System => "Segoe UI", Humanist => "Calibri", Sans => "Arial" });
@@ -50,19 +49,6 @@ pub enum Motion {
     System,
     Reduced,
 }
-choices!(Cursor = Neutral { Neutral => "Neutral", Gold => "Gold", Cyan => "Cyan" });
-
-impl Contrast {
-    /// Secondary text, selection and separators move together.
-    fn emphasis(self) -> Emphasis {
-        match self {
-            Self::Soft => Emphasis::Quiet,
-            Self::Standard => Emphasis::Standard,
-            Self::High => Emphasis::Strong,
-        }
-    }
-}
-
 impl InterfaceFont {
     pub(super) fn family(self) -> &'static str {
         match self {
@@ -99,12 +85,12 @@ impl Opacity {
         }
     }
 }
-impl Emphasis {
+impl Contrast {
     fn factor(self) -> f32 {
         match self {
-            Self::Quiet => 0.65,
+            Self::Soft => 0.65,
             Self::Standard => 1.,
-            Self::Strong => 1.45,
+            Self::High => 1.45,
         }
     }
 }
@@ -197,8 +183,6 @@ pub struct AppearancePrefs {
     figures: Figures,
     pub(super) corners: Corners,
     motion: Motion,
-    waveform: Emphasis,
-    playhead: Cursor,
 }
 
 #[derive(Clone, Copy)]
@@ -279,6 +263,7 @@ impl AppearancePrefs {
             m.control_hover = hexa(0x242630, 0.12);
             m.danger = hex(0xa93332);
             m.warning = hex(0x825c11);
+            m.wave.cursor = hex(0x24242b);
         }
         let tint = match self.tone {
             Tone::Neutral => None,
@@ -310,16 +295,16 @@ impl AppearancePrefs {
             (Accent::Rose, false) => hex(0xd8a4b7),
             (Accent::Rose, true) => hex(0x874760),
         };
-        let contrast = self.contrast.emphasis();
+        let contrast = self.contrast;
         // Soft quiets both secondary tiers alike, so faint text never reads
         // stronger than secondary text.
         match contrast {
-            Emphasis::Quiet => {
+            Contrast::Soft => {
                 m.text_muted = m.text_muted.blend(m.canvas.opacity(0.12));
                 m.text_faint = m.text_faint.blend(m.canvas.opacity(0.12));
             }
-            Emphasis::Strong => m.text_muted = m.text_muted.blend(m.text.opacity(0.35)),
-            Emphasis::Standard => {}
+            Contrast::High => m.text_muted = m.text_muted.blend(m.text.opacity(0.35)),
+            Contrast::Standard => {}
         }
         if self.tone == Tone::Custom || self.accent == Accent::Custom {
             m.accent = readable(m.accent, &[m.canvas]);
@@ -342,20 +327,11 @@ impl AppearancePrefs {
             m.text_faint = m.text_muted;
         }
         m.line = match contrast {
-            Emphasis::Quiet => m.canvas.blend(m.line.opacity(0.65)),
-            Emphasis::Strong => m.line.blend(m.text.opacity(0.18)),
-            Emphasis::Standard => m.line,
+            Contrast::Soft => m.canvas.blend(m.line.opacity(0.65)),
+            Contrast::High => m.line.blend(m.text.opacity(0.18)),
+            Contrast::Standard => m.line,
         };
         m.light = light;
-        m.waveform_intensity = f64::from(self.waveform.factor());
-        m.wave.cursor = hex(match (self.playhead, light) {
-            (Cursor::Neutral, false) => 0xf1f1f3,
-            (Cursor::Neutral, true) => 0x24242b,
-            (Cursor::Gold, false) => 0xffda88,
-            (Cursor::Gold, true) => 0x7d4d00,
-            (Cursor::Cyan, false) => 0x8be4ed,
-            (Cursor::Cyan, true) => 0x00646c,
-        });
         if backdrop != Backdrop::Solid {
             // One opacity, in the window's own proportions: the frame lets
             // the material show most, the player keeps its clock legible.
@@ -573,47 +549,6 @@ pub fn preferences(registry: &mut Registry, cx: &App, saved: impl Fn(&mut App) +
             saved.clone(),
         )
         .keywords(["spacing", "row height", "compact", "comfortable"]),
-    );
-
-    add(
-        "Waveform",
-        segmented(
-            "Color",
-            "waveform-color",
-            Emphasis::OPTIONS,
-            |p| p.waveform,
-            |p, v| p.waveform = v,
-            saved.clone(),
-        )
-        .keywords(["waveform", "saturation", "intensity", "bands"]),
-    );
-    add(
-        "Waveform",
-        swatches(
-            "Playhead",
-            "playhead",
-            saved.clone(),
-            Cursor::OPTIONS
-                .iter()
-                .map(|&(cursor, label)| Choice::Designed {
-                    label,
-                    color: Box::new(move |p: &AppearancePrefs, light| {
-                        AppearancePrefs {
-                            playhead: cursor,
-                            ..*p
-                        }
-                        .materials(light, Backdrop::Solid)
-                        .wave
-                        .cursor
-                    }),
-                    selected: Box::new(move |p: &AppearancePrefs| p.playhead == cursor),
-                    choose: Box::new(move |p: &mut AppearancePrefs| p.playhead = cursor),
-                })
-                .collect(),
-            |p| p.playhead = AppearancePrefs::default().playhead,
-            |p| p.playhead != AppearancePrefs::default().playhead,
-        )
-        .keywords(["waveform", "cursor", "position", "playback"]),
     );
 
     add(FINER, disclosure(more));
@@ -1337,6 +1272,15 @@ mod tests {
         };
         Preset::save(&file, prefs).unwrap();
         assert_eq!(Preset::load(&file).unwrap(), prefs);
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        legacy["appearance"]["waveform"] = "strong".into();
+        legacy["appearance"]["playhead"] = "gold".into();
+        std::fs::write(&file, legacy.to_string()).unwrap();
+        let imported = Preset::load(&file).unwrap();
+        assert_eq!(imported, prefs);
+        let exported = serde_json::to_value(imported).unwrap();
+        assert!(exported.get("waveform").is_none() && exported.get("playhead").is_none());
         for invalid in [
             r#"{"version":2,"appearance":{}}"#,
             r#"{"version":1,"appearance":{"colors":{"accent":[256,0,0,0]}}}"#,

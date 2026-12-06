@@ -325,6 +325,7 @@ impl Player {
         if self.generation != generation {
             return;
         }
+        let previous_timeline = self.presented_timeline();
         let structural = matches!(
             event,
             Update::Program(_) | Update::NoOverview(_) | Update::Changed | Update::Failed(_)
@@ -394,6 +395,7 @@ impl Player {
             }
         }
         if self.visible {
+            let structural = structural || self.presented_timeline() != previous_timeline;
             cx.emit(if structural {
                 PlayerEvent::WaveChanged
             } else {
@@ -407,16 +409,16 @@ impl Player {
         }
     }
     pub(super) fn overview(&self) -> Option<Overview> {
-        self.status
-            .track
-            .as_ref()
-            .and_then(|t| Overview::for_track(t, self.program.as_deref()))
+        let track = self.status.track.as_deref()?;
+        let mut scope = Overview::for_track(track, self.program.as_deref())?;
+        scope.enabled &= self.segment.is_some();
+        Some(scope)
     }
     fn full_cd_available(&self) -> bool {
         self.overview().is_some_and(|overview| overview.enabled)
     }
     pub(super) fn disc_view(&self) -> bool {
-        self.full_cd && self.segment.is_some() && self.full_cd_available()
+        self.full_cd && self.full_cd_available()
     }
     pub(crate) fn set_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
         if self.full_cd == full_cd || !self.full_cd_available() {
@@ -799,35 +801,42 @@ impl Player {
             .or_else(|| self.program.as_ref()?.limitation.as_deref())
     }
 
-    /// The scope switch beside the volume: shown for a recording that belongs
-    /// to a larger program, lit while the timeline shows all of it.
-    pub(super) fn scope_toggle(&self, m: &Materials, cx: &Context<Self>) -> Option<AnyElement> {
-        let overview = self.overview()?;
+    /// One slot in either perspective, including while program membership resolves.
+    pub(super) fn scope_toggle(&self, size: f32, m: &Materials, cx: &Context<Self>) -> Button {
+        let overview = self.overview();
         let full = self.disc_view();
-        let label = overview.label;
-        let tip = if !overview.enabled {
-            overview.unavailable_tip(self.scope_reason(), self.program.is_none())
-        } else if full {
-            format!("Showing the {label} · Show Track · Alt+W")
-        } else {
-            format!("Show the {label} · Alt+W")
+        let enabled = overview.is_some_and(|o| o.enabled);
+        let label = overview.map_or("Track", |o| o.label);
+        let tip = match overview {
+            None => "Track timeline".to_owned(),
+            Some(o) if !enabled => format!(
+                "Track timeline · {}",
+                o.unavailable_tip(self.scope_reason(), self.program.is_none())
+            ),
+            Some(_) if full => format!("{label} timeline · Show Track · Alt+W"),
+            Some(_) => format!("Track timeline · Show {label} · Alt+W"),
         };
-        let button = Button::new("timeline-scope")
+        Button::new("timeline-scope")
             .ghost()
             .xsmall()
-            .h(px(crate::theme::metrics().icon_button))
+            .size(px(size))
+            .p_0()
+            .key_context("PanelIconButton")
             .toggled(full)
-            .disabled(!overview.enabled)
+            .disabled(!enabled)
             .icon(
-                Icon::new(IconName::Disc3)
-                    .size(px(crate::theme::size::ICON))
-                    .text_color(if full { m.accent } else { m.text_faint }),
+                Icon::new(if full {
+                    IconName::Disc3
+                } else {
+                    IconName::Music
+                })
+                .size(px(15.))
+                .text_color(if full { m.accent } else { m.text_faint }),
             )
-            .when(full, |b| b.label(label))
-            .accessibility_label(format!("{label} scope"))
+            .accessibility_id("timeline-scope")
+            .accessibility_label(format!("{} scope", if full { label } else { "Track" }))
             .tooltip(tip)
-            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)));
-        Some(button.into_any_element())
+            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
     }
 
     /// The timeline's own menu: its scope and how it is drawn.
@@ -1043,13 +1052,7 @@ impl Player {
                     image.cues.clear();
                 }
                 if full {
-                    let mut label = s.track.title.clone();
-                    if let Some(n) = s.track.display_number() {
-                        label = format!("{n:02} · {label}");
-                    }
-                    if !s.source.available {
-                        label.push_str(" · Source file unavailable");
-                    }
+                    let label = s.timeline_label();
                     part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
                     if i > 0 && viewport.first == 0. {
                         part = part.child(
@@ -1211,7 +1214,7 @@ fn strip_surface(
         viewport,
         background: crate::theme::display_code(m.transport),
         light: m.light,
-        intensity: m.waveform_intensity,
+        intensity: 1.0,
         translucent: m.transport.a < 1.,
     }
 }

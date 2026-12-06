@@ -39,7 +39,6 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(160., 104.),
     title: "Files",
     instances: super::Instances::Single,
-    home: super::Home::Leading,
     build: |services, _, window, cx| {
         let panel = cx.new(|cx| FilesPanel::new(services, window, cx));
         Rc::new(panel)

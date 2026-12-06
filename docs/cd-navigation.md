@@ -27,7 +27,7 @@ Each step records the outgoing visit in the same browser. Back and Forward follo
 | Choose **Add All to Queue** from a collection | Append the matching recordings in the table's display order. |
 | Double-click a playlist occurrence | Play from that occurrence in the displayed playlist sequence. Repeated occurrences retain independent queue entries. |
 | Choose **Show in Library** or **Show in Files** from the Now Playing menu | Reveal the exact chapter in the active Music Browser. Library opens the registered disc. Files opens the physical location. Back returns to the previous browsing position. |
-| Click the player artwork | **Go to Playing Track** selects the exact chapter in the active browser’s existing results. On an Albums / CDs shelf it opens All Tracks in that collection. If the recording is outside the results, it opens its indexed disc or physical location. |
+| Click the now-playing title | **Go to Playing Track** selects the exact chapter in the active browser’s existing results. On an Albums / CDs shelf it opens All Tracks in that collection. If the recording is outside the results, it opens its indexed disc or physical location. |
 | Choose **Show in Library** or **Show in Files** from a queue or history entry | Select that entry’s exact chapter. The playback indicator stays on the active recording. A live indexed entry can also resolve the current path after a verified move. |
 | Choose **Continue This CD** from the Now Playing menu or the playing CD’s panel menu | Place the remaining chapters immediately after the current occurrence. Current position, play/pause state and history are preserved. |
 
@@ -55,7 +55,7 @@ Workspace saves store logical keys and viewport positions. Each browser retains 
 
 Back and Forward replay visits, including their filters, sort, selection and viewport. Hover either arrow for its destination. Up and ancestor breadcrumbs reveal the child in the parent’s saved presentation. A jump from a CD straight to the collection selects that CD. A return from a release selects its shelf row, matching group header or a recording on the release in a flat list. A filter that hides the requested child clears for the reveal. Back still holds the visit as it was before navigation.
 
-The waveform glyph identifies the playing chapter and its CD. It appears beside the title when the number column is hidden, and on the containing disc and release in Albums / CDs. The artwork’s locator opens **Go to Playing Track** with a click, Enter or Space. An indexed playlist with repeated copies reveals the first occurrence in display order. Playback changes update the glyph while browsing stays in place.
+The waveform glyph identifies the playing chapter and its CD. It appears beside the title when the number column is hidden, and on the containing disc and release in Albums / CDs. The now-playing title opens **Go to Playing Track** with a click, Enter or Space. A known playlist occurrence identifies the playing copy. Playback changes update the glyph while browsing stays in place.
 
 ### Windows reproduction
 

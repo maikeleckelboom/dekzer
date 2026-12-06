@@ -43,7 +43,6 @@ pub static HISTORY: PanelType = PanelType {
     minimum_content: |_| size(272., 240.),
     title: "Listening History",
     instances: super::Instances::Single,
-    home: super::Home::Main,
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| History::new(services, record.state(), window, cx)))
     },
@@ -54,7 +53,6 @@ pub static STATISTICS: PanelType = PanelType {
     minimum_content: |_| size(224., 164.),
     title: "Listening Statistics",
     instances: super::Instances::Single,
-    home: super::Home::Main,
     build: |services, record, _, cx| Rc::new(cx.new(|cx| Stats::new(services, record.state(), cx))),
 };
 

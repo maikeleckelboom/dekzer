@@ -8,7 +8,7 @@ use super::{
 };
 use crate::store::markers::automatic_name;
 use crate::{
-    panels::{Home, Instances, Panel, PanelContent, PanelRequest, PanelType, header},
+    panels::{Instances, Panel, PanelContent, PanelRequest, PanelType, header},
     theme::{Materials, materials, size},
 };
 use gpui_kit::assets::IconName;
@@ -25,7 +25,6 @@ pub(crate) static TYPE: PanelType = PanelType {
     key: "dekzer.cue-points",
     title: "Cue Points",
     instances: Instances::Single,
-    home: Home::Trailing,
     minimum_content: |_| size(244., 156.),
     build: |services, record, _, cx| {
         Rc::new(cx.new(|cx| CuePoints::new(&services.player, record.state(), cx)))

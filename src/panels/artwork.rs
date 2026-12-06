@@ -6,7 +6,7 @@
 pub(crate) mod carousel;
 pub(crate) mod viewer;
 
-use super::{Home, Instances, PanelContent, PanelType, Services};
+use super::{Instances, PanelContent, PanelType, Services};
 use crate::{
     artwork::subject::{Request, Subject},
     player::{Player, PlayerEvent},
@@ -20,7 +20,6 @@ pub static TYPE: PanelType = PanelType {
     key: "dekzer.artwork",
     title: "Artwork",
     instances: Instances::Multiple,
-    home: Home::Trailing,
     minimum_content: |_| size(200., 160.),
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| ArtworkPanel::new(services, record.state(), window, cx)))

@@ -37,7 +37,7 @@ def journey(exe, test_exe, output):
         click(app, "Play", min_y=add[1])
         click(app, "Pause")
         wait_for(app, "Live Set · Paused")
-        controls = ["Artwork of Live Set", "Go to Playing Track"]
+        controls = ["Artwork of Live Set", "Show playing artwork in panel"]
         rects = control_rects(hwnd, controls)
         baseline = [artwork_pixels(hwnd, rect) for rect in rects]
         def gallery_report():

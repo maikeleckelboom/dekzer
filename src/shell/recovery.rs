@@ -52,7 +52,7 @@ impl Shell {
                 DockPlacement::Left => dump.left_dock.as_ref()?,
                 _ => dump.right_dock.as_ref()?,
             };
-            (tree.panels().count() > 0).then(|| Sidebar {
+            Some(Sidebar {
                 layout: live_layout(tree.root(), state.panel(), dock, cx),
                 size: state.size(),
                 open: state.open(),
@@ -116,6 +116,8 @@ impl Shell {
                 }
             }
         });
+        // Restoring an intentionally empty dock is not a last-panel removal.
+        self.docks_populated = [false; 2];
         self.closed = before.closed;
         self.services
             .router

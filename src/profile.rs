@@ -4,7 +4,7 @@ use crate::{
     queue::Queue,
     table::Layouts,
 };
-use gpui_kit::component::dock::DockAreaState;
+use gpui_kit::component::dock::{DockAreaState, DockPlacement};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -52,6 +52,9 @@ pub struct WorkspaceState {
 pub struct ClosedPanel {
     pub key: String,
     pub record: PanelRecord,
+    /// Where to restore the instance if none of its former neighbors remain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<DockPlacement>,
     #[serde(default)]
     pub beside: Vec<InstanceId>,
     /// Insert before this former neighbor if it is still open.
@@ -296,6 +299,7 @@ mod tests {
                 id: Some(InstanceId(9)),
                 ..Default::default()
             },
+            region: Some(DockPlacement::Right),
             beside: vec![InstanceId(4)],
             before: Some(InstanceId(4)),
         };
