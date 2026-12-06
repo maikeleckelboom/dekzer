@@ -50,12 +50,12 @@ def pan_to_end(hwnd, viewport, scale, horizontal):
 
 
 def geometry(rows, scale):
-    # The History grid ends before the 16 px scrollbar and its 8 px gap.
+    # The History grid fills the lower child of this vertical split. Its edges
+    # are the slot edges, independent of breadcrumb, tab or toolbar padding.
     grid = control(rows, "Listening occurrences", "DataGrid")
     top = control(rows, "Queue", "TabItem")["y"]
     bottom = control(rows, "Listening History", "TabItem")["y"]
-    return dict(x=grid["x"], y=top, width=grid["width"] / scale + 24,
-                height=(bottom - top) / scale)
+    return dict(x=grid["x"], y=top, width=grid["width"] / scale, height=(bottom - top) / scale)
 
 
 def journey(exe, test_exe, out):

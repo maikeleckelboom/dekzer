@@ -8,7 +8,6 @@ mod playback;
 pub(crate) mod release_list;
 mod thumbnails;
 mod transfer;
-mod viewport;
 use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
 use crate::{
     audio::Command,
@@ -50,7 +49,6 @@ use std::{
     sync::Arc,
 };
 pub use transfer::{DraggedTracks, playlist_target};
-pub(crate) use viewport::rows_with_scrollbar;
 
 /// The standard row of the current density, which holds a default 24-pixel
 /// cover.

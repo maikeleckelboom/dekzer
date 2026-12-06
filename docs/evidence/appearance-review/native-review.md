@@ -23,7 +23,9 @@ The earlier blank captures used tracks whose PCM samples were all zero. The repe
 
 All 72 combinations of designed palette, tone, accent and contrast met 4.5:1 for primary, secondary and faint text on the five tested solid surfaces, including selected rows. The forced-solid journey preserved the requested material and displayed the fallback reason. Physical compositor samples changed over black and white backdrops with Transparent and matched with Solid.
 
-### Scrollbar geometry
+### Scrollbar geometry at the reviewed revision
+
+The later overlay scrollbar correction supersedes the gutter shown in these captures.
 
 The wide and single-column release layouts kept identical row bounds and duration pixels as the thumb appeared and faded. This held in Compact, Standard and Comfortable at native 144 DPI and with the Windows 96 DPI compatibility surface. At each density the gutter measured 24 logical pixels. Dragging the thumb scrolled both the release and the ordinary Tracks table.
 
