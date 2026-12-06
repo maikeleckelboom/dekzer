@@ -19,7 +19,6 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-        scroll::Scrollbar,
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         tooltip::Tooltip,
         v_flex,
@@ -535,20 +534,14 @@ impl Render for History {
                             erase(&s.player, Some(id), cx);
                         }
                     }))
-                    .child(crate::table::rows_with_scrollbar(
-                        div().child(
-                            DataTable::new(&self.table)
-                                .accessibility_label("Listening occurrences")
-                                .bordered(false)
-                                .stripe(false)
-                                .header_row_height(px(crate::theme::metrics().header))
-                                .scrollbar_visible(false, true)
-                                .with_size(gpui_kit::component::Size::Size(px(28.))),
-                        ),
-                        Scrollbar::vertical(&self.table.read(cx).vertical_scroll_handle)
-                            .max_fps(60),
-                        px(crate::theme::metrics().header),
-                    )),
+                    .child(
+                        DataTable::new(&self.table)
+                            .accessibility_label("Listening occurrences")
+                            .bordered(false)
+                            .stripe(false)
+                            .header_row_height(px(crate::theme::metrics().header))
+                            .with_size(gpui_kit::component::Size::Size(px(28.))),
+                    ),
             )
             .child(footer)
     }

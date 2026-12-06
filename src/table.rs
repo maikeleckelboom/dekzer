@@ -8,7 +8,6 @@ mod playback;
 pub(crate) mod release_list;
 mod thumbnails;
 mod transfer;
-mod viewport;
 use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
 use crate::{
     audio::Command,
@@ -50,7 +49,6 @@ use std::{
     sync::Arc,
 };
 pub use transfer::{DraggedTracks, playlist_target};
-pub(crate) use viewport::rows_with_scrollbar;
 
 /// The standard row of the current density, which holds a default 24-pixel
 /// cover.
@@ -796,9 +794,6 @@ pub struct MusicTable {
     compilation: bool,
     /// Whether the page's list is wide enough for an artist column.
     listing_wide: bool,
-    /// The first row of the heading under the pointer, which lights up as
-    /// one block across its rows.
-    hovered_heading: Option<usize>,
     folder_sections: Sections,
     programs: Arc<[Arc<Disc>]>,
     playing_folder_release: Option<DiscId>,
@@ -820,6 +815,8 @@ pub struct MusicTable {
     selection: Selection,
     primary: Option<RowKey>,
     focus: Option<FocusHandle>,
+    /// The same scroll position drives the uniform Tracks table and the release list.
+    scroll: VirtualListScrollHandle,
     pub player: Entity<Player>,
     pub catalog: Entity<Catalog>,
     browser: WeakEntity<crate::browser::Browser>,
@@ -1140,7 +1137,6 @@ impl MusicTable {
                 },
             },
             page_discs: Arc::default(),
-            hovered_heading: None,
             compilation: false,
             listing_wide: false,
             programs: Arc::default(),
@@ -1160,6 +1156,7 @@ impl MusicTable {
             selection: Default::default(),
             primary: None,
             focus: None,
+            scroll: VirtualListScrollHandle::new(),
             empty: SharedString::default(),
             offer_subfolders: false,
             offer_library: false,
@@ -1842,7 +1839,7 @@ impl MusicTable {
     pub fn selected_key(&self, ix: usize) -> Option<RowKey> {
         self.rows.key(ix)
     }
-    pub fn bind_focus(
+    pub fn bind_table(
         table: &mut TableState<Self>,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
@@ -1851,6 +1848,8 @@ impl MusicTable {
         cx.on_focus(&handle, window, |_, _, cx| cx.notify())
             .detach();
         cx.on_blur(&handle, window, |_, _, cx| cx.notify()).detach();
+        let scroll = table.vertical_scroll_handle.0.borrow().base_handle.clone();
+        table.delegate_mut().scroll = scroll.into();
         table.delegate_mut().focus = Some(handle);
     }
 
@@ -2845,7 +2844,6 @@ impl TableDelegate for MusicTable {
             .zip(key.as_ref())
             .is_some_and(|(a, b)| a == b);
         if let Some((section, slot)) = self.rows.sections.heading(row) {
-            let disc = section.disc.clone();
             let first = section.header;
             let span = section.span;
             let height = if self.is_listing() {
@@ -2853,6 +2851,12 @@ impl TableDelegate for MusicTable {
             } else {
                 self.row_height
             };
+            // Kit can request a single slot for measurement or a partial repaint.
+            // Use the list's snapped offset to locate the first visible slot.
+            if slot > 0 && -window.pixel_snap(self.scroll.offset().y) < px(row as f32 * height) {
+                return div().id(("heading-spacer", row)).hidden();
+            }
+            let disc = section.disc.clone();
             let album_heading = matches!(section.kind, Heading::Album(_));
             let art = album_heading.then(|| {
                 let edge = crate::collection::heading_art(height);
@@ -2865,17 +2869,12 @@ impl TableDelegate for MusicTable {
                 playback.is_some()
                     && !self.has_visible_playback_below(section.playback_owner(), cx),
             );
-            let hovered = self.hovered_heading == Some(first);
-            // Kit paints hover and selection on individual physical rows.
-            // Composite on the canvas so the whole logical heading owns its tint.
             let background = if primary {
                 m.canvas.blend(if focused {
                     m.selected
                 } else {
                     m.selected.opacity(0.48)
                 })
-            } else if hovered {
-                m.canvas.blend(m.hover)
             } else {
                 m.canvas
             };
@@ -2895,11 +2894,14 @@ impl TableDelegate for MusicTable {
                 .when(album_heading && first > 0, |d| {
                     d.border_t_1().border_color(m.line)
                 });
-            // Every row of the heading draws the whole heading and shows the
-            // slice that falls within it, so the rows read as one block.
             return div()
-                .id(("cd-section", row))
+                .id(("cd-section", stable_element_key(section.key())))
                 .relative()
+                // Min-content measurement yields one row. During layout the
+                // list supplies that pitch as definite space for the heading.
+                .when(span > 1, |d| {
+                    d.min_h(px(height)).h(relative((span - slot) as f32))
+                })
                 .overflow_hidden()
                 .cursor_pointer()
                 .child(
@@ -2910,26 +2912,18 @@ impl TableDelegate for MusicTable {
                         .top(px(-(slot as f32) * height))
                         .h(px(height * span as f32))
                         .bg(background)
+                        .when(!primary, |d| d.hover(|s| s.bg(m.canvas.blend(m.hover))))
                         .child(block),
                 )
-                .on_hover(cx.listener(move |t, hovered: &bool, _, cx| {
-                    let d = t.delegate_mut();
-                    if *hovered {
-                        d.hovered_heading = Some(first);
-                    } else if d.hovered_heading == Some(first) {
-                        d.hovered_heading = None;
-                    }
-                    cx.notify();
-                }))
-                .tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(
-                        if album_heading && disc.release.is_some() {
-                            disc.release_title().to_owned()
-                        } else {
-                            format!("{}  ·  {}", disc.title, disc.folder.display())
-                        },
-                    )
-                    .build(w, cx)
+                .when(!album_heading, |d| {
+                    d.tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(format!(
+                            "{}  ·  {}",
+                            disc.title,
+                            disc.folder.display()
+                        ))
+                        .build(w, cx)
+                    })
                 });
         }
         let marked = key.is_some_and(|key| self.selection.marked.contains(&key));

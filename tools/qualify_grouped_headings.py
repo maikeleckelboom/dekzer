@@ -21,8 +21,7 @@ def snapshot(hwnd, output, name):
 
 
 def centers(controls, prefix):
-    # Kit exposes sliced headings as table cells. Keep the first-column
-    # centers in vertical order so we can hit the lower slice explicitly.
+    # The row and its first cell share an accessible name.
     found = [c for c in controls if c["name"].startswith(prefix)]
     return [W.POINT(c["x"] + c["width"] // 2, c["y"] + c["height"] // 2)
             for c in sorted(found, key=lambda c: c["y"])]
@@ -62,19 +61,33 @@ def journey(exe, test_exe, output):
         results["dpi"] = resize(hwnd, 1440, 900)
         wait_for(app, "Overture")
         controls = snapshot(hwnd, output, "grouped")
-        release = centers(controls, "Long Form,")
+        headings = [c for c in controls if c["name"].startswith("Long Form,")]
+        row = max(headings, key=lambda c: c["width"])
+        assert sum(c["width"] == row["width"] for c in headings) == 1, headings
+        x = row["x"] + row["width"] // 2
+        release = [W.POINT(x, row["y"] + row["height"] * quarter // 4) for quarter in (1, 3)]
         disc1 = centers(controls, "CD 1,")
         disc2 = centers(controls, "CD 2,")
-        assert len(release) >= 2 and disc1 and disc2, [c["name"] for c in controls]
+        divider = max((c for c in controls if c["name"].startswith("CD 1,")), key=lambda c: c["width"])
+        assert abs(row["height"] - 2 * divider["height"]) <= 1, (row, divider)
+        assert abs(row["y"] + row["height"] - divider["y"]) <= 1, (row, divider)
+        mouse(hwnd, 0x0200, release[0], 0)
+        upper = verify_tint(hwnd, release, disc1[0], output, "upper-hover")
         mouse(hwnd, 0x0200, release[-1], 0)
         results["hover_rgb"] = verify_tint(hwnd, release, disc1[0], output, "hover")
+        assert upper == results["hover_rgb"], (upper, results)
         right_click(hwnd, W.POINT(release[-1].x, release[-1].y))
         wait_for(app, "Open Release")
         menu = {c["name"] for c in snapshot(hwnd, output, "release-menu")}
         assert "Play Release" in menu and "Open CD" not in menu and "Play CD" not in menu, menu
         press(hwnd, 0x1B)
-        click_control(hwnd, release[-1])
+        mouse(hwnd, 0x0200, release[0], 0)
+        mouse(hwnd, 0x0201, release[0], 1)
+        mouse(hwnd, 0x0200, release[-1], 1)
+        mouse(hwnd, 0x0202, release[-1], 0)
+        mouse(hwnd, 0x0200, W.POINT(x, row["y"] - 6), 0)
         results["selected_rgb"] = verify_tint(hwnd, release, disc1[0], output, "selection")
+        assert results["selected_rgb"][0] != upper[0], results
         press(hwnd, 0x28)
         press(hwnd, 0x0D)
         wait_for(app, "1, Overture, 3:06")

@@ -21,7 +21,7 @@ fn side_width(width: f32, preference: Preference, scale: f32) -> Option<f32> {
     if preference == Preference::Single {
         return None;
     }
-    let tracks = LISTING_ARTIST_COLUMN * scale + f32::from(viewport::scrollbar_gutter());
+    let tracks = LISTING_ARTIST_COLUMN * scale;
     let minimum = 288. * scale;
     (width >= minimum + tracks)
         .then(|| (width * 0.29).clamp(minimum, (width - tracks).min(348. * scale).max(minimum)))
@@ -214,16 +214,15 @@ fn surface_at(
     let font = window.text_style().font();
     let density = crate::theme::density();
     let side = side_width(f32::from(page.width), browser.prefs.release_layout, scale).map(px);
-    let list_width = page.width - side.unwrap_or_default();
-    let width = (list_width - viewport::scrollbar_gutter()).max(px(1.));
+    let width = (page.width - side.unwrap_or_default()).max(px(1.));
     let table = &browser.table;
-    let scroll = browser.release_scroll.clone();
     let scope: Vec<_> = browser
         .disc_choices()
         .iter()
         .map(|c| (c.number, c.current))
         .collect();
     let d = table.read(cx).delegate();
+    let scroll = d.scroll.clone();
     let measured = d
         .release_layout
         .intro
@@ -368,7 +367,7 @@ fn surface_at(
     let recordings = div()
         .id("release-recordings")
         .h_full()
-        .w(list_width)
+        .w(width)
         .flex_shrink_0()
         .relative()
         .key_context("DataTable")
@@ -384,11 +383,8 @@ fn surface_at(
         .on_action(move |_: &SelectPageUp, w, cx| prev(w, cx))
         .on_action(move |_: &SelectPageDown, w, cx| next(w, cx))
         .on_action(cx.listener(|b, _: &Cancel, _, cx| b.cancel_track_selection(cx)))
-        .child(rows_with_scrollbar(
-            div().child(list),
-            Scrollbar::vertical(&scroll),
-            px(0.),
-        ))
+        .child(list)
+        .child(Scrollbar::vertical(&scroll))
         .when(focused, |d| {
             d.child(
                 div()
@@ -498,15 +494,10 @@ mod tests {
         for scale in [0.92, 1., 1.14] {
             assert!(side_width(600., Preference::Automatic, scale).is_none());
             let side = side_width(1200., Preference::Automatic, scale).unwrap();
-            assert!(
-                1200. - side
-                    >= super::LISTING_ARTIST_COLUMN * scale
-                        + f32::from(super::viewport::scrollbar_gutter())
-            );
+            assert!(1200. - side >= super::LISTING_ARTIST_COLUMN * scale);
         }
         // Automatic keeps one breakpoint, whatever the release is called.
-        let breakpoint =
-            288. + super::LISTING_ARTIST_COLUMN + f32::from(super::viewport::scrollbar_gutter());
+        let breakpoint = 288. + super::LISTING_ARTIST_COLUMN;
         assert!(side_width(breakpoint - 1., Preference::Automatic, 1.).is_none());
         assert!(side_width(breakpoint, Preference::Automatic, 1.).is_some());
         assert!(side_width(2000., Preference::Single, 1.).is_none());

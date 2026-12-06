@@ -171,7 +171,6 @@ pub struct Browser {
     pub subfolders: bool,
     pub folders: Entity<Folders>,
     pub table: Entity<TableState<MusicTable>>,
-    pub(crate) release_scroll: gpui_kit::component::VirtualListScrollHandle,
     pub filter_open: bool,
     pub search: Entity<InputState>,
     pub catalog: Entity<Catalog>,
@@ -286,17 +285,9 @@ impl Browser {
                 cx,
             )
             .select_on_modifier_click(false);
-            MusicTable::bind_focus(&mut table, window, cx);
+            MusicTable::bind_table(&mut table, window, cx);
             table
         });
-        let release_scroll = table
-            .read(cx)
-            .vertical_scroll_handle
-            .0
-            .borrow()
-            .base_handle
-            .clone()
-            .into();
         cx.observe(&table, |_, table, cx| {
             if table.read(cx).delegate().is_listing() {
                 cx.notify();
@@ -554,7 +545,6 @@ impl Browser {
             location: Location::Folder(PathBuf::new()),
             folders,
             table,
-            release_scroll,
             filter_open: false,
             search,
             catalog,

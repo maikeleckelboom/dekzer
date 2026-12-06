@@ -1724,7 +1724,6 @@ impl Render for Browser {
                         crate::table::row_height(),
                         px(0.),
                         "Music tree",
-                        cx,
                     ))
                     .children(focus_outline(focused, &m)),
             );
@@ -1762,7 +1761,6 @@ impl Render for Browser {
                             crate::theme::metrics().heading
                         }),
                         label,
-                        cx,
                     ))
                     .children(focus_outline(focused, &m)),
             );
@@ -1838,7 +1836,6 @@ impl Render for Browser {
                     row_height,
                     px(crate::theme::metrics().heading),
                     "Track list",
-                    cx,
                 ))
                 .children(focus_outline(focused, &m)),
         )
