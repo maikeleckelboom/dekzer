@@ -15,6 +15,7 @@ mod cue;
 mod diagnostics;
 mod disclosure;
 mod discovery;
+mod drag_value;
 mod editing;
 mod folders;
 mod level_meter;

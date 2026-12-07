@@ -1,13 +1,6 @@
 use super::*;
-pub(super) use gpui_kit::component::input::InputState;
-use gpui_kit::{
-    assets::IconName,
-    component::{
-        Icon, h_flex,
-        input::{Input, InputEvent},
-        tooltip::Tooltip,
-    },
-};
+use crate::drag_value::{Change, DragValue, Scale};
+use gpui_kit::assets::IconName;
 
 /// The span control's height, shared by its label and its editor, so
 /// switching between them moves nothing.
@@ -73,138 +66,94 @@ pub(super) fn scale_label(seconds: f64) -> String {
     }
 }
 
-impl Waveform {
-    pub(super) fn cancel_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.zoom_editor.take().is_none() {
-            return false;
-        }
-        self.zoom_focus.focus(window, cx);
-        cx.notify();
-        true
-    }
+/// The span readout's width: the longest label in tabular figures, so the
+/// header holds still while the span is scrubbed.
+pub(super) const CONTROL_WIDTH: f32 = 92.;
 
-    fn edit_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.zoom_editor.is_some() {
-            return;
-        }
+impl Waveform {
+    /// Show `seconds` of the recording, around the same center. The deck
+    /// keeps playing and redraws on its next frame.
+    pub(super) fn set_span(
+        &mut self,
+        seconds: f64,
+        change: Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(track) = self.player.read(cx).wave_track() else {
             return;
         };
-        let span = self.position.viewport.span;
-        let initial = duration_label(span / f64::from(track.source.rate));
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()));
-        cx.subscribe_in(&input, window, move |panel, input, event, window, cx| {
-            if panel.zoom_editor.as_ref() != Some(input) {
-                return;
+        let rate = track.source.rate;
+        let limit = (DETAIL_SECONDS * f64::from(rate)) as usize;
+        let viewport =
+            self.position
+                .viewport
+                .zoom(seconds * f64::from(rate), 0.5, limit, track.source.frames);
+        let state = &mut self.position;
+        if viewport.span != state.viewport.span {
+            state.zoom = Zoom::frames_at(viewport.span, rate);
+            if state.inspecting.is_some() {
+                state.inspecting = Some(viewport.frame_at(0.5));
             }
-            match event {
-                InputEvent::PressEnter { .. } => {
-                    if let Some(current) = panel.player.read(cx).wave_track()
-                        && current.source == track.source
-                        && current.generation == track.generation
-                        && input.read(cx).value().as_ref() != initial
-                        && let Some(zoom) =
-                            Zoom::parse(&input.read(cx).value(), current.source.rate)
-                    {
-                        let rate = current.source.rate;
-                        let viewport = panel.position.viewport.zoom(
-                            zoom.frames(rate),
-                            0.5,
-                            (DETAIL_SECONDS * f64::from(rate)) as usize,
-                            current.source.frames,
-                        );
-                        panel.position.zoom = Zoom::frames_at(viewport.span, rate);
-                        panel.displayed.borrow_mut().take();
-                    }
-                    panel.cancel_zoom(window, cx);
-                }
-                InputEvent::Blur => {
-                    panel.zoom_editor = None;
-                    cx.notify();
-                }
-                _ => {}
+            self.zoom_label.take();
+            self.motion.request(cx.weak_entity(), window);
+            cx.notify();
+        }
+        // The panel remembers a settled span, as it does its orientation.
+        if change != Change::Preview {
+            let span = Some(viewport.span / f64::from(rate));
+            if self.settings.span != span {
+                self.settings.span = span;
+                cx.emit(SettingsChanged);
             }
-        })
-        .detach();
-        self.zoom_editor = Some(input.clone());
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        cx.notify();
+        }
     }
 
+    /// The visible span, read like a dimension along the time axis. Dragging
+    /// it along that axis scrubs the span; clicking it types an exact one.
     pub(super) fn zoom_control(&self, title: String, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = &self.zoom_editor {
-            return div()
-                .capture_key_down(cx.listener(|panel, event: &KeyDownEvent, w, cx| {
-                    if event.keystroke.key == "escape" && panel.cancel_zoom(w, cx) {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(
-                    Input::new(input)
-                        .xsmall()
-                        .w(px(112.))
-                        .h(px(CONTROL_HEIGHT))
-                        .aria_label("Visible span"),
-                )
-                .into_any_element();
-        }
-        let m = *materials(cx);
-        // The span along the time axis, read like a dimension: arrows to
-        // both edges in the axis's direction, then the duration. Clicking
-        // it types an exact one.
+        let Some(track) = self.player.read(cx).wave_track() else {
+            return div().into_any_element();
+        };
+        let rate = f64::from(track.source.rate);
+        let seconds = self.position.viewport.span / rate;
+        let shortest = 32. / rate;
+        let longest = (DETAIL_SECONDS).min((track.source.frames as f64 / rate).max(shortest));
         let along = if self.settings.vertical {
             IconName::MoveVertical
         } else {
             IconName::MoveHorizontal
         };
-        let control = h_flex()
-            .id("waveform-zoom")
-            .track_focus(&self.zoom_focus)
-            .role(gpui_kit::Role::Button)
-            .aria_label(format!("Visible span, {title}"))
-            .aria_description("Activate to type a duration in seconds or milliseconds")
-            .flex_shrink_0()
-            .h(px(CONTROL_HEIGHT))
-            .px(px(6.))
-            .gap(px(5.))
-            .items_center()
-            .rounded(px(crate::theme::size::radius()))
-            .border_1()
-            .border_color(transparent_black())
-            .text_size(px(crate::theme::size::text_small()))
-            .text_color(m.text_muted)
-            .cursor_pointer()
-            .hover(|s| s.bg(m.hover).text_color(m.text))
-            .focus_visible(|s| s.border_color(m.focus_line()))
-            .tooltip(|w, cx| Tooltip::new("Visible span · Click to type a duration").build(w, cx))
-            .on_click(cx.listener(|panel, _, w, cx| panel.edit_zoom(w, cx)))
-            .on_key_down(cx.listener(|panel, e: &KeyDownEvent, w, cx| {
-                if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                    cx.stop_propagation();
-                    w.prevent_default();
-                    panel.edit_zoom(w, cx);
-                }
-            }))
-            .child(
-                Icon::new(along)
-                    .size(px(crate::theme::size::ICON_SMALL))
-                    .text_color(m.text_faint),
-            )
-            .child(
-                div()
-                    .font_features(crate::theme::number_features())
-                    .child(title),
-            );
+        let panel = cx.weak_entity();
+        let control = DragValue::new(
+            "waveform-zoom",
+            "Visible span",
+            seconds,
+            (shortest, longest.max(shortest)),
+            // Every 48 logical pixels doubles or halves the span.
+            Scale {
+                per_pixel: std::f64::consts::LN_2 / 48.,
+                step: 1.25,
+            },
+        )
+        .state(&self.span_control)
+        .label(title, duration_label(seconds))
+        .icon(along)
+        .vertical(self.settings.vertical)
+        .size(px(CONTROL_WIDTH), px(CONTROL_HEIGHT))
+        .parse(move |text| match Zoom::parse(text, track.source.rate)? {
+            Zoom::Seconds(seconds) => Some(seconds),
+            Zoom::Frames { span, rate } => Some(span / f64::from(rate)),
+        })
+        .on_change(move |seconds, change, window, cx| {
+            let _ = panel.update(cx, |p, cx| p.set_span(seconds, change, window, cx));
+        });
         #[cfg(all(windows, feature = "qualification"))]
         let control = {
             use gpui_kit::component::ElementExt;
             let center = self.zoom_center.clone();
             let id = cx.entity_id().as_u64();
-            control.on_prepaint(move |bounds, w, _| {
+            div().child(control).on_prepaint(move |bounds, w, _| {
                 let p = bounds.center();
                 center.set(Some(p));
                 let physical = |value: Pixels| (f32::from(value) * w.scale_factor()).round() as u32;
