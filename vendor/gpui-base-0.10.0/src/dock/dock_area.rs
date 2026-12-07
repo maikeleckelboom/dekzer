@@ -1429,12 +1429,12 @@ impl DockArea {
         let Some(width) = width else {
             return;
         };
-        self.sides.drag = Some(SideDrag {
+        self.sides.drag = Some(side_layout::Drag::new(
             side,
-            pointer,
+            pointer.x,
             width,
-            before: (pane.dock.size(), pane.dock.is_open()),
-        });
+            (pane.dock.size(), pane.dock.is_open()),
+        ));
     }
 
     /// Follow the pointer from the press: the boundary keeps its offset from
@@ -1450,22 +1450,24 @@ impl DockArea {
         if self.sides.drag.as_ref().is_none_or(|d| d.side != side) {
             self.begin_dock_resize(placement, pointer);
         }
-        let Some(drag) = self.sides.drag.clone() else {
-            return;
-        };
-        let travel = pointer.x - drag.pointer.x;
-        let travel = match placement.physical(crate::LayoutDirection::global(cx)) {
-            DockPlacement::Left => travel,
-            _ => -travel,
-        };
         let requests = self.side_requests(cx);
-        let (min, max) = side_layout::drag_range(
+        let range = side_layout::drag_range(
             self.sides.area,
             self.center_min_size(cx).width,
             requests,
             side,
         );
-        let width = (drag.width + travel).clamp(min, max);
+        let toward_center = match placement.physical(crate::LayoutDirection::global(cx)) {
+            DockPlacement::Left => 1.,
+            _ => -1.,
+        };
+        let shown = self.sides.widths[side];
+        let Some(drag) = self.sides.drag.as_mut() else {
+            return;
+        };
+        let Some(width) = drag.width_at(pointer.x, toward_center, shown, range) else {
+            return;
+        };
         self.sides.keeper = side;
         if let Some(pane) = self.docks.get_mut(&placement)
             && pane.dock.size() != width
@@ -1777,7 +1779,12 @@ impl DockArea {
                         && self.dock_contains_focus(placement, window, cx)
                 });
             self.sides.folded = folded;
-            self.sides.drag = None;
+            // A drag under way keeps its press, so its resize event still
+            // reports where the gesture began, and measures afresh from the
+            // next move.
+            if let Some(drag) = &mut self.sides.drag {
+                drag.refold();
+            }
             // A folded dock takes its panels off screen, as a closed one does.
             cx.defer_in(window, move |area, window, cx| {
                 area.reconcile(window, cx);
@@ -1820,16 +1827,9 @@ struct SideState {
     folded: Sides<bool>,
     /// The side that keeps its width longest: the one last resized or shown.
     keeper: usize,
-    drag: Option<SideDrag>,
+    drag: Option<side_layout::Drag>,
 }
 
-#[derive(Clone)]
-struct SideDrag {
-    side: usize,
-    pointer: Point<Pixels>,
-    width: Pixels,
-    before: (Pixels, bool),
-}
 
 impl EventEmitter<DockEvent> for DockArea {}
 impl EventEmitter<DockResize> for DockArea {}
