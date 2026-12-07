@@ -2,18 +2,18 @@
 //!
 //! Rendering, resizing and the area's minimum all read the same answer, so a
 //! sidebar is never drawn at one width and dragged from another. A side dock
-//! keeps the width the listener chose while the window has room for it. When
-//! it does not, the sidebars give way before the center does: first the one
-//! the listener touched least recently, down to its panels' operating width,
-//! then the other. A sidebar whose operating width cannot fit beside the
-//! center's is folded away for as long as the window stays that narrow. None
-//! of this changes the stored preference, so widening the window restores
-//! the chosen composition.
+//! keeps the width the listener chose while the window has room for it
+//! beside the center's minimum; the center takes what is left, however small
+//! a share that is, so a composition led by its sidebars stays as built.
+//! When the window is too narrow, the sidebars give way: first the one the
+//! listener touched least recently, down to its panels' operating width,
+//! then the other. A sidebar whose operating width cannot fit at all is
+//! folded away, the least recently touched first, for as long as the window
+//! stays that narrow. Folding depends only on operating widths, never on a
+//! drag in progress. None of this changes the stored preferences, so
+//! widening the window restores the chosen composition.
 
 use gpui::{Pixels, px};
-
-/// The share of the area the center keeps before the sidebars give way.
-pub const CENTER_SHARE: f32 = 0.4;
 
 /// One open side dock's request.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,9 +27,22 @@ pub struct SideRequest {
 /// Left and right, in that order.
 pub type Sides<T> = [T; 2];
 
-/// The width the center keeps before the sidebars give way.
-pub fn center_floor(area: Pixels, center_min: Pixels) -> Pixels {
-    center_min.max(area * CENTER_SHARE)
+/// The requests that remain shown: a side is folded while the operating
+/// widths cannot fit beside the center's, the side other than `keeper` first.
+fn unfolded(
+    area: Pixels,
+    center_min: Pixels,
+    mut requests: Sides<Option<SideRequest>>,
+    keeper: usize,
+) -> Sides<Option<SideRequest>> {
+    for side in [1 - keeper, keeper] {
+        let minimums: Pixels = requests.iter().flatten().map(|r| r.min).sum();
+        if minimums + center_min <= area {
+            break;
+        }
+        requests[side] = None;
+    }
+    requests
 }
 
 /// The widths the side docks occupy in an area `area` wide, or `None` for a
@@ -37,22 +50,14 @@ pub fn center_floor(area: Pixels, center_min: Pixels) -> Pixels {
 pub fn resolve(
     area: Pixels,
     center_min: Pixels,
-    mut requests: Sides<Option<SideRequest>>,
+    requests: Sides<Option<SideRequest>>,
     keeper: usize,
 ) -> Sides<Option<Pixels>> {
-    let order = [1 - keeper, keeper];
-    // Fold while the operating widths cannot fit beside the center's.
-    for side in order {
-        let minimums: Pixels = requests.iter().flatten().map(|r| r.min).sum();
-        if minimums + center_min <= area {
-            break;
-        }
-        requests[side] = None;
-    }
+    let requests = unfolded(area, center_min, requests, keeper);
     let mut widths = requests.map(|r| r.map(|r| r.preferred.max(r.min)));
-    let room = (area - center_floor(area, center_min)).max(px(0.));
+    let room = (area - center_min).max(px(0.));
     let mut excess = widths.iter().flatten().copied().sum::<Pixels>() - room;
-    for side in order {
+    for side in [1 - keeper, keeper] {
         if excess <= px(0.) {
             break;
         }
@@ -65,17 +70,19 @@ pub fn resolve(
     widths
 }
 
-/// The range a drag may give the side dock `side`, which becomes the keeper,
-/// while the other side yields down to its operating width.
+/// The range a drag may give the side dock `side`. The dragged side becomes
+/// the keeper, so the other yields down to its operating width, and a side
+/// that is folded reserves nothing.
 pub fn drag_range(
     area: Pixels,
     center_min: Pixels,
     requests: Sides<Option<SideRequest>>,
     side: usize,
 ) -> (Pixels, Pixels) {
-    let min = requests[side].map_or(px(0.), |r| r.min);
-    let other = requests[1 - side].map_or(px(0.), |r| r.min);
-    let max = area - center_floor(area, center_min) - other;
+    let shown = unfolded(area, center_min, requests, side);
+    let min = shown[side].map_or(px(0.), |r| r.min);
+    let other = shown[1 - side].map_or(px(0.), |r| r.min);
+    let max = area - center_min - other;
     (min, max.max(min))
 }
 
@@ -94,6 +101,11 @@ mod tests {
         resolve(px(area), px(center), sides, keeper).map(|w| w.map_or(-1., f32::from))
     }
 
+    fn range(area: f32, center: f32, sides: Sides<Option<SideRequest>>, side: usize) -> (f32, f32) {
+        let (min, max) = drag_range(px(area), px(center), sides, side);
+        (f32::from(min), f32::from(max))
+    }
+
     #[test]
     fn preferences_hold_while_the_window_has_room() {
         assert_eq!(widths(1440., 294., [side(232., 168.), side(280., 176.)], 0), [232., 280.]);
@@ -107,10 +119,17 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_touched_least_recently_gives_way_first() {
-        // 900 wide: the center keeps 360, so the sidebars share 540.
-        assert_eq!(widths(900., 294., [side(232., 168.), side(380., 176.)], 0), [232., 308.]);
-        assert_eq!(widths(900., 294., [side(232., 168.), side(380., 176.)], 1), [168., 372.]);
+    fn the_center_gives_way_before_the_sidebars() {
+        // A composition led by wide sidebars keeps them while the center's
+        // minimum fits, whatever share of the window that leaves it.
+        assert_eq!(widths(1200., 294., [side(420., 168.), side(480., 176.)], 0), [420., 480.]);
+    }
+
+    #[test]
+    fn the_sidebar_touched_least_recently_gives_way_next() {
+        // 900 wide with a 294 center leaves the sidebars 606.
+        assert_eq!(widths(900., 294., [side(232., 168.), side(420., 176.)], 0), [232., 374.]);
+        assert_eq!(widths(900., 294., [side(232., 168.), side(420., 176.)], 1), [186., 420.]);
     }
 
     #[test]
@@ -138,10 +157,34 @@ mod tests {
 
     #[test]
     fn a_drag_reaches_exactly_what_resolution_then_shows() {
-        let mut sides = [side(232., 168.), side(380., 176.)];
-        let (min, max) = drag_range(px(900.), px(294.), sides, 1);
-        assert_eq!((f32::from(min), f32::from(max)), (176., 372.));
-        sides[1] = side(f32::from(max), 176.);
-        assert_eq!(widths(900., 294., sides, 1), [168., 372.]);
+        let mut sides = [side(232., 168.), side(420., 176.)];
+        assert_eq!(range(900., 294., sides, 1), (176., 438.));
+        sides[1] = side(438., 176.);
+        assert_eq!(widths(900., 294., sides, 1), [168., 438.]);
+    }
+
+    #[test]
+    fn a_folded_sidebar_reserves_nothing_from_a_drag() {
+        // 800 wide with a 550 center: the right sidebar is folded, so the
+        // left one can be dragged to everything the center leaves, and is
+        // shown at exactly the width the drag gives it.
+        let sides = [side(232., 168.), side(280., 176.)];
+        assert_eq!(widths(800., 550., sides, 0), [232., -1.]);
+        assert_eq!(range(800., 550., sides, 0), (168., 250.));
+        assert_eq!(widths(800., 550., [side(250., 168.), side(280., 176.)], 0), [250., -1.]);
+    }
+
+    #[test]
+    fn a_drag_never_folds_or_reveals_a_sidebar() {
+        // Folding reads operating widths, so the preferred width a drag
+        // writes cannot change which sidebars are shown.
+        for preferred in [168., 200., 250.] {
+            let sides = [side(preferred, 168.), side(280., 176.)];
+            assert_eq!(widths(800., 550., sides, 0)[1], -1.);
+        }
+        for preferred in [176., 300., 438.] {
+            let sides = [side(232., 168.), side(preferred, 176.)];
+            assert!(widths(900., 294., sides, 1).iter().all(|w| *w > 0.));
+        }
     }
 }

@@ -416,7 +416,14 @@ impl Shell {
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| match e {
                 DockEvent::LayoutChanged => s.layout_changed(w, cx),
                 // A sidebar folded away or returned with the window's width.
-                DockEvent::Presented => s.sync_panel_display(cx),
+                DockEvent::Presented { focus_hidden } => {
+                    s.sync_panel_display(cx);
+                    // Keyboard focus follows the listener's work out of a
+                    // sidebar folding away, as it does when one is hidden.
+                    if *focus_hidden && let Some(b) = s.browser(cx) {
+                        b.read(cx).list_focus(cx).focus(w, cx);
+                    }
+                }
                 _ => {}
             }),
             cx.subscribe(

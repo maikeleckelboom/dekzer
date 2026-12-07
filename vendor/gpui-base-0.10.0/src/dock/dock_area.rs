@@ -46,7 +46,9 @@ pub enum DockEvent {
     DragDrop { item: AnyDrag, target: DropTarget },
     /// Dekzer change: which docks are drawn changed without a layout edit,
     /// because the area became too narrow for a sidebar or wide enough again.
-    Presented,
+    /// `focus_hidden` says keyboard focus was in a sidebar that folded away,
+    /// so the host can give it a place on screen.
+    Presented { focus_hidden: bool },
 }
 
 /// A completed user sizing gesture. Programmatic restoration emits only LayoutChanged.
@@ -1780,15 +1782,40 @@ impl DockArea {
         self.sides.area = area;
         self.sides.widths = widths;
         if folded != self.sides.folded {
+            // The last frame still holds the sidebar that folds now.
+            let focus_hidden = [DockPlacement::Left, DockPlacement::Right]
+                .into_iter()
+                .enumerate()
+                .any(|(side, placement)| {
+                    folded[side]
+                        && !self.sides.folded[side]
+                        && self.dock_contains_focus(placement, window, cx)
+                });
             self.sides.folded = folded;
             self.sides.drag = None;
             // A folded dock takes its panels off screen, as a closed one does.
-            cx.defer_in(window, |area, window, cx| {
+            cx.defer_in(window, move |area, window, cx| {
                 area.reconcile(window, cx);
-                cx.emit(DockEvent::Presented);
+                cx.emit(DockEvent::Presented { focus_hidden });
                 cx.notify();
             });
         }
+    }
+
+    /// Whether keyboard focus is in one of the dock's panels.
+    fn dock_contains_focus(&self, placement: DockPlacement, window: &Window, cx: &App) -> bool {
+        let mut panels = Vec::new();
+        if let Some(tree) = self.layout(placement) {
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels: held, .. } = node.kind() {
+                    panels.extend(held.iter().copied());
+                }
+            });
+        }
+        panels.into_iter().any(|id| {
+            self.panel(id)
+                .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
+        })
     }
 }
 
