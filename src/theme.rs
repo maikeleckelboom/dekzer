@@ -353,12 +353,35 @@ pub(crate) fn label_width_weighted(
     weight: FontWeight,
     window: &Window,
 ) -> Pixels {
-    let run = TextRun {
-        len: label.len(),
-        font: Font {
+    shaped_width(
+        label,
+        size,
+        Font {
             weight,
             ..window.text_style().font()
         },
+        window,
+    )
+}
+
+/// [`label_width`] for figures set with [`tabular_figures`], which are
+/// wider than proportional ones for narrow digits such as `1`.
+pub(crate) fn tabular_width(label: SharedString, size: Pixels, window: &Window) -> Pixels {
+    shaped_width(
+        label,
+        size,
+        Font {
+            features: tabular_figures(),
+            ..window.text_style().font()
+        },
+        window,
+    )
+}
+
+fn shaped_width(label: SharedString, size: Pixels, font: Font, window: &Window) -> Pixels {
+    let run = TextRun {
+        len: label.len(),
+        font,
         color: window.text_style().color,
         background_color: None,
         underline: None,

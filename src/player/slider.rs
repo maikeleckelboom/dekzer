@@ -5,8 +5,11 @@
 //! In a Full Recording the rail is one continuous time axis. Chapter
 //! boundaries are notches cut where each chapter begins, so no chapter gains
 //! or loses length to its edges. The rest of the current chapter is a shade
-//! lighter than the rest of the recording, and the chapter under the pointer
-//! names itself above the rail.
+//! lighter than the rest of the recording. Under the pointer, the chapter
+//! there stands out from the rail by its whole extent, over played and
+//! unplayed time alike, and a readout above names it and the time pointed
+//! at. The rail's geometry is its own: the interface's density never
+//! changes it.
 use super::*;
 use crate::theme::Materials;
 
@@ -14,15 +17,20 @@ use crate::theme::Materials;
 pub(super) const HIT: f32 = 24.;
 /// The rail at rest, and under the pointer or while it is held: it
 /// thickens to say it can be taken, without moving its center.
-const RAIL: f32 = 3.;
-const RAIL_ACTIVE: f32 = 5.;
+const RAIL: f32 = 4.;
+const RAIL_ACTIVE: f32 = 6.;
+/// The chapter under the pointer stands this much proud of the rail.
+const CHAPTER_RAISE: f32 = 4.;
 const THUMB: f32 = 12.;
 /// Boundaries closer than this many notch widths merge, so a recording of
 /// many short chapters reads as a texture rather than noise.
 const BOUNDARY_SPACING: f32 = 3.;
-/// The readout's distance above the rail, and its widest.
-const READOUT_GAP: f32 = 6.;
-const READOUT_MAX: f32 = 300.;
+/// The readout's distance above the raised chapter, and its widest.
+const READOUT_GAP: f32 = 4.;
+const READOUT_MAX: f32 = 320.;
+/// The readout's inner padding and the space between its parts.
+const READOUT_PAD: f32 = 8.;
+const READOUT_SPACE: f32 = 8.;
 
 /// What the rail shows, as fractions of the timeline.
 struct Rail {
@@ -35,52 +43,80 @@ struct Rail {
     unplayed: Hsla,
     ink: Hsla,
     current_tint: Hsla,
-    hovered_tint: Hsla,
     notch: Hsla,
 }
 
 impl Rail {
     /// Drawn in physical pixels, so a boundary is equally crisp at every
-    /// display scale, and the interface's density never changes it.
+    /// display scale.
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let scale = window.scale_factor();
         let physical = |v: Pixels| (f32::from(v) * scale).round();
-        let height = ((if self.active { RAIL_ACTIVE } else { RAIL }) * scale)
-            .round()
-            .max(2.);
-        let top = (physical(bounds.top()) + (physical(bounds.size.height) - height) / 2.).round();
+        let thickness = |logical: f32| (logical * scale).round().max(2.);
+        let base = thickness(if self.active { RAIL_ACTIVE } else { RAIL });
+        // Even steps keep the raised chapter centered on the rail.
+        let raised = base + 2. * (CHAPTER_RAISE * scale / 2.).round();
+        let middle = physical(bounds.top()) + physical(bounds.size.height) / 2.;
         let (left, right) = (physical(bounds.left()), physical(bounds.right()));
         let at = |fraction: f32| left + (fraction.clamp(0., 1.) * (right - left)).round();
+        let played = at(self.played);
         let logical = |v: f32| px(v / scale);
-        let mut quad = |from: f32, to: f32, color: Hsla, round: bool| {
+        // A piece of the rail `height` tall. Only the rail's own ends are
+        // rounded; inside it every edge is a time and stays square.
+        let mut quad = |from: f32, to: f32, height: f32, color: Hsla| {
             if to <= from {
                 return;
             }
+            let top = (middle - height / 2.).round();
             let area = Bounds::from_corners(
                 point(logical(from), logical(top)),
                 point(logical(to), logical(top + height)),
             );
-            let radius = if round { logical(height / 2.) } else { px(0.) };
-            window.paint_quad(fill(area, color).corner_radii(radius));
+            let r = logical(height / 2.);
+            let (start, end) = (
+                if from <= left { r } else { px(0.) },
+                if to >= right { r } else { px(0.) },
+            );
+            window.paint_quad(fill(area, color).corner_radii(Corners {
+                top_left: start,
+                bottom_left: start,
+                top_right: end,
+                bottom_right: end,
+            }));
         };
-        quad(left, right, self.unplayed, true);
-        if let Some((start, end)) = self.current {
-            quad(at(start), at(end), self.current_tint, true);
+        // One stretch of the rail at `height`: unplayed, the rest of the
+        // current chapter a shade lighter, then what has played.
+        let mut stretch = |from: f32, to: f32, height: f32| {
+            quad(from, to, height, self.unplayed);
+            if let Some((start, end)) = self.current {
+                quad(
+                    at(start).max(from).max(played),
+                    at(end).min(to),
+                    height,
+                    self.current_tint,
+                );
+            }
+            quad(from, played.min(to), height, self.ink);
+        };
+        stretch(left, right, base);
+        let hovered = self.hovered.map(|(start, end)| (at(start), at(end)));
+        if let Some((start, end)) = hovered {
+            stretch(start, end, raised);
         }
-        if let Some((start, end)) = self.hovered {
-            quad(at(start), at(end), self.hovered_tint, true);
-        }
-        quad(left, at(self.played), self.ink, true);
+        // Cut through the tallest piece, in the transport's own surface.
         let notch = (1.5 * scale).round().max(2.);
         let mut last = f32::NEG_INFINITY;
         for &boundary in &self.boundaries {
             let x = at(boundary);
-            if x - last < notch * BOUNDARY_SPACING || right - x < notch * BOUNDARY_SPACING {
+            let edge = hovered.is_some_and(|(start, end)| x == start || x == end);
+            if !edge
+                && (x - last < notch * BOUNDARY_SPACING || right - x < notch * BOUNDARY_SPACING)
+            {
                 continue;
             }
             last = x;
             let from = x - (notch / 2.).floor();
-            quad(from, from + notch, self.notch, false);
+            quad(from, from + notch, raised, self.notch);
         }
     }
 }
@@ -106,17 +142,9 @@ fn thumb(fraction: f32, held: bool, m: &Materials) -> Div {
 /// it, or where it lies. Shared by the timelines that divide a Full
 /// Recording.
 pub(super) fn chapter_readout(segment: &Segment, time: Option<f64>, m: &Materials) -> Div {
-    let number = segment.track.display_number().map(|n| format!("{n:02}"));
-    let detail = if !segment.source.available {
-        "Source file unavailable".to_owned()
-    } else if let Some(time) = time {
-        crate::library::clock(time)
-    } else {
-        let at = |t: u64| crate::library::clock(t as f64 / SECOND as f64);
-        format!("{}\u{2013}{}", at(segment.time.start), at(segment.time.end))
-    };
+    let (number, detail) = readout_parts(segment, time);
     h_flex()
-        .gap(px(8.))
+        .gap(px(READOUT_SPACE))
         .items_baseline()
         .min_w_0()
         .text_size(px(crate::theme::size::text_small()))
@@ -143,6 +171,43 @@ pub(super) fn chapter_readout(segment: &Segment, time: Option<f64>, m: &Material
                 .font_features(crate::theme::tabular_figures())
                 .child(detail),
         )
+}
+
+/// A chapter readout's number and its time detail.
+fn readout_parts(segment: &Segment, time: Option<f64>) -> (Option<String>, String) {
+    let number = segment.track.display_number().map(|n| format!("{n:02}"));
+    let detail = if !segment.source.available {
+        "Source file unavailable".to_owned()
+    } else if let Some(time) = time {
+        crate::library::clock(time)
+    } else {
+        let at = |t: u64| crate::library::clock(t as f64 / SECOND as f64);
+        format!("{}\u{2013}{}", at(segment.time.start), at(segment.time.end))
+    };
+    (number, detail)
+}
+
+/// The width the readout's content asks for, so it can be centered over
+/// the pointer and kept within the slider before it is laid out.
+fn readout_width(segment: Option<&Segment>, time: f64, window: &Window) -> f32 {
+    let text = px(crate::theme::size::text_small());
+    // Measured as drawn: the title in proportional figures, the number and
+    // time in tabular ones.
+    let words = |t: String| f32::from(crate::theme::label_width(t.into(), text, window));
+    let figures = |t: String| f32::from(crate::theme::tabular_width(t.into(), text, window));
+    let content = match segment {
+        Some(segment) => {
+            let (number, detail) = readout_parts(segment, Some(time));
+            let present = 2. + f32::from(u8::from(number.is_some()));
+            number.map_or(0., figures)
+                + words(segment.track.title.to_string())
+                + figures(detail)
+                + READOUT_SPACE * (present - 1.)
+        }
+        None => figures(crate::library::clock(time)),
+    };
+    // Padding and the border on both sides.
+    content + 2. * READOUT_PAD + 2.
 }
 
 /// How far an arrow key moves playback.
@@ -203,15 +268,16 @@ impl Player {
                     .collect()
             }),
             current: self.segment.and_then(span),
-            hovered: hovered.filter(|&i| Some(i) != self.segment).and_then(span),
+            // While held, the rail follows the thumb rather than naming
+            // chapters under a pointer that may have left it.
+            hovered: hovered.filter(|_| !grabbed).and_then(span),
             unplayed: m.control_hover,
             ink: if grabbed || pointer.is_some() {
                 m.text
             } else {
                 m.text_muted
             },
-            current_tint: m.text.opacity(0.12),
-            hovered_tint: m.text.opacity(0.2),
+            current_tint: m.text.opacity(0.14),
             notch: m.transport,
         };
         let readout = pointer.filter(|_| active && duration > 0.).map(|fraction| {
@@ -225,25 +291,23 @@ impl Player {
                     .font_features(crate::theme::tabular_figures())
                     .child(crate::library::clock(time)),
             };
-            // Centered over the pointer, inside the slider's ends.
-            let estimate = segment.map_or(48., |s| {
-                let text = px(crate::theme::size::text_small());
-                f32::from(crate::theme::label_width(
-                    s.track.title.clone().into(),
-                    text,
-                    window,
-                )) + 92.
-            });
-            let width = estimate.min(READOUT_MAX);
+            // Centered over the pointer and kept within the slider's ends:
+            // as wide as it needs, never wider than the slider, and a long
+            // title gives way first.
             let slider = f32::from(self.seek_bounds.get().size.width);
+            let width = readout_width(segment, time, window)
+                .min(READOUT_MAX)
+                .min(slider);
             let left = (fraction * slider - width / 2.).clamp(0., (slider - width).max(0.));
             deferred(
                 div()
                     .absolute()
                     .left(px(left))
-                    .bottom(px(HIT - (HIT - RAIL_ACTIVE) / 2. + READOUT_GAP))
-                    .max_w(px(READOUT_MAX))
-                    .px_2()
+                    .w(px(width))
+                    .bottom(px(
+                        HIT - (HIT - RAIL_ACTIVE - CHAPTER_RAISE) / 2. + READOUT_GAP
+                    ))
+                    .px(px(READOUT_PAD))
                     .py(px(2.))
                     .rounded(px(crate::theme::size::radius()))
                     .bg(m.overlay)
