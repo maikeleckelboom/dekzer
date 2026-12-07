@@ -2,6 +2,22 @@
 
 This review covers the interface refinements across the shell, tabs, sidebar, browser toolbar, menus, player and track table. The objective was a consistent visual language while keeping the flexible workspace intact. [Design specification](design-foundations.md)
 
+## Frontend interaction and visual refinement
+
+Owner-review branch `code/frontend-refinement` refines existing surfaces without new features, audio-engine changes or virtual decks. [Design specification](design-foundations.md)
+
+- **Waveform span.** A reusable `DragValue` scrubs the span on a logarithmic scale along the panel's time axis while playback continues. Shift refines, Escape or a right click cancels, a click types an exact duration, and keys step it. Each panel keeps its own span.
+- **Sidebar resizing.** One resolver supplies the width that rendering, dragging and the window minimum use. The center keeps 40 %, the sidebar touched least recently yields first, and a sidebar that cannot fit folds until room returns. Drags are anchored at the press.
+- **Responsive header.** Corner clusters reserve only what they cover, so the span no longer sits under the search button. The global horizontal scrollbar is gone at 1040 px. A browser's controls do not repeat its title, and a name too short to read moves to its controls' row.
+- **Release detail.** A user-sized, undoable divider sits between the identity and the tracks, and the tracks take extra space. The CD navigator sits at the head of the tracks. Titles wrap.
+- **Chapter rail.** Device-pixel notches mark exact chapter boundaries over played and unplayed audio. The current chapter is tinted, and hover shows a structured readout. The rail uses no gaps or distortion.
+- **Density.** The overview waveform's height is stored separately and does not change with density.
+- **Tooltips.** Bound commands show keycaps. Truncated text shows its full value only while it is truncated. Detail tooltips stack their information instead of joining it with middle dots.
+
+On a private Windows desktop at 144 DPI, `tools/qualify_sidebar_resize.py` placed Waveform at 200 px in the right dock. On main `e92e128`, the edge jumped 84 physical pixels on the first drag event and stayed clamped through the reversal and release at 1440 × 900. The candidate followed the pointer within 2 px through the limit and back at 1440 × 900 and 1040 × 700. A press alone did not move it in either build. Both builds start GPUI drags on the first move past 2 px and apply movement from the following event. The visual review compared listening, release, vertical and browser compositions with the baseline at both widths. An early candidate rendered a blank stacked release page because its track column was not a flex column; the recapture shows the fix. During playback at 1440 × 900, the release identity divider moved exactly with each pointer step, including its first step and reversal. It kept its width on release, and hovering the rail showed its readout while playback continued. The `--bins` tests passed (399 passed, 31 ignored). Formatting, warnings-denied all-target Clippy, naming and American English checks passed. Evidence is under `C:/dev/dekzer-mission-evidence/frontend-refinement`.
+
+Native checks have not covered keycap rendering in tooltips or a chapter-program hover readout. Physical 96 and 120 DPI displays are also unchecked.
+
 ## Transactional editing
 
 The owner-review branch is `feat/transactional-editing`. The application menu shows available Undo and Redo actions by name. History lasts through the running session. The Windows production build created, undid and redid a playlist, then reopened its original identity with empty history. [Editing contracts and extension guide](transactional-editing.md)
