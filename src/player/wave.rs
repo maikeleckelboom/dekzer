@@ -1058,8 +1058,15 @@ impl Player {
                     image.cues.clear();
                 }
                 if full {
-                    let label = s.timeline_label();
-                    part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
+                    let segment = s.clone();
+                    part = part.tooltip(move |w, cx| {
+                        let m = *materials(cx);
+                        let segment = segment.clone();
+                        Tooltip::element(move |_, _| {
+                            super::slider::chapter_readout(&segment, None, &m)
+                        })
+                        .build(w, cx)
+                    });
                     if i > 0 && viewport.first == 0. {
                         part = part.child(
                             div()

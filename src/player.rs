@@ -6,7 +6,7 @@ use crate::{
     playback_indicator::{Playback, PlaybackIndicator},
     queue::{PlaylistOccurrence, Queue, Repeat},
     theme::materials,
-    timeline::{Program, SECOND},
+    timeline::{Program, SECOND, Segment},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -255,6 +255,8 @@ pub struct Player {
     scrub: Option<wave::StripSeek>,
     pending_seek: Option<wave::PendingSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The pointer's place on the seek slider, as a fraction of it.
+    seek_hover: Option<f32>,
     catalog: WeakEntity<crate::catalog::Catalog>,
     source_info: artwork::MediaInfo,
     cover_ticket: crate::store::Ticket,
@@ -359,6 +361,7 @@ impl Player {
             scrub: None,
             pending_seek: None,
             seek_bounds: Default::default(),
+            seek_hover: None,
             catalog: catalog.downgrade(),
             source_info: Default::default(),
             cover_ticket: Default::default(),
@@ -970,11 +973,11 @@ impl Render for Player {
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
-            .tooltip(if play_will_pause {
-                "Pause · Space"
-            } else {
-                "Play · Space"
-            })
+            .tooltip_with_action(
+                if play_will_pause { "Pause" } else { "Play" },
+                &crate::shell::PlayPause,
+                Some("Dekzer"),
+            )
             .tooltip_placement(gpui_kit::base::Placement::Top)
             .disabled(!enabled)
             .when(!enabled, |b| b.opacity(0.4))
@@ -1122,7 +1125,7 @@ impl Render for Player {
                                 .text_right()
                                 .text_color(m.text_muted),
                         )
-                        .child(self.seek_slider(shown, cx))
+                        .child(self.seek_slider(shown, window, cx))
                         .child(time(duration, "total-time", "Duration"))
                         .child(scope),
                 )
