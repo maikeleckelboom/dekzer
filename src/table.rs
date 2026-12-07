@@ -405,15 +405,18 @@ pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
 /// A list this wide gives a compilation's artists a column of their own
 /// beside the titles, so every track keeps to one line.
 pub(crate) const LISTING_ARTIST_COLUMN: f32 = 520.;
+/// A CD heading's band within its divider: the heading's whole hit target
+/// and hover surface, a little taller than a track so the CD's name has
+/// room around it. The space above the band is the section break and the
+/// narrower space below keeps the heading with its own tracks; neither
+/// responds to the pointer.
+pub(crate) const LISTING_HEADING: f32 = 38.;
+const LISTING_HEADING_ABOVE: f32 = 16.;
+pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
 /// A CD's divider on a release page. The space above its name separates
 /// the CDs; no rule is drawn.
-pub(crate) const LISTING_DIVIDER: f32 = 48.;
-/// A CD heading's band within its divider: the heading's whole hit target
-/// and hover surface. The space above the band is the section break and
-/// the narrower space below keeps the heading with its own tracks; neither
-/// responds to the pointer.
-pub(crate) const LISTING_HEADING: f32 = 28.;
-pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
+pub(crate) const LISTING_DIVIDER: f32 =
+    LISTING_HEADING_ABOVE + LISTING_HEADING + LISTING_HEADING_BELOW;
 
 fn listing_pitch(compilation: bool, wide: bool) -> f32 {
     if compilation && !wide {
