@@ -10,6 +10,8 @@ On private Windows desktops at 144 DPI, one undo restored the starting geometry 
 
 Other journeys restored all 29 resulting playlist occurrences, checked atomic rollback and retry after a competing SQLite write, restored a deleted playlist with its chosen image, moved a cue backward and forward at its exact source frame, and closed the application with a cue write blocked. The artwork reader reversed its pin/follow choice, and the analysis panel restored its saved storage limit. The production executable and isolated logs are under `C:\dev\dekzer-mission-evidence\transactional-editing`. Owner acceptance and integration review are pending.
 
+The integrity revision guards the playlist occurrence range and insertion gap, reads catalog ownership under the startup reclamation lock, and protects restored registrations awaiting a scan. Gallery and analysis settings serialize forward edits with reversals. Quit includes accepted CD continuations and surfaces a pending edit failure through the save prompt.
+
 ## Player bar and appearance refinement
 
 Production candidate `7881d1c` on owner review branch `feat/player-bar-refinement` starts from the integrated scrollbar and grouped-release header corrections on main. The player keeps its full-width graphite surface and centers transport between equal side regions. The trailing 32-segment stereo meter shares its axis with the gain handle. The player's scope icon sits beside the timeline. Artwork reveals an existing reader in place or opens one in the center, the title locates its playing occurrence, and the release name opens its music page. Waveforms use standard intensity and a theme-resolved neutral playhead. Older workspaces and presets retain their other appearance choices.

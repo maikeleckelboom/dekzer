@@ -102,8 +102,7 @@ def journey(exe, test_exe, output):
             click(process, "Dekzer menu")
             click(process, "Redo Add to Playlist")
             until(lambda: occurrences() == saved, message="restore every playlist occurrence with its ID")
-            # A second writer changes the first appended occurrence. Undo will
-            # reach it after attempting to remove later rows in this transaction.
+            # Changing one occurrence invalidates the entire appended range.
             entry, _, _, added_at = saved[len(original)]
             with closing(sqlite3.connect(database)) as peer:
                 peer.execute("UPDATE playlist_entries SET added_at=? WHERE id=?", (added_at + 1, entry))
@@ -111,7 +110,7 @@ def journey(exe, test_exe, output):
                 concurrent = occurrences()
                 click(process, "Dekzer menu")
                 click(process, "Undo Add to Playlist")
-                wait_for(process, "This item has changed since the edit.")
+                wait_for(process, "The playlist order has changed since the edit.")
                 assert occurrences() == concurrent
                 click(process, "Dekzer menu")
                 wait_for(process, "Skip Failed Undo")
