@@ -7,7 +7,7 @@ This review covers the interface refinements across the shell, tabs, sidebar, br
 Owner-review branch `code/frontend-refinement` refines existing surfaces without new features, audio-engine changes or virtual decks. [Design specification](design-foundations.md)
 
 - **Waveform span.** A reusable `DragValue` scrubs the span on a logarithmic scale along the panel's time axis while playback continues. Shift refines, Escape or a right click cancels, a click types an exact duration, and keys step it. Each panel keeps its own span. Every gesture ends in a commit or a cancel: an interrupted drag keeps the span it shows, an unreadable entry stays open and marked, and a new track discards an open entry.
-- **Sidebar resizing.** One resolver supplies the width that rendering, dragging and the window minimum use. The center gives way first, down to its minimum; then the sidebar touched least recently yields, and a sidebar that cannot fit folds until room returns. A folded sidebar reserves nothing from the other's drag, and focus inside a sidebar that folds moves to the browser. Drags are anchored at the press.
+- **Sidebar resizing.** Rendering and dragging use the width the dock receives from its container. The center sets the horizontal scroll minimum. The center gives way first, down to its minimum; then the sidebar touched least recently yields, and a sidebar that cannot fit folds until room returns. A folded sidebar reserves nothing from the other's drag, and focus inside a sidebar that folds moves to the browser. Drags are anchored at the press.
 - **Responsive header.** Corner clusters reserve only what they cover, so the span no longer sits under the search button. The global horizontal scrollbar is gone at 1040 px. A browser's controls do not repeat its title, and a name too short to read moves to its controls' row.
 - **Release detail.** A user-sized, undoable divider sits between the identity and the tracks, and the tracks take extra space. The identity's default width is fixed, so the artwork no longer scales with the window. The CD navigator sits at the head of the tracks. Titles wrap. Quiet footnotes give the format and the size of the release's files, each counted once, with a Lossless badge only for FLAC and ALAC.
 - **Chapter rail.** Device-pixel notches mark exact chapter boundaries over played and unplayed audio. The current chapter is tinted. Hover raises the chapter to a thicker rail, visible over played time, and a readout sized to its content gives its number, title and time. The rail uses no gaps or distortion.
@@ -19,7 +19,24 @@ On a private Windows desktop at 144 DPI, `tools/qualify_sidebar_resize.py` place
 
 The second pass, at 144 DPI with fixture data, captured the release page with a WAV and a FLAC release, keycap tooltips for Search, Pause and the timeline scope, a fitting title without a tooltip, the Full CD rail readout in the middle and at the end of the slider, a span drag from 8 s to 17.28 s, and compositions at 1040 and 820 px. A readout measured in proportional figures cut `Chapter 10` short; it now measures numbers in the tabular figures they are drawn with. The sidebar journey passed again, and 165 vendored dock tests passed.
 
-Physical 96 and 120 DPI displays are unchecked. While the pointer is on the rail, its readout can cover part of the transport controls above it; it takes no input and disappears when the pointer leaves the rail. Sample rate, bit depth and channels need a library schema change.
+### Independent owner-review candidate
+
+The review started at `7d28cae`. The interrupted optimized build was already current at that revision. Repeating the locked release build left its executable byte-for-byte identical. The implementation after review is `79c5668`. The draft PR and local production receipt identify the exact delivery revision, tree and executable hash. [Draft PR #107](https://github.com/maikeleckelboom/dekzer/pull/107)
+
+- The indexed release page counts each source file once across the selected release or CD, even through a track filter. Two CDs can share one CUE image. Two different files of equal size both count. The format footnote uses the detected encoding consistently for folder discs, including ALAC in M4A. The Lossless badge describes encoding only.
+- The chapter readout clears the entire transport row at 1440, 1040 and 820 logical pixels. Release identity and tracks retain their seamless divider. The production captures show the wide and stacked layouts with the same synthetic release.
+- At 800 logical pixels, the Library divider reached the 83-physical-pixel limit with Queue folded, reversed with the pointer and held its released width when Queue returned. The idle Waveform title moved below the window buttons and remained readable.
+- A click released before the next paint now opens the waveform span editor. Invalid input stays selected for correction. The native deep-zoom comparison measured 126 decoded-sample probes with a maximum distance to trace ink of 0.78 physical pixels.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Wide release during playback](evidence/frontend-refinement/release-1440.webp) | Stable artwork size, the seamless divider and the span readout in the Waveform header. |
+| [Chapter hover at 820](evidence/frontend-refinement/chapter-820.webp) | The stacked release, raised chapter segment and clearance above Pause. |
+| [Folded workspace at 800](evidence/frontend-refinement/folded-800.webp) | The Library after reversing its drag, the two center panels and the Waveform title beneath the window controls. |
+
+The locked workspace suite passed 465 tests with 35 ignored. The separate vendored dock suite passed 165. Formatting, warnings-denied Clippy, naming, American English and the Python regressions passed. The optimized Windows executable was exercised with an isolated, muted fixture profile on a private 144-DPI desktop. Playback, Full CD scope, span drag and persistence, resize, chapter hover, the scope tooltip, pause and clean exit were observed. The executable and original captures are under `C:/dev/dekzer-mission-evidence/frontend-refinement/owner-review` in `candidate` and `candidate-smoke`.
+
+Physical 96 and 120 DPI displays remain unverified. Sample rate, bit depth, channel persistence, dockable Player panels and virtual decks remain deferred. Owner acceptance precedes trusted integration and squash merge.
 
 ## Transactional editing
 
