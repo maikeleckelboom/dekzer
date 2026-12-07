@@ -82,6 +82,20 @@ struct PlayerGeometry {
     bottom_inset: f32,
 }
 impl PlayerGeometry {
+    /// The stacked transport's timeline row. It is as tall as the clocks,
+    /// so the rail sits close beneath the transport; the slider's and the
+    /// scope button's taller targets overflow it evenly.
+    fn rail_row(&self) -> f32 {
+        self.clock_line
+    }
+
+    /// What the rail row's targets add beyond it, kept below the clocks so
+    /// the player stays as tall as before.
+    fn rail_row_slack(&self) -> f32 {
+        self.clock_line.max(slider::HIT).max(self.scope) - self.rail_row()
+    }
+}
+impl PlayerGeometry {
     fn new(timeline: Timeline) -> Self {
         let metrics = crate::theme::metrics();
         let play = metrics.control + 6.;
@@ -942,7 +956,7 @@ impl Render for Player {
         };
 
         let geometry = PlayerGeometry::new(self.presented_timeline());
-        let identity = self.identity(&geometry, compact, cx);
+        let identity = self.identity(&geometry, compact, window, cx);
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
         // One light disc with a dark glyph: the transport's only filled
@@ -1107,7 +1121,7 @@ impl Render for Player {
         let deck = if slider {
             v_flex()
                 .pt(px(geometry.play_clearance))
-                .pb(px(geometry.bottom_inset))
+                .pb(px(geometry.bottom_inset + geometry.rail_row_slack()))
                 .flex_shrink_0()
                 .w(relative(0.4))
                 .min_w(px(300.))
@@ -1118,6 +1132,7 @@ impl Render for Player {
                 .child(
                     h_flex()
                         .w_full()
+                        .h(px(geometry.rail_row()))
                         .gap(px(8.))
                         .items_center()
                         .child(

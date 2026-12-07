@@ -2,10 +2,11 @@
 //! same position, length and scope as the overview waveform, through the same
 //! gesture and the same seek path, and needs no waveform evidence.
 //!
-//! In a Full Recording the rail is one continuous time axis. Chapter
-//! boundaries are notches cut where each chapter begins, so no chapter gains
-//! or loses length to its edges. The rest of the current chapter is a shade
-//! lighter than the rest of the recording. Under the pointer, the chapter
+//! In a Full Recording the rail is one continuous time axis. Each chapter
+//! after the first begins at a hairline seam, one device pixel in the
+//! transport's own surface, so the rail reads as one line and no chapter
+//! gains or loses length to its edges. The rest of the current chapter is a
+//! shade lighter than the rest of the recording. Under the pointer, the chapter
 //! there stands out from the rail by its whole extent, over played and
 //! unplayed time alike, and a readout above names it and the time pointed
 //! at. The rail's geometry is its own: the interface's density never
@@ -22,9 +23,13 @@ const RAIL_ACTIVE: f32 = 6.;
 /// The chapter under the pointer stands this much proud of the rail.
 const CHAPTER_RAISE: f32 = 4.;
 const THUMB: f32 = 12.;
-/// Boundaries closer than this many notch widths merge, so a recording of
-/// many short chapters reads as a texture rather than noise.
-const BOUNDARY_SPACING: f32 = 3.;
+/// Seams closer than this many logical pixels merge, so a recording of
+/// many short chapters reads as a texture rather than noise. Only the
+/// drawing merges: hit-testing and the readout use each chapter's exact
+/// extent.
+const BOUNDARY_SPACING: f32 = 4.;
+/// How much of the transport's surface shows through a seam.
+const SEAM_OPACITY: f32 = 0.7;
 /// Clearance above the transport buttons and maximum readout width.
 const READOUT_GAP: f32 = 4.;
 const READOUT_MAX: f32 = 320.;
@@ -43,7 +48,7 @@ struct Rail {
     unplayed: Hsla,
     ink: Hsla,
     current_tint: Hsla,
-    notch: Hsla,
+    seam: Hsla,
 }
 
 impl Rail {
@@ -103,20 +108,24 @@ impl Rail {
         if let Some((start, end)) = hovered {
             stretch(start, end, raised);
         }
-        // Cut through the tallest piece, in the transport's own surface.
-        let notch = (1.5 * scale).round().max(2.);
+        // A hairline across the piece of rail at each boundary. The hovered
+        // chapter's own edges always show.
+        let seam = scale.floor().max(1.);
+        let spacing = BOUNDARY_SPACING * scale;
         let mut last = f32::NEG_INFINITY;
         for &boundary in &self.boundaries {
             let x = at(boundary);
             let edge = hovered.is_some_and(|(start, end)| x == start || x == end);
-            if !edge
-                && (x - last < notch * BOUNDARY_SPACING || right - x < notch * BOUNDARY_SPACING)
-            {
+            if !edge && (x - last < spacing || right - x < spacing) {
                 continue;
             }
             last = x;
-            let from = x - (notch / 2.).floor();
-            quad(from, from + notch, raised, self.notch);
+            let height = match hovered {
+                Some((start, end)) if (start..=end).contains(&x) => raised,
+                _ => base,
+            };
+            let from = x - (seam / 2.).floor();
+            quad(from, from + seam, height, self.seam);
         }
     }
 }
@@ -279,7 +288,7 @@ impl Player {
                 m.text_muted
             },
             current_tint: m.text.opacity(0.14),
-            notch: m.transport,
+            seam: m.transport.opacity(SEAM_OPACITY),
         };
         let readout = pointer.filter(|_| active && duration > 0.).map(|fraction| {
             let time = f64::from(fraction) * duration;
@@ -305,8 +314,7 @@ impl Player {
                     .absolute()
                     .left(px(left))
                     .w(px(width))
-                    .bottom(px((HIT + geometry.clock_line.max(HIT).max(geometry.scope))
-                        / 2.
+                    .bottom(px((HIT + geometry.rail_row()) / 2.
                         + TRANSPORT_ROW_GAP
                         + geometry.play
                         + READOUT_GAP))
