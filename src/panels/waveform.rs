@@ -418,6 +418,9 @@ struct Waveform {
     #[cfg(all(windows, feature = "qualification"))]
     zoom_center: Rc<Cell<Option<Point<Pixels>>>>,
     span_control: Entity<crate::drag_value::State>,
+    /// The recording the span control's entry was opened for: an entry
+    /// left open while another loads closes unapplied.
+    span_subject: Option<(Arc<Source>, u64)>,
     press: Option<Press>,
 }
 
@@ -442,7 +445,7 @@ impl Waveform {
         cx.observe_window_activation(window, |panel, window, cx| {
             if !window.is_window_active() {
                 panel.cancel_press(window, cx);
-                panel.span_control.update(cx, |c, cx| c.dismiss(cx));
+                panel.interrupt_span(cx);
             }
         })
         .detach();
@@ -452,6 +455,16 @@ impl Waveform {
             |panel, player, event, window, cx| {
                 if matches!(event, PlayerEvent::WaveChanged) && panel.scrub_ended() {
                     panel.cancel_press(window, cx);
+                }
+                if matches!(event, PlayerEvent::WaveChanged) {
+                    let subject = player
+                        .read(cx)
+                        .wave_track()
+                        .map(|t| (t.source.clone(), t.generation));
+                    if subject != panel.span_subject {
+                        panel.span_subject = subject;
+                        panel.span_control.update(cx, |c, cx| c.discard_entry(cx));
+                    }
                 }
                 if panel.presented
                     && (matches!(
@@ -508,6 +521,7 @@ impl Waveform {
             #[cfg(all(windows, feature = "qualification"))]
             zoom_center: Default::default(),
             span_control: cx.new(crate::drag_value::State::new),
+            span_subject: None,
             press: None,
         }
     }
@@ -1007,6 +1021,7 @@ impl PanelContent for Entity<Waveform> {
                 .player
                 .update(cx, |p, _| p.set_waveform_presented(id, presented));
             if !presented {
+                panel.interrupt_span(cx);
                 panel.release_surface();
             }
             cx.notify();

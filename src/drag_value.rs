@@ -9,7 +9,11 @@
 //!
 //! The owner keeps the value. The control reports each change as a preview
 //! while the pointer moves, and as a commit or a cancellation when the
-//! gesture or entry ends.
+//! gesture or entry ends. Every gesture ends in one or the other: a drag the
+//! listener does not finish, because the pointer is taken away, the window
+//! deactivates or the owner interrupts it, settles where it is, as a release
+//! would, so what is shown is always what is kept. An entry that does not
+//! read as a value stays open and says so.
 use crate::theme::{materials, size};
 use gpui_kit::{
     IntoElement,
@@ -163,6 +167,8 @@ struct Press {
     current: f64,
     dragging: bool,
     fine: bool,
+    /// Where the gesture's outcome is reported.
+    on_change: OnChange,
     #[cfg(windows)]
     _capture: Option<crate::pointer_capture::PointerCapture>,
 }
@@ -172,6 +178,8 @@ pub struct State {
     focus: FocusHandle,
     press: Option<Press>,
     editor: Option<Entity<InputState>>,
+    /// The entry's text does not read as a value.
+    invalid: bool,
     _entry: Option<Subscription>,
 }
 
@@ -181,6 +189,7 @@ impl State {
             focus: cx.focus_handle().tab_stop(true),
             press: None,
             editor: None,
+            invalid: false,
             _entry: None,
         }
     }
@@ -196,20 +205,47 @@ impl State {
         self.editor.as_ref()
     }
 
-    /// Close an open entry without applying it, as when the window loses
-    /// activation, and drop a press without reporting it.
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.editor.take().is_some() | self.press.take().is_some() {
+    /// End whatever the control is doing without the listener, as when the
+    /// window deactivates, the owner leaves the screen or its subject
+    /// changes. An open entry closes unapplied. A drag settles where it is,
+    /// and its value is returned for the owner to keep, as a release would
+    /// have reported it.
+    pub fn interrupt(&mut self, cx: &mut Context<Self>) -> Option<f64> {
+        let entry = self.editor.take().is_some();
+        self._entry = None;
+        self.invalid = false;
+        let press = self.press.take();
+        if entry || press.is_some() {
+            cx.notify();
+        }
+        press.filter(|p| p.dragging).map(|p| p.current)
+    }
+
+    /// Close an open entry without applying it, as when what it would have
+    /// applied to is gone.
+    pub fn discard_entry(&mut self, cx: &mut Context<Self>) {
+        if self.editor.take().is_some() {
             self._entry = None;
+            self.invalid = false;
+            cx.notify();
+        }
+    }
+
+    /// The pointer was taken away mid-gesture: a drag settles where it is.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(press) = self.press.take() {
+            if press.dragging {
+                (press.on_change)(press.current, Change::Commit, window, cx);
+            }
             cx.notify();
         }
     }
 
     /// Abandon a drag and report the value it began with.
-    fn cancel(&mut self, on_change: &OnChange, window: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(press) = self.press.take() {
             if press.dragging {
-                on_change(press.start, Change::Cancel, window, cx);
+                (press.on_change)(press.start, Change::Cancel, window, cx);
             }
             cx.notify();
         }
@@ -249,12 +285,26 @@ impl DragValue {
                 match event {
                     InputEvent::PressEnter { .. } => {
                         let text = input.read(cx).value();
-                        if text.as_ref() != entry.as_ref()
-                            && let Some(value) = parse(&text)
-                        {
+                        if text.as_ref() == entry.as_ref() {
+                            Self::close_entry(&state, true, window, cx);
+                        } else if let Some(value) = parse(&text) {
                             on_change(value, Change::Commit, window, cx);
+                            Self::close_entry(&state, true, window, cx);
+                        } else {
+                            // Keep the text to correct, marked, rather than
+                            // discarding it or guessing what was meant.
+                            state.update(cx, |s, cx| {
+                                s.invalid = true;
+                                cx.notify();
+                            });
+                            input.update(cx, |input, cx| input.select_all(window, cx));
                         }
-                        Self::close_entry(&state, true, window, cx);
+                    }
+                    InputEvent::Change if state.read(cx).invalid => {
+                        state.update(cx, |s, cx| {
+                            s.invalid = false;
+                            cx.notify();
+                        });
                     }
                     InputEvent::Blur => Self::close_entry(&state, false, window, cx),
                     _ => {}
@@ -277,6 +327,7 @@ impl DragValue {
         state.update(cx, |s, cx| {
             if s.editor.take().is_some() {
                 s._entry = None;
+                s.invalid = false;
                 if refocus {
                     s.focus.focus(window, cx);
                 }
@@ -294,6 +345,7 @@ impl RenderOnce for DragValue {
             None => window.use_keyed_state(self.id.clone(), cx, |_, cx| State::new(cx)),
         };
         if let Some(input) = state.read(cx).editor.clone() {
+            let invalid = state.read(cx).invalid;
             let escape = state.clone();
             return div()
                 .id(self.id.clone())
@@ -310,7 +362,12 @@ impl RenderOnce for DragValue {
                         .xsmall()
                         .w(self.width)
                         .h(self.height)
-                        .aria_label(self.name.clone()),
+                        .when(invalid, |input| input.border_color(m.danger))
+                        .aria_label(if invalid {
+                            format!("{}, not a valid value", self.name).into()
+                        } else {
+                            self.name.clone()
+                        }),
                 )
                 .into_any_element();
         }
@@ -342,16 +399,12 @@ impl RenderOnce for DragValue {
                         current: this.value,
                         dragging: false,
                         fine: event.modifiers.shift,
+                        on_change: this.on_change.clone(),
                         #[cfg(windows)]
                         _capture: crate::pointer_capture::PointerCapture::acquire(
                             window,
                             cx,
-                            |s: &mut State, _, cx| {
-                                // Capture lost mid-gesture: keep what was
-                                // shown, as a release would.
-                                s.press = None;
-                                cx.notify();
-                            },
+                            |s: &mut State, window, cx| s.settle(window, cx),
                         ),
                     });
                     cx.notify();
@@ -365,7 +418,7 @@ impl RenderOnce for DragValue {
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && state.read(cx).press.is_some() {
-                    state.update(cx, |s, cx| s.cancel(&this.on_change, window, cx));
+                    state.update(cx, |s, cx| s.cancel(window, cx));
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -485,12 +538,12 @@ impl RenderOnce for DragValue {
                         }
                         cx.stop_propagation();
                     });
-                    let (rights, this_rights) = (state.clone(), this.clone());
+                    let rights = state.clone();
                     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture || e.button != MouseButton::Right {
                             return;
                         }
-                        rights.update(cx, |s, cx| s.cancel(&this_rights.on_change, window, cx));
+                        rights.update(cx, |s, cx| s.cancel(window, cx));
                         cx.stop_propagation();
                     });
                 },

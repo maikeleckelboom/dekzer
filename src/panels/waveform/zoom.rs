@@ -109,6 +109,23 @@ impl Waveform {
         }
     }
 
+    /// End a span gesture the listener did not finish. A drag keeps the
+    /// span it showed, saved as a release would have saved it.
+    pub(super) fn interrupt_span(&mut self, cx: &mut Context<Self>) {
+        if self
+            .span_control
+            .update(cx, |c, cx| c.interrupt(cx))
+            .is_some()
+            && let Some(track) = self.player.read(cx).wave_track()
+        {
+            let span = Some(self.position.viewport.span / f64::from(track.source.rate));
+            if self.settings.span != span {
+                self.settings.span = span;
+                cx.emit(SettingsChanged);
+            }
+        }
+    }
+
     /// The visible span, read like a dimension along the time axis. Dragging
     /// it along that axis scrubs the span; clicking it types an exact one.
     pub(super) fn zoom_control(&self, title: String, cx: &mut Context<Self>) -> AnyElement {
