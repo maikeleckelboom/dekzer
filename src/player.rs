@@ -69,6 +69,8 @@ impl Timeline {
     }
 }
 
+const TRANSPORT_ROW_GAP: f32 = 2.;
+
 /// Logical geometry shared by the shell allocation and the controls it contains.
 struct PlayerGeometry {
     play: f32,
@@ -90,7 +92,11 @@ impl PlayerGeometry {
         let scope = 24.;
         let deck_height = match timeline {
             Timeline::Slider => {
-                play_clearance + play + 2. + clock_line.max(slider::HIT).max(scope) + bottom_inset
+                play_clearance
+                    + play
+                    + TRANSPORT_ROW_GAP
+                    + clock_line.max(slider::HIT).max(scope)
+                    + bottom_inset
             }
             Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
         };
@@ -1106,7 +1112,7 @@ impl Render for Player {
                 .w(relative(0.4))
                 .min_w(px(300.))
                 .max_w(px(600.))
-                .gap(px(2.))
+                .gap(px(TRANSPORT_ROW_GAP))
                 .items_center()
                 .child(transport)
                 .child(
@@ -1119,7 +1125,7 @@ impl Render for Player {
                                 .text_right()
                                 .text_color(m.text_muted),
                         )
-                        .child(self.seek_slider(shown, window, cx))
+                        .child(self.seek_slider(shown, &geometry, window, cx))
                         .child(time(duration, "total-time", "Duration"))
                         .child(scope),
                 )

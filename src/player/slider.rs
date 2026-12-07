@@ -25,7 +25,7 @@ const THUMB: f32 = 12.;
 /// Boundaries closer than this many notch widths merge, so a recording of
 /// many short chapters reads as a texture rather than noise.
 const BOUNDARY_SPACING: f32 = 3.;
-/// The readout's distance above the raised chapter, and its widest.
+/// Clearance above the transport buttons and maximum readout width.
 const READOUT_GAP: f32 = 4.;
 const READOUT_MAX: f32 = 320.;
 /// The readout's inner padding and the space between its parts.
@@ -218,6 +218,7 @@ impl Player {
     pub(super) fn seek_slider(
         &self,
         shown: f64,
+        geometry: &PlayerGeometry,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -304,9 +305,11 @@ impl Player {
                     .absolute()
                     .left(px(left))
                     .w(px(width))
-                    .bottom(px(
-                        HIT - (HIT - RAIL_ACTIVE - CHAPTER_RAISE) / 2. + READOUT_GAP
-                    ))
+                    .bottom(px((HIT + geometry.clock_line.max(HIT).max(geometry.scope))
+                        / 2.
+                        + TRANSPORT_ROW_GAP
+                        + geometry.play
+                        + READOUT_GAP))
                     .px(px(READOUT_PAD))
                     .py(px(2.))
                     .rounded(px(crate::theme::size::radius()))
