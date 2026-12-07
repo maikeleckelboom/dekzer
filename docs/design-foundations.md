@@ -135,9 +135,11 @@ Filter opens a row below the toolbar, so the field never takes space from the br
 
 Names and titles end in an ellipsis. Times never do: every Time column has room for `9:59:59`, and a narrower saved width rises to it. Middle truncation is kept for folder paths and other identifiers whose ends both matter.
 
+Short facts set side by side, such as an artist and a release, a count and a duration, or a format and a size, are separated by composition rather than punctuation: a gap a little wider than a word space, alignment and weight say where one ends. When a run is too narrow, each fact ellipsizes in proportion to its length. Accessible names join the same facts with commas. Status messages and command labels keep their own wording. [`facts`](../src/facts.rs)
+
 ## Tooltips
 
-A tooltip adds what the pointer cannot already see. Text that fits has none, and truncated text shows its full value only while it is cut short. An icon-only control names its command. A command with a key binding shows the keys as keycaps from the binding itself, never written into the text. A tooltip with a subject and a detail, such as a disc and its folder or a link and its destination, stacks them with the subject first and does not join them with separators. Kit's managed tooltips handle delay, placement and collisions, and a press dismisses them, so they never compete with a drag, a seek or a resize. Accessible names stay on the controls. [`tooltips`](../src/tooltips.rs)
+A tooltip adds what the pointer cannot already see. Text that fits has none, and truncated text shows its full value only while it is cut short. An icon-only control names its command. A command with a key binding shows the keys as keycaps from the binding itself, never written into the text. A tooltip with a subject and a detail, such as a scope and its limit, stacks them with the subject first and does not join them with separators. Tooltips never show filesystem paths or repeat a row's visible metadata; locations and technical details belong to context actions and properties. Every tooltip shares Kit's styling and wraps at 320 px. Kit's managed tooltips handle delay, placement and collisions, and a press dismisses them, so they never compete with a drag, a seek or a resize. Accessible names stay on the controls. [`tooltips`](../src/tooltips.rs)
 
 ## Color roles
 
