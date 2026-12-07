@@ -1,10 +1,12 @@
 //! Tooltip conventions shared across the window.
 //!
 //! A tooltip adds what the pointer cannot already see. Text that fits needs
-//! none; text cut short shows itself whole. A control that names a command
-//! shows the command, and a bound command shows its keys as keycaps through
-//! Kit's `tooltip_with_action`. A tooltip with two kinds of content stacks
-//! them, the subject first, rather than joining them with a separator.
+//! none; text cut short shows itself whole where it stands, in its own face
+//! and size, so it covers its own line rather than what lies below the
+//! pointer. A control that names a command shows the command, and a bound
+//! command shows its keys as keycaps through Kit's `tooltip_with_action`. A
+//! tooltip with two kinds of content stacks them, the subject first, rather
+//! than joining them with a separator.
 use crate::theme::{materials, size};
 use gpui_kit::{
     IntoElement,
@@ -52,14 +54,67 @@ pub fn fitted(text: impl Into<SharedString>) -> (StyledText, Fit) {
     (styled, fit)
 }
 
-/// A tooltip that shows the whole text only while it is cut short.
+/// A tooltip that shows the whole text only while it is cut short, in
+/// place over the text itself.
 pub fn when_truncated(fit: Fit) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| {
+    move |_, cx| {
         if fit.truncated() {
-            text(fit.full.clone())(window, cx)
+            cx.new(|_| Reveal(fit.clone())).into()
         } else {
             cx.new(|_| Nothing).into()
         }
+    }
+}
+
+/// The space around revealed text, and the least it keeps from the
+/// window's edges.
+const REVEAL_PAD: Point<f32> = Point { x: 6., y: 2. };
+const REVEAL_MARGIN: f32 = 8.;
+
+/// Text cut short, shown whole over the place it stands. It stays on one
+/// line as long as the window allows, so it covers only its own line, and
+/// takes no pointer input, so the text beneath stays hovered and a click
+/// or a drag reaches it.
+struct Reveal(Fit);
+impl Render for Reveal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = *materials(cx);
+        let layout = &self.0.layout;
+        let bounds = layout.bounds();
+        let line = layout.line_layouts();
+        let shaped = line.first().map(|line| &line.unwrapped_layout);
+        let font = shaped
+            .and_then(|line| line.runs.first())
+            .and_then(|run| window.text_system().get_font_for_id(run.font_id))
+            .unwrap_or_else(|| window.text_style().font());
+        let font_size = shaped.map_or(px(size::text()), |line| line.font_size);
+        let pad = point(px(REVEAL_PAD.x), px(REVEAL_PAD.y));
+        let origin = bounds.origin - pad - point(px(1.), px(1.));
+        let room = window.viewport_size().width - origin.x - px(REVEAL_MARGIN);
+        // Never narrower than the line it covers, which may already be
+        // wider than the cap.
+        let widest = room
+            .min(px(2. * MAX_WIDTH))
+            .max(bounds.size.width + pad.x * 2. + px(2.));
+        anchored()
+            .position(origin)
+            .snap_to_window_with_margin(px(REVEAL_MARGIN))
+            .child(
+                div()
+                    .max_w(widest)
+                    .px(pad.x)
+                    .py(pad.y)
+                    .rounded(px(size::radius()))
+                    .bg(m.overlay)
+                    .border_1()
+                    .border_color(m.control_line)
+                    .shadow_sm()
+                    .font(font)
+                    .text_size(font_size)
+                    .line_height(layout.line_height())
+                    .text_color(m.text)
+                    .child(self.0.full.clone()),
+            )
     }
 }
 

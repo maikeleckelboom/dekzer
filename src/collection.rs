@@ -911,9 +911,7 @@ impl Disc {
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
             crate::table::Heading::Album(totals) => {
-                let title: SharedString = self.release_title().to_owned().into();
-                let label = StyledText::new(title.clone());
-                let layout = label.layout().clone();
+                let (label, fit) = crate::tooltips::fitted(self.release_title().to_owned());
                 let mut credit = Facts::default();
                 if let Some(artist) = self.album_artist() {
                     credit.push(artist);
@@ -967,18 +965,13 @@ impl Disc {
                             .text_color(m.text_faint)
                             .font_features(crate::theme::number_features()),
                         )
-                        // Use the text GPUI actually laid out, including ellipsis.
+                        // The whole heading reveals a title cut short.
                         .child(
-                            container_query(move |_, _, _| {
-                                div()
-                                    .id("release-title-tooltip")
-                                    .size_full()
-                                    .when(layout.text() != title.as_ref(), |d| {
-                                        d.tooltip(crate::tooltips::text(title.clone()))
-                                    })
-                            })
-                            .absolute()
-                            .inset_0(),
+                            div()
+                                .id("release-title-tooltip")
+                                .absolute()
+                                .inset_0()
+                                .tooltip(crate::tooltips::when_truncated(fit)),
                         ),
                 )
             }
