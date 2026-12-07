@@ -58,7 +58,7 @@ impl Player {
                     .key_context("PanelIconButton")
                     .focus_visible(|d| d.border_1().border_color(m.accent))
                     .cursor_pointer()
-                    .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                    .tooltip(crate::tooltips::text(label))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(PlayerEvent::ShowArtwork { full_window: false });
                     }))

@@ -8,7 +8,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     base::Popover,
-    component::{Icon, ThemeStyled, h_flex, scroll::ScrollableElement, tooltip::Tooltip},
+    component::{Icon, ThemeStyled, h_flex, scroll::ScrollableElement},
     prelude::*,
     *,
 };
@@ -532,9 +532,7 @@ impl Breadcrumbs {
                     } else {
                         m.text_muted
                     }))
-                    .when(!opened, |d| {
-                        d.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
-                    })
+                    .when(!opened, |d| d.tooltip(crate::tooltips::text(label)))
                     .into_any_element()
             })
             .content(move |_, w, cx| {
@@ -601,8 +599,14 @@ impl Breadcrumbs {
                     .px(px(LABEL_PADDING))
                     .text_size(px(font_size()))
                     .overflow_hidden()
-                    .child(div().min_w_0().truncate().child(label))
-                    .tooltip(move |w, cx| Tooltip::new(description.clone()).build(w, cx)),
+                    // The trail already says where this is; its whole route
+                    // appears only when the name is cut short.
+                    .map(|control| {
+                        let (text, fit) = crate::tooltips::fitted(label);
+                        control
+                            .child(div().min_w_0().truncate().child(text))
+                            .tooltip(crate::tooltips::describe_when_truncated(fit, description))
+                    }),
             )
             .child(self.trigger(Source::Related(route), menu_label, current, window, cx))
     }

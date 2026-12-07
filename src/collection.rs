@@ -1449,14 +1449,11 @@ impl TableDelegate for Discs {
                             .id(("artist-name", artist.id.0 as usize))
                             .truncate()
                             .child(name)
-                            .tooltip(move |w, cx| {
-                                let label = if releases == 1 {
-                                    "1 associated release".into()
-                                } else {
-                                    format!("{releases} associated releases")
-                                };
-                                gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)
-                            }),
+                            .tooltip(crate::tooltips::text(if releases == 1 {
+                                "1 associated release".to_owned()
+                            } else {
+                                format!("{releases} associated releases")
+                            })),
                     );
             }
         };

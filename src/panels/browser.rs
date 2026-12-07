@@ -1237,7 +1237,7 @@ impl Browser {
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
             .when(!compact, |d| d.shadow_md())
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Appearance…").build(w, cx))
+            .tooltip(crate::tooltips::text("Appearance…"))
             .on_click(move |_, w, cx| {
                 Editor::open(Subject::Playlist(id), editor_name.clone(), w, cx)
             })

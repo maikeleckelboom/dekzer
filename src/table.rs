@@ -2767,14 +2767,11 @@ impl TableDelegate for MusicTable {
                                 .size(px(13.))
                                 .text_color(m.warning),
                         )
-                        .tooltip(move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(if unreadable {
-                                "This file could not be read as audio"
-                            } else {
-                                "This track is unavailable"
-                            })
-                            .build(w, cx)
-                        }),
+                        .tooltip(crate::tooltips::text(if unreadable {
+                            "This file could not be read as audio"
+                        } else {
+                            "This track is unavailable"
+                        })),
                 )
                 .into_any_element(),
             Field::Analysis => self.analysis_cell(row, &t, window, cx),
@@ -2931,17 +2928,7 @@ impl TableDelegate for MusicTable {
                         .bg(background)
                         .when(!primary, |d| d.hover(|s| s.bg(m.canvas.blend(m.hover))))
                         .child(block),
-                )
-                .when(!album_heading, |d| {
-                    d.tooltip(move |w, cx| {
-                        let (title, folder) =
-                            (disc.title.clone(), disc.folder.display().to_string());
-                        gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                            crate::tooltips::stacked(title.clone(), folder.clone(), cx)
-                        })
-                        .build(w, cx)
-                    })
-                });
+                );
         }
         let marked = key.is_some_and(|key| self.selection.marked.contains(&key));
         if row >= self.rows.len() {

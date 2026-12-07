@@ -13,6 +13,20 @@ use gpui_kit::{
     *,
 };
 
+/// The widest a tooltip grows before its text wraps, so a long name or
+/// message stays beside its target instead of crossing the window.
+pub const MAX_WIDTH: f32 = 320.;
+
+/// A tooltip that says `label`, wrapping within [`MAX_WIDTH`].
+pub fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label: SharedString = label.into();
+    move |window, cx| {
+        Tooltip::new(label.clone())
+            .max_w(px(MAX_WIDTH))
+            .build(window, cx)
+    }
+}
+
 /// Single-line text that knows, once it is laid out, whether it was cut
 /// short.
 #[derive(Clone)]
@@ -42,7 +56,23 @@ pub fn fitted(text: impl Into<SharedString>) -> (StyledText, Fit) {
 pub fn when_truncated(fit: Fit) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| {
         if fit.truncated() {
-            Tooltip::new(fit.full.clone()).build(window, cx)
+            text(fit.full.clone())(window, cx)
+        } else {
+            cx.new(|_| Nothing).into()
+        }
+    }
+}
+
+/// A tooltip that describes text in full, such as a location by its whole
+/// route, only while the text is cut short. Text that fits already says it.
+pub fn describe_when_truncated(
+    fit: Fit,
+    description: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let description: SharedString = description.into();
+    move |window, cx| {
+        if fit.truncated() {
+            text(description.clone())(window, cx)
         } else {
             cx.new(|_| Nothing).into()
         }
@@ -58,10 +88,11 @@ pub fn command_on(
     let command: SharedString = command.into();
     move |window, cx| {
         if !fit.truncated() {
-            return Tooltip::new(command.clone()).build(window, cx);
+            return text(command.clone())(window, cx);
         }
         let (subject, command) = (fit.full.clone(), command.clone());
         Tooltip::element(move |_, cx| stacked(subject.clone(), command.clone(), cx))
+            .max_w(px(MAX_WIDTH))
             .build(window, cx)
     }
 }

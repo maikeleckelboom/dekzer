@@ -22,7 +22,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-        tooltip::Tooltip,
         v_flex,
     },
     prelude::*,
@@ -878,7 +877,7 @@ impl AnalysisPanel {
                         .text_color(m.warning)
                         .child("The music could not be read.")
                         .id(("analysis-resolution", id))
-                        .tooltip(move |w, cx| Tooltip::new(reason.clone()).build(w, cx)),
+                        .tooltip(crate::tooltips::text(reason)),
                 )
             })
     }
@@ -1382,7 +1381,7 @@ impl AnalysisPanel {
                             .text_color(m.text_faint)
                             .child(reason)
                             .when(!detail.is_empty(), |d| {
-                                d.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                                d.tooltip(crate::tooltips::text(detail))
                             }),
                     ),
             );
@@ -1425,7 +1424,7 @@ impl Render for AnalysisPanel {
                         div()
                             .id("analysis-unavailable")
                             .child("Analysis is unavailable.")
-                            .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx)),
+                            .tooltip(crate::tooltips::text(error)),
                     )
                     .child(h_flex().child(action(
                         "refresh-analysis",

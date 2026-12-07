@@ -137,17 +137,18 @@ impl ArtworkViewer {
             association.map_or(0, |(label, ..)| label.len()),
         );
         if self.chrome == Chrome::Panel && shown.title {
-            let title = self.title.clone();
+            let (title, fit) = crate::tooltips::fitted(self.title.clone());
             row = row
                 .gap(px(3.))
                 .child(
-                    header::summary(self.title.clone(), &m)
+                    div()
                         .min_w_0()
                         .truncate()
+                        .text_size(px(size::text_small()))
+                        .text_color(m.text)
                         .id("artwork-panel-title")
-                        .tooltip(move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
-                        }),
+                        .child(title)
+                        .tooltip(crate::tooltips::when_truncated(fit)),
                 )
                 .child(
                     context
@@ -683,12 +684,7 @@ impl ArtworkViewer {
                     .role(Role::Button)
                     .aria_label(format!("{}, {}", item.section.label(), item.caption))
                     .aria_selected(selected)
-                    .tooltip({
-                        let caption = SharedString::from(item.caption.clone());
-                        move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(caption.clone()).build(w, cx)
-                        }
-                    })
+                    .tooltip(crate::tooltips::text(item.caption.clone()))
                     .map(|d| match thumb {
                         Some(image) => d.child(img(image).size_full().object_fit(ObjectFit::Cover)),
                         None => d.flex().items_center().justify_center().child(

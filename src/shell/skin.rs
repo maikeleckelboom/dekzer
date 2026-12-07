@@ -25,7 +25,6 @@ use gpui_kit::{
         h_flex,
         input::Input,
         menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
-        tooltip::Tooltip,
         v_flex,
     },
     prelude::*,
@@ -953,7 +952,7 @@ fn drag_space(
                     .group(grip_group(node))
                     .tooltip({
                         let label = label.clone();
-                        move |w, cx| Tooltip::new(format!("Move {label}")).build(w, cx)
+                        crate::tooltips::text(format!("Move {label}"))
                     })
             })
             .when_some(
@@ -1509,7 +1508,7 @@ fn tab(
                             .size(px(12.))
                             .text_color(m.text_faint),
                     )
-                    .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                    .tooltip(crate::tooltips::text("Close"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, w, cx| {
                         cx.stop_propagation();
@@ -1519,7 +1518,7 @@ fn tab(
         })
         .when(long || compact, |d| {
             let tip = label.clone();
-            d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            d.tooltip(crate::tooltips::text(tip))
         })
         .on_click(move |_, w, cx| {
             select.select_tab(ix, w, cx);

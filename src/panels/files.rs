@@ -25,7 +25,6 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
         list::ListItem,
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
-        tooltip::Tooltip,
         tree::tree,
         v_flex,
     },
@@ -585,17 +584,11 @@ impl FilesPanel {
                     .focus_visible(|d| d.bg(m.control).text_color(m.accent))
                     .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                     .on_click(open)
-                    .when(available && !temporary, |d| {
-                        let tip = path.display().to_string();
-                        d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    })
                     .when(!available, |d| {
-                        let tip = format!("{} is not available", path.display());
-                        d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        d.tooltip(crate::tooltips::text("Not available"))
                     })
                     .when(temporary, |d| {
-                        let tip = format!("{} is not in Places", root.display());
-                        d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        d.tooltip(crate::tooltips::text("Not in Places"))
                     })
                     .when(available && !temporary, |d| {
                         d.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
