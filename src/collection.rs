@@ -58,6 +58,10 @@ pub struct ViewPrefs {
     /// is a flat table unless the listener groups it.
     pub grouped: bool,
     pub release_layout: ReleaseLayout,
+    /// The width the listener gave a release's identity beside its tracks,
+    /// at the standard type size. The default composition otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_width: Option<f32>,
     pub subfolders: Vec<SubfolderRule>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

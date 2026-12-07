@@ -1441,13 +1441,10 @@ impl Browser {
                     .child(add)
                     .child(show_artwork),
             );
-        let full_title = title.clone();
+        // A long title wraps rather than truncating, so it needs no tooltip.
         let name = div()
             .id("release-page-title")
             .aria_label(title.clone())
-            .tooltip(move |w, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(full_title.clone()).build(w, cx)
-            })
             .role(Role::Heading)
             .when_some(playback, |label, state| {
                 label.aria_label(format!("{title} · {}", state.label()))
@@ -1472,9 +1469,6 @@ impl Browser {
             .border_color(transparent_black())
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
-            .tooltip(|w, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Show Artwork").build(w, cx)
-            })
             .on_click(open_artwork)
             .child(crate::table::cover_tile(edge, art, cx));
         let credit = [
@@ -1512,32 +1506,41 @@ impl Browser {
                     .font_features(crate::theme::number_features())
                     .child(holds.join("  \u{b7}  ")),
             );
-        let navigator = self.disc_navigator(&m, cx);
         let content = if side {
+            // The CDs are chosen at the head of the tracks, beside this.
             v_flex()
                 .w_full()
                 .gap(px(size::INSET))
                 .when(edge > 0., |d| d.child(artwork))
                 .child(info)
                 .child(actions)
-                .children(navigator)
         } else {
-            v_flex().w_full().gap(px(size::INSET)).child(
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap(px(size::INSET + size::GAP / 2.))
-                    .child(artwork)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(size::GAP))
-                            .child(info)
-                            .child(actions)
-                            .children(navigator),
-                    ),
-            )
+            // Above the tracks the CDs are chosen just before them, where
+            // their titles begin.
+            let navigator = self.disc_navigator(&m, cx).map(|navigator| {
+                div()
+                    .pl(px(crate::table::LISTING_TITLE_X - size::INSET))
+                    .child(navigator)
+            });
+            v_flex()
+                .w_full()
+                .gap(px(size::INSET))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap(px(size::INSET + size::GAP / 2.))
+                        .child(artwork)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(size::GAP))
+                                .child(info)
+                                .child(actions),
+                        ),
+                )
+                .children(navigator)
         };
         // Beside the tracks the column ends with room to scroll past its
         // last choice. Above them, a release's first CD divider brings its
@@ -1563,7 +1566,7 @@ impl Browser {
     /// beneath the play actions. Choosing one opens it, as the breadcrumb
     /// would. A CD's subtitle is its tooltip, and the extent line names it
     /// while the CD is shown.
-    fn disc_navigator(
+    pub(crate) fn disc_navigator(
         &self,
         m: &crate::theme::Materials,
         cx: &mut Context<Self>,
