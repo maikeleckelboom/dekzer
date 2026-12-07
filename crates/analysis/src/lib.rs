@@ -534,13 +534,22 @@ impl Coordinator {
 
     pub fn change_parallel(&self, expected: Option<bool>, parallel: bool) -> Result<bool> {
         let inner = self.inner();
-        let db = inner.db();
-        let before = inner.parallel.load(Ordering::Acquire);
+        let mut db = inner.db();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: bool = tx.query_row(
+            "SELECT parallel FROM execution_policy WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?;
         ensure!(
             expected.is_none_or(|value| before == value),
             "The analysis execution mode changed."
         );
-        db.execute("UPDATE execution_policy SET parallel=?", [parallel])?;
+        tx.execute(
+            "UPDATE execution_policy SET parallel=? WHERE singleton=1",
+            [parallel],
+        )?;
+        tx.commit()?;
         inner.parallel.store(parallel, Ordering::Release);
         inner.notify();
         Ok(before)

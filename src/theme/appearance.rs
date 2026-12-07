@@ -1233,6 +1233,12 @@ fn preset_controls(registry: &mut Registry, saved: Saved) {
                                     let Some(path) = paths.into_iter().next() else {
                                         return;
                                     };
+                                    let Ok(Some(_pending)) = cx.update(|_, cx| {
+                                        crate::editing::accepting(cx)
+                                            .then(|| crate::editing::begin(cx))
+                                    }) else {
+                                        return;
+                                    };
                                     let result = cx
                                         .background_executor()
                                         .spawn(async move { Preset::load(&path) })

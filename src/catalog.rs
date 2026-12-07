@@ -6,7 +6,7 @@
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
 use crate::{
-    artwork::identity::{Subject, store::ListedSubjects},
+    artwork::identity::Subject,
     cache::Cache,
     library::{DiscContext, Track, TrackList},
     queue::Selection,
@@ -271,8 +271,8 @@ impl ScanStatus {
 
 /// The parts of a playlist that an edit can change.
 enum PlaylistEdit {
-    Metadata,
-    Entries(Vec<store::EntryId>),
+    Metadata(PlaylistId),
+    Entries(PlaylistId, Vec<store::EntryId>),
     /// The playlist the edit itself creates.
     Created,
 }
@@ -315,6 +315,12 @@ enum CatalogEdit {
     Playlist(PlaylistId),
     CollectionName,
 }
+#[derive(Clone, Copy)]
+enum RequestKind {
+    Read,
+    Edit,
+}
+
 enum EditPublication {
     Marks(Vec<store::TrackMark>),
     Playlist(PlaylistId, Vec<store::Playlist>, Vec<store::EntryId>),
@@ -343,8 +349,6 @@ pub enum CatalogEvent {
     Structure(RootId),
     /// A playlist was just created and can be named.
     Created(PlaylistId),
-    /// Live subjects and issued IDs from one library snapshot.
-    Listed(Arc<ListedSubjects>),
     Notice(String),
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
@@ -560,6 +564,7 @@ impl Catalog {
             return;
         }
         self.request(
+            RequestKind::Read,
             cx,
             |s| {
                 Ok((
@@ -571,7 +576,6 @@ impl Catalog {
             },
             move |c, (listing, marks, artwork_revision, instance), cx| {
                 c.instance = Some(instance);
-                let subjects = Arc::new(ListedSubjects::from(&listing));
                 let paths: Vec<_> = listing
                     .roots
                     .iter()
@@ -580,13 +584,9 @@ impl Catalog {
                 c.set_roots(listing.roots);
                 c.playlists = listing.playlists;
                 c.set_marks(marks);
-                let first_listing = !c.loaded;
                 c.loaded = true;
                 c.reload_artwork(cx);
                 c.watch_artwork(artwork_revision, cx);
-                if first_listing {
-                    cx.emit(CatalogEvent::Listed(subjects));
-                }
                 cx.emit(CatalogEvent::Changed);
                 cx.emit(CatalogEvent::Content);
                 cx.notify();
@@ -834,6 +834,7 @@ impl Catalog {
     /// in the same order, even when several completed replies are ready together.
     fn request<T: Send + 'static>(
         &mut self,
+        kind: RequestKind,
         cx: &mut Context<Self>,
         job: impl FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
@@ -851,7 +852,12 @@ impl Catalog {
             let result = response.await;
             let _ = this.update(cx, |c, cx| match result {
                 Ok(value) => done(c, value, cx),
-                Err(e) => cx.emit(CatalogEvent::Notice(format!("{e:#}"))),
+                Err(e) => {
+                    if matches!(kind, RequestKind::Edit) {
+                        crate::editing::save_failure(cx, &e);
+                    }
+                    cx.emit(CatalogEvent::Notice(format!("{e:#}")));
+                }
             });
         }));
     }
@@ -880,6 +886,7 @@ impl Catalog {
     ) {
         let intent = crate::editing::begin(cx);
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| {
                 s.capture(store::edits::Domain::Marks, |s| {
@@ -911,6 +918,7 @@ impl Catalog {
             let edit = edit.clone();
             let result = catalog.update(cx, |c, cx| {
                 c.request(
+                    RequestKind::Edit,
                     cx,
                     move |s| {
                         s.replay(&delta, dir, |s| match edit {
@@ -962,20 +970,24 @@ impl Catalog {
     /// Runs a playlist edit. Once it commits, the playlists are read again
     /// and the edited playlist's artwork is refreshed separately, so a
     /// failure there cannot turn a committed edit into a reported failure.
-    fn edit_playlist<T: Send + 'static>(
+    fn edit_playlist(
         &mut self,
         label: &'static str,
         source: Option<PlaylistSource>,
         change: PlaylistEdit,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> PlaylistId + 'static,
+        edit: impl FnOnce(&mut Store, Vec<TrackId>) -> anyhow::Result<PlaylistId> + Send + 'static,
     ) {
         let intent = crate::editing::begin(cx);
+        let existing = match &change {
+            PlaylistEdit::Created => None,
+            PlaylistEdit::Entries(id, _) | PlaylistEdit::Metadata(id) => Some(*id),
+        };
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| {
-                s.capture(store::edits::Domain::Playlist, |s| {
+                s.capture_playlist(existing, |s| {
                     let (mut adopted_files, mut marks) = (HashSet::new(), Vec::new());
                     let ids = match source {
                         Some(PlaylistSource::Selection(Targets::Tracks(tracks))) => {
@@ -988,24 +1000,26 @@ impl Catalog {
                         Some(source) => source.resolve(s)?,
                         None => Vec::new(),
                     };
-                    Ok((edit(s, ids)?, s.playlists()?, marks, adopted_files))
+                    let id = edit(s, ids)?;
+                    Ok((id, (id, s.playlists()?, marks, adopted_files)))
                 })
             },
-            move |c, ((value, playlists, marks, adopted_files), delta), cx| {
+            move |c, ((id, playlists, marks, adopted_files), delta), cx| {
                 c.apply_marks(marks);
                 c.playlists = playlists;
-                let id = done(c, value, cx);
                 if let Some(delta) = delta {
                     c.record_edit(intent, label, delta, CatalogEdit::Playlist(id), cx);
                 }
                 if matches!(change, PlaylistEdit::Created) {
                     cx.emit(CatalogEvent::Created(id));
                 }
-                if !matches!(change, PlaylistEdit::Metadata) {
+                if c.playlist(id).is_none() {
+                    c.artwork.remove(&Subject::Playlist(id));
+                } else if !matches!(change, PlaylistEdit::Metadata(_)) {
                     c.refresh_playlist_artwork(id, cx);
                 }
                 let entries = match change {
-                    PlaylistEdit::Entries(removed) => Some(PlaylistEntriesChange {
+                    PlaylistEdit::Entries(_, removed) => Some(PlaylistEntriesChange {
                         removed,
                         adopted_files,
                     }),
@@ -1060,10 +1074,9 @@ impl Catalog {
         self.edit_playlist(
             "Add to Playlist",
             Some(source),
-            PlaylistEdit::Entries(Vec::new()),
+            PlaylistEdit::Entries(id, Vec::new()),
             cx,
             move |s, ids| s.add_entries(id, &ids, None).map(|_| id),
-            |_, id, _| id,
         );
     }
 
@@ -1086,7 +1099,6 @@ impl Catalog {
                 let name = s.unique_playlist_name(&suggested)?;
                 s.create_playlist(&name, &ids)
             },
-            |_, id, _| id,
         );
     }
     pub fn rename_playlist(&mut self, id: PlaylistId, name: String, cx: &mut Context<Self>) {
@@ -1096,23 +1108,18 @@ impl Catalog {
         self.edit_playlist(
             "Rename Playlist",
             None,
-            PlaylistEdit::Metadata,
+            PlaylistEdit::Metadata(id),
             cx,
-            move |s, _| s.rename_playlist(id, &name),
-            move |_, _, _| id,
+            move |s, _| s.rename_playlist(id, &name).map(|()| id),
         );
     }
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.edit_playlist(
             "Delete Playlist",
             None,
-            PlaylistEdit::Metadata,
+            PlaylistEdit::Metadata(id),
             cx,
-            move |s, _| s.delete_playlist(id),
-            move |c, _, _| {
-                c.artwork.remove(&Subject::Playlist(id));
-                id
-            },
+            move |s, _| s.delete_playlist(id).map(|()| id),
         );
     }
     pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
@@ -1131,16 +1138,16 @@ impl Catalog {
         };
         let intent = crate::editing::begin(cx);
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| {
                 let copy = s.reserve_playlist_copy(id)?;
-                let ((playlists, choice), delta) =
-                    s.capture(store::edits::Domain::Playlist, |s| {
-                        s.duplicate_playlist(id, copy)?;
-                        let playlists = s.playlists()?;
-                        let choice = copy_identity(Subject::Playlist(copy))?;
-                        Ok((playlists, choice))
-                    })?;
+                let ((playlists, choice), delta) = s.capture_playlist(None, |s| {
+                    s.duplicate_playlist(id, copy)?;
+                    let playlists = s.playlists()?;
+                    let choice = copy_identity(Subject::Playlist(copy))?;
+                    Ok((copy, (playlists, choice)))
+                })?;
                 Ok((copy, playlists, choice, delta))
             },
             move |c, (copy, playlists, choice, delta), cx| {
@@ -1171,10 +1178,9 @@ impl Catalog {
         self.edit_playlist(
             "Remove from Playlist",
             None,
-            PlaylistEdit::Entries(entries.clone()),
+            PlaylistEdit::Entries(id, entries.clone()),
             cx,
-            move |s, _| s.remove_entries(id, &entries),
-            move |_, _, _| id,
+            move |s, _| s.remove_entries(id, &entries).map(|()| id),
         );
     }
     pub fn move_entries(
@@ -1187,10 +1193,9 @@ impl Catalog {
         self.edit_playlist(
             "Reorder Playlist",
             None,
-            PlaylistEdit::Entries(Vec::new()),
+            PlaylistEdit::Entries(id, Vec::new()),
             cx,
-            move |s, _| s.move_entries(id, &entries, before),
-            move |_, _, _| id,
+            move |s, _| s.move_entries(id, &entries, before).map(|()| id),
         );
     }
 
@@ -1413,6 +1418,7 @@ impl Catalog {
     pub fn add_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let intent = crate::editing::begin(cx);
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| s.register_folder(&path),
             move |c, (registration, roots), cx| {
@@ -1446,6 +1452,7 @@ impl Catalog {
                         c.cancel_scan(id);
                     }
                     c.request(
+                        RequestKind::Edit,
                         cx,
                         move |s| {
                             if register {
@@ -1497,6 +1504,7 @@ impl Catalog {
         }
         let intent = crate::editing::begin(cx);
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| {
                 s.capture(store::edits::Domain::CollectionName, |s| {
@@ -1525,6 +1533,7 @@ impl Catalog {
         self.cancel_scan(id);
         let intent = crate::editing::begin(cx);
         self.request(
+            RequestKind::Edit,
             cx,
             move |s| s.unregister_folder(id, None),
             move |c, (registration, roots), cx| {

@@ -335,23 +335,41 @@ pub fn workload(action: WorkloadAction, cx: &mut App) -> Task<Result<()>> {
     }
 }
 
+#[derive(Default)]
+struct PolicyWrites(crate::editing::WriteOrder);
+impl gpui::Global for PolicyWrites {}
+
 fn edit_policy<T: Copy + PartialEq + Send + 'static>(
     value: T,
     label: &'static str,
     cx: &mut App,
     apply: fn(&AnalysisHost, &Coordinator, Option<T>, T) -> Result<T>,
 ) -> Task<Result<()>> {
-    let submit = move |expected, target, cx: &App| {
-        command(cx, move |host, coordinator, _| {
-            let previous = apply(host, coordinator, expected, target)?;
-            host.wake_resolver();
-            Ok(previous)
-        })
+    let submit = move |expected, target, cx: &mut App| {
+        let host = cx.try_global::<AnalysisHost>().cloned();
+        let executor = cx.background_executor().clone();
+        cx.default_global::<PolicyWrites>()
+            .0
+            .submit(&executor, move || {
+                let host = host.context("Analysis storage is unavailable")?;
+                ensure!(
+                    host.0.active.load(Ordering::Acquire),
+                    "Analysis is shutting down"
+                );
+                let result = apply(&host, host.coordinator()?, expected, target);
+                if result.is_ok() {
+                    host.wake_resolver();
+                }
+                host.command_finished();
+                result
+            })
     };
     let intent = crate::editing::begin(cx);
     let work = submit(None, value, cx);
     cx.spawn(async move |_| {
-        let before = work.await?;
+        let result = work.await;
+        intent.observe(&result);
+        let before = result?;
         if before != value {
             intent.commit(label, 0, move |dir, window, cx, replay| {
                 let (expected, target) = dir.values(&before, &value);

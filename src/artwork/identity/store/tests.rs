@@ -90,7 +90,9 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
         std::slice::from_ref(&name),
         "still used by 2"
     );
-    let removed = ledger.prune(&[Subject::Playlist(2)], &[], &[]).unwrap();
+    let removed = ledger
+        .prune(&[Subject::Playlist(2)], &Default::default(), &[])
+        .unwrap();
     assert_eq!(removed, [Subject::Playlist(2)]);
     assert!(files(dir.path()).is_empty(), "reclaimed with its last use");
     let restored = choices(&mut ledger);
@@ -133,7 +135,11 @@ fn a_replacement_or_reset_that_never_commits_keeps_the_image_it_would_release() 
             .copy(Subject::Playlist(2), Subject::Playlist(1))
             .is_err()
     );
-    assert!(ledger.prune(&[Subject::Playlist(1)], &[], &[]).is_err());
+    assert!(
+        ledger
+            .prune(&[Subject::Playlist(1)], &Default::default(), &[])
+            .is_err()
+    );
     drop(ledger);
     let mut ledger = open(dir.path());
     let restored = choices(&mut ledger);
@@ -296,7 +302,7 @@ fn pruning_spares_subjects_created_after_the_library_was_read() {
     // Playlist 2 was deleted while no session was running; 9 was created
     // after the library was read, when the highest id was 8.
     let removed = ledger
-        .prune(&[], &[Subject::Playlist(1)], &[(0, 8)])
+        .prune(&[], &[Subject::Playlist(1)].into(), &[(0, 8)])
         .unwrap();
     assert_eq!(removed, [Subject::Playlist(2)]);
     let restored = choices(&mut ledger);
@@ -372,6 +378,23 @@ fn adoption_preserves_an_image_named_by_an_unopened_workspace() {
     let mut earlier = Choices::default();
     earlier.set(Subject::Collection(1), Some(image(name)));
     ledger.load("primary", &earlier).unwrap();
+    let subject = Subject::Collection(1);
+    let change = ledger
+        .choose(subject, subject.default_identity(), None, true)
+        .unwrap();
+    let restore = |ledger: &mut Ledger| {
+        ledger.choose(
+            subject,
+            change.before.clone(),
+            Some((&change.after, &change)),
+            false,
+        )
+    };
+    std::fs::write(&original, b"replacement").unwrap();
+    assert!(restore(&mut ledger).is_err());
+    std::fs::write(&original, &bytes).unwrap();
+    restore(&mut ledger).unwrap();
+    ledger.release(&change);
     ledger.set(Subject::Collection(1), None).unwrap();
     earlier.set(Subject::Collection(2), Some(image(name)));
     let mut reopened = open(dir.path());
@@ -391,17 +414,47 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
     let subject = Subject::Playlist(3);
     let (change, _) = ledger.import(subject, &prepare(&file).unwrap(), true)?;
     let name = change.after.image().unwrap().to_owned();
-    let next = ledger.choose(subject, STAR, Some(&change.after), true)?;
+    let next = ledger.choose(subject, STAR, Some((&change.after, &change)), true)?;
     let mut peer = open(dir.path());
     peer.session = Some(crate::store::session::Session::open(&path)?);
     choices(&mut peer);
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
-    ledger.choose(subject, next.before.clone(), Some(&next.after), false)?;
+    ledger.choose(
+        subject,
+        next.before.clone(),
+        Some((&next.after, &next)),
+        false,
+    )?;
     assert_eq!(choices(&mut peer).get(subject), Some(&image(&name)));
-    ledger.choose(subject, next.after.clone(), Some(&next.before), false)?;
+    ledger.choose(
+        subject,
+        next.after.clone(),
+        Some((&next.before, &next)),
+        false,
+    )?;
     drop(peer);
     ledger.release(&change);
     ledger.release(&next);
     assert!(files(dir.path()).is_empty());
+    Ok(())
+}
+
+#[test]
+fn startup_keeps_a_peer_image_pin_until_its_writer_exits() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("identities.sqlite3");
+    let artwork = dir.path().join("Artwork");
+    let mut first = Ledger::open_session(&path, artwork.clone())?;
+    let subject = Subject::Playlist(1);
+    let source = picture(dir.path(), "chosen.png", 16, 16, 40);
+    let (change, _) = first.import(subject, &prepare(&source).unwrap(), true)?;
+    let file = artwork.join(change.after.image().unwrap());
+    first.choose(subject, STAR, None, true)?;
+    let mut peer = Ledger::open_session(&path, artwork)?;
+    peer.load("peer", &Choices::default())?;
+    assert!(file.is_file());
+    drop(first); // Interrupted exit drops process-local pins and the OS lease.
+    peer.load("restart", &Choices::default())?;
+    assert!(!file.exists());
     Ok(())
 }

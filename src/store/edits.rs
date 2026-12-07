@@ -1,6 +1,9 @@
 //! Connection-local capture of the authored columns participating in a catalog command.
 //! Triggers share the writer transaction, including cascades and bulk renumbering.
-use super::Store;
+use super::{
+    PlaylistId, Store,
+    playlist_edits::{PlaylistDelta, Snapshot},
+};
 use crate::editing::Direction;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
@@ -9,7 +12,6 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Domain {
     Marks,
-    Playlist,
     CollectionName,
 }
 
@@ -18,7 +20,7 @@ struct Table {
     name: &'static str,
     columns: &'static [&'static str],
 }
-const TABLES: [Table; 5] = [
+const TABLES: [Table; 3] = [
     Table {
         name: "likes",
         domain: Domain::Marks,
@@ -28,16 +30,6 @@ const TABLES: [Table; 5] = [
         name: "ratings",
         domain: Domain::Marks,
         columns: &["track_id", "stars", "rated_at"],
-    },
-    Table {
-        name: "playlists",
-        domain: Domain::Playlist,
-        columns: &["id", "name", "created_at", "modified_at"],
-    },
-    Table {
-        name: "playlist_entries",
-        domain: Domain::Playlist,
-        columns: &["id", "playlist_id", "track_id", "position", "added_at"],
     },
     Table {
         name: "roots",
@@ -96,16 +88,9 @@ impl Table {
                 ))?
                 .execute(params![expected, target])?
             }
-            (Some(_), None) => {
-                // Refuse to cascade an occurrence another writer added since our edit.
-                let guard = if name == "playlists" {
-                    " AND NOT EXISTS(SELECT 1 FROM playlist_entries WHERE playlist_id=playlists.id)"
-                } else {
-                    ""
-                };
-                db.prepare_cached(&format!("DELETE FROM {name} WHERE {matches}{guard}"))?
-                    .execute([expected])?
-            }
+            (Some(_), None) => db
+                .prepare_cached(&format!("DELETE FROM {name} WHERE {matches}"))?
+                .execute([expected])?,
             (Some(_), Some(_)) => {
                 let set = self
                     .columns
@@ -131,22 +116,28 @@ struct Row {
     before: Option<String>,
     after: Option<String>,
 }
+enum Changes {
+    Rows(Vec<Row>),
+    Playlist(PlaylistDelta),
+}
 pub(crate) struct Delta {
     instance: [u8; 16],
-    rows: Vec<Row>,
+    changes: Changes,
     pub bytes: usize,
 }
 
 impl Delta {
     pub fn mark_ids(&self) -> Vec<i64> {
-        self.rows.iter().map(|r| r.key).collect()
+        let Changes::Rows(rows) = &self.changes else {
+            unreachable!()
+        };
+        rows.iter().map(|r| r.key).collect()
     }
     pub fn removed_entries(&self, dir: Direction) -> Vec<i64> {
-        self.rows
-            .iter()
-            .filter(|r| r.table == 3 && dir.values(&r.before, &r.after).1.is_none())
-            .map(|r| r.key)
-            .collect()
+        let Changes::Playlist(playlist) = &self.changes else {
+            unreachable!()
+        };
+        playlist.removed(dir)
     }
 }
 /// Owns the outer write transaction while the existing store commands use nested savepoints.
@@ -215,11 +206,45 @@ impl Store {
             (!rows.is_empty()).then(|| {
                 Arc::new(Delta {
                     instance,
-                    rows,
+                    changes: Changes::Rows(rows),
                     bytes,
                 })
             }),
         ))
+    }
+
+    pub(crate) fn capture_playlist<T>(
+        &mut self,
+        existing: Option<PlaylistId>,
+        job: impl FnOnce(&mut Self) -> Result<(PlaylistId, T)>,
+    ) -> Result<(T, Option<Arc<Delta>>)> {
+        self.db.execute_batch("BEGIN IMMEDIATE")?;
+        let write = Write(self);
+        let before = existing
+            .map(|id| Snapshot::read(write.0, id))
+            .transpose()?
+            .unwrap_or_default();
+        let (id, value) = job(write.0)?;
+        ensure!(
+            existing.is_none_or(|old| old == id),
+            "The playlist identity changed."
+        );
+        let delta = PlaylistDelta::between(id, before, Snapshot::read(write.0, id)?)
+            .map(|playlist| -> Result<_> {
+                let bytes = playlist.bytes();
+                ensure!(
+                    bytes <= crate::editing::MAX_BYTES,
+                    "This edit is too large to undo. Try a smaller selection."
+                );
+                Ok(Arc::new(Delta {
+                    instance: write.0.catalog_instance()?,
+                    changes: Changes::Playlist(playlist),
+                    bytes,
+                }))
+            })
+            .transpose()?;
+        write.0.db.execute_batch("COMMIT")?;
+        Ok((value, delta))
     }
 
     pub(crate) fn replay<T>(
@@ -238,9 +263,12 @@ impl Store {
             let (expected, target) = dir.values(&row.before, &row.after);
             TABLES[row.table].apply(&write.0.db, expected.as_deref(), target.as_deref())
         };
-        match dir {
-            Direction::Undo => delta.rows.iter().rev().try_for_each(apply)?,
-            Direction::Redo => delta.rows.iter().try_for_each(apply)?,
+        match &delta.changes {
+            Changes::Playlist(playlist) => playlist.apply(write.0, dir)?,
+            Changes::Rows(rows) => match dir {
+                Direction::Undo => rows.iter().rev().try_for_each(apply)?,
+                Direction::Redo => rows.iter().try_for_each(apply)?,
+            },
         }
         let result = read(write.0)?;
         write.0.db.execute_batch("COMMIT")?;

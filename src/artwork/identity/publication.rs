@@ -107,6 +107,7 @@ impl Publications {
         }
     }
 
+    #[cfg(test)]
     pub fn forget(&mut self, subject: Subject) {
         if let Some(mut pending) = self.pending.remove(&subject) {
             pending.cancel();
@@ -256,7 +257,7 @@ mod tests {
         writes.committed(to, committed, &mut visible);
         assert_eq!(visible.get(to), None);
         writes.forget(to);
-        ledger.prune(&[to], &[], &[])?;
+        ledger.prune(&[to], &Default::default(), &[])?;
         assert!(
             writes
                 .acknowledge(

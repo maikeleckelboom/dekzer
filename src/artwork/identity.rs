@@ -25,12 +25,9 @@ pub use editor::{Editor, bind_keys};
 pub use model::{Choices, Identity, Subject, Symbol, Tint};
 pub use tile::{browsing_tile, placeholder, radius, tile, unavailable};
 
-use crate::{
-    artwork::ThumbnailSource,
-    catalog::{Catalog, CatalogEvent},
-};
+use crate::{artwork::ThumbnailSource, catalog::Catalog};
 use gpui_kit::{prelude::*, *};
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use publication::Edit;
 
@@ -62,10 +59,7 @@ struct HeldChoice {
 }
 impl Drop for HeldChoice {
     fn drop(&mut self) {
-        let change = store::ChoiceChange {
-            before: self.change.before.clone(),
-            after: self.change.after.clone(),
-        };
+        let change = self.change.clone();
         self.ledger.submit(move |l| {
             if let Ok(l) = l {
                 l.release(&change);
@@ -90,7 +84,6 @@ pub struct Identities {
     /// The workspace keeps saving them until the store confirms it has
     /// adopted them, so a failure to open the store loses nothing.
     legacy: Choices,
-    _catalog: Subscription,
 }
 impl EventEmitter<IdentityEvent> for Identities {}
 
@@ -99,18 +92,16 @@ impl Identities {
     /// the result the application's authority. `legacy` holds choices an
     /// earlier build saved with the workspace file named `source`.
     pub fn install(
-        library: Option<&Path>,
         source: String,
         legacy: Choices,
         catalog: Entity<Catalog>,
         cx: &mut App,
     ) -> Entity<Self> {
-        let store = library.map(|library| {
-            store::Handle::spawn(
-                library.with_file_name("identities.sqlite3"),
-                library.with_file_name("Artwork"),
-            )
-        });
+        let store = catalog
+            .read(cx)
+            .handle()
+            .as_ref()
+            .map(|store| store::Handle::spawn(store, source.clone(), legacy.clone()));
         let this = cx.new(|cx| Self::new(store, source, legacy, catalog, cx));
         cx.set_global(Authority(this.clone()));
         this
@@ -123,11 +114,6 @@ impl Identities {
         catalog: Entity<Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.subscribe(&catalog, |s: &mut Self, _, e, _| {
-            if let CatalogEvent::Listed(subjects) = e {
-                s.prune(subjects.clone());
-            }
-        });
         let (updates, replies) = async_channel::unbounded::<Update>();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = replies.recv().await {
@@ -152,7 +138,6 @@ impl Identities {
             intents: Default::default(),
             updates,
             legacy,
-            _catalog: subscription,
         };
         let earlier = this.legacy.clone();
         this.record(
@@ -234,6 +219,9 @@ impl Identities {
         self.intents.insert(revision, crate::editing::begin(cx));
         self.record(job, move |s, result, cx| {
             let intent = s.intents.remove(&revision);
+            if let Some(intent) = &intent {
+                intent.observe(&result);
+            }
             let result = result.map(|change| {
                 let choice = change.after.clone();
                 if let Some(intent) = intent
@@ -255,10 +243,18 @@ impl Identities {
                         }
                         let (expected, to) = dir.values(&hold.change.before, &hold.change.after);
                         let (expected, to) = (expected.clone(), to.clone());
+                        let choice = hold.clone();
                         entity.update(cx, |s, _| {
                             s.replay = Some(replay);
                             s.record(
-                                move |ledger| ledger.choose(subject, to, Some(&expected), false),
+                                move |ledger| {
+                                    ledger.choose(
+                                        subject,
+                                        to,
+                                        Some((&expected, &choice.change)),
+                                        false,
+                                    )
+                                },
                                 move |s, result, cx| {
                                     let replay =
                                         s.replay.take().expect("one active history reversal");
@@ -347,28 +343,6 @@ impl Identities {
         cx.notify();
     }
 
-    /// Forgets choices for subjects deleted while no session was running.
-    fn prune(&mut self, subjects: Arc<store::ListedSubjects>) {
-        self.record(
-            move |ledger| ledger.prune_unlisted(&subjects),
-            |s, result, cx| {
-                let removed = match result {
-                    Ok(removed) => removed,
-                    Err(error) => return s.failed(error, cx),
-                };
-                if removed.is_empty() {
-                    return;
-                }
-                for subject in removed {
-                    s.publications.forget(subject);
-                    s.choices.set(subject, None);
-                }
-                s.forget_unused_images();
-                cx.notify();
-            },
-        );
-    }
-
     fn forget_unused_images(&mut self) {
         if !self.images.is_empty() {
             let names = self.choices.image_names();
@@ -428,7 +402,7 @@ impl Identities {
                 return;
             };
             let _ = this.update(cx, |s, cx| {
-                if !s.available(subject, cx) {
+                if !crate::editing::accepting(cx) || !s.available(subject, cx) {
                     return;
                 }
                 s.publish(subject, Edit::Import(path), cx);

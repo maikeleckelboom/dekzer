@@ -3,6 +3,13 @@ use super::{EntryId, Playlist, PlaylistId, Store, TrackId, now};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Occurrence {
+    pub id: EntryId,
+    pub track: TrackId,
+    pub added: i64,
+}
+
 impl Store {
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let mut stmt = self.db.prepare_cached(
@@ -104,11 +111,31 @@ impl Store {
     }
     /// Entry ids and their tracks, in playlist order.
     pub fn entries(&self, id: PlaylistId) -> Result<Vec<(EntryId, TrackId)>> {
+        Ok(self
+            .playlist_occurrences(id)?
+            .into_iter()
+            .map(|e| (e.id, e.track))
+            .collect())
+    }
+
+    pub(super) fn playlist_occurrences(&self, id: PlaylistId) -> Result<Vec<Occurrence>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT id, track_id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id",
+            "SELECT id,track_id,added_at,position FROM playlist_entries WHERE playlist_id=?1 ORDER BY position,id"
         )?;
-        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut rows = stmt.query([id])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            ensure!(
+                row.get::<_, i64>(3)? == entries.len() as i64,
+                "The playlist has invalid occurrence positions."
+            );
+            entries.push(Occurrence {
+                id: row.get(0)?,
+                track: row.get(1)?,
+                added: row.get(2)?,
+            });
+        }
+        Ok(entries)
     }
     /// Inserts tracks at `at` (the end by default). A track may occur in a
     /// playlist more than once.

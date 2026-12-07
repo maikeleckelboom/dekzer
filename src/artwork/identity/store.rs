@@ -39,26 +39,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Immutable evidence for pruning, captured before the UI publishes the listing.
-pub struct ListedSubjects {
-    live: Vec<Subject>,
-    bounds: crate::store::SubjectBounds,
-}
-
-impl From<&crate::store::SubjectListing> for ListedSubjects {
-    fn from(listing: &crate::store::SubjectListing) -> Self {
-        Self {
-            live: listing
-                .playlists
-                .iter()
-                .map(|p| Subject::Playlist(p.id))
-                .chain(listing.roots.iter().map(|r| Subject::Collection(r.id)))
-                .collect(),
-            bounds: listing.bounds,
-        }
-    }
-}
-
 const VERSION: i64 = 2;
 const SCHEMA: &str = "
 CREATE TABLE identities(
@@ -181,9 +161,42 @@ fn commit(tx: Transaction, faults: &Faults) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
 pub(super) struct ChoiceChange {
     pub before: Identity,
     pub after: Identity,
+    // Legacy images can still belong to unopened workspaces. Keep their
+    // content witness with the inverse, independently of file ownership.
+    pub legacy: Vec<(String, String)>,
+}
+
+impl ChoiceChange {
+    fn capture(
+        tx: &Transaction,
+        dir: &Path,
+        before: Identity,
+        after: Identity,
+        hold: bool,
+    ) -> Result<Self> {
+        let mut legacy = Vec::new();
+        if hold && before != after {
+            for file in [before.image(), after.image()].into_iter().flatten() {
+                if tx
+                    .prepare_cached("SELECT 1 FROM images WHERE file=?1 AND digest=''")?
+                    .exists([file])?
+                    && let Some(bytes) =
+                        image_path(dir, file).and_then(|path| crate::artwork::file_bytes(&path))
+                {
+                    legacy.push((file.to_owned(), digest(&bytes)));
+                }
+            }
+        }
+        Ok(Self {
+            before,
+            after,
+            legacy,
+        })
+    }
 }
 
 fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
@@ -204,6 +217,7 @@ fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
 pub struct Ledger {
     session: Option<crate::store::session::Session>,
     pins: std::collections::HashMap<String, usize>,
+    catalog: Option<PathBuf>,
     db: Connection,
     /// The image folder.
     dir: PathBuf,
@@ -250,7 +264,14 @@ impl Ledger {
             faults: Faults::default(),
             pins: Default::default(),
             session: None,
+            catalog: None,
         })
+    }
+
+    fn open_session(path: &Path, dir: PathBuf) -> Result<Self> {
+        let mut ledger = Self::open(path, dir)?;
+        ledger.session = Some(crate::store::session::Session::open(path)?);
+        Ok(ledger)
     }
 
     /// Every recorded choice. Choices an earlier build saved with the
@@ -353,18 +374,21 @@ impl Ledger {
         &mut self,
         subject: Subject,
         choice: Identity,
-        expected: Option<&Identity>,
+        expected: Option<(&Identity, &ChoiceChange)>,
         hold: bool,
     ) -> Result<ChoiceChange> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(catalog) = &self.catalog {
+            crate::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
+        }
         let before = current_choice(&tx, subject)?;
         ensure!(
-            expected.is_none_or(|e| e == &before),
+            expected.is_none_or(|(e, _)| e == &before),
             "This artwork choice has changed."
         );
-        if expected.is_some()
+        if let Some((_, change)) = expected
             && let Some(file) = choice.image()
         {
             let hash: String = tx.query_row(
@@ -375,17 +399,23 @@ impl Ledger {
             let path = image_path(&self.dir, file).context("The saved artwork is unavailable")?;
             let bytes =
                 crate::artwork::file_bytes(&path).context("The saved artwork is unavailable")?;
+            let expected_digest = if hash.is_empty() {
+                change
+                    .legacy
+                    .iter()
+                    .find(|(name, _)| name == file)
+                    .map(|(_, digest)| digest.as_str())
+            } else {
+                Some(hash.as_str())
+            };
             ensure!(
-                !hash.is_empty() && hash == digest(&bytes),
+                expected_digest == Some(digest(&bytes).as_str()),
                 "The saved artwork has changed."
             );
         }
         let released = write(&tx, subject, Some(&choice))?;
+        let change = ChoiceChange::capture(&tx, &self.dir, before, choice, hold)?;
         commit(tx, &self.faults)?;
-        let change = ChoiceChange {
-            before,
-            after: choice,
-        };
         if hold {
             self.hold(&change);
         }
@@ -441,6 +471,9 @@ impl Ledger {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(catalog) = &self.catalog {
+            crate::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
+        }
         let before = current_choice(&tx, subject)?;
         let stored: Vec<String> = tx
             .prepare("SELECT file FROM images WHERE digest = ?1 AND reclaimed = 0 ORDER BY id")?
@@ -480,11 +513,8 @@ impl Ledger {
         let identity = Identity::Image { file: file.clone() };
         let released = write(&tx, subject, Some(&identity))?;
         let cover = ThumbnailSource::new(self.dir.join(&file)).context("Read the stored image")?;
+        let change = ChoiceChange::capture(&tx, &self.dir, before, identity, hold)?;
         commit(tx, &self.faults)?;
-        let change = ChoiceChange {
-            before,
-            after: identity,
-        };
         if hold {
             self.hold(&change);
         }
@@ -527,24 +557,27 @@ impl Ledger {
         self.session = Some(session);
         result
     }
-    pub fn prune_unlisted(&mut self, subjects: &ListedSubjects) -> Result<Vec<Subject>> {
-        let bounds = [
-            (0, subjects.bounds.playlists),
-            (1, subjects.bounds.collections),
-        ];
-        Ok(self
-            .when_alone(|l| l.prune(&[], &subjects.live, &bounds))?
-            .unwrap_or_default())
+    /// Called only from the startup job on the catalog writer, before this
+    /// workspace can own an inverse. Hold both session leases and the catalog
+    /// write transaction through removal of the identity references.
+    fn prune_unlisted(&mut self, catalog: &crate::store::Store) -> Result<()> {
+        self.when_alone(|ledger| {
+            catalog.with_subject_ids(|live, bounds| {
+                ledger.prune(
+                    &[],
+                    &live,
+                    &[(0, bounds.playlists), (1, bounds.collections)],
+                )?;
+                Ok(())
+            })
+        })?;
+        Ok(())
     }
 
-    /// Forgets the choices of subjects that no longer exist: those listed,
-    /// and those of `kind` up to `bound` that are not in `live`. Library ids
-    /// are never reused, so a subject created after `live` was read, whose
-    /// id is above `bound`, is never mistaken for a deleted one.
-    pub fn prune(
+    pub(super) fn prune(
         &mut self,
         gone: &[Subject],
-        live: &[Subject],
+        live: &std::collections::HashSet<Subject>,
         bounds: &[(i64, i64)],
     ) -> Result<Vec<Subject>> {
         let tx = self
@@ -722,15 +755,38 @@ type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 pub struct Handle(async_channel::Sender<Job>);
 
 impl Handle {
-    pub fn spawn(path: PathBuf, dir: PathBuf) -> Self {
+    pub fn spawn(catalog: &crate::store::Handle, source: String, legacy: Choices) -> Self {
+        let library = catalog.path().to_owned();
+        let path = library.with_file_name("identities.sqlite3");
+        let dir = path.with_file_name("Artwork");
+        let identity_path = path.clone();
+        let image_dir = dir.clone();
+        // Submit synchronously during installation. A later delete, restore or
+        // two-writer playlist copy cannot overtake the reclamation decision.
+        let maintenance = catalog.when_alone(move |catalog| {
+            let mut ledger = Ledger::open_session(&identity_path, image_dir)?;
+            if !legacy.is_empty() {
+                ledger.adopt_legacy(&source, &legacy)?;
+            }
+            ledger.maintain(|ledger| ledger.prune_unlisted(catalog));
+            Ok(ledger)
+        });
         let (tx, rx) = async_channel::unbounded::<Job>();
         std::thread::Builder::new()
             .name("dekzer-identities".into())
             .spawn(move || {
-                let mut ledger = Ledger::open(&path, dir)
-                    .and_then(|mut ledger| {
-                        ledger.session = Some(crate::store::session::Session::open(&path)?);
-                        Ok(ledger)
+                let opened = match gpui_kit::block_on(maintenance) {
+                    Ok(Some(ledger)) => Ok(ledger),
+                    Ok(None) => Ledger::open_session(&path, dir),
+                    Err(error) => {
+                        eprintln!("Library artwork cleanup deferred: {error:#}");
+                        Ledger::open_session(&path, dir)
+                    }
+                };
+                let mut ledger = opened
+                    .map(|mut ledger| {
+                        ledger.catalog = Some(library);
+                        ledger
                     })
                     .map_err(|e| format!("{e:#}"));
                 while let Ok(job) = rx.recv_blocking() {

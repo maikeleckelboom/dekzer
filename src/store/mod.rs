@@ -37,6 +37,7 @@ mod index;
 pub mod listening;
 pub(crate) mod markers;
 pub(crate) mod musical_owners;
+mod playlist_edits;
 mod playlists;
 pub mod query;
 pub(crate) mod registrations;
@@ -279,11 +280,10 @@ pub struct SubjectBounds {
     pub collections: i64,
 }
 
-/// The catalog rows and the issued IDs used to identify deleted subjects.
+/// Collections and playlists from a single catalog read transaction.
 pub struct SubjectListing {
     pub roots: Vec<Root>,
     pub playlists: Vec<Playlist>,
-    pub bounds: SubjectBounds,
 }
 
 pub struct Store {
@@ -334,10 +334,54 @@ impl Store {
         let listing = SubjectListing {
             roots: self.roots()?,
             playlists: self.playlists()?,
-            bounds: self.subject_bounds()?,
         };
         snapshot.commit()?;
         Ok(listing)
+    }
+
+    pub(crate) fn require_subject(&self, subject: crate::artwork::identity::Subject) -> Result<()> {
+        use crate::artwork::identity::Subject;
+        let (table, id) = match subject {
+            Subject::Playlist(id) => ("playlists", id),
+            Subject::Collection(id) => ("roots", id),
+        };
+        anyhow::ensure!(
+            self.db
+                .prepare_cached(&format!("SELECT 1 FROM {table} WHERE id=?1"))?
+                .exists([id])?,
+            "This library item is unavailable."
+        );
+        Ok(())
+    }
+
+    /// Keep the catalog writer reservation until the identity store commits
+    /// its decision. Stable IDs can reappear below the allocation watermark.
+    pub(crate) fn with_subject_ids<T>(
+        &self,
+        visit: impl FnOnce(
+            std::collections::HashSet<crate::artwork::identity::Subject>,
+            SubjectBounds,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        use crate::artwork::identity::Subject;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let mut live = std::collections::HashSet::new();
+        for (table, playlist) in [("playlists", true), ("roots", false)] {
+            let mut query = tx.prepare(&format!("SELECT id FROM {table}"))?;
+            for id in query.query_map([], |r| r.get(0))? {
+                live.insert(if playlist {
+                    Subject::Playlist(id?)
+                } else {
+                    Subject::Collection(id?)
+                });
+            }
+        }
+        let result = visit(live, self.subject_bounds()?)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     // Registered collections

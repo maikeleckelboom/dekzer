@@ -257,7 +257,11 @@ impl FilesPanel {
             if let Ok(Ok(Some(paths))) = result.await
                 && let Some(path) = paths.into_iter().next()
             {
-                model.update(cx, |m, cx| m.add(path, cx));
+                model.update(cx, |m, cx| {
+                    if crate::editing::accepting(cx) {
+                        m.add(path, cx)
+                    }
+                });
             }
         })
         .detach();

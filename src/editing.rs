@@ -33,13 +33,62 @@ struct State {
     busy: bool,
     closing: bool,
     failed: Option<(Direction, u64)>,
-    drained: Option<async_channel::Sender<()>>,
+    drained: Option<async_channel::Sender<anyhow::Result<()>>>,
+    save_error: Option<String>,
     undo: BTreeMap<u64, Entry>,
     redo: BTreeMap<u64, Entry>,
 }
 #[derive(Clone, Default)]
 struct History(Rc<RefCell<State>>);
 impl Global for History {}
+
+/// Owners using the background pool reserve their write order on the
+/// foreground thread. Waiting for a predecessor occupies no worker thread.
+#[derive(Default)]
+pub(crate) struct WriteOrder {
+    tail: Option<async_channel::Receiver<()>>,
+}
+
+impl WriteOrder {
+    fn enqueue<T, F: FnOnce() -> T>(&mut self, job: F) -> impl Future<Output = T> + use<T, F> {
+        let (finished, next) = async_channel::bounded(1);
+        let previous = self.tail.replace(next);
+        async move {
+            if let Some(previous) = previous {
+                let _ = previous.recv().await;
+            }
+            let result = job();
+            drop(finished);
+            result
+        }
+    }
+
+    pub fn submit<T: Send + 'static>(
+        &mut self,
+        executor: &gpui_kit::BackgroundExecutor,
+        job: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> gpui_kit::Task<anyhow::Result<T>> {
+        let ordered = self.enqueue(job);
+        let (reply, result) = async_channel::bounded(1);
+        executor
+            .spawn(async move {
+                let _ = reply.try_send(ordered.await);
+            })
+            .detach();
+        executor.spawn(async move { result.recv().await? })
+    }
+}
+
+pub(crate) fn accepting(cx: &App) -> bool {
+    cx.try_global::<History>()
+        .is_none_or(|h| !h.0.borrow().closing)
+}
+
+pub(crate) fn save_failure(cx: &App, error: &dyn std::fmt::Display) {
+    if let Some(history) = cx.try_global::<History>() {
+        history.0.borrow_mut().save_failure(error);
+    }
+}
 
 /// Dropping a reservation after a failure or no-op preserves both stacks.
 pub(crate) struct Intent {
@@ -68,6 +117,12 @@ fn reserve(history: History) -> Intent {
     Intent { history, id }
 }
 impl Intent {
+    pub fn observe<T>(&self, result: &anyhow::Result<T>) {
+        if let Err(error) = result {
+            self.history.0.borrow_mut().save_failure(error);
+        }
+    }
+
     /// Resolved queue selections may reach the transport after a later
     /// command. Keep inverses in FIFO submission order for that owner.
     pub fn submitted_after(&mut self, previous: &mut u64) {
@@ -148,6 +203,7 @@ impl Drop for Replay {
     fn drop(&mut self) {
         let mut state = self.history.0.borrow_mut();
         if let Some(entry) = self.entry.take() {
+            state.save_failure(&format_args!("Could not reverse {}.", entry.label));
             state.failed = Some((self.direction, self.id));
             match self.direction {
                 Direction::Undo => {
@@ -195,12 +251,22 @@ impl State {
             }
         }
     }
+    fn save_failure(&mut self, error: &dyn std::fmt::Display) {
+        if self.closing && self.save_error.is_none() {
+            self.save_error = Some(error.to_string());
+        }
+    }
+
     fn signal_idle(&mut self) {
         if self.pending == 0
             && !self.busy
             && let Some(tx) = self.drained.take()
         {
-            let _ = tx.try_send(());
+            let _ = tx.try_send(
+                self.save_error
+                    .take()
+                    .map_or(Ok(()), |e| Err(anyhow::anyhow!(e))),
+            );
         }
     }
     fn top(&self, dir: Direction) -> Option<(&u64, &Entry)> {
@@ -214,13 +280,14 @@ impl State {
     }
 }
 /// Quit waits for accepted worker replies before the workspace and transport snapshot.
-pub(crate) fn drain(cx: &mut App) -> async_channel::Receiver<()> {
+pub(crate) fn drain(cx: &mut App) -> async_channel::Receiver<anyhow::Result<()>> {
     if !cx.has_global::<History>() {
         cx.set_global(History::default());
     }
     let mut state = cx.global::<History>().0.borrow_mut();
     let (tx, rx) = async_channel::bounded(1);
     state.closing = true;
+    state.save_error = None;
     state.drained = Some(tx);
     state.signal_idle();
     rx
@@ -293,6 +360,66 @@ mod tests {
     fn top(h: &History, dir: Direction) -> Option<&'static str> {
         h.0.borrow().top(dir).map(|(_, e)| e.label)
     }
+    #[test]
+    fn background_writes_keep_submission_order_even_when_polled_backwards() {
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+        let mut order = WriteOrder::default();
+        let value = std::cell::Cell::new(0);
+        let first = order.enqueue(|| value.set(1));
+        let mut second = std::pin::pin!(order.enqueue(|| value.replace(2)));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(second.as_mut().poll(&mut cx), Poll::Pending);
+        gpui_kit::block_on(first);
+        assert_eq!(second.as_mut().poll(&mut cx), Poll::Ready(1));
+    }
+
+    #[test]
+    fn outstanding_redo_and_new_edits_settle_before_shutdown() {
+        use Direction::*;
+        for success in [false, true] {
+            let h = History::default();
+            commit(reserve(h.clone()), "original", 1);
+            take(h.clone(), Undo).unwrap().1.complete();
+            let (_, replay) = take(h.clone(), Redo).unwrap();
+            let later = reserve(h.clone());
+            let (done, idle) = async_channel::bounded(1);
+            h.0.borrow_mut().drained = Some(done);
+            commit(later, "new edit", 1);
+            assert!(idle.try_recv().is_err());
+            if success {
+                replay.complete();
+            } else {
+                drop(replay);
+            }
+            assert!(idle.try_recv().is_ok());
+            assert_eq!(top(&h, Redo), None);
+            assert_eq!(top(&h, Undo), Some("new edit"));
+            take(h.clone(), Undo).unwrap().1.complete();
+            assert_eq!(top(&h, Undo), success.then_some("original"));
+        }
+    }
+
+    #[test]
+    fn closing_reports_a_failed_write_after_all_accepted_intents_settle() {
+        let history = History::default();
+        let write = reserve(history.clone());
+        let other = reserve(history.clone());
+        let (done, idle) = async_channel::bounded(1);
+        history.0.borrow_mut().closing = true;
+        history.0.borrow_mut().drained = Some(done);
+        write.observe(&Err::<(), _>(anyhow::anyhow!("catalog conflict")));
+        drop(write);
+        assert!(idle.try_recv().is_err());
+        drop(other);
+        assert_eq!(
+            idle.try_recv().unwrap().unwrap_err().to_string(),
+            "catalog conflict"
+        );
+    }
+
     #[test]
     fn reservations_failures_divergence_and_budget() {
         use Direction::*;

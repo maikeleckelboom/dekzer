@@ -145,14 +145,20 @@ impl Handle {
         })
     }
 
-    pub fn retire(&self) -> impl Future<Output = Result<()>> + use<> {
+    pub fn when_alone<T, F>(
+        &self,
+        maintenance: F,
+    ) -> impl Future<Output = Result<Option<T>>> + use<T, F>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    {
         let session = self.0.session.clone();
         self.call(move |s| {
             session
                 .get()
                 .expect("open writer session")
-                .when_alone(|| s.release_retired())?;
-            Ok(())
+                .when_alone(|| maintenance(s))
         })
     }
 

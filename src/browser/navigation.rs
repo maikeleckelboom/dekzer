@@ -1954,6 +1954,7 @@ pub fn continue_cd(
     }
     let ticket = player.read(cx).play_request.clone();
     let generation = ticket.current();
+    let intent = crate::editing::begin(cx);
     let (catalog, player) = (catalog.clone(), player.clone());
     cx.spawn(async move |cx| {
         let result = Catalog::program(
@@ -1971,10 +1972,14 @@ pub fn continue_cd(
         match result {
             Ok(tracks) if tracks.iter().any(|t| t.same_item(&track)) => {
                 player.update(cx, |p, cx| {
-                    p.command(
+                    if let Err(error) = p.resolved_command(
                         crate::audio::Command::ContinueDisc(entry, tracks, context),
+                        intent,
+                        Some(generation),
                         cx,
-                    )
+                    ) {
+                        cx.emit(crate::player::PlayerEvent::Notice(error.to_string()));
+                    }
                 });
             }
             other => catalog.update(cx, |_, cx| {

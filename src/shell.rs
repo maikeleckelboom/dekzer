@@ -361,7 +361,6 @@ impl Shell {
         let files =
             cx.new(|cx| Files::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
         let identities = Identities::install(
-            crate::store::Store::location().as_deref(),
             file.as_ref()
                 .and_then(|f| f.path().file_name())
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
@@ -1568,7 +1567,11 @@ impl Shell {
             if let Ok(Ok(Some(paths))) = result.await
                 && let Some(path) = paths.into_iter().next()
             {
-                catalog.update(cx, |c, cx| c.add_root(path, cx));
+                catalog.update(cx, |c, cx| {
+                    if crate::editing::accepting(cx) {
+                        c.add_root(path, cx)
+                    }
+                });
             }
         })
         .detach();
@@ -1703,7 +1706,7 @@ impl Shell {
         // Cover choices too, including an image being stored.
         let identities = crate::artwork::identity::authority(cx).and_then(|i| i.read(cx).drain());
         cx.spawn_in(window, async move |this, cx| {
-            let _ = edits.recv().await;
+            let edit_result = edits.recv().await;
             let Ok(mut snapshot) = this.update(cx, |s, cx| s.snapshot(cx)) else {
                 return;
             };
@@ -1712,6 +1715,7 @@ impl Shell {
                     // The transport snapshot advances the preparation generation
                     // that captured cue point edits still need to verify.
                     marker_edits.await?;
+                    edit_result??;
                     if let Some(flushed) = flushed {
                         flushed.await?;
                     }
@@ -1761,7 +1765,7 @@ impl Shell {
                 }
             }
             if let Some(store) = store
-                && let Err(error) = store.retire().await
+                && let Err(error) = store.when_alone(crate::store::Store::release_retired).await
             {
                 eprintln!("Deferred library cleanup: {error:#}");
             }

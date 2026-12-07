@@ -12,17 +12,18 @@ pub(crate) struct Registration {
     added: i64,
 }
 
+fn inside(outer: &str, inner: &str) -> bool {
+    inner
+        .strip_prefix(outer)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
+        || outer.ends_with(['\\', '/']) && inner.starts_with(outer)
+}
+
 fn insert(tx: &Transaction, path: &Path, saved: Option<&Registration>) -> Result<Registration> {
     let text = path
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("{} has an unsupported name", path.display()))?;
     let key = path_key(path);
-    let inside = |outer: &str, inner: &str| {
-        inner
-            .strip_prefix(outer)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
-            || outer.ends_with(['\\', '/']) && inner.starts_with(outer)
-    };
     let registrations = {
         let mut stmt = tx.prepare("SELECT path_key, name FROM roots")?;
         stmt.query_map([], |row| {
@@ -118,13 +119,18 @@ impl Store {
         self.remember_listening_releases(&tx, id)?;
         // A replay can still name detached tracks and a dormant artwork owner.
         // Keep only identifiers in SQLite's temporary database until the writer exits.
-        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS retired_owners(owner INTEGER PRIMARY KEY,root INTEGER NOT NULL);
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS retired_roots(id INTEGER PRIMARY KEY,path_key TEXT NOT NULL);
+                          CREATE TEMP TABLE IF NOT EXISTS retired_owners(owner INTEGER PRIMARY KEY,root INTEGER NOT NULL);
                           CREATE TEMP TABLE IF NOT EXISTS retired_tracks(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);
                           CREATE TEMP TABLE IF NOT EXISTS retired_files(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);
                           CREATE TEMP TABLE IF NOT EXISTS retired_albums(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);")?;
+        tx.execute(
+            "INSERT OR REPLACE INTO retired_roots SELECT id,path_key FROM roots WHERE id=?1",
+            [id],
+        )?;
         tx.execute("INSERT OR REPLACE INTO retired_owners SELECT id,root_id FROM artwork_owners WHERE root_id=?1",[id])?;
         for table in ["tracks", "files", "albums"] {
-            tx.execute(&format!("INSERT OR IGNORE INTO temp.retired_{table} SELECT id,root_id FROM {table} WHERE root_id=?1"),[id])?;
+            tx.execute(&format!("INSERT OR REPLACE INTO temp.retired_{table} SELECT id,root_id FROM {table} WHERE root_id=?1"),[id])?;
         }
         tx.execute(
             "DELETE FROM release_discs WHERE album_id IN (SELECT id FROM albums WHERE root_id=?1)",
@@ -147,6 +153,28 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // A peer may have registered the same music again and exited before
+        // its scan reattached the rows. A null root alone does not retire them.
+        let paths = tx
+            .prepare("SELECT path_key FROM roots")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut retired = tx.prepare("SELECT id,path_key FROM retired_roots")?;
+        for row in retired.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, old) = row?;
+            if paths
+                .iter()
+                .any(|live| inside(live, &old) || inside(&old, live))
+            {
+                for table in ["tracks", "files", "albums"] {
+                    tx.execute(
+                        &format!("DELETE FROM temp.retired_{table} WHERE root=?1"),
+                        [id],
+                    )?;
+                }
+            }
+        }
+        drop(retired);
         tx.execute_batch("DELETE FROM tracks WHERE root_id IS NULL AND id IN (SELECT id FROM retired_tracks)
              AND id NOT IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings
                 UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM musical_markers

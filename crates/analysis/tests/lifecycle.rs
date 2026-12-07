@@ -1278,6 +1278,21 @@ fn workload_pages_keep_totals_and_follow_the_inspected_request() -> Result<()> {
 }
 
 #[test]
+fn parallel_preference_replay_checks_the_committed_value() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let c = Coordinator::open(dir.path(), Limits::default())?;
+    let db = rusqlite::Connection::open(dir.path().join("analysis.sqlite3"))?;
+    db.execute("UPDATE execution_policy SET parallel=1", [])?;
+    assert!(c.change_parallel(Some(false), false).is_err());
+    assert!(c.change_parallel(Some(true), false)?);
+    assert!(
+        !db.query_row("SELECT parallel FROM execution_policy", [], |r| r
+            .get::<_, bool>(0))?
+    );
+    Ok(())
+}
+
+#[test]
 fn storage_budget_changes_apply_to_later_reservations() -> Result<()> {
     let d = tempfile::tempdir()?;
     let path = d.path().join("song.au");

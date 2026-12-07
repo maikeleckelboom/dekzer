@@ -436,31 +436,38 @@ impl Player {
         } else {
             sender.send(command)?;
         }
-        cx.spawn(async move |player, cx| match rx.recv().await {
-            Ok(Ok(Some(change))) => {
-                let change = Arc::new(change);
-                intent.commit(label, change.bytes, move |dir, window, cx, replay| {
-                    let (tx, rx) = async_channel::bounded(1);
-                    if let Err(e) = sender.send(Command::ReplayQueue(change.clone(), dir, tx)) {
-                        crate::editing::notify(window, e.to_string(), cx);
-                        return;
-                    }
-                    window
-                        .spawn(cx, async move |cx| {
-                            let result =
-                                rx.recv().await.map_err(anyhow::Error::from).and_then(|r| r);
-                            let _ = cx.update(|w, cx| match result {
-                                Ok(()) => replay.complete(),
-                                Err(e) => crate::editing::notify(w, e.to_string(), cx),
-                            });
-                        })
-                        .detach();
-                });
+        cx.spawn(async move |player, cx| {
+            let result = rx
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("The queue writer stopped.")));
+            intent.observe(&result);
+            match result {
+                Ok(Some(change)) => {
+                    let change = Arc::new(change);
+                    intent.commit(label, change.bytes, move |dir, window, cx, replay| {
+                        let (tx, rx) = async_channel::bounded(1);
+                        if let Err(e) = sender.send(Command::ReplayQueue(change.clone(), dir, tx)) {
+                            crate::editing::notify(window, e.to_string(), cx);
+                            return;
+                        }
+                        window
+                            .spawn(cx, async move |cx| {
+                                let result =
+                                    rx.recv().await.map_err(anyhow::Error::from).and_then(|r| r);
+                                let _ = cx.update(|w, cx| match result {
+                                    Ok(()) => replay.complete(),
+                                    Err(e) => crate::editing::notify(w, e.to_string(), cx),
+                                });
+                            })
+                            .detach();
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = player.update(cx, |_, cx| cx.emit(PlayerEvent::Notice(e.to_string())));
+                }
             }
-            Ok(Err(e)) => {
-                let _ = player.update(cx, |_, cx| cx.emit(PlayerEvent::Notice(e.to_string())));
-            }
-            _ => {}
         })
         .detach();
         Ok(true)
