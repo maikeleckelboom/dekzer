@@ -52,13 +52,49 @@ fn side_range(width: f32, scale: f32) -> (f32, f32) {
     )
 }
 
-/// A press on the identity's edge: where it began, and the width shown.
+/// A press on the identity's edge, from the button going down until it
+/// ends: where it began, the width shown there, and the widths the page it
+/// was pressed on allows.
 pub(crate) struct EdgePress {
     origin: Pixels,
     start: f32,
+    range: (f32, f32),
+    scale: f32,
+    /// The width the pointer gives the identity, at the standard type size.
     current: f32,
     #[cfg(windows)]
     _capture: Option<crate::pointer_capture::PointerCapture>,
+}
+
+impl EdgePress {
+    /// The identity's width with the pointer at `x`, at the standard type
+    /// size. It is measured from the press, so the edge stays under the
+    /// pointer through a limit and back.
+    fn width_at(&self, x: Pixels) -> f32 {
+        (self.start + f32::from(x - self.origin)).clamp(self.range.0, self.range.1) / self.scale
+    }
+
+    /// Follow the pointer to `x`; whether the width changed.
+    fn follow(&mut self, x: Pixels) -> bool {
+        let width = self.width_at(x);
+        width != std::mem::replace(&mut self.current, width)
+    }
+
+    /// The width a release keeps: none when it ends where it began.
+    fn kept(&self) -> Option<f32> {
+        (self.current != self.start / self.scale).then_some(self.current)
+    }
+}
+
+/// How a press on the identity's edge ends. Each ends exactly once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EdgeEnd {
+    /// The button came up here.
+    Release(Pixels),
+    /// The press was taken away: the width stays where it is.
+    Interrupt,
+    /// Escape or a right click: the width the press began with.
+    Cancel,
 }
 
 /// The drag a press on the identity's edge becomes; it draws nothing, as
@@ -450,12 +486,14 @@ fn surface_at(
                     .border_color(outline),
             )
         });
+    let listener = identity_edge_listener(browser.identity_edge.is_some(), cx.weak_entity());
     let Some(side) = side else {
         return gpui_kit::component::v_flex()
             .h_full()
             .w(width)
             .flex_shrink_0()
             .child(tracks)
+            .child(listener)
             .into_any_element();
     };
     // Beside the identity, the CDs are chosen at the head of their tracks,
@@ -496,23 +534,24 @@ fn surface_at(
                 .overflow_y_scroll()
                 .child(identity),
         )
-        .child(identity_edge(browser, page.width, side, scale, cx))
+        .child(identity_edge(page.width, side, scale, cx))
         .child(recordings)
+        .child(listener)
         .into_any_element()
 }
 
 /// The edge between the identity and the tracks. The pointer moves it from
 /// where it pressed, so a press alone never moves it; releasing keeps the
-/// width as the listener's own, and a double click restores the default.
+/// width where the button came up as the listener's own, Escape or a right
+/// click restores the width the press began with, and a double click
+/// restores the default.
 fn identity_edge(
-    browser: &Browser,
     page: Pixels,
     side: Pixels,
     scale: f32,
     cx: &mut Context<Browser>,
 ) -> impl IntoElement {
     let (min, max) = side_range(f32::from(page), scale);
-    let pressed = browser.identity_edge.is_some();
     let kit = gpui_kit::component::resize_handle_appearance();
     // At rest the edge is the gap between the columns; the pointer finds
     // it, and it answers as every divider does.
@@ -524,102 +563,131 @@ fn identity_edge(
             line
         }
     });
-    let listen = pressed.then(|| {
-        let browser = cx.weak_entity();
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
+    div().relative().h_full().w(px(0.)).flex_shrink_0().child(
+        gpui_kit::base::resize_handle::<IdentityEdge, IdentityEdge>(
+            "release-identity-edge",
+            Axis::Horizontal,
+        )
+        .with_appearance(appearance)
+        .on_drag(IdentityEdge, |edge, _, _, cx| cx.new(|_| edge.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |b, e: &MouseDownEvent, window, cx| {
+                // A press whose release never arrived keeps its width.
+                b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                if e.click_count > 1 {
+                    b.set_identity_width(None, cx);
+                    return;
+                }
+                b.identity_edge = Some(EdgePress {
+                    origin: e.position.x,
+                    start: f32::from(side),
+                    range: (min, max),
+                    scale,
+                    current: f32::from(side) / scale,
+                    #[cfg(windows)]
+                    _capture: crate::pointer_capture::PointerCapture::acquire(
+                        window,
+                        cx,
+                        |b: &mut Browser, _, cx| {
+                            b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                        },
+                    ),
+                });
+                #[cfg(not(windows))]
+                let _ = window;
+                cx.notify();
+            }),
+        ),
+    )
+}
+
+/// The window-wide listeners that carry a press on the identity's edge to
+/// its end. They are installed whether or not a press is under way, and
+/// whichever composition the page shows, so a release that arrives before
+/// the next paint, or after the page turns to one column, still ends it.
+fn identity_edge_listener(pressed: bool, browser: WeakEntity<Browser>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            if pressed {
                 window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
-                let moves = browser.clone();
-                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture
-                        || e.pressed_button != Some(MouseButton::Left)
+            }
+            let moves = browser.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let _ = moves.update(cx, |b, cx| {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        // The release went elsewhere: keep the width shown.
+                        b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                    } else if let Some(press) = b.identity_edge.as_mut()
+                        && press.follow(e.position.x)
                     {
-                        return;
+                        cx.notify();
                     }
-                    let _ = moves.update(cx, |b, cx| {
-                        let Some(press) = b.identity_edge.as_mut() else {
-                            return;
-                        };
-                        let width = (press.start + f32::from(e.position.x - press.origin))
-                            .clamp(min, max)
-                            / scale;
-                        if width != press.current {
-                            press.current = width;
-                            cx.notify();
-                        }
+                });
+            });
+            let ups = browser.clone();
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                    let _ = ups.update(cx, |b, cx| {
+                        b.end_identity_edge(EdgeEnd::Release(e.position.x), cx)
                     });
-                });
-                let ups = browser.clone();
-                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
-                        return;
-                    }
-                    let _ = ups.update(cx, |b, cx| b.settle_identity_edge(true, cx));
-                });
-                let cancels = browser.clone();
-                window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && e.button == MouseButton::Right {
-                        let _ = cancels.update(cx, |b, cx| b.settle_identity_edge(false, cx));
-                        cx.stop_propagation();
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
-    });
-    div()
-        .relative()
-        .h_full()
-        .w(px(0.))
-        .flex_shrink_0()
-        .children(listen)
-        .child(
-            gpui_kit::base::resize_handle::<IdentityEdge, IdentityEdge>(
-                "release-identity-edge",
-                Axis::Horizontal,
-            )
-            .with_appearance(appearance)
-            .on_drag(IdentityEdge, |edge, _, _, cx| cx.new(|_| edge.clone()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |b, e: &MouseDownEvent, window, cx| {
-                    if e.click_count > 1 {
-                        b.set_identity_width(None, cx);
-                        return;
-                    }
-                    b.identity_edge = Some(EdgePress {
-                        origin: e.position.x,
-                        start: f32::from(side),
-                        current: f32::from(side) / scale,
-                        #[cfg(windows)]
-                        _capture: crate::pointer_capture::PointerCapture::acquire(
-                            window,
-                            cx,
-                            |b: &mut Browser, _, cx| b.settle_identity_edge(true, cx),
-                        ),
-                    });
-                    #[cfg(not(windows))]
-                    let _ = window;
-                    cx.notify();
-                }),
-            ),
-        )
+                }
+            });
+            let cancels = browser.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && e.button == MouseButton::Right
+                    && cancels
+                        .update(cx, |b, cx| b.end_identity_edge(EdgeEnd::Cancel, cx))
+                        .unwrap_or(false)
+                {
+                    cx.stop_propagation();
+                }
+            });
+            let escapes = browser.clone();
+            window.on_key_event(move |e: &KeyDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && e.keystroke.key == "escape"
+                    && escapes
+                        .update(cx, |b, cx| b.end_identity_edge(EdgeEnd::Cancel, cx))
+                        .unwrap_or(false)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 impl Browser {
-    /// End a move of the identity's edge, keeping the width it reached or
-    /// the one it began with.
-    fn settle_identity_edge(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(press) = self.identity_edge.take() else {
-            return;
+    /// End a press on the identity's edge, if one is under way. Every way a
+    /// press ends comes through here: a release keeps the width where the
+    /// button came up, an interruption keeps the width shown, and a cancel
+    /// restores the one it began with. Returns whether a press ended.
+    fn end_identity_edge(&mut self, end: EdgeEnd, cx: &mut Context<Self>) -> bool {
+        let Some(mut press) = self.identity_edge.take() else {
+            return false;
         };
-        let scale = crate::theme::size::type_scale();
-        if keep && press.current != press.start / scale {
-            self.set_identity_width(Some(press.current), cx);
+        let kept = match end {
+            EdgeEnd::Release(x) => {
+                press.follow(x);
+                press.kept()
+            }
+            EdgeEnd::Interrupt => press.kept(),
+            EdgeEnd::Cancel => None,
+        };
+        if let Some(width) = kept {
+            self.set_identity_width(Some(width), cx);
         }
         cx.notify();
+        true
     }
 
     /// The listener's width for the identity, as an edit they can undo.
@@ -716,7 +784,44 @@ fn release_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Preference, side_width};
+    use super::{EdgePress, Preference, side_width};
+    use gpui_kit::px;
+
+    fn press(start: f32, scale: f32) -> EdgePress {
+        EdgePress {
+            origin: px(500.),
+            start,
+            range: (240. * scale, 560. * scale),
+            scale,
+            current: start / scale,
+            #[cfg(windows)]
+            _capture: None,
+        }
+    }
+
+    #[test]
+    fn the_identity_edge_follows_the_pointer_through_its_limits() {
+        for scale in [1., 1.14] {
+            let mut edge = press(320. * scale, scale);
+            // A press alone, or a release where it began, keeps nothing.
+            assert!(!edge.follow(px(500.)));
+            assert_eq!(edge.kept(), None);
+            // Past the widest limit it holds there.
+            assert!(edge.follow(px(1_400.)));
+            assert!((edge.current - 560.).abs() < 1e-3);
+            assert!(!edge.follow(px(900.)));
+            // Reversing measures from the press, so the edge meets the
+            // pointer again exactly where it left it.
+            assert!(edge.follow(px(500. - 40. * scale)));
+            assert!((edge.current - 280.).abs() < 1e-3);
+            assert!(edge.follow(px(-400.)));
+            assert!((edge.current - 240.).abs() < 1e-3);
+            // A release is measured where the button came up, not at the
+            // last movement before it.
+            edge.follow(px(500. + 10. * scale));
+            assert!((edge.width_at(px(500. + 60. * scale)) - 380.).abs() < 1e-3);
+        }
+    }
     #[test]
     fn columns_yield_to_the_track_measure_and_restore_the_requested_layout() {
         for scale in [0.92, 1., 1.14] {
