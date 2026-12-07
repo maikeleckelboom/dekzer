@@ -4,7 +4,8 @@ The right dock holds a Waveform stored narrower than its operating width, the
 case that jumped and clamped. A press alone must not move the edge. While the
 button is held the edge follows the pointer, stops at the sidebar's limit, and
 picks the pointer up again where it returns. Runs silently in a private
-desktop at an ordinary and a narrow window.
+desktop at an ordinary and a narrow window. A two-column center at 800 px
+also checks the visible Library divider with Queue folded, then restored.
 
     python tools/qualify_sidebar_resize.py <dekzer.exe> <test.exe> <output>
 """
@@ -29,6 +30,65 @@ from qualify_panel_constraints import control
 # next one, so the starting position is sent twice.
 TRAVEL = [0, -1, -6, -6, -22, 10, 30, 10, 0, -40, 0]
 START = 2
+
+
+def folded_journey(exe, profile, root, output):
+    # The browser and Waveform need 550 logical pixels side by side. At 800
+    # the Library fits beside them, but the open Queue must fold.
+    record = workspace(dict(
+        center=split(0, [500, 300], tabs(browser(1, root, "tracks")), tabs(panel("waveform", 9))),
+        left=docked("left", 180, panel("library", 2)),
+        right=docked("right", 280, panel("queue", 3))))
+    process = native.launch(exe, profile, record["layout"]["center"], "native", workspace=record)
+    result = {}
+    try:
+        hwnd = wait_for(process, None, timeout=20)
+        result["dpi"] = native.resize(hwnd, 800, 700)
+        scale = result["dpi"] / 96
+        wait_for(process, "Waveform")
+        rows = native.named_controls(hwnd)
+        viewport = control(rows, "Workspace panels", "Group")
+        start = viewport["x"] + round(180 * scale) - 2
+        y = viewport["y"] + round(180 * scale)
+        # Compare displacements using the browser grid, independent of insets.
+        def grid_left(rows):
+            return control(rows, "Track list", "DataGrid")["x"] - control(rows, "Workspace panels", "Group")["x"]
+
+        def sample():
+            rows = native.named_controls(hwnd)
+            assert not any(r["name"] == "Queue" and r["kind"] == "TabItem" for r in rows)
+            return grid_left(rows)
+
+        initial = sample()
+        result.update(initial=initial, viewport=viewport, start=start)
+        native.capture(hwnd, output / "folded-before.png")
+        limit = viewport["width"] - round((550 + 180) * scale)
+        assert limit > 32 * scale, (viewport, limit)
+        observations = result["samples"] = []
+        native.mouse(hwnd, 0x200, W.POINT(start, y), 0)
+        native.mouse(hwnd, 0x201, W.POINT(start, y), 1)
+        at = start
+        try:
+            for i, travel in enumerate([0, 5, 5, 32, 130, 170, 20]):
+                at = start + round(travel * scale)
+                native.mouse(hwnd, 0x200, W.POINT(at, y), 1)
+                actual = sample() - initial
+                expected = 0 if i == 1 else min(at - start, limit)
+                observations.append(dict(travel=travel, actual=actual, expected=expected))
+        finally:
+            native.mouse(hwnd, 0x202, W.POINT(at, y), 0)
+        result["released"] = sample() - initial
+        native.capture(hwnd, output / "folded-800.png")
+        assert all(abs(s["actual"] - s["expected"]) <= 2 for s in observations), observations
+        assert abs(result["released"] - observations[-1]["expected"]) <= 2
+        native.resize(hwnd, 1440, 900)
+        wait_for(process, "Queue", role="TabItem")
+        result["restored_tabs"] = native.tabs_shown(hwnd)
+        restored = grid_left(native.named_controls(hwnd))
+        assert abs(restored - initial - result["released"]) <= 2
+    finally:
+        (output / "folded.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        close(process)
 
 
 def journey(exe, test_exe, output):
@@ -90,6 +150,7 @@ def journey(exe, test_exe, output):
         close(process)
     if failures:
         raise AssertionError(", ".join(failures))
+    folded_journey(exe, profile, root, output)
 
 
 if __name__ == "__main__":

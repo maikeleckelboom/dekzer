@@ -1606,7 +1606,7 @@ impl DockArea {
             .unwrap_or_default()
     }
 
-    /// Extent needed for the center and every open side dock at its size.
+    /// Scroll the center only when its own panels cannot fit. Sidebars can fold.
     pub fn min_size(&self, cx: &App) -> Size<Pixels> {
         let mut total = self.center_min_size(cx);
         for placement in [DockPlacement::Left, DockPlacement::Right] {
@@ -1617,9 +1617,6 @@ impl DockArea {
                 continue;
             }
             let content = self.node_min_size(pane.tree.root(), cx).unwrap_or_default();
-            // Sidebars give way down to their panels' operating width, so
-            // only that much counts against the window.
-            total.width += content.width;
             total.height = total.height.max(content.height);
         }
         total
@@ -1758,19 +1755,7 @@ impl DockArea {
         })
     }
 
-    /// The width the area has this frame. It spans the viewport less what
-    /// the host draws beside it, measured on the last frame, so a window
-    /// resize resolves in the frame it happens.
-    fn area_width(&self, window: &Window) -> Pixels {
-        let viewport = window.viewport_size().width;
-        match self.sides.margin {
-            Some(margin) => (viewport - margin).max(px(0.)),
-            None => viewport,
-        }
-    }
-
-    fn resolve_sides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = self.area_width(window);
+    fn resolve_sides(&mut self, area: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let requests = self.side_requests(cx);
         let widths = side_layout::resolve(
             area,
@@ -1831,8 +1816,6 @@ fn side_index(placement: DockPlacement) -> Option<usize> {
 struct SideState {
     /// The area's width at the last resolution.
     area: Pixels,
-    /// What the host draws beside the area, measured on the last frame.
-    margin: Option<Pixels>,
     widths: Sides<Option<Pixels>>,
     folded: Sides<bool>,
     /// The side that keeps its width longest: the one last resized or shown.
@@ -1858,11 +1841,24 @@ impl Focusable for DockArea {
 }
 
 impl Render for DockArea {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let area = cx.entity();
+        gpui::container_query(move |size, window, cx| {
+            area.update(cx, |area, cx| area.render_at(size.width, window, cx))
+        })
+    }
+}
+
+impl DockArea {
+    fn render_at(
+        &mut self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let area = cx.entity();
         let renderer = self.renderer.clone();
-        self.resolve_sides(window, cx);
-        let viewport = window.viewport_size().width;
+        self.resolve_sides(width, window, cx);
 
         renderer
             .frame(window, cx)
@@ -1881,7 +1877,6 @@ impl Render for DockArea {
             .on_prepaint(move |bounds, _, cx| {
                 area.update(cx, |area, _| {
                     area.bounds = bounds;
-                    area.sides.margin = Some(viewport - bounds.size.width);
                 });
             })
             .track_focus(&self.focus_handle)

@@ -1064,31 +1064,16 @@ fn pane_header(
         // content was laid out with the last decision, so a change shows
         // from the next frame.
         let crowded = !names_itself || lead + trail > px(0.);
-        let wanted = controls.is_some() && room < needed && crowded;
+        let readable = tabs::tab_width(px(3. * crate::theme::size::text()), px);
+        let below = !names_itself && lead + trail > px(0.) && width < natural && width < readable;
+        let wanted = below || (controls.is_some() && room < needed && crowded);
         let own_row = state.controls_own_row(node);
-        if wanted != own_row && state.set_controls_own_row(node, wanted) {
+        let row_changed = state.set_controls_own_row(node, wanted);
+        let name_changed = state.set_name_below(node, below);
+        if row_changed || name_changed {
             state.relayout(&group, window, cx);
         }
         let controls = controls.filter(|_| !own_row);
-        // The row below names the panel already, so its title is not
-        // repeated above it.
-        let style = if own_row && !names_itself {
-            TabStyle::Identity
-        } else {
-            style
-        };
-        let width = if own_row && !names_itself {
-            tabs::label_width(&group, ix, window, cx).min(free)
-        } else {
-            width
-        };
-        // A name cut too short to read leads the controls' row instead, and
-        // the header above is left to the window's caption.
-        let readable = tabs::tab_width(px(3. * crate::theme::size::text()), px);
-        let below = own_row && !names_itself && width < natural && width < readable;
-        if below != state.name_below(node) && state.set_name_below(node, below) {
-            state.relayout(&group, window, cx);
-        }
         let name_below = state.name_below(node);
         let bounds = Rc::new(RefCell::new(Vec::new()));
         let measured = bounds.clone();
@@ -1191,7 +1176,10 @@ fn controls_row(
     } else {
         crate::theme::size::INSET
     };
-    let controls = panel_controls(pane, context, window, cx)?;
+    let controls = panel_controls(pane, context, window, cx);
+    if name.is_none() && controls.is_none() {
+        return None;
+    }
     let name = name.map(|(group, state)| {
         let ix = group.active_ix();
         let natural = tabs::label_width(group, ix, window, cx);
@@ -1217,7 +1205,7 @@ fn controls_row(
             .items_center()
             .bg(m.canvas)
             .children(name)
-            .child(controls)
+            .children(controls)
             .into_any_element(),
     )
 }
