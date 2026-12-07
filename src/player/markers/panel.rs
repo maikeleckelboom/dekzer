@@ -26,6 +26,7 @@ pub(crate) static TYPE: PanelType = PanelType {
     title: "Cue Points",
     instances: Instances::Single,
     minimum_content: |_| size(244., 156.),
+    comfortable_width: None,
     build: |services, record, _, cx| {
         Rc::new(cx.new(|cx| CuePoints::new(&services.player, record.state(), cx)))
     },

@@ -1453,7 +1453,7 @@ impl DockArea {
         let requests = self.side_requests(cx);
         let range = side_layout::drag_range(
             self.sides.area,
-            self.center_min_size(cx).width,
+            self.center_needs(cx),
             requests,
             side,
         );
@@ -1624,6 +1624,37 @@ impl DockArea {
         total
     }
 
+    /// The width the center's visible panels read comfortably at: side by
+    /// side they add up, stacked the widest counts.
+    fn node_comfortable_width(&self, node: &PaneNode, cx: &App) -> Option<Pixels> {
+        match node.kind() {
+            PaneRef::Tabs { panels, .. } => panels
+                .iter()
+                .filter_map(|id| self.panel(*id))
+                .filter(|panel| panel.visible(cx))
+                .map(|panel| self.renderer.panel_comfortable_width(panel.as_ref(), cx))
+                .reduce(Pixels::max),
+            PaneRef::Split { axis, children, .. } => children
+                .iter()
+                .filter_map(|child| self.node_comfortable_width(child, cx))
+                .reduce(|a, b| match axis {
+                    Axis::Horizontal => a + b,
+                    Axis::Vertical => a.max(b),
+                }),
+        }
+    }
+
+    /// What the center asks of the side docks.
+    fn center_needs(&self, cx: &App) -> side_layout::Center {
+        let min = self.center_min_size(cx).width;
+        side_layout::Center {
+            min,
+            comfortable: self
+                .node_comfortable_width(self.center.root(), cx)
+                .map_or(min, |width| width.max(min)),
+        }
+    }
+
     /// The narrowest a side dock may be: its widest panel's operating size.
     fn dock_min_extent(&self, placement: DockPlacement, cx: &App) -> Pixels {
         let Some(pane) = self.docks.get(&placement) else {
@@ -1761,7 +1792,7 @@ impl DockArea {
         let requests = self.side_requests(cx);
         let widths = side_layout::resolve(
             area,
-            self.center_min_size(cx).width,
+            self.center_needs(cx),
             requests,
             self.sides.keeper,
         );
@@ -2231,6 +2262,13 @@ pub trait DockAreaRenderer: 'static {
     /// Minimum slot extent, including this skin's tab bar and panel chrome.
     fn panel_min_size(&self, _panel: &dyn PanelView, _cx: &App) -> Size<Pixels> {
         size(PANEL_MIN_SIZE, PANEL_MIN_SIZE)
+    }
+
+    /// Dekzer change: the width a panel's content reads comfortably at. In
+    /// the center, side docks give way to their operating widths before the
+    /// center narrows below it.
+    fn panel_comfortable_width(&self, panel: &dyn PanelView, cx: &App) -> Pixels {
+        self.panel_min_size(panel, cx).width
     }
 
     /// The area's outer frame, which base records its bounds on.

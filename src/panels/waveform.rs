@@ -40,6 +40,7 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,
+    comfortable_width: None,
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
     },

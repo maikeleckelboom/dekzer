@@ -42,6 +42,9 @@ pub static TYPE: PanelType = PanelType {
     },
     title: "Music Browser",
     instances: super::Instances::Multiple,
+    // Tracks read on one line from here, so sidebars yield to their own
+    // operating widths before the browser narrows further.
+    comfortable_width: Some(|_| crate::table::LISTING_ARTIST_COLUMN),
     build: |services, record, window, cx| {
         let state: BrowserState = record.state();
         Rc::new(BrowserPane::new(services, state, window, cx))
@@ -1558,6 +1561,34 @@ impl Browser {
                     .pl(px(crate::table::LISTING_TITLE_X - size::INSET))
                     .child(navigator)
             });
+            // Beside the artwork while the actions fit there in one row;
+            // in a narrower page they and the facts run beneath it, the
+            // full width of the page, rather than crowding the title.
+            let gap = size::INSET + size::GAP / 2.;
+            let column = width - 2. * size::INSET - edge - gap;
+            let icon = crate::theme::metrics().icon_button;
+            let play = f32::from(crate::theme::label_width_weighted(
+                action.into(),
+                px(size::text()),
+                FontWeight::SEMIBOLD,
+                window,
+            )) + size::ICON
+                + 3. * size::INSET;
+            let beside = column >= play + size::GAP + 3. * icon + 2. * CONTROL_GAP;
+            let (near, below) = if beside {
+                (
+                    Some(v_flex().child(actions.pt(px(12.))).child(facts.pt(px(12.)))),
+                    None,
+                )
+            } else {
+                let below = v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .child(actions)
+                    .child(facts);
+                (None, Some(below))
+            };
             v_flex()
                 .w_full()
                 .gap(px(size::INSET))
@@ -1565,17 +1596,11 @@ impl Browser {
                     h_flex()
                         .w_full()
                         .items_start()
-                        .gap(px(size::INSET + size::GAP / 2.))
+                        .gap(px(gap))
                         .child(artwork)
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(info)
-                                .child(actions.pt(px(12.)))
-                                .child(facts.pt(px(12.))),
-                        ),
+                        .child(v_flex().flex_1().min_w_0().child(info).children(near)),
                 )
+                .children(below)
                 .children(navigator)
         };
         // Beside the tracks the column ends with room to scroll past its

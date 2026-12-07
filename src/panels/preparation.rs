@@ -38,6 +38,7 @@ pub(crate) static TYPE: PanelType = PanelType {
     title: "Analysis",
     instances: Instances::Single,
     minimum_content: |_| size(252., 130.),
+    comfortable_width: None,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| AnalysisPanel::new(services, cx))),
 };
 

@@ -87,11 +87,23 @@ pub struct PanelType {
     pub instances: Instances,
     /// Operating width and height in logical pixels, below the group's tab strip.
     pub minimum_content: fn(&crate::theme::Metrics) -> Size<f32>,
+    /// The width its content reads comfortably at, when that is wider than
+    /// its operating width. In the center, side docks give way to their own
+    /// operating widths before the center narrows below it.
+    pub comfortable_width: Option<fn(&crate::theme::Metrics) -> f32>,
     /// Builds an instance from its saved record; a fresh one gets a default
     /// record.
     pub build: fn(&Services, &PanelRecord, &mut Window, &mut App) -> Rc<dyn PanelContent>,
 }
 impl PanelType {
+    /// The width its content reads comfortably at, never less than its
+    /// operating width.
+    pub fn comfortable_width(&self) -> f32 {
+        let floor = self.content_floor().width;
+        self.comfortable_width.map_or(floor, |width| {
+            (width(crate::theme::metrics()) * crate::theme::size::type_scale().max(1.)).max(floor)
+        })
+    }
     pub fn content_floor(&self) -> Size<f32> {
         let minimum = (self.minimum_content)(crate::theme::metrics());
         size(

@@ -54,6 +54,7 @@ pub static QUEUE: PanelType = PanelType {
     minimum_content: |_| size(176., 96.),
     title: "Queue",
     instances: super::Instances::Single,
+    comfortable_width: None,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::Queue, services, cx))),
 };
 
@@ -62,6 +63,7 @@ pub static HISTORY: PanelType = PanelType {
     minimum_content: |_| size(176., 96.),
     title: "Queue History",
     instances: super::Instances::Single,
+    comfortable_width: None,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::History, services, cx))),
 };
 

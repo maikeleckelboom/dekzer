@@ -27,6 +27,7 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(224., 128.),
     title: "Spectrum",
     instances: Instances::Multiple,
+    comfortable_width: None,
     build: |s, r, w, cx| Rc::new(cx.new(|cx| Spectrum::new(s, r.state(), w, cx))),
 };
 

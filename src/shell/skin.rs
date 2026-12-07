@@ -342,6 +342,16 @@ impl DockAreaRenderer for Skin {
             self.inner.panel_min_size(panel, cx)
         }
     }
+    fn panel_comfortable_width(
+        &self,
+        panel: &dyn gpui_kit::component::dock::BasePanelView,
+        cx: &App,
+    ) -> Pixels {
+        match panel.as_any().downcast_ref::<Entity<Panel>>() {
+            Some(pane) => px(pane.read(cx).ty.comfortable_width()),
+            None => self.panel_min_size(panel, cx).width,
+        }
+    }
     fn frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         self.inner.frame(window, cx).bg(transparent_black())
     }
