@@ -667,7 +667,11 @@ fn menu_row(
         .hover(|d| d.bg(m.hover))
         .cursor_pointer()
         .text_color(m.text)
-        .child(div().min_w_0().truncate().child(label.clone()))
+        .map(|row| {
+            let (text, fit) = crate::tooltips::fitted(label.clone());
+            row.child(div().min_w_0().truncate().child(text))
+                .tooltip(crate::tooltips::when_truncated(fit))
+        })
         .child(div().w(px(14.)).flex_shrink_0().when(choice.current, |d| {
             d.child(
                 Icon::new(IconName::Check)
@@ -679,7 +683,6 @@ fn menu_row(
             cx.stop_propagation();
             let _ = trail.update(cx, |trail, cx| trail.choose(Some((index, &route)), w, cx));
         })
-        .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
 }
 
 fn measure_trail(browser: &Browser, routes: &[Route], window: &Window, cx: &App) -> Vec<Pixels> {

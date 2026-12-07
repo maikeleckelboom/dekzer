@@ -2415,7 +2415,6 @@ impl MusicTable {
                 gpui_kit::accesskit::Toggled::False
             })
             .aria_label(label)
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
             .flex_shrink_0()
             .size_full()
             .flex()
