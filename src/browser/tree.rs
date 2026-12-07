@@ -1744,9 +1744,10 @@ impl Browser {
         }
     }
 
-    pub(crate) fn tree_filter_scope(&self) -> Option<&'static str> {
+    /// What a filter of the folder tree covers, and what it leaves out.
+    pub(crate) fn tree_filter_scope(&self) -> Option<(&'static str, &'static str)> {
         (self.listing_tree() && matches!(self.location, Location::Folder(_)))
-            .then_some("Filter open folders · Unopened folders are not searched")
+            .then_some(("Filter open folders", "Unopened folders are not searched"))
     }
 
     /// Requests the batches the viewport approaches. Loading is driven by

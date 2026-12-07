@@ -1506,10 +1506,9 @@ impl TableDelegate for Discs {
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(playback.title_color(m.text, m.accent))
-                            .child(label.clone())
-                            .tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(label.clone())
-                                    .build(w, cx)
+                            .map(|d| {
+                                let (text, fit) = crate::tooltips::fitted(label.clone());
+                                d.child(text).tooltip(crate::tooltips::when_truncated(fit))
                             }),
                     )
                     .when(!second.is_empty(), |d| {

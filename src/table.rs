@@ -2801,10 +2801,9 @@ impl TableDelegate for MusicTable {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(t.title.clone())
-                            .tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(t.title.clone())
-                                    .build(w, cx)
+                            .map(|d| {
+                                let (text, fit) = crate::tooltips::fitted(t.title.clone());
+                                d.child(text).tooltip(crate::tooltips::when_truncated(fit))
                             }),
                     )
                     .into_any_element()
@@ -2930,11 +2929,11 @@ impl TableDelegate for MusicTable {
                 )
                 .when(!album_heading, |d| {
                     d.tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(format!(
-                            "{}  ·  {}",
-                            disc.title,
-                            disc.folder.display()
-                        ))
+                        let (title, folder) =
+                            (disc.title.clone(), disc.folder.display().to_string());
+                        gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                            crate::tooltips::stacked(title.clone(), folder.clone(), cx)
+                        })
                         .build(w, cx)
                     })
                 });

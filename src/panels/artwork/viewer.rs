@@ -12,6 +12,7 @@
 //! at a preview at most. Pan and zoom move the held raster.
 mod arrangement;
 mod input;
+pub(crate) use input::bind_keys;
 mod menu;
 mod render;
 

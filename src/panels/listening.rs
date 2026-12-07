@@ -1102,8 +1102,11 @@ fn activity(days: &[(chrono::NaiveDate, i64)], cx: &App) -> impl IntoElement {
                                 .bg(m.accent),
                         )
                         .tooltip(move |w, cx| {
-                            Tooltip::new(format!("{label} · {}", exact_duration(value)))
-                                .build(w, cx)
+                            let (label, duration) = (label.clone(), exact_duration(value));
+                            Tooltip::element(move |_, cx| {
+                                crate::tooltips::stacked(label.clone(), duration.clone(), cx)
+                            })
+                            .build(w, cx)
                         })
                 })),
         )

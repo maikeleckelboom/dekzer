@@ -25,6 +25,7 @@ mod location;
 #[cfg(test)]
 mod media_bench;
 mod musical_analysis;
+mod tooltips;
 pub use musical_analysis::observation as analysis_observation;
 mod ordered_result;
 mod overview;
@@ -168,6 +169,7 @@ fn main() {
             shell::bind_keys(cx);
             disclosure::bind_keys(cx);
             artwork::identity::bind_keys(cx);
+            panels::artwork::bind_keys(cx);
             location::bind_keys(cx);
             panels::queue::bind_keys(cx);
             panels::preparation::bind_keys(cx);

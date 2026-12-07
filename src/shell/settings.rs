@@ -338,7 +338,11 @@ impl Render for SettingsView {
                                         .text_color(m.text_muted),
                                 )
                                 .accessibility_label("Back to Workspace")
-                                .tooltip("Back to Workspace · Esc")
+                                .tooltip_with_action(
+                                    "Back to Workspace",
+                                    &CloseSettings,
+                                    Some("SettingsDestination"),
+                                )
                                 .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
                         ),
                     )

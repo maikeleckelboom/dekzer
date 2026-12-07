@@ -135,6 +135,7 @@ impl Player {
             .as_ref()
             .map(|n| n.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
+        let (text, fit) = crate::tooltips::fitted(title.clone());
         let title = div()
             .id("now-playing-title")
             .min_w_0()
@@ -145,7 +146,6 @@ impl Player {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(m.text)
             .when_some(s.track.clone(), |d, track| {
-                let tip = format!("{title} · Go to Playing Track");
                 d.role(Role::Link)
                     .aria_label("Go to Playing Track")
                     .aria_description(title.clone())
@@ -154,7 +154,7 @@ impl Player {
                     .cursor_pointer()
                     .hover(|d| d.underline())
                     .focus_visible(|d| d.underline().text_color(m.accent))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .tooltip(crate::tooltips::command_on(fit, "Go to Playing Track"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PlayerEvent::Locate(
                             track.clone(),
@@ -163,7 +163,7 @@ impl Player {
                         ))
                     }))
             })
-            .child(title);
+            .child(text);
         let release = self
             .catalog
             .upgrade()
@@ -216,18 +216,14 @@ impl Player {
                 .flatten();
             subtitle
                 .when_some(artist.or(format), |row, name| {
-                    row.child(
-                        div()
-                            .id("playing-credit")
-                            .min_w_0()
-                            .truncate()
-                            .child(name.clone())
-                            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
-                    )
+                    row.child(div().id("playing-credit").min_w_0().truncate().map(|d| {
+                        let (text, fit) = crate::tooltips::fitted(name.clone());
+                        d.child(text).tooltip(crate::tooltips::when_truncated(fit))
+                    }))
                 })
                 .when(separator, |row| row.child("·"))
                 .when_some(release.zip(s.track.clone()), |row, (name, track)| {
-                    let tip = format!("{name} · Go to Release");
+                    let (text, fit) = crate::tooltips::fitted(name.clone());
                     row.child(
                         div()
                             .id("playing-release")
@@ -240,7 +236,7 @@ impl Player {
                             .cursor_pointer()
                             .hover(|d| d.underline())
                             .focus_visible(|d| d.underline().text_color(m.accent))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .tooltip(crate::tooltips::command_on(fit, "Go to Release"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(PlayerEvent::Locate(
                                     track.clone(),
@@ -248,7 +244,7 @@ impl Player {
                                     Destination::Release,
                                 ))
                             }))
-                            .child(name),
+                            .child(text),
                     )
                 })
         };

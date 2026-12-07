@@ -942,11 +942,17 @@ impl Browser {
                             .track_focus(&focus.filter)
                             .tab_stop(true)
                             .accessibility_label("Filter this view")
-                            .tooltip(if filter_applied {
-                                "Filter this view · A filter hides rows · Ctrl+F"
-                            } else {
-                                "Filter this view · Ctrl+F"
-                            })
+                            // The accent says a filter hides rows; the
+                            // tooltip names the command and its keys.
+                            .tooltip_with_action(
+                                if filter_applied {
+                                    "Filtered: some rows are hidden"
+                                } else {
+                                    "Filter this view"
+                                },
+                                &crate::shell::FindTrack,
+                                Some("Dekzer"),
+                            )
                             .on_click(cx.listener(|b, _, w, cx| b.set_filter_open(true, w, cx))),
                     )
                     .when_some(layout.picker.zip(selection), |row, (picker, selected)| {
@@ -1037,9 +1043,12 @@ impl Browser {
                 .bg(m.canvas)
                 .border_b_1()
                 .border_color(m.line)
-                .when_some(scope, |d, scope| {
+                .when_some(scope, |d, (scope, limit)| {
                     d.tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(scope).build(w, cx)
+                        gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                            crate::tooltips::stacked(scope, limit, cx)
+                        })
+                        .build(w, cx)
                     })
                 })
                 .child(
@@ -1053,7 +1062,7 @@ impl Browser {
                         Input::new(&input)
                             .small()
                             .appearance(false)
-                            .aria_label(scope.unwrap_or("Filter this view")),
+                            .aria_label(scope.map_or("Filter this view", |(scope, _)| scope)),
                     ),
                 )
                 .child(
@@ -1064,7 +1073,7 @@ impl Browser {
                                 .text_color(m.text_muted),
                         )
                         .accessibility_label("Clear and close filter")
-                        .tooltip("Clear and close filter · Esc")
+                        .tooltip("Clear and close filter")
                         .on_click(cx.listener(|b, _, w, cx| b.dismiss_filter(w, cx))),
                 )
                 .capture_key_down(cx.listener(|b, e: &KeyDownEvent, w, cx| {
@@ -1613,10 +1622,11 @@ fn view_picker(
         option,
         icon,
     } = selected;
-    let description = if views.mode.is_some() {
-        format!("View · {option}")
+    // The button shows the choice; its tooltip names what is chosen.
+    let (tooltip, description) = if views.mode.is_some() {
+        ("View", format!("View: {option}"))
     } else {
-        format!("Folder scope · {option}")
+        ("Folder scope", format!("Folder scope: {option}"))
     };
     Button::new("browser-view")
         .ghost()
@@ -1641,8 +1651,8 @@ fn view_picker(
         .dropdown_caret(true)
         .track_focus(focus)
         .tab_stop(true)
-        .accessibility_label(description.clone())
-        .tooltip(description)
+        .accessibility_label(description)
+        .tooltip(tooltip)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             views.menu(menu, &browser)
         })

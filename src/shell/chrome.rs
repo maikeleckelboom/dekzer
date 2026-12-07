@@ -176,7 +176,11 @@ impl Shell {
                                         .text_color(if searching { m.text } else { m.text_muted }),
                                 )
                                 .accessibility_label("Search Library")
-                                .tooltip("Search Library · Ctrl+K")
+                                .tooltip_with_action(
+                                    "Search Library",
+                                    &SearchLibrary,
+                                    Some("Dekzer"),
+                                )
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     if s.search_open {
                                         s.close_search(w, cx);

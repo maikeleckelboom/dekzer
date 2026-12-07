@@ -283,7 +283,11 @@ impl ArtworkViewer {
                             .text_color(m.text_muted),
                     )
                     .accessibility_label("Full Window")
-                    .tooltip("Full Window (F)")
+                    .tooltip_with_action(
+                        "Full Window",
+                        &super::input::ToggleFullWindow,
+                        Some("ArtworkViewer"),
+                    )
                     .tab_stop(true)
                     .on_click(move |_, window, cx| {
                         let _ = viewer.update(cx, |v, cx| v.toggle_immersive(window, cx));
@@ -314,7 +318,11 @@ impl ArtworkViewer {
                             .text_color(m.text_muted),
                     )
                     .accessibility_label("Close Artwork")
-                    .tooltip("Close Artwork (Esc)")
+                    .tooltip_with_action(
+                        "Close Artwork",
+                        &super::input::LeaveArtwork,
+                        Some("ArtworkViewer"),
+                    )
                     .tab_stop(true)
                     .on_click(move |_, _, cx| {
                         viewer.update(cx, |_, cx| cx.emit(ViewerEvent::Close))
@@ -787,7 +795,11 @@ impl ArtworkViewer {
                     .text_color(m.text_muted),
             )
             .accessibility_label("Exit Full Window")
-            .tooltip("Exit Full Window (Esc)")
+            .tooltip_with_action(
+                "Exit Full Window",
+                &super::input::LeaveArtwork,
+                Some("ArtworkViewer"),
+            )
             .tab_stop(true)
             .on_click(move |_, window, cx| {
                 let _ = viewer.update(cx, |v, cx| v.exit_immersive(window, cx));
@@ -903,6 +915,8 @@ impl Render for ArtworkViewer {
             .role(Role::Group)
             .aria_label("Artwork")
             .on_key_down(cx.listener(|v, e: &KeyDownEvent, w, cx| v.key(e, w, cx)))
+            .on_action(cx.listener(Self::leave))
+            .on_action(cx.listener(Self::full_window_key))
             .on_prepaint(move |bounds, window, _| {
                 if frame.replace(Some(bounds)).map(|b| b.size) != Some(bounds.size) {
                     window.on_next_frame(move |_, cx| {

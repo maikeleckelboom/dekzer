@@ -14,6 +14,7 @@ use crate::{
 use gpui_kit::{prelude::*, *};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
+pub(crate) use viewer::bind_keys;
 pub(crate) use viewer::{ArtworkViewer, Association, Chrome, Pin, Preferences, Start, ViewerEvent};
 
 pub static TYPE: PanelType = PanelType {
