@@ -141,11 +141,7 @@ impl Journey {
             Some(())
         })
         .await?;
-        for (value, dismiss) in [
-            ("145 ms", "escape"),
-            ("not a duration", "enter"),
-            ("1.5 ms", "blur"),
-        ] {
+        for (value, dismiss) in [("145 ms", "escape"), ("1.5 ms", "blur")] {
             self.edit(cx, value).await?;
             if dismiss == "blur" {
                 cx.update(|w, cx| self.panel.update(cx, |p, cx| p.focus.focus(w, cx)))??;
@@ -162,6 +158,18 @@ impl Journey {
             )
             .await?;
         }
+        self.edit(cx, "not a duration").await?;
+        dispatch(cx, key("enter"))?;
+        self.until(cx, "invalid span ready for correction", |p, w, cx| {
+            let input = p.span_control.read(cx).entry()?.read(cx);
+            (input.focus_handle(cx).is_focused(w)
+                && input.value().as_ref() == "not a duration"
+                && input.selected_range() == (0.."not a duration".len())
+                && p.position.viewport == initial)
+                .then_some(())
+        })
+        .await?;
+        dispatch(cx, key("escape"))?;
         let position = self
             .until(cx, "zoom readout", |p, _, _| p.zoom_center.get())
             .await?;

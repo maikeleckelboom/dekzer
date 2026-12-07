@@ -45,18 +45,12 @@ def check_trace(folder, source, hwnd, axis):
     x, y, width, height = projection["bounds"]
     dx, dy = client_offset(hwnd)
     with Image.open(folder / "deep-zoom.png") as screenshot:
-        # PrintWindow includes nonclient insets. Register the black GPU target
-        # against surrounding panel chrome before comparing any audio pixels.
+        # The projection is in client pixels. PrintWindow is cropped to the
+        # DWM frame, so translate its origin before comparing trace pixels.
         img = screenshot.convert("RGB")
-        x, y = x + dx, y + dy
-        def boundary(start, pixel):
-            candidates = [i for i in range(start - 12, start + 13)
-                          if pixel(i - 1) != (0, 0, 0) and pixel(i) == (0, 0, 0)]
-            assert len(candidates) == 1, (start, candidates)
-            return candidates[0]
-        left = boundary(x, lambda i: img.getpixel((i, y + height//12)))
-        top = boundary(y, lambda i: img.getpixel((left + width//12, i)))
+        left, top = x + dx, y + dy
         rect = (left, top, left + width, top + height)
+        assert left >= 0 and top >= 0 and rect[2] <= img.width and rect[3] <= img.height, rect
         image = img.crop(rect)
     first = projection["first"]
     # A segment whose first vertex lies outside the viewport can still cover

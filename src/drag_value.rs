@@ -465,10 +465,9 @@ impl RenderOnce for DragValue {
             canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| {
-                    let Some(press) = state.read(cx).press.as_ref() else {
-                        return;
-                    };
-                    if press.dragging {
+                    // A fast click can release before the press gets a paint.
+                    // Install the handlers now and check ownership at dispatch.
+                    if state.read(cx).press.as_ref().is_some_and(|p| p.dragging) {
                         window.set_window_cursor_style(cursor);
                     }
                     let (moves, this_moves) = (state.clone(), this.clone());
@@ -518,8 +517,9 @@ impl RenderOnce for DragValue {
                             return;
                         }
                         let Some(press) = ups.update(cx, |s, cx| {
+                            let press = s.press.take()?;
                             cx.notify();
-                            s.press.take()
+                            Some(press)
                         }) else {
                             return;
                         };
@@ -540,7 +540,10 @@ impl RenderOnce for DragValue {
                     });
                     let rights = state.clone();
                     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || e.button != MouseButton::Right {
+                        if phase != DispatchPhase::Capture
+                            || e.button != MouseButton::Right
+                            || rights.read(cx).press.is_none()
+                        {
                             return;
                         }
                         rights.update(cx, |s, cx| s.cancel(window, cx));
