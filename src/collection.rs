@@ -179,9 +179,6 @@ pub struct Disc {
     pub(crate) heading_year: Option<u32>,
     number: Option<u32>,
     format: String,
-    /// See [`crate::store::AlbumRow::source_bytes`]. Unknown outside the
-    /// library.
-    source_bytes: Option<u64>,
     pub count: usize,
     duration: f64,
     complete: bool,
@@ -620,7 +617,6 @@ impl Discs {
                     heading_year: t.year,
                     number: t.disc_number,
                     format: t.format(),
-                    source_bytes: None,
                     count: 0,
                     duration: 0.,
                     complete: true,
@@ -782,12 +778,7 @@ impl Disc {
         self.count += 1;
         self.duration += t.duration.unwrap_or(0.);
         self.complete &= t.duration.is_some();
-        if self.format != "Mixed"
-            && !t
-                .source
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(&self.format))
-        {
+        if self.format != "Mixed" && self.format != t.format() {
             self.format = "Mixed".into();
         }
     }
@@ -807,7 +798,6 @@ impl Disc {
             heading_year: a.heading_year,
             number: a.disc_number,
             format: a.format,
-            source_bytes: a.source_bytes,
             count: a.count,
             duration: a.duration,
             complete: a.complete,
@@ -867,9 +857,6 @@ impl Disc {
     }
     pub fn is_complete(&self) -> bool {
         self.complete
-    }
-    pub fn source_bytes(&self) -> Option<u64> {
-        self.source_bytes
     }
     pub(crate) fn playlist_name(&self) -> String {
         self.release.as_ref().map_or_else(
@@ -1731,6 +1718,19 @@ mod release_tests {
             ["Aurora Fields", "Aurora Fields feat. Orla"]
         ));
     }
+    #[test]
+    fn folder_disc_compares_encodings_inside_the_same_container() {
+        let mut tracks = [track("One.m4a", "Set"), track("Two.m4a", "Set")];
+        for track in &mut tracks {
+            Arc::make_mut(track).detected_format = Some("ALAC".into());
+        }
+        let format =
+            |tracks: &[Arc<Track>]| Discs::group(tracks, Path::new(""))[0].format().to_owned();
+        assert_eq!(format(&tracks), "ALAC");
+        Arc::make_mut(&mut tracks[1]).detected_format = Some("AAC".into());
+        assert_eq!(format(&tracks), "Mixed");
+    }
+
     #[test]
     fn overview_keeps_release_order_and_owns_both_discs() {
         // Discovery or a year typo can put the second disc first.

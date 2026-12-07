@@ -1248,6 +1248,7 @@ impl Browser {
             t.delegate_mut()
                 .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;
+            t.delegate_mut().page_source_bytes = None;
             t.delegate_mut().folder_page = self.page.clone();
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
                 path: self.path.clone(),

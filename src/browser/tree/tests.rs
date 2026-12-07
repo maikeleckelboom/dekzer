@@ -1155,7 +1155,6 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     duration: 0.,
                     complete: true,
                     format: "WAV".into(),
-                    source_bytes: None,
                     release: Some(AlbumRelease {
                         first,
                         title: format!("Release {i}"),

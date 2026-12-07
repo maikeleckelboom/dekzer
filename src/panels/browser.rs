@@ -1326,6 +1326,7 @@ impl Browser {
         use crate::playback_indicator::AncestorPlayback;
         let table = self.table.read(cx);
         let delegate = table.delegate();
+        let bytes = delegate.page_source_bytes;
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
         let revision = delegate.cover_revision(cx);
@@ -1392,7 +1393,6 @@ impl Browser {
         let lossless = discs
             .iter()
             .all(|d| crate::library::lossless_format(d.format()));
-        let bytes = discs.iter().map(|d| d.source_bytes()).sum::<Option<u64>>();
         let technical = [Some(format), bytes.map(crate::library::byte_size)]
             .into_iter()
             .flatten()

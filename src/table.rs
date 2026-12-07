@@ -790,6 +790,7 @@ pub struct MusicTable {
     rows: Rows,
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
+    pub page_source_bytes: Option<u64>,
     /// Whether the page shown credits several artists, so each of its rows
     /// names its artist: beside the title in a wide list, beneath it in a
     /// narrow one.
@@ -1142,6 +1143,7 @@ impl MusicTable {
                 },
             },
             page_discs: Arc::default(),
+            page_source_bytes: None,
             compilation: false,
             listing_wide: false,
             programs: Arc::default(),
@@ -1315,6 +1317,7 @@ impl MusicTable {
             self.view += 1;
             self.clear_marks();
             self.page_discs = Arc::default();
+            self.page_source_bytes = None;
             self.rows.sections = Sections::default();
             self.rows.data = Contents::Library(Box::new(Paged {
                 catalog: None,
@@ -1533,6 +1536,7 @@ impl MusicTable {
                 }
                 t.delegate_mut().rows.sections = sections;
                 t.delegate_mut().page_discs = discs;
+                t.delegate_mut().page_source_bytes = listing.page_source_bytes;
                 if page {
                     let discs = t.delegate().page_discs.clone();
                     let credit = discs.first().and_then(|d| d.album_artist());
