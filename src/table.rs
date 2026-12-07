@@ -207,7 +207,8 @@ impl Field {
             Self::Artist => 135.,
             Self::Album => 148.,
             Self::Rating => 100.,
-            Self::Length => 60.,
+            // Room for `9:59:59`: mixes and whole-disc images run for hours.
+            Self::Length => 76.,
             Self::Format | Self::Year | Self::Disc => 64.,
             Self::Path => 330.,
             Self::Plays => 64.,
@@ -217,12 +218,13 @@ impl Field {
     }
     fn min_width(self) -> f32 {
         match self {
-            Self::Cover | Self::Favorite => self.width(),
+            // A time cut short reads as a different time.
+            Self::Cover | Self::Favorite | Self::Length => self.width(),
             Self::Number => 32.,
             Self::Title => 146.,
             Self::Year | Self::Disc | Self::Count => 48.,
             Self::Rating => 96.,
-            Self::Length | Self::Format => 48.,
+            Self::Format => 48.,
             _ => 72.,
         }
     }

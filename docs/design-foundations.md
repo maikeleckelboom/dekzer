@@ -133,7 +133,7 @@ Filter opens a row below the toolbar, so the field never takes space from the br
 
 ## Truncation
 
-Names and titles end in an ellipsis. Middle truncation is kept for folder paths and other identifiers whose ends both matter.
+Names and titles end in an ellipsis. Times never do: every Time column has room for `9:59:59`, and a narrower saved width rises to it. Middle truncation is kept for folder paths and other identifiers whose ends both matter.
 
 ## Tooltips
 
