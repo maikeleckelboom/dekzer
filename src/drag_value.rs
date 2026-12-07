@@ -9,11 +9,13 @@
 //!
 //! The owner keeps the value. The control reports each change as a preview
 //! while the pointer moves, and as a commit or a cancellation when the
-//! gesture or entry ends. Every gesture ends in one or the other: a drag the
-//! listener does not finish, because the pointer is taken away, the window
-//! deactivates or the owner interrupts it, settles where it is, as a release
-//! would, so what is shown is always what is kept. An entry that does not
-//! read as a value stays open and says so.
+//! gesture or entry ends. Every press ends exactly once, through
+//! [`Gesture::end`]: a release commits a drag where the button came up or
+//! opens the entry after a click, Escape or a right click cancels, and a
+//! drag the listener does not finish, because the pointer is taken away or
+//! the owner interrupts it, settles where it is. Each ending reports through
+//! the same callback as the previews, so what is shown is always what is
+//! kept. An entry that does not read as a value stays open and says so.
 use crate::theme::{materials, size};
 use gpui_kit::{
     IntoElement,
@@ -38,7 +40,7 @@ pub enum Change {
     Cancel,
 }
 
-type OnChange = Rc<dyn Fn(f64, Change, &mut Window, &mut App)>;
+type OnChange = Rc<dyn Fn(f64, Change, &mut App)>;
 type Parse = Rc<dyn Fn(&str) -> Option<f64>>;
 
 /// Travel in logical pixels before a press becomes a drag, so a click with
@@ -79,7 +81,9 @@ pub struct DragValue {
     name: SharedString,
     icon: Option<IconName>,
     vertical: bool,
-    width: Pixels,
+    /// The widest readouts the value can show, measured so the control
+    /// keeps one width while it is scrubbed or typed into.
+    reserve: Vec<SharedString>,
     height: Pixels,
     parse: Parse,
     on_change: OnChange,
@@ -106,10 +110,10 @@ impl DragValue {
             name: name.into(),
             icon: None,
             vertical: false,
-            width: px(88.),
+            reserve: Vec::new(),
             height: px(22.),
             parse: Rc::new(|text| text.trim().parse().ok()),
-            on_change: Rc::new(|_, _, _, _| {}),
+            on_change: Rc::new(|_, _, _| {}),
             state: None,
         }
     }
@@ -139,9 +143,14 @@ impl DragValue {
         self
     }
 
-    /// A stable size, so the readout never shifts what sits beside it.
-    pub fn size(mut self, width: Pixels, height: Pixels) -> Self {
-        self.width = width;
+    /// A stable size, so the readout never shifts what sits beside it: as
+    /// wide as the widest of `labels` in tabular figures, and `height` tall.
+    pub fn reserve<L: Into<SharedString>>(
+        mut self,
+        labels: impl IntoIterator<Item = L>,
+        height: Pixels,
+    ) -> Self {
+        self.reserve = labels.into_iter().map(Into::into).collect();
         self.height = height;
         self
     }
@@ -151,14 +160,39 @@ impl DragValue {
         self
     }
 
-    pub fn on_change(mut self, f: impl Fn(f64, Change, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_change(mut self, f: impl Fn(f64, Change, &mut App) + 'static) -> Self {
         self.on_change = Rc::new(f);
         self
     }
 }
 
-/// The gesture in progress.
-struct Press {
+/// How a press ends. Each press ends exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// The listener let go of the button.
+    Release,
+    /// The press was taken away: the pointer capture was lost, the window
+    /// deactivated, or the owner left the screen or changed subject.
+    Interrupt,
+    /// Escape or a right click.
+    Cancel,
+}
+
+/// What the end of a press means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    Report(f64, Change),
+    /// A click without travel: type the value.
+    OpenEntry,
+    /// A press that never became a drag and was not a click.
+    Nothing,
+}
+
+/// A press from the button going down until it ends. It keeps the axis,
+/// scale and range it began with, so a redraw between events never changes
+/// what the travel means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gesture {
     /// Where travel is measured from, and the value there.
     origin: Point<Pixels>,
     anchor: f64,
@@ -167,7 +201,75 @@ struct Press {
     current: f64,
     dragging: bool,
     fine: bool,
-    /// Where the gesture's outcome is reported.
+    vertical: bool,
+    scale: Scale,
+    range: (f64, f64),
+}
+
+impl Gesture {
+    fn new(
+        origin: Point<Pixels>,
+        value: f64,
+        fine: bool,
+        vertical: bool,
+        scale: Scale,
+        range: (f64, f64),
+    ) -> Self {
+        Self {
+            origin,
+            anchor: value,
+            start: value,
+            current: value,
+            dragging: false,
+            fine,
+            vertical,
+            scale,
+            range,
+        }
+    }
+
+    /// Follow the pointer to `position`, returning the value when it changes.
+    fn travel_to(&mut self, position: Point<Pixels>, fine: bool) -> Option<f64> {
+        if !self.dragging {
+            let distance = position - self.origin;
+            if f32::from(distance.x.abs().max(distance.y.abs())) <= THRESHOLD {
+                return None;
+            }
+            // Measure from here, so the threshold never jumps.
+            self.dragging = true;
+            self.origin = position;
+        }
+        if fine != self.fine {
+            self.fine = fine;
+            self.origin = position;
+            self.anchor = self.current;
+        }
+        let travel = f64::from(DragValue::travel(self.vertical, self.origin, position));
+        let travel = if self.fine { travel / FINE } else { travel };
+        let value = self
+            .scale
+            .travel(self.anchor, travel)
+            .clamp(self.range.0, self.range.1);
+        (value != self.current).then(|| {
+            self.current = value;
+            value
+        })
+    }
+
+    fn end(self, end: End) -> Outcome {
+        match (end, self.dragging) {
+            (End::Release | End::Interrupt, true) => Outcome::Report(self.current, Change::Commit),
+            (End::Cancel, true) => Outcome::Report(self.start, Change::Cancel),
+            (End::Release, false) => Outcome::OpenEntry,
+            (End::Interrupt | End::Cancel, false) => Outcome::Nothing,
+        }
+    }
+}
+
+/// The gesture in progress.
+struct Press {
+    gesture: Gesture,
+    /// Where the gesture's previews and its outcome are reported.
     on_change: OnChange,
     #[cfg(windows)]
     _capture: Option<crate::pointer_capture::PointerCapture>,
@@ -177,6 +279,11 @@ struct Press {
 pub struct State {
     focus: FocusHandle,
     press: Option<Press>,
+    /// The value last reported to the owner since the control was last
+    /// drawn. Until the owner draws it, the next gesture or key step starts
+    /// from it rather than from the value on screen, so input that arrives
+    /// faster than frames is never measured from a stale value.
+    latest: Option<f64>,
     editor: Option<Entity<InputState>>,
     /// The entry's text does not read as a value.
     invalid: bool,
@@ -188,10 +295,16 @@ impl State {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             press: None,
+            latest: None,
             editor: None,
             invalid: false,
             _entry: None,
         }
+    }
+
+    /// The value input starts from: the one last reported, or the one shown.
+    fn base(&self, shown: f64) -> f64 {
+        self.latest.unwrap_or(shown)
     }
 
     #[cfg(all(windows, feature = "qualification"))]
@@ -207,18 +320,14 @@ impl State {
 
     /// End whatever the control is doing without the listener, as when the
     /// window deactivates, the owner leaves the screen or its subject
-    /// changes. An open entry closes unapplied. A drag settles where it is,
-    /// and its value is returned for the owner to keep, as a release would
-    /// have reported it.
-    pub fn interrupt(&mut self, cx: &mut Context<Self>) -> Option<f64> {
-        let entry = self.editor.take().is_some();
-        self._entry = None;
-        self.invalid = false;
-        let press = self.press.take();
-        if entry || press.is_some() {
-            cx.notify();
+    /// changes. An open entry closes unapplied. A drag settles where it is
+    /// and reports it as a release would have.
+    pub fn interrupt(&mut self, cx: &mut Context<Self>) {
+        self.discard_entry(cx);
+        if let Some(ended) = self.end(End::Interrupt, None, cx) {
+            // The owner may be the one interrupting; report once it is free.
+            cx.defer(move |cx| ended.report(cx));
         }
-        press.filter(|p| p.dragging).map(|p| p.current)
     }
 
     /// Close an open entry without applying it, as when what it would have
@@ -231,30 +340,79 @@ impl State {
         }
     }
 
-    /// The pointer was taken away mid-gesture: a drag settles where it is.
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(press) = self.press.take() {
-            if press.dragging {
-                (press.on_change)(press.current, Change::Commit, window, cx);
-            }
-            cx.notify();
+    /// End the press, if there is one, and say what it meant. Every way a
+    /// press can end comes through here, so each reports exactly one
+    /// outcome. A release follows the pointer to where the button came up.
+    fn end(
+        &mut self,
+        end: End,
+        at: Option<(Point<Pixels>, bool)>,
+        cx: &mut Context<Self>,
+    ) -> Option<Ended> {
+        let mut press = self.press.take()?;
+        if let Some((position, fine)) = at {
+            press.gesture.travel_to(position, fine);
         }
+        let outcome = press.gesture.end(end);
+        if let Outcome::Report(value, _) = outcome {
+            self.latest = Some(value);
+        }
+        cx.notify();
+        Some(Ended {
+            outcome,
+            on_change: press.on_change,
+        })
     }
 
-    /// Abandon a drag and report the value it began with.
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(press) = self.press.take() {
-            if press.dragging {
-                (press.on_change)(press.start, Change::Cancel, window, cx);
-            }
-            cx.notify();
+    /// The pointer capture was lost mid-gesture: a drag settles where it is.
+    fn capture_lost(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ended) = self.end(End::Interrupt, None, cx) {
+            cx.defer(move |cx| ended.report(cx));
         }
     }
 }
 
+/// A press that has ended, with where its outcome goes.
+struct Ended {
+    outcome: Outcome,
+    on_change: OnChange,
+}
+
+impl Ended {
+    /// Report the value outcome. Opening an entry is the caller's to do.
+    fn report(self, cx: &mut App) {
+        if let Outcome::Report(value, change) = self.outcome {
+            (self.on_change)(value, change, cx);
+        }
+    }
+}
+
+/// The readout's inner spacing: the inset from its edges, and the gap that
+/// keeps the icon and the figures together as one reading.
+const PAD: f32 = 6.;
+const ICON_GAP: f32 = 4.;
+
 impl DragValue {
     fn clamp(&self, value: f64) -> f64 {
         value.clamp(self.range.0, self.range.1)
+    }
+
+    /// The control's width: its widest readout, its icon and its insets.
+    fn width(&self, window: &Window) -> Pixels {
+        let text = px(size::text_small());
+        let figures = self
+            .reserve
+            .iter()
+            .chain(std::iter::once(&self.label))
+            .map(|label| crate::theme::tabular_width(label.clone(), text, window))
+            .fold(px(0.), Pixels::max);
+        let icon = if self.icon.is_some() {
+            px(size::ICON_SMALL + ICON_GAP)
+        } else {
+            px(0.)
+        };
+        // The border is reserved on both sides for the focus outline.
+        px(2. * PAD + 2.) + icon + figures
     }
 
     /// Travel along the control's axis, positive toward a larger value.
@@ -288,7 +446,8 @@ impl DragValue {
                         if text.as_ref() == entry.as_ref() {
                             Self::close_entry(&state, true, window, cx);
                         } else if let Some(value) = parse(&text) {
-                            on_change(value, Change::Commit, window, cx);
+                            state.update(cx, |s, _| s.latest = Some(value));
+                            on_change(value, Change::Commit, cx);
                             Self::close_entry(&state, true, window, cx);
                         } else {
                             // Keep the text to correct, marked, rather than
@@ -344,6 +503,9 @@ impl RenderOnce for DragValue {
             Some(state) => state.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |_, cx| State::new(cx)),
         };
+        // What was reported is now drawn, so input starts from the value shown.
+        state.update(cx, |s, _| s.latest = None);
+        let width = self.width(window);
         if let Some(input) = state.read(cx).editor.clone() {
             let invalid = state.read(cx).invalid;
             let escape = state.clone();
@@ -360,7 +522,7 @@ impl RenderOnce for DragValue {
                 .child(
                     Input::new(&input)
                         .xsmall()
-                        .w(self.width)
+                        .w(width)
                         .h(self.height)
                         .when(invalid, |input| input.border_color(m.danger))
                         .aria_label(if invalid {
@@ -376,7 +538,7 @@ impl RenderOnce for DragValue {
             let s = state.read(cx);
             (
                 s.focus.clone(),
-                s.press.as_ref().is_some_and(|p| p.dragging),
+                s.press.as_ref().is_some_and(|p| p.gesture.dragging),
             )
         };
         let cursor = if this.vertical {
@@ -387,24 +549,29 @@ impl RenderOnce for DragValue {
         let down = {
             let (state, this) = (state.clone(), this.clone());
             move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                if state.read(cx).press.is_some() {
-                    return;
+                // A press whose release never arrived ends before a new one.
+                let stale = state.update(cx, |s, cx| s.end(End::Interrupt, None, cx));
+                if let Some(stale) = stale {
+                    stale.report(cx);
                 }
                 state.update(cx, |s, cx| {
                     s.focus.focus(window, cx);
+                    let value = s.base(this.value);
                     s.press = Some(Press {
-                        origin: event.position,
-                        anchor: this.value,
-                        start: this.value,
-                        current: this.value,
-                        dragging: false,
-                        fine: event.modifiers.shift,
+                        gesture: Gesture::new(
+                            event.position,
+                            value,
+                            event.modifiers.shift,
+                            this.vertical,
+                            this.scale,
+                            this.range,
+                        ),
                         on_change: this.on_change.clone(),
                         #[cfg(windows)]
                         _capture: crate::pointer_capture::PointerCapture::acquire(
                             window,
                             cx,
-                            |s: &mut State, window, cx| s.settle(window, cx),
+                            State::capture_lost,
                         ),
                     });
                     cx.notify();
@@ -418,7 +585,9 @@ impl RenderOnce for DragValue {
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && state.read(cx).press.is_some() {
-                    state.update(cx, |s, cx| s.cancel(window, cx));
+                    if let Some(ended) = state.update(cx, |s, cx| s.end(End::Cancel, None, cx)) {
+                        ended.report(cx);
+                    }
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -431,11 +600,12 @@ impl RenderOnce for DragValue {
                 } else {
                     1.
                 };
+                let value = state.read(cx).base(this.value);
                 let target = match key {
-                    "right" | "up" => this.scale.step(this.value, fine),
-                    "left" | "down" => this.scale.step(this.value, -fine),
-                    "pageup" => this.scale.step(this.value, 4.),
-                    "pagedown" => this.scale.step(this.value, -4.),
+                    "right" | "up" => this.scale.step(value, fine),
+                    "left" | "down" => this.scale.step(value, -fine),
+                    "pageup" => this.scale.step(value, 4.),
+                    "pagedown" => this.scale.step(value, -4.),
                     "home" => this.range.0,
                     "end" => this.range.1,
                     "enter" | "space" => {
@@ -453,7 +623,9 @@ impl RenderOnce for DragValue {
                     }
                     _ => return,
                 };
-                (this.on_change)(this.clamp(target), Change::Commit, window, cx);
+                let target = this.clamp(target);
+                state.update(cx, |s, _| s.latest = Some(target));
+                (this.on_change)(target, Change::Commit, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -464,50 +636,39 @@ impl RenderOnce for DragValue {
             let (state, this) = (state.clone(), this.clone());
             canvas(
                 |_, _, _| {},
-                move |_, _, window, cx| {
+                move |_, _, window, _| {
                     // A fast click can release before the press gets a paint.
                     // Install the handlers now and check ownership at dispatch.
-                    if state.read(cx).press.as_ref().is_some_and(|p| p.dragging) {
+                    if pressed {
                         window.set_window_cursor_style(cursor);
                     }
-                    let (moves, this_moves) = (state.clone(), this.clone());
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    let moves = state.clone();
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                         if phase != DispatchPhase::Capture || moves.read(cx).press.is_none() {
                             return;
                         }
                         if e.pressed_button != Some(MouseButton::Left) {
+                            // The release went elsewhere: settle where it is.
+                            if let Some(ended) =
+                                moves.update(cx, |s, cx| s.end(End::Interrupt, None, cx))
+                            {
+                                ended.report(cx);
+                            }
                             return;
                         }
-                        let this = &this_moves;
                         let changed = moves.update(cx, |s, cx| {
                             let press = s.press.as_mut()?;
-                            if !press.dragging {
-                                let distance = e.position - press.origin;
-                                if f32::from(distance.x.abs().max(distance.y.abs())) <= THRESHOLD {
-                                    return None;
-                                }
-                                // Measure from here, so the threshold never jumps.
-                                press.dragging = true;
-                                press.origin = e.position;
+                            let was_dragging = press.gesture.dragging;
+                            let value = press.gesture.travel_to(e.position, e.modifiers.shift);
+                            if press.gesture.dragging != was_dragging {
                                 cx.notify();
                             }
-                            if e.modifiers.shift != press.fine {
-                                press.fine = e.modifiers.shift;
-                                press.origin = e.position;
-                                press.anchor = press.current;
-                            }
-                            let travel =
-                                f64::from(Self::travel(this.vertical, press.origin, e.position));
-                            let travel = if press.fine { travel / FINE } else { travel };
-                            let value = this.clamp(this.scale.travel(press.anchor, travel));
-                            if value == press.current {
-                                return None;
-                            }
-                            press.current = value;
-                            Some(value)
+                            let value = value?;
+                            s.latest = Some(value);
+                            Some((value, press.on_change.clone()))
                         });
-                        if let Some(value) = changed {
-                            (this.on_change)(value, Change::Preview, window, cx);
+                        if let Some((value, on_change)) = changed {
+                            on_change(value, Change::Preview, cx);
                         }
                         cx.stop_propagation();
                     });
@@ -516,37 +677,38 @@ impl RenderOnce for DragValue {
                         if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
                             return;
                         }
-                        let Some(press) = ups.update(cx, |s, cx| {
-                            let press = s.press.take()?;
-                            cx.notify();
-                            Some(press)
-                        }) else {
+                        let at = (e.position, e.modifiers.shift);
+                        let Some(ended) = ups.update(cx, |s, cx| s.end(End::Release, Some(at), cx))
+                        else {
                             return;
                         };
-                        let this = &this_ups;
-                        if press.dragging {
-                            (this.on_change)(press.current, Change::Commit, window, cx);
-                        } else {
+                        if ended.outcome == Outcome::OpenEntry {
+                            let this = &this_ups;
                             Self::open_entry(
                                 &ups,
                                 this.entry.clone(),
                                 this.parse.clone(),
-                                this.on_change.clone(),
+                                ended.on_change,
                                 window,
                                 cx,
                             );
+                        } else {
+                            ended.report(cx);
                         }
                         cx.stop_propagation();
                     });
                     let rights = state.clone();
-                    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                         if phase != DispatchPhase::Capture
                             || e.button != MouseButton::Right
                             || rights.read(cx).press.is_none()
                         {
                             return;
                         }
-                        rights.update(cx, |s, cx| s.cancel(window, cx));
+                        if let Some(ended) = rights.update(cx, |s, cx| s.end(End::Cancel, None, cx))
+                        {
+                            ended.report(cx);
+                        }
                         cx.stop_propagation();
                     });
                 },
@@ -555,6 +717,9 @@ impl RenderOnce for DragValue {
             .size_full()
         };
         let label = this.label.clone();
+        // The icon and the figures read as one dimension: they sit together
+        // at the start, and the reserved width trails them, so neither moves
+        // while the value changes.
         h_flex()
             .id(this.id.clone())
             .track_focus(&focus)
@@ -567,10 +732,10 @@ impl RenderOnce for DragValue {
             .aria_max_numeric_value(this.range.1)
             .relative()
             .flex_shrink_0()
-            .w(this.width)
+            .w(width)
             .h(this.height)
-            .px(px(6.))
-            .gap(px(5.))
+            .px(px(PAD))
+            .gap(px(ICON_GAP))
             .items_center()
             .rounded(px(size::radius()))
             .border_1()
@@ -594,9 +759,7 @@ impl RenderOnce for DragValue {
             })
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
-                    .text_right()
                     .whitespace_nowrap()
                     .font_features(crate::theme::tabular_figures())
                     .child(label),
@@ -607,7 +770,79 @@ impl RenderOnce for DragValue {
 
 #[cfg(test)]
 mod tests {
-    use super::Scale;
+    use super::{Change, End, Gesture, Outcome, Scale};
+    use gpui_kit::{point, px};
+
+    const SCALE: Scale = Scale {
+        per_pixel: std::f64::consts::LN_2 / 48.,
+        step: 1.25,
+    };
+
+    fn press(value: f64) -> Gesture {
+        Gesture::new(
+            point(px(100.), px(10.)),
+            value,
+            false,
+            false,
+            SCALE,
+            (0.5, 64.),
+        )
+    }
+
+    fn at(x: f32) -> gpui_kit::Point<gpui_kit::Pixels> {
+        point(px(x), px(10.))
+    }
+
+    #[test]
+    fn every_press_ends_in_exactly_one_outcome() {
+        // A click: no travel past the threshold.
+        let mut click = press(8.);
+        assert_eq!(click.travel_to(at(102.), false), None);
+        assert_eq!(click.end(End::Release), Outcome::OpenEntry);
+        assert_eq!(click.end(End::Interrupt), Outcome::Nothing);
+        assert_eq!(click.end(End::Cancel), Outcome::Nothing);
+        // A drag commits where it is, whether released or interrupted, and
+        // a cancel restores the value the press began with.
+        let mut drag = press(8.);
+        drag.travel_to(at(110.), false);
+        let doubled = drag.travel_to(at(158.), false).unwrap();
+        assert!((doubled - 16.).abs() < 1e-9);
+        assert_eq!(
+            drag.end(End::Release),
+            Outcome::Report(doubled, Change::Commit)
+        );
+        assert_eq!(
+            drag.end(End::Interrupt),
+            Outcome::Report(doubled, Change::Commit)
+        );
+        assert_eq!(drag.end(End::Cancel), Outcome::Report(8., Change::Cancel));
+    }
+
+    #[test]
+    fn a_reversal_returns_exactly_to_the_start_and_limits_hold() {
+        let mut drag = press(8.);
+        drag.travel_to(at(110.), false);
+        drag.travel_to(at(300.), false);
+        // Back to where the drag began measuring: the original value.
+        assert_eq!(drag.travel_to(at(110.), false), Some(8.));
+        // Far past a limit the value holds there, and coming back follows
+        // the pointer from where it is, not from where the limit was met.
+        assert_eq!(drag.travel_to(at(2_000.), false), Some(64.));
+        assert_eq!(drag.travel_to(at(1_000.), false), None);
+        assert_eq!(drag.travel_to(at(-2_000.), false), Some(0.5));
+        assert_eq!(drag.travel_to(at(110.), false), Some(8.));
+    }
+
+    #[test]
+    fn fine_travel_continues_from_the_value_shown() {
+        let mut drag = press(8.);
+        drag.travel_to(at(110.), false);
+        let coarse = drag.travel_to(at(158.), false).unwrap();
+        // Shift re-anchors at the pointer, so the value never jumps.
+        assert_eq!(drag.travel_to(at(158.), true), None);
+        let fine = drag.travel_to(at(206.), true).unwrap();
+        assert!((fine / coarse - 2f64.powf(0.1)).abs() < 1e-9);
+    }
 
     #[test]
     fn logarithmic_travel_changes_by_the_same_proportion_everywhere() {

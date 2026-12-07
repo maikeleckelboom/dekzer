@@ -66,64 +66,72 @@ pub(super) fn scale_label(seconds: f64) -> String {
     }
 }
 
-/// The span readout's width: the longest label in tabular figures, so the
-/// header holds still while the span is scrubbed.
-pub(super) const CONTROL_WIDTH: f32 = 92.;
+/// The readouts that need the most room in tabular figures, so the header
+/// holds still while the span is scrubbed or typed.
+const WIDEST_LABELS: [&str; 3] = ["88.88 s", "8.88 ms", "888 ms"];
+
+/// The shortest span the deck draws, in frames.
+const SHORTEST: f64 = 32.;
+
+/// The span the deck draws for a request of `frames` at `rate`.
+pub(super) fn drawn_frames(frames: f64, rate: u32) -> f64 {
+    frames.clamp(SHORTEST, DETAIL_SECONDS * f64::from(rate))
+}
+
+impl DeckPosition {
+    /// The span the listener asked for, in frames at `rate`. The drawn
+    /// viewport follows it on the next frame; until then this, not the
+    /// viewport on screen, is the authoritative span.
+    pub(super) fn requested_frames(&self, rate: u32) -> f64 {
+        drawn_frames(self.zoom.frames(rate), rate)
+    }
+
+    /// Ask for `seconds` of a recording at `rate` around the same center.
+    /// Returns the span in seconds the deck will draw, and whether it
+    /// differs from the one asked for before.
+    pub(super) fn request_span(&mut self, seconds: f64, rate: u32) -> (f64, bool) {
+        let before = self.requested_frames(rate);
+        let frames = drawn_frames(seconds * f64::from(rate), rate);
+        self.zoom = Zoom::frames_at(frames, rate);
+        (frames / f64::from(rate), frames != before)
+    }
+}
 
 impl Waveform {
-    /// Show `seconds` of the recording, around the same center. The deck
-    /// keeps playing and redraws on its next frame.
-    pub(super) fn set_span(
-        &mut self,
-        seconds: f64,
-        change: Change,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(track) = self.player.read(cx).wave_track() else {
-            return;
+    /// Show `seconds` of the recording around the same center. The deck
+    /// keeps playing and redraws on its next frame. A commit is the span the
+    /// panel keeps; previews and cancellations leave the preference alone.
+    pub(super) fn set_span(&mut self, seconds: f64, change: Change, cx: &mut Context<Self>) {
+        let settled = match self.player.read(cx).wave_track() {
+            Some(track) => {
+                let (settled, changed) = self.position.request_span(seconds, track.source.rate);
+                if changed {
+                    self.zoom_label.take();
+                    cx.notify();
+                }
+                settled
+            }
+            // Without a recording the span is still the panel's to keep.
+            None => {
+                self.position.zoom = Zoom::Seconds(seconds);
+                seconds
+            }
         };
-        let rate = track.source.rate;
-        let limit = (DETAIL_SECONDS * f64::from(rate)) as usize;
-        let viewport =
-            self.position
-                .viewport
-                .zoom(seconds * f64::from(rate), 0.5, limit, track.source.frames);
-        let state = &mut self.position;
-        if viewport.span != state.viewport.span {
-            state.zoom = Zoom::frames_at(viewport.span, rate);
-            if state.inspecting.is_some() {
-                state.inspecting = Some(viewport.frame_at(0.5));
-            }
-            self.zoom_label.take();
-            self.motion.request(cx.weak_entity(), window);
-            cx.notify();
-        }
-        // The panel remembers a settled span, as it does its orientation.
-        if change != Change::Preview {
-            let span = Some(viewport.span / f64::from(rate));
-            if self.settings.span != span {
-                self.settings.span = span;
-                cx.emit(SettingsChanged);
-            }
+        if change == Change::Commit && self.settings.span != Some(settled) {
+            self.settings.span = Some(settled);
+            cx.emit(SettingsChanged);
         }
     }
 
-    /// End a span gesture the listener did not finish. A drag keeps the
-    /// span it showed, saved as a release would have saved it.
+    /// End a span gesture the listener did not finish. A drag settles on
+    /// the span it last asked for and reports it as a release would.
     pub(super) fn interrupt_span(&mut self, cx: &mut Context<Self>) {
-        if self
-            .span_control
-            .update(cx, |c, cx| c.interrupt(cx))
-            .is_some()
-            && let Some(track) = self.player.read(cx).wave_track()
-        {
-            let span = Some(self.position.viewport.span / f64::from(track.source.rate));
-            if self.settings.span != span {
-                self.settings.span = span;
-                cx.emit(SettingsChanged);
-            }
-        }
+        self.span_control.update(cx, |c, cx| c.interrupt(cx));
+    }
+
+    /// The span the deck is asked to draw, in seconds.
+    pub(super) fn requested_seconds(&self, rate: u32) -> f64 {
+        self.position.requested_frames(rate) / f64::from(rate)
     }
 
     /// The visible span, read like a dimension along the time axis. Dragging
@@ -133,8 +141,8 @@ impl Waveform {
             return div().into_any_element();
         };
         let rate = f64::from(track.source.rate);
-        let seconds = self.position.viewport.span / rate;
-        let shortest = 32. / rate;
+        let seconds = self.requested_seconds(track.source.rate);
+        let shortest = SHORTEST / rate;
         let longest = (DETAIL_SECONDS).min((track.source.frames as f64 / rate).max(shortest));
         let along = if self.settings.vertical {
             IconName::MoveVertical
@@ -157,13 +165,13 @@ impl Waveform {
         .label(title, duration_label(seconds))
         .icon(along)
         .vertical(self.settings.vertical)
-        .size(px(CONTROL_WIDTH), px(CONTROL_HEIGHT))
+        .reserve(WIDEST_LABELS, px(CONTROL_HEIGHT))
         .parse(move |text| match Zoom::parse(text, track.source.rate)? {
             Zoom::Seconds(seconds) => Some(seconds),
             Zoom::Frames { span, rate } => Some(span / f64::from(rate)),
         })
-        .on_change(move |seconds, change, window, cx| {
-            let _ = panel.update(cx, |p, cx| p.set_span(seconds, change, window, cx));
+        .on_change(move |seconds, change, cx| {
+            let _ = panel.update(cx, |p, cx| p.set_span(seconds, change, cx));
         });
         #[cfg(all(windows, feature = "qualification"))]
         let control = {
@@ -190,7 +198,33 @@ impl Waveform {
 
 #[cfg(test)]
 mod tests {
+    use super::super::DeckPosition;
     use super::Zoom;
+
+    #[test]
+    fn the_requested_span_is_authoritative_before_the_next_frame() {
+        let mut position = DeckPosition::default();
+        let rate = 48_000;
+        // A drawn viewport from an earlier frame.
+        position.viewport = waveform::Viewport::centered(96_000., 8. * f64::from(rate));
+        // A preview and its reversal arrive before the deck draws again.
+        assert_eq!(position.request_span(16., rate), (16., true));
+        assert_eq!(position.request_span(8., rate), (8., true));
+        assert_eq!(position.requested_frames(rate), 8. * f64::from(rate));
+        // Asking again for what is already asked changes nothing.
+        assert_eq!(position.request_span(8., rate), (8., false));
+        // Limits are the deck's: the shortest span and the detail horizon.
+        assert_eq!(position.request_span(1e-9, rate).0, 32. / f64::from(rate));
+        assert_eq!(position.request_span(1e9, rate).0, super::DETAIL_SECONDS);
+    }
+
+    #[test]
+    fn a_span_carries_its_duration_across_sample_rates() {
+        let mut position = DeckPosition::default();
+        position.request_span(0.125, 44_100);
+        assert_eq!(position.requested_frames(44_100), 0.125 * 44_100.);
+        assert!((position.requested_frames(192_000) - 0.125 * 192_000.).abs() < 1e-6);
+    }
     #[test]
     fn duration_zoom_preserves_deep_zoom_and_rejects_inspection_units() {
         for rate in [44_100, 48_000, 192_000] {

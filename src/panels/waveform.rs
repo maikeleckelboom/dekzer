@@ -346,16 +346,13 @@ impl DeckPosition {
         if (source_changed || occurrence_changed) && self.inspecting.is_some() {
             self.inspecting = Some(frame);
         }
-        let rate = f64::from(track.source.rate);
         self.viewport = Viewport::centered(
             if grabbed {
                 frame
             } else {
                 self.inspecting.unwrap_or(frame)
             },
-            self.zoom
-                .frames(track.source.rate)
-                .clamp(32., DETAIL_SECONDS * rate),
+            self.requested_frames(track.source.rate),
         );
         self.velocity.observe(at, self.viewport.frame_at(0.5));
         if let Some(at) = crate::diagnostics::begin_stage() {
@@ -930,8 +927,7 @@ impl Waveform {
     ) -> Option<Div> {
         let material = *materials(cx);
         let track = self.player.read(cx).wave_track()?;
-        let seconds = self.position.viewport.span / f64::from(track.source.rate);
-        let title = zoom::scale_label(seconds);
+        let title = zoom::scale_label(self.requested_seconds(track.source.rate));
         let status = if self.player.read(cx).overview_unprepared() {
             Some("No prepared waveform")
         } else if self.texture.unavailable() {
