@@ -49,6 +49,32 @@ The closeout pass presents release-page CDs as section headings, separates visib
 
 The second CD's title was authored in the fixture's CUE sheet. The locked workspace suite passed 466 tests with 35 ignored. Formatting, warnings-denied Clippy with and without all features, naming and American English checks passed. Hosted CI was not run for this revision.
 
+### Third pass
+
+The third pass corrected lifecycle defects found by inspection and refined the narrow compositions.
+
+- **Waveform span.** Every press ends exactly once, through one decision: release, interruption or cancel. Before, the span was compared with and saved from the viewport last drawn, so a preview reversed before the next frame could save a span that was never shown. The span the panel asks for is now authoritative, and only a commit is saved.
+- **Release identity edge.** The edge listened for its gesture only after a paint, and settled at the last move rather than at the release. Both are corrected; Escape and a right click restore the starting width, and a lost capture keeps the width shown.
+- **Sidebar drag under folding.** When a sidebar folded mid-drag, the drag was dropped, so its undo lost the starting width. The press now survives and re-anchors under the pointer.
+- **Composition at 820 and 800.** The center sat at its 294 px operating width beside sidebars of 232 and 280. The Music Browser now declares a comfortable width, the width at which tracks keep to one line. The sidebar touched least recently yields to its operating width first, then the center, then the sidebar touched last; in an 820 px window the Library keeps 232, the center gets 398 instead of 294 and the Queue 176. No proportional limit was added.
+- **Player, rail, headings and tooltips.** The player favors a readable artist over two fragments, and Go to Release joins the Now Playing actions. The rail is one continuous line with hairline seams, and the timeline row sits level with the identity's second line. CD headings have a 38 px band, and truncated text reveals itself in place.
+
+On a private 144-DPI desktop with a muted, isolated fixture profile, a qualification build of `5307f7e` covered these:
+
+- A fast span drag, released 23 px past its last move, saved 22.41 s, the span at the release rather than the 16 s at the last move.
+- The identity edge, moved 200 px and released at 30 px with no move between, settled at 350 px; Undo and Redo restored and reapplied it.
+- The sidebar resize journey passed at 1440, 1040 and with the folded Queue at 800.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Release at 820](evidence/frontend-refinement/pass3-release-820.webp) | The center's share beside the kept Library and the Queue at its operating width, and the release actions beside the artwork. |
+| [Title revealed in place at 820](evidence/frontend-refinement/pass3-heading-reveal-820.webp) | The CD title shown whole over its own line, clear of the tracks. |
+| [Rail and player at 1440](evidence/frontend-refinement/pass3-rail-1440.webp) | The seamed rail, the hovered chapter and its readout, and the artist with the release link. |
+
+On `5307f7e`, the locked workspace suite passed 472 tests with 35 ignored, and the vendored dock suite passed 167. Formatting, warnings-denied Clippy across all targets and features, naming, American English and the Python regressions passed. The optimized executable of `5307f7e` (SHA-256 `1517547f…3574611`) played with a muted, isolated profile on the private desktop, switched to Full CD, saved a dragged span of 15.85 s, showed the chapter readout above the transport at 1440, 1040 and 820, paused and exited with code 0. Hosted CI was not run for this revision.
+
+The in-place reveal stays on its own line and may cross into a neighboring pane when the window allows, rather than wrapping over rows. The stacked release page moves its actions beneath the artwork only below the narrowest center these compositions reach, so that branch was not captured.
+
 Physical 96 and 120 DPI displays remain unverified. Sample rate, bit depth, channel persistence, dockable Player panels and virtual decks remain deferred. Owner acceptance precedes trusted integration and squash merge.
 
 ## Transactional editing
