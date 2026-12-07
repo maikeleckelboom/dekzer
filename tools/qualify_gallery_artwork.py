@@ -120,6 +120,12 @@ def journey(exe, test_exe, output):
             report = gallery_report()
             return [report["assets"][i]["path"] for i in report["booklet"]]
         until(lambda: ordered_paths()[:2] == [second.name, first.name], message="saved booklet order")
+        click(app, "Dekzer menu")
+        click(app, "Undo Arrange Booklet")
+        until(lambda: ordered_paths()[:2] == [first.name, second.name], message="original booklet order")
+        click(app, "Dekzer menu")
+        click(app, "Redo Arrange Booklet")
+        until(lambda: ordered_paths()[:2] == [second.name, first.name], message="restored booklet order")
 
         # Keep a Set as Cover menu open while another writer changes the gallery.
         _, point = wait_for(app, page)
@@ -131,8 +137,11 @@ def journey(exe, test_exe, output):
               message="reader installed the changed gallery")
         revision = gallery_report()["binding"]["edit"]
         click(app, "Set as Cover")
-        until(lambda: "Set as Cover" not in {c["name"] for c in named_controls(hwnd)},
-              message="stale cover menu dismissed")
+        # The rejection notice covers the artwork menu until dismissed.
+        notice = "The artwork changed. Open the menu again."
+        wait_for(app, notice)
+        until(lambda: notice not in {c["name"] for c in named_controls(hwnd)},
+              message="artwork menu uncovered after the conflict")
         click(app, "Artwork menu")
         click(app, "Arrange Booklet")
         click(app, "Printed Order")
@@ -146,7 +155,8 @@ def journey(exe, test_exe, output):
         assert not any((a.get("edit") or {}).get("primary") for a in final["assets"])
         (output / "result.json").write_text(json.dumps(dict(dpi=dpi, controls=controls,
             selected_pixel_fractions=fractions, restored=True, paused=True,
-            actual_size_device_width=96, stale_menu_rejected=True, booklet_order_restored=True), indent=2))
+            actual_size_device_width=96, stale_menu_rejected=True, booklet_order_restored=True,
+            booklet_undo_redo=True), indent=2))
     finally:
         close(app)
 
