@@ -593,11 +593,6 @@ impl Shell {
             playing_artwork: None,
             overview_height: workspace
                 .overview_height
-                .or_else(|| {
-                    workspace
-                        .player_height
-                        .map(crate::player::Player::overview_from_player_height)
-                })
                 .unwrap_or(OVERVIEW_HEIGHT)
                 .clamp(OVERVIEW_MIN, OVERVIEW_MAX),
             profile: file,

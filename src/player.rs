@@ -582,12 +582,6 @@ impl Player {
         }
     }
 
-    /// The overview waveform's share of a whole player `height` tall, as
-    /// earlier builds saved it.
-    pub fn overview_from_player_height(height: f32) -> f32 {
-        height - 1. - PlayerGeometry::new(Timeline::Waveform).controls
-    }
-
     /// Shows the slider or the overview waveform. Playback, scope and any
     /// pending seek are unaffected; a drag in progress is let go.
     pub fn set_timeline(&mut self, timeline: Timeline, cx: &mut Context<Self>) {
