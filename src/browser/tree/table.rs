@@ -434,7 +434,12 @@ impl TableColumns for TreeTable {
         false
     }
     // The tree lists items in their own order and offers no headings to sort.
-    fn sort_rows(_: &mut TableState<Self>, _: Field, _: &mut Context<TableState<Self>>) {}
+    fn set_sort(
+        _: &mut TableState<Self>,
+        _: Option<(Field, ColumnSort)>,
+        _: &mut Context<TableState<Self>>,
+    ) {
+    }
     fn clear_sort_if_hidden(_: &mut TableState<Self>, _: &mut Context<TableState<Self>>) {}
 }
 

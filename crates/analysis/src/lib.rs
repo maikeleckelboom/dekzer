@@ -495,29 +495,64 @@ impl Coordinator {
         bytes: u64,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.change_storage_budget(None, bytes, |_| persist())
+            .map(|_| ())
+    }
+
+    /// Compare and publish one storage preference under the coordinator writer lock.
+    pub fn change_storage_budget(
+        &self,
+        expected: Option<u64>,
+        bytes: u64,
+        persist: impl FnOnce(u64) -> Result<()>,
+    ) -> Result<u64> {
         let inner = self.inner();
         ensure!(
             bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
             "Invalid analysis storage budget"
         );
         let db = inner.db();
-        persist()?;
-        if bytes > self.storage_budget() {
-            // Recover older store entries that predate exact denial accounting.
+        let before = self.storage_budget();
+        ensure!(
+            expected.is_none_or(|value| before == value),
+            "The analysis storage limit changed."
+        );
+        if bytes > before {
+            // Repair legacy denial accounting before publishing the profile preference.
+            // Retried reservations still enforce the active limit if saving fails.
             store::recover_legacy_storage(&db)?;
         }
+        persist(before)?;
         inner.storage_bytes.store(bytes, Ordering::Release);
         inner.notify();
-        Ok(())
+        Ok(before)
     }
 
     pub fn set_parallel(&self, parallel: bool) -> Result<()> {
+        self.change_parallel(None, parallel).map(|_| ())
+    }
+
+    pub fn change_parallel(&self, expected: Option<bool>, parallel: bool) -> Result<bool> {
         let inner = self.inner();
-        let db = inner.db();
-        db.execute("UPDATE execution_policy SET parallel=?", [parallel])?;
+        let mut db = inner.db();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: bool = tx.query_row(
+            "SELECT parallel FROM execution_policy WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            expected.is_none_or(|value| before == value),
+            "The analysis execution mode changed."
+        );
+        tx.execute(
+            "UPDATE execution_policy SET parallel=? WHERE singleton=1",
+            [parallel],
+        )?;
+        tx.commit()?;
         inner.parallel.store(parallel, Ordering::Release);
         inner.notify();
-        Ok(())
+        Ok(before)
     }
 
     pub fn prioritize(&self, id: RequestId) -> Result<()> {

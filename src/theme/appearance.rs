@@ -394,10 +394,23 @@ type Saved = Rc<dyn Fn(&mut App)>;
 fn update(saved: &Saved, cx: &mut App, change: impl FnOnce(&mut AppearancePrefs)) {
     let mut prefs = requested(cx);
     change(&mut prefs);
-    if prefs != requested(cx) {
-        apply_requested(prefs, cx);
-        saved(cx);
+    let before = requested(cx);
+    if prefs == before {
+        return;
     }
+    apply_requested(prefs, cx);
+    saved(cx);
+    let save = saved.clone();
+    crate::editing::record(cx, "Change Appearance", move |dir, _, cx| {
+        let (expected, target) = dir.values(&before, &prefs);
+        anyhow::ensure!(
+            requested(cx) == *expected,
+            "Appearance has changed since the edit."
+        );
+        apply_requested(*target, cx);
+        save(cx);
+        Ok(())
+    });
 }
 
 /// The Appearance page. The theme leads as pictures of the workspace; the
@@ -1220,15 +1233,18 @@ fn preset_controls(registry: &mut Registry, saved: Saved) {
                                     let Some(path) = paths.into_iter().next() else {
                                         return;
                                     };
+                                    let Ok(Some(_pending)) = cx.update(|_, cx| {
+                                        crate::editing::accepting(cx)
+                                            .then(|| crate::editing::begin(cx))
+                                    }) else {
+                                        return;
+                                    };
                                     let result = cx
                                         .background_executor()
                                         .spawn(async move { Preset::load(&path) })
                                         .await;
                                     let _ = cx.update(|w, cx| match result {
-                                        Ok(p) => {
-                                            apply_requested(p, cx);
-                                            load(cx)
-                                        }
+                                        Ok(p) => update(&load, cx, |prefs| *prefs = p),
                                         Err(e) => w.push_notification(
                                             format!("Could not open appearance: {e}"),
                                             cx,
@@ -1244,8 +1260,7 @@ fn preset_controls(registry: &mut Registry, saved: Saved) {
                             .ghost()
                             .label("Restore defaults")
                             .on_click(move |_, _, cx| {
-                                apply_requested(Default::default(), cx);
-                                reset(cx);
+                                update(&reset, cx, |prefs| *prefs = Default::default());
                             }),
                     )
             }),

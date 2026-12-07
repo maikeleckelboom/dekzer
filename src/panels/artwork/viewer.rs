@@ -395,6 +395,23 @@ impl ArtworkViewer {
         })
     }
 
+    /// Keep a requested release through a save or an undo while its inventory loads.
+    pub(super) fn kept_pin(&self) -> Option<Pin> {
+        self.pin().or_else(|| {
+            let Request::Subject(subject) = self.request.as_ref()? else {
+                return None;
+            };
+            Some(Pin {
+                subject: subject.clone(),
+                title: self.title.to_string(),
+                path: match &self.start {
+                    Start::Path(path) => Some(path.clone()),
+                    _ => None,
+                },
+            })
+        })
+    }
+
     pub fn current_path(&self) -> Option<PathBuf> {
         Some(self.edition.as_ref()?.items.get(self.current)?.path.clone())
     }
@@ -525,7 +542,24 @@ impl ArtworkViewer {
     ) {
         let mut preferences = self.preferences;
         change(&mut preferences);
+        let before = self.preferences;
         self.set_preferences(preferences, cx);
+        let after = self.preferences;
+        if before == after {
+            return;
+        }
+        let viewer = cx.weak_entity();
+        crate::editing::record(cx, "Change Artwork View", move |dir, _, cx| {
+            let (expected, to) = dir.values(&before, &after);
+            viewer.update(cx, |v, cx| {
+                anyhow::ensure!(
+                    v.preferences == *expected,
+                    "The artwork view settings have changed."
+                );
+                v.set_preferences(*to, cx);
+                Ok(())
+            })?
+        });
     }
 
     pub fn slideshow(&self) -> bool {

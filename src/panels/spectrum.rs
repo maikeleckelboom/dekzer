@@ -108,6 +108,17 @@ impl Spectrum {
         if self.settings == settings {
             return;
         }
+        let before = self.settings;
+        let panel = cx.weak_entity();
+        crate::editing::record(cx, "Configure Spectrum", move |dir, _, cx| {
+            panel.update(cx, |p, cx| {
+                p.apply_settings(*dir.values(&before, &settings).1, cx)
+            })?;
+            Ok(())
+        });
+        self.apply_settings(settings, cx);
+    }
+    fn apply_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         self.settings = settings;
         let previous = self.stream.take();
         self.plot.update(cx, |p, cx| {

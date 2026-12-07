@@ -299,7 +299,11 @@ fn pad_time(nanos: u64) -> String {
 
 impl CuePoints {
     fn new(player: &Entity<Player>, settings: Settings, cx: &mut Context<Self>) -> Self {
-        cx.subscribe(player, |_, _, e, cx| {
+        cx.subscribe(player, |panel: &mut Self, _, e, cx| {
+            if let PlayerEvent::CueCreated(id) = e {
+                panel.reveal = Some(*id);
+                cx.notify();
+            }
             if matches!(
                 e,
                 PlayerEvent::WaveChanged
@@ -380,11 +384,20 @@ impl CuePoints {
     }
 
     fn set_list(&mut self, list: bool, cx: &mut Context<Self>) {
-        if self.settings.list != list {
-            self.settings.list = list;
-            cx.emit(SettingsChanged);
-            cx.notify();
+        if self.settings.list == list {
+            return;
         }
+        let panel = cx.weak_entity();
+        crate::editing::record(cx, "Change Cue Point View", move |dir, _, cx| {
+            panel.update(cx, |p, cx| p.apply_list(*dir.values(&!list, &list).1, cx))?;
+            Ok(())
+        });
+        self.apply_list(list, cx);
+    }
+    fn apply_list(&mut self, list: bool, cx: &mut Context<Self>) {
+        self.settings.list = list;
+        cx.emit(SettingsChanged);
+        cx.notify();
     }
 
     /// Redraw when playback reaches the next cue, so the current section
@@ -1107,10 +1120,10 @@ impl Render for CuePoints {
         }
         if let Some(i) = self
             .reveal
-            .take()
             .and_then(|id| list.iter().position(|e| e.id() == Some(id)))
         {
             self.bank = i / BANK_PADS;
+            self.reveal = None;
         }
         self.bank = self.bank.min(banks - 1);
         let content = if self.settings.list {

@@ -9,16 +9,48 @@ use crate::{
 };
 use anyhow::Context as _;
 use gpui_kit::{
-    component::{
-        WindowExt,
-        menu::{PopupMenu, PopupMenuItem},
-    },
+    component::menu::{PopupMenu, PopupMenuItem},
     prelude::*,
     *,
 };
 use std::{path::PathBuf, sync::Arc};
 
+#[derive(Default)]
+struct ArtworkWrites(crate::editing::WriteOrder);
+impl Global for ArtworkWrites {}
+
+pub(super) fn write_artwork<T: Send + 'static>(
+    cx: &mut App,
+    job: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Task<anyhow::Result<T>> {
+    let executor = cx.background_executor().clone();
+    cx.default_global::<ArtworkWrites>()
+        .0
+        .submit(&executor, job)
+}
+
 impl ArtworkViewer {
+    pub(super) fn record_artwork(
+        intent: crate::editing::Intent,
+        delta: Option<crate::artwork::gallery::ArtworkHistory>,
+        label: &'static str,
+    ) {
+        let Some(delta) = delta else { return };
+        let delta = Arc::new(delta);
+        intent.commit(label, delta.delta.bytes, move |dir, w, cx, replay| {
+            let delta = delta.clone();
+            let work = write_artwork(cx, move || delta.apply(dir));
+            w.spawn(cx, async move |cx| {
+                let result = work.await;
+                let _ = cx.update(|w, cx| match result {
+                    Ok(()) => replay.complete(),
+                    Err(e) => crate::editing::notify(w, format!("{e:#}"), cx),
+                });
+            })
+            .detach();
+        });
+    }
+
     pub(super) fn commit(
         &mut self,
         edition: Arc<Edition>,
@@ -31,29 +63,31 @@ impl ArtworkViewer {
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, &edition))
         {
-            window.push_notification("The artwork changed. Open the menu again.", cx);
+            crate::editing::notify(window, "The artwork changed. Open the menu again.", cx);
             return;
         }
+        let intent = crate::editing::begin(cx);
+        let work = write_artwork(cx, move || {
+            let binding = edition
+                .gallery
+                .binding
+                .clone()
+                .context("No catalog owner")?;
+            edition.gallery.commit(
+                &EditRequest {
+                    binding,
+                    change: change(&edition)?,
+                },
+                &|| true,
+            )
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let binding = edition
-                        .gallery
-                        .binding
-                        .clone()
-                        .context("No catalog owner")?;
-                    edition.gallery.commit(
-                        &EditRequest {
-                            binding,
-                            change: change(&edition)?,
-                        },
-                        &|| true,
-                    )
-                })
-                .await;
+            let result = work.await;
+            intent.observe(&result);
+            let result = result.map(|delta| Self::record_artwork(intent, delta, "Change Artwork"));
             let _ = this.update_in(cx, |v, window, cx| match result {
                 Ok(()) => v.refresh(cx),
-                Err(error) => window.push_notification(format!("{error:#}"), cx),
+                Err(error) => crate::editing::notify(window, format!("{error:#}"), cx),
             });
         })
         .detach();

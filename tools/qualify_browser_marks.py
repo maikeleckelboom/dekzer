@@ -22,6 +22,20 @@ def samples(trace):
         return list(csv.DictReader(stream))
 
 
+def after_startup_scan(trace):
+    # This one-root fixture publishes a full mark read on startup and again
+    # after its Discover scan. Wait for that publication and its table pages
+    # before attributing listing work to a heart click.
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        observed = samples(trace) if trace.exists() else []
+        if (sum(int(row["full_mark_reads"]) for row in observed) >= 2
+                and all(int(observed[-1][key]) == 0 for key in ("full_mark_reads", "track_listings", "track_pages"))):
+            return len(observed)
+        time.sleep(0.1)
+    raise AssertionError("Startup collection scan and visible pages did not settle")
+
+
 def rating_membership(exe, output, database, root, track):
     # The fixture player has closed. Build a sibling with two independently
     # addressable occurrences of the same recording and a rating filter.
@@ -48,6 +62,10 @@ def rating_membership(exe, output, database, root, track):
         wait_for(process, "Opening Notes · Now playing", min_x=(title.x + empty.x) // 2)
         screenshot(hwnd, output / "rated-repeats.png")
         modified_key(hwnd, 0x12, ord("3"))
+        wait_for(process, "No matching tracks")
+        modified_key(hwnd, 0x11, ord("Z"))
+        wait_for(process, "Opening Notes · Now playing", min_x=(title.x + empty.x) // 2)
+        modified_key(hwnd, 0x11, ord("Y"))
         wait_for(process, "No matching tracks")
         wait_for(process, "Pause")
     finally:
@@ -77,8 +95,7 @@ def rapid_physical_marks(exe, output, database, root, track):
         label = "Remove from Favorites" if initially_liked else "Add to Favorites"
         bottom = pause.y - round(30 * ctypes.windll.user32.GetDpiForWindow(hwnd) / 96)
         _, heart = wait_for(process, label, min_y=bottom)
-        time.sleep(2)
-        start = len(samples(trace))
+        start = after_startup_scan(trace)
         # Queue several intents before the first transaction can acknowledge.
         with sqlite3.connect(database) as writer:
             writer.execute("BEGIN IMMEDIATE")
@@ -135,8 +152,7 @@ def exercise(exe, test_exe, output, baseline):
             dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
             label = "Remove from Favorites" if initial else "Add to Favorites"
             _, heart = wait_for(process, label, min_y=pause.y - round(30 * dpi / 96))
-            time.sleep(3)
-            start = len(samples(trace))
+            start = after_startup_scan(trace)
             for n in range(8):
                 click_control(hwnd, heart)
                 expected = initial if n % 2 else not initial

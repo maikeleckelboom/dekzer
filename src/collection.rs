@@ -1196,6 +1196,20 @@ impl TableColumns for Discs {
             None => &mut self.shelf_layout,
         }
     }
+    fn layout_context(&self) -> Option<ContextKind> {
+        match self.directory_label {
+            Some(ARTIST) => Some(ContextKind::Artists),
+            Some(_) => None,
+            None => Some(ContextKind::Shelf),
+        }
+    }
+    fn saved_layout_mut(&mut self, context: Option<ContextKind>) -> &mut Layout {
+        match context {
+            Some(ContextKind::Artists) => &mut self.artist_layout,
+            Some(ContextKind::Shelf) => &mut self.shelf_layout,
+            _ => &mut self.directory_layout,
+        }
+    }
     fn interaction(&self) -> &ColumnInteraction {
         &self.columns
     }
@@ -1212,8 +1226,11 @@ impl TableColumns for Discs {
             None => self.shelf_layout.has(*field),
         })
     }
-    fn sort_rows(table: &mut TableState<Self>, field: Field, cx: &mut Context<TableState<Self>>) {
-        let next = crate::table::next_sort(table.delegate().sort(), field);
+    fn set_sort(
+        table: &mut TableState<Self>,
+        next: Option<(Field, ColumnSort)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         table.delegate_mut().sort = next;
         Self::update_order(table, cx);
     }

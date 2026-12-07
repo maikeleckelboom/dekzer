@@ -333,7 +333,7 @@ fn removing_a_collection_keeps_personal_tracks_and_rejoins_them() {
     assert!(s.add_root(&root.join("Singles")).is_ok());
     assert!(s.add_root(&root).is_err(), "collections may not overlap");
     let r = s.roots().unwrap()[0].id;
-    s.remove_root(r).unwrap();
+    s.unregister_folder(r, None).unwrap();
     let r = s.add_root(&root).unwrap();
     index(&mut s, r);
     let rows = all(&s, Scope::Library(Some(r)));
@@ -350,8 +350,9 @@ fn removing_a_collection_keeps_personal_tracks_and_rejoins_them() {
         three
     );
 
-    s.remove_root(r).unwrap();
+    s.unregister_folder(r, None).unwrap();
     assert!(s.roots().unwrap().is_empty());
+    s.release_retired().unwrap();
     let count = |s: &Store| -> i64 {
         s.db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))
             .unwrap()
@@ -434,7 +435,8 @@ fn playlists_order_duplicates_and_queries() {
         s.unique_playlist_name(&title).unwrap(),
         format!("{} 2", "é".repeat(198))
     );
-    let copy = s.duplicate_playlist(p, "Set 2").unwrap();
+    let reserved = s.reserve_playlist_copy(p).unwrap();
+    let copy = s.duplicate_playlist(p, reserved).unwrap();
     s.rename_playlist(p, "Renamed").unwrap();
     assert_eq!(
         order(&s),
@@ -612,7 +614,7 @@ fn a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan() {
     assert!(is_canceled(&error));
     let mut remove = |p| {
         if matches!(p, Progress::Walking) {
-            newer.remove_root(id).unwrap();
+            newer.unregister_folder(id, None).unwrap();
         }
     };
     let error = index_root(&mut older, id, None, &|| true, &mut remove).unwrap_err();
@@ -928,7 +930,7 @@ fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
     assert_eq!(before.catalog_preview(), after.catalog_preview());
     assert_ne!(before.cover_revision(0), after.cover_revision(0));
 
-    store.remove_root(root).unwrap();
+    store.unregister_folder(root, None).unwrap();
     let detached = all(&store, Scope::Liked).remove(0);
     assert!(detached.source_root.is_none());
     fs::write(&path, frames).unwrap();
@@ -1329,7 +1331,7 @@ fn catalog_search_follows_cue_identity_and_catalog_edits() {
             .iter()
             .any(|h| h.target == Target::Track(track))
     );
-    s.remove_root(root).unwrap();
+    s.unregister_folder(root, None).unwrap();
     assert!(s.search_library("Deux", 5, 0).unwrap().hits.is_empty());
     assert_eq!(
         s.search_library("Two", 5, 0).unwrap().hits[0].target,
@@ -1828,106 +1830,81 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
 }
 
 #[test]
-fn catalog_pruning_preserves_images_authored_during_subject_enumeration() {
+fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::Result<()> {
     use crate::artwork::identity::{
-        Choices, Identity, Subject, Symbol, Tint,
-        store::{Ledger, ListedSubjects, prepare},
+        Choices, Subject,
+        store::{self as identity, Ledger, prepare},
     };
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::{sync::mpsc::sync_channel, thread, time::Duration};
-
-    let dir = tempfile::tempdir().unwrap();
+    use crate::editing::Direction::Undo;
+    let dir = tempfile::tempdir()?;
     let path = dir.path();
-    let library = path.join("library.sqlite3");
-    let mut writer = Store::open(&library).unwrap();
-    let deleted = writer.create_playlist("Deleted", &[]).unwrap();
-    let ledger = || Ledger::open(&path.join("identities.sqlite3"), path.join("Artwork")).unwrap();
-    let mut identities = ledger();
-    let star = Identity::Symbol {
-        symbol: Symbol::Star,
-        tint: Some(Tint::Blue),
-    };
-    identities
-        .set(Subject::Playlist(deleted), Some(&star))
-        .unwrap();
-    writer.delete_playlist(deleted).unwrap();
-
+    let database = path.join("library.sqlite3");
+    let mut a = Store::open(&database)?;
+    let lease = session::Session::open(&database)?;
+    let playlist = a.create_playlist("Restored", &[])?;
+    let orphan = a.create_playlist("Discarded", &[])?;
+    let (root, _) = a.register_folder(&path.join("music"))?;
+    let subjects = [Subject::Playlist(playlist), Subject::Collection(root.id)];
+    let ledger = || Ledger::open(&path.join("identities.sqlite3"), path.join("Artwork"));
     let source = path.join("chosen.png");
-    image::RgbImage::from_pixel(32, 32, image::Rgb([140, 50, 20]))
-        .save(&source)
-        .unwrap();
-    let prepared = prepare(&source).unwrap();
-    let reader = Store::open(&library).unwrap();
-    let (enumerated, start) = sync_channel(0);
-    let (published, resume) = sync_channel(0);
-    let mut gate = Some((enumerated, resume));
-    // Both enumerations have finished when the first sequence query is prepared.
-    reader
-        .db
-        .authorizer(Some(move |ctx: AuthContext<'_>| {
-            if matches!(
-                ctx.action,
-                AuthAction::Read {
-                    table_name: "sqlite_sequence",
-                    ..
-                }
-            ) && let Some((enumerated, resume)) = gate.take()
-            {
-                enumerated.send(()).unwrap();
-                resume.recv_timeout(Duration::from_secs(10)).unwrap();
-            }
-            Authorization::Allow
-        }))
-        .unwrap();
-
-    let (listing, playlist, collection, file, bytes) = thread::scope(|scope| {
-        let star = &star;
-        let publishing = scope.spawn(move || {
-            start.recv_timeout(Duration::from_secs(10)).unwrap();
-            let playlist = Subject::Playlist(writer.create_playlist("Concurrent", &[]).unwrap());
-            let collection = Subject::Collection(writer.add_root(&path.join("Music")).unwrap());
-            let mut other = ledger();
-            let (file, _) = other.adopt(playlist, &prepared).unwrap();
-            other.set(collection, Some(star)).unwrap();
-            let bytes = fs::read(path.join("Artwork").join(&file)).unwrap();
-            published.send(()).unwrap();
-            (playlist, collection, file, bytes)
+    image::RgbImage::new(8, 8).save(&source)?;
+    let picture = prepare(&source).unwrap();
+    let mut authored = ledger()?;
+    let (file, _) = authored.adopt(subjects[0], &picture)?;
+    authored.adopt(subjects[1], &picture)?;
+    authored.adopt(Subject::Playlist(orphan), &picture)?;
+    let bytes = fs::read(path.join("Artwork").join(&file))?;
+    let (_, deleted) = a.capture_playlist(Some(playlist), |s| {
+        s.delete_playlist(playlist)?;
+        Ok((playlist, ()))
+    })?;
+    a.unregister_folder(root.id, None)?;
+    a.delete_playlist(orphan)?;
+    let b = Handle::spawn(database);
+    assert!(gpui_kit::block_on(
+        b.call(|s| Ok(s.list_subjects()?.playlists.is_empty()))
+    )?);
+    let load = |b: &Handle| -> anyhow::Result<_> {
+        let handle = identity::Handle::spawn(b, "B".into(), Choices::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        handle.submit(move |l| {
+            let _ = tx.send(l.and_then(|l| l.load("B", &Choices::default())));
         });
-        let listing = reader.list_subjects().unwrap();
-        let (playlist, collection, file, bytes) = publishing.join().unwrap();
-        (listing, playlist, collection, file, bytes)
+        Ok((handle, rx.recv()??))
+    };
+    gpui_kit::block_on(b.when_alone(|_| -> anyhow::Result<()> {
+        panic!("a live peer can still restore the subject")
+    }))?;
+    a.replay(&deleted.unwrap(), Undo, |_| Ok(()))?;
+    a.restore_registration(&root)?;
+    drop((a, lease));
+    // B's old listing still says absent. The next startup maintenance on
+    // this writer must observe both restorations before pruning the orphan.
+    let (writer, after) = load(&b)?;
+    for subject in subjects {
+        assert_eq!(
+            after.get(subject).and_then(|i| i.image()),
+            Some(file.as_str())
+        );
+    }
+    assert!(after.get(Subject::Playlist(orphan)).is_none());
+    assert_eq!(fs::read(path.join("Artwork").join(file))?, bytes);
+    gpui_kit::block_on(b.call(move |s| s.delete_playlist(playlist)))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    writer.submit(move |ledger| {
+        let _ = tx.send(ledger.and_then(|l| l.set(Subject::Playlist(playlist), None)));
     });
-
-    let removed = identities
-        .prune_unlisted(&ListedSubjects::from(&listing))
-        .unwrap();
-    assert_eq!(removed, [Subject::Playlist(deleted)]);
-    let current = reader.list_subjects().unwrap();
     assert!(
-        current
-            .playlists
-            .iter()
-            .any(|p| Subject::Playlist(p.id) == playlist)
+        rx.recv()?.is_err(),
+        "a stale editor cannot reset a deleted subject's retained image"
     );
-    assert!(
-        current
-            .roots
-            .iter()
-            .any(|r| Subject::Collection(r.id) == collection)
-    );
-    assert!(
-        identities
-            .prune_unlisted(&ListedSubjects::from(&current))
-            .unwrap()
-            .is_empty()
-    );
-    let restored = ledger().load("test", &Choices::default()).unwrap();
     assert_eq!(
-        restored.get(playlist),
-        Some(&Identity::Image { file: file.clone() })
+        ledger()?
+            .load("check", &Choices::default())?
+            .get(subjects[0]),
+        after.get(subjects[0])
     );
-    assert_eq!(restored.get(collection), Some(&star));
-    assert_eq!(fs::read(path.join("Artwork").join(file)).unwrap(), bytes);
+    Ok(())
 }
 
 #[test]
@@ -1957,4 +1934,184 @@ fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_leng
     index(&mut store, root);
     assert_eq!(all(&store, scope)[0].id, whole.id);
     assert!(all(&store, Scope::Liked)[0].available);
+}
+
+#[test]
+fn playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes() -> anyhow::Result<()> {
+    use crate::editing::Direction::{Redo, Undo};
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join("library.sqlite3");
+    let mut store = Store::open(&path)?;
+    let root = store.add_root(&music)?;
+    index(&mut store, root);
+    let track = all(&store, Scope::Library(Some(root)))[0].id;
+    let id = store.create_playlist("Before", &[track; 4])?;
+    let original = store.entries(id)?;
+    let tail = original[3].0;
+    let (_, remove) = store.capture_playlist(Some(id), |s| {
+        s.remove_entries(id, &[tail])?;
+        Ok((id, ()))
+    })?;
+    let remove = remove.unwrap();
+    let mut peer = Store::open(&path)?;
+    let rival = peer.add_entries(id, &[track], None)?;
+    let peer_rows = peer.entries(id)?;
+    // Force the same timestamp as the removal, even across a clock tick.
+    peer.db.execute(
+        "UPDATE playlists SET modified_at=created_at WHERE id=?1",
+        [id],
+    )?;
+    assert!(store.replay(&remove, Undo, |_| Ok(())).is_err());
+    assert_eq!(peer.entries(id)?, peer_rows);
+    peer.remove_entries(id, &rival)?;
+    peer.rename_playlist(id, "Peer name")?;
+    store.replay(&remove, Undo, |_| Ok(()))?;
+    assert_eq!(peer.entries(id)?, original);
+    assert_eq!(peer.playlists()?[0].name, "Peer name");
+
+    let (_, moved) = store.capture_playlist(Some(id), |s| {
+        s.move_entries(id, &[original[2].0], Some(original[1].0))?;
+        Ok((id, ()))
+    })?;
+    let moved = moved.unwrap();
+    let new = peer.add_entries(id, &[track], Some(0))?[0];
+    store.replay(&moved, Undo, |_| Ok(()))?;
+    assert_eq!(
+        peer.entries(id)?,
+        [(new, track)]
+            .into_iter()
+            .chain(original.iter().copied())
+            .collect::<Vec<_>>()
+    );
+    store.replay(&moved, Redo, |_| Ok(()))?;
+    assert_eq!(
+        peer.entries(id)?,
+        vec![
+            (new, track),
+            original[0],
+            original[2],
+            original[1],
+            original[3]
+        ]
+    );
+    peer.db
+        .execute("UPDATE playlist_entries SET position=0 WHERE id=?1", [tail])?;
+    assert!(
+        store.replay(&moved, Undo, |_| Ok(())).is_err(),
+        "preexisting duplicate positions must be rejected"
+    );
+    Ok(())
+}
+
+#[test]
+fn retirement_preserves_tracks_for_a_peer_registration_awaiting_scan() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join("library.sqlite3");
+    let mut a = Store::open(&path)?;
+    let id = a.add_root(&music)?;
+    index(&mut a, id);
+    let track_ids = |s: &Store, id| {
+        all(s, Scope::Library(Some(id)))
+            .into_iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    };
+    let original = track_ids(&a, id);
+    a.unregister_folder(id, None)?;
+    let mut peer = Store::open(&path)?;
+    let replacement = peer.add_root(&music)?;
+    drop(peer);
+    a.release_retired()?;
+    index(&mut a, replacement);
+    assert_eq!(track_ids(&a, replacement), original);
+    Ok(())
+}
+
+#[test]
+fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow::Result<()> {
+    use super::edits::Domain;
+    use crate::editing::Direction::{Redo, Undo};
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join("library.sqlite3");
+    let mut store = Store::open(&path)?;
+    let (registration, _) = store.register_folder(&music)?;
+    index(&mut store, registration.id);
+    let rows = all(&store, Scope::Library(Some(registration.id)));
+    let (a, b) = (rows[0].id, rows[1].id);
+    let playlist = store.create_playlist("Working set", &[a, b, a])?;
+    let entries = store.entries(playlist)?;
+    let (_, deleted) = store.capture_playlist(Some(playlist), |s| {
+        s.delete_playlist(playlist)?;
+        Ok((playlist, ()))
+    })?;
+    let deleted = deleted.unwrap();
+    let mut external = Store::open(&path)?;
+    external.set_rating(&[a], 4)?;
+    store.replay(&deleted, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    let added = external.add_entries(playlist, &[b], None)?;
+    assert!(store.replay(&deleted, Redo, |_| Ok(())).is_err());
+    let mut survived = entries.clone();
+    survived.push((added[0], b));
+    assert_eq!(
+        store.entries(playlist)?,
+        survived,
+        "late parent conflict rolls every child deletion back"
+    );
+    external.remove_entries(playlist, &added)?;
+    let (_, removed) = store.capture_playlist(Some(playlist), |s| {
+        s.remove_entries(playlist, &[entries[0].0, entries[2].0])?;
+        Ok((playlist, ()))
+    })?;
+    let removed = removed.unwrap();
+    store.replay(&removed, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    store.replay(&removed, Redo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    assert_eq!(store.marks_for(&[a])?[0].2.rating, 4);
+    let (_, noop) = store.capture(Domain::Marks, |s| s.set_rating(&[a], 4))?;
+    assert!(noop.is_none());
+    let (_, both) = store.capture(Domain::Marks, |s| s.set_rating(&[a, b], 5))?;
+    external.set_rating(&[a], 2)?;
+    assert!(store.replay(&both.unwrap(), Undo, |_| Ok(())).is_err());
+    assert_eq!(
+        store
+            .marks_for(&[a, b])?
+            .iter()
+            .map(|m| m.2.rating)
+            .collect::<Vec<_>>(),
+        [2, 5]
+    );
+    assert!(
+        store
+            .capture_playlist(Some(playlist), |s| {
+                s.rename_playlist(playlist, "Discard")?;
+                Err::<(i64, ()), _>(anyhow::anyhow!("projection failed"))
+            })
+            .is_err()
+    );
+    assert_eq!(store.playlists()?[0].name, "Working set");
+    store.unregister_folder(registration.id, Some(&registration))?;
+    assert!(all(&store, Scope::Library(None)).is_empty());
+    store.restore_registration(&registration)?;
+    assert!(
+        all(&store, Scope::Library(Some(registration.id))).is_empty(),
+        "restoration awaits a fresh scan"
+    );
+    index(&mut store, registration.id);
+    assert_eq!(
+        all(&store, Scope::Library(Some(registration.id)))
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        rows.iter().map(|r| r.id).collect::<Vec<_>>()
+    );
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    Ok(())
 }

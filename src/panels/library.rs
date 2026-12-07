@@ -95,6 +95,7 @@ impl Render for SidebarDrag {
     }
 }
 /// A sidebar order a drop or a move produces.
+#[derive(Clone, PartialEq)]
 enum Reorder {
     Groups(bool),
     Collections(Vec<i64>),
@@ -329,6 +330,30 @@ impl LibraryPanel {
     }
 
     fn apply(&mut self, reorder: Reorder, cx: &mut Context<Self>) {
+        let before = self.order_for(&reorder);
+        let after = reorder.clone();
+        let panel = cx.weak_entity();
+        crate::editing::record(cx, "Reorder Sidebar", move |dir, _, cx| {
+            let (expected, target) = dir.values(&before, &after);
+            panel.update(cx, |p, cx| {
+                anyhow::ensure!(
+                    p.order_for(expected) == *expected,
+                    "The sidebar order has changed."
+                );
+                p.set_order(target.clone(), cx);
+                Ok(())
+            })?
+        });
+        self.set_order(reorder, cx);
+    }
+    fn order_for(&self, order: &Reorder) -> Reorder {
+        match order {
+            Reorder::Groups(_) => Reorder::Groups(self.state.playlists_first),
+            Reorder::Collections(_) => Reorder::Collections(self.state.collections.clone()),
+            Reorder::Playlists(_) => Reorder::Playlists(self.state.playlists.clone()),
+        }
+    }
+    fn set_order(&mut self, reorder: Reorder, cx: &mut Context<Self>) {
         match reorder {
             Reorder::Groups(first) => self.state.playlists_first = first,
             Reorder::Collections(ids) => self.state.collections = ids,

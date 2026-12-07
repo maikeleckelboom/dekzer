@@ -15,6 +15,7 @@ mod cue;
 mod diagnostics;
 mod disclosure;
 mod discovery;
+mod editing;
 mod folders;
 mod level_meter;
 mod levels;
@@ -34,6 +35,7 @@ mod playback_reader;
 mod player;
 mod profile;
 mod queue;
+mod queue_edits;
 extern crate release_structure as release;
 #[cfg(windows)]
 mod pointer_capture;

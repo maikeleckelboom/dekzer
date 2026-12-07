@@ -342,12 +342,12 @@ impl Panel {
                 let name = input.read(cx).value().trim().to_string();
                 pane.renaming = None;
                 // A name equal to the content's own title follows the content.
-                pane.name =
+                let name =
                     (!name.is_empty() && name != pane.content.title(cx).as_ref()).then_some(name);
+                pane.edit_name(name, cx);
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     pane.content.focus_handle(cx).focus(window, cx);
                 }
-                cx.emit(PanelRequest::Changed);
                 pane.refresh(cx);
             }
             _ => {}
@@ -367,10 +367,26 @@ impl Panel {
         }
     }
     pub fn reset_name(&mut self, cx: &mut Context<Self>) {
-        if self.name.take().is_some() {
-            cx.emit(PanelRequest::Changed);
-            self.refresh(cx);
+        self.edit_name(None, cx);
+    }
+    fn edit_name(&mut self, after: Option<String>, cx: &mut Context<Self>) {
+        if self.name == after {
+            return;
         }
+        let before = std::mem::replace(&mut self.name, after.clone());
+        let pane = cx.weak_entity();
+        crate::editing::record(cx, "Rename Tab", move |dir, _, cx| {
+            let (expected, target) = dir.values(&before, &after);
+            pane.update(cx, |p, cx| {
+                anyhow::ensure!(&p.name == expected, "The tab name has changed.");
+                p.name = target.clone();
+                cx.emit(PanelRequest::Changed);
+                p.refresh(cx);
+                Ok(())
+            })?
+        });
+        cx.emit(PanelRequest::Changed);
+        self.refresh(cx);
     }
     /// Instance operations shared by tab menus.
     pub fn menu(this: &Entity<Self>, menu: PopupMenu, cx: &mut App) -> PopupMenu {

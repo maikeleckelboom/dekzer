@@ -77,13 +77,18 @@ def stored(output):
 
 
 def published(output, playlist):
-    """Wait for a live reference and the matching file after replacement cleanup."""
+    """The committed choice and its published bytes, including during history retention."""
     choices, registered = rows(output, playlist)
     name = json.loads(choices.get(f"0:{playlist}", "{}")).get("file")
-    if name and registered == [name] and (output / "Artwork" / name).is_file():
-        digest = name.split("-")[0]
-        if stored(output) == [digest]:
-            return digest
+    if name and name in registered and (output / "Artwork" / name).is_file():
+        return name.split("-")[0]
+
+
+def playlist_state(output, playlist):
+    with sqlite3.connect((output / "library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+        return (db.execute("SELECT id,name FROM playlists WHERE id=?", (playlist,)).fetchone(),
+                db.execute("SELECT id,track_id,position,added_at FROM playlist_entries "
+                           "WHERE playlist_id=? ORDER BY position,id", (playlist,)).fetchall())
 
 
 def until(condition, timeout=15, message="condition"):
@@ -193,12 +198,12 @@ def journey(exe, library, name, output):
         assert key not in rows(output, playlist)[0]
         # An unreadable file is refused with a notice.
         choose(process, pictures["broken"])
-        time.sleep(0.8)
+        notice = "Cover choices could not be saved: That file could not be read as a PNG or JPEG image."
+        wait_for(process, notice, timeout=5)
         screenshot(hwnd, output / "unreadable.png")
-        results["unreadable_notice_exposed"] = present(
-            process, "That file could not be read as a PNG or JPEG image.")
+        results["unreadable_notice_exposed"] = True
         assert key not in rows(output, playlist)[0] and not stored(output)
-        # An image, then another: only the newer one is kept.
+        # Replace the visible image while the earlier choice remains recoverable.
         choose(process, pictures["red"])
         first = until(lambda: published(output, playlist), message="the first image")
         time.sleep(0.5)
@@ -216,7 +221,7 @@ def journey(exe, library, name, output):
         click_control(hwnd, wait_for(process, "Reset to Default")[1])
         time.sleep(6)
         choices, registered = rows(output, playlist)
-        assert json.loads(choices[key]) == {"kind": "artwork"} and not stored(output) and not registered, (choices, registered)
+        assert json.loads(choices[key]) == {"kind": "artwork"} and first in stored(output) and registered, (choices, registered)
         results["picker"] = dict(cancel=True, unreadable=True, replaced=True, superseded=True,
                                  reset_during_import=True)
 
@@ -233,7 +238,7 @@ def journey(exe, library, name, output):
         results["keyboard_during_playback"] = True
         click_control(hwnd, wait_for(process, "Image")[1])
         choose(process, pictures["red"])
-        until(lambda: stored(output), message="the kept image")
+        until(lambda: published(output, playlist) == first, message="the kept image")
         click_control(hwnd, wait_for(process, "Done")[1])
         time.sleep(1)
         screenshot(hwnd, output / "image-everywhere.png")
@@ -245,7 +250,8 @@ def journey(exe, library, name, output):
         press(hwnd, 0x1B)
         copy = until(lambda: [k for k, v in rows(output, playlist)[0].items()
                               if k != key and k.startswith("0:") and "image" in v], message="the copy's identity")
-        assert len(stored(output)) == 1
+        copy_id = int(copy[0].split(":")[1])
+        assert published(output, copy_id) == first
         results["duplicate_shares_image"] = True
     finally:
         close(process)
@@ -258,11 +264,28 @@ def journey(exe, library, name, output):
         time.sleep(1.5)
         screenshot(hwnd, output / "restart.png")
         copy_name = f"{name} Copy"
+        saved_copy = playlist_state(output, copy_id)
+        assert saved_copy[0] and saved_copy[1]
         right_click(hwnd, sidebar_row(hwnd, copy_name))
         click_control(hwnd, wait_for(process, "Delete Playlist…")[1])
         click_control(hwnd, wait_for(process, "Delete Playlist")[1])
-        until(lambda: copy[0] not in rows(output, playlist)[0], message="the copy's identity to go")
-        assert len(stored(output)) == 1, "the original's image was deleted with its copy"
+        until(lambda: playlist_state(output, copy_id) == (None, []), message="the copy to be deleted")
+        click_control(hwnd, wait_for(process, "Dekzer menu")[1])
+        click_control(hwnd, wait_for(process, "Undo Delete Playlist")[1])
+        until(lambda: playlist_state(output, copy_id) == saved_copy, message="the complete copy to return")
+        assert published(output, copy_id) == first
+        click_control(hwnd, wait_for(process, "Dekzer menu")[1])
+        click_control(hwnd, wait_for(process, "Redo Delete Playlist")[1])
+        until(lambda: playlist_state(output, copy_id) == (None, []), message="deletion to be reapplied")
+        assert published(output, playlist) == first
+        results["restored_copy_identity_and_entries"] = True
+    finally:
+        close(process)
+    process = launch(exe, output)
+    try:
+        wait_for(process, "Play Playlist", timeout=20)
+        until(lambda: copy[0] not in rows(output, playlist)[0], message="unlisted identity reclamation")
+        assert stored(output) == [first]
         results["restart_and_delete"] = True
     finally:
         close(process)

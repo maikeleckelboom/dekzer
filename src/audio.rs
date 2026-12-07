@@ -248,6 +248,15 @@ pub enum Command {
     ClearHistory,
     Shuffle(bool),
     Repeat(Repeat),
+    EditQueue(
+        Box<Command>,
+        async_channel::Sender<Result<Option<crate::queue_edits::QueueChange>>>,
+    ),
+    ReplayQueue(
+        Arc<crate::queue_edits::QueueChange>,
+        crate::editing::Direction,
+        async_channel::Sender<Result<()>>,
+    ),
     /// Bring back a saved queue, paused at the saved position.
     Restore(Box<Queue>, f64),
     Snapshot(mpsc::SyncSender<Option<crate::profile::SavedQueue>>),
@@ -256,6 +265,21 @@ pub enum Command {
 }
 
 impl Command {
+    pub(crate) fn queue_edit_label(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::PlayNext(_) => "Queue Next",
+            Self::Enqueue(_) => "Add to Queue",
+            Self::MoveUpcoming(..) | Self::ScheduleNext(_) => "Move Queue Entry",
+            Self::Remove(_) => "Remove from Queue",
+            Self::ClearUpcoming => "Clear Up Next",
+            Self::ClearHistory => "Clear Queue History",
+            Self::Repeat(_) => "Change Repeat",
+            Self::Shuffle(_) => "Change Shuffle",
+            Self::ContinueDisc(..) => "Continue Disc",
+            _ => return None,
+        })
+    }
+
     fn interrupts_preparation(&self) -> bool {
         self.supersedes_play()
             || matches!(
@@ -2075,53 +2099,28 @@ impl Engine {
             }
             Command::SeekTo(position) => self.seek_to(position)?,
             Command::SeekProgram(seek) => self.seek_program(&seek)?,
-            Command::PlayNext(tracks) => {
-                self.queue.play_next(&tracks);
-                self.revalidate();
+            Command::EditQueue(edit, reply) => {
+                let result = self.apply_queue_command(*edit, true);
+                let _ = reply.try_send(result);
             }
-            Command::Enqueue(tracks) => {
-                self.queue.add(&tracks);
-                self.revalidate();
-            }
-            Command::MoveUpcoming(id, before) => {
-                self.queue.move_upcoming(id, before);
-                self.revalidate();
-            }
-            Command::ScheduleNext(id) => {
-                self.queue.schedule_next(id);
-                self.revalidate();
-            }
-            Command::Remove(ids) => {
-                // The queue keeps the active occurrence, so its voice,
-                // position and listening occurrence continue unchanged.
-                if self.queue.remove(&ids) {
+            Command::ReplayQueue(edit, dir, reply) => {
+                let result = edit.apply(&mut self.queue, dir);
+                if result.is_ok() {
                     self.revalidate();
                 }
+                let _ = reply.try_send(result);
             }
-            Command::ContinueDisc(entry, program, context) => {
-                if self.queue.continue_disc(entry, &program, context) {
-                    self.revalidate();
-                }
-            }
-            Command::ClearUpcoming => {
-                if self.retry_next {
-                    self.retry_next = false;
-                    self.stop_voice();
-                }
-                self.queue.clear_upcoming();
-                self.revalidate();
-            }
-            Command::ClearHistory => {
-                self.queue.clear_history();
-                self.revalidate();
-            }
-            Command::Shuffle(on) => {
-                self.queue.set_shuffle(on);
-                self.revalidate();
-            }
-            Command::Repeat(r) => {
-                self.queue.set_repeat(r);
-                self.revalidate();
+            edit @ (Command::PlayNext(_)
+            | Command::Enqueue(_)
+            | Command::MoveUpcoming(..)
+            | Command::ScheduleNext(_)
+            | Command::Remove(_)
+            | Command::ContinueDisc(..)
+            | Command::ClearUpcoming
+            | Command::ClearHistory
+            | Command::Shuffle(_)
+            | Command::Repeat(_)) => {
+                self.apply_queue_command(edit, false)?;
             }
             Command::Snapshot(reply) => {
                 let snapshot =
@@ -2144,6 +2143,56 @@ impl Engine {
         }
         Ok(())
     }
+    fn apply_queue_command(
+        &mut self,
+        command: Command,
+        capture: bool,
+    ) -> Result<Option<crate::queue_edits::QueueChange>> {
+        let before = capture.then(|| self.queue.clone());
+        let clear_retry = self.retry_next && matches!(command, Command::ClearUpcoming);
+        match command {
+            Command::PlayNext(tracks) => {
+                self.queue.play_next(&tracks);
+            }
+            Command::Enqueue(tracks) => {
+                self.queue.add(&tracks);
+            }
+            Command::MoveUpcoming(id, before) => self.queue.move_upcoming(id, before),
+            Command::ScheduleNext(id) => self.queue.schedule_next(id),
+            Command::Remove(ids) => {
+                if !self.queue.remove(&ids) {
+                    return Ok(None);
+                }
+            }
+            Command::ContinueDisc(entry, program, context) => {
+                if !self.queue.continue_disc(entry, &program, context) {
+                    return Ok(None);
+                }
+            }
+            Command::ClearUpcoming => self.queue.clear_upcoming(),
+            Command::ClearHistory => self.queue.clear_history(),
+            Command::Shuffle(on) => self.queue.set_shuffle(on),
+            Command::Repeat(mode) => self.queue.set_repeat(mode),
+            _ => anyhow::bail!("Expected a queue edit"),
+        }
+        let mut delta = None;
+        if let Some(before) = before {
+            match crate::queue_edits::QueueChange::between(&before, &self.queue) {
+                Ok(change) => delta = change,
+                Err(e) => {
+                    self.queue = before;
+                    return Err(e);
+                }
+            }
+        }
+        if clear_retry {
+            self.retry_next = false;
+            self.stop_voice();
+        }
+        self.revalidate();
+        Ok(delta)
+    }
+
     /// Validates the destination, then reconciles the queue and commits the
     /// seek as one transport operation. A stale or changed destination is
     /// rejected before the queue changes.

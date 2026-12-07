@@ -63,6 +63,7 @@ struct QueueState {
 
 struct Client {
     mailbox: Arc<Mailbox>,
+    session: Arc<std::sync::OnceLock<super::session::Session>>,
     path: PathBuf,
 }
 
@@ -78,15 +79,34 @@ pub struct Handle(Arc<Client>);
 
 impl Handle {
     pub fn spawn(path: PathBuf) -> Self {
+        Self::spawn_with_session(path, Default::default())
+    }
+    /// Independent worker connections share the lifetime of their workspace.
+    pub fn independent(&self) -> Self {
+        Self::spawn_with_session(self.0.path.clone(), self.0.session.clone())
+    }
+    fn spawn_with_session(
+        path: PathBuf,
+        session: Arc<std::sync::OnceLock<super::session::Session>>,
+    ) -> Self {
         let mailbox = Arc::new(Mailbox::default());
         let client = Self(Arc::new(Client {
+            session: session.clone(),
             mailbox: mailbox.clone(),
             path: path.clone(),
         }));
         std::thread::Builder::new()
             .name("dekzer-library".into())
             .spawn(move || {
-                let open = || Store::open(&path).map_err(|e| format!("{e:#}"));
+                let open = || -> Result<Store, String> {
+                    let store = Store::open(&path).map_err(|e| format!("{e:#}"))?;
+                    if session.get().is_none() {
+                        let lease =
+                            super::session::Session::open(&path).map_err(|e| format!("{e:#}"))?;
+                        let _ = session.set(lease);
+                    }
+                    Ok(store)
+                };
                 let mut store = open();
                 let mut opened_at = std::time::Instant::now();
                 loop {
@@ -122,6 +142,23 @@ impl Handle {
     {
         self.submit(None, move |store| {
             f(store.map_err(|e| anyhow!("The library is unavailable: {e}"))?)
+        })
+    }
+
+    pub fn when_alone<T, F>(
+        &self,
+        maintenance: F,
+    ) -> impl Future<Output = Result<Option<T>>> + use<T, F>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    {
+        let session = self.0.session.clone();
+        self.call(move |s| {
+            session
+                .get()
+                .expect("open writer session")
+                .when_alone(|| maintenance(s))
         })
     }
 

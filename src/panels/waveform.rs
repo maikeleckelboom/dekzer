@@ -420,6 +420,15 @@ struct Waveform {
 }
 
 impl Waveform {
+    fn apply_axis(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_press(window, cx);
+        self.settings = settings;
+        self.displayed.borrow_mut().take();
+        self.layout.set(None);
+        cx.emit(SettingsChanged);
+        cx.notify();
+    }
+
     fn new(
         services: &Services,
         settings: Settings,
@@ -1271,17 +1280,25 @@ impl Render for Waveform {
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, window, cx| {
                                 let _ = panel.update(cx, |panel, cx| {
-                                    panel.cancel_press(window, cx);
+                                    let before = panel.settings;
+                                    let mut after = before;
                                     if vertical {
-                                        panel.settings.vertical = !panel.settings.vertical;
+                                        after.vertical = !after.vertical;
                                     } else {
-                                        panel.settings.reverse_time_axis =
-                                            !panel.settings.reverse_time_axis;
+                                        after.reverse_time_axis = !after.reverse_time_axis;
                                     }
-                                    panel.displayed.borrow_mut().take();
-                                    panel.layout.set(None);
-                                    cx.emit(SettingsChanged);
-                                    cx.notify();
+                                    let owner = cx.weak_entity();
+                                    crate::editing::record(
+                                        cx,
+                                        "Change Waveform Axis",
+                                        move |dir, w, cx| {
+                                            owner.update(cx, |p, cx| {
+                                                p.apply_axis(*dir.values(&before, &after).1, w, cx)
+                                            })?;
+                                            Ok(())
+                                        },
+                                    );
+                                    panel.apply_axis(after, window, cx);
                                 });
                             },
                         ));

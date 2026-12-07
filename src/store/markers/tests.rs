@@ -13,15 +13,17 @@ fn program(track: Track) -> Result<Program> {
 fn create(store: &mut Store, p: &Program, index: usize, frame: usize) -> Result<()> {
     let rows = store.program_markers(p, &|| true)?;
     let binding = rows.segments[index].as_ref().context("missing binding")?;
-    store.edit_marker(
-        &p.segments[index],
-        binding,
-        MarkerEdit::Create {
-            frame,
-            label: Some(("Break".into(), 0x4267AF)),
-        },
-        &|| true,
-    )
+    store
+        .edit_marker(
+            &p.segments[index],
+            binding,
+            MarkerEdit::Create {
+                frame,
+                label: Some(("Break".into(), 0x4267AF)),
+            },
+            &|| true,
+        )
+        .map(|_| ())
 }
 
 #[test]
@@ -111,13 +113,35 @@ fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner()
     create(&mut store, &p, 1, 450)?;
     let restored = store.program_markers(&p, &|| true)?;
     assert_eq!(restored.markers[0].marker, edited);
-    store.edit_marker(
+    let removed = store.edit_marker(
         &p.segments[1],
         restored.segments[1].as_ref().unwrap(),
-        MarkerEdit::Remove { expected: edited },
+        MarkerEdit::Remove {
+            expected: edited.clone(),
+        },
         &|| true,
     )?;
+    let removed = removed.unwrap();
     assert_eq!(store.program_markers(&p, &|| true)?.markers.len(), 2);
+    removed.replay(&mut store, crate::editing::Direction::Undo)?;
+    let saved = store
+        .markers_for_track(edited.track_id)?
+        .into_iter()
+        .find(|m| m.id == edited.id)
+        .unwrap();
+    assert_eq!(
+        (saved.frame, saved.name.as_str(), saved.color),
+        (edited.frame, "Return", edited.color)
+    );
+    assert!(saved.revision > edited.revision);
+    removed.replay(&mut store, crate::editing::Direction::Redo)?;
+    assert_eq!(store.program_markers(&p, &|| true)?.markers.len(), 2);
+    fs::write(&sheet, cue.replace("00:00:01", "00:00:02"))?;
+    assert!(
+        removed
+            .replay(&mut store, crate::editing::Direction::Undo)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -194,7 +218,7 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     );
     scan(&mut store)?;
     assert!(store.program_markers(&p, &|| true)?.markers.is_empty());
-    store.remove_root(root)?;
+    store.unregister_folder(root, None)?;
     assert_eq!(
         store.markers_for_track(owner)?,
         std::slice::from_ref(marker)
@@ -326,12 +350,14 @@ fn cues_added_out_of_order_take_their_chronological_numbers() -> Result<()> {
     let mut store = Store::open(&dir.path().join("trial/library.sqlite3"))?;
     let add = |store: &mut Store, frame| -> Result<()> {
         let rows = store.program_markers(&p, &|| true)?;
-        store.edit_marker(
-            &p.segments[0],
-            rows.segments[0].as_ref().context("missing binding")?,
-            MarkerEdit::Create { frame, label: None },
-            &|| true,
-        )
+        store
+            .edit_marker(
+                &p.segments[0],
+                rows.segments[0].as_ref().context("missing binding")?,
+                MarkerEdit::Create { frame, label: None },
+                &|| true,
+            )
+            .map(|_| ())
     };
     // After, before and between the first cue.
     for frame in [60000, 10000, 30000] {

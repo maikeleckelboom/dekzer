@@ -1,7 +1,14 @@
 //! Ordered personal playlists. Each occurrence has its own entry ID.
 use super::{EntryId, Playlist, PlaylistId, Store, TrackId, now};
 use anyhow::{Result, ensure};
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, params};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Occurrence {
+    pub id: EntryId,
+    pub track: TrackId,
+    pub added: i64,
+}
 
 impl Store {
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
@@ -41,14 +48,20 @@ impl Store {
         })
     }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
+        self.create_playlist_with_id(None, name, tracks)
+    }
+    fn create_playlist_with_id(
+        &mut self,
+        id: Option<PlaylistId>,
+        name: &str,
+        tracks: &[TrackId],
+    ) -> Result<PlaylistId> {
         let name = clean_name(name)?;
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         let at = now();
         tx.execute(
-            "INSERT INTO playlists(name, created_at, modified_at) VALUES(?1, ?2, ?2)",
-            params![name, at],
+            "INSERT INTO playlists(id,name, created_at, modified_at) VALUES(?3,?1, ?2, ?2)",
+            params![name, at, id],
         )?;
         let id = tx.last_insert_rowid();
         insert_entries(&tx, id, tracks, 0)?;
@@ -57,32 +70,72 @@ impl Store {
     }
     pub fn rename_playlist(&mut self, id: PlaylistId, name: &str) -> Result<()> {
         let changed = self.db.execute(
-            "UPDATE playlists SET name = ?2, modified_at = ?3 WHERE id = ?1",
+            "UPDATE playlists SET name = ?2, modified_at = CASE WHEN name = ?2 THEN modified_at ELSE ?3 END WHERE id = ?1",
             params![id, clean_name(name)?, now()],
         )?;
         ensure!(changed == 1, "The playlist no longer exists");
         Ok(())
     }
     pub fn delete_playlist(&mut self, id: PlaylistId) -> Result<()> {
-        self.db
-            .execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+        ensure!(
+            self.db
+                .execute("DELETE FROM playlists WHERE id = ?1", [id])?
+                == 1,
+            "The playlist no longer exists"
+        );
         Ok(())
     }
-    pub fn duplicate_playlist(&mut self, id: PlaylistId, name: &str) -> Result<PlaylistId> {
+    /// Reserve an AUTOINCREMENT ID durably before publishing across the
+    /// identity and catalog databases. A failed copy can leave a gap only.
+    pub(crate) fn reserve_playlist_copy(&self, source: PlaylistId) -> Result<PlaylistId> {
+        ensure!(
+            self.db.is_autocommit(),
+            "A playlist copy needs a durable ID reservation"
+        );
+        Ok(self.db.query_row("UPDATE sqlite_sequence SET seq=seq+1 WHERE name='playlists' AND seq<9223372036854775807
+             AND EXISTS (SELECT 1 FROM playlists WHERE id=?1) RETURNING seq",[source],|r|r.get(0))?)
+    }
+    pub fn duplicate_playlist(&mut self, id: PlaylistId, copy: PlaylistId) -> Result<PlaylistId> {
+        let source: String =
+            self.db
+                .query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {
+                    row.get(0)
+                })?;
+        let name = self.unique_playlist_name(&format!("{source} Copy"))?;
         let tracks: Vec<TrackId> = self
             .entries(id)?
             .into_iter()
             .map(|(_, track)| track)
             .collect();
-        self.create_playlist(name, &tracks)
+        self.create_playlist_with_id(Some(copy), &name, &tracks)
     }
     /// Entry ids and their tracks, in playlist order.
     pub fn entries(&self, id: PlaylistId) -> Result<Vec<(EntryId, TrackId)>> {
+        Ok(self
+            .playlist_occurrences(id)?
+            .into_iter()
+            .map(|e| (e.id, e.track))
+            .collect())
+    }
+
+    pub(super) fn playlist_occurrences(&self, id: PlaylistId) -> Result<Vec<Occurrence>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT id, track_id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id",
+            "SELECT id,track_id,added_at,position FROM playlist_entries WHERE playlist_id=?1 ORDER BY position,id"
         )?;
-        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut rows = stmt.query([id])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            ensure!(
+                row.get::<_, i64>(3)? == entries.len() as i64,
+                "The playlist has invalid occurrence positions."
+            );
+            entries.push(Occurrence {
+                id: row.get(0)?,
+                track: row.get(1)?,
+                added: row.get(2)?,
+            });
+        }
+        Ok(entries)
     }
     /// Inserts tracks at `at` (the end by default). A track may occur in a
     /// playlist more than once.
@@ -92,9 +145,7 @@ impl Store {
         tracks: &[TrackId],
         at: Option<usize>,
     ) -> Result<Vec<EntryId>> {
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         let Some(at) = at else {
             let first: i64 = tx.query_row("SELECT coalesce(max(position) + 1, 0) FROM playlist_entries WHERE playlist_id = ?1", [id], |r| r.get(0))?;
             let added = insert_entries(&tx, id, tracks, first.try_into()?)?;
@@ -111,19 +162,22 @@ impl Store {
         Ok(new)
     }
     pub fn remove_entries(&mut self, id: PlaylistId, entries: &[EntryId]) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         {
             let mut delete = tx.prepare_cached(
                 "DELETE FROM playlist_entries WHERE playlist_id = ?1 AND id = ?2",
             )?;
             for e in entries {
-                delete.execute(params![id, e])?;
+                ensure!(
+                    delete.execute(params![id, e])? == 1,
+                    "The playlist selection changed."
+                );
             }
         }
-        let order = ordered_entries(&tx, id)?;
-        renumber(&tx, id, &order)?;
+        if !entries.is_empty() {
+            let order = ordered_entries(&tx, id)?;
+            renumber(&tx, id, &order)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -135,9 +189,7 @@ impl Store {
         entries: &[EntryId],
         before_entry: Option<EntryId>,
     ) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         let order = ordered_entries(&tx, id)?;
         let entries: std::collections::HashSet<_> = entries.iter().copied().collect();
         let to = match before_entry {
@@ -148,6 +200,7 @@ impl Store {
             None => order.len(),
         };
         let before = order[..to].iter().filter(|e| entries.contains(e)).count();
+        let original = order.clone();
         let (moving, mut rest): (Vec<EntryId>, Vec<EntryId>) =
             order.into_iter().partition(|e| entries.contains(e));
         ensure!(
@@ -156,7 +209,9 @@ impl Store {
         );
         let at = to - before;
         rest.splice(at..at, moving);
-        renumber(&tx, id, &rest)?;
+        if rest != original {
+            renumber(&tx, id, &rest)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -190,7 +245,7 @@ fn clean_name(name: &str) -> Result<String> {
     Ok(name.chars().take(MAX_NAME_LENGTH).collect())
 }
 
-fn ordered_entries(tx: &Transaction, id: PlaylistId) -> Result<Vec<EntryId>> {
+fn ordered_entries(tx: &Connection, id: PlaylistId) -> Result<Vec<EntryId>> {
     let mut stmt = tx.prepare_cached(
         "SELECT id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id",
     )?;
@@ -199,7 +254,7 @@ fn ordered_entries(tx: &Transaction, id: PlaylistId) -> Result<Vec<EntryId>> {
 }
 
 fn insert_entries(
-    tx: &Transaction,
+    tx: &Connection,
     id: PlaylistId,
     tracks: &[TrackId],
     first: usize,
@@ -222,7 +277,7 @@ fn insert_entries(
     Ok(ids)
 }
 
-fn renumber(tx: &Transaction, id: PlaylistId, order: &[EntryId]) -> Result<()> {
+fn renumber(tx: &Connection, id: PlaylistId, order: &[EntryId]) -> Result<()> {
     let mut update = tx.prepare_cached(
         "UPDATE playlist_entries SET position = ?3 WHERE playlist_id = ?1 AND id = ?2 AND position != ?3",
     )?;

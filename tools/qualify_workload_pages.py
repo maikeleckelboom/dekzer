@@ -20,6 +20,19 @@ def journey(exe, output):
     app = launch(exe, output, config)
     try:
         wait_for(app, "Analyze Library", timeout=60, role="Button")
+        settings = output / "analysis-settings.json"
+        def saved_limit():
+            return json.loads(settings.read_text()).get("limits", {}).get("storage_bytes") if settings.exists() else None
+        click(app, "Change the storage limit")
+        click(app, "5 GB", role="MenuItem")
+        until(lambda: saved_limit() == 5 << 30, message="the saved analysis limit")
+        click(app, "Dekzer menu")
+        click(app, "Undo Change Analysis Storage Limit")
+        until(lambda: saved_limit() is None, message="the unlimited setting")
+        click(app, "Dekzer menu")
+        click(app, "Redo Change Analysis Storage Limit")
+        until(lambda: saved_limit() == 5 << 30, message="the restored limit")
+
     finally:
         close(app)
 
@@ -41,7 +54,7 @@ def journey(exe, output):
                 db.execute("INSERT INTO request_labels VALUES(?,?)", (request, name))
 
     app = launch(exe, output)
-    report = {}
+    report = {"storage_limit_undo_redo": True}
     try:
         hwnd, _ = wait_for(app, "25 paused", timeout=60)
         report["dpi"] = ctypes.windll.user32.GetDpiForWindow(hwnd)

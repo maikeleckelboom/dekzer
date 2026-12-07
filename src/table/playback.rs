@@ -17,7 +17,8 @@ pub(crate) fn play_library(
         .read(cx)
         .listening_list(list, chosen, ticket.clone(), generation, cx);
     let catalog = catalog.clone();
-    let sender = player.read(cx).sender();
+    let player = player.clone();
+    let intent = crate::editing::begin(cx);
     cx.spawn(async move |cx| {
         let result = pending.await;
         if !ticket.is_current(generation) {
@@ -25,7 +26,9 @@ pub(crate) fn play_library(
         }
         let notice = match result {
             Ok((tracks, start, skipped)) => {
-                match sender.play_if_current(command(tracks, start), generation) {
+                match player.update(cx, |p, cx| {
+                    p.resolved_command(command(tracks, start), intent, Some(generation), cx)
+                }) {
                     Ok(true) if skipped > 0 => {
                         Some(format!("{skipped} unavailable queue entries omitted."))
                     }

@@ -130,14 +130,14 @@ pub struct Queue {
     pub current: Option<usize>,
     /// History can remain when the last current entry is removed.
     #[serde(skip_serializing_if = "is_zero")]
-    idle_history: usize,
+    pub(crate) idle_history: usize,
     pub shuffle: bool,
     pub repeat: Repeat,
     /// The list that started this sequence. Manual additions can mix sources.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// The order of upcoming entries before shuffle was switched on.
-    unshuffled: Arc<Vec<u64>>,
+    pub(crate) unshuffled: Arc<Vec<u64>>,
     next_id: u64,
     #[serde(skip)]
     pub revision: u64,
@@ -708,6 +708,35 @@ mod tests {
         assert_eq!(q.current, Some(1));
         assert_eq!(q.history().len(), 1);
         assert_eq!(q.upcoming().len(), 4);
+    }
+
+    #[test]
+    fn queue_edit_preserves_progression_and_refuses_a_consumed_occurrence() {
+        use crate::{
+            editing::Direction::{Redo, Undo},
+            queue_edits::QueueChange,
+        };
+        let mut q = Queue::default();
+        q.replace(
+            [file("one"), file("two"), file("three")]
+                .into_iter()
+                .collect(),
+            0,
+        );
+        let before = q.clone();
+        q.add(&[file("four")].into_iter().collect());
+        let added = q.entries[3].id;
+        let change = QueueChange::between(&before, &q).unwrap().unwrap();
+        q.set_current(Some(1));
+        change.apply(&mut q, Undo).unwrap();
+        assert_eq!(titles(&q), ["one", "two", "three"]);
+        assert_eq!(q.current, Some(1));
+        change.apply(&mut q, Redo).unwrap();
+        assert_eq!(q.entries[3].id, added);
+        q.set_current(Some(3));
+        assert!(change.apply(&mut q, Undo).is_err());
+        assert_eq!(q.current_entry().unwrap().id, added);
+        assert!(QueueChange::between(&q, &q).unwrap().is_none());
     }
 
     #[test]

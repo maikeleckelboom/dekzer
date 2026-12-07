@@ -305,18 +305,86 @@ pub enum WorkloadAction {
     StorageLimit(u64),
 }
 
-pub fn workload(action: WorkloadAction, cx: &App) -> Task<Result<()>> {
-    command(cx, move |host, c, _| {
-        match action {
-            WorkloadAction::Pause(value) => c.set_paused(value)?,
-            WorkloadAction::Parallel(value) => c.set_parallel(value)?,
-            WorkloadAction::StorageLimit(bytes) => {
-                c.set_storage_budget_with(bytes, || {
-                    super::persist_storage_limit(&host.0.profile, bytes)
-                })?;
-            }
+pub fn workload(action: WorkloadAction, cx: &mut App) -> Task<Result<()>> {
+    match action {
+        WorkloadAction::Pause(value) => command(cx, move |host, coordinator, _| {
+            coordinator.set_paused(value)?;
+            host.wake_resolver();
+            Ok(())
+        }),
+        WorkloadAction::Parallel(value) => edit_policy(
+            value,
+            "Change Analysis Execution Mode",
+            cx,
+            |_, coordinator, expected, target| coordinator.change_parallel(expected, target),
+        ),
+        WorkloadAction::StorageLimit(value) => edit_policy(
+            value,
+            "Change Analysis Storage Limit",
+            cx,
+            |host, coordinator, expected, target| {
+                coordinator.change_storage_budget(expected, target, |before| {
+                    ensure!(
+                        super::limits(&host.0.profile)?.storage_bytes == before,
+                        "The saved analysis storage limit changed."
+                    );
+                    super::persist_storage_limit(&host.0.profile, target)
+                })
+            },
+        ),
+    }
+}
+
+#[derive(Default)]
+struct PolicyWrites(crate::editing::WriteOrder);
+impl gpui::Global for PolicyWrites {}
+
+fn edit_policy<T: Copy + PartialEq + Send + 'static>(
+    value: T,
+    label: &'static str,
+    cx: &mut App,
+    apply: fn(&AnalysisHost, &Coordinator, Option<T>, T) -> Result<T>,
+) -> Task<Result<()>> {
+    let submit = move |expected, target, cx: &mut App| {
+        let host = cx.try_global::<AnalysisHost>().cloned();
+        let executor = cx.background_executor().clone();
+        cx.default_global::<PolicyWrites>()
+            .0
+            .submit(&executor, move || {
+                let host = host.context("Analysis storage is unavailable")?;
+                ensure!(
+                    host.0.active.load(Ordering::Acquire),
+                    "Analysis is shutting down"
+                );
+                let result = apply(&host, host.coordinator()?, expected, target);
+                if result.is_ok() {
+                    host.wake_resolver();
+                }
+                host.command_finished();
+                result
+            })
+    };
+    let intent = crate::editing::begin(cx);
+    let work = submit(None, value, cx);
+    cx.spawn(async move |_| {
+        let result = work.await;
+        intent.observe(&result);
+        let before = result?;
+        if before != value {
+            intent.commit(label, 0, move |dir, window, cx, replay| {
+                let (expected, target) = dir.values(&before, &value);
+                let work = submit(Some(*expected), *target, cx);
+                window
+                    .spawn(cx, async move |cx| {
+                        let result = work.await;
+                        let _ = cx.update(|window, cx| match result {
+                            Ok(_) => replay.complete(),
+                            Err(error) => crate::editing::notify(window, format!("{error:#}"), cx),
+                        });
+                    })
+                    .detach();
+            });
         }
-        host.wake_resolver();
         Ok(())
     })
 }

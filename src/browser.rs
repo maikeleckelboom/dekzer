@@ -1010,7 +1010,30 @@ impl Browser {
         if self.folder_scope().is_none_or(|current| current == include) {
             return;
         }
+        let before = self.prefs.subfolders.clone();
         self.prefs.set_subfolders(path, include);
+        let after = self.prefs.subfolders.clone();
+        let browser = cx.weak_entity();
+        crate::editing::record(cx, "Change Subfolder View", move |dir, w, cx| {
+            let (expected, to) = dir.values(&before, &after);
+            browser.update(cx, |b, cx| {
+                anyhow::ensure!(
+                    &b.prefs.subfolders == expected,
+                    "Folder preferences have changed."
+                );
+                b.prefs.subfolders = to.clone();
+                if let Location::Folder(path) = &b.location {
+                    let include = b.prefs.includes_subfolders(path);
+                    if include != b.subfolders {
+                        b.subfolders = include;
+                        b.reload(w, cx);
+                    }
+                }
+                cx.emit(ViewChanged);
+                cx.notify();
+                Ok(())
+            })?
+        });
         self.subfolders = include;
         self.reload(window, cx);
         cx.emit(ViewChanged);
@@ -1031,6 +1054,16 @@ impl Browser {
         if self.grouping().is_none_or(|current| current == grouped) {
             return;
         }
+        let browser = cx.weak_entity();
+        crate::editing::record(cx, "Group Tracks by Release", move |dir, _, cx| {
+            browser.update(cx, |b, cx| {
+                b.apply_grouped(*dir.values(&!grouped, &grouped).1, cx)
+            })?;
+            Ok(())
+        });
+        self.apply_grouped(grouped, cx);
+    }
+    fn apply_grouped(&mut self, grouped: bool, cx: &mut Context<Self>) {
         self.prefs.grouped = grouped;
         self.filter(cx);
         cx.emit(ViewChanged);

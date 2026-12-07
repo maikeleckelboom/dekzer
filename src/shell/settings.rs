@@ -25,6 +25,13 @@ type Shortcut = (&'static str, fn() -> Box<dyn Action>);
 /// The shortcuts the Keyboard page lists, by group.
 const SHORTCUTS: &[(&str, &[Shortcut])] = &[
     (
+        "Editing",
+        &[
+            ("Undo", || Box::new(UndoEdit)),
+            ("Redo", || Box::new(RedoEdit)),
+        ],
+    ),
+    (
         "Playback",
         &[
             ("Play or Pause", || Box::new(PlayPause)),
@@ -200,7 +207,7 @@ impl SettingsView {
                 }),
             )
             .description(
-                "Returns every panel to where Dekzer first places it. Undo Layout Change in the Dekzer menu brings yours back.",
+                "Returns every panel to where Dekzer first places it. Choose Undo Restore Default Layout in the Dekzer menu to bring yours back.",
             )
             .keywords(["reset", "panels", "docks", "arrangement"]),
         );
@@ -222,6 +229,23 @@ impl SettingsView {
                 },
                 move |close_to_tray, cx| {
                     let _ = write.update(cx, |s, cx| {
+                        if s.prefs.close_to_tray == close_to_tray {
+                            return;
+                        }
+                        let owner = cx.weak_entity();
+                        crate::editing::record(cx, "Change Close to Tray", move |dir, _, cx| {
+                            let value = if dir == crate::editing::Direction::Redo {
+                                close_to_tray
+                            } else {
+                                !close_to_tray
+                            };
+                            owner.update(cx, |s, cx| {
+                                s.prefs.close_to_tray = value;
+                                s.schedule_save(cx);
+                                cx.notify();
+                            })?;
+                            Ok(())
+                        });
                         s.prefs.close_to_tray = close_to_tray;
                         s.schedule_save(cx);
                         cx.notify();

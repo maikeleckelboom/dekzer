@@ -76,7 +76,11 @@ impl ArtworkPanel {
                         w,
                         cx,
                     ),
-                    ViewerEvent::Associate(association) => panel.associate(*association, cx),
+                    ViewerEvent::Associate(association) => {
+                        let before = panel.association_state(cx);
+                        panel.associate(*association, cx);
+                        panel.record_association(before, cx);
+                    }
                     ViewerEvent::Examined => {
                         if panel.association == Association::Following {
                             panel.associate(Association::Exploring, cx);
@@ -103,15 +107,54 @@ impl ArtworkPanel {
 
     /// Keep a release the listener chose, starting at an image. A release
     /// already shown keeps its pixels and turns to that image.
-    pub(crate) fn pin(&mut self, pin: Pin, cx: &mut Context<Self>) {
+    pub(crate) fn pin(&mut self, pin: Pin, reused: bool, cx: &mut Context<Self>) {
+        let before = self.association_state(cx);
         if self.shows(&pin.subject, cx) {
             self.associate(Association::Pinned, cx);
             if let Some(path) = &pin.path {
                 self.viewer.update(cx, |v, cx| v.reveal_path(path, cx));
             }
+        } else {
+            self.keep(pin, Association::Pinned, cx);
+        }
+        // A newly opened panel already belongs to one structural transaction.
+        if reused {
+            self.record_association(before, cx);
+        }
+    }
+
+    fn association_state(&self, cx: &App) -> (Association, Option<Pin>) {
+        let pin = match self.association {
+            Association::Following => None,
+            _ => self.viewer.read(cx).kept_pin(),
+        };
+        (self.association, pin)
+    }
+
+    fn record_association(&self, before: (Association, Option<Pin>), cx: &mut Context<Self>) {
+        let after = self.association_state(cx);
+        let same = |a: &(Association, Option<Pin>), b: &(Association, Option<Pin>)| {
+            a.0 == b.0 && a.1.as_ref().map(|p| &p.subject) == b.1.as_ref().map(|p| &p.subject)
+        };
+        if same(&before, &after) {
             return;
         }
-        self.keep(pin, Association::Pinned, cx);
+        let panel = cx.weak_entity();
+        crate::editing::record(cx, "Change Artwork Association", move |dir, _, cx| {
+            let (expected, target) = dir.values(&before, &after);
+            panel.update(cx, |p, cx| {
+                anyhow::ensure!(
+                    same(&p.association_state(cx), expected),
+                    "The artwork panel is showing another release."
+                );
+                match &target.1 {
+                    Some(pin) if !p.shows(&pin.subject, cx) => p.keep(pin.clone(), target.0, cx),
+                    _ => p.associate(target.0, cx),
+                }
+                p.viewer.update(cx, |_, cx| cx.emit(ViewerEvent::Changed));
+                Ok(())
+            })?
+        });
     }
 
     fn keep(&mut self, pin: Pin, association: Association, cx: &mut Context<Self>) {
@@ -179,7 +222,7 @@ impl ArtworkPanel {
 
     fn settings(&self, cx: &App) -> Settings {
         let viewer = self.viewer.read(cx);
-        let kept = viewer.pin();
+        let kept = viewer.kept_pin();
         Settings {
             pinned: kept
                 .clone()

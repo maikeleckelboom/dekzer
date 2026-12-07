@@ -174,6 +174,7 @@ pub enum PlayerEvent {
     MarkersChanged,
     /// Accepted cue writes or a cold cue activation started or settled.
     CueActivity,
+    CueCreated(i64),
     ShowCuePoints,
     EditCuePoint(
         Box<(
@@ -238,6 +239,7 @@ pub struct NowPlaying {
 }
 
 pub struct Player {
+    queue_submission: u64,
     pub spectra: crate::spectrum_worker::Hub,
     pub can_start: bool,
     pub play_request: crate::store::Ticket,
@@ -370,6 +372,7 @@ impl Player {
             generation: 0,
             view_trace: Default::default(),
             program: None,
+            queue_submission: 0,
             segment: None,
             shapes: vec![],
             unavailable: None,
@@ -388,10 +391,86 @@ impl Player {
             && self.queue.upcoming().is_empty()
         {
             cx.emit(PlayerEvent::PlaySelection);
+        } else if let Some(label) = c.queue_edit_label() {
+            let intent = crate::editing::begin(cx);
+            if let Err(error) = self.submit_queue_edit(c, label, intent, None, cx) {
+                cx.emit(PlayerEvent::Notice(error.to_string()));
+            }
         } else if let Err(e) = self.transport.send(c, self.status.entry) {
             self.status.error = Some(e.to_string());
             cx.notify();
         }
+    }
+    pub(crate) fn resolved_command(
+        &mut self,
+        c: Command,
+        intent: crate::editing::Intent,
+        generation: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        if let Some(label) = c.queue_edit_label() {
+            self.submit_queue_edit(c, label, intent, generation, cx)
+        } else if let Some(generation) = generation {
+            self.sender().play_if_current(c, generation)
+        } else {
+            self.sender().send(c)?;
+            Ok(true)
+        }
+    }
+    fn submit_queue_edit(
+        &mut self,
+        c: Command,
+        label: &'static str,
+        mut intent: crate::editing::Intent,
+        generation: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        intent.submitted_after(&mut self.queue_submission);
+        let (tx, rx) = async_channel::bounded(1);
+        let sender = self.sender();
+        let command = Command::EditQueue(Box::new(c), tx);
+        if let Some(generation) = generation {
+            if !sender.play_if_current(command, generation)? {
+                return Ok(false);
+            }
+        } else {
+            sender.send(command)?;
+        }
+        cx.spawn(async move |player, cx| {
+            let result = rx
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("The queue writer stopped.")));
+            intent.observe(&result);
+            match result {
+                Ok(Some(change)) => {
+                    let change = Arc::new(change);
+                    intent.commit(label, change.bytes, move |dir, window, cx, replay| {
+                        let (tx, rx) = async_channel::bounded(1);
+                        if let Err(e) = sender.send(Command::ReplayQueue(change.clone(), dir, tx)) {
+                            crate::editing::notify(window, e.to_string(), cx);
+                            return;
+                        }
+                        window
+                            .spawn(cx, async move |cx| {
+                                let result =
+                                    rx.recv().await.map_err(anyhow::Error::from).and_then(|r| r);
+                                let _ = cx.update(|w, cx| match result {
+                                    Ok(()) => replay.complete(),
+                                    Err(e) => crate::editing::notify(w, e.to_string(), cx),
+                                });
+                            })
+                            .detach();
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = player.update(cx, |_, cx| cx.emit(PlayerEvent::Notice(e.to_string())));
+                }
+            }
+        })
+        .detach();
+        Ok(true)
     }
     /// The volume to remember: muting is temporary.
     pub fn saved_volume(&self, cx: &App) -> f32 {
@@ -458,7 +537,17 @@ impl Player {
         if self.full_cd == full {
             return;
         }
-        self.set_perspective(full, cx);
+        let player = cx.weak_entity();
+        crate::editing::record(cx, "Change Timeline Scope", move |dir, _, cx| {
+            player.update(cx, |p, cx| {
+                p.apply_full_program(*dir.values(&!full, &full).1, cx)
+            })?;
+            Ok(())
+        });
+        self.apply_full_program(full, cx);
+    }
+    fn apply_full_program(&mut self, full: bool, cx: &mut Context<Self>) {
+        self.apply_perspective(full, cx);
         if self.full_cd != full {
             self.full_cd = full;
             cx.notify();
@@ -494,6 +583,16 @@ impl Player {
         if self.timeline == timeline {
             return;
         }
+        let before = self.timeline;
+        let player = cx.weak_entity();
+        crate::editing::record(cx, "Change Player Timeline", move |dir, _, cx| {
+            let (_, to) = dir.values(&before, &timeline);
+            player.update(cx, |p, cx| p.apply_timeline(*to, cx))?;
+            Ok(())
+        });
+        self.apply_timeline(timeline, cx);
+    }
+    fn apply_timeline(&mut self, timeline: Timeline, cx: &mut Context<Self>) {
         self.timeline = timeline;
         self.scrub = None;
         if timeline == Timeline::Slider {

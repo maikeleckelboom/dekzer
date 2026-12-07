@@ -13,7 +13,7 @@ The default layout places Library and Files on the left, Music Browser in the mi
 - **Tabs and splits.** Every group shows its tabs. Drag a tab to another strip to group panels, or to a panel edge to split them. `Ctrl+\` and `Ctrl+Shift+\` split the focused panel to the right or downward. The tab menu holds the instance's own commands.
 - **Opening and closing.** Workspace opens new panels in the center. Use a group’s **Add Panel** or a dock’s **Open a Panel Here** to choose its destination. **Reopen Closed Panel** restores the saved instance beside surviving companions or in its saved region. Closing all panels leaves **Open a Panel** above the player.
 - **Queue.** Press Alt+Q or choose **Workspace → Panels → Queue** to show Queue wherever it is docked. The right title-bar button and Ctrl+Alt+Right show or hide the right sidebar with its current tabs.
-- **Restoration.** The profile saves the dock arrangement, sidebar visibility, player height, browser history, table preferences and visualization settings. **Undo Layout Change** restores the preceding arrangement during the session.
+- **Restoration.** The profile saves the dock arrangement, sidebar visibility, player height, browser history, table preferences and visualization settings. The application menu offers descriptive Undo and Redo actions for workspace edits throughout the session. [Transactional editing](transactional-editing.md)
 
 ### Adding music by dragging
 

@@ -853,10 +853,21 @@ impl Browser {
         h_flex()
             .id("browser-bar")
             .on_action(cx.listener(|b, _: &ToggleSingleColumn, _, cx| {
-                b.prefs.release_layout = match b.prefs.release_layout {
+                let before = b.prefs.release_layout;
+                let after = match before {
                     ReleaseLayout::Automatic => ReleaseLayout::Single,
                     ReleaseLayout::Single => ReleaseLayout::Automatic,
                 };
+                b.prefs.release_layout = after;
+                let browser = cx.weak_entity();
+                crate::editing::record(cx, "Change Release Columns", move |dir, _, cx| {
+                    browser.update(cx, |b, cx| {
+                        b.prefs.release_layout = *dir.values(&before, &after).1;
+                        cx.emit(crate::browser::ViewChanged);
+                        cx.notify();
+                    })?;
+                    Ok(())
+                });
                 cx.emit(crate::browser::ViewChanged);
                 cx.notify();
             }))

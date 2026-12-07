@@ -120,13 +120,15 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
                 digest,
             },
         };
-        gallery.commit(
-            &EditRequest {
-                binding: gallery.binding.clone().unwrap(),
-                change,
-            },
-            &|| true,
-        )
+        gallery
+            .commit(
+                &EditRequest {
+                    binding: gallery.binding.clone().unwrap(),
+                    change,
+                },
+                &|| true,
+            )
+            .map(|_| ())
     };
     commit(
         first,
@@ -249,13 +251,14 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
             )
             .is_err()
     );
-    commit(
+    let cover_edit = commit(
         &gallery,
         Change::SetCover {
             path: b.into(),
             digest: digest.clone(),
         },
     )?;
+    let cover_edit = cover_edit.unwrap();
     assert_eq!(store.artwork_revision()?, 3);
     let plan = super::super::cover::album_plan(
         &store,
@@ -276,7 +279,34 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     assert!(cover.render(128, &|| true, Some(&mut cache)).is_some());
     let disc = open(OwnerKind::Disc)?;
     assert!(disc.assets.iter().all(|asset| asset.edit.is_none()));
+    cover_edit.apply(crate::editing::Direction::Undo)?;
+    assert!(
+        !open(OwnerKind::Release)?
+            .assets
+            .iter()
+            .any(|a| a.edit.as_ref().is_some_and(|e| e.is_cover))
+    );
+    cover_edit.apply(crate::editing::Direction::Redo)?;
+    assert!(
+        cover.render(128, &|| true, Some(&mut cache)).is_none(),
+        "replay invalidated the old publication"
+    );
+    let new_plan = super::super::cover::album_plan(
+        &store,
+        &db,
+        member,
+        super::super::cover::View::Disc,
+        0,
+        &|| true,
+    )?;
+    let [cover] = new_plan.explicit.as_slice() else {
+        panic!("Missing restored cover")
+    };
     fs::write(album.join(b), png(220))?;
+    assert!(
+        cover_edit.apply(crate::editing::Direction::Undo).is_err(),
+        "reversing a cover still needs its restored role and order to match the verified image"
+    );
     let replaced = open(OwnerKind::Release)?;
     assert_eq!(replaced.detached_edits.len(), 1);
     assert_eq!(replaced.detached_edits[0].state, PinState::Changed);

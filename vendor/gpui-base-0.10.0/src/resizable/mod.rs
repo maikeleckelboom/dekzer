@@ -37,6 +37,7 @@ pub struct ResizableState {
     panels: Vec<ResizablePanelState>,
     sizes: Vec<Pixels>,
     drag: Option<DividerDrag>,
+    pub(crate) resize_origin: Option<Vec<Pixels>>,
     /// Dock preferences are flex weights; layout applies them at the current group size.
     proportional: bool,
     bounds: Bounds<Pixels>,
@@ -49,6 +50,7 @@ impl Default for ResizableState {
             panels: vec![],
             sizes: vec![],
             drag: None,
+            resize_origin: None,
             proportional: false,
             bounds: Bounds::default(),
         }
@@ -301,6 +303,9 @@ impl ResizableState {
     }
 
     fn begin_resize(&mut self, left: usize, pointer: Pixels) {
+        if self.proportional && self.drag.is_none() {
+            self.resize_origin = Some(self.preferred_sizes());
+        }
         self.drag = DividerDrag::new(left, pointer, self);
     }
 

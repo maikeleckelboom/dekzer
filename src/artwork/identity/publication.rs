@@ -44,7 +44,7 @@ impl Publications {
         edit: Edit,
     ) -> (
         u64,
-        impl FnOnce(&mut store::Ledger) -> anyhow::Result<Identity> + Send + use<>,
+        impl FnOnce(&mut store::Ledger) -> anyhow::Result<store::ChoiceChange> + Send + use<>,
     ) {
         let requested = match &edit {
             Edit::Choose(choice) => Some(choice.clone()),
@@ -64,10 +64,7 @@ impl Publications {
         pending.requested = requested;
         pending.cancel_image = cancel_image.clone();
         let write = move |ledger: &mut store::Ledger| match edit {
-            Edit::Choose(choice) => {
-                ledger.set(subject, Some(&choice))?;
-                Ok(choice)
-            }
+            Edit::Choose(choice) => ledger.choose(subject, choice, None, true),
             Edit::Import(path) => {
                 let canceled = || {
                     cancel_image
@@ -82,8 +79,9 @@ impl Publications {
                     })?
                 };
                 anyhow::ensure!(!canceled(), "Image choice superseded");
-                let (file, _) = ledger.adopt(subject, &prepared)?;
-                Ok(Identity::Image { file })
+                ledger
+                    .import(subject, &prepared, true)
+                    .map(|(change, _)| change)
             }
         };
         (self.serial, write)
@@ -109,6 +107,7 @@ impl Publications {
         }
     }
 
+    #[cfg(test)]
     pub fn forget(&mut self, subject: Subject) {
         if let Some(mut pending) = self.pending.remove(&subject) {
             pending.cancel();
@@ -154,7 +153,7 @@ mod tests {
         let mut visible = Choices::default();
         for fail_reset in [false, true] {
             let (import, publish) = writes.begin(subject, Edit::Import(picture.clone()));
-            let committed = publish(&mut ledger)?;
+            let committed = publish(&mut ledger)?.after;
             assert_eq!(visible.get(subject), None);
             let (reset, write) = writes.begin(subject, Edit::Choose(subject.default_identity()));
             assert!(
@@ -170,7 +169,12 @@ mod tests {
                 )?;
             }
             let ack = writes
-                .acknowledge(subject, reset, write(&mut ledger), &mut visible)
+                .acknowledge(
+                    subject,
+                    reset,
+                    write(&mut ledger).map(|e| e.after),
+                    &mut visible,
+                )
                 .unwrap();
             assert_eq!(ack.is_err(), fail_reset);
             assert_eq!(visible.get(subject), fail_reset.then_some(&committed));
@@ -194,12 +198,22 @@ mod tests {
         };
         let (first, write) = writes.begin(subject, Edit::Choose(star.clone()));
         writes
-            .acknowledge(subject, first, write(&mut ledger), &mut visible)
+            .acknowledge(
+                subject,
+                first,
+                write(&mut ledger).map(|e| e.after),
+                &mut visible,
+            )
             .unwrap()?;
         let (bad, import) = writes.begin(subject, Edit::Import(dir.path().join("missing.png")));
         assert!(
             writes
-                .acknowledge(subject, bad, import(&mut ledger), &mut visible)
+                .acknowledge(
+                    subject,
+                    bad,
+                    import(&mut ledger).map(|e| e.after),
+                    &mut visible
+                )
                 .unwrap()
                 .is_err()
         );
@@ -213,7 +227,12 @@ mod tests {
         let (failed, publish) = writes.begin(subject, Edit::Import(valid));
         assert!(
             writes
-                .acknowledge(subject, failed, publish(&mut ledger), &mut visible)
+                .acknowledge(
+                    subject,
+                    failed,
+                    publish(&mut ledger).map(|e| e.after),
+                    &mut visible
+                )
                 .unwrap()
                 .is_err()
         );
@@ -221,7 +240,12 @@ mod tests {
         let (bad, change) = writes.begin(subject, Edit::Choose(Identity::ReleaseCovers));
         assert!(
             writes
-                .acknowledge(subject, bad, change(&mut ledger), &mut visible)
+                .acknowledge(
+                    subject,
+                    bad,
+                    change(&mut ledger).map(|e| e.after),
+                    &mut visible
+                )
                 .unwrap()
                 .is_err()
         );
@@ -233,10 +257,15 @@ mod tests {
         writes.committed(to, committed, &mut visible);
         assert_eq!(visible.get(to), None);
         writes.forget(to);
-        ledger.prune(&[to], &[], &[])?;
+        ledger.prune(&[to], &Default::default(), &[])?;
         assert!(
             writes
-                .acknowledge(to, pending, prepare(&mut ledger), &mut visible)
+                .acknowledge(
+                    to,
+                    pending,
+                    prepare(&mut ledger).map(|e| e.after),
+                    &mut visible
+                )
                 .is_none()
         );
         assert_eq!(visible, ledger.load("restart", &Choices::default())?);

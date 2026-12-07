@@ -16,9 +16,9 @@
 //! Rebuildable analysis (parsed sheets, tags, waveform peaks) stays in
 //! [`crate::cache`]. Deleting that cache never touches this database.
 use crate::library::Track;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use media_core::{AudioRevision, ContainerRevision, VerifiedSource};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -31,15 +31,19 @@ pub mod artwork;
 pub(crate) use artwork::{PictureSource, PictureSources};
 pub(crate) mod artwork_edits;
 mod artwork_owners;
+pub(crate) mod edits;
 mod identity;
 mod index;
 pub mod listening;
 pub(crate) mod markers;
 pub(crate) mod musical_owners;
+mod playlist_edits;
 mod playlists;
 pub mod query;
+pub(crate) mod registrations;
 mod schema;
 pub mod search;
+pub(crate) mod session;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -276,11 +280,10 @@ pub struct SubjectBounds {
     pub collections: i64,
 }
 
-/// The catalog rows and the issued IDs used to identify deleted subjects.
+/// Collections and playlists from a single catalog read transaction.
 pub struct SubjectListing {
     pub roots: Vec<Root>,
     pub playlists: Vec<Playlist>,
-    pub bounds: SubjectBounds,
 }
 
 pub struct Store {
@@ -331,10 +334,54 @@ impl Store {
         let listing = SubjectListing {
             roots: self.roots()?,
             playlists: self.playlists()?,
-            bounds: self.subject_bounds()?,
         };
         snapshot.commit()?;
         Ok(listing)
+    }
+
+    pub(crate) fn require_subject(&self, subject: crate::artwork::identity::Subject) -> Result<()> {
+        use crate::artwork::identity::Subject;
+        let (table, id) = match subject {
+            Subject::Playlist(id) => ("playlists", id),
+            Subject::Collection(id) => ("roots", id),
+        };
+        anyhow::ensure!(
+            self.db
+                .prepare_cached(&format!("SELECT 1 FROM {table} WHERE id=?1"))?
+                .exists([id])?,
+            "This library item is unavailable."
+        );
+        Ok(())
+    }
+
+    /// Keep the catalog writer reservation until the identity store commits
+    /// its decision. Stable IDs can reappear below the allocation watermark.
+    pub(crate) fn with_subject_ids<T>(
+        &self,
+        visit: impl FnOnce(
+            std::collections::HashSet<crate::artwork::identity::Subject>,
+            SubjectBounds,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        use crate::artwork::identity::Subject;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let mut live = std::collections::HashSet::new();
+        for (table, playlist) in [("playlists", true), ("roots", false)] {
+            let mut query = tx.prepare(&format!("SELECT id FROM {table}"))?;
+            for id in query.query_map([], |r| r.get(0))? {
+                live.insert(if playlist {
+                    Subject::Playlist(id?)
+                } else {
+                    Subject::Collection(id?)
+                });
+            }
+        }
+        let result = visit(live, self.subject_bounds()?)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     // Registered collections
@@ -371,64 +418,6 @@ impl Store {
         Ok(())
     }
 
-    /// Registers a folder. Collections may not overlap.
-    pub fn add_root(&mut self, path: &Path) -> Result<RootId> {
-        let text = path
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("{} has an unsupported name", path.display()))?;
-        let key = path_key(path);
-        let inside = |outer: &str, inner: &str| {
-            inner
-                .strip_prefix(outer)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
-                || outer.ends_with(['\\', '/']) && inner.starts_with(outer)
-        };
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let registrations = {
-            let mut stmt = tx.prepare("SELECT path_key, name FROM roots")?;
-            stmt.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for (other, name) in registrations {
-            if inside(&other, &key) {
-                bail!(
-                    "{} is already in the library as part of {}",
-                    path.display(),
-                    name
-                );
-            }
-            if inside(&key, &other) {
-                bail!("{} contains the collection {}", path.display(), name);
-            }
-        }
-        tx.execute(
-            "INSERT INTO roots(path, path_key, name, added_at) VALUES(?1, ?2, ?3, ?4)",
-            params![text, key, crate::library::display_name(path), now()],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.commit()?;
-        Ok(id)
-    }
-    /// Forgets a collection. Files on disk are untouched. Tracks the listener
-    /// liked, rated or added to a playlist stay, detached, and return to the
-    /// collection if its folder is added again.
-    pub fn remove_root(&mut self, id: RootId) -> Result<()> {
-        let tx = Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;
-        self.remember_listening_releases(&tx, id)?;
-        tx.execute("DELETE FROM release_discs WHERE album_id IN (SELECT id FROM albums WHERE root_id = ?1)", [id])?;
-        tx.execute("UPDATE tracks SET root_id = NULL WHERE root_id = ?1", [id])?;
-        tx.execute("UPDATE files SET root_id = NULL WHERE root_id = ?1", [id])?;
-        tx.execute("UPDATE albums SET root_id = NULL WHERE root_id = ?1", [id])?;
-        tx.execute("DELETE FROM roots WHERE id = ?1", [id])?;
-        collect_garbage(&tx)?;
-        tx.commit()?;
-        Ok(())
-    }
-
     // Likes and ratings
 
     pub fn marks(&self) -> Result<Vec<TrackMark>> {
@@ -460,9 +449,7 @@ impl Store {
         self.change_likes(ids, None)
     }
     fn change_likes(&mut self, ids: &[TrackId], requested: Option<bool>) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         let liked = match requested {
             Some(liked) => liked,
             None => {
@@ -498,13 +485,11 @@ impl Store {
     /// Sets 1 to 5 stars, or clears the rating with 0.
     pub fn set_rating(&mut self, ids: &[TrackId], stars: u8) -> Result<()> {
         ensure!(stars <= 5, "A rating has at most five stars");
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.savepoint()?;
         {
             let mut rate = tx.prepare_cached(
                 "INSERT INTO ratings(track_id, stars, rated_at) VALUES(?1, ?2, ?3)
-                 ON CONFLICT(track_id) DO UPDATE SET stars = excluded.stars, rated_at = excluded.rated_at",
+                 ON CONFLICT(track_id) DO UPDATE SET stars = excluded.stars, rated_at = excluded.rated_at WHERE ratings.stars != excluded.stars",
             )?;
             let mut clear = tx.prepare_cached("DELETE FROM ratings WHERE track_id = ?1")?;
             let at = now();
@@ -537,7 +522,7 @@ impl Store {
         for t in tracks {
             let locator = Locator::of(t);
             if checked.insert(locator.anchor.clone()) {
-                index::adopt(&mut self.db, t, &mut touched, &|| true)?;
+                index::adopt(&self.db, t, &mut touched, &|| true)?;
             }
             ids.push(self.find(&locator)?.with_context(|| {
                 format!(
@@ -597,24 +582,6 @@ fn configure(db: &Connection) -> Result<()> {
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = FULL;
          PRAGMA foreign_keys = ON;",
-    )?;
-    Ok(())
-}
-
-/// Removes detached rows nothing refers to. Tracks with likes, ratings or
-/// playlist entries always stay.
-fn collect_garbage(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(
-        "DELETE FROM tracks WHERE root_id IS NULL AND id NOT IN (
-             SELECT track_id FROM likes UNION SELECT track_id FROM ratings
-             UNION SELECT track_id FROM playlist_entries
-             UNION SELECT track_id FROM musical_markers
-             UNION SELECT track_id FROM listening_totals
-             UNION SELECT track_id FROM listening_release_evidence);
-         DELETE FROM files WHERE root_id IS NULL AND id NOT IN (
-             SELECT anchor FROM tracks UNION SELECT source FROM tracks);
-         DELETE FROM albums WHERE id NOT IN (
-             SELECT album_id FROM tracks WHERE album_id IS NOT NULL);",
     )?;
     Ok(())
 }

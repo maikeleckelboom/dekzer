@@ -667,7 +667,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
         Output::SpectralSummary,
         &|| true,
     )?;
-    f.store.remove_root(f.root)?;
+    f.store.unregister_folder(f.root, None)?;
     c.set_pressure(false);
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     while c.status(pending)?.unavailable == 0 {
@@ -777,7 +777,7 @@ fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result
         &analysis_core::Target::bind(&copy, None, Default::default())?,
     )?;
     c.set_paused(true)?;
-    f.store.remove_root(second)?;
+    f.store.unregister_folder(second, None)?;
     c.set_pressure(false);
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     while !lease.withdrawn()? {

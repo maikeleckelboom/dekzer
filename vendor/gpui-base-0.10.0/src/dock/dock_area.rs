@@ -45,6 +45,21 @@ pub enum DockEvent {
     DragDrop { item: AnyDrag, target: DropTarget },
 }
 
+/// A completed user sizing gesture. Programmatic restoration emits only LayoutChanged.
+#[derive(Clone)]
+pub enum DockResize {
+    Split {
+        region: DockPlacement,
+        node: NodeId,
+        before: Vec<Pixels>,
+        after: Vec<Pixels>,
+    },
+    Sidebar {
+        side: DockPlacement,
+        before: (Pixels, bool),
+        after: (Pixels, bool),
+    },
+}
 /// What fills the whole area, when something does.
 ///
 /// A zoom names a *container*, never the panel inside it. The old dock zoomed
@@ -110,6 +125,7 @@ pub struct DockArea {
     splits: HashMap<NodeId, CachedSplit>,
     panels: HashMap<PanelId, Arc<dyn PanelView>>,
 
+    sidebar_resize: Option<(DockPlacement, Pixels, bool)>,
     locked: bool,
     zoomed: Option<Zoomed>,
     focus_handle: FocusHandle,
@@ -142,6 +158,7 @@ impl DockArea {
             groups: HashMap::new(),
             splits: HashMap::new(),
             panels: HashMap::new(),
+            sidebar_resize: None,
             locked: false,
             zoomed: None,
             focus_handle: cx.focus_handle(),
@@ -908,6 +925,11 @@ impl DockArea {
         ))
     }
 
+    /// Live geometry without serializing panel content.
+    pub fn measured_layout(&self, region: DockPlacement, cx: &App) -> Option<PaneTree> {
+        self.layout(region).map(|tree| self.resolved_tree(tree, cx))
+    }
+
     fn resolved_tree(&self, tree: &PaneTree, cx: &App) -> PaneTree {
         let mut tree = tree.clone();
         self.resolve_sizes(tree.root_mut(), cx);
@@ -1146,6 +1168,17 @@ impl DockArea {
                     return;
                 };
                 if tree.set_sizes(node, sizes.clone()).changed() {
+                    if let Some(before) = state.update(cx, |s, _| s.resize_origin.take()) {
+                        let after = sizes.iter().flatten().copied().collect::<Vec<_>>();
+                        if before != after {
+                            cx.emit(DockResize::Split {
+                                region,
+                                node,
+                                before,
+                                after,
+                            });
+                        }
+                    }
                     cx.emit(DockEvent::LayoutChanged);
                 }
                 // The state is where these came from, so the next reconcile
@@ -1331,6 +1364,8 @@ impl DockArea {
         let Some(pane) = self.docks.get_mut(&placement) else {
             return;
         };
+        self.sidebar_resize
+            .get_or_insert((placement, pane.dock.size(), pane.dock.is_open()));
         let was_open = pane.dock.is_open();
         if placement == DockPlacement::Bottom && pane.dock.is_collapsible() && size < PANEL_MIN_SIZE
         {
@@ -1359,17 +1394,28 @@ impl DockArea {
         let Some(pane) = self.docks.get_mut(&placement) else {
             return;
         };
-        let Some(size) = pane.dock.live_size() else {
-            return;
-        };
-        pane.dock.set_live_size(None);
-
-        let open = size >= (strip + PANEL_MIN_SIZE) / 2.;
-        if open {
-            pane.dock.set_size(PANEL_MIN_SIZE);
-        }
-        if pane.dock.is_open() != open {
+        let mut reconcile = false;
+        if let Some(size) = pane.dock.live_size() {
+            pane.dock.set_live_size(None);
+            let open = size >= (strip + PANEL_MIN_SIZE) / 2.;
+            if open {
+                pane.dock.set_size(PANEL_MIN_SIZE);
+            }
+            reconcile = pane.dock.is_open() != open;
             pane.dock.set_open(open);
+        }
+        let after = (pane.dock.size(), pane.dock.is_open());
+        if let Some((side, size, open)) = self.sidebar_resize.take()
+            && side == placement
+            && (size, open) != after
+        {
+            cx.emit(DockResize::Sidebar {
+                side,
+                before: (size, open),
+                after,
+            });
+        }
+        if reconcile {
             self.reconcile(window, cx);
         }
         cx.notify();
@@ -1578,6 +1624,7 @@ impl DockArea {
 }
 
 impl EventEmitter<DockEvent> for DockArea {}
+impl EventEmitter<DockResize> for DockArea {}
 
 impl Focusable for DockArea {
     fn focus_handle(&self, _: &App) -> FocusHandle {
