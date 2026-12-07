@@ -195,6 +195,10 @@ pub struct AlbumRow {
     pub duration: f64,
     pub complete: bool,
     pub format: String,
+    /// The size of the audio files the disc plays, each counted once. Not
+    /// known when a file also plays in another disc, as one CUE image
+    /// shared by two can, since its size belongs to neither alone.
+    pub source_bytes: Option<u64>,
     /// Its place in a release of several discs.
     pub release: Option<AlbumRelease>,
 }
@@ -1372,7 +1376,14 @@ impl Store {
                     JOIN albums member ON member.id = sibling.album_id
                     WHERE sibling.first_id = d.first_id
                     HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
-                ) END
+                ) END,
+                (SELECT CASE WHEN max(shared.id) IS NULL THEN total(f.size) END
+                    FROM files f
+                    LEFT JOIN tracks shared ON shared.source = f.id AND shared.present = 1
+                        AND shared.album_id IS NOT al.id
+                    WHERE f.id IN (
+                        SELECT ch.source FROM tracks ch WHERE ch.album_id = al.id AND ch.present = 1
+                    ))
              FROM tracks t JOIN albums al ON al.id = t.album_id
              LEFT JOIN release_discs d ON d.album_id = al.id
              {family_join}
@@ -1411,6 +1422,7 @@ impl Store {
                 duration: r.get(5)?,
                 complete: r.get(6)?,
                 format: r.get(7)?,
+                source_bytes: r.get::<_, Option<f64>>(19)?.map(|bytes| bytes as u64),
                 release: if matches!(albums, Albums::TreeFolders(..)) {
                     None
                 } else {

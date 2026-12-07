@@ -1094,7 +1094,26 @@ const PLAYLIST_PADDING: f32 = 16.;
 const PLAYLIST_HEADER_ROOM: f32 = 460.;
 const PAGE_EDGE: f32 = 4. + size::INSET;
 /// A release's title beside its tracks.
-const SIDE_TITLE: f32 = 20.;
+/// A page at least this wide leads its tracks with larger artwork.
+const STACKED_WIDE: f32 = 520.;
+
+/// Says a release's encoding is lossless, as its format establishes. It
+/// says nothing about the audio's history before that encoding.
+fn lossless_badge(m: &crate::theme::Materials) -> Div {
+    div()
+        .flex_shrink_0()
+        .h(px(16.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(m.control_line)
+        .text_size(px(size::label() - 1.))
+        .line_height(px(14.))
+        .text_color(m.text_muted)
+        .child("Lossless")
+}
 
 fn playlist_header_height(compact: bool) -> f32 {
     if compact {
@@ -1316,12 +1335,14 @@ impl Browser {
         let empty = delegate.is_empty();
         let m = *materials(cx);
         let width = f32::from(width);
-        let edge = side.unwrap_or_else(|| (width * 0.22).round().clamp(72., 132.));
+        // Fixed sizes rather than shares of the page, so resizing the
+        // window moves nothing in the identity until its layout changes.
+        let edge = side.unwrap_or(if width >= STACKED_WIDE { 128. } else { 96. });
         let side = side.is_some();
         let title_size = if side {
-            SIDE_TITLE
+            size::release_title()
         } else {
-            (width * 0.06).clamp(size::title() + 2., size::release_title())
+            size::page_title()
         };
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
@@ -1359,9 +1380,24 @@ impl Browser {
             discs.iter().map(|d| d.duration()).sum(),
             discs.iter().all(|d| d.is_complete()),
         )];
-        if discs.iter().all(|d| d.format() == first.format()) {
-            holds.push(first.format().to_owned());
-        }
+        // What the audio is, as the library already knows it: the format,
+        // lossless where every disc's encoding is so by definition, and the
+        // size of its files, each counted once.
+        let format =
+            if discs.iter().all(|d| d.format() == first.format()) && first.format() != "Mixed" {
+                first.format().to_owned()
+            } else {
+                "Mixed formats".to_owned()
+            };
+        let lossless = discs
+            .iter()
+            .all(|d| crate::library::lossless_format(d.format()));
+        let bytes = discs.iter().map(|d| d.source_bytes()).sum::<Option<u64>>();
+        let technical = [Some(format), bytes.map(crate::library::byte_size)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  \u{b7}  ");
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
@@ -1486,7 +1522,7 @@ impl Browser {
         }
         let info = v_flex()
             .min_w_0()
-            .gap(px(2.))
+            .gap(px(4.))
             .child(name)
             .when(!credit.is_empty(), |d| {
                 d.child(
@@ -1496,24 +1532,38 @@ impl Browser {
                         .line_height(px(20.))
                         .child(credit),
                 )
-            })
+            });
+        // What the release holds and what its audio is: footnotes to the
+        // identity, quiet enough to leave the artwork and title in front.
+        let fact = |text: String| {
+            div()
+                .min_w_0()
+                .text_size(px(size::label()))
+                .line_height(px(16.))
+                .text_color(m.text_faint)
+                .font_features(crate::theme::number_features())
+                .child(text)
+        };
+        let facts = v_flex()
+            .min_w_0()
+            .gap(px(2.))
+            .child(fact(holds.join("  \u{b7}  ")))
             .child(
-                div()
+                h_flex()
                     .min_w_0()
-                    .text_size(px(size::label()))
-                    .line_height(px(16.))
-                    .text_color(m.text_faint)
-                    .font_features(crate::theme::number_features())
-                    .child(holds.join("  \u{b7}  ")),
+                    .gap(px(size::GAP))
+                    .items_center()
+                    .when(lossless, |d| d.child(lossless_badge(&m)))
+                    .child(fact(technical)),
             );
         let content = if side {
             // The CDs are chosen at the head of the tracks, beside this.
             v_flex()
                 .w_full()
-                .gap(px(size::INSET))
                 .when(edge > 0., |d| d.child(artwork))
-                .child(info)
-                .child(actions)
+                .child(info.pt(px(if edge > 0. { 20. } else { 0. })))
+                .child(actions.pt(px(16.)))
+                .child(facts.pt(px(20.)))
         } else {
             // Above the tracks the CDs are chosen just before them, where
             // their titles begin.
@@ -1535,9 +1585,9 @@ impl Browser {
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(size::GAP))
                                 .child(info)
-                                .child(actions),
+                                .child(actions.pt(px(12.)))
+                                .child(facts.pt(px(12.))),
                         ),
                 )
                 .children(navigator)

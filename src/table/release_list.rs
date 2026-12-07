@@ -20,11 +20,14 @@ use crate::collection::ReleaseLayout as Preference;
 const SIDE_MIN: f32 = 240.;
 const SIDE_DEFAULT_MIN: f32 = 288.;
 const SIDE_MAX: f32 = 560.;
+/// The identity's width until the listener chooses one. It does not follow
+/// the page, so resizing the window gives and takes from the tracks alone.
+const SIDE_DEFAULT: f32 = 320.;
 
 /// Negotiate the identity's width after reserving a readable track row.
 /// `chosen` is the width the listener gave it, at the standard type size;
 /// it holds while the page has room, and the tracks take any more. Without
-/// one, the identity takes a share of the page. Automatic changes layout at
+/// one, it keeps a fixed default. Automatic changes layout at
 /// one width for every release, so moving between releases in a pane never
 /// flips it; a long title wraps instead.
 fn side_width(width: f32, preference: Preference, chosen: Option<f32>, scale: f32) -> Option<f32> {
@@ -33,10 +36,7 @@ fn side_width(width: f32, preference: Preference, chosen: Option<f32>, scale: f3
     }
     let tracks = LISTING_ARTIST_COLUMN * scale;
     let floor = chosen.map_or(SIDE_DEFAULT_MIN, |c| c.clamp(SIDE_MIN, SIDE_DEFAULT_MIN)) * scale;
-    let wanted = chosen.map_or(
-        (width * 0.29).clamp(SIDE_DEFAULT_MIN * scale, 348. * scale),
-        |c| c * scale,
-    );
+    let wanted = chosen.unwrap_or(SIDE_DEFAULT) * scale;
     (width >= floor + tracks)
         .then(|| wanted.clamp(floor, (width - tracks).min(SIDE_MAX * scale).max(floor)))
 }
@@ -721,6 +721,16 @@ mod tests {
         let breakpoint = 288. + super::LISTING_ARTIST_COLUMN;
         assert!(side_width(breakpoint - 1., Preference::Automatic, None, 1.).is_none());
         assert!(side_width(breakpoint, Preference::Automatic, None, 1.).is_some());
+        // The default does not follow the page, so a wider window widens
+        // only the tracks.
+        assert_eq!(
+            side_width(1200., Preference::Automatic, None, 1.),
+            Some(320.)
+        );
+        assert_eq!(
+            side_width(2400., Preference::Automatic, None, 1.),
+            Some(320.)
+        );
         assert!(side_width(2000., Preference::Single, Some(400.), 1.).is_none());
     }
     #[test]

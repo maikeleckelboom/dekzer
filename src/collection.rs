@@ -179,6 +179,9 @@ pub struct Disc {
     pub(crate) heading_year: Option<u32>,
     number: Option<u32>,
     format: String,
+    /// See [`crate::store::AlbumRow::source_bytes`]. Unknown outside the
+    /// library.
+    source_bytes: Option<u64>,
     pub count: usize,
     duration: f64,
     complete: bool,
@@ -617,6 +620,7 @@ impl Discs {
                     heading_year: t.year,
                     number: t.disc_number,
                     format: t.format(),
+                    source_bytes: None,
                     count: 0,
                     duration: 0.,
                     complete: true,
@@ -803,6 +807,7 @@ impl Disc {
             heading_year: a.heading_year,
             number: a.disc_number,
             format: a.format,
+            source_bytes: a.source_bytes,
             count: a.count,
             duration: a.duration,
             complete: a.complete,
@@ -862,6 +867,9 @@ impl Disc {
     }
     pub fn is_complete(&self) -> bool {
         self.complete
+    }
+    pub fn source_bytes(&self) -> Option<u64> {
+        self.source_bytes
     }
     pub(crate) fn playlist_name(&self) -> String {
         self.release.as_ref().map_or_else(
