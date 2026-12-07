@@ -319,10 +319,10 @@ impl Shell {
         }
     }
     pub(super) fn finish_player_resize(&mut self, cx: &mut Context<Self>) {
-        let Some(before) = self.player_resize.take() else {
+        let Some((_, before)) = self.player_resize.take() else {
             return;
         };
-        let after = self.player_height;
+        let after = self.overview_height;
         if before == after {
             return;
         }
@@ -330,7 +330,7 @@ impl Shell {
         let shell = cx.weak_entity();
         crate::editing::record(cx, "Resize Player", move |dir, _, cx| {
             shell.update(cx, |s, cx| {
-                s.player_height = *dir.values(&before, &after).1;
+                s.overview_height = *dir.values(&before, &after).1;
                 s.schedule_save(cx);
                 cx.notify();
             })?;

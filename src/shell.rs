@@ -199,11 +199,12 @@ pub fn bind_keys(cx: &mut App) {
 /// the rest of the profile is kept. Version 4 keeps the sidebars in docks of
 /// their own; a version 3 layout is converted.
 const LAYOUT_VERSION: usize = 4;
-/// The player's height while it shows the overview waveform, which the
-/// listener can change. With the seek slider it is as tall as its controls.
-const PLAYER_HEIGHT: f32 = 140.;
-const PLAYER_MIN: f32 = 64.;
-const PLAYER_MAX: f32 = 240.;
+/// The height of the player's overview waveform, which the listener can
+/// change. The player adds its controls; with the seek slider it is as tall
+/// as its controls alone.
+const OVERVIEW_HEIGHT: f32 = 76.;
+const OVERVIEW_MIN: f32 = crate::player::OVERVIEW_MIN_HEIGHT;
+const OVERVIEW_MAX: f32 = 176.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
 
@@ -251,7 +252,9 @@ pub struct Shell {
     skin: Rc<SkinState>,
     panes: HashMap<PanelId, Tracked>,
     closed_live: HashMap<InstanceId, WeakEntity<Panel>>,
-    player_resize: Option<f32>,
+    /// The player's edge under the pointer: where it was pressed, and the
+    /// overview's height then.
+    player_resize: Option<(Pixels, f32)>,
     drag_checkpoint: Option<(PanelId, NodeId, usize, recovery::Checkpoint)>,
     /// Recent closed instances, with their former group companions.
     closed: Arc<Vec<ClosedPanel>>,
@@ -267,7 +270,7 @@ pub struct Shell {
     settings: Option<Entity<settings::SettingsView>>,
     /// Where focus was when Settings opened, to return it there.
     settings_return: Option<FocusHandle>,
-    player_height: f32,
+    overview_height: f32,
     playing_artwork: Option<(Entity<panels::artwork::ArtworkViewer>, Subscription)>,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
@@ -581,10 +584,15 @@ impl Shell {
             settings_return: None,
             closed: Arc::new(workspace.closed),
             playing_artwork: None,
-            player_height: workspace
-                .player_height
-                .unwrap_or(PLAYER_HEIGHT)
-                .clamp(PLAYER_MIN, PLAYER_MAX),
+            overview_height: workspace
+                .overview_height
+                .or_else(|| {
+                    workspace
+                        .player_height
+                        .map(crate::player::Player::overview_from_player_height)
+                })
+                .unwrap_or(OVERVIEW_HEIGHT)
+                .clamp(OVERVIEW_MIN, OVERVIEW_MAX),
             profile: file,
             save_revision: 0,
             quitting: false,
@@ -1489,7 +1497,7 @@ impl Shell {
             workspace: WorkspaceState {
                 active,
                 closed: self.closed.as_ref().clone(),
-                player_height: Some(self.player_height),
+                overview_height: Some(self.overview_height),
                 ..Default::default()
             },
             table_layouts: Some(router.template.layouts.clone()),
@@ -2007,7 +2015,7 @@ impl Render for Shell {
             .services
             .player
             .read(cx)
-            .allocated_height(self.player_height);
+            .allocated_height(self.overview_height);
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
@@ -2219,12 +2227,16 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| s.finish_player_resize(cx)),
             )
-            .on_drag_move(cx.listener(|s, e: &DragMoveEvent<PlayerResize>, w, cx| {
-                let bottom = w.viewport_size().height;
-                let height = f32::from(bottom - e.event.position.y).clamp(PLAYER_MIN, PLAYER_MAX);
-                if (height - s.player_height).abs() >= 1. {
-                    s.player_resize.get_or_insert(s.player_height);
-                    s.player_height = height;
+            .on_drag_move(cx.listener(|s, e: &DragMoveEvent<PlayerResize>, _, cx| {
+                // Measured from the press, so the edge keeps its place
+                // under the pointer, at a limit and back from it.
+                let Some((origin, start)) = s.player_resize else {
+                    return;
+                };
+                let height = (start + f32::from(origin - e.event.position.y))
+                    .clamp(OVERVIEW_MIN, OVERVIEW_MAX);
+                if height != s.overview_height {
+                    s.overview_height = height;
                     cx.notify();
                 }
             }))
@@ -2309,6 +2321,12 @@ impl Render for Shell {
                                 .right_0()
                                 .h(px(6.))
                                 .cursor_row_resize()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|s, e: &MouseDownEvent, _, _| {
+                                        s.player_resize = Some((e.position.y, s.overview_height));
+                                    }),
+                                )
                                 .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
                         )
                     }),

@@ -42,7 +42,11 @@ pub struct WorkspaceState {
     pub active: Option<InstanceId>,
     /// The most recently closed instance of each type, in closing order.
     pub closed: Vec<ClosedPanel>,
-    /// The height of the player along the bottom of the window.
+    /// The height of the player's overview waveform, apart from its
+    /// controls, so the interface's density never changes it.
+    pub overview_height: Option<f32>,
+    /// The whole player's height, as earlier builds saved it.
+    #[serde(skip_serializing)]
     pub player_height: Option<f32>,
 }
 
@@ -311,7 +315,8 @@ mod tests {
             workspace: WorkspaceState {
                 active: Some(InstanceId(2)),
                 closed: vec![closed.clone()],
-                player_height: Some(120.),
+                overview_height: Some(120.),
+                player_height: Some(200.),
                 ..Default::default()
             },
             expanded: vec!["c:/music".into()],
@@ -320,7 +325,8 @@ mod tests {
         let back: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
         assert_eq!(back.workspace.active, Some(InstanceId(2)));
         assert_eq!(back.workspace.closed, vec![closed]);
-        assert_eq!(back.workspace.player_height, Some(120.));
+        assert_eq!(back.workspace.overview_height, Some(120.));
+        assert_eq!(back.workspace.player_height, None);
         assert_eq!(back.expanded, p.expanded);
         assert_eq!(back.output, p.output);
     }

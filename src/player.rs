@@ -43,7 +43,7 @@ pub(crate) use wave::WaveTrack;
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
-const OVERVIEW_MIN_HEIGHT: f32 = 36.;
+pub const OVERVIEW_MIN_HEIGHT: f32 = 36.;
 const IDENTITY_ACTION: f32 = 22.;
 const METADATA_LINE_GAP: f32 = 2.;
 /// How the player shows where playback is. Both seek the same position,
@@ -568,13 +568,21 @@ impl Player {
         }
     }
 
-    pub fn allocated_height(&self, requested: f32) -> f32 {
+    /// The player's height with its overview waveform `overview` tall. The
+    /// controls follow the interface's density; the waveform does not.
+    pub fn allocated_height(&self, overview: f32) -> f32 {
         let timeline = self.presented_timeline();
         let controls_and_divider = 1. + PlayerGeometry::new(timeline).controls;
         match timeline {
             Timeline::Slider => controls_and_divider,
-            Timeline::Waveform => requested.max(controls_and_divider + OVERVIEW_MIN_HEIGHT),
+            Timeline::Waveform => controls_and_divider + overview.max(OVERVIEW_MIN_HEIGHT),
         }
+    }
+
+    /// The overview waveform's share of a whole player `height` tall, as
+    /// earlier builds saved it.
+    pub fn overview_from_player_height(height: f32) -> f32 {
+        height - 1. - PlayerGeometry::new(Timeline::Waveform).controls
     }
 
     /// Shows the slider or the overview waveform. Playback, scope and any
