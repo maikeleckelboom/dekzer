@@ -410,10 +410,11 @@ impl Shell {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| {
-                if let DockEvent::LayoutChanged = e {
-                    s.layout_changed(w, cx)
-                }
+            cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| match e {
+                DockEvent::LayoutChanged => s.layout_changed(w, cx),
+                // A sidebar folded away or returned with the window's width.
+                DockEvent::Presented => s.sync_panel_display(cx),
+                _ => {}
             }),
             cx.subscribe(
                 &dock,

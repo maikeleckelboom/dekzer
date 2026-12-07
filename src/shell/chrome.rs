@@ -105,7 +105,7 @@ impl Shell {
         let dock = self.dock.read(cx);
         let mut row = TopRow::default();
         let corner = |side: DockPlacement, trailing: bool| {
-            let shown = side == DockPlacement::Center || dock.is_dock_open(side);
+            let shown = side == DockPlacement::Center || dock.is_dock_shown(side);
             let tree = dock.layout(side).filter(|_| shown)?;
             if side != DockPlacement::Center && dock.is_empty(side, cx) {
                 return Some(Corner::EmptyDock(side));
@@ -117,7 +117,7 @@ impl Shell {
         row.trailing =
             corner(DockPlacement::Right, true).or_else(|| corner(DockPlacement::Center, true));
         for region in docks::REGIONS {
-            let shown = region == DockPlacement::Center || dock.is_dock_open(region);
+            let shown = region == DockPlacement::Center || dock.is_dock_shown(region);
             if let Some(tree) = dock.layout(region).filter(|_| shown) {
                 top_panes(tree.root(), &mut row.panes);
             }

@@ -24,6 +24,7 @@ use crate::{
 
 use super::{
     dock_placement::{Dock, DockSizing},
+    side_layout::{self, SideRequest, Sides},
     drag::{AnyDrag, DropTarget},
     layout::{
         DockLayout, EditResult, InsertTarget, NodeId, NodeKind, PaneNode, PaneRef, PaneTree,
@@ -43,6 +44,9 @@ pub enum DockEvent {
     LayoutChanged,
     /// A host-owned drag item was dropped inside the dock.
     DragDrop { item: AnyDrag, target: DropTarget },
+    /// Dekzer change: which docks are drawn changed without a layout edit,
+    /// because the area became too narrow for a sidebar or wide enough again.
+    Presented,
 }
 
 /// A completed user sizing gesture. Programmatic restoration emits only LayoutChanged.
@@ -126,6 +130,9 @@ pub struct DockArea {
     panels: HashMap<PanelId, Arc<dyn PanelView>>,
 
     sidebar_resize: Option<(DockPlacement, Pixels, bool)>,
+    /// Dekzer change: the side docks' resolved widths, the side that yields
+    /// last and the press a sidebar drag measures from. See `side_layout`.
+    sides: SideState,
     locked: bool,
     zoomed: Option<Zoomed>,
     focus_handle: FocusHandle,
@@ -159,6 +166,7 @@ impl DockArea {
             splits: HashMap::new(),
             panels: HashMap::new(),
             sidebar_resize: None,
+            sides: SideState::default(),
             locked: false,
             zoomed: None,
             focus_handle: cx.focus_handle(),
@@ -314,8 +322,17 @@ impl DockArea {
             .is_some_and(|pane| pane.dock.is_open())
     }
 
+    /// Whether a dock is drawn: open, and not folded away because the window
+    /// is too narrow for it beside the center. A folded dock keeps its
+    /// requested state, and returns when the window has room again.
+    pub fn is_dock_shown(&self, placement: DockPlacement) -> bool {
+        self.is_dock_open(placement)
+            && side_index(placement).is_none_or(|side| !self.sides.folded[side])
+    }
+
     /// Open a closed dock or close an open one. A dock that is not
     /// collapsible refuses to close; there is nothing to refuse when opening.
+    /// A folded dock is shown instead, by letting the other side give way.
     pub fn toggle_dock(
         &mut self,
         placement: DockPlacement,
@@ -329,6 +346,16 @@ impl DockArea {
             return;
         }
         let open = pane.dock.is_open();
+        if let Some(side) = side_index(placement) {
+            self.sides.keeper = side;
+            if open && self.sides.folded[side] {
+                cx.notify();
+                return;
+            }
+        }
+        let Some(pane) = self.docks.get_mut(&placement) else {
+            return;
+        };
         pane.dock.set_open(!open);
         // A closed dock takes its displayed panel off screen, which the
         // active-state contract counts as no panel being displayed — that is
@@ -690,11 +717,7 @@ impl DockArea {
                 .into_iter()
                 .filter(|placement| *placement != region)
                 .filter(|placement| {
-                    *placement == DockPlacement::Center
-                        || self
-                            .docks
-                            .get(placement)
-                            .is_some_and(|pane| pane.dock.is_open())
+                    *placement == DockPlacement::Center || self.is_dock_shown(*placement)
                 })
                 .find_map(|placement| {
                     self.layout(placement)
@@ -1002,8 +1025,13 @@ impl DockArea {
         // applying it needs `&mut self` to fill the caches.
         let mut plans = Vec::new();
         plan_tree(&self.center, false, self.locked, &mut plans);
-        for pane in self.docks.values() {
-            plan_tree(&pane.tree, !pane.dock.is_open(), self.locked, &mut plans);
+        for (placement, pane) in &self.docks {
+            plan_tree(
+                &pane.tree,
+                !self.is_dock_shown(*placement),
+                self.locked,
+                &mut plans,
+            );
         }
 
         // Sets rather than vectors: these are membership tests, run once per
@@ -1326,6 +1354,10 @@ impl DockArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(side) = side_index(placement) {
+            self.drag_side(side, placement, pointer, cx);
+            return;
+        }
         // Closed sidebars retain their requested size for restoration. Only
         // their visible strip participates in the current drag.
         let opposite = match placement {
@@ -1382,6 +1414,65 @@ impl DockArea {
         cx.notify();
     }
 
+    /// Dekzer change: record the press a sidebar drag measures from. The
+    /// press alone changes nothing; the drag starts from the width on screen.
+    fn begin_dock_resize(&mut self, placement: DockPlacement, pointer: Point<Pixels>) {
+        let Some(side) = side_index(placement) else {
+            return;
+        };
+        let Some(pane) = self.docks.get(&placement) else {
+            return;
+        };
+        let width = self.sides.widths[side].filter(|_| pane.dock.is_open());
+        let Some(width) = width else {
+            return;
+        };
+        self.sides.drag = Some(SideDrag {
+            side,
+            pointer,
+            width,
+            before: (pane.dock.size(), pane.dock.is_open()),
+        });
+    }
+
+    /// Follow the pointer from the press: the boundary keeps its offset from
+    /// the pointer, stops at the side's operating width and at the center's
+    /// share, and resumes when the pointer comes back past where it stopped.
+    fn drag_side(
+        &mut self,
+        side: usize,
+        placement: DockPlacement,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sides.drag.as_ref().is_none_or(|d| d.side != side) {
+            self.begin_dock_resize(placement, pointer);
+        }
+        let Some(drag) = self.sides.drag.clone() else {
+            return;
+        };
+        let travel = pointer.x - drag.pointer.x;
+        let travel = match placement.physical(crate::LayoutDirection::global(cx)) {
+            DockPlacement::Left => travel,
+            _ => -travel,
+        };
+        let requests = self.side_requests(cx);
+        let (min, max) = side_layout::drag_range(
+            self.sides.area,
+            self.center_min_size(cx).width,
+            requests,
+            side,
+        );
+        let width = (drag.width + travel).clamp(min, max);
+        self.sides.keeper = side;
+        if let Some(pane) = self.docks.get_mut(&placement)
+            && pane.dock.size() != width
+        {
+            pane.dock.set_size(width);
+            cx.notify();
+        }
+    }
+
     /// Settle a drag that ended below the minimum: nearer the closed strip it
     /// closes, nearer the minimum it opens at the minimum.
     fn end_dock_resize(
@@ -1390,6 +1481,21 @@ impl DockArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(drag) = self.sides.drag.take() {
+            let after = self
+                .docks
+                .get(&placement)
+                .map(|pane| (pane.dock.size(), pane.dock.is_open()));
+            if let Some(after) = after.filter(|after| *after != drag.before) {
+                cx.emit(DockResize::Sidebar {
+                    side: placement,
+                    before: drag.before,
+                    after,
+                });
+            }
+            cx.notify();
+            return;
+        }
         let strip = self.renderer.closed_dock_extent(placement);
         let Some(pane) = self.docks.get_mut(&placement) else {
             return;
@@ -1502,11 +1608,16 @@ impl DockArea {
     pub fn min_size(&self, cx: &App) -> Size<Pixels> {
         let mut total = self.center_min_size(cx);
         for placement in [DockPlacement::Left, DockPlacement::Right] {
-            let Some(pane) = self.docks.get(&placement).filter(|p| p.dock.is_open()) else {
+            let Some(pane) = self.docks.get(&placement) else {
                 continue;
             };
+            if !self.is_dock_shown(placement) {
+                continue;
+            }
             let content = self.node_min_size(pane.tree.root(), cx).unwrap_or_default();
-            total.width += pane.dock.size().max(content.width);
+            // Sidebars give way down to their panels' operating width, so
+            // only that much counts against the window.
+            total.width += content.width;
             total.height = total.height.max(content.height);
         }
         total
@@ -1572,10 +1683,10 @@ impl DockArea {
         // clickable. Nothing is drawn
         // for a dock with no extent, and the renderer is not asked for chrome
         // nobody can see.
-        let size = if dock.is_open() {
-            dock.size()
-        } else {
-            self.renderer.closed_dock_extent(placement)
+        let size = match side_index(placement) {
+            Some(side) => self.sides.widths[side].unwrap_or(px(0.)),
+            None if dock.is_open() => dock.size(),
+            None => self.renderer.closed_dock_extent(placement),
         };
         if size <= px(0.) {
             return Some(div().into_any_element());
@@ -1597,10 +1708,19 @@ impl DockArea {
     fn dock_context(&self, placement: DockPlacement, dock: &Dock) -> DockContext {
         let area = self.this.clone();
 
+        let size = side_index(placement)
+            .and_then(|side| self.sides.widths[side])
+            .unwrap_or(dock.size());
         DockContext {
             placement,
-            size: dock.live_size().unwrap_or(dock.size()),
+            size: dock.live_size().unwrap_or(size),
             open: dock.is_open(),
+            on_resize_begin: {
+                let area = area.clone();
+                Rc::new(move |pointer, _, cx| {
+                    _ = area.update(cx, |area, _| area.begin_dock_resize(placement, pointer));
+                })
+            },
             collapsible: dock.is_collapsible(),
             on_toggle: {
                 let area = area.clone();
@@ -1623,6 +1743,84 @@ impl DockArea {
     }
 }
 
+/// Dekzer change: side dock resolution.
+impl DockArea {
+    /// Each open side dock's preference and operating width.
+    fn side_requests(&self, cx: &App) -> Sides<Option<SideRequest>> {
+        [DockPlacement::Left, DockPlacement::Right].map(|placement| {
+            let pane = self.docks.get(&placement).filter(|p| p.dock.is_open())?;
+            Some(SideRequest {
+                preferred: pane.dock.size(),
+                min: self.dock_min_extent(placement, cx).max(PANEL_MIN_SIZE),
+            })
+        })
+    }
+
+    /// The width the area has this frame. It spans the viewport less what
+    /// the host draws beside it, measured on the last frame, so a window
+    /// resize resolves in the frame it happens.
+    fn area_width(&self, window: &Window) -> Pixels {
+        let viewport = window.viewport_size().width;
+        match self.sides.margin {
+            Some(margin) => (viewport - margin).max(px(0.)),
+            None => viewport,
+        }
+    }
+
+    fn resolve_sides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let area = self.area_width(window);
+        let requests = self.side_requests(cx);
+        let widths = side_layout::resolve(
+            area,
+            self.center_min_size(cx).width,
+            requests,
+            self.sides.keeper,
+        );
+        let folded = [0, 1].map(|side| requests[side].is_some() && widths[side].is_none());
+        self.sides.area = area;
+        self.sides.widths = widths;
+        if folded != self.sides.folded {
+            self.sides.folded = folded;
+            self.sides.drag = None;
+            // A folded dock takes its panels off screen, as a closed one does.
+            cx.defer_in(window, |area, window, cx| {
+                area.reconcile(window, cx);
+                cx.emit(DockEvent::Presented);
+                cx.notify();
+            });
+        }
+    }
+}
+
+fn side_index(placement: DockPlacement) -> Option<usize> {
+    match placement {
+        DockPlacement::Left => Some(0),
+        DockPlacement::Right => Some(1),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct SideState {
+    /// The area's width at the last resolution.
+    area: Pixels,
+    /// What the host draws beside the area, measured on the last frame.
+    margin: Option<Pixels>,
+    widths: Sides<Option<Pixels>>,
+    folded: Sides<bool>,
+    /// The side that keeps its width longest: the one last resized or shown.
+    keeper: usize,
+    drag: Option<SideDrag>,
+}
+
+#[derive(Clone)]
+struct SideDrag {
+    side: usize,
+    pointer: Point<Pixels>,
+    width: Pixels,
+    before: (Pixels, bool),
+}
+
 impl EventEmitter<DockEvent> for DockArea {}
 impl EventEmitter<DockResize> for DockArea {}
 
@@ -1636,6 +1834,8 @@ impl Render for DockArea {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let area = cx.entity();
         let renderer = self.renderer.clone();
+        self.resolve_sides(window, cx);
+        let viewport = window.viewport_size().width;
 
         renderer
             .frame(window, cx)
@@ -1652,7 +1852,10 @@ impl Render for DockArea {
             // Left dock on the start edge: the right edge in RTL.
             .flex_row_dir(cx)
             .on_prepaint(move |bounds, _, cx| {
-                area.update(cx, |area, _| area.bounds = bounds);
+                area.update(cx, |area, _| {
+                    area.bounds = bounds;
+                    area.sides.margin = Some(viewport - bounds.size.width);
+                });
             })
             .track_focus(&self.focus_handle)
             .map(|frame| match self.zoomed_view() {
@@ -1917,6 +2120,7 @@ pub struct DockContext {
     open: bool,
     collapsible: bool,
     on_toggle: DockToggleHandler,
+    on_resize_begin: DockResizeHandler,
     on_resize: DockResizeHandler,
     on_resize_end: DockToggleHandler,
 }
@@ -1942,6 +2146,14 @@ impl DockContext {
 
     pub fn toggle(&self, window: &mut Window, cx: &mut App) {
         (self.on_toggle)(window, cx);
+    }
+
+    /// Dekzer change: a press on the dock's resize handle, in window
+    /// coordinates. Resizing then follows the pointer's travel from here, so
+    /// the boundary keeps its place under the pointer. The press itself
+    /// changes no geometry.
+    pub fn begin_resize(&self, pointer: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        (self.on_resize_begin)(pointer, window, cx);
     }
 
     /// Resize from a pointer position in window coordinates. Base clamps it
