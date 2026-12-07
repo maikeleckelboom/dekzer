@@ -616,14 +616,14 @@ impl TableDelegate for TreeTable {
                     // What an item holds, or how long it plays, closes its row.
                     .child(div().flex_1())
                     .children(node.extent().map(|extent| {
-                        div()
+                        extent
+                            .run()
                             .flex_shrink_0()
                             .pl(px(crate::theme::size::GAP))
                             .pr(px(crate::theme::size::GAP))
                             .text_size(px(crate::theme::size::text_small()))
                             .text_color(m.text_faint)
                             .font_features(crate::theme::number_features())
-                            .child(extent)
                     }))
             }
         }

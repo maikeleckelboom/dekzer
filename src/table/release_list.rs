@@ -662,11 +662,12 @@ fn release_row(
         .as_ref()
         .map_or(primary, |k| Some(k) == key.as_ref());
     let height = d.release_row_height(row);
+    let heading = d.header(row).is_some();
+    // A CD heading answers the pointer only in its band, so its hover never
+    // touches the tracks on either side.
+    let band = if heading { LISTING_HEADING } else { height };
     let label = d.cell_label(row, 0, cx);
-    let content = d
-        .header(row)
-        .is_none()
-        .then(|| d.render_td(row, 0, window, cx).into_any_element());
+    let content = (!heading).then(|| d.render_td(row, 0, window, cx).into_any_element());
     let cell = d
         .render_tr(row, window, cx)
         .role(Role::GridCell)
@@ -675,7 +676,7 @@ fn release_row(
         .when_some(label, |r, label| r.aria_label(label))
         .when(active && focused, |r| r.aria_active_descendant())
         .w_full()
-        .h(px(height))
+        .h(px(band))
         .relative()
         .when(!selected, |d| d.hover(|d| d.bg(m.hover)))
         .when(primary, |d| d.bg(m.selected))
@@ -703,6 +704,12 @@ fn release_row(
         .aria_selected(selected)
         .w_full()
         .h(px(height))
+        .when(heading, |d| {
+            d.flex()
+                .flex_col()
+                .justify_end()
+                .pb(px(LISTING_HEADING_BELOW))
+        })
         .child(cell)
         .into_any_element()
 }

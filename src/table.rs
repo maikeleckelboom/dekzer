@@ -408,6 +408,12 @@ pub(crate) const LISTING_ARTIST_COLUMN: f32 = 520.;
 /// A CD's divider on a release page. The space above its name separates
 /// the CDs; no rule is drawn.
 pub(crate) const LISTING_DIVIDER: f32 = 48.;
+/// A CD heading's band within its divider: the heading's whole hit target
+/// and hover surface. The space above the band is the section break and
+/// the narrower space below keeps the heading with its own tracks; neither
+/// responds to the pointer.
+pub(crate) const LISTING_HEADING: f32 = 28.;
+pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
 
 fn listing_pitch(compilation: bool, wide: bool) -> f32 {
     if compilation && !wide {
@@ -2644,7 +2650,7 @@ impl TableDelegate for MusicTable {
             let d = &section.disc;
             let name = match section.kind {
                 Heading::Album(t) => {
-                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete);
+                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete).spoken();
                     match d.album_artist() {
                         Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
                         None => format!("{}, {extent}", d.release_title()),
@@ -2652,11 +2658,20 @@ impl TableDelegate for MusicTable {
                 }
                 Heading::Divider {
                     count, duration, ..
-                } => format!(
-                    "{}, {}",
-                    d.disc_label(),
-                    Disc::extent(1, count, duration.unwrap_or_default(), duration.is_some())
-                ),
+                } => {
+                    let mut name = crate::facts::Facts::default();
+                    name.push(d.disc_label());
+                    if let Some((_, subtitle)) = d.member_label() {
+                        name.push(subtitle);
+                    }
+                    name.extend(Disc::extent(
+                        1,
+                        count,
+                        duration.unwrap_or_default(),
+                        duration.is_some(),
+                    ));
+                    name.spoken()
+                }
             };
             return Some(match self.heading_playback(section, cx) {
                 Some(playback) => format!("{name} · {}", playback.label()).into(),
@@ -2861,7 +2876,7 @@ impl TableDelegate for MusicTable {
             let first = section.header;
             let span = section.span;
             let height = if self.is_listing() {
-                LISTING_DIVIDER
+                LISTING_HEADING
             } else {
                 self.row_height
             };

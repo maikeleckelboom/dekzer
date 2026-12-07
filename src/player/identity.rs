@@ -192,9 +192,11 @@ impl Player {
         } else {
             None
         });
+        // The artist and the release it belongs to are set apart by space,
+        // and the release, a link, by its quieter tone.
         let subtitle = h_flex()
             .min_w_0()
-            .gap(px(4.))
+            .gap(px(crate::facts::gap()))
             .items_center()
             .text_size(px(crate::theme::size::text_small()))
             .line_height(px(geometry.clock_line))
@@ -210,7 +212,6 @@ impl Player {
                 .as_ref()
                 .map(|n| n.artist.clone())
                 .filter(|name| !name.is_empty());
-            let separator = artist.is_some() && release.is_some();
             let format = (artist.is_none() && release.is_none())
                 .then(|| s.track.as_ref().map(|t| t.format()))
                 .flatten();
@@ -221,7 +222,6 @@ impl Player {
                         d.child(text).tooltip(crate::tooltips::when_truncated(fit))
                     }))
                 })
-                .when(separator, |row| row.child("·"))
                 .when_some(release.zip(s.track.clone()), |row, (name, track)| {
                     let (text, fit) = crate::tooltips::fitted(name.clone());
                     row.child(
@@ -233,8 +233,9 @@ impl Player {
                             .key_context("PanelIconButton")
                             .min_w_0()
                             .truncate()
+                            .text_color(m.text_faint)
                             .cursor_pointer()
-                            .hover(|d| d.underline())
+                            .hover(|d| d.underline().text_color(m.text_muted))
                             .focus_visible(|d| d.underline().text_color(m.accent))
                             .tooltip(crate::tooltips::command_on(fit, "Go to Release"))
                             .on_click(cx.listener(move |_, _, _, cx| {

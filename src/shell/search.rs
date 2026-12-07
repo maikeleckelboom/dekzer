@@ -478,11 +478,11 @@ impl LibrarySearch {
                                     )
                                     .when(!hit.context.is_empty(), |d| {
                                         d.child(
-                                            div()
-                                                .truncate()
+                                            hit.context
+                                                .clone()
+                                                .run()
                                                 .text_size(px(crate::theme::size::label()))
-                                                .text_color(m.text_muted)
-                                                .child(hit.context.clone()),
+                                                .text_color(m.text_muted),
                                         )
                                     }),
                             ),

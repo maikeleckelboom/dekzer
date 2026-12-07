@@ -181,13 +181,7 @@ impl ArtworkViewer {
                     }))
             });
         row = row.children(sections);
-        let detail = item.map(|item| {
-            if count > 1 {
-                format!("{}  \u{b7}  {} of {count}", item.caption, self.current + 1)
-            } else {
-                item.caption.clone()
-            }
-        });
+        let detail = item.map(|item| position_facts(&item.caption, self.current, count));
         if self.chrome == Chrome::Panel && !shown.title {
             row = row.child(
                 context
@@ -199,10 +193,9 @@ impl ArtworkViewer {
             let detail = detail.unwrap_or_default();
             // The caption and position are read out as one label, whose
             // text assistive technology takes from its value.
-            let label = detail.replace("  \u{b7}  ", ", ");
+            let label = detail.spoken();
             row = row.child(
-                header::detail(detail, &m)
-                    .font_features(crate::theme::number_features())
+                position_run(detail, &m)
                     .id("artwork-position")
                     .role(Role::Label)
                     .aria_value(label),
@@ -776,13 +769,7 @@ impl ArtworkViewer {
             .edition
             .as_ref()
             .and_then(|e| e.items.get(self.current))
-            .map(|item| {
-                if count > 1 {
-                    format!("{}  \u{b7}  {} of {count}", item.caption, self.current + 1)
-                } else {
-                    item.caption.clone()
-                }
-            })
+            .map(|item| position_facts(&item.caption, self.current, count))
             .unwrap_or_default();
         let exit = icon_button("artwork-exit-full-window")
             .icon(
@@ -833,11 +820,10 @@ impl ArtworkViewer {
                                 .rounded(px(6.))
                                 .bg(m.overlay.opacity(0.72))
                                 .child(
-                                    header::detail(caption.clone(), &m)
-                                        .font_features(crate::theme::number_features())
+                                    position_run(caption.clone(), &m)
                                         .id("artwork-full-window-position")
                                         .role(Role::Label)
-                                        .aria_value(caption.replace("  \u{b7}  ", ", ")),
+                                        .aria_value(caption.spoken()),
                                 )
                                 .child(exit),
                         ),
@@ -924,4 +910,23 @@ impl Render for ArtworkViewer {
             .child(body)
             .children(full_window)
     }
+}
+
+/// A scan's caption and, among several, its place in the sequence.
+fn position_facts(caption: &str, current: usize, count: usize) -> crate::facts::Facts {
+    let mut facts = crate::facts::Facts::new([caption.to_owned()]);
+    if count > 1 {
+        facts.push(format!("{} of {count}", current + 1));
+    }
+    facts
+}
+
+/// The caption and position as a header's detail: it gives way first.
+fn position_run(facts: crate::facts::Facts, m: &crate::theme::Materials) -> Div {
+    facts
+        .run()
+        .flex_1()
+        .text_size(px(size::text_small()))
+        .text_color(m.text_muted)
+        .font_features(crate::theme::number_features())
 }

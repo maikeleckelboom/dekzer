@@ -785,7 +785,7 @@ impl AnalysisPanel {
                 .hover(|d| d.text_color(m.accent))
             })
             .child(name.clone());
-        let mut facts = Vec::new();
+        let mut facts = crate::facts::Facts::default();
         // Whole tracks lag the products, so a leading zero would contradict
         // the moving percentage.
         if r.sealed && p.complete > 0 {
@@ -856,10 +856,10 @@ impl AnalysisPanel {
             .child(bar(fraction(p, r.sealed), &m, tone))
             .when(!facts.is_empty(), |d| {
                 d.child(
-                    div()
+                    facts
+                        .run()
                         .text_size(px(size::label()))
-                        .text_color(m.text_faint)
-                        .child(facts.join(" · ")),
+                        .text_color(m.text_faint),
                 )
             })
             .when(!now.is_empty() && !paused && !s.paused, |d| {

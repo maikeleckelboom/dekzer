@@ -17,6 +17,7 @@ mod disclosure;
 mod discovery;
 mod drag_value;
 mod editing;
+mod facts;
 mod folders;
 mod level_meter;
 mod levels;

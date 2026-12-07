@@ -1200,7 +1200,7 @@ impl Browser {
             PLAYLIST_ART
         };
         let holds = if playlist.entries == 0 {
-            "Empty".to_string()
+            crate::facts::Facts::new(["Empty".to_owned()])
         } else {
             crate::collection::Disc::extent(
                 1,
@@ -1248,17 +1248,15 @@ impl Browser {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(m.text)
             .child(name);
-        let detail = div()
-            .min_w_0()
-            .truncate()
+        let detail = holds
+            .run()
             .text_size(px(if compact {
                 size::text()
             } else {
                 size::text_small()
             }))
             .text_color(if compact { m.text_muted } else { m.text_faint })
-            .font_features(crate::theme::number_features())
-            .child(holds);
+            .font_features(crate::theme::number_features());
         let header = if compact {
             h_flex()
                 .h(px(playlist_header_height(true)))
@@ -1363,24 +1361,22 @@ impl Browser {
         let title = release
             .as_ref()
             .map_or_else(|| first.title.clone(), |m| m.title.clone());
-        // A CD of a release says which one it is beneath the release title.
-        let disc_line = (discs.len() == 1 && release.is_some()).then(|| {
-            let mut label = first.disc_label();
-            if let Some(subtitle) = release
-                .as_ref()
-                .map(|m| &m.subtitle)
-                .filter(|s| !s.is_empty())
-            {
-                label = format!("{label}  \u{b7}  {subtitle}");
+        // A CD of a release says which one it is, and its authored title,
+        // where the release counts its CDs, so the identity keeps its
+        // height and the artwork its place across them.
+        let mut holds = crate::facts::Facts::default();
+        if discs.len() == 1 && release.is_some() {
+            holds.push(first.disc_label());
+            if let Some(subtitle) = release.as_ref().map(|m| &m.subtitle) {
+                holds.push(subtitle.clone());
             }
-            label
-        });
-        let mut holds = vec![Disc::extent(
+        }
+        holds.extend(Disc::extent(
             discs.len(),
             discs.iter().map(|d| d.count).sum(),
             discs.iter().map(|d| d.duration()).sum(),
             discs.iter().all(|d| d.is_complete()),
-        )];
+        ));
         // What the audio is, as the library already knows it: the format,
         // lossless where every disc's encoding is so by definition, and the
         // size of its files, each counted once.
@@ -1393,11 +1389,11 @@ impl Browser {
         let lossless = discs
             .iter()
             .all(|d| crate::library::lossless_format(d.format()));
-        let technical = [Some(format), bytes.map(crate::library::byte_size)]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  \u{b7}  ");
+        let technical = crate::facts::Facts::new(
+            [Some(format), bytes.map(crate::library::byte_size)]
+                .into_iter()
+                .flatten(),
+        );
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
@@ -1507,55 +1503,45 @@ impl Browser {
             .cursor_pointer()
             .on_click(open_artwork)
             .child(crate::table::cover_tile(edge, art, cx));
-        let credit = [
-            first.album_artist().map(str::to_owned),
-            year.map(|y| y.to_string()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        // A CD names itself where the release counts its CDs, so the
-        // identity keeps its height and the artwork its place across them.
-        if let Some(disc) = disc_line {
-            holds.insert(0, disc);
-        }
+        let credit = crate::facts::Facts::new(
+            [
+                first.album_artist().map(str::to_owned),
+                year.map(|y| y.to_string()),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         let info = v_flex()
             .min_w_0()
             .gap(px(4.))
             .child(name)
             .when(!credit.is_empty(), |d| {
                 d.child(
-                    div()
+                    credit
+                        .run()
                         .text_size(px(size::text()))
                         .text_color(m.text_muted)
-                        .line_height(px(20.))
-                        .child(credit),
+                        .line_height(px(20.)),
                 )
             });
         // What the release holds and what its audio is: footnotes to the
         // identity, quiet enough to leave the artwork and title in front.
-        let fact = |text: String| {
-            div()
-                .min_w_0()
+        let fact = |facts: crate::facts::Facts| {
+            facts
+                .run()
                 .text_size(px(size::label()))
                 .line_height(px(16.))
                 .text_color(m.text_faint)
                 .font_features(crate::theme::number_features())
-                .child(text)
         };
-        let facts = v_flex()
-            .min_w_0()
-            .gap(px(2.))
-            .child(fact(holds.join("  \u{b7}  ")))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .gap(px(size::GAP))
-                    .items_center()
-                    .when(lossless, |d| d.child(lossless_badge(&m)))
-                    .child(fact(technical)),
-            );
+        let facts = v_flex().min_w_0().gap(px(2.)).child(fact(holds)).child(
+            h_flex()
+                .min_w_0()
+                .gap(px(size::GAP))
+                .items_center()
+                .when(lossless, |d| d.child(lossless_badge(&m)))
+                .child(fact(technical)),
+        );
         let content = if side {
             // The CDs are chosen at the head of the tracks, beside this.
             v_flex()

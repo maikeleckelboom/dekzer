@@ -189,33 +189,25 @@ impl Node {
     }
 
     /// A release or disc's tracks and time, or a track's length.
-    fn extent(&self) -> Option<String> {
-        let text = match &self.item {
+    fn extent(&self) -> Option<crate::facts::Facts> {
+        let facts = match &self.item {
             Item::Collection { .. } | Item::Folder { .. } => return None,
-            Item::Track { .. } => self.value(Field::Length),
-            Item::Release { release, .. } => [
+            Item::Track { .. } => crate::facts::Facts::new([self.value(Field::Length)]),
+            Item::Release { release, .. } => crate::facts::Facts::new([
                 format!("{} CDs", release.discs.len()),
                 format!("{} tracks", release.label(Field::Count)),
                 release.label(Field::Length),
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("  \u{b7}  "),
-            Item::Disc { disc, .. } => [
-                Some(format!(
+            ]),
+            Item::Disc { disc, .. } => crate::facts::Facts::new([
+                format!(
                     "{} {}",
                     disc.count,
                     if disc.count == 1 { "track" } else { "tracks" }
-                )),
-                Some(disc.label(Field::Length)).filter(|time| !time.is_empty()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  \u{b7}  "),
+                ),
+                disc.label(Field::Length),
+            ]),
         };
-        (!text.is_empty()).then_some(text)
+        (!facts.is_empty()).then_some(facts)
     }
 
     fn matches(
