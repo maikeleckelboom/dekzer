@@ -369,12 +369,7 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
+        let db = crate::schema::open_writer(path)?;
         configure(&db)?;
         Ok(Self { db })
     }
@@ -385,7 +380,7 @@ impl Store {
             .db
             .path()
             .ok_or_else(|| anyhow::anyhow!("Library has no backing file"))?;
-        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut db = crate::schema::open_reader(Path::new(path))?;
         db.progress_handler(2048, Some(move || !ticket.is_current(generation)))?;
         Ok(Self { db })
     }
@@ -624,10 +619,7 @@ fn read_mark(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackMark> {
 /// history and playlist projections visit out of order.
 fn configure(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = FULL;
-         PRAGMA foreign_keys = ON;
-         PRAGMA cache_size = -65536;
+        "PRAGMA cache_size = -65536;
          PRAGMA analysis_limit = 1000;
          PRAGMA optimize = 0x10002;",
     )?;

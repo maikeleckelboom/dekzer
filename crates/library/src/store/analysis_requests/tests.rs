@@ -2,6 +2,7 @@ use super::*;
 use crate::{store::index_root, testing::analysis::fixture};
 use analysis_core::{Output, ResolvedMember};
 use std::fs;
+use std::time::Duration;
 
 #[test]
 fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()> {

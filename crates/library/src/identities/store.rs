@@ -182,16 +182,7 @@ impl Ledger {
     /// store when there is none, with authored images in `dir`. A store this
     /// build cannot open is refused unchanged.
     pub fn open(library: &Path, dir: PathBuf) -> Result<Self> {
-        if let Some(parent) = library.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut db = Connection::open(library)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
-        db.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = FULL;",
-        )?;
+        let db = crate::schema::open_writer(library)?;
         Ok(Self {
             db,
             dir,

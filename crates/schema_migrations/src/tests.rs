@@ -230,3 +230,217 @@ fn migrations_must_be_numbered_from_one() {
     let mut db = Connection::open_in_memory().unwrap();
     assert!(schema(&[FIRST, GAP]).open(&mut db, "test").is_err());
 }
+
+/// Blocks a creating connection inside its transaction, between two
+/// migrations, until the test releases it.
+fn pausing(db: &Connection) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use rusqlite::functions::FunctionFlags;
+    let (reached, paused) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new((reached, released));
+    db.create_scalar_function("pause", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+        let gate = gate.lock().unwrap();
+        gate.0.send(()).unwrap();
+        gate.1.recv().unwrap();
+        Ok(0)
+    })
+    .unwrap();
+    (paused, release)
+}
+
+static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn note_wait(_: i32) -> bool {
+    WAITED.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    true
+}
+
+/// A second opener arrives while the first is between two migrations of a
+/// new store. It sees an empty store, waits for the write lock, finds the
+/// store current and leaves it alone.
+#[test]
+fn a_store_is_never_seen_partly_created() {
+    const PAUSE: Migration = Migration {
+        version: 2,
+        name: "pause",
+        sql: "CREATE TABLE paused AS SELECT pause() AS x;",
+        rebuilds: false,
+    };
+    const THIRD: Migration = Migration {
+        version: 3,
+        name: "parent_notes",
+        ..SECOND
+    };
+    const CHAIN: &[Migration] = &[FIRST, PAUSE, THIRD];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite3");
+    let mut first = open(&path);
+    let (paused, release) = pausing(&first);
+    let creating = std::thread::spawn(move || schema(CHAIN).open(&mut first, "first"));
+    paused.recv().unwrap();
+
+    let mut second = open(&path);
+    assert_eq!(schema(CHAIN).inspect(&second).unwrap(), State::Empty);
+    second.busy_handler(Some(note_wait)).unwrap();
+    let waiting = std::thread::spawn(move || {
+        schema(CHAIN).open(&mut second, "second")?;
+        Ok::<_, anyhow::Error>(second)
+    });
+    while !WAITED.load(std::sync::atomic::Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    release.send(()).unwrap();
+    creating.join().unwrap().unwrap();
+    let second = waiting.join().unwrap().unwrap();
+    assert_eq!(schema(CHAIN).inspect(&second).unwrap(), State::Current);
+    let applied: Vec<(u32, String)> = history(&second)
+        .into_iter()
+        .map(|(version, _, _)| {
+            let by: String = second
+                .query_row(
+                    "SELECT application_version FROM schema_history WHERE version=?1",
+                    [version],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (version, by)
+        })
+        .collect();
+    assert_eq!(
+        applied,
+        [
+            (1, "first".into()),
+            (2, "first".into()),
+            (3, "first".into())
+        ]
+    );
+}
+
+#[test]
+fn an_interrupted_creation_leaves_the_store_empty() {
+    let mut db = Connection::open_in_memory().unwrap();
+    let broken = schema(&[FIRST, BROKEN]);
+    assert!(broken.open(&mut db, "test").is_err());
+    assert_eq!(broken.inspect(&db).unwrap(), State::Empty);
+    // The intact chain then creates it normally.
+    schema(&[FIRST, SECOND]).open(&mut db, "test").unwrap();
+    assert_eq!(history(&db).len(), 2);
+}
+
+#[test]
+fn a_chain_that_rebuilds_is_created_with_foreign_keys_checked() {
+    let mut db = Connection::open_in_memory().unwrap();
+    schema(&[FIRST, SECOND, REBUILD])
+        .open(&mut db, "test")
+        .unwrap();
+    let on: bool = db
+        .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+        .unwrap();
+    assert!(on);
+    let mut db = Connection::open_in_memory().unwrap();
+    const SEEDED: Migration = Migration {
+        version: 2,
+        name: "orphan",
+        sql: "INSERT INTO children VALUES(1, 99);",
+        rebuilds: true,
+    };
+    let error = schema(&[FIRST, SEEDED]).open(&mut db, "test").unwrap_err();
+    assert!(format!("{error:#}").contains("foreign key"), "{error:#}");
+    assert_eq!(schema(&[FIRST, SEEDED]).inspect(&db).unwrap(), State::Empty);
+}
+
+fn digest(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().map(|b| hex(&Sha256::digest(b)))
+}
+fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// Copies a foreign database while a writer that has spilled changes into
+/// it is still open, so the copy has a hot rollback journal.
+fn hot_journal_copy(dir: &Path, name: &str) -> std::path::PathBuf {
+    let source = dir.join("source.sqlite3");
+    if !source.exists() {
+        let db = open(&source);
+        db.execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA application_id=1;
+             CREATE TABLE t(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200)
+             INSERT INTO t SELECT zeroblob(1000) FROM n;",
+        )
+        .unwrap();
+    }
+    let writer = open(&source);
+    writer
+        .execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE; UPDATE t SET x=randomblob(1000);")
+        .unwrap();
+    let copy = dir.join(name);
+    std::fs::copy(&source, &copy).unwrap();
+    std::fs::copy(sidecar(&source, "-journal"), sidecar(&copy, "-journal")).unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+    copy
+}
+
+#[test]
+fn refusal_never_recovers_a_hot_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    // A writable connection would roll the journal back and change the file.
+    let control = hot_journal_copy(dir.path(), "control.sqlite3");
+    let before = digest(&control);
+    open(&control)
+        .query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    assert_ne!(digest(&control), before, "the fixture's journal is hot");
+    assert!(!sidecar(&control, "-journal").exists());
+
+    let path = hot_journal_copy(dir.path(), "refused.sqlite3");
+    let journal = sidecar(&path, "-journal");
+    let (main, log) = (digest(&path), digest(&journal));
+    let error = schema(&[FIRST]).open_file(&path, "test").unwrap_err();
+    assert!(format!("{error:#}").contains("left unchanged"), "{error:#}");
+    assert_eq!(digest(&path), main);
+    assert_eq!(digest(&journal), log);
+}
+
+/// Copies a write-ahead-log database while its log holds committed frames.
+fn logged_copy(dir: &Path, name: &str, make: &str) -> std::path::PathBuf {
+    let source = dir.join(format!("{name}-source"));
+    let db = open(&source);
+    db.execute_batch(make).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO t VALUES('logged');",
+    )
+    .unwrap();
+    let copy = dir.join(name);
+    std::fs::copy(&source, &copy).unwrap();
+    std::fs::copy(sidecar(&source, "-wal"), sidecar(&copy, "-wal")).unwrap();
+    copy
+}
+
+#[test]
+fn admission_reads_committed_log_frames_without_writing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = schema(&[Migration {
+        sql: "CREATE TABLE t(x TEXT);",
+        ..FIRST
+    }]);
+    let foreign = logged_copy(
+        dir.path(),
+        "foreign.sqlite3",
+        "CREATE TABLE t(x TEXT); PRAGMA application_id=1; PRAGMA user_version=3;",
+    );
+    let (main, log) = (digest(&foreign), digest(&sidecar(&foreign, "-wal")));
+    assert!(chain.open_file(&foreign, "test").is_err());
+    assert_eq!(digest(&foreign), main);
+    assert_eq!(digest(&sidecar(&foreign, "-wal")), log);
+
+    // A current store's committed frames are this store's own data.
+    let source = dir.path().join("current.sqlite3-source");
+    drop(chain.open_file(&source, "test").unwrap());
+    let current = logged_copy(dir.path(), "current.sqlite3", "SELECT 1;");
+    assert_eq!(chain.admit(&current).unwrap(), State::Current);
+    let db = chain.open_file(&current, "test").unwrap();
+    let kept: String = db.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, "logged");
+}

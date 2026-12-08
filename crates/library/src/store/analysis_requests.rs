@@ -7,11 +7,10 @@ use super::musical_owners::{self, OwnerKind};
 use analysis_core::{Control, Coordinator, Limits, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, params};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 const PAGE: usize = 128;
@@ -119,13 +118,8 @@ pub fn playback_rows(
 }
 
 fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
-    let db = Connection::open_with_flags(
-        crate::schema::database(profile),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .context("Open the existing library for analysis")?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    crate::schema::require_current(&db)?;
+    let db = crate::schema::open_reader(&crate::schema::database(profile))
+        .context("Open the existing library for analysis")?;
     db.execute_batch("PRAGMA temp_store=FILE")?;
     db.execute_batch(REGISTERED_TRACKS)?;
     let id = crate::schema::catalog_instance(&db)?;

@@ -221,3 +221,25 @@ fn artwork_verification_requires_every_referenced_image() {
     std::fs::write(artwork.join(&file), bytes).unwrap();
     verify::verify_artwork(&store.db, &artwork).unwrap();
 }
+
+#[test]
+fn every_writer_enforces_the_connection_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = database(dir.path());
+    assert!(open_existing_writer(&path).is_err(), "no store to edit yet");
+    for db in [
+        open_writer(&path).unwrap(),
+        open_existing_writer(&path).unwrap(),
+    ] {
+        let pragma = |name: &str| -> String {
+            db.query_row(&format!("SELECT * FROM pragma_{name}"), [], |r| {
+                r.get::<_, rusqlite::types::Value>(0)
+            })
+            .map(|v| format!("{v:?}"))
+            .unwrap()
+        };
+        assert_eq!(pragma("journal_mode"), "Text(\"wal\")");
+        assert_eq!(pragma("foreign_keys"), "Integer(1)");
+        assert_eq!(pragma("synchronous"), "Integer(2)");
+    }
+}

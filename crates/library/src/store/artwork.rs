@@ -80,24 +80,16 @@ impl Store {
 
     /// Editing requires an existing catalog on the current schema.
     pub fn open_artwork_writer(path: &std::path::Path) -> Result<Self> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-        )?;
-        crate::schema::require_current(&db)?;
-        db.pragma_update(None, "foreign_keys", true)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(Self { db })
+        Ok(Self {
+            db: crate::schema::open_existing_writer(path)?,
+        })
     }
 
     /// Inspection never initializes a database or starts its writer.
     pub fn open_inventory_reader(path: &std::path::Path) -> Result<Self> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
-        crate::schema::require_current(&db)?;
-        Ok(Self { db })
+        Ok(Self {
+            db: crate::schema::open_reader(path)?,
+        })
     }
 
     /// One snapshot of the accepted musical membership, independent of filters.

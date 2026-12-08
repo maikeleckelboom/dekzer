@@ -9,18 +9,14 @@ use std::path::Path;
 pub(crate) const MEMBER_STATUS: &str = include_str!("member_status.sql");
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
-    let mut db = Connection::open(crate::schema::database(profile))?;
+    let mut db = crate::schema::SCHEMA
+        .open_file(&crate::schema::database(profile), env!("CARGO_PKG_VERSION"))?;
     // Binding repeats a few statements per track. Preparing one compiles the
     // observation triggers it fires, so keep them prepared.
     db.set_prepared_statement_cache_capacity(64);
-    crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
-    // Only an accepted store is configured. Exact aggregate reads use a
-    // second connection without blocking executor writes.
-    let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-    ensure!(
-        journal == "wal",
-        "Analysis observation requires a writable WAL store"
-    );
+    // Exact aggregate reads use a second connection without blocking
+    // executor writes, which write-ahead logging allows.
+    db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "recursive_triggers", true)?;
     // Recovery: interrupted work, not migration.
