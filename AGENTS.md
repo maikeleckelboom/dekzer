@@ -21,7 +21,7 @@
 
 ## Development workflow
 
-Choose a mission type and a focused outcome. For interface work, reference the [design specification](docs/design-foundations.md). The contracts above apply throughout.
+Choose a mission type and a focused outcome. For interface work, reference the [design specification](docs/design-foundations.md). For structure, dependencies, concurrency, playback or persistence, follow the [engineering specification](docs/engineering/README.md). The contracts above apply throughout.
 
 | Mission | Evidence for completion |
 | --- | --- |
