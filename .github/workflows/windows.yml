@@ -32,6 +32,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Source naming
         run: python tools/check_names.py
+      - name: Architecture and dependency pins
+        run: python tools/check_architecture.py
       - name: American English
         shell: pwsh
         run: |
