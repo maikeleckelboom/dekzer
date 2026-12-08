@@ -7,9 +7,9 @@ not see dependencies reached through values, macros generating `$crate`
 paths, or procedural macros. Crate boundaries remain the stronger guarantee.
 
 `tools/architecture.toml` declares every allowed edge. The check fails on an
-undeclared edge, and on a declared edge that no longer exists, so the
-declaration tightens as cycles are removed. `--print` writes the current
-graph in the declaration format.
+undeclared edge, on a declared edge that no longer exists, and on a cycle
+among the declared edges, so features keep one direction. `--print` writes
+the current graph in the declaration format.
 
 The pin check requires one Waveform Native revision in `Cargo.lock`, the
 same revision for the Windows presentation patch, and every dependency
@@ -174,6 +174,7 @@ def check_graph() -> list[str]:
         problems += [f"{feature} -> {target}: undeclared dependency" for target in sorted(actual - allowed)]
         if feature in graph:
             problems += [f"{feature} -> {target}: declared but unused; remove it" for target in sorted(allowed - actual)]
+    problems += [f"declared features form a cycle: {' '.join(component)}" for component in cycles(declared)]
     return problems
 
 
