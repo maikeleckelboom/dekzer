@@ -1,0 +1,13 @@
+CREATE TABLE IF NOT EXISTS execution_policy(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL,
+        parallel INTEGER NOT NULL, next_request INTEGER REFERENCES requests(id) ON DELETE SET NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO execution_policy VALUES(1,0,0,NULL);
+    CREATE TABLE IF NOT EXISTS request_batches(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE, batch INTEGER NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS batch_requests ON request_batches(batch,request);
+    CREATE TABLE IF NOT EXISTS request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
+    CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS request_reuse(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, tracks INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS storage_denials(job INTEGER PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
+        bytes INTEGER NOT NULL CHECK(bytes>0)) STRICT;
+    CREATE INDEX IF NOT EXISTS requests_by_scope ON requests(catalog,scope,product,id);

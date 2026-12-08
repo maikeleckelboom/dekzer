@@ -6,6 +6,7 @@ members = [
     "crates/diagnostics",
     "crates/library",
     "crates/media_core",
+    "crates/profile_conversion",
     "crates/release_structure",
     "crates/schema_migrations",
 ]

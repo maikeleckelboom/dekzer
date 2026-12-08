@@ -157,7 +157,6 @@ The following inventory covers moved or removed first-party code and qualificati
 | `tools/captureInterface.py` | `tools/capture_interface.py` |
 | `tools/captureTimelineBoundary.py` | `tools/capture_timeline_boundary.py` |
 | `tools/captureWaveformForeground.py` | `tools/capture_waveform_foreground.py` |
-| `tools/copyLibraryToCurrentSchema.py` | `tools/copy_library_to_current_schema.py` |
 | `tools/privateDesktop.py` | `tools/private_desktop.py` |
 | `tools/qualifyCompactPlayhead.py` | `tools/qualify_compact_playhead.py` |
 | `tools/qualifyLibrarySidebar.py` | `tools/qualify_library_sidebar.py` |
