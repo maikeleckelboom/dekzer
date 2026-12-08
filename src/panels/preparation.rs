@@ -22,7 +22,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-        tooltip::Tooltip,
         v_flex,
     },
     prelude::*,
@@ -39,6 +38,7 @@ pub(crate) static TYPE: PanelType = PanelType {
     title: "Analysis",
     instances: Instances::Single,
     minimum_content: |_| size(252., 130.),
+    comfortable_width: None,
     build: |services, _, _, cx| Rc::new(cx.new(|cx| AnalysisPanel::new(services, cx))),
 };
 
@@ -786,7 +786,7 @@ impl AnalysisPanel {
                 .hover(|d| d.text_color(m.accent))
             })
             .child(name.clone());
-        let mut facts = Vec::new();
+        let mut facts = crate::facts::Facts::default();
         // Whole tracks lag the products, so a leading zero would contradict
         // the moving percentage.
         if r.sealed && p.complete > 0 {
@@ -857,10 +857,10 @@ impl AnalysisPanel {
             .child(bar(fraction(p, r.sealed), &m, tone))
             .when(!facts.is_empty(), |d| {
                 d.child(
-                    div()
+                    facts
+                        .run()
                         .text_size(px(size::label()))
-                        .text_color(m.text_faint)
-                        .child(facts.join(" · ")),
+                        .text_color(m.text_faint),
                 )
             })
             .when(!now.is_empty() && !paused && !s.paused, |d| {
@@ -878,7 +878,7 @@ impl AnalysisPanel {
                         .text_color(m.warning)
                         .child("The music could not be read.")
                         .id(("analysis-resolution", id))
-                        .tooltip(move |w, cx| Tooltip::new(reason.clone()).build(w, cx)),
+                        .tooltip(crate::tooltips::text(reason)),
                 )
             })
     }
@@ -1382,7 +1382,7 @@ impl AnalysisPanel {
                             .text_color(m.text_faint)
                             .child(reason)
                             .when(!detail.is_empty(), |d| {
-                                d.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                                d.tooltip(crate::tooltips::text(detail))
                             }),
                     ),
             );
@@ -1425,7 +1425,7 @@ impl Render for AnalysisPanel {
                         div()
                             .id("analysis-unavailable")
                             .child("Analysis is unavailable.")
-                            .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx)),
+                            .tooltip(crate::tooltips::text(error)),
                     )
                     .child(h_flex().child(action(
                         "refresh-analysis",

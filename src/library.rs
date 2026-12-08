@@ -9,6 +9,26 @@ use std::{
 
 pub type TrackList = std::sync::Arc<[std::sync::Arc<Track>]>;
 
+/// A size in bytes as Windows Explorer reads it: binary multiples, named
+/// KB, MB and GB, with three significant figures.
+pub fn byte_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64 / 1024.;
+    let mut unit = 0;
+    while value >= 1000. && unit < UNITS.len() - 1 {
+        value /= 1024.;
+        unit += 1;
+    }
+    let digits = if value >= 100. {
+        0
+    } else if value >= 10. {
+        1
+    } else {
+        2
+    };
+    format!("{value:.digits$} {}", UNITS[unit])
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     /// Identity in the currently open library. Saved queues can also be

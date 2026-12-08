@@ -2,6 +2,106 @@
 
 This review covers the interface refinements across the shell, tabs, sidebar, browser toolbar, menus, player and track table. The objective was a consistent visual language while keeping the flexible workspace intact. [Design specification](design-foundations.md)
 
+## Frontend interaction and visual refinement
+
+Owner-review branch `code/frontend-refinement` refines existing surfaces without new features, audio-engine changes or virtual decks. [Design specification](design-foundations.md)
+
+- **Waveform span.** A reusable `DragValue` scrubs the span on a logarithmic scale along the panel's time axis while playback continues. Shift refines, Escape or a right click cancels, a click types an exact duration, and keys step it. Each panel keeps its own span. Every gesture ends in a commit or a cancel: an interrupted drag keeps the span it shows, an unreadable entry stays open and marked, and a new track discards an open entry.
+- **Sidebar resizing.** Rendering and dragging use the width the dock receives from its container. The center sets the horizontal scroll minimum. Sidebars keep their widths while the center keeps its comfortable width (the browser's one-line tracks width); then the sidebar touched least recently yields to its operating width, then the center down to its own, and only then the sidebar touched last, and a sidebar that cannot fit folds until room returns. A folded sidebar reserves nothing from the other's drag, and focus inside a sidebar that folds moves to the browser. Drags are anchored at the press.
+- **Responsive header.** Corner clusters reserve only what they cover, so the span no longer sits under the search button. The global horizontal scrollbar is gone at 1040 px. A browser's controls do not repeat its title, and a name too short to read moves to its controls' row.
+- **Release detail.** A user-sized, undoable divider sits between the identity and the tracks, and the tracks take extra space. The identity's default width is fixed, so the artwork no longer scales with the window. The CD navigator leads the tracks and scrolls with them; both columns share one content origin, so the first track or CD choice starts level with the artwork. The divider draws above the tracks, so headings never interrupt it. Titles wrap. One quiet, wrapping group of footnotes gives the CDs, tracks, duration, format and the size of the release's files, each counted once. The Lossless badge is gone.
+- **CD headings.** A release page's CD heading is a section heading, not a tall row: the section break above it, a 38 px band as its only hit target and hover surface, and a little space below that keeps it with its tracks. The number, an authored disc title in quieter type and the extent share one optical center in the band, aligned with the titles and the track times. A long title yields first and shows itself whole only while it is cut short, over the CD's name and never over its extent or past the panel. The folder-path tooltip is gone.
+- **Chapter rail.** One continuous rail; seams of the transport's surface, about one logical pixel wide, mark exact chapter boundaries over played and unplayed time alike, merged only in the drawing when dense. The current chapter is tinted. Hover raises the chapter to a thicker rail, visible over played time, and a readout sized to its content gives its number, title and time. The rail uses no gaps or distortion.
+- **Density.** The overview waveform's height is stored separately and does not change with density. The old whole-player height is not converted.
+- **Time columns.** Every Time column has room for `9:59:59`.
+- **Tooltips.** Bound commands, including the timeline scope, show keycaps. Tooltips that repeated visible text, and those that showed file paths or metadata dumps in Files, Library and search, are gone. Truncated text, including the artwork panel title and the current breadcrumb, shows its full value only while it is truncated. Every tooltip wraps at 320 px. Detail tooltips stack their information instead of joining it with middle dots.
+- **Fact runs.** Visible metadata such as the release footnotes, the player's artist and release, the Releases list, the tree's extents, the artwork caption and search context is separated by spacing instead of middle dots. One `Facts` primitive owns that spacing, proportional truncation and the comma-joined accessible name.
+
+On a private Windows desktop at 144 DPI, `tools/qualify_sidebar_resize.py` placed Waveform at 200 px in the right dock. On main `e92e128`, the edge jumped 84 physical pixels on the first drag event and stayed clamped through the reversal and release at 1440 × 900. The candidate followed the pointer within 2 px through the limit and back at 1440 × 900 and 1040 × 700. A press alone did not move it in either build. Both builds start GPUI drags on the first move past 2 px and apply movement from the following event. The visual review compared listening, release, vertical and browser compositions with the baseline at both widths. An early candidate rendered a blank stacked release page because its track column was not a flex column; the recapture shows the fix. During playback at 1440 × 900, the release identity divider moved exactly with each pointer step, including its first step and reversal. It kept its width on release, and hovering the rail showed its readout while playback continued. The `--bins` tests passed (399 passed, 31 ignored). Formatting, warnings-denied all-target Clippy, naming and American English checks passed.
+
+The second pass, at 144 DPI with fixture data, captured the release page with a WAV and a FLAC release, keycap tooltips for Search, Pause and the timeline scope, a fitting title without a tooltip, the Full CD rail readout in the middle and at the end of the slider, a span drag from 8 s to 17.28 s, and compositions at 1040 and 820 px. A readout measured in proportional figures cut `Chapter 10` short; it now measures numbers in the tabular figures they are drawn with. The sidebar journey passed again, and 165 vendored dock tests passed.
+
+### Independent owner-review candidate
+
+The review started at `7d28cae`. The interrupted optimized build was already current at that revision. Repeating the locked release build left its executable byte-for-byte identical. The implementation after review is `79c5668`. The draft PR and local production receipt identify the exact delivery revision, tree and executable hash. [Draft PR #107](https://github.com/maikeleckelboom/dekzer/pull/107)
+
+- The indexed release page counts each source file once across the selected release or CD, even through a track filter. Two CDs can share one CUE image. Two different files of equal size both count. The format footnote uses the detected encoding consistently for folder discs, including ALAC in M4A. The Lossless badge describes encoding only.
+- The chapter readout clears the entire transport row at 1440, 1040 and 820 logical pixels. Release identity and tracks retain their seamless divider. The production captures show the wide and stacked layouts with the same synthetic release.
+- At 800 logical pixels, the Library divider reached the 83-physical-pixel limit with Queue folded, reversed with the pointer and held its released width when Queue returned. The idle Waveform title moved below the window buttons and remained readable.
+- A click released before the next paint now opens the waveform span editor. Invalid input stays selected for correction. The native deep-zoom comparison measured 126 decoded-sample probes with a maximum distance to trace ink of 0.78 physical pixels.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Wide release during playback](evidence/frontend-refinement/release-1440.webp) | Stable artwork size, the seamless divider and the span readout in the Waveform header. |
+| [Chapter hover at 820](evidence/frontend-refinement/chapter-820.webp) | The stacked release, raised chapter segment and clearance above Pause. |
+| [Folded workspace at 800](evidence/frontend-refinement/folded-800.webp) | The Library after reversing its drag, the two center panels and the Waveform title beneath the window controls. |
+
+The locked workspace suite passed 465 tests with 35 ignored. The separate vendored dock suite passed 165. Formatting, warnings-denied Clippy, naming, American English and the Python regressions passed. The optimized Windows executable was exercised with an isolated, muted fixture profile on a private 144-DPI desktop. Playback, Full CD scope, span drag and persistence, resize, chapter hover, the scope tooltip, pause and clean exit were observed.
+
+### Closeout
+
+The closeout pass presents release-page CDs as section headings, separates visible facts by composition instead of middle dots, and limits tooltips to what the pointer cannot already see. The release and chapter captures above come from the optimized production executable of `9abe396` on a private 144-DPI desktop with an isolated, muted fixture profile. In that run, playback, Full CD scope, a span drag that was saved as 15.85 s, chapter hover at 1440, 1040 and 820, the scope tooltip, pause and a clean exit were observed. The same executable also completed the CD heading journey.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [CD heading at 1040](evidence/frontend-refinement/cd-heading-1040.webp) | The second CD's long authored title beside its number, the hover band clear of the tracks, and the tooltip that shows the whole title only while it is cut short. |
+| [CD heading at 820](evidence/frontend-refinement/cd-heading-820.webp) | The title gives way first while the number, extent and times stay aligned. |
+
+The second CD's title was authored in the fixture's CUE sheet. The locked workspace suite passed 466 tests with 35 ignored. Formatting, warnings-denied Clippy with and without all features, naming and American English checks passed. Hosted CI was not run for this revision.
+
+### Third pass
+
+The third pass corrected lifecycle defects found by inspection and refined the narrow compositions.
+
+- **Waveform span.** Every press ends exactly once, through one decision: release, interruption or cancel. Before, the span was compared with and saved from the viewport last drawn, so a preview reversed before the next frame could save a span that was never shown. The span the panel asks for is now authoritative, and only a commit is saved.
+- **Release identity edge.** The edge listened for its gesture only after a paint, and settled at the last move rather than at the release. Both are corrected; Escape and a right click restore the starting width, and a lost capture keeps the width shown.
+- **Sidebar drag under folding.** When a sidebar folded mid-drag, the drag was dropped, so its undo lost the starting width. The press now survives and re-anchors under the pointer.
+- **Composition at 820 and 800.** The center sat at its 294 px operating width beside sidebars of 232 and 280. The Music Browser now declares a comfortable width, the width at which tracks keep to one line. The sidebar touched least recently yields to its operating width first, then the center, then the sidebar touched last; in an 820 px window the Library keeps 232, the center gets 398 instead of 294 and the Queue 176. No proportional limit was added.
+- **Player, rail, headings and tooltips.** The player favors a readable artist over two fragments, and Go to Release joins the Now Playing actions. The rail is one continuous line with hairline seams, and the timeline row sits level with the identity's second line. CD headings have a 38 px band, and truncated text reveals itself in place.
+
+On a private 144-DPI desktop with a muted, isolated fixture profile, a qualification build of `5307f7e` covered these:
+
+- A fast span drag, released 23 px past its last move, saved 22.41 s, the span at the release rather than the 16 s at the last move.
+- The identity edge, moved 200 px and released at 30 px with no move between, settled at 350 px; Undo and Redo restored and reapplied it.
+- The sidebar resize journey passed at 1440, 1040 and with the folded Queue at 800.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Release at 820](evidence/frontend-refinement/pass3-release-820.webp) | The center's share beside the kept Library and the Queue at its operating width, and the release actions beside the artwork. |
+| [Title revealed in place at 820](evidence/frontend-refinement/pass3-heading-reveal-820.webp) | The CD title shown whole over its own line, clear of the tracks. |
+| [Rail and player at 1440](evidence/frontend-refinement/pass3-rail-1440.webp) | The seamed rail, the hovered chapter and its readout, and the artist with the release link. |
+
+On `5307f7e`, the locked workspace suite passed 472 tests with 35 ignored, and the vendored dock suite passed 167. Formatting, warnings-denied Clippy across all targets and features, naming, American English and the Python regressions passed. The optimized executable of `5307f7e` (SHA-256 `1517547f…3574611`) played with a muted, isolated profile on the private desktop, switched to Full CD, saved a dragged span of 15.85 s, showed the chapter readout above the transport at 1440, 1040 and 820, paused and exited with code 0. Hosted CI was not run for this revision.
+
+The in-place reveal stays on its own line and may cross into a neighboring pane when the window allows, rather than wrapping over rows. The stacked release page moves its actions beneath the artwork only below the narrowest center these compositions reach, so that branch was not captured.
+
+Earlier-pass binaries, captures and logs were removed from the evidence folder on 2026-12-07; published captures remain in `docs/evidence/frontend-refinement/`. The current candidate, its receipt and the third-pass evidence are under `C:/dev/dekzer-mission-evidence/frontend-refinement/pass3`.
+
+Physical 96 and 120 DPI displays remain unverified. Sample rate, bit depth, channel persistence, dockable Player panels and virtual decks remain deferred. Owner acceptance precedes trusted integration and squash merge.
+
+### Final polishing pass
+
+A focused pass on the owner's last visual review, not a redesign. Code commits `e999037`..`5b19dcc`.
+
+- **Release identity.** The Lossless badge and the helper that existed only for it are gone. The CDs, tracks, duration, format and size form one quiet group that wraps between facts.
+- **Navigator and origin.** Beside the identity, the list's first item is the content origin it shares with the artwork, followed by the CD choices, so they and the CD headings scroll with the tracks and only the breadcrumb toolbar stays pinned. A single-disc release's first track starts level with the top of the artwork. The artwork's focus ring stands outside the image, so the image sits on the shared origin in both compositions.
+- **Divider.** The edge was painted before the tracks, so heading bands and row hover covered half of its line. It is now painted after them, continuous at rest, hover and drag, with no resting grip.
+- **CD headings.** The number, title and extent share one optical center instead of one baseline.
+- **Reveals.** A truncated text's owner can mark the room its reveal may take. A CD title's reveal moves back over the CD's name and wraps only when wider, never over its extent or into the Queue; a track title keeps to its column. Text without a marked room keeps its one-line reveal.
+- **Tabs and rail.** A compressed Queue History tab reads **History**, with its full accessible name. Chapter seams are the transport's own surface, the nearest whole number of device pixels to one logical pixel, so they read over unplayed time.
+
+On a private 144-DPI desktop with a muted, isolated fixture profile, a qualification build covered both compositions at 1440, 1040 and 820, single- and multi-disc releases, and compact, standard and comfortable density. By UIA, the first track of a single-disc release and the CD choices of a multi-disc release start within ⅓ logical px of the artwork's top at every density. The CD heading's ink centers agree within one device pixel. The divider line is continuous through heading bands at hover, drag and after scrolling.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Release at 1440 (production)](evidence/frontend-refinement/pass4-release-1440.webp) | CD choices level with the artwork, one metadata line, centered CD heading, seamed rail. |
+| [Single-disc release at 1440](evidence/frontend-refinement/pass4-single-1440.webp) | The first track level with the artwork. |
+| [Divider held at 1440](evidence/frontend-refinement/pass4-divider-drag-1440.webp) | The line unbroken past the CD heading and the selected row. |
+| [Title revealed at 820](evidence/frontend-refinement/pass4-heading-reveal-820.webp) | The CD title wrapped within its heading, the extent and the Queue clear. |
+| [Release at 820](evidence/frontend-refinement/pass4-release-820.webp) | The unchanged one-column composition and the **History** tab. |
+
+On `7246185`, the locked workspace suite passed 473 tests with 35 ignored. Formatting, warnings-denied Clippy across all targets and features, naming and American English passed. The vendored dock and Python tools are unchanged since their last passing runs (167 dock tests). The optimized executable (SHA-256 `01084bfc…332f61a6`) played muted on the private desktop, switched to Full CD, saved a dragged span of 15.85 s, showed the chapter readout at 1440, 1040 and 820, paused and exited with code 0. Hosted CI was not run.
+
 ## Transactional editing
 
 The owner-review branch is `feat/transactional-editing`. The application menu shows available Undo and Redo actions by name. History lasts through the running session. The Windows production build created, undid and redid a playlist, then reopened its original identity with empty history. [Editing contracts and extension guide](transactional-editing.md)

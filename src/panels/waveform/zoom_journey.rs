@@ -62,10 +62,15 @@ impl Journey {
     }
 
     async fn edit(&self, cx: &mut AsyncWindowContext, value: &str) -> anyhow::Result<()> {
-        cx.update(|w, cx| self.panel.update(cx, |p, cx| p.zoom_focus.focus(w, cx)))??;
+        cx.update(|w, cx| {
+            self.panel.update(cx, |p, cx| {
+                let focus = p.span_control.read(cx).focus_handle().clone();
+                focus.focus(w, cx)
+            })
+        })??;
         dispatch(cx, key("enter"))?;
         self.until(cx, "focused zoom editor", |p, w, cx| {
-            let editor = p.zoom_editor.as_ref()?;
+            let editor = p.span_control.read(cx).entry()?.clone();
             editor.update(cx, |input, cx| input.set_value(value.to_owned(), w, cx));
             Some(())
         })
@@ -136,11 +141,7 @@ impl Journey {
             Some(())
         })
         .await?;
-        for (value, dismiss) in [
-            ("145 ms", "escape"),
-            ("not a duration", "enter"),
-            ("1.5 ms", "blur"),
-        ] {
+        for (value, dismiss) in [("145 ms", "escape"), ("1.5 ms", "blur")] {
             self.edit(cx, value).await?;
             if dismiss == "blur" {
                 cx.update(|w, cx| self.panel.update(cx, |p, cx| p.focus.focus(w, cx)))??;
@@ -150,10 +151,25 @@ impl Journey {
             self.until(
                 cx,
                 &format!("uncommitted zoom dismissed by {dismiss}"),
-                |p, _, _| (p.zoom_editor.is_none() && p.position.viewport == initial).then_some(()),
+                |p, _, cx| {
+                    (p.span_control.read(cx).entry().is_none() && p.position.viewport == initial)
+                        .then_some(())
+                },
             )
             .await?;
         }
+        self.edit(cx, "not a duration").await?;
+        dispatch(cx, key("enter"))?;
+        self.until(cx, "invalid span ready for correction", |p, w, cx| {
+            let input = p.span_control.read(cx).entry()?.read(cx);
+            (input.focus_handle(cx).is_focused(w)
+                && input.value().as_ref() == "not a duration"
+                && input.selected_range() == (0.."not a duration".len())
+                && p.position.viewport == initial)
+                .then_some(())
+        })
+        .await?;
+        dispatch(cx, key("escape"))?;
         let position = self
             .until(cx, "zoom readout", |p, _, _| p.zoom_center.get())
             .await?;
@@ -176,8 +192,10 @@ impl Journey {
             }),
         )?;
         self.until(cx, "clicked zoom editor", |p, w, cx| {
-            p.zoom_editor
-                .as_ref()?
+            p.span_control
+                .read(cx)
+                .entry()?
+                .clone()
                 .update(cx, |input, cx| input.set_value("0.1 ms", w, cx));
             Some(())
         })

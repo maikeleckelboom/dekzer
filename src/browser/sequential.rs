@@ -34,7 +34,7 @@ pub(super) fn program_label(
     }
     let mut disc = format!("CD {}", member.number);
     if !member.subtitle.is_empty() {
-        disc.push_str(" · ");
+        disc.push_str(": ");
         disc.push_str(&member.subtitle);
     }
     if compact {

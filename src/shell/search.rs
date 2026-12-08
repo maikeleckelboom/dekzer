@@ -456,15 +456,6 @@ impl LibrarySearch {
                             .aria_label(hit.title.clone())
                             .aria_description(hit.detail.clone())
                             .aria_selected(self.selected == index)
-                            .when(!hit.detail.is_empty(), |d| {
-                                d.tooltip({
-                                    let detail = hit.detail.clone();
-                                    move |w, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(detail.clone())
-                                            .build(w, cx)
-                                    }
-                                })
-                            })
                             .flex_1()
                             .min_w_0()
                             .px(px(8.))
@@ -487,11 +478,11 @@ impl LibrarySearch {
                                     )
                                     .when(!hit.context.is_empty(), |d| {
                                         d.child(
-                                            div()
-                                                .truncate()
+                                            hit.context
+                                                .clone()
+                                                .run()
                                                 .text_size(px(crate::theme::size::label()))
-                                                .text_color(m.text_muted)
-                                                .child(hit.context.clone()),
+                                                .text_color(m.text_muted),
                                         )
                                     }),
                             ),

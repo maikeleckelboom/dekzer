@@ -169,6 +169,7 @@
 mod active;
 mod dock_area;
 mod dock_placement;
+pub mod side_layout;
 mod drag;
 pub mod layout;
 mod panel;

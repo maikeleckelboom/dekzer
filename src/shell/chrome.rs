@@ -105,7 +105,7 @@ impl Shell {
         let dock = self.dock.read(cx);
         let mut row = TopRow::default();
         let corner = |side: DockPlacement, trailing: bool| {
-            let shown = side == DockPlacement::Center || dock.is_dock_open(side);
+            let shown = side == DockPlacement::Center || dock.is_dock_shown(side);
             let tree = dock.layout(side).filter(|_| shown)?;
             if side != DockPlacement::Center && dock.is_empty(side, cx) {
                 return Some(Corner::EmptyDock(side));
@@ -117,7 +117,7 @@ impl Shell {
         row.trailing =
             corner(DockPlacement::Right, true).or_else(|| corner(DockPlacement::Center, true));
         for region in docks::REGIONS {
-            let shown = region == DockPlacement::Center || dock.is_dock_open(region);
+            let shown = region == DockPlacement::Center || dock.is_dock_shown(region);
             if let Some(tree) = dock.layout(region).filter(|_| shown) {
                 top_panes(tree.root(), &mut row.panes);
             }
@@ -176,7 +176,11 @@ impl Shell {
                                         .text_color(if searching { m.text } else { m.text_muted }),
                                 )
                                 .accessibility_label("Search Library")
-                                .tooltip("Search Library · Ctrl+K")
+                                .tooltip_with_action(
+                                    "Search Library",
+                                    &SearchLibrary,
+                                    Some("Dekzer"),
+                                )
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     if s.search_open {
                                         s.close_search(w, cx);

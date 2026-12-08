@@ -207,7 +207,8 @@ impl Field {
             Self::Artist => 135.,
             Self::Album => 148.,
             Self::Rating => 100.,
-            Self::Length => 60.,
+            // Room for `9:59:59`: mixes and whole-disc images run for hours.
+            Self::Length => 76.,
             Self::Format | Self::Year | Self::Disc => 64.,
             Self::Path => 330.,
             Self::Plays => 64.,
@@ -217,12 +218,13 @@ impl Field {
     }
     fn min_width(self) -> f32 {
         match self {
-            Self::Cover | Self::Favorite => self.width(),
+            // A time cut short reads as a different time.
+            Self::Cover | Self::Favorite | Self::Length => self.width(),
             Self::Number => 32.,
             Self::Title => 146.,
             Self::Year | Self::Disc | Self::Count => 48.,
             Self::Rating => 96.,
-            Self::Length | Self::Format => 48.,
+            Self::Format => 48.,
             _ => 72.,
         }
     }
@@ -403,9 +405,18 @@ pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
 /// A list this wide gives a compilation's artists a column of their own
 /// beside the titles, so every track keeps to one line.
 pub(crate) const LISTING_ARTIST_COLUMN: f32 = 520.;
+/// A CD heading's band within its divider: the heading's whole hit target
+/// and hover surface, a little taller than a track so the CD's name has
+/// room around it. The space above the band is the section break and the
+/// narrower space below keeps the heading with its own tracks; neither
+/// responds to the pointer.
+pub(crate) const LISTING_HEADING: f32 = 38.;
+const LISTING_HEADING_ABOVE: f32 = 16.;
+pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
 /// A CD's divider on a release page. The space above its name separates
 /// the CDs; no rule is drawn.
-pub(crate) const LISTING_DIVIDER: f32 = 48.;
+pub(crate) const LISTING_DIVIDER: f32 =
+    LISTING_HEADING_ABOVE + LISTING_HEADING + LISTING_HEADING_BELOW;
 
 fn listing_pitch(compilation: bool, wide: bool) -> f32 {
     if compilation && !wide {
@@ -788,6 +799,7 @@ pub struct MusicTable {
     rows: Rows,
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
+    pub page_source_bytes: Option<u64>,
     /// Whether the page shown credits several artists, so each of its rows
     /// names its artist: beside the title in a wide list, beneath it in a
     /// narrow one.
@@ -1140,6 +1152,7 @@ impl MusicTable {
                 },
             },
             page_discs: Arc::default(),
+            page_source_bytes: None,
             compilation: false,
             listing_wide: false,
             programs: Arc::default(),
@@ -1313,6 +1326,7 @@ impl MusicTable {
             self.view += 1;
             self.clear_marks();
             self.page_discs = Arc::default();
+            self.page_source_bytes = None;
             self.rows.sections = Sections::default();
             self.rows.data = Contents::Library(Box::new(Paged {
                 catalog: None,
@@ -1531,6 +1545,7 @@ impl MusicTable {
                 }
                 t.delegate_mut().rows.sections = sections;
                 t.delegate_mut().page_discs = discs;
+                t.delegate_mut().page_source_bytes = listing.page_source_bytes;
                 if page {
                     let discs = t.delegate().page_discs.clone();
                     let credit = discs.first().and_then(|d| d.album_artist());
@@ -2415,7 +2430,6 @@ impl MusicTable {
                 gpui_kit::accesskit::Toggled::False
             })
             .aria_label(label)
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
             .flex_shrink_0()
             .size_full()
             .flex()
@@ -2639,7 +2653,7 @@ impl TableDelegate for MusicTable {
             let d = &section.disc;
             let name = match section.kind {
                 Heading::Album(t) => {
-                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete);
+                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete).spoken();
                     match d.album_artist() {
                         Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
                         None => format!("{}, {extent}", d.release_title()),
@@ -2647,11 +2661,20 @@ impl TableDelegate for MusicTable {
                 }
                 Heading::Divider {
                     count, duration, ..
-                } => format!(
-                    "{}, {}",
-                    d.disc_label(),
-                    Disc::extent(1, count, duration.unwrap_or_default(), duration.is_some())
-                ),
+                } => {
+                    let mut name = crate::facts::Facts::default();
+                    name.push(d.disc_label());
+                    if let Some((_, subtitle)) = d.member_label() {
+                        name.push(subtitle);
+                    }
+                    name.extend(Disc::extent(
+                        1,
+                        count,
+                        duration.unwrap_or_default(),
+                        duration.is_some(),
+                    ));
+                    name.spoken()
+                }
             };
             return Some(match self.heading_playback(section, cx) {
                 Some(playback) => format!("{name} · {}", playback.label()).into(),
@@ -2762,14 +2785,11 @@ impl TableDelegate for MusicTable {
                                 .size(px(13.))
                                 .text_color(m.warning),
                         )
-                        .tooltip(move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(if unreadable {
-                                "This file could not be read as audio"
-                            } else {
-                                "This track is unavailable"
-                            })
-                            .build(w, cx)
-                        }),
+                        .tooltip(crate::tooltips::text(if unreadable {
+                            "This file could not be read as audio"
+                        } else {
+                            "This track is unavailable"
+                        })),
                 )
                 .into_any_element(),
             Field::Analysis => self.analysis_cell(row, &t, window, cx),
@@ -2801,10 +2821,14 @@ impl TableDelegate for MusicTable {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(t.title.clone())
-                            .tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(t.title.clone())
-                                    .build(w, cx)
+                            .relative()
+                            .map(|d| {
+                                // A title cut short shows itself within its
+                                // own column, clear of the times beside it.
+                                let (text, fit) = crate::tooltips::fitted(t.title.clone());
+                                d.child(fit.region())
+                                    .child(text)
+                                    .tooltip(crate::tooltips::when_truncated(fit))
                             }),
                     )
                     .into_any_element()
@@ -2860,7 +2884,7 @@ impl TableDelegate for MusicTable {
             let first = section.header;
             let span = section.span;
             let height = if self.is_listing() {
-                LISTING_DIVIDER
+                LISTING_HEADING
             } else {
                 self.row_height
             };
@@ -2927,17 +2951,7 @@ impl TableDelegate for MusicTable {
                         .bg(background)
                         .when(!primary, |d| d.hover(|s| s.bg(m.canvas.blend(m.hover))))
                         .child(block),
-                )
-                .when(!album_heading, |d| {
-                    d.tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(format!(
-                            "{}  ·  {}",
-                            disc.title,
-                            disc.folder.display()
-                        ))
-                        .build(w, cx)
-                    })
-                });
+                );
         }
         let marked = key.is_some_and(|key| self.selection.marked.contains(&key));
         if row >= self.rows.len() {

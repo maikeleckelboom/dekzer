@@ -5,6 +5,7 @@ impl Player {
         &self,
         geometry: &PlayerGeometry,
         compact: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let s = &self.status;
@@ -58,7 +59,7 @@ impl Player {
                     .key_context("PanelIconButton")
                     .focus_visible(|d| d.border_1().border_color(m.accent))
                     .cursor_pointer()
-                    .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                    .tooltip(crate::tooltips::text(label))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(PlayerEvent::ShowArtwork { full_window: false });
                     }))
@@ -90,6 +91,21 @@ impl Player {
             }
             None => art.into_any_element(),
         };
+        let now = self.now_playing();
+        let release = self
+            .catalog
+            .upgrade()
+            .and_then(|catalog| {
+                let disc = catalog.read(cx).playing_disc(s.track.as_deref()?)?;
+                Some(
+                    disc.release
+                        .as_ref()
+                        .map_or_else(|| disc.title.clone(), |r| r.title.clone()),
+                )
+            })
+            .or_else(|| now.as_ref().map(|n| n.album.clone()))
+            .filter(|name| !name.trim().is_empty());
+        let has_release = release.is_some();
         let reveal_menu = s.track.clone().map(|track| {
             let player = cx.entity();
             let source = self.queue.source.clone();
@@ -116,6 +132,20 @@ impl Player {
                             .separator()
                     });
                     let menu = reveal_items(menu, &player, &track, disc_context, occurrence)
+                        .when(has_release, |menu| {
+                            let (player, track) = (player.clone(), track.clone());
+                            menu.item(PopupMenuItem::new("Go to Release").on_click(
+                                move |_, _, cx| {
+                                    player.update(cx, |_, cx| {
+                                        cx.emit(PlayerEvent::Locate(
+                                            track.clone(),
+                                            disc_context,
+                                            Destination::Release,
+                                        ))
+                                    });
+                                },
+                            ))
+                        })
                         .when_some(entry.clone(), |menu, entry| {
                             let player = player.clone();
                             menu.item(PopupMenuItem::new("Continue This CD").on_click(
@@ -130,11 +160,11 @@ impl Player {
                 })
         });
 
-        let now = self.now_playing();
         let title = now
             .as_ref()
             .map(|n| n.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
+        let (text, fit) = crate::tooltips::fitted(title.clone());
         let title = div()
             .id("now-playing-title")
             .min_w_0()
@@ -145,7 +175,6 @@ impl Player {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(m.text)
             .when_some(s.track.clone(), |d, track| {
-                let tip = format!("{title} · Go to Playing Track");
                 d.role(Role::Link)
                     .aria_label("Go to Playing Track")
                     .aria_description(title.clone())
@@ -154,7 +183,7 @@ impl Player {
                     .cursor_pointer()
                     .hover(|d| d.underline())
                     .focus_visible(|d| d.underline().text_color(m.accent))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .tooltip(crate::tooltips::command_on(fit, "Go to Playing Track"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PlayerEvent::Locate(
                             track.clone(),
@@ -163,20 +192,7 @@ impl Player {
                         ))
                     }))
             })
-            .child(title);
-        let release = self
-            .catalog
-            .upgrade()
-            .and_then(|catalog| {
-                let disc = catalog.read(cx).playing_disc(s.track.as_deref()?)?;
-                Some(
-                    disc.release
-                        .as_ref()
-                        .map_or_else(|| disc.title.clone(), |r| r.title.clone()),
-                )
-            })
-            .or_else(|| now.as_ref().map(|n| n.album.clone()))
-            .filter(|name| !name.trim().is_empty());
+            .child(text);
         let waiting = s.playing
             && !s.output_advancing
             && matches!(
@@ -192,9 +208,11 @@ impl Player {
         } else {
             None
         });
+        // The artist and the release it belongs to are set apart by space,
+        // and the release, a link, by its quieter tone.
         let subtitle = h_flex()
             .min_w_0()
-            .gap(px(4.))
+            .gap(px(crate::facts::gap()))
             .items_center()
             .text_size(px(crate::theme::size::text_small()))
             .line_height(px(geometry.clock_line))
@@ -204,53 +222,80 @@ impl Player {
                 m.text_muted
             });
         let subtitle = if let Some(note) = note {
-            subtitle.child(div().truncate().child(note.to_owned()))
+            subtitle
+                .w_full()
+                .child(div().min_w_0().truncate().child(note.to_owned()))
+                .into_any_element()
         } else {
             let artist = now
                 .as_ref()
                 .map(|n| n.artist.clone())
                 .filter(|name| !name.is_empty());
-            let separator = artist.is_some() && release.is_some();
             let format = (artist.is_none() && release.is_none())
                 .then(|| s.track.as_ref().map(|t| t.format()))
                 .flatten();
-            subtitle
-                .when_some(artist.or(format), |row, name| {
-                    row.child(
-                        div()
-                            .id("playing-credit")
-                            .min_w_0()
-                            .truncate()
-                            .child(name.clone())
-                            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
-                    )
-                })
-                .when(separator, |row| row.child("·"))
-                .when_some(release.zip(s.track.clone()), |row, (name, track)| {
-                    let tip = format!("{name} · Go to Release");
-                    row.child(
-                        div()
-                            .id("playing-release")
-                            .role(Role::Link)
-                            .aria_label(format!("Go to release {name}"))
-                            .tab_index(0)
-                            .key_context("PanelIconButton")
-                            .min_w_0()
-                            .truncate()
-                            .cursor_pointer()
-                            .hover(|d| d.underline())
-                            .focus_visible(|d| d.underline().text_color(m.accent))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(PlayerEvent::Locate(
-                                    track.clone(),
-                                    disc_context,
-                                    Destination::Release,
-                                ))
-                            }))
-                            .child(name),
-                    )
-                })
+            let text_size = px(crate::theme::size::text_small());
+            let credit = artist.or(format).map(|name| {
+                let width = crate::theme::label_width(name.clone().into(), text_size, window);
+                let (text, fit) = crate::tooltips::fitted(name);
+                let credit = div()
+                    .id("playing-credit")
+                    .min_w_0()
+                    .truncate()
+                    .child(text)
+                    .tooltip(crate::tooltips::when_truncated(fit));
+                (credit, width)
+            });
+            let link = release.clone().zip(s.track.clone()).map(|(name, track)| {
+                let width = crate::theme::label_width(name.clone().into(), text_size, window);
+                let (text, fit) = crate::tooltips::fitted(name.clone());
+                let link = div()
+                    .id("playing-release")
+                    .role(Role::Link)
+                    .aria_label(format!("Go to release {name}"))
+                    .tab_index(0)
+                    .key_context("PanelIconButton")
+                    .min_w_0()
+                    .truncate()
+                    .text_color(m.text_faint)
+                    .cursor_pointer()
+                    .hover(|d| d.underline().text_color(m.text_muted))
+                    .focus_visible(|d| d.underline().text_color(m.accent))
+                    .tooltip(crate::tooltips::command_on(fit, "Go to Release"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PlayerEvent::Locate(
+                            track.clone(),
+                            disc_context,
+                            Destination::Release,
+                        ))
+                    }))
+                    .child(text);
+                (link, width)
+            });
+            // The artist is read first. Under compression the release yields:
+            // it truncates while a recognizable part of it still fits beside
+            // the whole artist, and otherwise steps aside for the Now Playing
+            // menu's Go to Release, rather than leaving two fragments.
+            let gap = px(crate::facts::gap());
+            let floor = text_size * 6.;
+            container_query(move |size, _, _| {
+                let room = size.width;
+                let (credit_width, link_width) = (
+                    credit.as_ref().map_or(px(0.), |(_, w)| *w),
+                    link.as_ref().map_or(px(0.), |(_, w)| *w),
+                );
+                let beside = room - credit_width - if credit.is_some() { gap } else { px(0.) };
+                let show_link = credit.is_none() || beside >= link_width.min(floor);
+                subtitle
+                    .size_full()
+                    .when_some(credit, |row, (credit, _)| {
+                        row.child(credit.when(show_link && link.is_some(), |d| d.flex_shrink_0()))
+                    })
+                    .when_some(link.filter(|_| show_link), |row, (link, _)| row.child(link))
+            })
+            .w_full()
+            .h(px(geometry.clock_line))
+            .into_any_element()
         };
 
         let favorite = s.track.clone().map(|track| {
@@ -294,6 +339,7 @@ impl Player {
             .child(art)
             .child(
                 v_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap(px(METADATA_LINE_GAP))
                     // A little trailing leading centers the painted text beside the cover.

@@ -33,7 +33,7 @@ def measure(args):
         frame, length, color = db.execute("SELECT frame,source_frames,color FROM musical_markers ORDER BY frame LIMIT 1 OFFSET 1").fetchone()
     shutil.copytree(args.seed / "Cache", out / "Cache")
     config = settings(args.source, 2)
-    config.update(full_cd=False, workspace=dict(player_height=136), collection=dict(mode="tracks", subfolders=[]))
+    config.update(full_cd=False, workspace=dict(overview_height=73), collection=dict(mode="tracks", subfolders=[]))
     (out / "workspace-v1.json").write_text(json.dumps(config))
     stages = out / "stages.csv"
     previous = user32.GetForegroundWindow()

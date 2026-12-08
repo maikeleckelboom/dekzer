@@ -39,7 +39,7 @@ impl Shell {
             let Some(tree) = dock.layout(region) else {
                 continue;
             };
-            let shown = region == DockPlacement::Center || dock.is_dock_open(region);
+            let shown = region == DockPlacement::Center || dock.is_dock_shown(region);
             tree.root().walk(&mut |node| {
                 if let PaneRef::Tabs { panels, active_ix } = node.kind() {
                     groups.push((shown, panels.to_vec(), active_ix));
@@ -57,7 +57,7 @@ impl Shell {
         }
         // The panes along the top edge are the window's caption.
         let dock = self.dock.read(cx);
-        let empty = |side| dock.is_dock_open(side) && dock.is_empty(side, cx);
+        let empty = |side| dock.is_dock_shown(side) && dock.is_empty(side, cx);
         let empty_docks = [empty(DockPlacement::Left), empty(DockPlacement::Right)];
         let center_empty = dock.is_empty(DockPlacement::Center, cx);
         let top = self.top_row(cx);
@@ -115,7 +115,7 @@ impl Shell {
         });
         self.finish_layout("Toggle Sidebar", edit, cx);
         self.sync_panel_display(cx);
-        if !self.dock.read(cx).is_dock_open(side)
+        if !self.dock.read(cx).is_dock_shown(side)
             && let Some(b) = self.browser(cx)
         {
             b.read(cx).list_focus(cx).focus(w, cx);
@@ -131,7 +131,7 @@ impl Shell {
     ) {
         if let Some(side) = self.region_of(pane, cx)
             && side != DockPlacement::Center
-            && !self.dock.read(cx).is_dock_open(side)
+            && !self.dock.read(cx).is_dock_shown(side)
         {
             self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
         }
@@ -139,16 +139,22 @@ impl Shell {
     }
 
     /// A dock's button in a corner of the window. A dock shown empty counts
-    /// as shown.
+    /// as shown; one folded away while the window is too narrow does not,
+    /// and showing it lets the other sidebar give way instead.
     pub(super) fn dock_button(
         &self,
         side: DockPlacement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let shown = self.dock.read(cx).is_dock_open(side);
-        let (id, icon, direction, key) = match side {
-            DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "Left", "Left"),
-            DockPlacement::Right => ("toggle-right", IconName::PanelRight, "Right", "Right"),
+        let shown = self.dock.read(cx).is_dock_shown(side);
+        let (id, icon, direction, action): (_, _, _, &dyn Action) = match side {
+            DockPlacement::Left => ("toggle-left", IconName::PanelLeft, "Left", &ToggleLeftDock),
+            DockPlacement::Right => (
+                "toggle-right",
+                IconName::PanelRight,
+                "Right",
+                &ToggleRightDock,
+            ),
             _ => unreachable!("only the docks have corner buttons"),
         };
         let verb = if shown { "Hide" } else { "Show" };
@@ -163,7 +169,7 @@ impl Shell {
                     .size(px(crate::theme::size::ICON))
                     .text_color(if shown { m.text } else { m.text_muted }),
             )
-            .tooltip(format!("{label} · Ctrl+Alt+{key}"))
+            .tooltip_with_action(label.clone(), action, Some("Dekzer"))
             .accessibility_label(label)
             .on_click(cx.listener(move |s, _, w, cx| s.toggle_dock(side, w, cx)))
     }

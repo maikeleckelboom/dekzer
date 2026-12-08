@@ -24,7 +24,6 @@ use gpui_kit::{
         Icon, Sizable, WindowExt, h_flex,
         input::{Input, InputEvent, InputState},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
-        tooltip::Tooltip,
         v_flex,
     },
     prelude::*,
@@ -38,6 +37,7 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(168., 104.),
     title: "Library",
     instances: super::Instances::Single,
+    comfortable_width: None,
     build: |services, record, window, cx| {
         let state: LibraryState = record.state();
         let panel = cx.new(|cx| LibraryPanel::new(services, state, window, cx));
@@ -733,7 +733,7 @@ impl LibraryPanel {
             }
             let path = c.root.path.clone();
             let status = c.status;
-            let tip = (!c.online).then(|| format!("{} is not available", path.display()));
+            let tip = (!c.online).then_some("Not available");
             let this = cx.weak_entity();
             let router = self.router.clone();
             let scanning = self.catalog.read(cx).is_scanning(id);
@@ -771,9 +771,7 @@ impl LibraryPanel {
                 &m,
             )
             .when(!c.online, |d| d.opacity(0.45))
-            .when_some(tip, |d, tip| {
-                d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-            });
+            .when_some(tip, |d, tip| d.tooltip(crate::tooltips::text(tip)));
             let row = self.reorderable(row, Item::Collection(id), name.clone(), cx);
             let movable = self.movable(Item::Collection(id), cx);
             let row =
@@ -840,7 +838,7 @@ impl LibraryPanel {
         let (toggle, keys) = (cx.weak_entity(), cx.weak_entity());
         let add = crate::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
             .aria_description(add_label)
-            .tooltip(move |w, cx| Tooltip::new(add_label).build(w, cx))
+            .tooltip(crate::tooltips::text(add_label))
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 w.dispatch_action(Box::new(action.clone()), cx);

@@ -813,14 +813,19 @@ impl Player {
         let full = self.disc_view();
         let enabled = overview.is_some_and(|o| o.enabled);
         let label = overview.map_or("Track", |o| o.label);
-        let tip = match overview {
-            None => "Track timeline".to_owned(),
-            Some(o) if !enabled => format!(
-                "Track timeline · {}",
-                o.unavailable_tip(self.scope_reason(), self.program.is_none())
-            ),
-            Some(_) if full => format!("{label} timeline · Show Track · Alt+W"),
-            Some(_) => format!("Track timeline · Show {label} · Alt+W"),
+        // The toggle names what a click shows, with its keys; a scope that
+        // cannot be shown says why instead.
+        let unavailable = match overview {
+            None => Some("Track timeline".to_owned()),
+            Some(o) if !enabled => {
+                Some(o.unavailable_tip(self.scope_reason(), self.program.is_none()))
+            }
+            Some(_) => None,
+        };
+        let show = if full {
+            "Show Track".to_owned()
+        } else {
+            format!("Show {label}")
         };
         Button::new("timeline-scope")
             .ghost()
@@ -841,7 +846,12 @@ impl Player {
             )
             .accessibility_id("timeline-scope")
             .accessibility_label(format!("{} scope", if full { label } else { "Track" }))
-            .tooltip(tip)
+            .map(|b| match unavailable {
+                Some(tip) => b.tooltip(tip),
+                None => {
+                    b.tooltip_with_action(show, &crate::shell::TogglePlaybackScope, Some("Dekzer"))
+                }
+            })
             .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
     }
 
@@ -1058,8 +1068,15 @@ impl Player {
                     image.cues.clear();
                 }
                 if full {
-                    let label = s.timeline_label();
-                    part = part.tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx));
+                    let segment = s.clone();
+                    part = part.tooltip(move |w, cx| {
+                        let m = *materials(cx);
+                        let segment = segment.clone();
+                        Tooltip::element(move |_, _| {
+                            super::slider::chapter_readout(&segment, None, &m)
+                        })
+                        .build(w, cx)
+                    });
                     if i > 0 && viewport.first == 0. {
                         part = part.child(
                             div()

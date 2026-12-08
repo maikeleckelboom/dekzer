@@ -9,7 +9,7 @@ use crate::theme::materials;
 use gpui_kit::{
     IntoElement,
     assets::IconName,
-    component::{Sizable, progress::ProgressCircle, spinner::Spinner, tooltip::Tooltip},
+    component::{Sizable, progress::ProgressCircle, spinner::Spinner},
     prelude::*,
     *,
 };
@@ -81,7 +81,7 @@ impl Activity {
             .justify_center()
             .when(shown, |d| {
                 let tip = label.clone();
-                d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                d.tooltip(crate::tooltips::text(tip))
                     .child(match self.phase {
                         Phase::Running => div()
                             .id("spinner")
