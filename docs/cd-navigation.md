@@ -18,17 +18,17 @@ Each step records the outgoing visit in the same browser. Back and Forward follo
 
 | Action | Result |
 | --- | --- |
-| Double-click a recording or press Enter in a track list | Start at the selected occurrence. Queue follows the complete filtered, sorted list, including nonconsecutive liked CUE chapters. Browsing elsewhere leaves that sequence intact. |
+| Double-click a Track or press Enter in a track list | Start at the selected occurrence. Queue follows the complete filtered, sorted list, including nonconsecutive liked CUE chapters. Browsing elsewhere leaves that sequence intact. |
 | Activate a chapter on its CD or release page | Start at that chapter in the authored program. A release continues onto its following discs. |
-| Choose **Play Only This Track** from any track row | Replace the queue with the selected recording alone. |
+| Choose **Play Only This Track** from any track row | Replace the queue with the selected Track alone. |
 | Choose **Play CD** from a CD row, section or page menu | Start the whole CD at the beginning, including a recorded lead-in. Disc playback uses authored order and clears shuffle and repeat-one. The queue ends with the CD. |
 | Choose **Play Release** from a release, one of its CDs, or the release page | Start CD 1, then each following CD of the release in authored order, then stop. Only CDs that belong to a release of several discs offer it. [Releases](releases.md) |
-| Choose **Play Collection** from a collection | Start with the first matching recording and follow the shelf's release and disc order, including loose recordings. The current search limits the queue. Column sorting affects the displayed rows. Liked Tracks, playlists and single folders call their corresponding action **Play All**. |
-| Choose **Add All to Queue** from a collection | Append the matching recordings in the table's display order. |
+| Choose **Play Collection** from a collection | Start with the first matching Track and follow the shelf's release and disc order, including loose recordings. The current search limits the queue. Column sorting affects the displayed rows. Liked Tracks, playlists and single folders call their corresponding action **Play All**. |
+| Choose **Add All to Queue** from a collection | Append the matching Tracks in the table's display order. |
 | Double-click a playlist occurrence | Play from that occurrence in the displayed playlist sequence. Repeated occurrences retain independent queue entries. |
 | Choose **Show in Library** or **Show in Files** from the Now Playing menu | Reveal the exact chapter in the active Music Browser. Library opens the registered disc. Files opens the physical location. Back returns to the previous browsing position. |
-| Click the now-playing title | **Go to Playing Track** selects the exact chapter in the active browser’s existing results. On an Albums / CDs shelf it opens All Tracks in that collection. If the recording is outside the results, it opens its indexed disc or physical location. |
-| Choose **Show in Library** or **Show in Files** from a queue or history entry | Select that entry’s exact chapter. The playback indicator stays on the active recording. A live indexed entry can also resolve the current path after a verified move. |
+| Click the now-playing title | **Go to Playing Track** selects the exact chapter in the active browser’s existing results. On an Albums / CDs shelf it opens All Tracks in that collection. If the Track is outside the results, it opens its indexed disc or physical location. |
+| Choose **Show in Library** or **Show in Files** from a queue or history entry | Select that entry’s exact chapter. The playback indicator stays on the active Track. A live indexed entry can also resolve the current path after a verified move. |
 | Choose **Continue This CD** from the Now Playing menu or the playing CD’s panel menu | Place the remaining chapters immediately after the current occurrence. Current position, play/pause state and history are preserved. |
 
 When automatic continuation encounters an unavailable source or decoder failure, the player reports it and tries the next queued occurrence. Recovery stops at the end with Repeat Off, after one unsuccessful pass, or after 32 consecutive failures. An output-device failure stops the transport on the affected occurrence.
@@ -53,7 +53,7 @@ Workspace saves store logical keys and viewport positions. Each browser retains 
 
 ## Collection returns and Now Playing
 
-Back and Forward replay visits, including their filters, sort, selection and viewport. Hover either arrow for its destination. Up and ancestor breadcrumbs reveal the child in the parent’s saved presentation. A jump from a CD straight to the collection selects that CD. A return from a release selects its shelf row, matching group header or a recording on the release in a flat list. A filter that hides the requested child clears for the reveal. Back still holds the visit as it was before navigation.
+Back and Forward replay visits, including their filters, sort, selection and viewport. Hover either arrow for its destination. Up and ancestor breadcrumbs reveal the child in the parent’s saved presentation. A jump from a CD straight to the collection selects that CD. A return from a release selects its shelf row, matching group header or a Track on the release in a flat list. A filter that hides the requested child clears for the reveal. Back still holds the visit as it was before navigation.
 
 The waveform glyph identifies the playing chapter and its CD. It appears beside the title when the number column is hidden, and on the containing disc and release in Albums / CDs. The now-playing title opens **Go to Playing Track** with a click, Enter or Space. A known playlist occurrence identifies the playing copy. Playback changes update the glyph while browsing stays in place.
 

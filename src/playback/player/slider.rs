@@ -2,7 +2,7 @@
 //! same position, length and scope as the overview waveform, through the same
 //! gesture and the same seek path, and needs no waveform evidence.
 //!
-//! In a Full Recording the rail is one continuous time axis. Each chapter
+//! In the full program the rail is one continuous time axis. Each chapter
 //! after the first begins at a seam, a gap of about one logical pixel in the
 //! transport's own surface, so the rail reads as one line and no chapter
 //! gains or loses length to its edges. The rest of the current chapter is a

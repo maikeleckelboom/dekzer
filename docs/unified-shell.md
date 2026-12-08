@@ -4,6 +4,8 @@ One instrument, one shell, many compositions. This document records the architec
 
 ## Vocabulary
 
+The [glossary](glossary.md#workspace-and-interface) defines these terms. This table maps them to the shell's implementation.
+
 | Concept | Meaning | Implementation |
 | --- | --- | --- |
 | Shell | The window's composition and its global functions: chrome corners, library search, application menu, Settings, the transport bar | `shell` module (`Shell` entity) |
@@ -11,7 +13,7 @@ One instrument, one shell, many compositions. This document records the architec
 | Dock | An independently hideable region attached to the leading or trailing edge | `DockPlacement::Left` / `Right` |
 | Center | The primary region between the docks. It cannot be hidden | `DockPlacement::Center` |
 | Pane | A region hosting one or more panels: the dock's tab group | Kit `TabGroup`, addressed by `NodeId` |
-| Panel | One instance of a panel type, with a stable `InstanceId` | `panels::Panel` |
+| Panel instance | One instance of a panel kind, with a stable `InstanceId` | `panels::Panel` |
 | Tab | The affordance that activates a panel within a pane | `shell::skin` |
 | Split | A structural division of space | Kit `PaneTree` split nodes |
 | View | A representation of data inside a panel, such as Tracks or Releases | Browser presentations |

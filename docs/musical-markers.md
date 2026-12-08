@@ -1,6 +1,6 @@
 # Musical markers and cue points
 
-A saved cue point belongs to one catalog track. Two playlist entries for that track share its points. A whole-file track and a chapter on the same physical file have separate points. A Full CD view projects the points of its ordered track segments. CUE sheet indexes continue to define the authored program. Transport preview positions remain ephemeral. Hot-cue slots, loops, beat grids and analysis products have separate lifetimes and semantics.
+A saved cue point belongs to one catalog track. Two playlist entries for that track share its points. A whole-file track and a chapter on the same physical file have separate points. A full-program view projects the points of its ordered track segments. CUE sheet indexes continue to define the authored program. Transport preview positions remain ephemeral. Hot-cue slots, loops, beat grids and analysis products have separate lifetimes and semantics.
 
 ## Coordinates and identity
 

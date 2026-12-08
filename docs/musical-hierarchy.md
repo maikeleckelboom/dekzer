@@ -26,9 +26,9 @@ The Music Browser presents music by what it is, not as one generic table. Tracks
 - A CD heading on a release page occupies 58 pixels: 16 above it separate it from the CD before instead of a rule, a 38-pixel band, a little taller than a track, is its only hit target and hover surface, and 4 below keep it with its tracks. An authored disc title follows the number on the same baseline in quieter type. It gives way first in a narrow page and shows itself whole, in place over its own line, only while it is cut short, so a titled and an untitled CD read as the same kind of heading.
 - In grouped tracks, a track's Artist cell is empty when it matches the album artist the heading already names.
 - In Tracks, track numbers use an 8 px inset in a 36 px column, so they sit close to the titles they count. On a release page they sit in a 28 px gutter. A CUE lead-in keeps its own row without a number.
-- Titles are no longer indented beneath a heading. Numbers come only from tags or sheets; an unnumbered recording leaves its number cell empty, and loose files appear in Tracks without a number column.
+- Titles are no longer indented beneath a heading. Numbers come only from tags or sheets; an unnumbered Track leaves its number cell empty, and loose files appear in Tracks without a number column.
 - A disc folder such as `CD1` without artwork of its own uses its release folder's cover. Track rows already did; headings, pages and Releases now index and group by the same rule.
-- Files keeps the physical hierarchy: folders, then CUE programs and recordings, as on disk. The Library tree keeps its verified releases and discs.
+- Files keeps the physical hierarchy: folders, then CUE programs and audio files, as on disk. The Library tree keeps its verified releases and discs.
 
 ## Saved configurations
 
