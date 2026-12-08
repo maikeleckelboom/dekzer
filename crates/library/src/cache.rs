@@ -86,12 +86,27 @@ fn change_time(file: &fs::File) -> Option<i64> {
         .checked_add(m.ctime_nsec())
 }
 
-pub(crate) const DATABASE: &str = "music-cache-v2.sqlite3";
+/// The cache's file. A cache with another layout is a new file.
+pub(crate) const DATABASE: &str = "music-cache-v3.sqlite3";
+/// Earlier cache files, reclaimed when the current one opens. Nothing else
+/// in the folder is touched.
+const PREVIOUS: [&str; 2] = ["music-cache-v1.sqlite3", "music-cache-v2.sqlite3"];
+
+/// Removes recognized earlier cache files and their journals. A file another
+/// process still holds stays until a later start.
+fn reclaim_previous(dir: &Path) {
+    for name in PREVIOUS {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(dir.join(format!("{name}{suffix}")));
+        }
+    }
+}
 
 impl Cache {
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
         fs::create_dir_all(dir)?;
-        let mut db = Connection::open(dir.join(DATABASE))?;
+        reclaim_previous(dir);
+        let db = Connection::open(dir.join(DATABASE))?;
         db.busy_timeout(std::time::Duration::from_millis(200))?;
         db.execute_batch("PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
@@ -104,18 +119,6 @@ impl Cache {
             CREATE TABLE IF NOT EXISTS catalog_verification(path BLOB PRIMARY KEY, witness BLOB NOT NULL, container BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS disc_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,
                 path BLOB, bytes INTEGER, modified INTEGER, rate INTEGER, frames INTEGER, stream INTEGER, PRIMARY KEY(sheet,path)) WITHOUT ROWID;")?;
-        let has_stream = |db: &Connection| {
-            db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('disc_sources') WHERE name='stream')",
-            [], |row| row.get::<_, bool>(0))
-        };
-        if !has_stream(&db)? {
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if !has_stream(&tx)? {
-                tx.execute("ALTER TABLE disc_sources ADD COLUMN stream INTEGER", [])?;
-            }
-            tx.commit()?;
-        }
         Ok(Self(db))
     }
     pub fn tags(&self, path: &Path, stamp: &Stamp) -> Option<Track> {
@@ -161,12 +164,25 @@ impl Cache {
 mod tests {
     use super::*;
     #[test]
-    fn opening_the_current_cache_leaves_previous_files_untouched() {
+    fn opening_the_current_cache_reclaims_only_recognized_earlier_files() {
         let dir = tempfile::tempdir().unwrap();
-        let previous = dir.path().join("music-cache-v1.sqlite3");
-        fs::write(&previous, b"previous cache").unwrap();
+        for name in [
+            "music-cache-v1.sqlite3",
+            "music-cache-v2.sqlite3",
+            "music-cache-v2.sqlite3-wal",
+        ] {
+            fs::write(dir.path().join(name), b"previous cache").unwrap();
+        }
+        let other = dir.path().join("music-cache-v0.sqlite3");
+        fs::write(&other, b"unrecognized").unwrap();
         drop(Cache::open(dir.path()).unwrap());
-        assert_eq!(fs::read(previous).unwrap(), b"previous cache");
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.starts_with(DATABASE))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["music-cache-v0.sqlite3"]);
         assert!(dir.path().join(DATABASE).exists());
     }
 }
