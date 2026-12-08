@@ -1,5 +1,5 @@
 use super::*;
-use crate::panels::Template;
+use crate::workspace::panels::Template;
 use std::{cell::Cell, rc::Rc};
 
 type RevealResult = anyhow::Result<Option<Arc<Track>>>;

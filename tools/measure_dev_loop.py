@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCENARIOS = {
     "no_change_check": (None, None, [["cargo", "check", "--locked"]]),
     "ui_edit_player": (
-        "src/panels/preparation.rs", '"Reading…"',
+        "src/workspace/panels/preparation.rs", '"Reading…"',
         [["cargo", "build", "--locked", "--bin", "dekzer"]],
     ),
     "library_edit_focused_test": (
@@ -45,7 +45,7 @@ SCENARIOS = {
           "audio::tests::seek_bursts_coalesce_without_crossing_transport_actions"]],
     ),
     "ui_edit_release": (
-        "src/panels/preparation.rs", '"Reading…"',
+        "src/workspace/panels/preparation.rs", '"Reading…"',
         [["cargo", "build", "--locked", "--release", "--bin", "dekzer"]],
     ),
     "workspace_suite": (

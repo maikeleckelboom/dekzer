@@ -398,7 +398,7 @@ cannot by itself exclude peers from a schema upgrade (see
 `corrupt_bytes_survive_recovery_and_subsequent_saves` and
 `concurrent_sessions_cannot_replace_each_others_workspace`
 ([`src/profile.rs`](../../src/profile.rs));
-`only_a_layout_of_this_version_is_restored` ([`src/shell.rs`](../../src/shell.rs)).
+`only_a_layout_of_this_version_is_restored` ([`src/workspace/shell.rs`](../../src/workspace/shell.rs)).
 
 ## Discovery cancellation
 
@@ -415,7 +415,7 @@ not interrupted.
 
 ## Shutdown order
 
-[`Shell::quit`](../../src/shell.rs)
+[`Shell::quit`](../../src/workspace/shell.rs)
 
 1. The editing history settles every accepted intent.
 2. The workspace snapshot is captured.

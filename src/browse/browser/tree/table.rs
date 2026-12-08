@@ -4,10 +4,10 @@ use crate::playback::playback_indicator::{
 };
 use crate::{
     browse::table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
-    panels::Router,
     ui::theme::materials,
+    workspace::panels::Router,
 };
-use crate::{panels::nav::INDENT, ui::disclosure::Disclosure};
+use crate::{ui::disclosure::Disclosure, workspace::panels::nav::INDENT};
 use gpui_kit::{
     assets::IconName,
     component::{

@@ -15,11 +15,11 @@ use crate::{
     browse::collection::{Disc, Page},
     catalog::{Catalog, Targets},
     playback::player::Player,
-    shell::{
+    ui::theme::materials,
+    workspace::shell::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
         RateTwo, ToggleLike,
     },
-    ui::theme::materials,
 };
 use audio_core::Command;
 #[cfg(test)]
@@ -1028,7 +1028,9 @@ fn program_actions(
     let menu = match source {
         Some(source) => {
             let destinations = PopupMenu::build(window, cx, |m, _, cx| {
-                crate::panels::library::playlist_destinations(m, &catalog, source, name, cx)
+                crate::workspace::panels::library::playlist_destinations(
+                    m, &catalog, source, name, cx,
+                )
             });
             menu.item(PopupMenuItem::submenu(add, destinations))
         }
@@ -3143,7 +3145,7 @@ impl TableDelegate for MusicTable {
                         .small()
                         .label("Add Music Folder…")
                         .on_click(|_, w, cx| {
-                            w.dispatch_action(Box::new(crate::shell::AddMusicFolder), cx)
+                            w.dispatch_action(Box::new(crate::workspace::shell::AddMusicFolder), cx)
                         }),
                 )
             })
@@ -3234,7 +3236,7 @@ impl TableDelegate for MusicTable {
             })
         };
         let playlist_menu = PopupMenu::build(window, cx, |menu, _, cx| {
-            crate::panels::library::playlist_destinations(
+            crate::workspace::panels::library::playlist_destinations(
                 menu,
                 &catalog,
                 targets.clone().into(),
@@ -3313,7 +3315,7 @@ impl TableDelegate for MusicTable {
                     "Remove from Playlist",
                     format!("Remove {count} from Playlist"),
                 ))
-                .action(Box::new(crate::shell::RemoveFromPlaylist))
+                .action(Box::new(crate::workspace::shell::RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
                     catalog.update(cx, |c, cx| {
                         c.remove_entries(playlist, EntryId::from_keys(&entries), cx)

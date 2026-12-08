@@ -3,7 +3,7 @@ use crate::{
     browse::collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
     browse::table::{Field, RowKey, Viewport, play_library, reselect},
     catalog::{Catalog, ListeningList},
-    panels::Destination,
+    workspace::panels::Destination,
 };
 use audio_core::Command;
 use gpui_kit::{

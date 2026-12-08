@@ -9,8 +9,8 @@ use crate::{
         observation::{Observer, Query, RequestAction, Snapshot, State},
         presentation::{self, Preparation, TrackState, product},
     },
-    panels::{RouterEvent, preparation::action},
     ui::theme::{Materials, size},
+    workspace::panels::{RouterEvent, preparation::action},
 };
 use analysis_core::{CatalogPreview, RequestId, TrackKey, TrackRequest, TrackSummary};
 use gpui_kit::{base::Popover, component::v_flex};
@@ -28,7 +28,7 @@ struct Inspector {
     products: Entity<Observer>,
     summary: Entity<Observer>,
     _subscriptions: [Subscription; 2],
-    router: Option<Entity<crate::panels::Router>>,
+    router: Option<Entity<crate::workspace::panels::Router>>,
     notice: Option<String>,
 }
 
@@ -370,7 +370,7 @@ impl Inspector {
         key: TrackKey,
         title: String,
         summary: Entity<Observer>,
-        router: Option<Entity<crate::panels::Router>>,
+        router: Option<Entity<crate::workspace::panels::Router>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let products = Observer::open(

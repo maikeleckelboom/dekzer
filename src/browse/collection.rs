@@ -269,7 +269,7 @@ pub struct Discs {
     /// Where the commands of the rows' menus go.
     pub browser: Option<WeakEntity<crate::browse::browser::Browser>>,
     /// Opens a row's destination in another browser.
-    pub router: Option<Entity<crate::panels::Router>>,
+    pub router: Option<Entity<crate::workspace::panels::Router>>,
     pub tracks: Option<WeakEntity<TableState<crate::browse::table::MusicTable>>>,
 }
 impl Discs {
@@ -1537,11 +1537,11 @@ impl TableDelegate for Discs {
                     ),
                 );
                 let menu = match &self.router {
-                    Some(router) => crate::panels::Destination::View(location)
+                    Some(router) => crate::workspace::panels::Destination::View(location)
                         .open_in_new_tab(menu, router.clone()),
                     None => menu,
                 };
-                use crate::panels::library::{playlist_editing, playlist_playback};
+                use crate::workspace::panels::library::{playlist_editing, playlist_playback};
                 match (playlist, collection, parts) {
                     (Some((id, name)), _, Some((catalog, player))) => {
                         let menu = playlist_playback(menu.separator(), id, catalog.clone(), player);

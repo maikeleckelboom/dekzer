@@ -577,9 +577,13 @@ impl LibraryPanel {
     }
     fn library_menu(menu: PopupMenu) -> PopupMenu {
         menu.item(
-            PopupMenuItem::new("Add Music Folder…").action(Box::new(crate::shell::AddMusicFolder)),
+            PopupMenuItem::new("Add Music Folder…")
+                .action(Box::new(crate::workspace::shell::AddMusicFolder)),
         )
-        .item(PopupMenuItem::new("New Playlist").action(Box::new(crate::shell::NewPlaylist)))
+        .item(
+            PopupMenuItem::new("New Playlist")
+                .action(Box::new(crate::workspace::shell::NewPlaylist)),
+        )
     }
     /// Open in New Tab and Open Beside for a view. Clicking the row or
     /// pressing Enter opens it here.
@@ -718,7 +722,7 @@ impl LibraryPanel {
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
-            ("Add Music Folder…", crate::shell::AddMusicFolder),
+            ("Add Music Folder…", crate::workspace::shell::AddMusicFolder),
             cx,
         ));
         let mut collections = if self.state.collections_closed {
@@ -904,7 +908,7 @@ impl LibraryPanel {
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
-            ("New Playlist", crate::shell::NewPlaylist),
+            ("New Playlist", crate::workspace::shell::NewPlaylist),
             cx,
         )];
         if self.state.playlists_closed {

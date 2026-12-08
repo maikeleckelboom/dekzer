@@ -46,7 +46,7 @@ impl Render for TrackPreview {
             .filter(|(bounds, _)| bounds.contains(&window.mouse_position()))
             .map(|(_, label)| label)
             .unwrap_or(&self.label);
-        crate::panels::nav::chip(label.clone(), cx)
+        crate::workspace::panels::nav::chip(label.clone(), cx)
             .max_w(px(340.))
             .truncate()
     }

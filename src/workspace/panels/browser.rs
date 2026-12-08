@@ -91,7 +91,7 @@ pub struct BrowserState {
     pub filter_open: bool,
     /// How the artwork reader presents a release.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) reader: Option<crate::panels::artwork::Preferences>,
+    pub(crate) reader: Option<crate::workspace::panels::artwork::Preferences>,
 }
 fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -210,7 +210,7 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
 /// and the neighboring CDs or releases. Mouse buttons and shortcuts reach
 /// the same places; this keeps them discoverable and accessible.
 fn go_menu(browser: &Entity<Browser>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
-    use crate::shell::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
+    use crate::workspace::shell::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
     let b = browser.read(cx);
     let target = |action: &str, target: Option<String>| match target {
         Some(target) => format!("{action} · {target}"),
@@ -358,7 +358,7 @@ fn browser_menu(
         let refresh = browser.clone();
         return go_submenu(menu, window, cx).separator().item(
             PopupMenuItem::new("Refresh")
-                .action(Box::new(crate::shell::Refresh))
+                .action(Box::new(crate::workspace::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
         );
     }
@@ -487,7 +487,7 @@ fn browser_menu(
             })
             .item(
                 PopupMenuItem::new("Refresh")
-                    .action(Box::new(crate::shell::Refresh))
+                    .action(Box::new(crate::workspace::shell::Refresh))
                     .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             ),
         Location::Library(root) | Location::Album { root, .. } | Location::Release { root, .. } => {
@@ -497,7 +497,7 @@ fn browser_menu(
                 } else {
                     "Rescan Collections"
                 })
-                .action(Box::new(crate::shell::Refresh))
+                .action(Box::new(crate::workspace::shell::Refresh))
                 .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             )
         }
@@ -961,7 +961,7 @@ impl Browser {
                                 } else {
                                     "Filter this view"
                                 },
-                                &crate::shell::FindTrack,
+                                &crate::workspace::shell::FindTrack,
                                 Some("Dekzer"),
                             )
                             .on_click(cx.listener(|b, _, w, cx| b.set_filter_open(true, w, cx))),
@@ -2044,7 +2044,7 @@ mod tests {
 
     #[test]
     fn two_docked_browser_records_restore_their_own_routes_and_history() {
-        use crate::panels::PanelRecord;
+        use crate::workspace::panels::PanelRecord;
         let pinned = PanelRecord::with_state(serde_json::json!({
             "current":{"location":{"Playlist":2},"query":"Evening","bookmark":{"selected":{"Key":42}}},
             "back":[{"location":"Liked"}],

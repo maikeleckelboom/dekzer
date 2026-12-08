@@ -22,16 +22,16 @@ use crate::{
     browse::browser::{Browser, Reveal},
     browse::table::Layouts,
     catalog::{Catalog, CatalogEvent, Targets},
-    panels::{
+    platform::system::{System, SystemEvent},
+    playback::player::{Player, PlayerEvent},
+    profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
+    ui::theme::materials,
+    workspace::panels::{
         self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
         Router, RouterEvent, Services, Template,
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
-    platform::system::{System, SystemEvent},
-    playback::player::{Player, PlayerEvent},
-    profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
-    ui::theme::materials,
 };
 use audio_core::{Command, OutputPolicy, Transport};
 use gpui_kit::assets::IconName;
@@ -331,7 +331,7 @@ impl Shell {
             catalog.update(cx, |c, cx| c.watch_listening(updates, cx));
             writer
         });
-        let wave_motion = crate::panels::waveform::Motion::default();
+        let wave_motion = crate::workspace::panels::waveform::Motion::default();
         let transport = Rc::new(Transport::with_output(
             volume,
             listening.clone(),
@@ -1915,7 +1915,11 @@ impl Shell {
                     .item(
                         PopupMenuItem::new("Audio Output…").on_click(move |_, w, cx| {
                             let _ = output.update(cx, |s, cx| {
-                                s.open_settings(Some(crate::settings::Section::Audio), w, cx)
+                                s.open_settings(
+                                    Some(crate::workspace::settings::Section::Audio),
+                                    w,
+                                    cx,
+                                )
                             });
                         }),
                     )

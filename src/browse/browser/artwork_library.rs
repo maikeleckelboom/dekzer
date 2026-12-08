@@ -607,7 +607,7 @@ impl ArtworkLibrary {
             .enumerate()
         {
             bar = bar.child(
-                crate::panels::header::scope_choice(
+                crate::workspace::panels::header::scope_choice(
                     ("visual-section", i),
                     label,
                     self.position.section == section,

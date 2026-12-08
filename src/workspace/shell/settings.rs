@@ -3,7 +3,7 @@
 //! workspace exactly as it was. Its pages are the preferences the domains
 //! register; the shell adds those it owns itself.
 use super::{output::AudioOutput, *};
-use crate::settings::{Registry, Section, switch};
+use crate::workspace::settings::{Registry, Section, switch};
 use gpui_kit::component::{
     kbd::Kbd,
     setting::{SelectIndex, SettingField, SettingItem, Settings},

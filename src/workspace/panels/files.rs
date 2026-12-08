@@ -677,13 +677,15 @@ impl Render for FilesPanel {
             .size_full()
             .bg(m.canvas)
             .pt(px(4.))
-            .on_action(cx.listener(|s, _: &crate::shell::OpenDirectory, w, cx| {
-                let folders = s.folders(cx);
-                let item = folders.read(cx).state.read(cx).selected_item().cloned();
-                if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
-                    Self::open(&s.router, &folders, root, path, false, w, cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|s, _: &crate::workspace::shell::OpenDirectory, w, cx| {
+                    let folders = s.folders(cx);
+                    let item = folders.read(cx).state.read(cx).selected_item().cloned();
+                    if let Some((root, path)) = item.and_then(|i| folders.read(cx).entry(&i.id)) {
+                        Self::open(&s.router, &folders, root, path, false, w, cx);
+                    }
+                }),
+            )
             .child(
                 div()
                     .id("files-tree")

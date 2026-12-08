@@ -1,7 +1,7 @@
 use crate::{
     browse::places::PlacesState,
     browse::table::Layouts,
-    panels::{InstanceId, PanelRecord},
+    workspace::panels::{InstanceId, PanelRecord},
 };
 use audio_core::queue::SavedQueue;
 use gpui_kit::component::dock::{DockAreaState, DockPlacement};
@@ -112,7 +112,7 @@ impl Profile {
 
         fn rename(key: &mut String) {
             if key == "dekzer.locations" {
-                *key = crate::panels::files::TYPE.key.to_owned();
+                *key = crate::workspace::panels::files::TYPE.key.to_owned();
             }
         }
         fn visit(panel: &mut PanelState) {

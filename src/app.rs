@@ -2,8 +2,8 @@
 //! the default keymap and opens the window. The workspace itself, its saved
 //! state and the shutdown order live in [`crate::shell`].
 use crate::{
-    analysis::musical_analysis, artwork, browse::location, panels, shell, ui::assets,
-    ui::disclosure, ui::theme,
+    analysis::musical_analysis, artwork, browse::location, ui::assets, ui::disclosure, ui::theme,
+    workspace::panels, workspace::shell,
 };
 use gpui_kit::{component::TitleBar, prelude::*, *};
 use std::{ffi::OsString, path::PathBuf};

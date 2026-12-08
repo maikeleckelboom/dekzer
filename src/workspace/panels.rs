@@ -451,7 +451,7 @@ impl Panel {
         };
         let this = this.downgrade();
         gpui_kit::component::menu::PopupMenuItem::new(label)
-            .action(Box::new(crate::shell::CloseTab))
+            .action(Box::new(crate::workspace::shell::CloseTab))
             .on_click(move |_, _, cx| {
                 let _ = this.update(cx, |_, cx| cx.emit(PanelRequest::Close));
             })

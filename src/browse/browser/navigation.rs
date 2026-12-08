@@ -1,7 +1,7 @@
 //! Per-browser navigation routes, history, and view restoration.
 use super::*;
 use crate::browse::table::{Selection, Viewport};
-use crate::panels::{Router, RouterEvent};
+use crate::workspace::panels::{Router, RouterEvent};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},

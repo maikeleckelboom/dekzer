@@ -42,7 +42,7 @@ The target window durations are 85, 170 and 340 ms. The nearest power of two is 
 
 The trace uses 256 log-spaced points. A bass-only range spreads 20–500 Hz across the plot. Increasing the point count or panel width cannot resolve tones inside the window's main lobe. A half-bin sine has approximately 1.1 dB of scalloping loss. Narrower octave smoothing approaches the available FFT resolution. Each panel applies its own 12 ms attack, linear dB release and optional peak hold using elapsed **sample time**. The plotted floor is −90 dBFS. The chart allows +6 dBFS of headroom for spectral projection and display tilt. Input samples are clamped to full scale at the output tap.
 
-Panels publish at 15, 30 or 60 Hz. Integer subdivisions of a shared clock permit independent rates while reusing transforms. The UI can resize and process input between spectrum updates. During sustained digital silence the worker still drains new input, skips the FFT, lets the trace and peaks decay, and stops publishing once they reach the floor. Pause, stop, tab deactivation, close and minimize release capture demand. [Panel lifecycle](../src/panels/spectrum.rs) · [Native drawing](../src/panels/spectrum/plot.rs)
+Panels publish at 15, 30 or 60 Hz. Integer subdivisions of a shared clock permit independent rates while reusing transforms. The UI can resize and process input between spectrum updates. During sustained digital silence the worker still drains new input, skips the FFT, lets the trace and peaks decay, and stops publishing once they reach the floor. Pause, stop, tab deactivation, close and minimize release capture demand. [Panel lifecycle](../src/workspace/panels/spectrum.rs) · [Native drawing](../src/workspace/panels/spectrum/plot.rs)
 
 ## Pawse source comparison
 

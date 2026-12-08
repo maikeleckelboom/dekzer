@@ -135,8 +135,8 @@ impl PlayerGeometry {
 }
 
 /// The playback preferences the player owns.
-pub fn preferences(player: &Entity<Player>, registry: &mut crate::settings::Registry) {
-    use crate::settings::{Section, choice, switch};
+pub fn preferences(player: &Entity<Player>, registry: &mut crate::workspace::settings::Registry) {
+    use crate::workspace::settings::{Section, choice, switch};
     let (read, write) = (player.downgrade(), player.downgrade());
     let timeline = choice(
         "Show As",
@@ -323,7 +323,7 @@ impl Player {
         full_cd: bool,
         timeline: Timeline,
         transport: Rc<Transport>,
-        motion: crate::panels::waveform::Motion,
+        motion: crate::workspace::panels::waveform::Motion,
         catalog: &Entity<crate::catalog::Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -999,7 +999,7 @@ impl Render for Player {
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
             .tooltip_with_action(
                 if play_will_pause { "Pause" } else { "Play" },
-                &crate::shell::PlayPause,
+                &crate::workspace::shell::PlayPause,
                 Some("Dekzer"),
             )
             .tooltip_placement(gpui_kit::base::Placement::Top)

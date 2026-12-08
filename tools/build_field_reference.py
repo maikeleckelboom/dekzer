@@ -43,7 +43,7 @@ def build(repo, scratch, target):
                             g.held = true;
                         }
                     }""")
-    plot = scratch / "src/panels/instruments/plot.rs"
+    plot = scratch / "src/workspace/panels/instruments/plot.rs"
     replace_once(plot, "cache.field_image(a, f, r, w);", """cache.field_image(a, f, r, w);
         static RECORDED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         if RECORDED.get().is_none() {

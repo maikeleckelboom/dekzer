@@ -7,8 +7,8 @@ use super::{
     *,
 };
 use crate::{
-    panels::{Instances, Panel, PanelContent, PanelRequest, PanelType, header},
     ui::theme::{Materials, materials, size},
+    workspace::panels::{Instances, Panel, PanelContent, PanelRequest, PanelType, header},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{

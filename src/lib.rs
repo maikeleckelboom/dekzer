@@ -17,15 +17,13 @@ mod editing;
 mod instruments;
 #[cfg(test)]
 mod media_bench;
-mod panels;
 mod platform;
 mod playback;
 mod profile;
 #[cfg(all(windows, feature = "qualification"))]
 pub mod qualification;
-mod settings;
-mod shell;
 mod ui;
 mod waveform;
+mod workspace;
 
 pub use app::launch;

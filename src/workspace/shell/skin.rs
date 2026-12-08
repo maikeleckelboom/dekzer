@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     browse::table::DraggedTracks,
-    panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
     ui::theme::materials,
+    workspace::panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
 };
 use gpui_kit::{
     assets::IconName,
@@ -209,7 +209,11 @@ impl SkinState {
     pub fn can_open_beside(&self, node: NodeId) -> bool {
         // Keep both tables readable when opening a browser beside this group.
         self.extents.borrow().get(&node).is_some_and(|(_, width)| {
-            *width >= px(2. * crate::panels::browser::TYPE.content_floor().width)
+            *width
+                >= px(2.
+                    * crate::workspace::panels::browser::TYPE
+                        .content_floor()
+                        .width)
         })
     }
     pub fn retain_groups(&self, nodes: &[NodeId]) {
@@ -500,7 +504,7 @@ impl TabGroupRenderer for Tabs {
         let actions = active
             .as_ref()
             .map_or(0, |p| p.read(cx).content.tab_actions(cx));
-        let action_room = px(crate::panels::header::tab_action_room(actions));
+        let action_room = px(crate::workspace::panels::header::tab_action_room(actions));
         let tabs: Vec<_> = tabs
             .into_iter()
             .map(|ix| (ix, tabs::label_width(group, ix, window, cx)))
@@ -871,8 +875,8 @@ fn add_panel(
                 .tooltip("Add Panel")
                 .accessibility_label("Add Panel")
                 .dropdown_menu(move |mut menu, _, cx| {
-                    for &ty in crate::panels::TYPES {
-                        if ty.instances == crate::panels::Instances::Single
+                    for &ty in crate::workspace::panels::TYPES {
+                        if ty.instances == crate::workspace::panels::Instances::Single
                             && workspace
                                 .upgrade()
                                 .is_some_and(|s| s.read(cx).is_open(ty, cx))
@@ -900,11 +904,11 @@ fn drag_space(
     group: &TabGroupContext,
     ix: usize,
     state: &SkinState,
-    tab_zone: Option<crate::panels::header::DragZone>,
+    tab_zone: Option<crate::workspace::panels::header::DragZone>,
     hovered: bool,
     cx: &App,
-) -> Option<crate::panels::header::DragSpace> {
-    use crate::panels::header::DragZone;
+) -> Option<crate::workspace::panels::header::DragSpace> {
+    use crate::workspace::panels::header::DragZone;
     let drag = group
         .is_draggable()
         .then(|| group.drag_panel(ix, cx))
@@ -1045,9 +1049,9 @@ fn pane_header(
                 ix,
                 &state,
                 names_itself.then_some(if caption {
-                    crate::panels::header::DragZone::Grip
+                    crate::workspace::panels::header::DragZone::Grip
                 } else {
-                    crate::panels::header::DragZone::Fill
+                    crate::workspace::panels::header::DragZone::Fill
                 }),
                 hover.as_ref().is_some_and(|h| h.get()),
                 cx,
@@ -1058,7 +1062,10 @@ fn pane_header(
             available: Some(room.max(0.)),
         };
         let needed = if names_itself {
-            crate::panels::browser::TYPE.content_floor().width + context.leading_room()
+            crate::workspace::panels::browser::TYPE
+                .content_floor()
+                .width
+                + context.leading_room()
         } else {
             CONTROLS_ROOM
         };
