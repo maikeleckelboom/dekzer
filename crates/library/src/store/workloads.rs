@@ -15,10 +15,14 @@
 //! 5% liked and 10% rated tracks, and two listening occurrences per track
 //! over five years. No CUE programs, artwork edits or cue points.
 //! Each configuration in [`CONFIGURATIONS`] runs on a copy of the same
-//! fixture (`DEKZER_WORKLOAD_CONFIGURATIONS` selects by name).
+//! fixture (`DEKZER_WORKLOAD_CONFIGURATIONS` selects by name). Shelf reads
+//! also run as the Music Browser runs them: on a fresh [`Store::reader`] per
+//! request, at each page-cache size in [`READER_CACHES`]. SQLite's own
+//! memory high-water mark covers every connection in the process.
 use super::{
     PlaylistId, Store, TrackId,
     query::{Order, Query, Scope},
+    worker::Ticket,
 };
 use crate::listening::Period;
 use rusqlite::{
@@ -306,9 +310,12 @@ fn writes(s: &mut Store, n: i64, long: PlaylistId) -> Vec<Operation> {
     let ids: Vec<TrackId> = (0..1000)
         .map(|i| TrackId::from_key(1 + (i * 37) % n))
         .collect();
+    let mut stars = 3;
     vec![
+        // Each run changes every rating: an unchanged rating is not written.
         measure(s, "rate 1,000 tracks", 3, |s| {
-            s.set_rating(&ids, 4)?;
+            stars = if stars == 4 { 5 } else { 4 };
+            s.set_rating(&ids, stars)?;
             Ok(ids.len())
         }),
         measure(s, "like 1,000 tracks", 3, |s| {
@@ -352,8 +359,8 @@ fn storage(s: &Store) -> anyhow::Result<Storage> {
     ))
 }
 
-/// Foreground reads on one connection while another commits a rescan's
-/// metadata in chunks of 1,000 Tracks, as a scan does.
+/// Foreground reads and personal writes on the catalog connection while a
+/// scan connection commits a rescan's metadata in chunks of 1,000 Tracks.
 #[derive(serde::Serialize)]
 struct DuringRescan {
     writer_ms: f64,
@@ -363,8 +370,16 @@ struct DuringRescan {
     page_max_ms: f64,
     search_median_ms: f64,
     search_max_ms: f64,
+    /// Changing one Track's rating, which waits for the scan's chunk to commit.
+    rating_median_ms: f64,
+    rating_max_ms: f64,
+    /// Appending one Track to a playlist.
+    append_median_ms: f64,
+    append_max_ms: f64,
     /// The largest write-ahead log observed while the writer ran.
     wal_max_bytes: u64,
+    /// The log once the scan has finished and the catalog has read again.
+    wal_after_bytes: u64,
 }
 
 fn during_rescan(path: &std::path::Path, s: &mut Store) -> anyhow::Result<DuringRescan> {
@@ -408,7 +423,11 @@ fn during_rescan(path: &std::path::Path, s: &mut Store) -> anyhow::Result<During
         })
     };
     let wal = path.with_extension("sqlite3-wal");
-    let (mut pages, mut searches, mut wal_max_bytes) = (Vec::new(), Vec::new(), 0);
+    let (mut pages, mut searches, mut ratings, mut appends) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut wal_max_bytes = 0;
+    let rated = [TrackId::from_key(keys[keys.len() / 3])];
+    let set = s.playlists()?.first().map(|p| p.id);
     while !done.load(std::sync::atomic::Ordering::Acquire) {
         let start = Instant::now();
         s.rows(Scope::Library(None), &page)?;
@@ -416,24 +435,137 @@ fn during_rescan(path: &std::path::Path, s: &mut Store) -> anyhow::Result<During
         let start = Instant::now();
         s.search_library("harbor", 50, 0)?;
         searches.push(start.elapsed());
+        let start = Instant::now();
+        s.set_rating(&rated, if ratings.len() % 2 == 0 { 2 } else { 3 })?;
+        ratings.push(start.elapsed());
+        if let Some(set) = set {
+            let start = Instant::now();
+            s.add_entries(set, &rated, None)?;
+            appends.push(start.elapsed());
+        }
         wal_max_bytes = wal_max_bytes.max(wal.metadata().map_or(0, |m| m.len()));
     }
     let (writer, chunks) = writer.join().expect("rescan writer")?;
+    s.rows(Scope::Library(None), &page)?;
+    let wal_after_bytes = wal.metadata().map_or(0, |m| m.len());
     let ms = |d: Duration| d.as_secs_f64() * 1000.;
-    pages.sort();
-    searches.sort();
     let reads = pages.len();
     anyhow::ensure!(reads > 0, "the rescan finished before a read");
+    let median_max = |mut v: Vec<Duration>| {
+        v.sort();
+        v.last()
+            .map_or((0., 0.), |max| (ms(v[v.len() / 2]), ms(*max)))
+    };
+    let (page_median_ms, page_max_ms) = median_max(pages);
+    let (search_median_ms, search_max_ms) = median_max(searches);
+    let (rating_median_ms, rating_max_ms) = median_max(ratings);
+    let (append_median_ms, append_max_ms) = median_max(appends);
     Ok(DuringRescan {
         writer_ms: ms(writer),
         chunks,
         reads,
-        page_median_ms: ms(pages[reads / 2]),
-        page_max_ms: ms(pages[reads - 1]),
-        search_median_ms: ms(searches[reads / 2]),
-        search_max_ms: ms(searches[reads - 1]),
+        page_median_ms,
+        page_max_ms,
+        search_median_ms,
+        search_max_ms,
+        rating_median_ms,
+        rating_max_ms,
+        append_median_ms,
+        append_max_ms,
         wal_max_bytes,
+        wal_after_bytes,
     })
+}
+
+/// Shelf reads through a fresh reader per request, as the Music Browser
+/// makes them, at one reader page-cache size.
+#[derive(serde::Serialize)]
+struct ReaderPath {
+    cache_mib: i64,
+    open_median_ms: f64,
+    operations: Vec<Operation>,
+}
+
+/// Page-cache sizes compared for the per-request readers, in MiB.
+const READER_CACHES: [i64; 3] = [2, 16, 64];
+
+fn reader_path(s: &Store, cache_mib: i64) -> anyhow::Result<ReaderPath> {
+    let ticket = Ticket::default();
+    let open = |ticket: &Ticket| -> anyhow::Result<Store> {
+        let generation = ticket.next();
+        let r = s.reader(ticket.clone(), generation)?;
+        r.db.pragma_update(None, "cache_size", -1024 * cache_mib)?;
+        Ok(r)
+    };
+    let mut opens = Vec::new();
+    for _ in 0..5 {
+        let start = Instant::now();
+        drop(open(&ticket)?);
+        opens.push(start.elapsed());
+    }
+    opens.sort();
+    // Each run opens its own reader, as each browser request does, so the
+    // cache starts cold every time.
+    let fresh = |name, runs, read: fn(&Store) -> anyhow::Result<usize>| {
+        let mut times = Vec::new();
+        let mut rows = 0;
+        for _ in 0..runs {
+            let r = open(&ticket)?;
+            let start = Instant::now();
+            rows = read(&r)?;
+            times.push(start.elapsed());
+        }
+        times.sort();
+        anyhow::Ok(Operation {
+            name,
+            median_ms: times[times.len() / 2].as_secs_f64() * 1000.,
+            rows,
+            dominant: Vec::new(),
+        })
+    };
+    let operations = vec![
+        fresh("artist shelf (reader)", 3, |r| {
+            let mut n = 0;
+            r.visit_artists("", |_| {
+                n += 1;
+                Ok(())
+            })?;
+            Ok(n)
+        })?,
+        fresh("release shelf (reader)", 3, |r| {
+            let mut n = 0;
+            r.visit_releases("", |_| {
+                n += 1;
+                Ok(())
+            })?;
+            Ok(n)
+        })?,
+        fresh("release shelf, filtered (reader)", 3, |r| {
+            let mut n = 0;
+            r.visit_releases("harbor", |_| {
+                n += 1;
+                Ok(())
+            })?;
+            Ok(n)
+        })?,
+    ];
+    Ok(ReaderPath {
+        cache_mib,
+        open_median_ms: opens[opens.len() / 2].as_secs_f64() * 1000.,
+        operations,
+    })
+}
+
+/// SQLite's heap across every connection in the process: the current use
+/// and the peak since `reset`.
+fn sqlite_memory(reset: bool) -> (i64, i64) {
+    // SAFETY: both functions only read or reset SQLite's global counters.
+    unsafe {
+        (
+            rusqlite::ffi::sqlite3_memory_used(),
+            rusqlite::ffi::sqlite3_memory_highwater(i32::from(reset)),
+        )
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -442,6 +574,13 @@ struct Scale {
     /// The connection configuration measured, applied after opening.
     configuration: &'static str,
     fixture_s: f64,
+    /// Opening the copied fixture the first time: admission, write-ahead
+    /// logging, configuration, and the planner statistics a bulk change
+    /// leaves to gather.
+    first_open_ms: f64,
+    /// Opening it again, with statistics in place.
+    reopen_ms: f64,
+    /// Applying the configuration's statements after opening.
     configure_ms: f64,
     file_bytes: u64,
     page_size: i64,
@@ -450,13 +589,24 @@ struct Scale {
     /// The largest tables and indexes, in bytes.
     objects: Vec<(String, i64)>,
     operations: Vec<Operation>,
+    /// SQLite's peak heap while the operations ran, in bytes.
+    operations_memory_peak: i64,
+    readers: Vec<ReaderPath>,
     during_rescan: DuringRescan,
+    /// SQLite's peak heap during the rescan, with the scan connection open.
+    rescan_memory_peak: i64,
 }
 
-/// Connection configurations compared on copies of the same fixture. The
-/// store's own configuration is "current"; the review's alternatives are
-/// recorded in docs/engineering/database-review.md.
-const CONFIGURATIONS: [(&str, &str); 2] = [
+/// Catalog connection configurations compared on copies of the same
+/// fixture, applied after the store's own: "current" is the store as it
+/// opens. Removing `sqlite_stat1` and reloading the schema leaves the planner
+/// without statistics until the next optimization.
+const CONFIGURATIONS: [(&str, &str); 4] = [
+    (
+        "no statistics, 2 MiB cache",
+        "PRAGMA cache_size=-2000; DELETE FROM sqlite_stat1; ANALYZE sqlite_schema;",
+    ),
+    ("statistics, 2 MiB cache", "PRAGMA cache_size=-2000;"),
     ("current", ""),
     ("current + 256 MiB map", "PRAGMA mmap_size=268435456;"),
 ];
@@ -474,10 +624,17 @@ fn scale(n: i64, configurations: &[(&'static str, &str)]) -> anyhow::Result<Vec<
     for (index, &(configuration, sql)) in configurations.iter().enumerate() {
         let path = dir.path().join(format!("library-{index}.sqlite3"));
         std::fs::copy(&fixture, &path)?;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.;
+        let start = Instant::now();
+        drop(Store::open(&path)?);
+        let first_open_ms = ms(start.elapsed());
+        let start = Instant::now();
         let mut s = Store::open(&path)?;
+        let reopen_ms = ms(start.elapsed());
         let start = Instant::now();
         s.db.execute_batch(sql)?;
-        let configure_ms = start.elapsed().as_secs_f64() * 1000.;
+        let configure_ms = ms(start.elapsed());
+        sqlite_memory(true);
         let long: PlaylistId =
             s.db.query_row("SELECT id FROM playlists WHERE name='Long Set'", [], |r| {
                 r.get(0)
@@ -489,13 +646,28 @@ fn scale(n: i64, configurations: &[(&'static str, &str)]) -> anyhow::Result<Vec<
             TraceEventCodes::SQLITE_TRACE_PROFILE,
             None::<fn(TraceEvent<'_>)>,
         )?;
+        let operations_memory_peak = sqlite_memory(true).1;
+        // The shelf readers depend on statistics, not on the catalog
+        // connection's cache, so they run once, beside the store as it opens.
+        let readers = if configuration == "current" {
+            READER_CACHES
+                .into_iter()
+                .map(|mib| reader_path(&s, mib))
+                .collect::<anyhow::Result<_>>()?
+        } else {
+            Vec::new()
+        };
+        sqlite_memory(true);
         let during_rescan = during_rescan(&path, &mut s)?;
+        let rescan_memory_peak = sqlite_memory(true).1;
         s.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         let (page_size, pages, free_pages, objects) = storage(&s)?;
         scales.push(Scale {
             tracks: n,
             configuration,
             fixture_s,
+            first_open_ms,
+            reopen_ms,
             configure_ms,
             file_bytes: path.metadata()?.len(),
             page_size,
@@ -503,7 +675,10 @@ fn scale(n: i64, configurations: &[(&'static str, &str)]) -> anyhow::Result<Vec<
             free_pages,
             objects,
             operations,
+            operations_memory_peak,
+            readers,
             during_rescan,
+            rescan_memory_peak,
         });
     }
     Ok(scales)
@@ -528,10 +703,13 @@ fn library_workloads() {
     let mut report = Vec::new();
     for &n in &scales {
         for scale in scale(n, &configurations).unwrap() {
+            let mib = |bytes: i64| bytes as f64 / 1048576.;
             println!(
-                "\n== {n} tracks, {}: fixture {:.1} s, configure {:.1} ms, {:.1} MiB ({} free pages)",
+                "\n== {n} tracks, {}: fixture {:.1} s, first open {:.1} ms, reopen {:.1} ms, configure {:.1} ms, {:.1} MiB ({} free pages)",
                 scale.configuration,
                 scale.fixture_s,
+                scale.first_open_ms,
+                scale.reopen_ms,
                 scale.configure_ms,
                 scale.file_bytes as f64 / 1048576.,
                 scale.free_pages
@@ -549,9 +727,22 @@ fn library_workloads() {
                     }
                 }
             }
+            println!(
+                "SQLite memory peak: {:.1} MiB during the operations",
+                mib(scale.operations_memory_peak)
+            );
+            for reader in &scale.readers {
+                println!(
+                    "reader with {} MiB cache: open {:.2} ms",
+                    reader.cache_mib, reader.open_median_ms
+                );
+                for op in &reader.operations {
+                    println!("{:>9.2} ms  {:>7} rows  {}", op.median_ms, op.rows, op.name);
+                }
+            }
             let r = &scale.during_rescan;
             println!(
-                "during a rescan ({} chunks, {:.0} ms): {} reads, page {:.2}/{:.2} ms, search {:.2}/{:.2} ms (median/max), WAL up to {:.1} MiB",
+                "during a rescan ({} chunks, {:.0} ms): {} rounds, page {:.2}/{:.2} ms, search {:.2}/{:.2} ms, rating {:.2}/{:.2} ms, append {:.2}/{:.2} ms (median/max), WAL up to {:.1} MiB, {:.1} MiB after, SQLite memory peak {:.1} MiB",
                 r.chunks,
                 r.writer_ms,
                 r.reads,
@@ -559,7 +750,13 @@ fn library_workloads() {
                 r.page_max_ms,
                 r.search_median_ms,
                 r.search_max_ms,
-                r.wal_max_bytes as f64 / 1048576.
+                r.rating_median_ms,
+                r.rating_max_ms,
+                r.append_median_ms,
+                r.append_max_ms,
+                r.wal_max_bytes as f64 / 1048576.,
+                r.wal_after_bytes as f64 / 1048576.,
+                mib(scale.rescan_memory_peak)
             );
             for (name, bytes) in &scale.objects {
                 println!("    {:>10.1} KiB  {name}", *bytes as f64 / 1024.);
