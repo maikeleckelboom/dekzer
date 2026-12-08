@@ -366,7 +366,7 @@ def exercise_camera(app, hwnd, player, output, report):
     restored = camera(player, start, lambda _, s: abs(s - deep[1]) < 1e-8)
     report["overview_after_slider"] = restored
     menu("Fit Overview")
-    report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_cd_deep=deep)
+    report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_program_deep=deep)
 
 
 def counts(profile):

@@ -87,10 +87,10 @@ Standard is the default and keeps the previously approved geometry.
 
 | Kind | Owner | Persistence |
 | --- | --- | --- |
-| Application preferences: density, timeline representation, whole-CD scope, audio output, close to tray | Their domains, through `settings::Registry` | Profile sections owned by each domain |
+| Application preferences: density, timeline representation, full-program scope, audio output, close to tray | Their domains, through `settings::Registry` | Profile sections owned by each domain |
 | Workspace configuration: layout, docks, closed panels | `DockArea` and `Shell` | `layout`, `workspace` |
 | Panel and view preferences | Each panel instance | Inside its panel record |
-| Playback session | `Player` | `queue`, `volume`, `full_cd` |
+| Playback session | `Player` | `queue`, `volume`, `show_full_program` |
 | Library data | Catalog and stores | SQLite |
 
 Settings reads descriptors from the registry: category, title, description, keywords and a typed field bound to its domain. Settings owns no persistence and never touches engine state directly.
