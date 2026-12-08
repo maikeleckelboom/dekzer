@@ -18,19 +18,18 @@ use image::{ImageFormat, ImageReader, Limits};
 use residency::Residency;
 use std::{
     fs,
-    io::{Cursor, Read},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use cover::{CoverPin, CoverQuery, PictureRole};
 
-const MAX_BYTES: usize = 12 * 1024 * 1024;
 /// Every decode of an original, for thumbnails and for images the listener
 /// chooses, shares this budget. Each decode is bounded by [`decode`]'s limits.
 pub(crate) static DECODERS: async_lock::Semaphore = async_lock::Semaphore::new(2);
 pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
-    if data.len() > MAX_BYTES {
+    if data.len() > artwork_image::MEMORY_LIMIT {
         return None;
     }
     let mut reader = ImageReader::new(Cursor::new(data))
@@ -55,16 +54,6 @@ fn png(image: image::DynamicImage) -> Option<Vec<u8>> {
     image.write_to(&mut out, ImageFormat::Png).ok()?;
     Some(out.into_inner())
 }
-pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(bytes)
-}
-
 /// Image input for a cached UI thumbnail. Pinned owner choices use a
 /// verified occurrence. Listener-supplied identity images have their own store.
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
@@ -661,7 +650,7 @@ mod tests {
     #[test]
     fn compact_decode_rejects_corrupt_or_oversized_input() {
         assert!(decode(b"not an image", 56).is_none());
-        assert!(decode(&vec![0; MAX_BYTES + 1], 56).is_none());
+        assert!(decode(&vec![0; artwork_image::MEMORY_LIMIT + 1], 56).is_none());
         let mut bytes = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(400, 200)
             .write_to(&mut bytes, ImageFormat::Png)

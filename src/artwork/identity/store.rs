@@ -185,7 +185,7 @@ impl ChoiceChange {
                     .prepare_cached("SELECT 1 FROM images WHERE file=?1 AND digest=''")?
                     .exists([file])?
                     && let Some(bytes) =
-                        image_path(dir, file).and_then(|path| crate::artwork::file_bytes(&path))
+                        image_path(dir, file).and_then(|path| artwork_image::read_bounded(&path))
                 {
                     legacy.push((file.to_owned(), digest(&bytes)));
                 }
@@ -398,7 +398,7 @@ impl Ledger {
             )?;
             let path = image_path(&self.dir, file).context("The saved artwork is unavailable")?;
             let bytes =
-                crate::artwork::file_bytes(&path).context("The saved artwork is unavailable")?;
+                artwork_image::read_bounded(&path).context("The saved artwork is unavailable")?;
             let expected_digest = if hash.is_empty() {
                 change
                     .legacy
@@ -481,7 +481,7 @@ impl Ledger {
             .collect::<rusqlite::Result<_>>()?;
         let reusable = stored.into_iter().find(|file| {
             image_path(&self.dir, file)
-                .and_then(|path| crate::artwork::file_bytes(&path))
+                .and_then(|path| artwork_image::read_bounded(&path))
                 .is_some_and(|bytes| bytes == image.png)
         });
         let file = match reusable {

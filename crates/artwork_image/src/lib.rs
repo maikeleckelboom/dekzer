@@ -11,6 +11,8 @@ use std::{
 use zune_core::{colorspace::ColorSpace, options::DecoderOptions};
 
 pub const ENCODED_LIMIT: u64 = 64 << 20;
+/// The largest encoded image read whole into memory rather than streamed.
+pub const MEMORY_LIMIT: usize = 12 << 20;
 const DIMENSION: u32 = 8192;
 const PIXEL_BUDGET: u64 = 96 << 20;
 
@@ -255,6 +257,18 @@ pub fn reduce(image: image::DynamicImage, edge: u32) -> image::DynamicImage {
     } else {
         image
     }
+}
+
+/// Reads `path` into memory, stopping one byte past [`MEMORY_LIMIT`] so an
+/// oversized file is recognizable without reading all of it.
+pub fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take((MEMORY_LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
 }
 
 #[cfg(test)]
