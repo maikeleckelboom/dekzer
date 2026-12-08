@@ -227,7 +227,7 @@ mod tests {
         let root_path = temp.path().join("collection");
         std::fs::create_dir(&root_path)?;
         let path = root_path.join("track.wav");
-        crate::audio::tests::fixture(&path, 32000, 160000);
+        media_core::fixtures::stereo_wav(&path, 32000, 160000);
         // Unsupported filesystems always take the full verification path.
         if witness(&File::open(&path)?).is_none() {
             anyhow::ensure!(

@@ -327,7 +327,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let folder = temp.path().join("Album");
         fs::create_dir(&folder)?;
-        crate::audio::tests::fixture(&folder.join("disc.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&folder.join("disc.wav"), 32000, 64000);
         fs::write(
             folder.join("disc.cue"),
             "TITLE \"Disc\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n",
@@ -392,7 +392,7 @@ mod tests {
         // The real Windows output session runs silently under the test build.
         // Use a generated recording so the seek has a known destination.
         let wav = temp.path().join("playing.wav");
-        crate::audio::tests::fixture(&wav, 32000, 32000 * 30);
+        media_core::fixtures::stereo_wav(&wav, 32000, 32000 * 30);
         let transport = Transport::new(0., None, None);
         let tracks = [crate::library::Track::file(wav)].into_iter().collect();
         transport.send(Command::Play(tracks, 0), None)?;

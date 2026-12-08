@@ -1172,7 +1172,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let folder = temp.path().join("music");
         std::fs::create_dir(&folder)?;
-        crate::audio::tests::fixture(&folder.join("track.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&folder.join("track.wav"), 32000, 64000);
         let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
         let root = store.add_root(&folder)?;
         index_root(&mut store, root, None, &|| true, &mut |_| {})?;
@@ -1211,7 +1211,7 @@ mod tests {
         let folder = temp.path().join("music");
         std::fs::create_dir(&folder)?;
         let audio = folder.join("harbor_mix.wav");
-        crate::audio::tests::fixture(&audio, 32000, 64000);
+        media_core::fixtures::stereo_wav(&audio, 32000, 64000);
         let mut tags = Tag::new(TagType::Id3v2);
         tags.set_title("Harbor Mix".into());
         tags.save_to_path(&audio, WriteOptions::default())?;
@@ -1233,7 +1233,7 @@ mod tests {
             |dir, owner, alive, cache| {
                 let found = walk(dir, owner, alive, cache)?;
                 // Same path, different timeline and no corroborating title.
-                crate::audio::tests::fixture(&audio, 32000, 32000);
+                media_core::fixtures::stereo_wav(&audio, 32000, 32000);
                 Some(found)
             },
         )?;
@@ -1252,7 +1252,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let folder = temp.path().join("music");
         std::fs::create_dir(&folder)?;
-        crate::audio::tests::fixture(&folder.join("image.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&folder.join("image.wav"), 32000, 64000);
         let sheet = folder.join("disc.cue");
         let first = "FILE image.wav WAVE\nTRACK 01 AUDIO\nTITLE one\nINDEX 01 00:00:00\n";
         let second = first.replace("one", "two").replace("00:00:00", "00:00:01");

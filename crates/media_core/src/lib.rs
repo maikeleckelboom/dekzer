@@ -16,6 +16,8 @@ pub fn frame_at_cd_tick(tick: u64, sample_rate: u32) -> Option<u64> {
         .flatten()
 }
 
+#[cfg(feature = "test-fixtures")]
+pub mod fixtures;
 mod flac;
 mod input;
 mod interval;

@@ -177,7 +177,7 @@ fn unavailable_selection_refusal_and_stale_open_never_redirect_the_session() {
 fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("disc.wav");
-    crate::audio::tests::fixture(&path, 8_000, 16_000);
+    media_core::fixtures::stereo_wav(&path, 8_000, 16_000);
     let sheet = dir.path().join("disc.cue");
     std::fs::write(&sheet, "FILE disc.wav WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:01:00").unwrap();
     let tracks: Vec<Arc<Track>> = crate::cue::read(&sheet)

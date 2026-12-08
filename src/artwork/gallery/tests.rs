@@ -21,7 +21,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     for number in 1..=2 {
         let disc = edition.join(format!("CD{number}"));
         fs::create_dir(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100);
         fs::write(
             disc.join("disc.cue"),
             format!(
@@ -182,7 +182,7 @@ fn disc_labels_follow_verified_role_corrections() -> Result<()> {
     for number in 1..=2 {
         let disc = edition.join(format!("CD{number}"));
         fs::create_dir(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100);
         fs::write(
             disc.join("disc.cue"),
             format!(
@@ -249,7 +249,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     let temp = tempfile::tempdir()?;
     let album = temp.path().join("Album");
     fs::create_dir(&album)?;
-    crate::audio::tests::fixture(&album.join("disc.wav"), 44100, 44100);
+    media_core::fixtures::stereo_wav(&album.join("disc.wav"), 44100, 44100);
     fs::write(
         album.join("disc.cue"),
         "TITLE \"Volume\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n",
@@ -440,7 +440,7 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
     for n in 1..=2 {
         let disc = release.join(format!("CD{n}"));
         fs::create_dir_all(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100 + n);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100 + n);
         fs::write(
             disc.join("disc.cue"),
             format!(

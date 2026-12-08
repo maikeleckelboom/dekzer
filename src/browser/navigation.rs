@@ -2012,7 +2012,7 @@ mod tests {
         for n in 1..=2 {
             let folder = root.join(format!("CD{n}"));
             std::fs::create_dir(&folder).unwrap();
-            crate::audio::tests::fixture(&folder.join("disc.wav"), 32000, 64000);
+            media_core::fixtures::stereo_wav(&folder.join("disc.wav"), 32000, 64000);
             std::fs::write(folder.join("disc.cue"), format!(
                 "TITLE \"Volume (CD{n})\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n"
             )).unwrap();
@@ -2030,7 +2030,7 @@ mod tests {
         assert!(matches!(arrival, Arrival::Sequence(true)));
 
         // Another edition in the parent removes its shared musical identity.
-        crate::audio::tests::fixture(&root.join("other.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&root.join("other.wav"), 32000, 64000);
         std::fs::write(root.join("other.cue"),
             "TITLE \"Other edition\"\nFILE \"other.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
         let (route, arrival) = Route::playing_release(&playing, &|| true).unwrap();

@@ -892,7 +892,7 @@ fn detached_recording_rejects_an_unsampled_edit_with_the_original_stamp() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("detached.wav");
-    crate::audio::tests::fixture(&path, 48000, 256000);
+    media_core::fixtures::stereo_wav(&path, 48000, 256000);
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let mut store = Store::memory();
     let track = [Arc::new(Track::file(path.clone()))];
@@ -1736,7 +1736,7 @@ fn explicit_sources_keep_personal_identities_after_rescan_and_restart() {
     let mut tracks = Vec::new();
     for name in ["film.mp4", "untitled", "misleading.txt"] {
         let file = music.join(name);
-        crate::audio::tests::fixture(&file, 48000, 4800);
+        media_core::fixtures::stereo_wav(&file, 48000, 4800);
         let rows = crate::discovery::folder_tracks(&music, false, Some(&file), None, &|| true);
         let track = rows
             .into_iter()
@@ -1782,7 +1782,7 @@ fn transient_tag_read_is_retried_on_an_unchanged_revision() {
     fs::create_dir(&music).unwrap();
     let path = music.join("source.wav");
     let hidden = dir.path().join("temporarily unavailable");
-    crate::audio::tests::fixture(&path, 48000, 4800);
+    media_core::fixtures::stereo_wav(&path, 48000, 4800);
     let mut store = Store::memory();
     let root = store.add_root(&music).unwrap();
     index_root(&mut store, root, None, &|| true, &mut |progress| {
@@ -1971,7 +1971,7 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
 fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_length() {
     let dir = tempfile::tempdir().unwrap();
     let media = dir.path();
-    crate::audio::tests::fixture(&media.join("image.wav"), 32000, 64000);
+    media_core::fixtures::stereo_wav(&media.join("image.wav"), 32000, 64000);
     let mut store = Store::memory();
     let root = store.add_root(media).unwrap();
     let scope = Scope::Library(Some(root));

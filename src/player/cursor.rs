@@ -459,7 +459,8 @@ impl Locator {
 #[cfg(test)]
 mod tests {
     use super::{Mapping, columns};
-    use crate::{audio::tests::fixture, library::DiscContext, timeline::Program};
+    use crate::{library::DiscContext, timeline::Program};
+    use media_core::fixtures::stereo_wav as fixture;
     use std::{fs, sync::Arc};
 
     #[test]

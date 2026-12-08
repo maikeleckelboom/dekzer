@@ -101,11 +101,11 @@ fn audio_headers_invalidate_without_changing_logical_identity() {
     let db = tempfile::tempdir().unwrap();
     let cache = Cache::open(db.path()).unwrap();
     let path = dir.path().join("music.wav");
-    crate::audio::tests::fixture(&path, 44100, 4410);
+    media_core::fixtures::stereo_wav(&path, 44100, 4410);
     let old = Stamp::read(&path).unwrap();
     let first = collect(dir.path(), true, Some(&cache)).0;
     assert!(cache.tags(&path, &old).is_some());
-    crate::audio::tests::fixture(&path, 44100, 8820);
+    media_core::fixtures::stereo_wav(&path, 44100, 8820);
     assert!(cache.tags(&path, &Stamp::read(&path).unwrap()).is_none());
     let new = collect(dir.path(), true, Some(&cache)).0;
     assert!(first[0].same_item(&new[0]));
@@ -197,8 +197,8 @@ fn dot_folders_are_skipped_but_open_directly() {
     for folder in ["Album", ".git", r".local\fixtures"] {
         fs::create_dir_all(root.join(folder)).unwrap();
     }
-    crate::audio::tests::fixture(&root.join("Album").join("song.wav"), 44100, 441);
-    crate::audio::tests::fixture(&root.join(r".local\fixtures\probe.wav"), 44100, 441);
+    media_core::fixtures::stereo_wav(&root.join("Album").join("song.wav"), 44100, 441);
+    media_core::fixtures::stereo_wav(&root.join(r".local\fixtures\probe.wav"), 44100, 441);
     let names = |dirs: Vec<PathBuf>| {
         dirs.iter()
             .map(|p| library::folder_name(p))
@@ -239,7 +239,7 @@ fn folders_and_files_sort_like_explorer() {
 #[test]
 fn unreadable_audio_is_told_apart_from_untagged_audio() {
     let dir = tempfile::tempdir().unwrap();
-    crate::audio::tests::fixture(&dir.path().join("untagged.wav"), 44100, 4410);
+    media_core::fixtures::stereo_wav(&dir.path().join("untagged.wav"), 44100, 4410);
     fs::write(dir.path().join("empty.wav"), []).unwrap();
     let (tx, rx) = async_channel::unbounded();
     scan(dir.path(), false, None, None, &tx);
@@ -275,7 +275,7 @@ fn loose_wavs_require_an_explicit_cd_selection_to_continue() {
     use library::DiscContext::{Inferred, Selected};
     let dir = tempfile::tempdir().unwrap();
     for name in ["a.wav", "b.wav", "c.wav"] {
-        crate::audio::tests::fixture(&dir.path().join(name), 44100, 441);
+        media_core::fixtures::stereo_wav(&dir.path().join(name), 44100, 441);
     }
     let tracks = collect(dir.path(), false, None).0;
     assert_eq!(tracks.len(), 3);
@@ -327,7 +327,7 @@ fn tagged_wavs_continue_in_track_order_within_the_same_album_and_disc() {
         ("d.wav", "Other", 1, 4),
     ] {
         let path = dir.path().join(file);
-        crate::audio::tests::fixture(&path, 44100, 441);
+        media_core::fixtures::stereo_wav(&path, 44100, 441);
         let mut tag = Tag::new(TagType::Id3v2);
         tag.set_album(album.into());
         tag.set_disk(disc);
@@ -353,7 +353,7 @@ fn tagged_wavs_continue_in_track_order_within_the_same_album_and_disc() {
 fn explicit_file_survives_folder_playback_projection_without_automatic_import() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("selected.mp4");
-    crate::audio::tests::fixture(&file, 48000, 4800);
+    media_core::fixtures::stereo_wav(&file, 48000, 4800);
     assert!(folder_tracks(dir.path(), false, None, None, &|| true).is_empty());
     let rows = folder_tracks(dir.path(), false, Some(&file), None, &|| true);
     let track = rows[0].as_ref().unwrap();
@@ -437,7 +437,7 @@ fn tagged_mix(path: &Path, title: &str, number: u32) {
         prelude::*,
         tag::{Tag, TagType},
     };
-    crate::audio::tests::fixture(path, 32000, 64000);
+    media_core::fixtures::stereo_wav(path, 32000, 64000);
     let mut tag = Tag::new(TagType::Id3v2);
     tag.set_title(title.into());
     tag.set_artist("Ensemble".into());

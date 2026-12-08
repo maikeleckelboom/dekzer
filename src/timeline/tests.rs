@@ -1,5 +1,4 @@
 use crate::{
-    audio::tests::fixture,
     cache::Cache,
     library::{DiscContext, Track},
     timeline::*,
@@ -10,6 +9,7 @@ use lofty::{
     prelude::*,
     tag::{Tag, TagType},
 };
+use media_core::fixtures::stereo_wav as fixture;
 use std::{fs, path::Path, sync::Arc};
 
 fn overview(track: &Track, program: Option<&Program>) -> Option<(&'static str, bool)> {

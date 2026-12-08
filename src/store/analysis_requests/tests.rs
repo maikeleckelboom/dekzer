@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    audio,
-    store::{Store, index_root},
-};
+use crate::store::{Store, index_root};
 use analysis_core::{Output, ResolvedMember};
 use std::{fs, path::PathBuf};
 
@@ -24,7 +21,7 @@ fn fixture(count: usize) -> Result<Fixture> {
         let dir = media.join(format!("CD{n}"));
         fs::create_dir_all(&dir)?;
         let mut sheet = format!("TITLE \"Program (CD{n})\"\nFILE image.wav WAVE\n");
-        audio::tests::fixture(&dir.join("image.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&dir.join("image.wav"), 32000, 64000);
         for at in 0..count {
             use std::fmt::Write;
             writeln!(
@@ -288,7 +285,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
     )?;
     assert_eq!(c.status(id)?.failed, 1);
     let path = f.media.join("long.wav");
-    audio::tests::fixture(
+    media_core::fixtures::stereo_wav(
         &path,
         32000,
         analysis_core::MAX_REGIONAL_FRAMES as usize + 8,

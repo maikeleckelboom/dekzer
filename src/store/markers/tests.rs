@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    audio::tests::fixture,
     library::{DiscContext, Track},
     store::index_root,
 };
+use media_core::fixtures::stereo_wav as fixture;
 use std::{fs, sync::Arc};
 
 fn program(track: Track) -> Result<Program> {

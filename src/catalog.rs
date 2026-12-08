@@ -1727,7 +1727,7 @@ mod tests {
 
         let profile = tempfile::tempdir().unwrap();
         let music = profile.path().join("Recording.wav");
-        crate::audio::tests::fixture(&music, 48_000, 4_800);
+        media_core::fixtures::stereo_wav(&music, 48_000, 4_800);
         let database = profile.path().join("library.sqlite3");
         let target = Targets::Tracks(vec![Arc::new(Track::file(music))]);
         let observed = Rc::new(RefCell::new(Vec::new()));

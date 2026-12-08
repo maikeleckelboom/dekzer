@@ -138,6 +138,7 @@ waveform-native = { workspace = true, features = ["gpui"] }
 
 [dev-dependencies]
 analysis-core = { workspace = true, features = ["test-fixtures"] }
+media-core = { workspace = true, features = ["test-fixtures"] }
 lofty.workspace = true
 
 [target.'cfg(windows)'.dependencies]

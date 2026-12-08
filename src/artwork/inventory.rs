@@ -139,7 +139,7 @@ mod tests {
         };
         let music = tempfile::tempdir()?;
         let audio = music.path().join("harbor_mix.wav");
-        crate::audio::tests::fixture(&audio, 32000, 64000);
+        media_core::fixtures::stereo_wav(&audio, 32000, 64000);
         let mut tags = Tag::new(TagType::Id3v2);
         tags.set_title("Harbor Mix".into());
         tags.save_to_path(&audio, WriteOptions::default())?;
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(direct.assets.len(), 2);
         assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
         // A second edition in the parent removes its shared authority.
-        crate::audio::tests::fixture(&music.join("unrelated.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&music.join("unrelated.wav"), 32000, 64000);
         fs::write(music.join("unrelated.cue"),
             "TITLE \"Unrelated\"\nFILE \"unrelated.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
         assert_eq!(
