@@ -164,7 +164,7 @@ def favorites_journey(exe, output):
     assert saved["layouts"]["favorites"]["columns"] == mixed["columns"][:-1]
     assert not saved["layouts"]["favorites"].get("hidden")
 
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         selected = list(db.execute("SELECT t.id, t.title FROM likes l JOIN tracks t ON t.id = l.track_id ORDER BY t.id"))
         assert len(selected) == 2, selected
         ratings = list(db.execute("SELECT track_id, stars FROM ratings"))
@@ -191,7 +191,7 @@ def favorites_journey(exe, output):
     finally:
         close(process)
 
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         assert not list(db.execute("SELECT track_id FROM likes"))
         assert list(db.execute("SELECT track_id, stars FROM ratings")) == ratings
     assert browser_states(workspace_file)[1]["layouts"]["mixed"] == mixed
@@ -295,7 +295,7 @@ def offline_reveal(exe, output, root, saved_queue):
     assert current["bookmark"]["selected"]["Track"][1]["number"] == track["disc"]["number"], current
 
     # Only the real directory produced by this invocation's fixture may be moved.
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         source = Path(db.execute("SELECT path FROM roots WHERE id=?", (root,)).fetchone()[0]).resolve(strict=True)
     assert source.parent == output.resolve() and source.name == "Reference Library", source
     unmounted = output / "temporarily-unmounted"
@@ -305,7 +305,7 @@ def offline_reveal(exe, output, root, saved_queue):
     audio = Path(track["source"])
     hidden_audio = audio.with_suffix(".audio.offline")
     assert source in sheet.parents and source in audio.parents
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         generation, = db.execute("SELECT generation FROM roots WHERE id=?", (root,)).fetchone()
         try:
             process = launch(exe, output, settings)
@@ -358,7 +358,7 @@ def offline_reveal(exe, output, root, saved_queue):
 def paged_release_reveal(exe, output, root, saved_queue, expected_key):
     # A disconnected collection keeps its indexed rows without scheduling a scan.
     folder = str(output / "unmounted-fixture")
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         collection = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES(?,?,?,1)",
                                 (folder, folder.lower(), "Offline shelf fixture")).lastrowid
         for n in range(900):
@@ -473,7 +473,7 @@ def journey(exe, test_exe, output):
     queue = saved_queue["queue"]
     playing = queue["entries"][queue["current"]]["track"]
     chapter = playing["disc"]
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         target_id, = db.execute(
             """SELECT t.id FROM tracks t JOIN files a ON a.id = t.anchor
                JOIN files s ON s.id = t.source WHERE a.path_key = ? AND s.path_key = ?

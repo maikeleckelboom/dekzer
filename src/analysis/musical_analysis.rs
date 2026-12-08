@@ -179,7 +179,7 @@ impl AnalysisHost {
         use library_core::store::analysis_requests;
         let c = self.coordinator()?;
         // A newly created profile need not have opened its library yet.
-        if !library_core::store::Store::in_profile(&self.0.profile).is_file() {
+        if !library_core::schema::database(&self.0.profile).is_file() {
             return Ok(());
         }
         let catalog = analysis_requests::catalog_instance(&self.0.profile)?;
@@ -347,7 +347,9 @@ mod tests {
         use analysis_core::{Control, ResolvedMember, Scope};
         use std::{sync::mpsc, time::Duration};
         let profile = tempfile::tempdir()?;
-        let store = library_core::store::Store::open(&profile.path().join("library.sqlite3"))?;
+        let store = library_core::store::Store::open(
+            &profile.path().join(library_core::schema::FILE_NAME),
+        )?;
         let catalog = store.catalog_instance()?;
         let host = AnalysisHost::new(profile.path().to_owned());
         let c = host.coordinator()?;

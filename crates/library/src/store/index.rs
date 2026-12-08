@@ -1173,7 +1173,7 @@ mod tests {
         let folder = temp.path().join("music");
         std::fs::create_dir(&folder)?;
         media_core::fixtures::stereo_wav(&folder.join("track.wav"), 32000, 64000);
-        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let mut store = Store::open(&temp.path().join("profile").join(crate::schema::FILE_NAME))?;
         let root = store.add_root(&folder)?;
         index_root(&mut store, root, None, &|| true, &mut |_| {})?;
         let result = index_from_walk(
@@ -1221,7 +1221,7 @@ mod tests {
             &sheet,
             "TITLE \"Harbor Mix\"\nFILE \"Harbor - Mix.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
         )?;
-        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let mut store = Store::open(&temp.path().join("profile").join(crate::schema::FILE_NAME))?;
         let root = store.add_root(&folder)?;
         index_from_walk(
             &mut store,
@@ -1258,7 +1258,7 @@ mod tests {
         let second = first.replace("one", "two").replace("00:00:00", "00:00:01");
         std::fs::write(&sheet, first)?;
         let original = media_core::VerifiedSource::open(&sheet)?.revision();
-        let mut store = Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let mut store = Store::open(&temp.path().join("profile").join(crate::schema::FILE_NAME))?;
         let root = store.add_root(&folder)?;
         index_from_walk(
             &mut store,

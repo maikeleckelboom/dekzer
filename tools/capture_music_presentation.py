@@ -39,7 +39,7 @@ def seed(test_exe, profile, opening_recording=None, *, prepare_library=None):
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
                    stdout=subprocess.DEVNULL)
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         albums = {title: id for id, title in db.execute("SELECT id, title FROM albums")}
     return root, albums
 

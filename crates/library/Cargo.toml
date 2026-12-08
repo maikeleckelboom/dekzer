@@ -26,6 +26,7 @@ lofty.workspace = true
 media-core.workspace = true
 release-structure.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "hooks"] }
+schema-migrations.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 sha2.workspace = true

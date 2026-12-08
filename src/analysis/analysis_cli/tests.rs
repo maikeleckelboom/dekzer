@@ -50,7 +50,7 @@ fn headless_commands_submit_drain_and_observe_the_active_profile() -> Result<()>
 #[test]
 fn incompatible_catalog_preserves_profile_on_headless_submit() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(library_core::schema::FILE_NAME);
     let db = Connection::open(&path)?;
     db.execute_batch("PRAGMA user_version=1; CREATE TABLE marker(value TEXT)")?;
     drop(db);
@@ -58,7 +58,7 @@ fn incompatible_catalog_preserves_profile_on_headless_submit() -> Result<()> {
     let args = ["submit", "guard", "preview", "library"].map(str::to_owned);
     assert!(crate::analysis::analysis_cli::execute(dir.path(), &args, &mut Vec::new()).is_err());
     assert_eq!(fs::read(&path)?, before);
-    assert!(!dir.path().join("analysis.sqlite3").exists());
+    assert!(!dir.path().join(analysis_core::schema::FILE_NAME).exists());
     Ok(())
 }
 
@@ -81,7 +81,7 @@ fn repeated_catalog_preparation_pins_verified_payloads_and_repairs_only_damage()
         Ok(id)
     };
     prepare("first")?;
-    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(f.profile.join(analysis_core::schema::FILE_NAME))?;
     let attempts = || -> rusqlite::Result<i64> {
         db.query_row("SELECT sum(attempt) FROM jobs", [], |r| r.get(0))
     };

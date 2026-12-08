@@ -120,7 +120,7 @@ fn indexed_children_retain_names_and_build_only_verified_releases() {
     cue(&release.join("CD 2"), "Live Set (CD2)", 2, true);
     fs::create_dir_all(root.join("Empty Folder")).unwrap();
     write_wav(&root.join("Loose.wav"), 1);
-    let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&temp.path().join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&root).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
     let top = indexed_branch(&store, id, &root).unwrap();
@@ -601,7 +601,7 @@ fn indexed_contents_continue_inside_a_large_loose_album() {
     for i in 0..7 {
         write_wav(&root.join(format!("Loose {i}.wav")), 0);
     }
-    let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&temp.path().join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&root).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
     let mut at = library_core::store::query::ContentsCursor::default();
@@ -695,7 +695,7 @@ fn indexed_filters_keep_unloaded_folders_whose_contents_match() {
     fs::create_dir_all(root.join("Other")).unwrap();
     write_wav(&root.join("Artists").join("Deep").join("Needle.wav"), 0);
     write_wav(&root.join("Other").join("Haystack.wav"), 0);
-    let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&temp.path().join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&root).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
     let mut tree = Tree::default();
@@ -731,7 +731,7 @@ fn indexed_filters_keep_unloaded_folders_whose_contents_match() {
 #[ignore = "checks descendant membership beyond the historical 4,096-folder cutoff"]
 fn indexed_filter_resolves_collapsed_ancestors_beyond_four_thousand_folders() {
     let fixture = tempfile::tempdir().unwrap();
-    let path = fixture.path().join("library.sqlite3");
+    let path = fixture.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&path).unwrap();
     let root = store.add_root(fixture.path()).unwrap();
     let db = rusqlite::Connection::open(path).unwrap();
@@ -757,7 +757,7 @@ fn indexed_filter_resolves_collapsed_ancestors_beyond_four_thousand_folders() {
 #[ignore = "creates an isolated profile for silent native browser qualification"]
 fn seed_music_browser_qualification() {
     let profile = PathBuf::from(std::env::var_os("DEKZER_BROWSER_FIXTURE").expect("fixture path"));
-    assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
+    assert!(profile.is_absolute() && !profile.join(library_core::schema::FILE_NAME).exists());
     let library = profile.join("Reference Library");
     let release = library.join("Live Set");
     let image_cd = release.join("CD 1");
@@ -800,7 +800,7 @@ fn seed_music_browser_qualification() {
     let imported = profile.join("Imported");
     fs::create_dir_all(&imported).unwrap();
     write_wav(&imported.join("Imported Recording.wav"), 1);
-    let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&profile.join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&library).unwrap();
     let imported_id = store.add_root(&imported).unwrap();
     for root in [id, imported_id] {
@@ -1261,7 +1261,7 @@ fn seed_music_presentation() {
         tag::{Accessor, ItemKey, Tag, TagExt, TagType},
     };
     let profile = PathBuf::from(std::env::var_os("DEKZER_BROWSER_FIXTURE").expect("fixture path"));
-    assert!(profile.is_absolute() && !profile.join("library.sqlite3").exists());
+    assert!(profile.is_absolute() && !profile.join(library_core::schema::FILE_NAME).exists());
     let library = profile.join("Presentation Library");
     struct Album<'a> {
         folder: &'a str,
@@ -1439,7 +1439,7 @@ fn seed_music_presentation() {
     if !opening.exists() {
         write_wav(&opening, 74);
     }
-    let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&profile.join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&library).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
     let keys: Vec<_> = store

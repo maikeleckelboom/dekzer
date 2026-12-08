@@ -95,7 +95,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
         )?;
         assert_eq!(c.status(id)?.unavailable, 1);
     }
-    let disk = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let disk = Connection::open(f.profile.join(analysis_core::schema::FILE_NAME))?;
     let jobs = || -> Result<(i64, i64)> {
         Ok(
             disk.query_row("SELECT count(*),sum(attempt) FROM jobs", [], |r| {

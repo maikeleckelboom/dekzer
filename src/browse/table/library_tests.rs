@@ -16,7 +16,7 @@ fn independent_large_artist_and_release_shelves_page_in_both_directions() {
     use gpui_kit::component::table::ColumnSort;
     const N: usize = 40_960;
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(&dir.path().join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&dir.path().join(library_core::schema::FILE_NAME)).unwrap();
     distinct_artist_catalog(&mut store, dir.path(), N).unwrap();
     for artists in [true, false] {
         let ticket = Ticket::default();

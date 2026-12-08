@@ -26,7 +26,7 @@ def journey(args):
     verify_worker()
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
-    library = out / "library.sqlite3"
+    library = out / "dekzer-library.sqlite3"
     with readonly(args.catalog) as source, sqlite3.connect(library) as db:
         source.backup(db)
         playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES('Preparation session',0,0)").lastrowid
@@ -58,7 +58,7 @@ def journey(args):
         settings["limits"] = {"storage_bytes": 2, "cache_bytes": 0}
     (out / "analysis-settings.json").write_text(json.dumps(settings))
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(out / "trace.csv")
-    analysis = out / "analysis.sqlite3"
+    analysis = out / "dekzer-analysis.sqlite3"
     distinct = len(set(args.ids))
 
     def rows(sql, *values):

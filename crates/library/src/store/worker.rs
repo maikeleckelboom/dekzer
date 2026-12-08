@@ -101,8 +101,8 @@ impl Handle {
                 let open = || -> Result<Store, String> {
                     let store = Store::open(&path).map_err(|e| format!("{e:#}"))?;
                     if session.get().is_none() {
-                        let lease =
-                            super::session::Session::open(&path).map_err(|e| format!("{e:#}"))?;
+                        let lease = super::session::Session::open(&path, super::session::CATALOG)
+                            .map_err(|e| format!("{e:#}"))?;
                         let _ = session.set(lease);
                     }
                     Ok(store)

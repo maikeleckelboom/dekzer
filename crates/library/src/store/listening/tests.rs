@@ -155,7 +155,7 @@ fn listen_splits_credit_at_local_midnight_and_counts_in_qualification_period() {
 #[test]
 fn recovered_occurrences_keep_the_last_committed_checkpoint_and_catalog_data() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let audio = recording(&dir.path().join("disc.wav"), "");
     let mut s = Store::open(&path).unwrap();
     let start = 1700000000 * SECOND;
@@ -203,7 +203,7 @@ fn recovered_occurrences_keep_the_last_committed_checkpoint_and_catalog_data() {
 #[test]
 fn concurrent_catalog_and_history_startup_creates_the_current_schema_once() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let start = Arc::new(std::sync::Barrier::new(3));
     std::thread::scope(|scope| {
         for _ in 0..3 {
@@ -211,8 +211,8 @@ fn concurrent_catalog_and_history_startup_creates_the_current_schema_once() {
                 start.wait();
                 let store = Store::open(&path).unwrap();
                 assert_eq!(
-                    super::super::schema::version(&store.db).unwrap(),
-                    super::super::schema::VERSION
+                    crate::schema::SCHEMA.inspect(&store.db).unwrap(),
+                    schema_migrations::State::Current
                 );
                 assert!(store.playlists().unwrap().is_empty());
             });
@@ -223,7 +223,7 @@ fn concurrent_catalog_and_history_startup_creates_the_current_schema_once() {
 #[test]
 fn listening_writer_recovers_from_delayed_sqlite_checkpoint() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut reader = Store::open(&path).unwrap();
     let (writer, updates) = crate::listening::Writer::spawn(path);
     writer.barrier().unwrap();
@@ -250,7 +250,7 @@ fn listening_writer_recovers_from_delayed_sqlite_checkpoint() {
 #[test]
 fn listening_writer_retains_ordered_checkpoints_after_a_write_error() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let reader = Store::open(&path).unwrap();
     let (writer, _) = crate::listening::Writer::spawn(path);
     writer.barrier().unwrap();
@@ -288,7 +288,7 @@ fn listening_writer_retains_ordered_checkpoints_after_a_write_error() {
 fn competing_writer_bounds_pending_work_and_recovers_in_order() {
     use crate::listening::Writer;
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let owner = Writer::spawn(path.clone()).0;
     owner.barrier().unwrap();
     let (writer, updates) = Writer::spawn_bounded(path.clone(), 3);
@@ -491,7 +491,7 @@ fn listening_scale() {
         None => tempfile::tempdir(),
     }
     .unwrap();
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut s = Store::open(&path).unwrap();
     let start = Instant::now();
     let today = chrono::Local::now().date_naive();

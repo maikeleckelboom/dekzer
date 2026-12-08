@@ -276,7 +276,7 @@ fn scrub_keeps_queue_occurrences_and_listening_separate_until_release() {
         .collect();
     let program =
         library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
-    let database = dir.path().join("library.sqlite3");
+    let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = listening::Writer::spawn(database.clone());
     let mut engine = Engine {
         listening: Some(writer.clone()),
@@ -459,7 +459,7 @@ fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
         .collect();
     let program =
         library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
-    let database = dir.path().join("library.sqlite3");
+    let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = listening::Writer::spawn(database.clone());
     let mut engine = Engine {
         listening: Some(writer.clone()),
@@ -788,7 +788,7 @@ fn delayed_transport_fixture(
     rtrb::Producer<RenderProgress>,
     Arc<OutputState>,
 ) {
-    let writer = listening::Writer::spawn(path.join("library.sqlite3")).0;
+    let writer = listening::Writer::spawn(path.join(library_core::schema::FILE_NAME)).0;
     let source = path.join("source.wav");
     fixture(&source, 8000, 8000);
     let recording = listening::Recording {
@@ -826,7 +826,7 @@ fn delayed_transport_fixture(
 }
 
 fn assert_delayed_credit(path: &std::path::Path, expected: &[(i64, i64)]) {
-    let db = rusqlite::Connection::open(path.join("library.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(path.join(library_core::schema::FILE_NAME)).unwrap();
     let mut stmt = db
         .prepare("SELECT minute,credited_us FROM listening_minutes ORDER BY minute")
         .unwrap();
@@ -1031,7 +1031,7 @@ fn delayed_transport_keeps_render_timestamps_when_a_cue_limit_is_restored() {
 #[test]
 fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("library.sqlite3");
+    let db = dir.path().join(library_core::schema::FILE_NAME);
     let writer = listening::Writer::spawn(db.clone()).0;
     let source = dir.path().join("disc.wav");
     fixture(&source, 8000, 48000);
@@ -1139,7 +1139,7 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
     use library_core::store::listening::HistoryRow;
     const SECOND: i64 = 1_000_000;
     let dir = tempfile::tempdir().unwrap();
-    let database = dir.path().join("library.sqlite3");
+    let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = listening::Writer::spawn(database.clone());
     let path = dir.path().join("disc.wav");
     fixture(&path, 8000, 8000 * 45);
@@ -1574,7 +1574,7 @@ fn continuing_cd_reuses_active_decoder_range_and_entry_after_queue_edits() {
 #[test]
 fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
     let dir = tempfile::tempdir().unwrap();
-    let database = dir.path().join("library.sqlite3");
+    let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = listening::Writer::spawn(database.clone());
     let track = |name: &str| Arc::new(Track::file(dir.path().join(name)));
     let same = track("same.wav");

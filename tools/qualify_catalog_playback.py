@@ -28,7 +28,7 @@ def detached_catalog(profile):
     # Model an indexed drive that is absent during startup. The real audio
     # played in this journey comes from the separate, online CUE fixture.
     music = profile / "Detached collection"
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         root = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES (?,?,?,1)",
                           (str(music), str(music).lower(), music.name)).lastrowid
         db.execute("""

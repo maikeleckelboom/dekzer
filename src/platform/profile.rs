@@ -18,5 +18,5 @@ pub fn directory() -> Option<PathBuf> {
 
 /// The library database of this profile.
 pub fn library_database() -> Option<PathBuf> {
-    directory().map(|p| library_core::store::Store::in_profile(&p))
+    directory().map(|p| library_core::schema::database(&p))
 }

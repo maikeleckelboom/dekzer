@@ -239,7 +239,8 @@ mod tests {
             return Ok(());
         }
         let cache = Cache::open(&temp.path().join("cache"))?;
-        let mut store = crate::store::Store::open(&temp.path().join("profile/library.sqlite3"))?;
+        let mut store =
+            crate::store::Store::open(&temp.path().join("profile").join(crate::schema::FILE_NAME))?;
         let id = store.add_root(&root_path)?;
         crate::store::index_root(&mut store, id, Some(&cache), &|| true, &mut |_| {})?;
         let (before, _) = cached(&store.db, &cache, &path, None).expect("unchanged verified audio");

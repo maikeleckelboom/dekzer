@@ -372,7 +372,7 @@ def other_views(exe, profile, root, albums, output):
 
 
 def repeated_occurrences(exe, profile, output):
-    with closing(sqlite3.connect(profile / "library.sqlite3")) as db, db:
+    with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as db, db:
         track, = db.execute("SELECT id FROM tracks WHERE title='Slow Build' AND present").fetchone()
         playlist = db.execute(
             "INSERT INTO playlists(name,created_at,modified_at) VALUES('Playback occurrences',0,0)"

@@ -191,7 +191,7 @@ def journey(exe, test_exe, output, baseline):
     subprocess.run([test_exe, "--exact", "--ignored", "browse::browser::tree::tests::seed_music_presentation"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "presentation-root.txt").read_text())
-    with closing(sqlite3.connect(output / "library.sqlite3")) as db:
+    with closing(sqlite3.connect(output / "dekzer-library.sqlite3")) as db:
         with db:
             settings, edited, sibling = prepare(db, root)
         result = measure(exe, output, settings, db, edited, sibling)

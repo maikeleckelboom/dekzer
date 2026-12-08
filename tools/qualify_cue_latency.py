@@ -43,7 +43,7 @@ def process_memory(app):
 
 
 def marker_samples(out, chosen):
-    with sqlite3.connect((out / "library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+    with sqlite3.connect((out / "dekzer-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
         rows = db.execute("""SELECT m.id,m.frame,m.sample_rate,f.path FROM musical_markers m
             JOIN tracks t ON t.id=m.track_id JOIN files f ON f.id=t.source ORDER BY m.id""").fetchall()
     result = []
@@ -91,7 +91,7 @@ def measure(args):
             wait_for(app, f"{scope} · {i} " + ("cue" if i == 1 else "cues"))
         # Press the cue pads by name. Full CD chapters can independently call
         # their first marker Cue 1.
-        saved = saved_rows(out / "library.sqlite3")
+        saved = saved_rows(out / "dekzer-library.sqlite3")
         labels = [saved[i][1] for i in chosen]
         if args.dense or labels[0] == labels[1]:
             # Press the cue triangles that hang from the fitted overview's upper edge.

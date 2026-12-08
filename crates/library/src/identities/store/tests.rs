@@ -1,6 +1,6 @@
 use super::{Fault, Ledger, Prepared, image_path};
 use crate::{
-    identities::{Choices, Identity, Symbol, Tint, default_identity},
+    identities::{Choices, Identity, Symbol},
     store::Subject,
 };
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ fn prepare(path: &Path) -> Option<Prepared> {
     std::fs::read(path).ok().map(Prepared::from_png)
 }
 fn open(dir: &Path) -> Ledger {
-    Ledger::open(&dir.join("identities.sqlite3"), dir.join("Artwork")).unwrap()
+    Ledger::open(&crate::schema::database(dir), dir.join("Artwork")).unwrap()
 }
 fn files(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir.join("Artwork")) else {
@@ -31,7 +31,7 @@ fn files(dir: &Path) -> Vec<String> {
     names
 }
 fn choices(ledger: &mut Ledger) -> Choices {
-    ledger.load("test", &Choices::default()).unwrap()
+    ledger.load().unwrap()
 }
 fn image(file: &str) -> Identity {
     Identity::Image { file: file.into() }
@@ -91,10 +91,7 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
         std::slice::from_ref(&name),
         "still used by 2"
     );
-    let removed = ledger
-        .prune(&[Subject::Playlist(2)], &Default::default(), &[])
-        .unwrap();
-    assert_eq!(removed, [Subject::Playlist(2)]);
+    ledger.prune(&[Subject::Playlist(2)]).unwrap();
     assert!(files(dir.path()).is_empty(), "reclaimed with its last use");
     let restored = choices(&mut ledger);
     assert!(restored.playlists.is_empty());
@@ -136,11 +133,7 @@ fn a_replacement_or_reset_that_never_commits_keeps_the_image_it_would_release() 
             .copy(Subject::Playlist(2), Subject::Playlist(1))
             .is_err()
     );
-    assert!(
-        ledger
-            .prune(&[Subject::Playlist(1)], &Default::default(), &[])
-            .is_err()
-    );
+    assert!(ledger.prune(&[Subject::Playlist(1)]).is_err());
     drop(ledger);
     let mut ledger = open(dir.path());
     let restored = choices(&mut ledger);
@@ -298,63 +291,30 @@ fn a_stored_file_is_reused_only_while_it_holds_the_expected_picture() {
 }
 
 #[test]
-fn pruning_spares_subjects_created_after_the_library_was_read() {
+fn startup_pruning_removes_only_identities_of_subjects_the_library_lacks() {
     let dir = tempfile::tempdir().unwrap();
     let mut ledger = open(dir.path());
     for id in [1, 2, 9] {
         ledger.set(Subject::Playlist(id), Some(&STAR)).unwrap();
     }
     ledger.set(Subject::Collection(5), Some(&STAR)).unwrap();
-    // Playlist 2 was deleted while no session was running; 9 was created
-    // after the library was read, when the highest id was 8.
-    let removed = ledger
-        .prune(&[], &[Subject::Playlist(1)].into(), &[(0, 8)])
+    ledger.set(Subject::Collection(6), Some(&STAR)).unwrap();
+    // Playlist 2 and collection 6 were deleted while no session was running.
+    ledger
+        .db
+        .execute_batch(
+            "INSERT INTO playlists(id, name, created_at, modified_at) VALUES(1, 'A', 0, 0), (9, 'B', 0, 0);
+             INSERT INTO roots(id, path, path_key, name, added_at) VALUES(5, 'D:/M', 'd:/m', 'M', 0);",
+        )
         .unwrap();
-    assert_eq!(removed, [Subject::Playlist(2)]);
+    ledger.prune_unlisted().unwrap();
     let restored = choices(&mut ledger);
-    assert!(restored.get(Subject::Playlist(9)).is_some());
+    let kept: Vec<_> = [1, 2, 9]
+        .map(|id| restored.get(Subject::Playlist(id)).is_some())
+        .into();
+    assert_eq!(kept, [true, false, true]);
     assert!(restored.get(Subject::Collection(5)).is_some());
-}
-
-#[test]
-fn earlier_workspace_choices_are_adopted_once_per_file_without_replacing_newer_ones() {
-    let dir = tempfile::tempdir().unwrap();
-    let blue_flame = Identity::Symbol {
-        symbol: Symbol::Flame,
-        tint: Some(Tint::Blue),
-    };
-    let red_folder = Identity::Symbol {
-        symbol: Symbol::Folder,
-        tint: Some(Tint::Red),
-    };
-    let mut primary = Choices::default();
-    primary.set(Subject::Collection(1), Some(red_folder.clone()));
-    primary.set(Subject::Collection(2), Some(blue_flame.clone()));
-    let mut ledger = open(dir.path());
-    // A failed adoption commits nothing and is retried.
-    ledger.faults.at = Some(Fault::BeforeCommit);
-    assert!(ledger.load("workspace-v1.json", &primary).is_err());
-    ledger.faults.at = None;
-    assert_eq!(ledger.load("workspace-v1.json", &primary).unwrap(), primary);
-    // A later choice is not undone by adopting the same file again.
-    ledger.set(Subject::Collection(2), None).unwrap();
-    let restored = ledger.load("workspace-v1.json", &primary).unwrap();
-    assert_eq!(restored.get(Subject::Collection(2)), None);
-    // A recovery session's file is adopted too, but only where no choice
-    // exists, and an image it names that no longer exists falls back.
-    let mut recovery = Choices::default();
-    recovery.set(Subject::Collection(1), Some(STAR));
-    recovery.set(Subject::Collection(2), Some(STAR));
-    recovery.set(Subject::Playlist(7), Some(STAR));
-    recovery.set(Subject::Playlist(8), Some(image("0123456789abcdef.png")));
-    let restored = ledger.load("workspace-session-1.json", &recovery).unwrap();
-    assert_eq!(restored.get(Subject::Collection(1)), Some(&red_folder));
-    assert_eq!(restored.get(Subject::Collection(2)), None, "explicit reset");
-    assert_eq!(restored.get(Subject::Playlist(7)), Some(&STAR));
-    assert_eq!(
-        restored.get(Subject::Playlist(8)),
-        Some(&image("0123456789abcdef.png"))
-    );
+    assert!(restored.get(Subject::Collection(6)).is_none());
 }
 
 #[test]
@@ -373,56 +333,24 @@ fn other_schemas_are_refused_unchanged() {
 }
 
 #[test]
-fn adoption_preserves_an_image_named_by_an_unopened_workspace() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("Artwork");
-    std::fs::create_dir(&folder).unwrap();
-    let name = "0123456789abcdef.png";
-    let original = picture(&folder, name, 12, 12, 44);
-    let bytes = std::fs::read(&original).unwrap();
-    let mut ledger = open(dir.path());
-    let mut earlier = Choices::default();
-    earlier.set(Subject::Collection(1), Some(image(name)));
-    ledger.load("primary", &earlier).unwrap();
-    let subject = Subject::Collection(1);
-    let change = ledger
-        .choose(subject, default_identity(subject), None, true)
-        .unwrap();
-    let restore = |ledger: &mut Ledger| {
-        ledger.choose(
-            subject,
-            change.before.clone(),
-            Some((&change.after, &change)),
-            false,
-        )
-    };
-    std::fs::write(&original, b"replacement").unwrap();
-    assert!(restore(&mut ledger).is_err());
-    std::fs::write(&original, &bytes).unwrap();
-    restore(&mut ledger).unwrap();
-    ledger.release(&change);
-    ledger.set(Subject::Collection(1), None).unwrap();
-    earlier.set(Subject::Collection(2), Some(image(name)));
-    let mut reopened = open(dir.path());
-    let recovered = reopened.load("recovery", &earlier).unwrap();
-    assert_eq!(recovered.get(Subject::Collection(1)), None);
-    assert_eq!(recovered.get(Subject::Collection(2)), Some(&image(name)));
-    assert_eq!(std::fs::read(original).unwrap(), bytes);
-}
-
-#[test]
 fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("identities.sqlite3");
+    let path = crate::schema::database(dir.path());
     let file = picture(dir.path(), "cover.png", 9, 9, 40);
     let mut ledger = open(dir.path());
-    ledger.session = Some(crate::store::session::Session::open(&path)?);
+    ledger.session = Some(crate::store::session::Session::open(
+        &path,
+        crate::store::session::IDENTITIES,
+    )?);
     let subject = Subject::Playlist(3);
     let change = ledger.import(subject, &prepare(&file).unwrap(), true)?;
     let name = change.after.image().unwrap().to_owned();
     let next = ledger.choose(subject, STAR, Some((&change.after, &change)), true)?;
     let mut peer = open(dir.path());
-    peer.session = Some(crate::store::session::Session::open(&path)?);
+    peer.session = Some(crate::store::session::Session::open(
+        &path,
+        crate::store::session::IDENTITIES,
+    )?);
     choices(&mut peer);
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
     ledger.choose(
@@ -448,7 +376,7 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
 #[test]
 fn startup_keeps_a_peer_image_pin_until_its_writer_exits() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("identities.sqlite3");
+    let path = crate::schema::database(dir.path());
     let artwork = dir.path().join("Artwork");
     let mut first = Ledger::open_session(&path, artwork.clone())?;
     let subject = Subject::Playlist(1);
@@ -457,10 +385,10 @@ fn startup_keeps_a_peer_image_pin_until_its_writer_exits() -> anyhow::Result<()>
     let file = artwork.join(change.after.image().unwrap());
     first.choose(subject, STAR, None, true)?;
     let mut peer = Ledger::open_session(&path, artwork)?;
-    peer.load("peer", &Choices::default())?;
+    peer.load()?;
     assert!(file.is_file());
     drop(first); // Interrupted exit drops process-local pins and the OS lease.
-    peer.load("restart", &Choices::default())?;
+    peer.load()?;
     assert!(!file.exists());
     Ok(())
 }

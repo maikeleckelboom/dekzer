@@ -11,9 +11,17 @@ pub struct Session {
     live: File,
 }
 
+/// The library's workspace sessions.
+pub const CATALOG: &str = "sessions";
+/// The sessions holding authored identities, which reclaim images apart
+/// from the catalog. File locks belong to handles, so a process holding
+/// both leases on one name could never be alone.
+pub const IDENTITIES: &str = "identity-sessions";
+
 impl Session {
-    pub fn open(database: &Path) -> io::Result<Self> {
-        let open = |extension: &str| {
+    /// Joins the sessions named `lease` of `database`.
+    pub fn open(database: &Path, lease: &str) -> io::Result<Self> {
+        let open = |extension: String| {
             OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -21,8 +29,8 @@ impl Session {
                 .truncate(false)
                 .open(database.with_extension(extension))
         };
-        let gate = open("sessions-gate.lock")?;
-        let live = open("sessions.lock")?;
+        let gate = open(format!("{lease}-gate.lock"))?;
+        let live = open(format!("{lease}.lock"))?;
         gate.lock()?;
         live.lock_shared()?;
         gate.unlock()?;
@@ -65,9 +73,11 @@ mod tests {
     #[test]
     fn maintenance_waits_until_no_peer_can_replay() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let db = dir.path().join("library.sqlite3");
-        let first = Session::open(&db)?;
-        let other = Session::open(&db)?;
+        let db = dir.path().join(crate::schema::FILE_NAME);
+        let first = Session::open(&db, CATALOG)?;
+        let other = Session::open(&db, CATALOG)?;
+        let identities = Session::open(&db, IDENTITIES)?;
+        assert_eq!(identities.when_alone(|| Ok(0))?, Some(0));
         assert!(first.when_alone(|| Ok(1))?.is_none());
         assert!(other.when_alone(|| Ok(2))?.is_none());
         drop(first);

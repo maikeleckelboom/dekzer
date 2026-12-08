@@ -186,7 +186,7 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
         .into_iter()
         .map(Arc::new)
         .collect();
-    let database = dir.path().join("library.sqlite3");
+    let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = library_core::listening::Writer::spawn(database.clone());
     let mut engine = Engine {
         volume: 0.4,

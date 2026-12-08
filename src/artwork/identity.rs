@@ -127,40 +127,20 @@ pub struct Identities {
     intents: HashMap<u64, crate::editing::Intent>,
     /// One foreground receiver preserves the order of the worker's replies.
     updates: async_channel::Sender<Update>,
-    /// Choices an earlier build saved with this session's workspace file.
-    /// The workspace keeps saving them until the store confirms it has
-    /// adopted them, so a failure to open the store loses nothing.
-    legacy: Choices,
 }
 impl EventEmitter<IdentityEvent> for Identities {}
 
 impl Identities {
-    /// Opens the identity store beside the library at `library` and makes
-    /// the result the application's authority. `legacy` holds choices an
-    /// earlier build saved with the workspace file named `source`.
-    pub fn install(
-        source: String,
-        legacy: Choices,
-        catalog: Entity<Catalog>,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        let store = catalog
-            .read(cx)
-            .handle()
-            .as_ref()
-            .map(|store| store::Handle::spawn(store, source.clone(), legacy.clone()));
-        let this = cx.new(|cx| Self::new(store, source, legacy, catalog, cx));
+    /// Opens the identities of the catalog's library and makes the result
+    /// the application's authority.
+    pub fn install(catalog: Entity<Catalog>, cx: &mut App) -> Entity<Self> {
+        let store = catalog.read(cx).handle().as_ref().map(store::Handle::spawn);
+        let this = cx.new(|cx| Self::new(store, catalog, cx));
         cx.set_global(Authority(this.clone()));
         this
     }
 
-    fn new(
-        store: Option<store::Handle>,
-        source: String,
-        legacy: Choices,
-        catalog: Entity<Catalog>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(store: Option<store::Handle>, catalog: Entity<Catalog>, cx: &mut Context<Self>) -> Self {
         let (updates, replies) = async_channel::unbounded::<Update>();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = replies.recv().await {
@@ -171,7 +151,7 @@ impl Identities {
         })
         .detach();
         let this = Self {
-            choices: legacy.clone(),
+            choices: Choices::default(),
             catalog,
             state: if store.is_some() {
                 StoreState::Loading
@@ -184,27 +164,21 @@ impl Identities {
             replay: None,
             intents: Default::default(),
             updates,
-            legacy,
         };
-        let earlier = this.legacy.clone();
-        this.record(
-            move |ledger| ledger.load(&source, &earlier),
-            |s, result, cx| {
-                match result {
-                    Ok(choices) => {
-                        s.choices = choices;
-                        s.legacy = Choices::default();
-                        s.state = StoreState::Ready;
-                        s.locate_images();
-                    }
-                    Err(error) => {
-                        s.state = StoreState::Unavailable;
-                        s.failed(error, cx);
-                    }
+        this.record(store::Ledger::load, |s, result, cx| {
+            match result {
+                Ok(choices) => {
+                    s.choices = choices;
+                    s.state = StoreState::Ready;
+                    s.locate_images();
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    s.state = StoreState::Unavailable;
+                    s.failed(error, cx);
+                }
+            }
+            cx.notify();
+        });
         this
     }
 
@@ -222,11 +196,6 @@ impl Identities {
     /// Whether an image chosen for `subject` is still being prepared.
     pub fn importing(&self, subject: Subject) -> bool {
         self.publications.importing(subject)
-    }
-    /// Choices an earlier build saved with the workspace that the store has
-    /// not yet confirmed adopting.
-    pub fn legacy(&self) -> &Choices {
-        &self.legacy
     }
     /// Resolves once every choice made so far is stored.
     pub fn drain(&self) -> Option<impl Future<Output = anyhow::Result<()>> + use<>> {
@@ -480,14 +449,14 @@ mod tests {
         let prepared = prepare(&source).unwrap();
         assert_eq!(prepared.digest, prepare(&source).unwrap().digest);
         let mut ledger = library_core::identities::store::Ledger::open(
-            &dir.path().join("identities.sqlite3"),
-            dir.path().join("Artwork"),
+            &library_core::schema::database(dir.path()),
+            library_core::schema::artwork(dir.path()),
         )
         .unwrap();
         let name = ledger
             .adopt(library_core::store::Subject::Playlist(1), &prepared)
             .unwrap();
-        let copy = image::open(dir.path().join("Artwork").join(name)).unwrap();
+        let copy = image::open(library_core::schema::artwork(dir.path()).join(name)).unwrap();
         assert_eq!((copy.width(), copy.height()), (STORED_EDGE, 288));
         assert_eq!(std::fs::read(&source).unwrap(), original);
         assert!(prepare(&dir.path().join("missing.png")).is_none());

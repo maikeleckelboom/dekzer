@@ -36,7 +36,9 @@ async fn ready(
 fn track_observer_replacement_close_and_request_control_keep_their_owners() {
     audio_core::qualify_silently();
     let profile = tempfile::tempdir().unwrap();
-    let store = library_core::store::Store::open(&profile.path().join("library.sqlite3")).unwrap();
+    let store =
+        library_core::store::Store::open(&profile.path().join(library_core::schema::FILE_NAME))
+            .unwrap();
     let catalog = store.catalog_instance().unwrap();
     drop(store);
     let host = AnalysisHost::new(profile.path().to_owned());

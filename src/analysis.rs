@@ -637,8 +637,12 @@ mod evidence_tests {
         let path = dir.path().join("tone.wav");
         write_wav(&path, 2);
         let host = AnalysisHost::new(dir.path().join("profile"));
-        let mut store =
-            library_core::store::Store::open(&dir.path().join("profile/library.sqlite3")).unwrap();
+        let mut store = library_core::store::Store::open(
+            &dir.path()
+                .join("profile")
+                .join(library_core::schema::FILE_NAME),
+        )
+        .unwrap();
         let root = store.add_root(dir.path()).unwrap();
         library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
         let (analysis, updates) = Analysis::new(Some(host));

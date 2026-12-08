@@ -40,7 +40,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         temp.path().join("artwork-conventions.json"),
         serde_json::to_vec(&serde_json::json!([{"folder":edition,"front_stems":["Sleeve"]}]))?,
     )?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let color = |plan: Plan| {
         plan.candidates(None).find_map(|source| {
@@ -202,7 +202,7 @@ TRACK 01 AUDIO
     let picture = Path::new("CD1").join("Picture.png");
     fs::write(edition.join(&printed), png(70))?;
     fs::write(edition.join(&picture), png(150))?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
@@ -263,7 +263,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     let b = Path::new("booklet page 2 3.png");
     fs::write(album.join(a), &scan)?;
     fs::write(album.join(b), &scan)?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&album)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
@@ -409,7 +409,7 @@ fn read_only_booklet_release() -> Result<()> {
     let edition =
         PathBuf::from(std::env::var_os("DEKZER_BOOKLET_RELEASE").context("Missing release path")?);
     let temp = tempfile::tempdir()?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
@@ -455,7 +455,7 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
         )?;
         fs::write(disc.join("back.png"), png(n as u8))?;
     }
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&release)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;

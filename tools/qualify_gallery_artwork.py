@@ -27,7 +27,7 @@ def journey(exe, test_exe, output):
     profile = output / "profile"
     root, albums = seed(test_exe, profile)
     member = str(albums["Live Set (CD1)"])
-    database = profile / "library.sqlite3"
+    database = profile / "dekzer-library.sqlite3"
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     app = launch(exe, profile, settings(current, prefs))
     try:

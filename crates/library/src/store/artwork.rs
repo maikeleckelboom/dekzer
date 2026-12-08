@@ -84,10 +84,7 @@ impl Store {
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
         )?;
-        anyhow::ensure!(
-            super::schema::version(&db)? == super::schema::VERSION,
-            "Unsupported library schema"
-        );
+        crate::schema::require_current(&db)?;
         db.pragma_update(None, "foreign_keys", true)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { db })
@@ -99,10 +96,7 @@ impl Store {
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
-        anyhow::ensure!(
-            super::schema::version(&db)? == super::schema::VERSION,
-            "Unsupported library schema"
-        );
+        crate::schema::require_current(&db)?;
         Ok(Self { db })
     }
 

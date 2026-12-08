@@ -80,11 +80,6 @@ pub struct Profile {
     pub collection: crate::browse::collection::ViewPrefs,
     /// Folders open in Files.
     pub expanded: Vec<String>,
-    /// Cover choices an earlier build saved here. The identity store beside
-    /// the library adopts them; until it confirms that, they are saved here
-    /// unchanged, so failing to open the store loses nothing.
-    #[serde(skip_serializing_if = "library_core::identities::Choices::is_empty")]
-    pub identities: library_core::identities::Choices,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -102,47 +97,9 @@ impl Default for Profile {
             appearance: AppearancePrefs::default(),
             collection: Default::default(),
             expanded: Vec::new(),
-            identities: Default::default(),
         }
     }
 }
-impl Profile {
-    fn restore_panel_keys(&mut self) {
-        use gpui_kit::component::dock::{DockState, PanelState};
-
-        fn rename(key: &mut String) {
-            if key == "dekzer.locations" {
-                *key = crate::workspace::panels::files::TYPE.key.to_owned();
-            }
-        }
-        fn visit(panel: &mut PanelState) {
-            rename(&mut panel.panel_name);
-            for child in &mut panel.children {
-                visit(child);
-            }
-        }
-
-        for closed in &mut self.workspace.closed {
-            rename(&mut closed.key);
-        }
-        if let Some(layout) = &mut self.layout {
-            visit(&mut layout.center);
-            for dock in [
-                &mut layout.left_dock,
-                &mut layout.right_dock,
-                &mut layout.bottom_dock,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let mut panel = dock.panel().clone();
-                visit(&mut panel);
-                *dock = DockState::new(panel, dock.placement(), dock.size(), dock.open());
-            }
-        }
-    }
-}
-
 pub fn location() -> Option<PathBuf> {
     crate::platform::profile::directory().map(|p| p.join("workspace-v1.json"))
 }
@@ -151,8 +108,7 @@ pub fn location() -> Option<PathBuf> {
 pub fn restore(p: &Path) -> anyhow::Result<(Profile, Option<String>)> {
     match fs::read(p) {
         Ok(bytes) => match (|| -> anyhow::Result<Profile> {
-            let mut profile: Profile = serde_json::from_slice(&bytes)?;
-            profile.restore_panel_keys();
+            let profile: Profile = serde_json::from_slice(&bytes)?;
             if let Some(saved) = &profile.queue {
                 saved.queue.validate()?;
             }
@@ -236,9 +192,6 @@ impl ProfileFile {
             }
         }
     }
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
     pub fn commit(&self, revision: u64, snapshot: &Profile) -> anyhow::Result<()> {
         let mut committed = self.committed.lock().unwrap();
         if revision > *committed {
@@ -254,31 +207,6 @@ mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn restores_files_panel_keys_without_changing_user_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace-v1.json");
-        let leaf = serde_json::json!({"panel_name":"dekzer.locations", "children":[],
-            "info":{"panel":{"id":17, "name":"dekzer.locations"}}});
-        let dock = serde_json::json!({"panel":leaf, "placement":"left", "size":212, "open":false});
-        let saved = serde_json::json!({"layout":{"center":{"panel_name":"TabPanel",
-            "children":[leaf],"info":{"tabs":{"active_index":0}}},"left_dock":dock},
-            "workspace":{"closed":[{"key":"dekzer.locations","record":{"id":28},"beside":[17]}]}});
-        fs::write(&path, saved.to_string()).unwrap();
-        let (profile, notice) = restore(&path).unwrap();
-        assert!(notice.is_none());
-        let serialized = serde_json::to_value(profile).unwrap();
-        for pointer in ["/layout/center/children/0", "/layout/left_dock/panel"] {
-            let item = serialized.pointer(pointer).unwrap();
-            assert_eq!(item["panel_name"], "dekzer.files");
-            assert_eq!(item["info"], leaf["info"]);
-        }
-        let closed = &serialized["workspace"]["closed"][0];
-        assert_eq!(closed["key"], "dekzer.files");
-        assert_eq!(closed["record"]["id"], 28);
-        assert_eq!(closed["beside"][0], 17);
-    }
-
     #[test]
     fn the_workspace_state_round_trips() {
         let closed = ClosedPanel {
@@ -345,20 +273,6 @@ mod tests {
             restored.timeline,
             crate::playback::player::Timeline::Waveform
         );
-    }
-    #[test]
-    fn earlier_cover_choices_are_saved_unchanged_until_adopted() {
-        let saved = serde_json::json!({
-            "identities": {"collections": {"1": {"kind": "symbol", "symbol": "folder", "tint": "red"}}}
-        });
-        let p: Profile = serde_json::from_value(saved.clone()).unwrap();
-        // While the identity store has not confirmed adopting them, a save
-        // writes them back as they were.
-        let written = serde_json::to_value(&p).unwrap();
-        assert_eq!(written["identities"], saved["identities"]);
-        // Once adopted, the workspace snapshot carries none and omits them.
-        let adopted = serde_json::to_value(Profile::default()).unwrap();
-        assert!(adopted.get("identities").is_none());
     }
     #[test]
     fn late_snapshot_cannot_overwrite_shutdown() {

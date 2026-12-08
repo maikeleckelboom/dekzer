@@ -33,7 +33,7 @@ pub fn fixture(count: usize) -> Result<Fixture> {
         }
         fs::write(dir.join("disc.cue"), sheet)?;
     }
-    let mut store = Store::open(&profile.join("library.sqlite3"))?;
+    let mut store = Store::open(&profile.join(crate::schema::FILE_NAME))?;
     let root = store.add_root(&media)?;
     let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
     assert_eq!(scan.tracks, 2 * count);

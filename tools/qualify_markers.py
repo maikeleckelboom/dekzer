@@ -47,7 +47,7 @@ def journey(exe, output):
     stages = output / "stages.csv"
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     app = launch(exe, output, config)
-    db_path = output / "library.sqlite3"
+    db_path = output / "dekzer-library.sqlite3"
 
     def rows():
         return saved_rows(db_path)
@@ -227,7 +227,7 @@ def standalone(exe, output):
     stages = output / "stages.csv"
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     app = launch(exe, output, config, source=source)
-    db = output / "library.sqlite3"
+    db = output / "dekzer-library.sqlite3"
     hwnd = None
     try:
         hwnd, _ = wait_for(app, "Now Playing actions")
@@ -424,7 +424,7 @@ def partial_cd(exe, output):
         left, width = native.bounds()
         x = round(left + width * 0.4)
         add_at_pointer(app, native, x)
-        frame = until(lambda: saved_rows(output / "library.sqlite3") or None, "the fallback marker")[0][3]
+        frame = until(lambda: saved_rows(output / "dekzer-library.sqlite3") or None, "the fallback marker")[0][3]
         assert abs(frame - math.floor((x - left) / width * duration * rate)) <= 1
         click(app, "Now Playing actions")
         hwnd, next_point = wait_for(app, "Next Cue Point", role="MenuItem")
@@ -460,7 +460,7 @@ def quit_during_save(exe, output):
     register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
     config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
-    db_path = output / "library.sqlite3"
+    db_path = output / "dekzer-library.sqlite3"
     app = launch(exe, output, config)
 
     def cue_is_pinned():

@@ -1737,7 +1737,7 @@ mod tests {
         let profile = tempfile::tempdir().unwrap();
         let music = profile.path().join("Recording.wav");
         media_core::fixtures::stereo_wav(&music, 48_000, 4_800);
-        let database = profile.path().join("library.sqlite3");
+        let database = profile.path().join(library_core::schema::FILE_NAME);
         let target = Targets::Tracks(vec![Arc::new(Track::file(music))]);
         let observed = Rc::new(RefCell::new(Vec::new()));
         let received = observed.clone();

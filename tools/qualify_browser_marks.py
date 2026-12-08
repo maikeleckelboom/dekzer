@@ -129,7 +129,7 @@ def exercise(exe, test_exe, output, baseline):
     subprocess.run([test_exe, "--exact", "--ignored", "browse::browser::tree::tests::seed_music_presentation"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "presentation-root.txt").read_text())
-    database = output / "library.sqlite3"
+    database = output / "dekzer-library.sqlite3"
     trace = output / "playback.csv"
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     settings = profile(root, 540, query="title:Opening")

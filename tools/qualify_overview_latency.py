@@ -183,10 +183,10 @@ def measure(args):
         if not (seed / "phases.json").is_file() or not (seed / "stages.csv").is_file():
             raise ValueError("A previous overview qualification profile is required")
         shutil.copytree(seed / "Cache", out / "Cache")
-        for name in ("library.sqlite3", "identities.sqlite3"):
-            with sqlite3.connect((seed / name).as_uri() + "?mode=ro", uri=True) as src:
-                with sqlite3.connect(out / name) as dst:
-                    src.backup(dst)
+        name = "dekzer-library.sqlite3"
+        with sqlite3.connect((seed / name).as_uri() + "?mode=ro", uri=True) as src:
+            with sqlite3.connect(out / name) as dst:
+                src.backup(dst)
     seed_load(args)
     previous_window = user32.GetForegroundWindow() if foreground else None
     probe = None
@@ -276,11 +276,11 @@ def measure(args):
         click(app, "Pause")
         wait_for(app, "Play")
         if args.cues and args.warm_profile is not None:
-            assert len(saved_rows(out / "library.sqlite3")) == 3, "Expected three seeded cue points"
+            assert len(saved_rows(out / "dekzer-library.sqlite3")) == 3, "Expected three seeded cue points"
         elif args.cues:
             for i, f in enumerate((.31, .45, .68), 1):
                 add_at_pointer(app, player, round(left + width * f))
-                until(lambda: len(saved_rows(out / "library.sqlite3")) == i, "the saved cue")
+                until(lambda: len(saved_rows(out / "dekzer-library.sqlite3")) == i, "the saved cue")
         until(lambda: player.stage(lane) or None, "the overview scope")
         gesture("fitted-paused", .22, .53)
         last = phases[-1]

@@ -1,11 +1,9 @@
-//! Where identities are kept: a small database beside the library, shared
-//! by every workspace session that opens that library, and the authored
-//! images it owns.
+//! Where identities are kept: the `identities` and `images` tables of the
+//! library store, shared by every workspace session that opens that
+//! library, and the authored images in `Library/Artwork/` beside it.
 //!
 //! An identity belongs to its playlist or collection, not to one
-//! workspace, so it is not saved with the workspace profile. Changing the
-//! library's own schema would make every existing library unreadable by
-//! this build, so identities have a database of their own.
+//! workspace, so it is not saved with the workspace profile.
 //!
 //! A file cannot take part in a database transaction, so authored images
 //! follow an order in which no crash or rollback can leave a reference to a
@@ -39,29 +37,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const VERSION: i64 = 2;
-const SCHEMA: &str = "
-CREATE TABLE identities(
-    kind INTEGER NOT NULL,
-    subject INTEGER NOT NULL,
-    identity TEXT NOT NULL,
-    image TEXT,
-    PRIMARY KEY(kind, subject)
-) WITHOUT ROWID;
-CREATE INDEX identity_images ON identities(image) WHERE image IS NOT NULL;
--- Authored images this store owns, by file name in its image folder, with
--- the digest of their content. A reclaimed image is never referred to again.
-CREATE TABLE images(
-    id INTEGER PRIMARY KEY,
-    file TEXT NOT NULL UNIQUE,
-    digest TEXT NOT NULL,
-    reclaimed INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX image_digests ON images(digest) WHERE reclaimed = 0;
--- Workspace files whose earlier cover choices have been adopted.
-CREATE TABLE adopted(source TEXT PRIMARY KEY) WITHOUT ROWID;
-";
-
 fn kind(subject: Subject) -> (i64, i64) {
     match subject {
         Subject::Playlist(id) => (0, id),
@@ -92,7 +67,8 @@ pub fn image_path(dir: &Path, name: &str) -> Option<PathBuf> {
     .then(|| dir.join(name))
 }
 
-fn digest(bytes: &[u8]) -> String {
+/// The digest an authored image is recorded and named by.
+pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)[..16]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -233,39 +209,20 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Opens the store at `path`, creating it with the current schema when
-    /// there is none. A store with another schema is refused unchanged.
-    pub fn open(path: &Path, dir: PathBuf) -> Result<Self> {
-        if let Some(parent) = path.parent() {
+    /// Opens the identities of the library store at `library`, creating the
+    /// store when there is none, with authored images in `dir`. A store this
+    /// build cannot open is refused unchanged.
+    pub fn open(library: &Path, dir: PathBuf) -> Result<Self> {
+        if let Some(parent) = library.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut db = Connection::open(path)?;
+        let mut db = Connection::open(library)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
-        let version = |db: &Connection| -> Result<i64> {
-            let v: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            ensure!(
-                v == 0 || v == VERSION,
-                "The identity store has schema {v}, which this build cannot open (schema {VERSION}). It was left unchanged."
-            );
-            Ok(v)
-        };
-        if version(&db)? == 0 {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if version(&tx)? == 0 {
-                ensure!(
-                    !tx.prepare("SELECT 1 FROM sqlite_schema LIMIT 1")?
-                        .exists([])?,
-                    "The unversioned identity store is not empty. It was left unchanged."
-                );
-                tx.execute_batch(SCHEMA)
-                    .context("Create the identity store")?;
-                tx.pragma_update(None, "user_version", VERSION)?;
-            }
-            tx.commit()?;
-        }
-        // Only a store this build can open is switched to write-ahead logging.
-        db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
+        crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;",
+        )?;
         Ok(Self {
             db,
             dir,
@@ -276,17 +233,18 @@ impl Ledger {
         })
     }
 
-    fn open_session(path: &Path, dir: PathBuf) -> Result<Self> {
-        let mut ledger = Self::open(path, dir)?;
-        ledger.session = Some(crate::store::session::Session::open(path)?);
+    fn open_session(library: &Path, dir: PathBuf) -> Result<Self> {
+        let mut ledger = Self::open(library, dir)?;
+        ledger.session = Some(crate::store::session::Session::open(
+            library,
+            crate::store::session::IDENTITIES,
+        )?);
         Ok(ledger)
     }
 
-    /// Every recorded choice. Choices an earlier build saved with the
-    /// workspace file `source` are adopted first, once per file, for
-    /// subjects that have no choice yet. Images that lost their last
-    /// reference while a session was interrupted are reclaimed.
-    pub fn load(&mut self, source: &str, legacy: &Choices) -> Result<Choices> {
+    /// Every recorded choice. Images that lost their last reference while a
+    /// session was interrupted are reclaimed first.
+    pub fn load(&mut self) -> Result<Choices> {
         self.maintain(|ledger| {
             let unused = ledger
                 .db
@@ -298,9 +256,6 @@ impl Ledger {
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             ledger.reclaim(unused)
         });
-        if !legacy.is_empty() {
-            self.adopt_legacy(source, legacy)?;
-        }
         let mut choices = Choices::default();
         let mut stmt = self
             .db
@@ -318,50 +273,6 @@ impl Ledger {
             }
         }
         Ok(choices)
-    }
-
-    fn adopt_legacy(&mut self, source: &str, legacy: &Choices) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx
-            .prepare("SELECT 1 FROM adopted WHERE source = ?1")?
-            .exists([source])?
-        {
-            return Ok(());
-        }
-        for (subject, identity) in legacy.iter() {
-            let (k, id) = kind(subject);
-            let chosen = tx
-                .prepare_cached("SELECT 1 FROM identities WHERE kind = ?1 AND subject = ?2")?
-                .exists(params![k, id])?;
-            if chosen {
-                continue;
-            }
-            if let Some(name) = identity.image() {
-                ensure!(
-                    image_path(&self.dir, name).is_some(),
-                    "Invalid stored cover filename"
-                );
-                let state: Option<bool> = tx
-                    .query_row(
-                        "SELECT reclaimed FROM images WHERE file = ?1",
-                        [name],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                match state {
-                    Some(true) => anyhow::bail!("An earlier cover is still being reclaimed"),
-                    Some(false) => {}
-                    None => {
-                        tx.execute("INSERT INTO images(file, digest) VALUES(?1, '')", [name])?;
-                    }
-                }
-            }
-            write(&tx, subject, Some(identity))?;
-        }
-        tx.execute("INSERT INTO adopted VALUES(?1)", [source])?;
-        commit(tx, &self.faults)
     }
 
     /// An explicit default is a durable choice that prevents stale adoption.
@@ -561,53 +472,46 @@ impl Ledger {
         result
     }
     /// Called only from the startup job on the catalog writer, before this
-    /// workspace can own an inverse. Hold both session leases and the catalog
-    /// write transaction through removal of the identity references.
-    fn prune_unlisted(&mut self, catalog: &crate::store::Store) -> Result<()> {
+    /// workspace can own an inverse, while no peer session can restore a
+    /// subject. One write transaction reads the library's playlists and
+    /// collections and removes the identities of every other subject.
+    fn prune_unlisted(&mut self) -> Result<()> {
         self.when_alone(|ledger| {
-            catalog.with_subject_ids(|live, bounds| {
-                ledger.prune(
-                    &[],
-                    &live,
-                    &[(0, bounds.playlists), (1, bounds.collections)],
-                )?;
-                Ok(())
-            })
+            let tx = ledger
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let orphans: Vec<Subject> = tx
+                .prepare(
+                    "SELECT kind, subject FROM identities
+                     WHERE (kind = 0 AND subject NOT IN (SELECT id FROM playlists))
+                        OR (kind = 1 AND subject NOT IN (SELECT id FROM roots))",
+                )?
+                .query_map([], |r| Ok(subject(r.get(0)?, r.get(1)?)))?
+                .filter_map(|row| row.transpose())
+                .collect::<rusqlite::Result<_>>()?;
+            let mut released = Vec::new();
+            for &s in &orphans {
+                released.extend(write(&tx, s, None)?);
+            }
+            commit(tx, &ledger.faults)?;
+            ledger.cleanup(released);
+            Ok(())
         })?;
         Ok(())
     }
 
-    pub fn prune(
-        &mut self,
-        gone: &[Subject],
-        live: &std::collections::HashSet<Subject>,
-        bounds: &[(i64, i64)],
-    ) -> Result<Vec<Subject>> {
+    /// Removes the identities of subjects that are gone.
+    pub fn prune(&mut self, gone: &[Subject]) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut removed = gone.to_vec();
-        for &(k, bound) in bounds {
-            let recorded: Vec<i64> = tx
-                .prepare("SELECT subject FROM identities WHERE kind = ?1 AND subject <= ?2")?
-                .query_map(params![k, bound], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            removed.extend(
-                recorded
-                    .into_iter()
-                    .filter_map(|id| subject(k, id))
-                    .filter(|s| !live.contains(s)),
-            );
-        }
-        removed.sort();
-        removed.dedup();
         let mut released = Vec::new();
-        for &s in &removed {
+        for &s in gone {
             released.extend(write(&tx, s, None)?);
         }
         commit(tx, &self.faults)?;
         self.cleanup(released);
-        Ok(removed)
+        Ok(())
     }
 
     fn maintain(&mut self, job: impl FnOnce(&mut Self) -> Result<()>) {
@@ -751,6 +655,53 @@ fn write(
     Ok(old.flatten().filter(|old| Some(old.as_str()) != new))
 }
 
+/// Adopts cover choices an earlier build kept in its workspace file, for
+/// subjects that have no choice yet, into the identity tables `tx` writes.
+/// An image a choice names must be in `artwork`; its row records the digest
+/// of its content. Only the historical profile conversion calls this.
+pub fn adopt_workspace_choices(
+    tx: &Transaction,
+    choices: &Choices,
+    artwork: &Path,
+) -> Result<usize> {
+    let mut adopted = 0;
+    for (subject, identity) in choices.iter() {
+        let (k, id) = kind(subject);
+        if tx
+            .prepare_cached("SELECT 1 FROM identities WHERE kind = ?1 AND subject = ?2")?
+            .exists(params![k, id])?
+        {
+            continue;
+        }
+        if let Some(name) = identity.image() {
+            let path = image_path(artwork, name)
+                .with_context(|| format!("The workspace names an invalid cover file {name}"))?;
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("The workspace's cover {name} is missing"))?;
+            let reclaimed: Option<bool> = tx
+                .query_row(
+                    "SELECT reclaimed FROM images WHERE file = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match reclaimed {
+                Some(true) => anyhow::bail!("The workspace's cover {name} was reclaimed"),
+                Some(false) => {}
+                None => {
+                    tx.execute(
+                        "INSERT INTO images(file, digest) VALUES(?1, ?2)",
+                        params![name, digest(&bytes)],
+                    )?;
+                }
+            }
+        }
+        write(tx, subject, Some(identity))?;
+        adopted += 1;
+    }
+    Ok(adopted)
+}
+
 type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 
 /// The store's thread. Dropping the last handle lets it finish the jobs
@@ -759,20 +710,17 @@ type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 pub struct Handle(async_channel::Sender<Job>);
 
 impl Handle {
-    pub fn spawn(catalog: &crate::store::Handle, source: String, legacy: Choices) -> Self {
+    pub fn spawn(catalog: &crate::store::Handle) -> Self {
         let library = catalog.path().to_owned();
-        let path = library.with_file_name("identities.sqlite3");
-        let dir = path.with_file_name("Artwork");
+        let path = library.clone();
+        let dir = crate::schema::artwork_beside(&library);
         let identity_path = path.clone();
         let image_dir = dir.clone();
         // Submit synchronously during installation. A later delete, restore or
         // two-writer playlist copy cannot overtake the reclamation decision.
-        let maintenance = catalog.when_alone(move |catalog| {
+        let maintenance = catalog.when_alone(move |_| {
             let mut ledger = Ledger::open_session(&identity_path, image_dir)?;
-            if !legacy.is_empty() {
-                ledger.adopt_legacy(&source, &legacy)?;
-            }
-            ledger.maintain(|ledger| ledger.prune_unlisted(catalog));
+            ledger.maintain(Ledger::prune_unlisted);
             Ok(ledger)
         });
         let (tx, rx) = async_channel::unbounded::<Job>();

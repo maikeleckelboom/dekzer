@@ -7,22 +7,19 @@ use std::fs;
 #[test]
 fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::Result<()> {
     use crate::artwork::identity::prepare;
-    use library_core::identities::{
-        Choices,
-        store::{self as identity, Ledger},
-    };
+    use library_core::identities::store::{self as identity, Ledger};
     use library_core::store::Direction::Undo;
     use library_core::store::Subject;
     let dir = tempfile::tempdir()?;
     let path = dir.path();
-    let database = path.join("library.sqlite3");
+    let database = path.join(library_core::schema::FILE_NAME);
     let mut a = Store::open(&database)?;
-    let lease = session::Session::open(&database)?;
+    let lease = session::Session::open(&database, session::CATALOG)?;
     let playlist = a.create_playlist("Restored", &[])?;
     let orphan = a.create_playlist("Discarded", &[])?;
     let (root, _) = a.register_folder(&path.join("music"))?;
     let subjects = [Subject::Playlist(playlist), Subject::Collection(root.id)];
-    let ledger = || Ledger::open(&path.join("identities.sqlite3"), path.join("Artwork"));
+    let ledger = || Ledger::open(&database, library_core::schema::artwork(path));
     let source = path.join("chosen.png");
     image::RgbImage::new(8, 8).save(&source)?;
     let picture = prepare(&source).unwrap();
@@ -30,22 +27,22 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
     let file = authored.adopt(subjects[0], &picture)?;
     authored.adopt(subjects[1], &picture)?;
     authored.adopt(Subject::Playlist(orphan), &picture)?;
-    let bytes = fs::read(path.join("Artwork").join(&file))?;
+    let bytes = fs::read(library_core::schema::artwork(path).join(&file))?;
     let (_, deleted) = a.capture_playlist(Some(playlist), |s| {
         s.delete_playlist(playlist)?;
         Ok((playlist, ()))
     })?;
     a.unregister_folder(root.id, None)?;
     a.delete_playlist(orphan)?;
-    let b = Handle::spawn(database);
+    let b = Handle::spawn(database.clone());
     assert!(block_on(
         b.call(|s| Ok(s.list_subjects()?.playlists.is_empty()))
     )?);
     let load = |b: &Handle| -> anyhow::Result<_> {
-        let handle = identity::Handle::spawn(b, "B".into(), Choices::default());
+        let handle = identity::Handle::spawn(b);
         let (tx, rx) = std::sync::mpsc::channel();
         handle.submit(move |l| {
-            let _ = tx.send(l.and_then(|l| l.load("B", &Choices::default())));
+            let _ = tx.send(l.and_then(|l| l.load()));
         });
         Ok((handle, rx.recv()??))
     };
@@ -65,7 +62,10 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
         );
     }
     assert!(after.get(Subject::Playlist(orphan)).is_none());
-    assert_eq!(fs::read(path.join("Artwork").join(file))?, bytes);
+    assert_eq!(
+        fs::read(library_core::schema::artwork(path).join(file))?,
+        bytes
+    );
     block_on(b.call(move |s| s.delete_playlist(playlist)))?;
     let (tx, rx) = std::sync::mpsc::channel();
     writer.submit(move |ledger| {
@@ -75,11 +75,6 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
         rx.recv()?.is_err(),
         "a stale editor cannot reset a deleted subject's retained image"
     );
-    assert_eq!(
-        ledger()?
-            .load("check", &Choices::default())?
-            .get(subjects[0]),
-        after.get(subjects[0])
-    );
+    assert_eq!(ledger()?.load()?.get(subjects[0]), after.get(subjects[0]));
     Ok(())
 }

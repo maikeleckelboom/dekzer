@@ -132,7 +132,7 @@ def journey(exe, test_exe, output, only, music):
     archive = profile / "Reference Library" / "Archive"
     (archive / "cover.jpg").unlink()
     results = {}
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         albums = dict(db.execute("SELECT title, id FROM albums WHERE root_id = ?", (root,)))
     spaces = compositions(root, expanded, music, albums)
     for name, space in spaces.items():

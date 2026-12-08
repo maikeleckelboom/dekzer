@@ -62,7 +62,9 @@ fn six_figure_collection_projection() {
         grouping,
         start.elapsed()
     );
-    let mut store = library_core::store::Store::open(&dir.path().join("library.sqlite3")).unwrap();
+    let mut store =
+        library_core::store::Store::open(&dir.path().join(library_core::schema::FILE_NAME))
+            .unwrap();
     let root = store.add_root(&media).unwrap();
     let indexed =
         library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
@@ -105,7 +107,8 @@ fn flat_cue_reference_release() {
 fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, profile: &Path) {
     let (rows, notices) = collect(path, false, None);
     let discs = crate::catalog::discs::group(&rows, path);
-    let mut store = library_core::store::Store::open(&profile.join("library.sqlite3")).unwrap();
+    let mut store =
+        library_core::store::Store::open(&profile.join(library_core::schema::FILE_NAME)).unwrap();
     let root = store.add_root(path).unwrap();
     let summary =
         library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();

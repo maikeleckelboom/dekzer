@@ -274,7 +274,7 @@ fn interrupted_resolution_recovers_other_scopes_after_a_playlist_is_deleted() ->
     let empty = tempfile::tempdir()?;
     let idle = Coordinator::open(empty.path(), Default::default())?;
     recover_pending(empty.path(), &idle, &|| true)?;
-    assert!(!empty.path().join("library.sqlite3").exists());
+    assert!(!empty.path().join(crate::schema::FILE_NAME).exists());
     let mut f = fixture(2)?;
     let mix = f
         .store
@@ -359,7 +359,7 @@ fn verify_upgrade(output: Output) -> Result<()> {
     fulfilled(&c, first)?;
     drop(c);
 
-    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(f.profile.join(analysis_core::schema::FILE_NAME))?;
     // Model a database written by a retired binary using a real completed payload.
     db.execute(
         "UPDATE jobs SET producer=CASE WHEN engine='spectral' THEN 'retired-spectral' ELSE producer END,
@@ -497,7 +497,7 @@ fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recip
         recovered.wait_for_change(recovered.sequence(), Duration::from_millis(20))?;
     }
     assert_eq!(recovered.status(old)?.unavailable, 1);
-    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(f.profile.join(analysis_core::schema::FILE_NAME))?;
     assert_eq!(
         db.query_row("SELECT sum(attempt) FROM jobs", [], |r| r.get::<_, i64>(0))?,
         1
@@ -548,7 +548,7 @@ fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result
         );
         c.wait_for_change(c.sequence(), Duration::from_millis(20))?;
     }
-    let db = Connection::open(f.profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(f.profile.join(analysis_core::schema::FILE_NAME))?;
     let attempts = || db.query_row("SELECT sum(attempt) FROM jobs", [], |r| r.get::<_, i64>(0));
     assert_eq!(
         attempts()?,

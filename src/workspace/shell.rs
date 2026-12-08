@@ -355,14 +355,7 @@ impl Shell {
         });
         let files =
             cx.new(|cx| Files::new(saved.places.take(), std::mem::take(&mut saved.expanded), cx));
-        let identities = Identities::install(
-            file.as_ref()
-                .and_then(|f| f.path().file_name())
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-            std::mem::take(&mut saved.identities),
-            catalog.clone(),
-            cx,
-        );
+        let identities = Identities::install(catalog.clone(), cx);
         let services = Services {
             player: player.clone(),
             wave_motion,
@@ -1513,9 +1506,6 @@ impl Shell {
             appearance: crate::ui::theme::requested(cx),
             collection: router.template.prefs.clone(),
             expanded: files.expanded(cx),
-            identities: crate::artwork::identity::authority(cx)
-                .map(|i| i.read(cx).legacy().clone())
-                .unwrap_or_default(),
         }
     }
     /// What a library action applies to: the table's selection, or the

@@ -16,7 +16,7 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music");
     collection(&music);
-    let handle = Handle::spawn(dir.path().join("library.sqlite3"));
+    let handle = Handle::spawn(dir.path().join(library_core::schema::FILE_NAME));
     let (liked, playlist, occurrences, filtered, one, three, single) =
         block_on(handle.call(move |s| {
             let root = s.add_root(&music)?;
@@ -276,7 +276,7 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
 fn six_figure_listening_snapshot() {
     use crate::catalog::ListeningList;
     let dir = tempfile::tempdir().unwrap();
-    let store = Handle::spawn(dir.path().join("library.sqlite3"));
+    let store = Handle::spawn(dir.path().join(library_core::schema::FILE_NAME));
     let path = dir.path().to_owned();
     let keys = block_on(store.call(move |s| {
         six_figure_catalog(s, &path)?;

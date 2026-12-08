@@ -15,7 +15,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
     let cache_path = root.join("Cache");
-    let library_path = root.join("library.sqlite3");
+    let library_path = root.join(library_core::schema::FILE_NAME);
     let workspace = root.join("workspace-v1.json");
     let audio = root.join("original.wav");
     fixture(&audio, 32_000, 32_003);
@@ -88,7 +88,8 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
         }
     };
     let expected = read();
-    let artifacts = rusqlite::Connection::open(root.join("analysis.sqlite3")).unwrap();
+    let artifacts =
+        rusqlite::Connection::open(root.join(analysis_core::schema::FILE_NAME)).unwrap();
     assert_eq!(
         artifacts
             .execute(

@@ -45,7 +45,6 @@ mod playlist_edits;
 mod playlists;
 pub mod query;
 pub mod registrations;
-mod schema;
 pub mod search;
 pub mod session;
 #[cfg(test)]
@@ -352,14 +351,6 @@ impl Subject {
     }
 }
 
-/// The highest playlist and collection ids the library has issued. Ids are
-/// never reused, so a subject above these was created after they were read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SubjectBounds {
-    pub playlists: i64,
-    pub collections: i64,
-}
-
 /// Collections and playlists from a single catalog read transaction.
 pub struct SubjectListing {
     pub roots: Vec<Root>,
@@ -372,21 +363,16 @@ pub struct Store {
 
 impl Store {
     pub fn catalog_instance(&self) -> Result<[u8; 16]> {
-        schema::catalog_instance(&self.db)
+        crate::schema::catalog_instance(&self.db)
     }
 
-    /// The library database in a profile directory.
-    pub fn in_profile(profile: &Path) -> PathBuf {
-        profile.join("library.sqlite3")
-    }
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.pragma_update(None, "foreign_keys", true)?;
-        schema::initialize(&mut db)?;
+        crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
         configure(&db)?;
         Ok(Self { db })
     }
@@ -405,8 +391,10 @@ impl Store {
     #[cfg(any(test, feature = "test-support"))]
     pub fn memory() -> Self {
         let mut db = Connection::open_in_memory().unwrap();
+        crate::schema::SCHEMA
+            .open(&mut db, env!("CARGO_PKG_VERSION"))
+            .unwrap();
         configure(&db).unwrap();
-        schema::initialize(&mut db).unwrap();
         Self { db }
     }
 
@@ -432,32 +420,6 @@ impl Store {
             "This library item is unavailable."
         );
         Ok(())
-    }
-
-    /// Keep the catalog writer reservation until the identity store commits
-    /// its decision. Stable IDs can reappear below the allocation watermark.
-    pub fn with_subject_ids<T>(
-        &self,
-        visit: impl FnOnce(std::collections::HashSet<Subject>, SubjectBounds) -> Result<T>,
-    ) -> Result<T> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.db,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let mut live = std::collections::HashSet::new();
-        for (table, playlist) in [("playlists", true), ("roots", false)] {
-            let mut query = tx.prepare(&format!("SELECT id FROM {table}"))?;
-            for id in query.query_map([], |r| r.get(0))? {
-                live.insert(if playlist {
-                    Subject::Playlist(id?)
-                } else {
-                    Subject::Collection(id?)
-                });
-            }
-        }
-        let result = visit(live, self.subject_bounds()?)?;
-        tx.commit()?;
-        Ok(result)
     }
 
     // Registered collections

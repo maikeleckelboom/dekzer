@@ -336,7 +336,7 @@ mod tests {
         let save =
             |value| image::RgbImage::from_pixel(600, 400, image::Rgb([value; 3])).save(&file);
         save(17)?;
-        let gallery = catalog(&temp.path().join("library.sqlite3"), &folder)?;
+        let gallery = catalog(&temp.path().join(library_core::schema::FILE_NAME), &folder)?;
         let service = ImageDelivery::new()?;
         let view = ImageView::default();
         let request =
@@ -386,7 +386,7 @@ mod tests {
         let folder = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_RELEASE").unwrap());
         let path = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_LOCATION").unwrap());
         let temp = tempfile::tempdir()?;
-        let gallery = catalog(&temp.path().join("library.sqlite3"), &folder)?;
+        let gallery = catalog(&temp.path().join(library_core::schema::FILE_NAME), &folder)?;
         let service = ImageDelivery::new()?;
         let view = ImageView::default();
         // The real Windows output session runs silently under the test build.

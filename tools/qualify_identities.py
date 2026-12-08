@@ -8,7 +8,7 @@ and a restart. Every input goes only to the windows this run creates. The
 prepared library is copied, never opened in place, and original images are
 only read.
 
-    python tools/qualify_identities.py <dekzer.exe> <library.sqlite3> <playlist name> <output>
+    python tools/qualify_identities.py <dekzer.exe> <dekzer-library.sqlite3> <playlist name> <output>
 """
 import argparse
 import ctypes as C
@@ -36,13 +36,11 @@ def layout(playlist):
                   children=[tabs(panel("library", 2), panel("files", 3)), overview, page],
                   info=dict(stack=dict(axis=0, sizes=[260, 520, 700])))
     return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=4),
-                window=dict(close_to_tray=False),
-                # An earlier build kept cover choices with the workspace.
-                identities=dict(collections={"1": dict(kind="symbol", symbol="folder", tint="red")}))
+                window=dict(close_to_tray=False))
 
 
 def rows(output, playlist):
-    db = sqlite3.connect(f"file:{output / 'identities.sqlite3'}?mode=ro", uri=True)
+    db = sqlite3.connect(f"file:{output / 'dekzer-library.sqlite3'}?mode=ro", uri=True)
     try:
         return dict(db.execute("SELECT kind || ':' || subject, identity FROM identities").fetchall()), \
             [r[0] for r in db.execute("SELECT file FROM images ORDER BY file")]
@@ -70,9 +68,9 @@ for ($i=0; $i -lt $all.Count; $i++) { $r = $all.Item($i).Current.BoundingRectang
 
 
 def stored(output):
-    """The content digests of the images in the Artwork folder. Each stored
+    """The content digests of the images in Library/Artwork. Each stored
     image has a file of its own, named by its digest and its row."""
-    folder = output / "Artwork"
+    folder = output / "Library" / "Artwork"
     return sorted(p.stem.split("-")[0] for p in folder.glob("*.png")) if folder.is_dir() else []
 
 
@@ -80,12 +78,12 @@ def published(output, playlist):
     """The committed choice and its published bytes, including during history retention."""
     choices, registered = rows(output, playlist)
     name = json.loads(choices.get(f"0:{playlist}", "{}")).get("file")
-    if name and name in registered and (output / "Artwork" / name).is_file():
+    if name and name in registered and (output / "Library" / "Artwork" / name).is_file():
         return name.split("-")[0]
 
 
 def playlist_state(output, playlist):
-    with sqlite3.connect((output / "library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+    with sqlite3.connect((output / "dekzer-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
         return (db.execute("SELECT id,name FROM playlists WHERE id=?", (playlist,)).fetchone(),
                 db.execute("SELECT id,track_id,position,added_at FROM playlist_entries "
                            "WHERE playlist_id=? ORDER BY position,id", (playlist,)).fetchall())
@@ -165,7 +163,7 @@ def images(output):
 def journey(exe, library, name, output):
     output.mkdir(parents=True, exist_ok=False)
     source = sqlite3.connect(f"{library.as_uri()}?mode=ro", uri=True)
-    db = sqlite3.connect(output / "library.sqlite3")
+    db = sqlite3.connect(output / "dekzer-library.sqlite3")
     try:
         source.backup(db)
         playlist = db.execute("SELECT id FROM playlists WHERE name = ?", (name,)).fetchone()[0]
@@ -181,10 +179,6 @@ def journey(exe, library, name, output):
         hwnd, _ = wait_for(process, "Play Playlist", timeout=20)
         time.sleep(1.5)
         screenshot(hwnd, output / "start.png")
-        # The earlier workspace choice was adopted by the identity store.
-        choices, _ = until(lambda: rows(output, playlist), message="the identity store")
-        assert json.loads(choices["1:1"]) == dict(kind="symbol", symbol="folder", tint="red"), choices
-
         # Play Playlist plays the whole playlist from its first entry.
         click_control(hwnd, wait_for(process, "Play Playlist")[1])
         wait_for(process, "Pause")

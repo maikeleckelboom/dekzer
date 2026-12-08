@@ -26,10 +26,10 @@ def measure(args):
     if not (args.seed / "phases.json").is_file():
         raise ValueError("Use a closed overview qualification fixture")
     out.mkdir(parents=True, exist_ok=False)
-    for name in ("library.sqlite3", "identities.sqlite3"):
-        with sqlite3.connect((args.seed / name).as_uri() + "?mode=ro", uri=True) as db, sqlite3.connect(out / name) as copy:
-            db.backup(copy)
-    with sqlite3.connect(out / "library.sqlite3") as db:
+    name = "dekzer-library.sqlite3"
+    with sqlite3.connect((args.seed / name).as_uri() + "?mode=ro", uri=True) as db, sqlite3.connect(out / name) as copy:
+        db.backup(copy)
+    with sqlite3.connect(out / "dekzer-library.sqlite3") as db:
         frame, length, color = db.execute("SELECT frame,source_frames,color FROM musical_markers ORDER BY frame LIMIT 1 OFFSET 1").fetchone()
     shutil.copytree(args.seed / "Cache", out / "Cache")
     config = settings(args.source, 2)

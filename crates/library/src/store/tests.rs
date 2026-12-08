@@ -439,7 +439,7 @@ fn a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Music");
     collection(&root);
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut older = Store::open(&path).unwrap();
     let mut newer = Store::open(&path).unwrap();
     let id = older.add_root(&root).unwrap();
@@ -499,7 +499,7 @@ fn stale_playlist_keys_cannot_target_another_occurrence() {
 fn replacing_pending_queries_keeps_the_new_read_after_an_intervening_edit() {
     use std::{sync::mpsc, time::Duration};
     let dir = tempfile::tempdir().unwrap();
-    let worker = Handle::spawn(dir.path().join("library.sqlite3"));
+    let worker = Handle::spawn(dir.path().join(crate::schema::FILE_NAME));
     let (entered, ready) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let timeout = Duration::from_secs(5);
@@ -1118,7 +1118,7 @@ fn registered_collection_membership_includes_descendant_discs_without_root_audio
     let temp = tempfile::tempdir().unwrap();
     let music = temp.path().join("Music");
     collection(&music);
-    let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store = Store::open(&temp.path().join(crate::schema::FILE_NAME)).unwrap();
     let root = store.add_root(&music).unwrap();
     index(&mut store, root);
     let scope = Scope::Library(Some(root));
@@ -1185,7 +1185,7 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
         "TITLE \"Untitled\"\nFILE \"image.wav\" WAVE\n\
          TRACK 01 AUDIO\nTITLE \"Nobody\"\nINDEX 01 00:00:00\n",
     );
-    let mut s = Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut s = Store::open(&temp.path().join(crate::schema::FILE_NAME)).unwrap();
     let id = s.add_root(&root).unwrap();
     index(&mut s, id);
     let artists = s.artists("").unwrap();
@@ -1274,7 +1274,7 @@ fn explicit_sources_keep_personal_identities_after_rescan_and_restart() {
     let temp = tempfile::tempdir().unwrap();
     let music = temp.path().join("Music");
     fs::create_dir(&music).unwrap();
-    let database = temp.path().join("library.sqlite3");
+    let database = temp.path().join(crate::schema::FILE_NAME);
     let mut store = Store::open(&database).unwrap();
     let root = store.add_root(&music).unwrap();
     let mut tracks = Vec::new();
@@ -1467,7 +1467,7 @@ fn playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes() -> anyh
     let dir = tempfile::tempdir()?;
     let music = dir.path().join("music");
     collection(&music);
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut store = Store::open(&path)?;
     let root = store.add_root(&music)?;
     index(&mut store, root);
@@ -1535,7 +1535,7 @@ fn retirement_preserves_tracks_for_a_peer_registration_awaiting_scan() -> anyhow
     let dir = tempfile::tempdir()?;
     let music = dir.path().join("music");
     collection(&music);
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut a = Store::open(&path)?;
     let id = a.add_root(&music)?;
     index(&mut a, id);
@@ -1563,7 +1563,7 @@ fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow
     let dir = tempfile::tempdir()?;
     let music = dir.path().join("music");
     collection(&music);
-    let path = dir.path().join("library.sqlite3");
+    let path = dir.path().join(crate::schema::FILE_NAME);
     let mut store = Store::open(&path)?;
     let (registration, _) = store.register_folder(&music)?;
     index(&mut store, registration.id);
@@ -1658,7 +1658,7 @@ fn paths_compare_the_way_windows_compares_them() {
 #[ignore = "six-figure catalog playback qualification"]
 fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut s = Store::open(&dir.path().join("library.sqlite3"))?;
+    let mut s = Store::open(&dir.path().join(crate::schema::FILE_NAME))?;
     six_figure_catalog(&mut s, dir.path())?;
     let start = std::time::Instant::now();
     let artists = s.artists("")?;

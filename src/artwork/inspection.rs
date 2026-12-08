@@ -264,7 +264,7 @@ mod tests {
         fs::write(folder.join("disc.wav"), "fixture").unwrap();
         let file = folder.join("album-proof.png");
         fs::write(&file, image_bytes(20)).unwrap();
-        let db = temp.path().join("library.sqlite3");
+        let db = temp.path().join(library_core::schema::FILE_NAME);
         let mut store = Store::open(&db).unwrap();
         let root = store.add_root(&folder).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();

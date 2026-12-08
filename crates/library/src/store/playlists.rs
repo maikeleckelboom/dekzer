@@ -32,21 +32,6 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
-    /// The highest ids issued so far, from SQLite's AUTOINCREMENT record.
-    pub(super) fn subject_bounds(&self) -> Result<super::SubjectBounds> {
-        let bound = |table: &str| -> Result<i64> {
-            Ok(self
-                .db
-                .prepare_cached(
-                    "SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = ?1",
-                )?
-                .query_row([table], |r| r.get(0))?)
-        };
-        Ok(super::SubjectBounds {
-            playlists: bound("playlists")?,
-            collections: bound("roots")?,
-        })
-    }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
         self.create_playlist_with_id(None, name, tracks)
     }

@@ -38,7 +38,7 @@ fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner()
     fs::write(&sheet, cue)?;
     let p = program(crate::cue::read(&sheet)?.remove(1))?;
     assert_eq!(p.segments.len(), 3);
-    let database = dir.path().join("trial/library.sqlite3");
+    let database = dir.path().join("trial").join(crate::schema::FILE_NAME);
     let mut store = Store::open(&database)?;
     let baseline = store.program_markers(&p, &|| true)?;
     assert!(
@@ -153,7 +153,7 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
     fs::create_dir(&folder)?;
     let original = folder.join("source.wav");
     fixture(&original, 48000, 96000);
-    let mut store = Store::open(&dir.path().join("trial/library.sqlite3"))?;
+    let mut store = Store::open(&dir.path().join("trial").join(crate::schema::FILE_NAME))?;
     let root = store.add_root(&folder)?;
     let scan = |s: &mut Store| index_root(s, root, None, &|| true, &mut |_| {});
     scan(&mut store)?;
@@ -349,7 +349,7 @@ fn cues_added_out_of_order_take_their_chronological_numbers() -> Result<()> {
     let path = dir.path().join("source.wav");
     fixture(&path, 48000, 96000);
     let p = program(Track::file(path))?;
-    let mut store = Store::open(&dir.path().join("trial/library.sqlite3"))?;
+    let mut store = Store::open(&dir.path().join("trial").join(crate::schema::FILE_NAME))?;
     let add = |store: &mut Store, frame| -> Result<()> {
         let rows = store.program_markers(&p, &|| true)?;
         store

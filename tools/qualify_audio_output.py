@@ -125,7 +125,7 @@ def journey(exe, output):
     final = saved()
     assert final["output"] == explicit and final["queue"]["queue"] == paused["queue"]
     assert abs(final["queue"]["position"] - paused["position"]) < 0.05, (final["queue"], paused)
-    with sqlite3.connect(f"file:{profile / 'library.sqlite3'}?mode=ro", uri=True) as db:
+    with sqlite3.connect(f"file:{profile / 'dekzer-library.sqlite3'}?mode=ro", uri=True) as db:
         history = db.execute("SELECT id, credited_us FROM listening_occurrences").fetchall()
     assert len(history) == 1 and history[0][1] > 0, history
     report.update(occurrences=history, pausedSeconds=paused["position"],

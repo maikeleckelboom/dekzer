@@ -296,7 +296,7 @@ mod tests {
             root.join("album.cue"),
             "TITLE \"Album\"\nFILE \"disc1.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE \"disc2.flac\" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n",
         )?;
-        let db = temp.path().join("library.sqlite3");
+        let db = temp.path().join(library_core::schema::FILE_NAME);
         let mut store = Store::open(&db)?;
         let collection = store.add_root(&root)?;
         index_root(&mut store, collection, None, &|| true, &mut |_| {})?;
@@ -348,7 +348,7 @@ mod tests {
         let front = image(210);
         fs::write(&file, with_pictures(&[(4, &back), (3, &front)])).unwrap();
         fs::write(music.join("track.cue"),"TITLE \"A\"\nFILE \"disc.flac\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n").unwrap();
-        let db = dir.path().join("library.sqlite3");
+        let db = dir.path().join(library_core::schema::FILE_NAME);
         let mut store = Store::open(&db).unwrap();
         let root = store.add_root(&music).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();

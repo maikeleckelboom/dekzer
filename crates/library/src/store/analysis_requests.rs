@@ -3,10 +3,7 @@
 //! touching media. Consecutive members reuse one verified stream and CUE sheet.
 pub(super) mod bindings;
 
-use super::{
-    musical_owners::{self, OwnerKind},
-    schema,
-};
+use super::musical_owners::{self, OwnerKind};
 use analysis_core::{Control, Coordinator, Limits, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
@@ -35,7 +32,7 @@ impl MembershipReader {
     fn check(&self, query: impl FnOnce(&Connection) -> Result<bool>) -> Result<bool> {
         let mut reader = self.reader.lock().unwrap();
         if reader.is_none() {
-            if !super::Store::in_profile(&self.profile).try_exists()? {
+            if !crate::schema::database(&self.profile).try_exists()? {
                 return Ok(false);
             }
             *reader = Some(catalog(&self.profile)?.0);
@@ -123,20 +120,15 @@ pub fn playback_rows(
 
 fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
     let db = Connection::open_with_flags(
-        super::Store::in_profile(profile),
+        crate::schema::database(profile),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .context("Open the existing library for analysis")?;
     db.busy_timeout(Duration::from_secs(5))?;
-    let version = schema::version(&db)?;
-    ensure!(
-        version == schema::VERSION,
-        "Library schema {version} cannot be analyzed by this build (schema {})",
-        schema::VERSION
-    );
+    crate::schema::require_current(&db)?;
     db.execute_batch("PRAGMA temp_store=FILE")?;
     db.execute_batch(REGISTERED_TRACKS)?;
-    let id = schema::catalog_instance(&db)?;
+    let id = crate::schema::catalog_instance(&db)?;
     Ok((db, id))
 }
 
@@ -180,7 +172,7 @@ impl super::Store {
         );
         let tx = self.db.unchecked_transaction()?;
         ensure!(
-            schema::catalog_instance(&tx)? == catalog,
+            crate::schema::catalog_instance(&tx)? == catalog,
             "The Library changed"
         );
         let mut query = tx.prepare_cached("SELECT id,title FROM tracks WHERE id=?")?;
@@ -203,7 +195,7 @@ impl super::Store {
     pub fn analysis_library_tracks(&self, catalog: [u8; 16]) -> Result<u64> {
         let tx = self.db.unchecked_transaction()?;
         ensure!(
-            schema::catalog_instance(&tx)? == catalog,
+            crate::schema::catalog_instance(&tx)? == catalog,
             "The Library changed"
         );
         tx.execute_batch(REGISTERED_TRACKS)?;

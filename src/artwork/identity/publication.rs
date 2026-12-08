@@ -144,8 +144,8 @@ mod tests {
     #[test]
     fn reset_reconciles_an_image_committed_before_its_acknowledgement() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("identities.sqlite3");
-        let mut ledger = store::Ledger::open(&path, dir.path().join("Artwork"))?;
+        let path = library_core::schema::database(dir.path());
+        let mut ledger = store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
         let picture = dir.path().join("original.png");
         image::RgbImage::new(8, 8).save(&picture)?;
         let subject = Subject::Playlist(1);
@@ -178,8 +178,9 @@ mod tests {
                 .unwrap();
             assert_eq!(ack.is_err(), fail_reset);
             assert_eq!(visible.get(subject), fail_reset.then_some(&committed));
-            let mut reopened = store::Ledger::open(&path, dir.path().join("Artwork"))?;
-            assert_eq!(reopened.load("restart", &Choices::default())?, visible);
+            let mut reopened =
+                store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
+            assert_eq!(reopened.load()?, visible);
         }
         Ok(())
     }
@@ -187,8 +188,8 @@ mod tests {
     #[test]
     fn failed_edits_and_removed_subjects_preserve_only_confirmed_choices() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("identities.sqlite3");
-        let mut ledger = store::Ledger::open(&path, dir.path().join("Artwork"))?;
+        let path = library_core::schema::database(dir.path());
+        let mut ledger = store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
         let mut writes = Publications::default();
         let mut visible = Choices::default();
         let subject = Subject::Collection(2);
@@ -249,7 +250,7 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
-        assert_eq!(visible, ledger.load("restart", &Choices::default())?);
+        assert_eq!(visible, ledger.load()?);
         assert_eq!(visible.get(subject), Some(&star));
         let to = Subject::Playlist(8);
         let committed = ledger.copy(subject, to)?.unwrap();
@@ -257,7 +258,7 @@ mod tests {
         writes.committed(to, committed, &mut visible);
         assert_eq!(visible.get(to), None);
         writes.forget(to);
-        ledger.prune(&[to], &Default::default(), &[])?;
+        ledger.prune(&[to])?;
         assert!(
             writes
                 .acknowledge(
@@ -268,7 +269,7 @@ mod tests {
                 )
                 .is_none()
         );
-        assert_eq!(visible, ledger.load("restart", &Choices::default())?);
+        assert_eq!(visible, ledger.load()?);
         Ok(())
     }
 }

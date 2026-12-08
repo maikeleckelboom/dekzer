@@ -56,11 +56,14 @@ fn timeline_waveform_baseline() {
     let track = Arc::new(track);
     let temp = tempfile::tempdir().unwrap();
     let host = AnalysisHost::new(temp.path().to_owned());
-    let mut store = library_core::store::Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store =
+        library_core::store::Store::open(&temp.path().join(library_core::schema::FILE_NAME))
+            .unwrap();
     let root = store.add_root(track.source.parent().unwrap()).unwrap();
     library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
     let coordinator = host.coordinator().unwrap();
-    let artifacts = rusqlite::Connection::open(temp.path().join("analysis.sqlite3")).unwrap();
+    let artifacts =
+        rusqlite::Connection::open(temp.path().join(analysis_core::schema::FILE_NAME)).unwrap();
     let mut cold_geometry = None;
     println!(
         "cache,segments,source_seconds,first_geometry_ms,full_overview_ms,exact_visible_ms,complete_ms,retained_bins_bytes,sqlite_pages,sqlite_bytes,geometry_digest"
