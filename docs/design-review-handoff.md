@@ -79,6 +79,29 @@ Earlier-pass binaries, captures and logs were removed from the evidence folder o
 
 Physical 96 and 120 DPI displays remain unverified. Sample rate, bit depth, channel persistence, dockable Player panels and virtual decks remain deferred. Owner acceptance precedes trusted integration and squash merge.
 
+### Final polishing pass
+
+A focused pass on the owner's last visual review, not a redesign. Code commits `e999037`..`5b19dcc`.
+
+- **Release identity.** The Lossless badge and the helper that existed only for it are gone. The CDs, tracks, duration, format and size form one quiet group that wraps between facts.
+- **Navigator and origin.** Beside the identity, the list's first item is the content origin it shares with the artwork, followed by the CD choices, so they and the CD headings scroll with the tracks and only the breadcrumb toolbar stays pinned. A single-disc release's first track starts level with the top of the artwork. The artwork's focus ring stands outside the image, so the image sits on the shared origin in both compositions.
+- **Divider.** The edge was painted before the tracks, so heading bands and row hover covered half of its line. It is now painted after them, continuous at rest, hover and drag, with no resting grip.
+- **CD headings.** The number, title and extent share one optical center instead of one baseline.
+- **Reveals.** A truncated text's owner can mark the room its reveal may take. A CD title's reveal moves back over the CD's name and wraps only when wider, never over its extent or into the Queue; a track title keeps to its column. Text without a marked room keeps its one-line reveal.
+- **Tabs and rail.** A compressed Queue History tab reads **History**, with its full accessible name. Chapter seams are the transport's own surface, the nearest whole number of device pixels to one logical pixel, so they read over unplayed time.
+
+On a private 144-DPI desktop with a muted, isolated fixture profile, a qualification build covered both compositions at 1440, 1040 and 820, single- and multi-disc releases, and compact, standard and comfortable density. By UIA, the first track of a single-disc release and the CD choices of a multi-disc release start within ⅓ logical px of the artwork's top at every density. The CD heading's ink centers agree within one device pixel. The divider line is continuous through heading bands at hover, drag and after scrolling.
+
+| Native capture | What to inspect |
+| --- | --- |
+| [Release at 1440 (production)](evidence/frontend-refinement/pass4-release-1440.webp) | CD choices level with the artwork, one metadata line, centered CD heading, seamed rail. |
+| [Single-disc release at 1440](evidence/frontend-refinement/pass4-single-1440.webp) | The first track level with the artwork. |
+| [Divider held at 1440](evidence/frontend-refinement/pass4-divider-drag-1440.webp) | The line unbroken past the CD heading and the selected row. |
+| [Title revealed at 820](evidence/frontend-refinement/pass4-heading-reveal-820.webp) | The CD title wrapped within its heading, the extent and the Queue clear. |
+| [Release at 820](evidence/frontend-refinement/pass4-release-820.webp) | The unchanged one-column composition and the **History** tab. |
+
+On `7246185`, the locked workspace suite passed 473 tests with 35 ignored. Formatting, warnings-denied Clippy across all targets and features, naming and American English passed. The vendored dock and Python tools are unchanged since their last passing runs (167 dock tests). The optimized executable (SHA-256 `01084bfc…332f61a6`) played muted on the private desktop, switched to Full CD, saved a dragged span of 15.85 s, showed the chapter readout at 1440, 1040 and 820, paused and exited with code 0. Hosted CI was not run.
+
 ## Transactional editing
 
 The owner-review branch is `feat/transactional-editing`. The application menu shows available Undo and Redo actions by name. History lasts through the running session. The Windows production build created, undid and redid a playlist, then reopened its original identity with empty history. [Editing contracts and extension guide](transactional-editing.md)
