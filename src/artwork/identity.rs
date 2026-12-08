@@ -73,9 +73,13 @@ pub fn duplicate_playlist(catalog: &Entity<Catalog>, id: PlaylistId, cx: &mut Ap
     let Some(identities) = authority(cx) else {
         return notice("The artwork store is unavailable.".into(), cx);
     };
+    let Some(fence) = identities.read(cx).store.as_ref().map(store::Handle::fence) else {
+        return notice("The artwork store is unavailable.".into(), cx);
+    };
     catalog.update(cx, |c, cx| {
         c.duplicate_playlist(
             id,
+            fence,
             move |copy, choice, cx| {
                 identities.update(cx, |i, cx| {
                     i.publish_copy(Subject::Playlist(copy), choice, cx)

@@ -626,7 +626,7 @@ impl Handle {
         let identity_path = path.clone();
         let image_dir = dir.clone();
         // Submit synchronously during installation. A later delete, restore or
-        // two-writer playlist copy cannot overtake the reclamation decision.
+        // fenced playlist copy cannot overtake the reclamation decision.
         let maintenance = catalog.when_alone(move |_| {
             let mut ledger = Ledger::open_session(&identity_path, image_dir)?;
             ledger.maintain(Ledger::prune_unlisted);
@@ -676,6 +676,37 @@ impl Handle {
                 .await
                 .map_err(|_| anyhow::anyhow!("The identity store has stopped."))
         }
+    }
+    /// Takes a place in the store's order for a write another connection
+    /// makes to identities, such as the catalog's playlist copy. Created at
+    /// the user's intent; see [`Fence`].
+    pub fn fence(&self) -> Fence {
+        let (reached, predecessors) = async_channel::bounded(1);
+        let (hold, released) = async_channel::bounded::<()>(1);
+        // A stopped store drops the job, which completes the fence at once.
+        let _ = self.0.send_blocking(Box::new(move |_| {
+            let _ = reached.send_blocking(());
+            let _ = released.recv_blocking();
+        }));
+        Fence {
+            predecessors,
+            _hold: hold,
+        }
+    }
+}
+
+/// Orders a write to identities made outside the store with the store's own
+/// edits. [`Fence::wait`] returns once every edit sent before the fence has
+/// finished; edits sent after it wait until the fence is dropped. Both waits
+/// happen outside any transaction, so neither writer holds the file's write
+/// lock while it waits.
+pub struct Fence {
+    predecessors: async_channel::Receiver<()>,
+    _hold: async_channel::Sender<()>,
+}
+impl Fence {
+    pub fn wait(&self) {
+        let _ = self.predecessors.recv_blocking();
     }
 }
 

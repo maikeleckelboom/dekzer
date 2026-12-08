@@ -12,7 +12,7 @@ pub use location::{Location, Page};
 use audio_core::queue::Selection;
 use gpui_kit::{prelude::*, *};
 use library_core::cache::Cache;
-use library_core::identities::Identity;
+use library_core::identities::{Identity, store::Fence};
 use library_core::library::{DiscContext, Track, TrackList};
 use library_core::store::Subject;
 use library_core::store::{
@@ -1146,9 +1146,12 @@ impl Catalog {
     }
     /// Duplicates a playlist with its identity as one undoable edit;
     /// `published` receives the copy's identity after the catalog shows it.
+    /// The copy takes the identity that every edit made before it leaves,
+    /// and none made after it: `fence` holds its place among identity edits.
     pub fn duplicate_playlist(
         &mut self,
         id: PlaylistId,
+        fence: Fence,
         published: impl FnOnce(PlaylistId, Identity, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -1157,12 +1160,14 @@ impl Catalog {
             RequestKind::Edit,
             cx,
             move |s| {
-                let duplicate = s.reserve_playlist_copy(id)?;
+                fence.wait();
                 let ((playlists, copied), delta) = s.capture_playlist(None, |s| {
-                    let copied = s.duplicate_playlist(id, duplicate)?;
-                    Ok((duplicate, (s.playlists()?, copied)))
+                    let copied = s.duplicate_playlist(id)?;
+                    Ok((copied.0, (s.playlists()?, copied)))
                 })?;
-                Ok((duplicate, playlists, copied, delta))
+                drop(fence);
+                let (copy, copied) = copied;
+                Ok((copy, playlists, copied, delta))
             },
             move |c, (copy, playlists, copied, delta), cx| {
                 c.playlists = playlists;

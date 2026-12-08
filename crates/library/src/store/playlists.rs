@@ -35,7 +35,7 @@ impl Store {
     }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
         let tx = self.db.savepoint()?;
-        let id = insert_playlist(&tx, None, name, tracks)?;
+        let id = insert_playlist(&tx, name, tracks)?;
         tx.commit()?;
         Ok(id)
     }
@@ -56,19 +56,9 @@ impl Store {
         );
         Ok(())
     }
-    /// Reserve an AUTOINCREMENT ID durably before publishing across the
-    /// identity and catalog databases. A failed copy can leave a gap only.
-    pub fn reserve_playlist_copy(&self, source: PlaylistId) -> Result<PlaylistId> {
-        ensure!(
-            self.db.is_autocommit(),
-            "A playlist copy needs a durable ID reservation"
-        );
-        Ok(self.db.query_row("UPDATE sqlite_sequence SET seq=seq+1 WHERE name='playlists' AND seq<9223372036854775807
-             AND EXISTS (SELECT 1 FROM playlists WHERE id=?1) RETURNING seq",[source],|r|r.get(0))?)
-    }
-    /// Copies playlist `id` as `copy`, with its identity, in one write.
-    /// Returns the identity the copy carries.
-    pub fn duplicate_playlist(&mut self, id: PlaylistId, copy: PlaylistId) -> Result<Identity> {
+    /// Copies playlist `id`, with its identity, in one write. Returns the copy
+    /// and the identity it carries.
+    pub fn duplicate_playlist(&mut self, id: PlaylistId) -> Result<(PlaylistId, Identity)> {
         let source: String =
             self.db
                 .query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {
@@ -81,10 +71,10 @@ impl Store {
             .map(|(_, track)| track)
             .collect();
         let tx = self.db.savepoint()?;
-        insert_playlist(&tx, Some(copy), &name, &tracks)?;
+        let copy = insert_playlist(&tx, &name, &tracks)?;
         let identity = identities::store::copy_playlist_identity(&tx, id, copy)?;
         tx.commit()?;
-        Ok(identity)
+        Ok((copy, identity))
     }
     /// Entry ids and their tracks, in playlist order.
     pub fn entries(&self, id: PlaylistId) -> Result<Vec<(EntryId, TrackId)>> {
@@ -268,16 +258,11 @@ fn renumber(tx: &Connection, id: PlaylistId, order: &[EntryId]) -> Result<()> {
     Ok(())
 }
 
-fn insert_playlist(
-    db: &Connection,
-    id: Option<PlaylistId>,
-    name: &str,
-    tracks: &[TrackId],
-) -> Result<PlaylistId> {
+fn insert_playlist(db: &Connection, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
     let at = now();
     db.execute(
-        "INSERT INTO playlists(id,name, created_at, modified_at) VALUES(?3,?1, ?2, ?2)",
-        params![clean_name(name)?, at, id],
+        "INSERT INTO playlists(name, created_at, modified_at) VALUES(?1, ?2, ?2)",
+        params![clean_name(name)?, at],
     )?;
     let id = db.last_insert_rowid();
     insert_entries(db, id, tracks, 0)?;

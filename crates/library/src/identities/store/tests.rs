@@ -109,11 +109,13 @@ fn a_duplicated_playlist_takes_its_identity_in_the_catalog_write() {
     let mut ledger = open(dir.path());
     let name = ledger.adopt(Subject::Playlist(source), &picture).unwrap();
     let duplicate = |catalog: &mut crate::store::Store, id| {
-        let copy = catalog.reserve_playlist_copy(id).unwrap();
-        let (identity, _) = catalog
-            .capture_playlist(None, |s| Ok((copy, s.duplicate_playlist(id, copy)?)))
+        let (copied, _) = catalog
+            .capture_playlist(None, |s| {
+                let copied = s.duplicate_playlist(id)?;
+                Ok((copied.0, copied))
+            })
             .unwrap();
-        (copy, identity)
+        copied
     };
     let (copy, identity) = duplicate(&mut catalog, source);
     assert_eq!(identity, image(&name));
@@ -128,6 +130,91 @@ fn a_duplicated_playlist_takes_its_identity_in_the_catalog_write() {
     // The original's choice changes alone; the copy keeps the shared image.
     ledger.set(Subject::Playlist(source), Some(&STAR)).unwrap();
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
+}
+
+/// Duplicates `source` the way the catalog does: the copy waits for the
+/// identity edits sent before it, and holds back the ones sent after it.
+fn duplicate_in_order(
+    catalog: &crate::store::Handle,
+    ledger: &super::Handle,
+    source: crate::store::PlaylistId,
+) -> impl Future<Output = anyhow::Result<(crate::store::PlaylistId, Identity)>> + use<> {
+    let fence = ledger.fence();
+    catalog.call(move |s| {
+        fence.wait();
+        let (copied, _) = s.capture_playlist(None, |s| {
+            let copied = s.duplicate_playlist(source)?;
+            Ok((copied.0, copied))
+        })?;
+        Ok(copied)
+    })
+}
+
+/// A gate a worker job waits at, standing in for an image still being
+/// prepared or a catalog busy with earlier work.
+fn gate() -> (async_channel::Sender<()>, async_channel::Receiver<()>) {
+    async_channel::bounded(1)
+}
+
+#[test]
+fn a_copy_takes_the_identity_chosen_before_duplicating() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::store::Handle::spawn(crate::schema::database(dir.path()));
+    let source =
+        futures_lite::future::block_on(catalog.call(|s| s.create_playlist("Mix", &[]))).unwrap();
+    let ledger = super::Handle::spawn(&catalog);
+    // The choice is accepted first but has not reached SQL yet.
+    let (open, preparing) = gate();
+    ledger.submit(move |l| {
+        let _ = preparing.recv_blocking();
+        l.unwrap()
+            .set(Subject::Playlist(source), Some(&STAR))
+            .unwrap();
+    });
+    let copied = duplicate_in_order(&catalog, &ledger, source);
+    open.send_blocking(()).unwrap();
+    let (copy, identity) = futures_lite::future::block_on(copied).unwrap();
+    assert_eq!(identity, STAR);
+    futures_lite::future::block_on(ledger.drain()).unwrap();
+    let restored = choices(&mut open_ledger(dir.path()));
+    assert_eq!(restored.get(Subject::Playlist(copy)), Some(&STAR));
+}
+
+#[test]
+fn a_choice_made_after_duplicating_leaves_the_copy_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::store::Handle::spawn(crate::schema::database(dir.path()));
+    let source =
+        futures_lite::future::block_on(catalog.call(|s| s.create_playlist("Mix", &[]))).unwrap();
+    let ledger = super::Handle::spawn(&catalog);
+    futures_lite::future::block_on(ledger.drain()).unwrap();
+    // The catalog is busy with earlier work when the listener duplicates,
+    // then chooses a new identity for the original.
+    let (open, busy) = gate();
+    let earlier = catalog.call(move |_| Ok(busy.recv_blocking()?));
+    let copied = duplicate_in_order(&catalog, &ledger, source);
+    let (chose, chosen) = gate();
+    ledger.submit(move |l| {
+        l.unwrap()
+            .set(Subject::Playlist(source), Some(&STAR))
+            .unwrap();
+        chose.send_blocking(()).unwrap();
+    });
+    open.send_blocking(()).unwrap();
+    futures_lite::future::block_on(earlier).unwrap();
+    let (copy, identity) = futures_lite::future::block_on(copied).unwrap();
+    assert_eq!(
+        identity,
+        crate::identities::default_identity(Subject::Playlist(copy))
+    );
+    chosen.recv_blocking().unwrap();
+    let restored = choices(&mut open_ledger(dir.path()));
+    assert_eq!(restored.get(Subject::Playlist(source)), Some(&STAR));
+    assert_eq!(restored.get(Subject::Playlist(copy)), None);
+}
+
+fn open_ledger(dir: &Path) -> Ledger {
+    Ledger::open(&crate::schema::database(dir), crate::schema::artwork(dir)).unwrap()
 }
 
 #[test]
