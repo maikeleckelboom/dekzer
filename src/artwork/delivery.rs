@@ -3,7 +3,7 @@
 //! required resolution class changes.
 use super::{DECODERS, gallery::Gallery};
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use artwork_image::{Rendition, Size};
+use artwork_image::{Rendition, Size};
 use async_channel::{Receiver, Sender};
 use hashlink::LinkedHashMap;
 use library_core::store::VerifiedImage;

@@ -19,12 +19,13 @@ mod render;
 use super::carousel::{Axis, Orientation, Track};
 use crate::{
     artwork::{
-        delivery::{self, ImageReceipt, ImageView, Size},
+        delivery::{self, ImageReceipt, ImageView},
         edition::{self, Edition, View},
         subject::{self, Opened, Request, Subject},
     },
     catalog::{Catalog, CatalogEvent},
 };
+use artwork_image::Size;
 use gpui_kit::{component::WindowExt, prelude::*, *};
 use library_core::store::Ticket;
 use serde::{Deserialize, Serialize};

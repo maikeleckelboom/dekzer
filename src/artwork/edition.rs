@@ -4,10 +4,10 @@
 //! roles, so corrections and booklet order apply wherever artwork is shown.
 use super::{
     ThumbnailSource,
-    delivery::Size,
     gallery::{Asset, DeliveryKind, Gallery},
 };
 use crate::release::artwork::{Owner, Role};
+use artwork_image::Size;
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

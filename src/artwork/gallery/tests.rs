@@ -495,7 +495,8 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
 
 #[test]
 fn a_folder_release_shows_its_artwork_without_a_catalog_owner() -> Result<()> {
-    use crate::artwork::delivery::{ImageDelivery, ImageView, Size};
+    use crate::artwork::delivery::{ImageDelivery, ImageView};
+    use artwork_image::Size;
     use library_core::store::artwork_edits::Change;
     let temp = tempfile::tempdir()?;
     let edition = temp.path().join("Edition");
