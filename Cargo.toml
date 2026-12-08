@@ -7,6 +7,7 @@ members = [
     "crates/library",
     "crates/media_core",
     "crates/release_structure",
+    "crates/schema_migrations",
 ]
 resolver = "3"
 
@@ -26,6 +27,7 @@ diagnostics = { path = "crates/diagnostics" }
 library-core = { path = "crates/library" }
 media-core = { path = "crates/media_core" }
 release-structure = { path = "crates/release_structure" }
+schema-migrations = { path = "crates/schema_migrations" }
 
 # Waveform Native: analysis, evidence, Stroke projection, the D3D11 renderer
 # and GPUI surfaces. The same revision supplies the Windows presentation

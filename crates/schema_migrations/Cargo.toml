@@ -1,0 +1,18 @@
+[package]
+name = "schema-migrations"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The SQLite migration mechanism Dekzer's stores share: inspection, numbered migrations and schema history"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+rusqlite = { workspace = true, features = ["bundled"] }
+tempfile.workspace = true

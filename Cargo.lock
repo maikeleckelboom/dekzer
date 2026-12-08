@@ -6406,6 +6406,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "schema-migrations"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
 name = "schemars"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
