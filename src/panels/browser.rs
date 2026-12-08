@@ -1233,13 +1233,15 @@ impl Browser {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(m.text)
             .child(name);
+        let detail_size = if compact {
+            size::text()
+        } else {
+            size::text_small()
+        };
         let detail = holds
+            .separated(detail_size)
             .run()
-            .text_size(px(if compact {
-                size::text()
-            } else {
-                size::text_small()
-            }))
+            .text_size(px(detail_size))
             .text_color(if compact { m.text_muted } else { m.text_faint })
             .font_features(crate::theme::number_features());
         let header = if compact {
@@ -1501,7 +1503,8 @@ impl Browser {
             .when(!credit.is_empty(), |d| {
                 d.child(
                     credit
-                        .run()
+                        .separated(size::text())
+                        .wrap()
                         .text_size(px(size::text()))
                         .text_color(m.text_muted)
                         .line_height(px(20.)),

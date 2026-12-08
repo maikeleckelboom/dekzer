@@ -1,11 +1,18 @@
 //! Short facts set side by side, such as a count, a duration and a size.
 //!
-//! Facts are separated by composition, not punctuation: the space between
-//! them, their alignment and their weight already say where one ends. When a
-//! run is too wide, its facts give way with an ellipsis in proportion to
-//! their length, so a long name yields before a short count or year. Text
-//! that has to say the same thing in one string, such as an accessible name,
-//! joins the facts with commas.
+//! By default facts are separated by composition, not punctuation: the space
+//! between them, their alignment and their weight already say where one
+//! ends. A line of secondary text that reads as a sentence of names, such as
+//! an artist and a year beneath a title, opts into a [`separator`]: a small
+//! round mark drawn, not typed, and centered on the lowercase letters it
+//! stands between. Technical facts, statistics and table cells stay plain.
+//!
+//! When a run is too wide, its facts give way with an ellipsis in proportion
+//! to their length, so a long name yields before a short count or year. A
+//! separator belongs to the fact after it, so a fact that steps aside, or
+//! starts a new line, never leaves one behind. Text that has to say the same
+//! thing in one string, such as an accessible name, joins the facts with
+//! commas.
 use crate::theme::size;
 use gpui_kit::{component::h_flex, prelude::*, *};
 
@@ -15,61 +22,185 @@ pub fn gap() -> f32 {
     (0.8 * size::text_small()).round()
 }
 
+/// The space on each side of a separator, and its diameter, for type of
+/// `text_size`. A little larger than a middle dot, so it holds its own
+/// beside secondary text, and set closer than [`gap`] on each side, since
+/// the mark itself already parts the facts.
+fn separator_geometry(text_size: f32) -> (f32, f32) {
+    (0.34 * text_size, 0.24 * text_size)
+}
+
+/// The width a [`separator`] takes between two facts in type of
+/// `text_size`.
+pub fn separator_width(text_size: f32) -> f32 {
+    let (side, diameter) = separator_geometry(text_size);
+    2. * side + diameter
+}
+
+/// How much quieter a separator is than the text it parts.
+const SEPARATOR_OPACITY: f32 = 0.62;
+
+/// A round separator between two facts in type of `text_size`, in the
+/// color of the text around it. It sits on the middle of the lowercase
+/// letters, as a bullet does, rather than on the middle of the line box,
+/// and its diameter and position snap to whole device pixels so it stays
+/// round and evenly weighted at every display scale. Place it inside a
+/// row that centers its items, as [`Facts::run`] does.
+pub fn separator(text_size: f32) -> Div {
+    let diameter = separator_geometry(text_size).1;
+    div()
+        .flex_shrink_0()
+        .w(px(separator_width(text_size)))
+        .h(px(diameter.ceil()))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| paint_separator(bounds, diameter, window),
+            )
+            .size_full(),
+        )
+}
+
+fn paint_separator(bounds: Bounds<Pixels>, diameter: f32, window: &mut Window) {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let color = style.color.opacity(style.color.a * SEPARATOR_OPACITY);
+    let text = window.text_system();
+    let font = text.resolve_font(&style.font());
+    let ascent = text.ascent(font, font_size);
+    let descent = text.descent(font, font_size).abs();
+    let x_height = text.x_height(font, font_size);
+    // The row centers the line box on this element, and a line box
+    // centers ascent and descent, so the baseline lies half their
+    // difference below. The mark centers on the x-height above it.
+    let center = point(
+        bounds.center().x,
+        bounds.center().y + (ascent - descent) / 2. - x_height / 2.,
+    );
+    let scale = window.scale_factor();
+    let side = (diameter * scale).round().max(2.);
+    let snap = |at: Pixels| px((f32::from(at) * scale - side / 2.).round() / scale);
+    let edge = px(side / scale);
+    window.paint_quad(
+        fill(
+            Bounds::new(point(snap(center.x), snap(center.y)), size(edge, edge)),
+            color,
+        )
+        .corner_radii(edge / 2.),
+    );
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Facts(Vec<String>);
+pub struct Facts {
+    facts: Vec<String>,
+    /// The type size of an opted-in separator.
+    separator: Option<f32>,
+}
 
 impl Facts {
     pub fn new(facts: impl IntoIterator<Item = String>) -> Self {
-        Self(facts.into_iter().filter(|fact| !fact.is_empty()).collect())
+        Self {
+            facts: facts.into_iter().filter(|fact| !fact.is_empty()).collect(),
+            separator: None,
+        }
     }
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.facts.is_empty()
     }
     pub fn push(&mut self, fact: impl Into<String>) {
         let fact = fact.into();
         if !fact.is_empty() {
-            self.0.push(fact);
+            self.facts.push(fact);
         }
     }
     pub fn extend(&mut self, other: Facts) {
-        self.0.extend(other.0);
+        self.facts.extend(other.facts);
+    }
+    /// Parts the facts with a [`separator`] sized for type of `text_size`,
+    /// the size the caller sets on the run, instead of space alone.
+    pub fn separated(mut self, text_size: f32) -> Self {
+        self.separator = Some(text_size);
+        self
     }
     /// The facts as one phrase for an accessible name or a tooltip.
     pub fn spoken(&self) -> String {
-        self.0.join(", ")
+        self.facts.join(", ")
     }
-    /// The facts set apart by space on one line. Style the text on the
-    /// returned element; each fact inherits it.
+    /// The facts on one line. Style the text on the returned element; each
+    /// fact inherits it.
     pub fn run(self) -> Div {
+        let Some(text_size) = self.separator else {
+            return h_flex()
+                .min_w_0()
+                .overflow_hidden()
+                .gap(px(gap()))
+                .children(
+                    self.facts
+                        .into_iter()
+                        .map(|fact| div().min_w_0().truncate().child(fact)),
+                );
+        };
         h_flex()
             .min_w_0()
             .overflow_hidden()
-            .gap(px(gap()))
-            .children(
-                self.0
-                    .into_iter()
-                    .map(|fact| div().min_w_0().truncate().child(fact)),
-            )
-    }
-    /// The facts set apart by space, wrapping onto further lines between
-    /// facts when the run is too wide. Lines keep the same spacing as the
-    /// facts within them, and only a fact wider than the whole run gives
-    /// way with an ellipsis.
-    pub fn wrap(self) -> Div {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .min_w_0()
-            .gap_x(px(gap()))
-            .children(self.0.into_iter().map(|fact| {
-                div()
-                    .flex_shrink_0()
-                    .max_w_full()
-                    .min_w_0()
-                    .truncate()
-                    .child(fact)
+            .children(self.facts.into_iter().enumerate().map(move |(i, fact)| {
+                let fact = div().min_w_0().truncate().child(fact);
+                if i == 0 {
+                    fact
+                } else {
+                    // The separator leads its fact and shares its fate.
+                    h_flex()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(separator(text_size))
+                        .child(fact)
+                }
             }))
+    }
+    /// The facts wrapping onto further lines between facts when the run is
+    /// too wide. Lines keep the same spacing as the facts within them, and
+    /// only a fact wider than the whole run gives way with an ellipsis.
+    ///
+    /// Separated facts each lead with their separator, and the lines are
+    /// set one separator to the left inside a clipping edge, so the
+    /// separator of a fact that starts a line falls outside it.
+    pub fn wrap(self) -> Div {
+        let Some(text_size) = self.separator else {
+            return div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .min_w_0()
+                .gap_x(px(gap()))
+                .children(self.facts.into_iter().map(|fact| {
+                    div()
+                        .flex_shrink_0()
+                        .max_w_full()
+                        .min_w_0()
+                        .truncate()
+                        .child(fact)
+                }));
+        };
+        let lead = separator_width(text_size);
+        gpui_kit::component::v_flex()
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .min_w_0()
+                    .ml(px(-lead))
+                    .children(self.facts.into_iter().map(move |fact| {
+                        h_flex()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .min_w_0()
+                            .child(separator(text_size))
+                            .child(div().min_w_0().truncate().child(fact))
+                    })),
+            )
     }
 }
 
@@ -84,5 +215,14 @@ mod tests {
         facts.push("0:51");
         assert_eq!(facts.spoken(), "2 CDs, 23 tracks, 0:51");
         assert!(Facts::new([String::new()]).is_empty());
+    }
+
+    #[test]
+    fn separators_change_the_presentation_but_not_the_spoken_facts() {
+        let plain = Facts::new(["Artist".to_owned(), "1998".to_owned()]);
+        let separated = plain.clone().separated(13.);
+        assert_ne!(plain, separated);
+        assert_eq!(plain.spoken(), separated.spoken());
+        assert_eq!(separated.spoken(), "Artist, 1998");
     }
 }
