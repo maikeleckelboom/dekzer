@@ -55,6 +55,9 @@ pub(crate) struct Plan {
     pub automatic: Vec<ThumbnailSource>,
     pub representative: Option<PathBuf>,
     pub picture_roles: Vec<PictureRole>,
+    /// A disc's own label picture, the printed face of the CD. Only a disc
+    /// view looks for one.
+    pub label: Option<ThumbnailSource>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -433,6 +436,11 @@ pub(super) fn album_plan(
         owner(Owner::Disc(number), &disc),
     );
     plan.representative = representative;
+    if view == View::Disc {
+        plan.label = names
+            .disc_label(&Owner::Disc(number))
+            .and_then(|label| ThumbnailSource::scoped(scope.root(), &label.path));
+    }
     plan.picture_roles.extend(contexts.picture_roles(&release));
     plan.picture_roles.extend(contexts.picture_roles(&disc));
     Ok(plan)
@@ -472,6 +480,11 @@ fn folder_plan(
         ..OwnerCover::default()
     };
     let mut plan = Plan::for_view(view, front(Owner::Release), front(Owner::Disc(number)));
+    if view == View::Disc {
+        plan.label = names
+            .disc_label(&Owner::Disc(number))
+            .and_then(|label| ThumbnailSource::scoped(cover.scope.root(), &label.path));
+    }
     if view != View::Track {
         plan.representative = Some(if view == View::Release {
             cover.release_representative.clone()

@@ -280,6 +280,26 @@ impl CoverQuery {
             .map(|(file, cover)| (file, cover.image))
     }
 
+    /// The disc's own label picture for `size` logical pixels: `None` while
+    /// it loads, `Some(None)` when the disc has none.
+    pub fn disc_label(
+        self,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Option<Arc<RenderImage>>> {
+        if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
+            cx.remove_asset::<Self>(&old);
+        }
+        let Some(plan) = window.use_asset::<Self>(&self, cx)? else {
+            return Some(None);
+        };
+        let Some(label) = plan.label.as_ref() else {
+            return Some(None);
+        };
+        Some(CoverThumbnail::cover(label, size, window, cx)?.map(|cover| cover.image))
+    }
+
     /// The outer option distinguishes pending candidates from an absent cover.
     pub fn lookup(
         self,

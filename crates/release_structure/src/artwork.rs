@@ -134,10 +134,25 @@ impl Manifest {
         self.front_with(owner, |a| Some(&a.role))
     }
 
+    /// A disc's own label picture, under the same rules as its front.
+    pub fn disc_label(&self, owner: &Owner) -> Option<&Candidate> {
+        self.unique(owner, &Role::DiscLabel, |a| Some(&a.role))
+    }
+
     /// Resolve a front after applying this owner's verified role corrections.
     pub fn front_with<'a>(
         &'a self,
         owner: &Owner,
+        role: impl Fn(&'a Candidate) -> Option<&'a Role>,
+    ) -> Option<&'a Candidate> {
+        self.unique(owner, &Role::FrontCover, role)
+    }
+
+    /// The one image of `owner` in the `wanted` role, if exactly one.
+    fn unique<'a>(
+        &'a self,
+        owner: &Owner,
+        wanted: &Role,
         role: impl Fn(&'a Candidate) -> Option<&'a Role>,
     ) -> Option<&'a Candidate> {
         if !self.issues.is_empty() || owner == &Owner::Unresolved {
@@ -153,7 +168,7 @@ impl Manifest {
                             .iter()
                             .any(|e| e.eq_ignore_ascii_case(ext))
                     })
-                && role(a) == Some(&Role::FrontCover)
+                && role(a) == Some(wanted)
         });
         let first = fronts.next()?;
         fronts.next().is_none().then_some(first)
