@@ -400,6 +400,11 @@ impl Catalog {
         Self::open(crate::profile::library_database(), cx)
     }
 
+    /// The rebuildable cache beside the library, if the library has a location.
+    pub fn cache_dir(&self) -> Option<&std::path::Path> {
+        self.cache_dir.as_deref()
+    }
+
     pub(crate) fn open(path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let cache_dir = path.as_ref().map(|p| p.with_file_name("Cache"));
         let mut this = Self {

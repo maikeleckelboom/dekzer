@@ -844,7 +844,7 @@ fn every_sheet_of_a_paged_folder_owns_its_recordings() {
     let mut programs = Vec::new();
     let mut loose = Vec::new();
     loop {
-        let page = super::physical_page(root, after.as_ref(), 2, 3, None, &|| true).unwrap();
+        let page = super::physical_page(root, after.as_ref(), 2, 3, None, None, &|| true).unwrap();
         for node in page.nodes() {
             match &node.item {
                 Item::Disc { disc, .. } => programs.push(disc.title.clone()),

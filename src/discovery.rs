@@ -43,7 +43,8 @@ struct Request {
 pub struct Scanner(Sender<Request>);
 
 impl Scanner {
-    pub fn new() -> Self {
+    /// Workers read and remember tags in the cache at `cache_dir`, if any.
+    pub fn new(cache_dir: Option<PathBuf>) -> Self {
         let (tx, rx) = async_channel::bounded::<Request>(1);
         // A blocked network filesystem call cannot be interrupted on Windows.
         // A second worker lets a newer local request proceed in that case.
@@ -51,17 +52,19 @@ impl Scanner {
             let rx = rx.clone();
             std::thread::Builder::new()
                 .name(format!("dekzer-discovery-{i}"))
-                .spawn(move || {
-                    while let Ok(job) = rx.recv_blocking() {
-                        let cache = crate::profile::directory()
-                            .and_then(|p| Cache::open(&p.join("Cache")).ok());
-                        scan(
-                            &job.path,
-                            job.recursive,
-                            cache.as_ref(),
-                            job.explicit.as_deref(),
-                            &job.output,
-                        );
+                .spawn({
+                    let cache_dir = cache_dir.clone();
+                    move || {
+                        while let Ok(job) = rx.recv_blocking() {
+                            let cache = cache_dir.as_deref().and_then(|dir| Cache::open(dir).ok());
+                            scan(
+                                &job.path,
+                                job.recursive,
+                                cache.as_ref(),
+                                job.explicit.as_deref(),
+                                &job.output,
+                            );
+                        }
                     }
                 })
                 .expect("start discovery worker");
@@ -388,9 +391,10 @@ pub(crate) fn scan_with(
     }
 }
 
-pub(crate) struct FolderBranch {
+pub(crate) struct FolderPage {
     pub dirs: Vec<PathBuf>,
-    pub programs: Vec<Arc<crate::collection::Disc>>,
+    /// The page's deduplicated tracks, in listing order.
+    pub tracks: Vec<Arc<Track>>,
     pub unreadable: HashSet<PathBuf>,
     /// Where the next page starts when more entries follow.
     pub next: Option<library::ListingCursor>,
@@ -401,27 +405,27 @@ pub(crate) struct FolderBranch {
 
 /// One page of a folder for the Tree view: up to `limit` subfolders after
 /// `after`, then its tracks. Only sources on this page are read.
-pub(crate) fn tree_folder(
+pub(crate) fn folder_page(
     folder: &Path,
     after: Option<&library::ListingCursor>,
     limit: usize,
     group_limit: usize,
     explicit: Option<&Path>,
+    cache: Option<&Cache>,
     alive: &dyn Fn() -> bool,
-) -> anyhow::Result<FolderBranch> {
+) -> anyhow::Result<FolderPage> {
     let listing = library::list_page(folder, after, limit, Some(group_limit), explicit, alive)?;
     let mut next = listing.next_dir.map(library::ListingCursor::Dirs);
     let Some(files) = listing.files else {
-        return Ok(FolderBranch {
+        return Ok(FolderPage {
             dirs: listing.dirs,
-            programs: Vec::new(),
+            tracks: Vec::new(),
             unreadable: HashSet::new(),
             next,
             paged: false,
             notice: None,
         });
     };
-    let cache = crate::profile::directory().and_then(|p| Cache::open(&p.join("Cache")).ok());
     let (audio, sheets, claimed, paged) = match files {
         library::ListedFiles::All { audio, sheets } => (audio, sheets, HashSet::new(), false),
         library::ListedFiles::Page {
@@ -456,7 +460,7 @@ pub(crate) fn tree_folder(
     scan_with(
         folder,
         false,
-        cache.as_ref(),
+        cache,
         alive,
         &mut |batch| {
             listed |= batch.root.is_some();
@@ -478,10 +482,9 @@ pub(crate) fn tree_folder(
     );
     anyhow::ensure!(alive(), crate::store::Canceled);
     anyhow::ensure!(listed, "The folder is unavailable.");
-    let programs = crate::collection::Discs::group(rows.iter().flatten(), folder);
-    Ok(FolderBranch {
+    Ok(FolderPage {
         dirs: listing.dirs,
-        programs,
+        tracks: rows.into_iter().flatten().collect(),
         unreadable,
         next,
         paged,

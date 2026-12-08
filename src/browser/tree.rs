@@ -1355,6 +1355,7 @@ fn physical_branch(
         PAGE,
         crate::library::GROUPED_FILES,
         None,
+        None,
         alive,
     )
 }
@@ -1365,16 +1366,18 @@ fn physical_page(
     limit: usize,
     group_limit: usize,
     explicit: Option<&Path>,
+    cache: Option<&crate::cache::Cache>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Branch> {
-    let crate::discovery::FolderBranch {
+    let crate::discovery::FolderPage {
         dirs,
-        programs,
+        tracks,
         unreadable,
         next,
         paged,
         notice,
-    } = crate::discovery::tree_folder(path, after, limit, group_limit, explicit, alive)?;
+    } = crate::discovery::folder_page(path, after, limit, group_limit, explicit, cache, alive)?;
+    let programs = Discs::group(tracks.iter(), path);
     let mut nodes = dirs
         .into_iter()
         .map(|dir| Node::folder(None, dir))
@@ -1706,9 +1709,11 @@ impl Browser {
                 .clone()
                 .filter(|d| d.query == self.query);
             let explicit = self.explicit_file.clone();
+            let cache_dir = self.catalog.read(cx).cache_dir().map(Path::to_owned);
             cx.spawn(async move |browser, cx| {
                 let reader = reader::Reader {
                     explicit,
+                    cache_dir,
                     descendants,
                     handle,
                     workers,

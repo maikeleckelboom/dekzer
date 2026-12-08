@@ -129,6 +129,7 @@ fn physical_path(
     target: &TreeId,
     extent: Option<&crate::library::DiscTrack>,
     group_limit: usize,
+    cache: Option<&crate::cache::Cache>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Vec<Node>> {
     let TreeId::File { source, chapter } = target else {
@@ -145,7 +146,15 @@ fn physical_path(
         return Ok(Vec::new());
     };
     let cursor = crate::library::ListingCursor::AtFile(name.to_string_lossy().into_owned());
-    let page = physical_page(home, Some(&cursor), 32, group_limit, Some(anchor), alive)?;
+    let page = physical_page(
+        home,
+        Some(&cursor),
+        32,
+        group_limit,
+        Some(anchor),
+        cache,
+        alive,
+    )?;
     let matches = |t: &Track| {
         TreeId::track(t) == *target
             && extent.is_none_or(|d| t.disc.as_ref().is_some_and(|chapter| chapter.end == d.end))
@@ -416,9 +425,11 @@ impl Browser {
             .filter(|d| d.query == self.query);
         let window = self.window;
         let explicit = self.explicit_file.clone();
+        let cache_dir = self.catalog.read(cx).cache_dir().map(Path::to_owned);
         cx.spawn(async move |browser, cx| {
             let reader = reader::Reader {
                 explicit,
+                cache_dir: cache_dir.clone(),
                 descendants,
                 handle: store.clone(),
                 workers: workers.clone(),
@@ -445,7 +456,17 @@ impl Browser {
                             RowKey::Track(_, extent) => extent.as_ref(),
                             _ => None,
                         };
-                        physical_path(&base, &id, extent, crate::library::GROUPED_FILES, &alive)
+                        let cache = cache_dir
+                            .as_deref()
+                            .and_then(|dir| crate::cache::Cache::open(dir).ok());
+                        physical_path(
+                            &base,
+                            &id,
+                            extent,
+                            crate::library::GROUPED_FILES,
+                            cache.as_ref(),
+                            &alive,
+                        )
                     })
                     .await
                 }
@@ -534,7 +555,7 @@ mod tests {
         let targets = crate::cue::read(&sheet).unwrap();
         let track = &targets[1];
         let id = TreeId::track(track);
-        let path = physical_path(dir.path(), &id, track.disc.as_ref(), 2, &|| true).unwrap();
+        let path = physical_path(dir.path(), &id, track.disc.as_ref(), 2, None, &|| true).unwrap();
         assert_eq!(path.len(), 3);
         assert_eq!(path.last().unwrap().id, id);
         assert!(path[0].expandable());

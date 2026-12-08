@@ -543,6 +543,7 @@ impl Browser {
             cx.observe(&identities, move |b, _, cx| shows_identities(b, cx))
                 .detach();
         }
+        let scanner = Scanner::new(catalog.read(cx).cache_dir().map(Path::to_owned));
         Self {
             path: PathBuf::new(),
             location: Location::Folder(PathBuf::new()),
@@ -568,7 +569,7 @@ impl Browser {
             duration: None,
             unreadable: Default::default(),
             equivalent_sheets: Default::default(),
-            scanner: Scanner::new(),
+            scanner,
             task: None,
             selected: None,
             generation: Default::default(),
