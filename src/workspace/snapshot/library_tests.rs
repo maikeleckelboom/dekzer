@@ -6,7 +6,7 @@ use std::{fs, sync::Arc};
 
 #[test]
 fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records() {
-    use crate::workspace::profile::Profile;
+    use crate::workspace::snapshot::WorkspaceSnapshot;
     use audio_core::queue::{Queue, SavedQueue};
     use library_core::{
         listening::{Evidence, Occurrence},
@@ -23,7 +23,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
     let mut queue = Queue::default();
     queue.replace([track.clone(), track.clone()].into_iter().collect(), 1);
     let queue_ids: Vec<_> = queue.entries.iter().map(|entry| entry.id).collect();
-    let profile_bytes = serde_json::to_vec(&Profile {
+    let snapshot_bytes = serde_json::to_vec(&WorkspaceSnapshot {
         queue: Some(SavedQueue {
             queue,
             position: 0.25,
@@ -32,7 +32,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
         ..Default::default()
     })
     .unwrap();
-    fs::write(&workspace, &profile_bytes).unwrap();
+    fs::write(&workspace, &snapshot_bytes).unwrap();
     let (track_id, marks, totals) = {
         let mut store = Store::open(&library_path).unwrap();
         let ids = store.resolve(std::slice::from_ref(&track)).unwrap();
@@ -113,11 +113,11 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
         b"B"
     );
 
-    assert_eq!(fs::read(&workspace).unwrap(), profile_bytes);
-    let (profile, warning) = crate::workspace::profile::restore(&workspace).unwrap();
+    assert_eq!(fs::read(&workspace).unwrap(), snapshot_bytes);
+    let (snapshot, warning) = crate::workspace::snapshot::restore(&workspace).unwrap();
     assert!(warning.is_none());
-    assert!(profile.show_full_program);
-    let saved = profile.queue.unwrap();
+    assert!(snapshot.show_full_program);
+    let saved = snapshot.queue.unwrap();
     assert_eq!(
         saved
             .queue

@@ -38,7 +38,7 @@ use crate::{
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
-    workspace::profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
+    workspace::snapshot::{self, ClosedPanel, WindowPrefs, WorkspaceSnapshot, WorkspaceState},
 };
 use audio_core::{Command, OutputPolicy, Transport};
 use gpui_kit::assets::IconName;
@@ -189,7 +189,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Layouts written with another version are replaced by the default layout;
-/// the rest of the profile is kept.
+/// the rest of the workspace snapshot is kept.
 const LAYOUT_VERSION: usize = 4;
 /// The height of the player's overview waveform, which the listener can
 /// change. The player adds its controls; with the seek slider it is as tall
@@ -200,13 +200,13 @@ const OVERVIEW_MAX: f32 = 176.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
 
-/// A live pane and the subscription that carries its requests here.
+/// A live panel instance and the subscription that carries its requests here.
 struct Tracked {
-    pane: Entity<Panel>,
+    panel: Entity<Panel>,
     _events: Subscription,
 }
 
-/// Where a new pane goes.
+/// Where a new panel instance goes.
 enum Place {
     Pane(NodeId, Option<usize>),
     Beside(NodeId, gpui_kit::base::Placement, Option<Pixels>),
@@ -236,7 +236,7 @@ pub struct Shell {
     dock: Entity<DockArea>,
     dock_scroll: ScrollHandle,
     skin: Rc<SkinState>,
-    panes: HashMap<PanelId, Tracked>,
+    panels: HashMap<PanelId, Tracked>,
     closed_live: HashMap<InstanceId, WeakEntity<Panel>>,
     /// The player's edge under the pointer: where it was pressed, and the
     /// overview's height then.
@@ -258,7 +258,7 @@ pub struct Shell {
     settings_return: Option<FocusHandle>,
     overview_height: f32,
     playing_artwork: Option<(Entity<crate::artwork::viewer::ArtworkViewer>, Subscription)>,
-    profile: Option<Arc<profile::ProfileFile>>,
+    workspace_file: Option<Arc<snapshot::WorkspaceFile>>,
     save_revision: u64,
     quitting: bool,
     listening: Option<library_core::listening::Writer>,
@@ -283,23 +283,23 @@ fn native_handle(window: &Window) -> isize {
 }
 
 /// The Music Browser a pane shows, if it is one.
-fn browser_of(pane: &Entity<Panel>, cx: &App) -> Option<Entity<Browser>> {
-    match pane.read(cx).content.as_ref() {
-        Content::Browser(pane) => Some(pane.browser.clone()),
+fn browser_of(panel: &Entity<Panel>, cx: &App) -> Option<Entity<Browser>> {
+    match panel.read(cx).content.as_ref() {
+        Content::Browser(panel) => Some(panel.browser.clone()),
         _ => None,
     }
 }
 
 impl Shell {
     pub fn new(arg: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (file, mut saved, profile_notice) = match profile::location() {
+        let (file, mut saved, workspace_notice) = match snapshot::location() {
             Some(path) => {
-                let (file, saved, notice) = profile::ProfileFile::open(path);
+                let (file, saved, notice) = snapshot::WorkspaceFile::open(path);
                 (Some(Arc::new(file)), saved, notice)
             }
             None => (
                 None,
-                Profile::default(),
+                WorkspaceSnapshot::default(),
                 Some("Workspace storage is unavailable.".into()),
             ),
         };
@@ -362,8 +362,8 @@ impl Shell {
             register_panel(cx, kind.key(), move |context, window, cx| {
                 let record = PanelRecord::read(context.info());
                 let id = record.id.unwrap_or_else(|| InstanceId::fresh(|_| false));
-                let pane = cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx));
-                Arc::new(pane)
+                let panel = cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx));
+                Arc::new(panel)
             });
         }
         let skin = SkinState::new(cx.weak_entity());
@@ -424,7 +424,7 @@ impl Shell {
                 }
                 RouterEvent::Beside(destination) => {
                     let place = s
-                        .active_browser_pane(cx)
+                        .active_browser_panel(cx)
                         .and_then(|p| s.node_of(&p, cx))
                         .map(|node| {
                             if s.skin.can_open_beside(node) {
@@ -442,8 +442,8 @@ impl Shell {
                 }
                 RouterEvent::ShowArtwork(pin) => s.show_artwork(pin.clone(), w, cx),
                 RouterEvent::Analysis(request) => {
-                    let pane = s.open_panel(PanelKind::Preparation, None, w, cx);
-                    panels::preparation::show(&pane, *request, cx);
+                    let panel = s.open_panel(PanelKind::Preparation, None, w, cx);
+                    panels::preparation::show(&panel, *request, cx);
                 }
             }),
             // Favorites can change anywhere; the player shows the playing
@@ -516,9 +516,9 @@ impl Shell {
                 PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
-                    let pane = s.open_panel(PanelKind::CuePoints, None, w, cx);
+                    let panel = s.open_panel(PanelKind::CuePoints, None, w, cx);
                     crate::workspace::panels::cue_points::edit_in_panel(
-                        &pane,
+                        &panel,
                         at.clone(),
                         row.clone(),
                         w,
@@ -563,7 +563,7 @@ impl Shell {
             dock,
             dock_scroll: ScrollHandle::default(),
             skin,
-            panes: HashMap::new(),
+            panels: HashMap::new(),
             closed_live: Default::default(),
             player_resize: None,
             drag_checkpoint: None,
@@ -580,7 +580,7 @@ impl Shell {
                 .overview_height
                 .unwrap_or(OVERVIEW_HEIGHT)
                 .clamp(OVERVIEW_MIN, OVERVIEW_MAX),
-            profile: file,
+            workspace_file: file,
             save_revision: 0,
             quitting: false,
             listening,
@@ -601,10 +601,10 @@ impl Shell {
                 .is_ok()
         });
         if loaded {
-            app.sync_panes(window, cx);
+            app.sync_panels(window, cx);
             let active = workspace
                 .active
-                .and_then(|id| app.pane_with(id, cx))
+                .and_then(|id| app.panel_with(id, cx))
                 .and_then(|p| browser_of(&p, cx));
             if let Some(browser) = active {
                 app.services
@@ -628,7 +628,7 @@ impl Shell {
         if let Some(browser) = app.browser(cx) {
             browser.read(cx).list_focus(cx).focus(window, cx);
         }
-        if let Some(notice) = profile_notice {
+        if let Some(notice) = workspace_notice {
             // The component notification layer is installed after the workspace constructor.
             window.on_next_frame(move |window, cx| window.push_notification(notice, cx));
         }
@@ -703,7 +703,7 @@ impl Shell {
     fn ordered(&self, cx: &App) -> Vec<Entity<Panel>> {
         self.panel_ids(cx)
             .into_iter()
-            .filter_map(|id| self.panes.get(&id).map(|t| t.pane.clone()))
+            .filter_map(|id| self.panels.get(&id).map(|t| t.panel.clone()))
             .collect()
     }
     /// The tab group holding `panel`, in whichever region.
@@ -725,11 +725,11 @@ impl Shell {
                 PaneRef::Split { .. } => None,
             })
     }
-    fn pane_with(&self, id: InstanceId, cx: &App) -> Option<Entity<Panel>> {
-        self.panes
+    fn panel_with(&self, id: InstanceId, cx: &App) -> Option<Entity<Panel>> {
+        self.panels
             .values()
-            .find(|t| t.pane.read(cx).id == id)
-            .map(|t| t.pane.clone())
+            .find(|t| t.panel.read(cx).id == id)
+            .map(|t| t.panel.clone())
     }
     /// Keep a release in an Artwork panel: one already showing it, else one
     /// following playback, else a new one. A panel keeping or examining
@@ -822,7 +822,7 @@ impl Shell {
     ) -> Vec<(Entity<panels::artwork::ArtworkPanel>, Entity<Panel>)> {
         self.ordered(cx)
             .into_iter()
-            .filter_map(|pane| Some((Self::artwork_panel_of(&pane, cx)?, pane)))
+            .filter_map(|panel| Some((Self::artwork_panel_of(&panel, cx)?, panel)))
             .collect()
     }
     fn artwork_panel_of(
@@ -841,29 +841,29 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
-        let pane = match chosen {
-            Some((_, pane)) => {
-                self.reveal(&pane, window, cx);
-                pane
+        let panel = match chosen {
+            Some((_, panel)) => {
+                self.reveal(&panel, window, cx);
+                panel
             }
             None => self.open_panel(PanelKind::Artwork, None, window, cx),
         };
-        Self::artwork_panel_of(&pane, cx)
+        Self::artwork_panel_of(&panel, cx)
     }
-    fn pane_of_kind(&self, kind: PanelKind, cx: &App) -> Option<Entity<Panel>> {
+    fn panel_of_kind(&self, kind: PanelKind, cx: &App) -> Option<Entity<Panel>> {
         self.ordered(cx)
             .into_iter()
             .find(|p| p.read(cx).kind == kind)
     }
     fn is_open(&self, kind: PanelKind, cx: &App) -> bool {
-        self.panes.values().any(|t| t.pane.read(cx).kind == kind)
+        self.panels.values().any(|t| t.panel.read(cx).kind == kind)
     }
-    fn panel_id(pane: &Entity<Panel>) -> PanelId {
-        PanelId::from(pane.entity_id())
+    fn panel_id(panel: &Entity<Panel>) -> PanelId {
+        PanelId::from(panel.entity_id())
     }
     /// The tab group holding a pane.
-    fn node_of(&self, pane: &Entity<Panel>, cx: &App) -> Option<NodeId> {
-        self.find_panel_node(Self::panel_id(pane), cx)
+    fn node_of(&self, panel: &Entity<Panel>, cx: &App) -> Option<NodeId> {
+        self.find_panel_node(Self::panel_id(panel), cx)
     }
     /// The panes sharing a group, in tab order.
     fn pane_members(&self, node: NodeId, cx: &App) -> Vec<Entity<Panel>> {
@@ -871,15 +871,15 @@ impl Shell {
             .map(|(panels, _)| {
                 panels
                     .iter()
-                    .filter_map(|id| self.panes.get(id).map(|t| t.pane.clone()))
+                    .filter_map(|id| self.panels.get(id).map(|t| t.panel.clone()))
                     .collect()
             })
             .unwrap_or_default()
     }
     /// Whether a pane is the tab its group shows.
-    fn is_displayed(&self, pane: &Entity<Panel>, cx: &App) -> bool {
-        let id = Self::panel_id(pane);
-        self.node_of(pane, cx)
+    fn is_displayed(&self, panel: &Entity<Panel>, cx: &App) -> bool {
+        let id = Self::panel_id(panel);
+        self.node_of(panel, cx)
             .and_then(|node| self.pane_tabs(node, cx))
             .is_some_and(|(panels, active_ix)| panels.get(active_ix) == Some(&id))
     }
@@ -890,7 +890,7 @@ impl Shell {
         self.close_empty_docks(window, cx);
         self.finish_panel_drag(cx);
         self.skin.retain_groups(&self.panel_nodes(cx));
-        self.sync_panes(window, cx);
+        self.sync_panels(window, cx);
         self.sync_active_browser(cx);
         self.schedule_save(cx);
         cx.notify();
@@ -904,72 +904,72 @@ impl Shell {
             .flat_map(|t| t.node_ids())
             .collect()
     }
-    fn sync_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.panel_ids(cx);
         for id in &ids {
-            if self.panes.contains_key(id) {
+            if self.panels.contains_key(id) {
                 continue;
             }
-            let Some(pane) = self.dock.read(cx).panel(*id).and_then(panel_of) else {
+            let Some(panel) = self.dock.read(cx).panel(*id).and_then(panel_of) else {
                 continue;
             };
-            let events = cx.subscribe_in(&pane, window, |s: &mut Self, pane, e, w, cx| {
-                s.pane_event(pane.clone(), e, w, cx)
+            let events = cx.subscribe_in(&panel, window, |s: &mut Self, panel, e, w, cx| {
+                s.panel_event(panel.clone(), e, w, cx)
             });
-            self.panes.insert(
+            self.panels.insert(
                 *id,
                 Tracked {
-                    pane,
+                    panel,
                     _events: events,
                 },
             );
         }
-        self.panes.retain(|id, tracked| {
+        self.panels.retain(|id, tracked| {
             let present = ids.contains(id);
             if !present {
                 tracked
-                    .pane
-                    .update(cx, |pane, cx| pane.set_presented(false, cx));
+                    .panel
+                    .update(cx, |panel, cx| panel.set_presented(false, cx));
             }
             present
         });
         self.sync_panel_display(cx);
         // An identity appears once, even in a layout edited by hand.
         let mut seen = Vec::new();
-        for pane in self.ordered(cx) {
-            let id = pane.read(cx).id;
+        for panel in self.ordered(cx) {
+            let id = panel.read(cx).id;
             if seen.contains(&id) {
                 let fresh = InstanceId::fresh(|id| seen.contains(&id));
-                pane.update(cx, |p, _| p.id = fresh);
+                panel.update(cx, |p, _| p.id = fresh);
                 seen.push(fresh);
             } else {
                 seen.push(id);
             }
         }
     }
-    fn pane_event(
+    fn panel_event(
         &mut self,
-        pane: Entity<Panel>,
+        panel: Entity<Panel>,
         e: &PanelRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match e {
             PanelRequest::Changed => {
-                if let Some(browser) = browser_of(&pane, cx) {
+                if let Some(browser) = browser_of(&panel, cx) {
                     self.remember_browser(&browser, cx);
                 }
                 self.schedule_save(cx);
                 cx.notify();
             }
             PanelRequest::Close => {
-                self.close_pane(&pane, window, cx);
+                self.close_instance(&panel, window, cx);
             }
-            PanelRequest::Duplicate => self.duplicate(&pane, window, cx),
+            PanelRequest::Duplicate => self.duplicate(&panel, window, cx),
             PanelRequest::Activated => {
-                let panes: Vec<_> = self.panes.values().map(|t| t.pane.clone()).collect();
+                let panes: Vec<_> = self.panels.values().map(|t| t.panel.clone()).collect();
                 for other in panes {
-                    let active = other == pane;
+                    let active = other == panel;
                     other.update(cx, |p, cx| p.set_active(active, cx));
                 }
             }
@@ -986,14 +986,14 @@ impl Shell {
         });
     }
 
-    fn new_pane(
+    fn new_panel(
         &mut self,
         kind: PanelKind,
         mut record: PanelRecord,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Panel> {
-        let taken: Vec<InstanceId> = self.panes.values().map(|t| t.pane.read(cx).id).collect();
+        let taken: Vec<InstanceId> = self.panels.values().map(|t| t.panel.read(cx).id).collect();
         let id = record
             .id
             .filter(|id| !taken.contains(id))
@@ -1002,18 +1002,18 @@ impl Shell {
         let services = self.services.clone();
         cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx))
     }
-    fn central_group(&self, pane: &Entity<Panel>, cx: &App) -> Option<NodeId> {
+    fn central_group(&self, panel: &Entity<Panel>, cx: &App) -> Option<NodeId> {
         self.dock
             .read(cx)
             .layout(DockPlacement::Center)?
-            .find_panel_node(Self::panel_id(pane))
+            .find_panel_node(Self::panel_id(panel))
     }
 
     /// New panels join the active browser's central group when available.
     /// Only a placement command or a saved location can target a sidebar.
     fn default_place(&self, cx: &App) -> Place {
-        self.active_browser_pane(cx)
-            .and_then(|pane| self.central_group(&pane, cx))
+        self.active_browser_panel(cx)
+            .and_then(|panel| self.central_group(&panel, cx))
             .map_or(Place::Region(DockPlacement::Center), |node| {
                 Place::Pane(node, None)
             })
@@ -1021,13 +1021,13 @@ impl Shell {
 
     fn place(
         &mut self,
-        pane: &Entity<Panel>,
+        panel: &Entity<Panel>,
         place: Option<Place>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_settings(window, cx);
-        let id = Self::panel_id(pane);
+        let id = Self::panel_id(panel);
         let place = place.unwrap_or_else(|| self.default_place(cx));
         let region = match &place {
             Place::Pane(node, _) | Place::Beside(node, ..) => self
@@ -1044,7 +1044,7 @@ impl Shell {
             .and_then(|node| self.pane_tabs(node, cx))
             .and_then(|(panels, ix)| panels.get(ix).copied());
         self.dock.update(cx, |d, cx| {
-            d.add_panel(pane.clone(), region, None, window, cx);
+            d.add_panel(panel.clone(), region, None, window, cx);
             if first_group.is_some() {
                 match place {
                     Place::Pane(node, ix) => d.move_panel(
@@ -1079,9 +1079,9 @@ impl Shell {
             }
             d.select_panel(id, window, cx);
         });
-        self.show_region_of(pane, window, cx);
+        self.show_region_of(panel, window, cx);
         self.layout_changed(window, cx);
-        pane.read(cx).focus_handle(cx).focus(window, cx);
+        panel.read(cx).focus_handle(cx).focus(window, cx);
     }
     /// Opens a panel of `kind`: shows the open one of a single-instance kind,
     /// otherwise opens the saved instance or creates one in the workspace.
@@ -1093,9 +1093,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<Panel> {
         let single = kind.spec().instances == Instances::Single;
-        if single && let Some(pane) = self.pane_of_kind(kind, cx) {
-            self.reveal(&pane, window, cx);
-            return pane;
+        if single && let Some(panel) = self.panel_of_kind(kind, cx) {
+            self.reveal(&panel, window, cx);
+            return panel;
         }
         let edit = self.begin_layout(cx);
         let closed = single
@@ -1104,9 +1104,9 @@ impl Shell {
                 Some(Arc::make_mut(&mut self.closed).remove(ix))
             })
             .flatten();
-        let pane = self.open_record(kind, place, closed, window, cx);
+        let panel = self.open_record(kind, place, closed, window, cx);
         self.finish_layout("Open Panel", edit, cx);
-        pane
+        panel
     }
     fn open_record(
         &mut self,
@@ -1120,17 +1120,17 @@ impl Shell {
             .as_ref()
             .map(|c| c.record.clone())
             .unwrap_or_default();
-        let pane = self.restore_pane(kind, record, window, cx);
+        let panel = self.restore_panel(kind, record, window, cx);
         let place = place.or_else(|| self.closed_place(closed.as_ref()?, cx));
-        self.place(&pane, place, window, cx);
-        if let Some(browser) = browser_of(&pane, cx) {
+        self.place(&panel, place, window, cx);
+        if let Some(browser) = browser_of(&panel, cx) {
             self.services
                 .router
                 .update(cx, |r, cx| r.set_active(Some(&browser), cx));
         }
-        pane
+        panel
     }
-    fn restore_pane(
+    fn restore_panel(
         &mut self,
         kind: PanelKind,
         record: PanelRecord,
@@ -1140,10 +1140,10 @@ impl Shell {
         record
             .id
             .and_then(|id| self.closed_live.get(&id)?.upgrade())
-            .unwrap_or_else(|| self.new_pane(kind, record, window, cx))
+            .unwrap_or_else(|| self.new_panel(kind, record, window, cx))
     }
     fn closed_place(&self, closed: &ClosedPanel, cx: &App) -> Option<Place> {
-        if let Some(next) = closed.before.and_then(|id| self.pane_with(id, cx)) {
+        if let Some(next) = closed.before.and_then(|id| self.panel_with(id, cx)) {
             let id = Self::panel_id(&next);
             if let Some(node) = self.find_panel_node(id, cx)
                 && let Some((panels, _)) = self.pane_tabs(node, cx)
@@ -1156,7 +1156,7 @@ impl Shell {
             .beside
             .iter()
             .find_map(|id| {
-                let peer = self.pane_with(*id, cx)?;
+                let peer = self.panel_with(*id, cx)?;
                 self.node_of(&peer, cx).map(|node| Place::Pane(node, None))
             })
             .or_else(|| {
@@ -1178,9 +1178,9 @@ impl Shell {
     ) -> Entity<Browser> {
         let edit = self.begin_layout(cx);
         let record = state.map(PanelRecord::with_state).unwrap_or_default();
-        let pane = self.new_pane(PanelKind::Browser, record, window, cx);
-        self.place(&pane, place, window, cx);
-        let browser = browser_of(&pane, cx).expect("a Music Browser pane shows a browser");
+        let panel = self.new_panel(PanelKind::Browser, record, window, cx);
+        self.place(&panel, place, window, cx);
+        let browser = browser_of(&panel, cx).expect("a Music Browser pane shows a browser");
         self.services
             .router
             .update(cx, |r, cx| r.set_active(Some(&browser), cx));
@@ -1197,9 +1197,9 @@ impl Shell {
             None => self.open_browser(None, None, None, window, cx),
         }
     }
-    fn duplicate(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        let node = self.central_group(pane, cx);
-        match browser_of(pane, cx) {
+    fn duplicate(&mut self, panel: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.central_group(panel, cx);
+        match browser_of(panel, cx) {
             Some(browser) => {
                 let state = BrowserPane::new_tab_state(browser.read(cx), cx);
                 self.open_browser(
@@ -1212,23 +1212,23 @@ impl Shell {
             }
             None => {
                 let edit = self.begin_layout(cx);
-                let p = pane.read(cx);
+                let p = panel.read(cx);
                 let (kind, mut record) = (p.kind, p.record(cx));
                 record.id = None;
-                let copy = self.new_pane(kind, record, window, cx);
+                let copy = self.new_panel(kind, record, window, cx);
                 self.place(&copy, node.map(|node| Place::Pane(node, None)), window, cx);
                 self.finish_layout("Duplicate Panel", edit, cx);
             }
         }
     }
-    fn reveal(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
+    fn reveal(&mut self, panel: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(window, cx);
-        let id = Self::panel_id(pane);
+        let id = Self::panel_id(panel);
         self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
-        self.show_region_of(pane, window, cx);
-        pane.read(cx).focus_handle(cx).focus(window, cx);
+        self.show_region_of(panel, window, cx);
+        panel.read(cx).focus_handle(cx).focus(window, cx);
     }
-    fn active_browser_pane(&self, cx: &App) -> Option<Entity<Panel>> {
+    fn active_browser_panel(&self, cx: &App) -> Option<Entity<Panel>> {
         let browser = self.browser(cx)?;
         self.ordered(cx)
             .into_iter()
@@ -1236,50 +1236,61 @@ impl Shell {
     }
     fn reveal_active_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(window, cx);
-        let pane = self.active_browser_pane(cx);
-        if let Some(pane) = pane {
-            if !self.is_displayed(&pane, cx) {
-                let id = Self::panel_id(&pane);
+        let panel = self.active_browser_panel(cx);
+        if let Some(panel) = panel {
+            if !self.is_displayed(&panel, cx) {
+                let id = Self::panel_id(&panel);
                 self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
             }
-            self.show_region_of(&pane, window, cx);
+            self.show_region_of(&panel, window, cx);
         }
     }
     /// Closing is one recoverable layout edit.
-    fn close_pane(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_instance(
+        &mut self,
+        panel: &Entity<Panel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let edit = self.begin_layout(cx);
-        self.remove_pane(pane, window, cx);
+        self.remove_instance(panel, window, cx);
         self.close_empty_docks(window, cx);
         self.finish_layout("Close Panel", edit, cx);
     }
-    fn remove_pane(&mut self, pane: &Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        let p = pane.read(cx);
+    fn remove_instance(
+        &mut self,
+        panel: &Entity<Panel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let p = panel.read(cx);
         let group = self
-            .node_of(pane, cx)
+            .node_of(panel, cx)
             .map(|node| self.pane_members(node, cx))
             .unwrap_or_default();
         let before = group
             .windows(2)
-            .find(|pair| pair[0] == *pane)
+            .find(|pair| pair[0] == *panel)
             .map(|pair| pair[1].read(cx).id);
         let closed = ClosedPanel {
             key: p.kind.key().to_string(),
             record: p.record(cx),
-            region: self.region_of(pane, cx),
+            region: self.region_of(panel, cx),
             before,
             beside: group
                 .iter()
-                .filter(|other| *other != pane)
+                .filter(|other| *other != panel)
                 .map(|other| other.read(cx).id)
                 .collect(),
         };
         // Keep the most recently closed instance of each type in the picker.
         Arc::make_mut(&mut self.closed).retain(|c| c.key != closed.key);
-        self.closed_live.retain(|_, pane| pane.upgrade().is_some());
-        self.closed_live.insert(p.id, pane.downgrade());
+        self.closed_live
+            .retain(|_, panel| panel.upgrade().is_some());
+        self.closed_live.insert(p.id, panel.downgrade());
         Arc::make_mut(&mut self.closed).push(closed);
         self.dock
-            .update(cx, |d, cx| d.remove_panel(pane.clone(), window, cx));
+            .update(cx, |d, cx| d.remove_panel(panel.clone(), window, cx));
     }
     fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(closed) = self.closed.last() else {
@@ -1301,29 +1312,29 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = self.panes.get(&id).map(|t| t.pane.clone()) else {
+        let Some(panel) = self.panels.get(&id).map(|t| t.panel.clone()) else {
             return false;
         };
-        self.close_pane(&pane, window, cx);
+        self.close_instance(&panel, window, cx);
         true
     }
     /// Move `pane` into a new group beside its own. A panel alone in its
     /// group stays where it is.
     fn split(
         &mut self,
-        pane: &Entity<Panel>,
+        panel: &Entity<Panel>,
         placement: gpui_kit::base::Placement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(node) = self.node_of(pane, cx) else {
+        let Some(node) = self.node_of(panel, cx) else {
             return;
         };
         if self.pane_members(node, cx).len() < 2 {
             return;
         }
         let edit = self.begin_layout(cx);
-        let id = Self::panel_id(pane);
+        let id = Self::panel_id(panel);
         // A move, not `split_at`: the tab leaves its group for the new one.
         let target = InsertTarget::Split {
             node,
@@ -1335,7 +1346,7 @@ impl Shell {
         self.finish_layout("Split Panel", edit, cx);
     }
     /// The pane holding keyboard focus.
-    fn focused_pane(&self, window: &Window, cx: &App) -> Option<Entity<Panel>> {
+    fn focused_panel(&self, window: &Window, cx: &App) -> Option<Entity<Panel>> {
         self.ordered(cx).into_iter().find(|p| {
             let p = p.read(cx);
             p.focus_handle(cx).contains_focused(window, cx)
@@ -1360,9 +1371,9 @@ impl Shell {
                 s.ordered(cx)
                     .into_iter()
                     .find(|p| active.is_some() && browser_of(p, cx) == active)
-                    .or_else(|| s.pane_of_kind(kind, cx))
+                    .or_else(|| s.panel_of_kind(kind, cx))
             } else {
-                s.pane_of_kind(kind, cx)
+                s.panel_of_kind(kind, cx)
             };
             open.unwrap_or_else(|| {
                 let record = s
@@ -1378,7 +1389,7 @@ impl Shell {
                         }
                     })
                     .unwrap_or_default();
-                s.restore_pane(kind, record, window, cx)
+                s.restore_panel(kind, record, window, cx)
             })
         };
         let library = get(self, PanelKind::Library, cx);
@@ -1425,7 +1436,7 @@ impl Shell {
                 }
             }
         });
-        self.sync_panes(window, cx);
+        self.sync_panels(window, cx);
         if let Some(b) = browser_of(&browser, cx) {
             self.services
                 .router
@@ -1459,7 +1470,7 @@ impl Shell {
             .router
             .update(cx, |r, cx| r.set_active(next.as_ref(), cx));
     }
-    fn snapshot(&self, cx: &App) -> Profile {
+    fn snapshot(&self, cx: &App) -> WorkspaceSnapshot {
         let p = self.services.player.read(cx);
         let queue = p.queue();
         let router = self.services.router.read(cx);
@@ -1470,7 +1481,7 @@ impl Shell {
                 .find(|p| browser_of(p, cx).as_ref() == Some(&browser))
                 .map(|p| p.read(cx).id)
         });
-        Profile {
+        WorkspaceSnapshot {
             volume: p.saved_volume(cx),
             output: self.output_policy.clone(),
             show_full_program: p.full_program,
@@ -1566,7 +1577,7 @@ impl Shell {
     /// Keep at most one debounced write in flight. A change during the write
     /// asks for another snapshot after it completes.
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if self.profile.is_none() || self.quitting {
+        if self.workspace_file.is_none() || self.quitting {
             return;
         }
         self.save_dirty = true;
@@ -1586,7 +1597,7 @@ impl Shell {
                     }
                     s.save_dirty = false;
                     s.save_revision += 1;
-                    s.profile
+                    s.workspace_file
                         .clone()
                         .map(|file| (file, s.save_revision, s.snapshot(cx)))
                 }) else {
@@ -1672,7 +1683,7 @@ impl Shell {
         if self.quitting {
             return;
         }
-        let file = self.profile.clone();
+        let file = self.workspace_file.clone();
         self.quitting = true;
         window.close_all_dialogs(cx);
         self.focus.focus(window, cx);
@@ -1944,17 +1955,17 @@ fn panel_menu(
 /// A tab's menu: what applies to this panel instance. Arranging panels is
 /// direct: drag a tab onto another group, or toward an edge to split.
 fn tab_menu(
-    pane: &Entity<Panel>,
+    panel: &Entity<Panel>,
     menu: PopupMenu,
     _: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let address = browser_of(pane, cx).and_then(|b| {
+    let address = browser_of(panel, cx).and_then(|b| {
         let b = b.read(cx);
         crate::browse::location::physical_address(&b.location, b.page.as_ref())
             .map(|p| p.display().to_string())
     });
-    Panel::menu(pane, menu, cx)
+    Panel::menu(panel, menu, cx)
         .when_some(address, |menu, path| {
             menu.item(
                 PopupMenuItem::new("Copy Address").on_click(move |_, _, cx| {
@@ -1963,7 +1974,7 @@ fn tab_menu(
             )
         })
         .separator()
-        .item(Panel::close_item(pane, cx))
+        .item(Panel::close_item(panel, cx))
 }
 
 impl Render for Shell {
@@ -2120,18 +2131,18 @@ impl Render for Shell {
                 s.open_browser(None, state, None, w, cx);
             }))
             .on_action(cx.listener(|s, _: &SplitRight, w, cx| {
-                if let Some(pane) = s.focused_pane(w, cx) {
-                    s.split(&pane, gpui_kit::base::Placement::Right, w, cx);
+                if let Some(panel) = s.focused_panel(w, cx) {
+                    s.split(&panel, gpui_kit::base::Placement::Right, w, cx);
                 }
             }))
             .on_action(cx.listener(|s, _: &SplitDown, w, cx| {
-                if let Some(pane) = s.focused_pane(w, cx) {
-                    s.split(&pane, gpui_kit::base::Placement::Bottom, w, cx);
+                if let Some(panel) = s.focused_panel(w, cx) {
+                    s.split(&panel, gpui_kit::base::Placement::Bottom, w, cx);
                 }
             }))
             .on_action(cx.listener(|s, _: &CloseTab, w, cx| {
-                if let Some(pane) = s.focused_pane(w, cx) {
-                    s.close_pane(&pane, w, cx);
+                if let Some(panel) = s.focused_panel(w, cx) {
+                    s.close_instance(&panel, w, cx);
                 }
             }))
             .on_action(cx.listener(|s, _: &TogglePlaybackScope, _, cx| {

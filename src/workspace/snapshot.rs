@@ -53,7 +53,7 @@ pub struct ClosedPanel {
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
-pub struct Profile {
+pub struct WorkspaceSnapshot {
     pub volume: f32,
     pub output: audio_core::OutputPolicy,
     pub show_full_program: bool,
@@ -75,7 +75,7 @@ pub struct Profile {
     /// Folders open in Files.
     pub expanded: Vec<String>,
 }
-impl Default for Profile {
+impl Default for WorkspaceSnapshot {
     fn default() -> Self {
         Self {
             volume: 0.65,
@@ -99,16 +99,16 @@ pub fn location() -> Option<PathBuf> {
 }
 
 /// Preserve an unreadable snapshot before starting a fresh workspace.
-pub fn restore(p: &Path) -> anyhow::Result<(Profile, Option<String>)> {
+pub fn restore(p: &Path) -> anyhow::Result<(WorkspaceSnapshot, Option<String>)> {
     match fs::read(p) {
-        Ok(bytes) => match (|| -> anyhow::Result<Profile> {
-            let profile: Profile = serde_json::from_slice(&bytes)?;
-            if let Some(saved) = &profile.queue {
+        Ok(bytes) => match (|| -> anyhow::Result<WorkspaceSnapshot> {
+            let snapshot: WorkspaceSnapshot = serde_json::from_slice(&bytes)?;
+            if let Some(saved) = &snapshot.queue {
                 saved.queue.validate()?;
             }
-            Ok(profile)
+            Ok(snapshot)
         })() {
-            Ok(profile) => Ok((profile, None)),
+            Ok(snapshot) => Ok((snapshot, None)),
             Err(error) => {
                 let mut backup = tempfile::Builder::new()
                     .prefix("workspace-recovered-")
@@ -118,19 +118,21 @@ pub fn restore(p: &Path) -> anyhow::Result<(Profile, Option<String>)> {
                 backup.as_file().sync_all()?;
                 let (_, path) = backup.keep()?;
                 Ok((
-                    Profile::default(),
+                    WorkspaceSnapshot::default(),
                     Some(format!(
-                        "Opened a fresh workspace. The previous profile was preserved at {} ({error}).",
+                        "Opened a fresh workspace. The previous workspace was preserved at {} ({error}).",
                         path.display()
                     )),
                 ))
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Profile::default(), None)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok((WorkspaceSnapshot::default(), None))
+        }
         Err(e) => Err(e.into()),
     }
 }
-fn save(p: &Path, s: &Profile) -> anyhow::Result<()> {
+fn save(p: &Path, s: &WorkspaceSnapshot) -> anyhow::Result<()> {
     let parent = p.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
@@ -141,12 +143,12 @@ fn save(p: &Path, s: &Profile) -> anyhow::Result<()> {
 }
 
 /// Snapshot revisions are issued on the UI thread, before disk work is scheduled.
-pub struct ProfileFile {
+pub struct WorkspaceFile {
     path: PathBuf,
     committed: std::sync::Mutex<u64>,
     _lock: Option<fs::File>,
 }
-impl ProfileFile {
+impl WorkspaceFile {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -155,8 +157,8 @@ impl ProfileFile {
         }
     }
     /// Only one process may replace the primary workspace. A second window
-    /// or failed restore gets a named recovery profile of its own.
-    pub fn open(path: PathBuf) -> (Self, Profile, Option<String>) {
+    /// or failed restore gets a named recovery workspace of its own.
+    pub fn open(path: PathBuf) -> (Self, WorkspaceSnapshot, Option<String>) {
         let open = || -> anyhow::Result<_> {
             fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
             let lock = fs::OpenOptions::new()
@@ -166,14 +168,14 @@ impl ProfileFile {
                 .write(true)
                 .open(path.with_extension("lock"))?;
             lock.try_lock()?;
-            let (profile, notice) = restore(&path)?;
-            Ok((lock, profile, notice))
+            let (snapshot, notice) = restore(&path)?;
+            Ok((lock, snapshot, notice))
         };
         match open() {
-            Ok((lock, profile, notice)) => {
+            Ok((lock, snapshot, notice)) => {
                 let mut file = Self::new(path);
                 file._lock = Some(lock);
-                (file, profile, notice)
+                (file, snapshot, notice)
             }
             Err(error) => {
                 let other = path
@@ -182,11 +184,11 @@ impl ProfileFile {
                     "Could not open the primary workspace ({error}). This session saves to {}.",
                     other.display()
                 );
-                (Self::new(other), Profile::default(), Some(notice))
+                (Self::new(other), WorkspaceSnapshot::default(), Some(notice))
             }
         }
     }
-    pub fn commit(&self, revision: u64, snapshot: &Profile) -> anyhow::Result<()> {
+    pub fn commit(&self, revision: u64, snapshot: &WorkspaceSnapshot) -> anyhow::Result<()> {
         let mut committed = self.committed.lock().unwrap();
         if revision > *committed {
             save(&self.path, snapshot)?;
@@ -213,7 +215,7 @@ mod tests {
             beside: vec![InstanceId(4)],
             before: Some(InstanceId(4)),
         };
-        let p = Profile {
+        let p = WorkspaceSnapshot {
             output: audio_core::OutputPolicy::Device {
                 id: "fixture:endpoint-a".into(),
                 name: "USB interface".into(),
@@ -226,7 +228,8 @@ mod tests {
             expanded: vec!["c:/music".into()],
             ..Default::default()
         };
-        let back: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        let back: WorkspaceSnapshot =
+            serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
         assert_eq!(back.workspace.active, Some(InstanceId(2)));
         assert_eq!(back.workspace.closed, vec![closed]);
         assert_eq!(back.workspace.overview_height, Some(120.));
@@ -235,7 +238,7 @@ mod tests {
     }
     #[test]
     fn unknown_keys_are_ignored_and_not_written() {
-        let p: Profile = serde_json::from_value(serde_json::json!({
+        let p: WorkspaceSnapshot = serde_json::from_value(serde_json::json!({
             "volume": 0.4, "detailed_levels": true, "wave_layout": "compact",
             "show_levels": true, "show_full_program": true
         }))
@@ -251,15 +254,16 @@ mod tests {
     #[test]
     fn the_player_timeline_defaults_to_the_slider_and_round_trips() {
         // Profiles from before the choice existed open with the slider.
-        let earlier: Profile = serde_json::from_value(serde_json::json!({"volume": 0.4})).unwrap();
+        let earlier: WorkspaceSnapshot =
+            serde_json::from_value(serde_json::json!({"volume": 0.4})).unwrap();
         assert_eq!(earlier.timeline, crate::playback::player::Timeline::Slider);
-        let p = Profile {
+        let p = WorkspaceSnapshot {
             timeline: crate::playback::player::Timeline::Waveform,
             ..Default::default()
         };
         let saved = serde_json::to_value(&p).unwrap();
         assert_eq!(saved["timeline"], "waveform");
-        let restored: Profile = serde_json::from_value(saved).unwrap();
+        let restored: WorkspaceSnapshot = serde_json::from_value(saved).unwrap();
         assert_eq!(
             restored.timeline,
             crate::playback::player::Timeline::Waveform
@@ -269,13 +273,13 @@ mod tests {
     fn late_snapshot_cannot_overwrite_shutdown() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.json");
-        let file = ProfileFile::new(path.clone());
-        let latest = Profile {
+        let file = WorkspaceFile::new(path.clone());
+        let latest = WorkspaceSnapshot {
             volume: 0.25,
             ..Default::default()
         };
         file.commit(2, &latest).unwrap();
-        file.commit(1, &Profile::default()).unwrap();
+        file.commit(1, &WorkspaceSnapshot::default()).unwrap();
         assert_eq!(restore(&path).unwrap().0.volume, 0.25);
     }
     #[test]
@@ -291,7 +295,7 @@ mod tests {
             .map(|e| e.path())
             .find(|p| p != &path)
             .unwrap();
-        ProfileFile::new(path.clone()).commit(1, &fresh).unwrap();
+        WorkspaceFile::new(path.clone()).commit(1, &fresh).unwrap();
         assert_eq!(fs::read(backup).unwrap(), b"truncated");
         assert!(restore(&path).unwrap().1.is_none());
     }
@@ -299,13 +303,13 @@ mod tests {
     fn concurrent_sessions_cannot_replace_each_others_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.json");
-        let (first, _, _) = ProfileFile::open(path.clone());
-        let (second, _, notice) = ProfileFile::open(path.clone());
+        let (first, _, _) = WorkspaceFile::open(path.clone());
+        let (second, _, notice) = WorkspaceFile::open(path.clone());
         assert!(notice.is_some());
         second
             .commit(
                 1,
-                &Profile {
+                &WorkspaceSnapshot {
                     volume: 0.1,
                     ..Default::default()
                 },
@@ -314,7 +318,7 @@ mod tests {
         first
             .commit(
                 1,
-                &Profile {
+                &WorkspaceSnapshot {
                     volume: 0.2,
                     ..Default::default()
                 },
@@ -323,16 +327,16 @@ mod tests {
         assert_eq!(restore(&path).unwrap().0.volume, 0.2);
         assert_eq!(restore(&second.path).unwrap().0.volume, 0.1);
         drop(first);
-        assert!(ProfileFile::open(path).2.is_none());
+        assert!(WorkspaceFile::open(path).2.is_none());
     }
     #[test]
     fn failed_replace_can_retry_same_revision() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.json");
         fs::create_dir(&path).unwrap();
-        let file = ProfileFile::new(path.clone());
-        assert!(file.commit(1, &Profile::default()).is_err());
+        let file = WorkspaceFile::new(path.clone());
+        assert!(file.commit(1, &WorkspaceSnapshot::default()).is_err());
         fs::remove_dir(path).unwrap();
-        file.commit(1, &Profile::default()).unwrap();
+        file.commit(1, &WorkspaceSnapshot::default()).unwrap();
     }
 }

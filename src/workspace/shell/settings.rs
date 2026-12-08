@@ -89,7 +89,7 @@ impl Shell {
                 // Settings, or a control drawn only for one frame, is gone
                 // by the time it closes.
                 self.settings_return = self
-                    .focused_pane(window, cx)
+                    .focused_panel(window, cx)
                     .map(|pane| pane.read(cx).focus_handle(cx));
                 let (shell, player) = (cx.weak_entity(), self.services.player.clone());
                 let view = cx.new(|cx| SettingsView::new(shell, player, cx));

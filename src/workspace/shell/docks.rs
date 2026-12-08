@@ -23,8 +23,8 @@ impl Shell {
     }
 
     /// The region holding a pane.
-    pub(super) fn region_of(&self, pane: &Entity<Panel>, cx: &App) -> Option<DockPlacement> {
-        let id = Self::panel_id(pane);
+    pub(super) fn region_of(&self, panel: &Entity<Panel>, cx: &App) -> Option<DockPlacement> {
+        let id = Self::panel_id(panel);
         let dock = self.dock.read(cx);
         REGIONS.into_iter().find(|r| {
             dock.layout(*r)
@@ -48,10 +48,10 @@ impl Shell {
         }
         for (shown, panels, active_ix) in groups {
             for (ix, id) in panels.iter().enumerate() {
-                if let Some(t) = self.panes.get(id) {
+                if let Some(t) = self.panels.get(id) {
                     let presented =
                         self.window_visible && !self.dock_covered && shown && ix == active_ix;
-                    t.pane.update(cx, |p, cx| p.set_presented(presented, cx));
+                    t.panel.update(cx, |p, cx| p.set_presented(presented, cx));
                 }
             }
         }
@@ -125,17 +125,17 @@ impl Shell {
     /// Make sure the region holding `pane` is on screen.
     pub(super) fn show_region_of(
         &mut self,
-        pane: &Entity<Panel>,
+        panel: &Entity<Panel>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(side) = self.region_of(pane, cx)
+        if let Some(side) = self.region_of(panel, cx)
             && side != DockPlacement::Center
             && !self.dock.read(cx).is_dock_shown(side)
         {
             self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx));
         }
-        pane.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
+        panel.update(cx, |p, cx| p.reveal_in(self.dock_scroll.clone(), cx));
     }
 
     /// A dock's button in a corner of the window. A dock shown empty counts

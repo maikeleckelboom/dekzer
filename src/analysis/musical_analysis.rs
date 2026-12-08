@@ -1,4 +1,4 @@
-//! Profile service shared by durable requests, visible track rows and the player.
+//! WorkspaceSnapshot service shared by durable requests, visible track rows and the player.
 pub(crate) mod observation;
 pub(crate) mod presentation;
 pub(crate) mod previews;

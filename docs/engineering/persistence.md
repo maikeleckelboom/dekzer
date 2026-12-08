@@ -17,7 +17,7 @@ relative to the repository root.
 | `Library/Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection images | Rows in `images` name and digest each file |
 | `dekzer-analysis.sqlite3` | [`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs) | Analysis requests, scheduling, retention and products | `application_id` `DZAN`; `user_version` through the migration chain |
 | `Cache/music-cache-v3.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; earlier recognized files are reclaimed |
-| `workspace-v1.json` | [`src/workspace/profile.rs`](../../src/workspace/profile.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
+| `workspace-v1.json` | [`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
 | `*.lock` | Several | Process coordination | Not versioned |
 
 The profile directory is `%LOCALAPPDATA%\Dekzer` unless
@@ -25,7 +25,7 @@ The profile directory is `%LOCALAPPDATA%\Dekzer` unless
 [schema refusal](mechanisms.md#schema-refusal), the
 [image publication protocol](mechanisms.md#image-publication-protocol),
 [session locks](mechanisms.md#session-locks), the
-[workspace profile](mechanisms.md#workspace-profile), analysis recovery
+[workspace snapshot](mechanisms.md#workspace-snapshot), analysis recovery
 and invalidation, and `catalog_identity`, the library's random instance
 identity that namespaces analysis rows and fences undo. The
 [database review](database-review.md) records the measured workloads and

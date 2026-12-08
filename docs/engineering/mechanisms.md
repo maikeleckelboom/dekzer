@@ -33,7 +33,7 @@ the named tests.
 | Files referenced by database rows | [Image publication protocol](#image-publication-protocol) |
 | Opening or creating a database | [Schema refusal](#schema-refusal) and [persistence](persistence.md) |
 | Maintenance that other processes must not observe | [Session locks](#session-locks) |
-| Saving and restoring the workspace | [Workspace profile](#workspace-profile) |
+| Saving and restoring the workspace | [Workspace snapshot](#workspace-snapshot) |
 | A directory walk the requester may abandon | [Discovery cancellation](#discovery-cancellation) |
 
 ## Library worker and `Ticket`
@@ -390,15 +390,15 @@ older store is refused, so no participant upgrades in place.
 
 **Evidence:** `maintenance_waits_until_no_peer_can_replay`.
 
-## Workspace profile
+## Workspace snapshot
 
-[`src/workspace/profile.rs`](../../src/workspace/profile.rs)
+[`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs)
 
 - Saves write a temporary file, `sync_all`, then rename it over
   `workspace-v1.json`. A late snapshot cannot overwrite the shutdown save.
 - An unreadable file is preserved as `workspace-recovered-*.json` and a
   fresh workspace opens with a notice.
-- A profile lock prevents two instances sharing a workspace file. A second
+- A workspace lock prevents two instances sharing a workspace file. A second
   instance falls back to another file with a notice.
 - Missing fields fall back to defaults. A layout of another version is not
   restored, and the fallback does not preserve it.
@@ -406,7 +406,7 @@ older store is refused, so no participant upgrades in place.
 **Evidence:** `late_snapshot_cannot_overwrite_shutdown`,
 `corrupt_bytes_survive_recovery_and_subsequent_saves` and
 `concurrent_sessions_cannot_replace_each_others_workspace`
-([`src/workspace/profile.rs`](../../src/workspace/profile.rs));
+([`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs));
 `only_a_layout_of_this_version_is_restored` ([`src/workspace/shell.rs`](../../src/workspace/shell.rs)).
 
 ## Discovery cancellation

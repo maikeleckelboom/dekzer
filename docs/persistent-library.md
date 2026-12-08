@@ -13,7 +13,7 @@
 
 ## Storage and identity
 
-The permanent `dekzer-library.sqlite3` lives alongside the workspace profile, with authored playlist and collection images in `Library/Artwork/`. Parsed sheets, audio headers, artwork-related data and waveform analysis can be rebuilt independently. Foreign keys protect tracks referenced by likes, ratings or playlist entries. Removing a root detaches personal tracks. Removing music from disk leaves its personal entries in place.
+The permanent `dekzer-library.sqlite3` lives in the application profile directory beside the workspace snapshot, with authored playlist and collection images in `Library/Artwork/`. Parsed sheets, audio headers, artwork-related data and waveform analysis can be rebuilt independently. Foreign keys protect tracks referenced by likes, ratings or playlist entries. Removing a root detaches personal tracks. Removing music from disk leaves its personal entries in place.
 
 A physical audio source and its CUE sheet each have a file ID. A standalone track is anchored to its audio file. A chapter is anchored to its sheet and authored number, with a separate part for the recorded lead-in. Source IDs and CUE-tick bounds (1/75 s) describe playback. Tagged albums include the folder and disc number in their grouping. Playlist entries have independent IDs so two occurrences of the same track can be moved separately.
 
