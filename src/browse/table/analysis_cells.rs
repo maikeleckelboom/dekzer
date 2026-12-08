@@ -5,13 +5,13 @@ use super::*;
 /// The analysis state is still being read.
 const READING: &str = "Reading…";
 use crate::{
+    analysis::controls::action,
     analysis::musical_analysis::{
         observation::{Observer, Query, RequestAction, Snapshot, State},
         presentation::{self, Preparation, TrackState, product},
     },
     browse::router::RouterEvent,
     ui::theme::{Materials, size},
-    workspace::panels::preparation::action,
 };
 use analysis_core::{CatalogPreview, RequestId, TrackKey, TrackRequest, TrackSummary};
 use gpui_kit::{base::Popover, component::v_flex};

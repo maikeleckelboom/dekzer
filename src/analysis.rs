@@ -4,6 +4,7 @@
 //! evidence only once something that draws a waveform asks for it.
 
 pub(crate) mod analysis_cli;
+pub(crate) mod controls;
 pub(crate) mod musical_analysis;
 
 use crate::{
