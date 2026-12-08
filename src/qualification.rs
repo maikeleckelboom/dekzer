@@ -6,7 +6,7 @@
 //! dekzer-qualification --render-waveform-cases <arguments>
 //! dekzer-qualification [<source>]
 //! ```
-use crate::{app, audio, waveform_qualification};
+use crate::{app, waveform_qualification};
 use std::{ffi::OsString, process::ExitCode};
 
 /// Exit status for a refused invocation, which journeys treat as a setup error.
@@ -31,7 +31,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         if std::env::var_os("DEKZER_PROFILE_DIR").is_none() {
             return ExitCode::from(REFUSED);
         }
-        audio::qualify_silently();
+        audio_core::qualify_silently();
         source = args.next();
         if source.as_deref() == Some("--index-fixture".as_ref()) {
             if let Err(error) = waveform_qualification::index_fixture(args) {

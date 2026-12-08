@@ -527,6 +527,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-core"
+version = "0.1.0"
+dependencies = [
+ "analysis-core",
+ "anyhow",
+ "async-channel",
+ "chrono",
+ "diagnostics",
+ "fastrand",
+ "kira",
+ "library-core",
+ "lofty",
+ "media-core",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "waveform-core",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1305,26 +1327,23 @@ dependencies = [
  "artwork-image",
  "async-channel",
  "async-lock",
+ "audio-core",
  "chrono",
  "diagnostics",
  "embed-resource",
- "encoding_rs",
  "fastrand",
  "gpui-fast-windows",
  "gpui-kit",
  "hashlink",
  "image",
- "kira",
  "library-core",
  "lofty",
  "media-core",
  "raw-window-handle",
  "realfft",
  "release-structure",
- "rtrb",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tempfile",
  "waveform-native",
  "windows 0.62.2",

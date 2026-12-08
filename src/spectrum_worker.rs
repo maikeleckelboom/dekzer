@@ -1,10 +1,8 @@
 //! A single worker serves all visible playing panels. Control messages are
 //! issued by the UI. Sample and presentation queues have fixed capacities.
-use crate::{
-    capture::{BLOCK, Block, Capture, Demand},
-    spectrum::*,
-};
+use crate::spectrum::*;
 use async_channel::{Receiver, Sender};
+use audio_core::capture::{BLOCK, Block, Capture, Demand};
 use media_core::StereoFrame;
 use std::{
     cell::RefCell,
@@ -454,5 +452,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod output_tests;
 #[cfg(test)]
 mod visualization_tests;

@@ -12,13 +12,13 @@ use media_core::StereoFrame;
 use media_core::{AudioRevision, VerifiedSource};
 
 use std::{ops::Range, path::PathBuf};
-use waveform::EvidencePage as Page;
-use waveform::analysis::Plan;
-use waveform::{Analyzer, EvidenceRequest, FrameRange, SampleRate};
+use waveform_core::EvidencePage as Page;
+use waveform_core::analysis::Plan;
+use waveform_core::{Analyzer, EvidenceRequest, FrameRange, SampleRate};
 
 /// Preserve channel energy when a stereo recording cancels in the mono sum.
-pub(crate) const CHANNEL_POWER: waveform::analysis::ChannelPower =
-    waveform::analysis::ChannelPower::Stereo;
+pub const CHANNEL_POWER: waveform_core::analysis::ChannelPower =
+    waveform_core::analysis::ChannelPower::Stereo;
 
 pub struct Reader {
     pin: Option<VerifiedSource>,
@@ -60,7 +60,7 @@ impl Reader {
     }
     /// Bind one bounded detail-read burst to immutable bytes. The presentation
     /// keeps only the revision once its worker releases this reader.
-    pub(crate) fn bind_detail(
+    pub fn bind_detail(
         slot: &mut Option<Self>,
         source: &Source,
         current: &dyn Fn() -> bool,
@@ -107,7 +107,7 @@ impl Reader {
         Ok(revision)
     }
 
-    pub(crate) fn validate_detail(&self, current: &dyn Fn() -> bool) -> Result<()> {
+    pub fn validate_detail(&self, current: &dyn Fn() -> bool) -> Result<()> {
         self.pin
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Detail source pin was lost"))?

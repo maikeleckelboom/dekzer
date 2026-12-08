@@ -6,7 +6,6 @@
 //! catalog, the player and the Files tree are shared.
 use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
 use crate::{
-    audio::Command,
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
     collection::{ReleaseLayout, ViewMode, ViewPrefs},
     location::LocationBar,
@@ -14,6 +13,7 @@ use crate::{
     table::{Layouts, queue_targets},
     theme::{materials, size},
 };
+use audio_core::Command;
 use gpui_kit::{
     assets::IconName,
     component::{

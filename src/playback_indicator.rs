@@ -12,10 +12,8 @@
 //! that own playback draw again. Motion between those changes is visual
 //! only: the player's existing status updates select a precomputed pose for
 //! one retained sprite. The waveform presenter keeps its own cadence.
-use crate::{
-    audio::{Status, TransportState},
-    theme::materials,
-};
+use crate::theme::materials;
+use audio_core::{Status, TransportState};
 use gpui_kit::{prelude::*, *};
 use std::{sync::OnceLock, time::Instant};
 
@@ -625,7 +623,7 @@ mod tests {
 
     #[test]
     fn scrubbing_keeps_its_transport_ownership_and_finish_releases_it() {
-        use crate::audio::{ScrubPosition, Status};
+        use audio_core::{ScrubPosition, Status};
         let mut status = Status::default();
         assert_eq!(Playback::of(&status), None);
         for (was_playing, expected) in [(true, Playback::Playing), (false, Playback::Paused)] {

@@ -1,7 +1,7 @@
 //! Take playback order from the activated list or authored page.
 use super::*;
 use crate::catalog::ListeningList;
-use crate::queue::Selection;
+use audio_core::queue::Selection;
 
 pub(crate) fn play_library(
     catalog: &Entity<Catalog>,

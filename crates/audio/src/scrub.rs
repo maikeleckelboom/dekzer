@@ -47,7 +47,7 @@ impl Motion {
 }
 
 #[derive(Debug)]
-pub(crate) struct Control {
+pub struct Control {
     epoch: Instant,
     next: AtomicU64,
     sequence: AtomicU64,
@@ -105,13 +105,13 @@ impl Control {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum End {
+pub enum End {
     Release = 1,
     Cancel = 2,
 }
 
 #[derive(Debug)]
-pub(crate) struct Gesture {
+pub struct Gesture {
     pub id: u64,
     pub anchor: WaveSeekAnchor,
     pub origin: f64,
@@ -129,7 +129,7 @@ pub(crate) struct Gesture {
 }
 
 impl Gesture {
-    pub(crate) fn new(
+    pub fn new(
         control: Arc<Control>,
         anchor: WaveSeekAnchor,
         origin: f64,
@@ -153,7 +153,7 @@ impl Gesture {
     /// Where the transport holds the recording: the gesture's grip. The
     /// waveform moves relative to it, so the first movement continues from
     /// the frame that stopped rather than the one shown at the press.
-    pub(crate) fn held(&self) -> Option<f64> {
+    pub fn held(&self) -> Option<f64> {
         let bits = self.held.load(Acquire);
         (bits != u64::MAX).then(|| f64::from_bits(bits))
     }
@@ -168,12 +168,12 @@ impl Gesture {
     }
 
     /// Navigates the program's chapters regardless of the queue sequence.
-    pub(crate) fn within_program(mut self, program: library_core::library::TrackList) -> Self {
+    pub fn within_program(mut self, program: library_core::library::TrackList) -> Self {
         self.program = Some(program);
         self
     }
 
-    pub(crate) fn turn_by(&self, offset: f64, previous: f64, velocity: f64, at: Instant) {
+    pub fn turn_by(&self, offset: f64, previous: f64, velocity: f64, at: Instant) {
         if !self.closed() && self.ending().is_none() {
             self.control.write(self.id, offset, previous, velocity, at);
         }
@@ -189,7 +189,7 @@ impl Gesture {
         self.held().unwrap_or(self.origin)
     }
 
-    pub(crate) fn frame(&self) -> Option<f64> {
+    pub fn frame(&self) -> Option<f64> {
         let origin = self.grip();
         self.control
             .read()
@@ -198,7 +198,7 @@ impl Gesture {
             .filter(|frame| *frame != origin)
     }
 
-    pub(crate) fn finish(&self, end: End) {
+    pub fn finish(&self, end: End) {
         let _ = self.end.compare_exchange(0, end as u8, Release, Relaxed);
     }
 
@@ -210,7 +210,7 @@ impl Gesture {
         }
     }
 
-    pub(crate) fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         self.closed.load(Acquire) != 0
     }
 

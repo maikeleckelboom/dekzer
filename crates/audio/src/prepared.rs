@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const MAX_REGIONS: usize = 16;
+pub const MAX_REGIONS: usize = 16;
 const PREFIX_FRAMES: usize = 32_768;
 const AHEAD: usize = 16_384;
 const CHUNK: usize = 2_048;
@@ -63,7 +63,7 @@ impl<T: Send> Drop for Latest<T> {
     }
 }
 
-pub(crate) struct Region {
+pub struct Region {
     pub source: Arc<Source>,
     pub frame: usize,
     /// The pin qualifies both the physical recording and the authored interval.

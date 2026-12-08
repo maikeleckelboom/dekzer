@@ -1,11 +1,11 @@
 //! Native listening history and statistics panels.
 use super::{PanelContent, PanelType, Router, Services};
 use crate::{
-    audio::Command,
     catalog::CatalogEvent,
     player::Player,
     theme::{materials, size},
 };
+use audio_core::Command;
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -649,7 +649,7 @@ impl TableDelegate for HistoryTable {
             return menu;
         };
         if let Some(track) = row.track.as_ref() {
-            use crate::queue::Selection;
+            use audio_core::queue::Selection;
             for (label, command) in [
                 (
                     "Play",

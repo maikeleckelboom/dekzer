@@ -1,6 +1,6 @@
 //! In-process GPUI input for the isolated, silent player deep-zoom qualification.
 use super::*;
-use crate::audio::Command;
+use audio_core::Command;
 use std::{path::PathBuf, time::Duration};
 
 fn key(name: &'static str) -> PlatformInput {
@@ -334,7 +334,7 @@ impl Journey {
         })
         .await?;
         self.capture(cx, "scrub").await?;
-        gesture.finish(crate::audio::scrub::End::Cancel);
+        gesture.finish(audio_core::scrub::End::Cancel);
         self.until(cx, "completed scrub", |p, _, cx| {
             (!p.player.read(cx).waveform_grabbed()).then_some(())
         })
@@ -382,7 +382,7 @@ pub(super) fn start(window: &Window, cx: &mut Context<Waveform>) {
     let Some(folder) = std::env::var_os("DEKZER_ZOOM_JOURNEY").map(PathBuf::from) else {
         return;
     };
-    if !crate::audio::silent_qualification() {
+    if !audio_core::silent_qualification() {
         return;
     }
     let journey = Journey {

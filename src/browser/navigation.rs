@@ -1896,7 +1896,7 @@ impl Browser {
         }
     }
 
-    pub fn continue_cd(&self, request: crate::queue::Entry, cx: &mut Context<Self>) {
+    pub fn continue_cd(&self, request: audio_core::queue::Entry, cx: &mut Context<Self>) {
         let request = match self.continue_from_folder(request, cx) {
             Some(request) => request,
             None => return,
@@ -1908,9 +1908,9 @@ impl Browser {
     /// library. Hands the request back when it cannot.
     fn continue_from_folder(
         &self,
-        request: crate::queue::Entry,
+        request: audio_core::queue::Entry,
         cx: &mut App,
-    ) -> Option<crate::queue::Entry> {
+    ) -> Option<audio_core::queue::Entry> {
         if !request.disc_context.allows(&request.track) {
             return None;
         }
@@ -1924,7 +1924,7 @@ impl Browser {
             let (entry, context) = (request.id, request.disc_context);
             player.update(cx, |p, cx| {
                 p.command(
-                    crate::audio::Command::ContinueDisc(entry, program, context),
+                    audio_core::Command::ContinueDisc(entry, program, context),
                     cx,
                 )
             });
@@ -1942,10 +1942,10 @@ mod native_tests;
 pub fn continue_cd(
     catalog: &Entity<Catalog>,
     player: &Entity<crate::player::Player>,
-    request: crate::queue::Entry,
+    request: audio_core::queue::Entry,
     cx: &mut App,
 ) {
-    let crate::queue::Entry {
+    let audio_core::queue::Entry {
         id: entry,
         track,
         disc_context: context,
@@ -1975,7 +1975,7 @@ pub fn continue_cd(
             Ok(tracks) if tracks.iter().any(|t| t.same_item(&track)) => {
                 player.update(cx, |p, cx| {
                     if let Err(error) = p.resolved_command(
-                        crate::audio::Command::ContinueDisc(entry, tracks, context),
+                        audio_core::Command::ContinueDisc(entry, tracks, context),
                         intent,
                         Some(generation),
                         cx,

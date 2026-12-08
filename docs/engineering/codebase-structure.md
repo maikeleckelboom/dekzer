@@ -6,9 +6,10 @@ point, and how that is enforced. The order of the work is in the
 
 ## Current state
 
-- One application crate of about 100,000 lines with about 60 flat
-  top-level modules, next to four engine crates: `media-core`,
-  `analysis-core`, `artwork-image` and `release-structure`.
+- One application crate with about 40 flat top-level modules, next to
+  the engine crates `media-core`, `analysis-core`, `artwork-image`,
+  `release-structure`, `library-core` and `audio-core`, and the
+  `diagnostics` concept crate.
 - The application is a library with three executables: the player
   (`src/main.rs`), the qualification player (`src/bin/qualification.rs`,
   only with the `qualification` feature) and the headless command line
@@ -16,30 +17,23 @@ point, and how that is enforced. The order of the work is in the
   dispatch.
 - Every dependency is declared once in `[workspace.dependencies]`, and
   every crate uses `[workspace.lints]`.
-- `store/` and `audio/` are free of GPUI outside their tests, but import
-  interface modules, so the most valuable boundaries exist in practice but
-  are not enforced. [`tools/architecture.toml`](../../tools/architecture.toml)
-  records the feature graph: nearly every feature belongs to one cycle.
-  The main tangles:
-  - `audio` imports `editing::Direction`, `queue_edits`,
-    `profile::SavedQueue` and `musical_analysis::AnalysisHost`.
-  - `store::query` returns `table::RowKey`.
-  - `library` and `store` import each other.
+- The library and the audio engine are crates without GPUI, so their
+  boundaries are enforced by Cargo.
+  [`tools/architecture.toml`](../../tools/architecture.toml) records the
+  application's feature graph: most interface features belong to one
+  cycle. The main tangles:
   - `collection` imports `panels::Router` and the table.
   - `table` imports `shell`, `panels`, `player` and `browser`.
   - `profile` imports most features.
 - Some concepts are spread across many modules: analysis (`analysis`,
   `musical_analysis`, `analysis_cli`, `panels/preparation`), waveform
-  (`overview`, `waveform_detail`, `waveform_source`, `player/wave`,
-  `panels/waveform`, `waveform_qualification`) and the output signal
-  (`capture`, `signal`, `levels`, `level_meter`, `spectrum`,
-  `spectrum_worker`, `spectral_history`, `stereo_field`).
-- Specialized dependencies are contained unevenly. Symphonia is private to
-  Media Core and CPAL to `audio/output`, but `kira::Frame` and Kira's
-  streaming `Decoder` trait reach waveform, timeline, cue point storage,
-  signal and spectrum modules, and SQL runs outside `store/` in the cache,
-  the timeline (through the cache's connection) and two browser scratch
-  indexes.
+  (`overview`, `waveform_detail`, `player/wave`, `panels/waveform`,
+  `waveform_qualification`) and the output instruments (`level_meter`,
+  `spectrum`, `spectrum_worker`, `spectral_history`, `stereo_field`).
+- Specialized dependencies stay with their owners: Symphonia in Media
+  Core, Kira and CPAL in `audio-core`, SQLite in `library-core` and
+  `analysis-core`. The application manifest lists none of them. Its tests
+  read profile databases through `library_core::testing`.
 
 ## Crates: one per constraint regime
 
@@ -66,7 +60,7 @@ dekzer/
 │  ├─ workspace/             dock, panel kinds and instances, recovery, router,
 │  │                         search overlay, Settings destination
 │  ├─ catalog/               the application's model of the library
-│  ├─ playback/              transport model, queue, player bar, timeline, listening
+│  ├─ playback/              transport model, queue panel, player bar, timeline, listening
 │  ├─ analysis/              analysis host, requests, observation, Preparation panel
 │  ├─ browse/                Music Browser, tree, track columns, location,
 │  │                         collections, places, files, search
@@ -82,18 +76,21 @@ dekzer/
 │  ├─ release_structure/     Exists; CUE parsing moves here
 │  ├─ analysis/              Exists; gains migrations/
 │  ├─ artwork_image/         Exists
-│  ├─ library/               Planned: store, schema, migrations, index, cache, worker
+│  ├─ library/               Exists: Tracks, folder reading, store, index, cache,
+│  │                         worker, CUE programs, listening history, identities;
+│  │                         gains schema and migrations
 │  ├─ schema_migrations/     Planned: the migration runner shared by both stores
-│  └─ audio/                 Planned: transport engine, output backend and callback,
-│                            routing, clock, scrub, capture
+│  └─ audio/                 Exists: transport engine and the queue it plays, output
+│                            backend and callback, routing, clock, scrub, capture,
+│                            signal levels, verified source readers
 └─ vendor/  assets/  docs/  tools/
 ```
 
 | Crate | Status | Why it is a crate |
 | --- | --- | --- |
 | `media_core`, `release_structure`, `analysis`, `artwork_image` | Exists | No GPUI; used headlessly |
-| `library` | Planned | Storage integrity and schema ownership; tests that should not link GPUI. SQLite is private to it. |
-| `audio` | Planned | The engine thread and the output callback; no GPUI. Kira and CPAL are private to it. |
+| `library` (`library-core`) | Exists | Storage integrity and schema ownership; tests that should not link GPUI. SQLite is private to it. |
+| `audio` (`audio-core`) | Exists | The engine thread and the output callback; no GPUI. Kira and CPAL are private to it. The engine owns the queue it plays, so the queue and its edits live here too. |
 | `schema_migrations` | Planned | The shared SQLite migration mechanism only (see [persistence](persistence.md#schema-evolution)) |
 | `signal` (`no_std` DSP kernels) | On demand | Only if a measurement shows the restriction catches what lints and review do not |
 
@@ -165,8 +162,8 @@ downcasting. A test can then iterate every kind.
 
 | Guarantee | Mechanism | Status |
 | --- | --- | --- |
-| Engine crates do not depend on GPUI | Cargo dependencies | Exists for the four engine crates |
-| A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia; Planned for Kira, CPAL and SQLite |
+| Engine crates do not depend on GPUI | Cargo dependencies | Exists for the engine crates |
+| A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia, Kira, CPAL and SQLite |
 | Only facades are reachable | Private submodules | Planned with the regrouping |
 | No new edges between features | [`tools/check_architecture.py`](../../tools/check_architecture.py) against [`tools/architecture.toml`](../../tools/architecture.toml) | Exists |
 | One Waveform Native revision; each dependency declared once | The same check over `Cargo.lock` and the manifests | Exists |

@@ -19,7 +19,6 @@ pub(crate) mod skin;
 
 use crate::{
     artwork::identity::{Identities, IdentityEvent},
-    audio::{Command, OutputPolicy, Transport},
     browser::{Browser, Reveal},
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
@@ -34,6 +33,7 @@ use crate::{
     table::Layouts,
     theme::materials,
 };
+use audio_core::{Command, OutputPolicy, Transport};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     component::{
@@ -398,7 +398,7 @@ impl Shell {
             })
         };
         let (events_tx, events_rx) = async_channel::unbounded();
-        let system = if crate::audio::silent_qualification() {
+        let system = if audio_core::silent_qualification() {
             // The private measurement window must not register for the owner's media keys.
             None
         } else {
@@ -1506,7 +1506,7 @@ impl Shell {
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(files.places.state()),
-            queue: (!queue.entries.is_empty()).then(|| crate::queue::SavedQueue {
+            queue: (!queue.entries.is_empty()).then(|| audio_core::queue::SavedQueue {
                 queue: (**queue).clone(),
                 position: p.status.position,
             }),

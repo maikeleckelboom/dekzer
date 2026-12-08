@@ -1501,92 +1501,6 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     assert!(!sealed.superseded.load(Ordering::Acquire));
 }
 
-/// Run against a long recording with the qualification sink silenced after observation.
-#[test]
-#[ignore = "ten-minute CPAL soak; set DEKZER_SOAK_SOURCE to a long audio file or CUE"]
-fn sustained_output_observation() {
-    use std::time::Instant;
-    let source = std::path::PathBuf::from(
-        std::env::var_os("DEKZER_SOAK_SOURCE").expect("set DEKZER_SOAK_SOURCE"),
-    );
-    let tracks: library_core::library::TrackList = if source
-        .extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("cue"))
-    {
-        library_core::cue::read(&source)
-            .unwrap()
-            .into_iter()
-            .map(Arc::new)
-            .collect()
-    } else {
-        vec![Arc::new(Track::file(source))].into()
-    };
-    let signal = crate::signal::SignalMonitor::default();
-    let reader = signal.subscribe();
-    let analyzer = crate::spectrum_worker::Hub::new(signal.pcm());
-    let (_spectrum, readings) = analyzer.subscribe(Default::default()).unwrap();
-    let mut engine = Engine {
-        signal,
-        volume: 1.,
-        ..Default::default()
-    };
-    connect_default(&mut engine);
-    diagnostics::start();
-    engine.command(Command::Play(tracks.into(), 0)).unwrap();
-    let epoch = reader.epoch();
-    let mut audible = 0;
-    let mut spectra = 0;
-    let mut last_spectrum = Instant::now();
-    let mut peak = [0f32; 2];
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(600) {
-        std::thread::sleep(Duration::from_millis(40));
-        engine.tick().unwrap();
-        assert!(engine.status.playing, "the source must cover ten minutes");
-        assert_eq!(
-            reader.epoch(),
-            epoch,
-            "the source must be one continuous voice"
-        );
-        if let Ok(Some(r)) = readings.try_recv() {
-            assert_eq!(r.epoch, analyzer.capture.epoch());
-            assert!(r.levels.iter().all(|level| level.is_finite()));
-            if r.levels[..r.count]
-                .iter()
-                .any(|level| *level > crate::spectrum::FLOOR)
-            {
-                spectra += 1;
-            }
-            last_spectrum = Instant::now();
-        }
-        // Settled silence intentionally suppresses publication.
-        if reader
-            .latest()
-            .is_some_and(|l| l.rms[0].max(l.rms[1]) > 0.001)
-        {
-            assert!(
-                last_spectrum.elapsed() < Duration::from_secs(2),
-                "stale spectrum during playback"
-            );
-        } else {
-            last_spectrum = Instant::now();
-        }
-        if let Some(levels) = reader.latest() {
-            audible += usize::from(levels.rms.iter().all(|v| *v > 0.));
-            for (maximum, level) in peak.iter_mut().zip(levels.peak) {
-                *maximum = maximum.max(level);
-            }
-        }
-    }
-    assert!(audible > 0, "no stereo signal observed");
-    assert!(spectra > 0, "no spectrum observed");
-    println!(
-        "Elapsed {:.3}s, non-silent reads {audible}, spectra {spectra}, sample peaks {peak:?}, chapter {}",
-        started.elapsed().as_secs_f64(),
-        engine.chapter + 1
-    );
-}
-
 #[test]
 fn shutdown_receipt_includes_pending_queue_edits() {
     let transport = Transport::new(0., None, None);
@@ -1980,7 +1894,7 @@ fn headerless_mp3() -> Arc<Track> {
     let path = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"),
     )
-    .join("crates/media_core/tests/fixtures/headerless.mp3");
+    .join("../media_core/tests/fixtures/headerless.mp3");
     let mut track = Track::file(path);
     assert!(track.read_tags());
     Arc::new(track)

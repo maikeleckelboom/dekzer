@@ -381,7 +381,7 @@ mod tests {
     #[test]
     #[ignore = "requires read-only DEKZER_ARTWORK_RELEASE and DEKZER_ARTWORK_LOCATION"]
     fn measure_gallery_revisit() -> Result<()> {
-        use crate::audio::{Command, Status, Transport};
+        use audio_core::{Command, Status, Transport};
         use std::time::{Duration, Instant};
         let folder = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_RELEASE").unwrap());
         let path = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_LOCATION").unwrap());
@@ -424,7 +424,7 @@ mod tests {
             std::thread::yield_now();
         }
         let seek = Instant::now();
-        transport.send(Command::SeekTo(crate::audio::Seconds(15.)), playing.entry)?;
+        transport.send(Command::SeekTo(audio_core::Seconds(15.)), playing.entry)?;
         wait_for(&|s| s.playing && s.position >= 15. && s.position < 17.)?;
         let seek_elapsed = seek.elapsed();
         let overlapped = ticket.reply.is_empty();

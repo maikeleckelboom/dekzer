@@ -25,7 +25,7 @@ use callback::{Callback, Exchange, Program};
 const READY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Endpoint {
+pub struct Endpoint {
     pub id: String,
     pub name: String,
 }
@@ -137,7 +137,7 @@ pub(crate) fn probe(endpoint: &Endpoint) -> Result<MixConfig> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ActiveOutput {
+pub struct ActiveOutput {
     pub endpoint: Endpoint,
     pub sample_rate: u32,
     pub channels: u16,

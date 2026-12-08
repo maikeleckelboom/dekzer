@@ -166,7 +166,7 @@ fn mixed_file_metadata() {
 #[test]
 #[ignore = "long ADTS, headerless MPEG and interleaved WebM on DEKZER_CANCEL_CORPUS"]
 fn preparation_responsiveness() {
-    use crate::audio::{Command, Transport};
+    use audio_core::{Command, Transport};
     use std::{
         sync::{
             atomic::{AtomicBool, Ordering},
@@ -175,7 +175,7 @@ fn preparation_responsiveness() {
         time::Duration,
     };
     let root = PathBuf::from(std::env::var_os("DEKZER_CANCEL_CORPUS").unwrap());
-    crate::audio::qualify_silently();
+    audio_core::qualify_silently();
     for name in ["long.aac", "long.mp3", "long.webm"] {
         let track = Track::file(root.join(name));
         let mut latencies = Vec::new();
@@ -279,12 +279,12 @@ fn preparation_responsiveness() {
             std::thread::sleep(Duration::from_millis(1));
         };
         control
-            .send(Command::SeekTo(crate::audio::Seconds(duration * 0.9)))
+            .send(Command::SeekTo(audio_core::Seconds(duration * 0.9)))
             .unwrap();
         std::thread::sleep(Duration::from_millis(3));
         let at = Instant::now();
         control
-            .send(Command::SeekTo(crate::audio::Seconds(12.)))
+            .send(Command::SeekTo(audio_core::Seconds(12.)))
             .unwrap();
         loop {
             let status = player.state().0;

@@ -2,6 +2,7 @@
 members = [
     "crates/analysis",
     "crates/artwork_image",
+    "crates/audio",
     "crates/diagnostics",
     "crates/library",
     "crates/media_core",
@@ -20,6 +21,7 @@ publish = false
 [workspace.dependencies]
 analysis-core = { path = "crates/analysis" }
 artwork-image = { path = "crates/artwork_image" }
+audio-core = { path = "crates/audio" }
 diagnostics = { path = "crates/diagnostics" }
 library-core = { path = "crates/library" }
 media-core = { path = "crates/media_core" }
@@ -89,6 +91,7 @@ description = "Native local music player for Windows"
 [features]
 qualification = [
     "analysis-core/qualification",
+    "audio-core/qualification",
     "diagnostics/qualification",
     "library-core/qualification",
     "gpui-windows-gpu/frame-statistics",
@@ -129,31 +132,29 @@ anyhow.workspace = true
 artwork-image.workspace = true
 async-channel.workspace = true
 async-lock.workspace = true
+audio-core.workspace = true
 chrono.workspace = true
-encoding_rs.workspace = true
+diagnostics.workspace = true
 fastrand.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast"] }
 hashlink.workspace = true
-library-core.workspace = true
 image = { workspace = true, features = ["png", "jpeg"] }
-kira = { workspace = true, features = ["cpal"] }
-diagnostics.workspace = true
+library-core.workspace = true
 media-core.workspace = true
 raw-window-handle.workspace = true
 realfft.workspace = true
 release-structure.workspace = true
-rtrb.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 waveform-native = { workspace = true, features = ["gpui"] }
 
 [dev-dependencies]
 analysis-core = { workspace = true, features = ["test-fixtures"] }
+audio-core = { workspace = true, features = ["test-support"] }
 library-core = { workspace = true, features = ["test-support"] }
-media-core = { workspace = true, features = ["test-fixtures"] }
 lofty.workspace = true
+media-core = { workspace = true, features = ["test-fixtures"] }
 
 [target.'cfg(windows)'.dependencies]
 gpui-windows-gpu = { workspace = true, features = ["maximized-frame-pacing"] }

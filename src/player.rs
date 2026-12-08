@@ -1,11 +1,11 @@
 use crate::{
     analysis::{Analysis, Shape, Update},
     artwork,
-    audio::{Command, Status, Transport},
     playback_indicator::{Playback, PlaybackIndicator},
-    queue::{Queue, Repeat},
     theme::materials,
 };
+use audio_core::queue::{Queue, Repeat};
+use audio_core::{Command, Status, Transport};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     component::{
@@ -175,7 +175,7 @@ pub enum PlayerEvent {
         DiscContext,
         crate::browser::Destination,
     ),
-    ContinueCd(crate::queue::Entry),
+    ContinueCd(audio_core::queue::Entry),
     /// Show the playing release's artwork in an Artwork panel following
     /// playback, or in the full-window view.
     ShowArtwork {
@@ -295,7 +295,7 @@ pub struct Player {
     segment: Option<usize>,
     shapes: Vec<Shape>,
     unavailable: Option<String>,
-    waveform_scrub: Option<Arc<crate::audio::scrub::Gesture>>,
+    waveform_scrub: Option<Arc<audio_core::scrub::Gesture>>,
     visible: bool,
     drawn_position: f64,
     /// Whether the player waveform moves its playhead by itself.
@@ -516,13 +516,13 @@ impl Player {
     pub(crate) fn playback_icon(&self) -> Div {
         PlaybackIndicator::glyph(&self.indicator, crate::playback_indicator::ICON_SLOT)
     }
-    pub fn playing_entry(&self) -> Option<&crate::queue::Entry> {
+    pub fn playing_entry(&self) -> Option<&audio_core::queue::Entry> {
         self.queue
             .current_entry()
             .filter(|e| Some(e.id) == self.status.entry)
     }
     /// A sender for control paths outside the window, such as media keys.
-    pub fn sender(&self) -> crate::audio::Commands {
+    pub fn sender(&self) -> audio_core::Commands {
         self.transport.sender()
     }
     /// Hidden windows suppress position-only redraws while playback continues.

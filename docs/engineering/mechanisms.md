@@ -134,7 +134,7 @@ foreground thread. Waiting for a predecessor occupies no worker thread.
 
 ## Transport command queue
 
-[`Commands::enqueue`](../../src/audio.rs)
+[`Commands::enqueue`](../../crates/audio/src/lib.rs)
 
 - Every control path (window, tray, media keys) sends commands to one
   FIFO queue, so they never disagree about what is playing.
@@ -155,13 +155,13 @@ their order relative to Play and Restore and lose seek scoping.
 **Evidence:** `seek_bursts_coalesce_without_crossing_transport_actions`,
 `verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence` and
 `shutdown_receipt_includes_pending_queue_edits`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_transport.py`. **Limit:** tests and silent timings do not
 establish audible latency on physical devices.
 
 ## `PlaybackIdentity`
 
-[`src/audio.rs`](../../src/audio.rs)
+[`crates/audio/src/lib.rs`](../../crates/audio/src/lib.rs)
 
 A composite identity of queue entry, occurrence, seek revision, voice and
 queue revision. `continues`, `same_occurrence` and `same_queue_occurrence`
@@ -170,7 +170,7 @@ comparing track IDs or paths.
 
 ## Presentation clock
 
-[`Presentation`](../../src/audio.rs), [`src/audio/clock.rs`](../../src/audio/clock.rs)
+[`Presentation`](../../crates/audio/src/lib.rs), [`crates/audio/src/clock.rs`](../../crates/audio/src/clock.rs)
 
 The playhead is computed from a shared clock at paint time
 (`Presentation::position(at)`). It is not published as entity
@@ -180,26 +180,26 @@ prediction are distinct coordinates.
 
 **Evidence:** `interrupted_publication_never_exposes_mixed_time_and_position`
 and `prediction_is_limited_by_decoded_source_and_ends_on_starvation`
-([`src/audio/clock.rs`](../../src/audio/clock.rs));
+([`crates/audio/src/clock.rs`](../../crates/audio/src/clock.rs));
 `mixed_rate_program_round_trips_every_decoded_frame_and_excludes_eof`
 ([`crates/library/src/timeline/tests.rs`](../../crates/library/src/timeline/tests.rs)).
 
 ## Out-of-band scrub control
 
-[`src/audio/scrub.rs`](../../src/audio/scrub.rs)
+[`crates/audio/src/scrub.rs`](../../crates/audio/src/scrub.rs)
 
 Scrub gestures travel through a shared `scrub::Control`, not the command
 queue. This is the one place where continuous input bypasses the FIFO, and
 it is the model for future high-frequency controls.
 
 **Evidence:** `scrub_keeps_queue_occurrences_and_listening_separate_until_release`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_waveform_scrub.py`.
 
 ## Output callback and renderer handoff
 
-[`src/audio/output.rs`](../../src/audio/output.rs),
-[`src/audio/output/callback.rs`](../../src/audio/output/callback.rs)
+[`crates/audio/src/output.rs`](../../crates/audio/src/output.rs),
+[`crates/audio/src/output/callback.rs`](../../crates/audio/src/output/callback.rs)
 
 Dekzer owns the output device and its real-time callback. Kira supplies the
 mixer.
@@ -226,9 +226,9 @@ limitation; keep the handoff and return protocol either way.
 
 **Evidence:** `candidate_failure_and_retirement_before_first_use_preserve_the_same_voice`
 and the ignored hardware test `silent_wasapi_handoff`
-([`src/audio/output/tests.rs`](../../src/audio/output/tests.rs));
+([`crates/audio/src/output/tests.rs`](../../crates/audio/src/output/tests.rs));
 `qualification_tap_reads_full_level_while_every_output_sample_is_zero`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_audio_output.py`. **Gap:** no allocation or deallocation
 trap covers the callback, and the simulated handoff does not cover every
 native teardown path.

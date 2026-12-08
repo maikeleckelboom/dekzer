@@ -1,5 +1,6 @@
 use super::*;
-use crate::{capture::Block, spectral_history as spectral, stereo_field as field};
+use crate::{spectral_history as spectral, stereo_field as field};
+use audio_core::capture::Block;
 use media_core::StereoFrame;
 use std::f32::consts::TAU;
 

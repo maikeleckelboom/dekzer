@@ -197,7 +197,7 @@ impl Player {
             && !s.output_advancing
             && matches!(
                 s.output.phase,
-                crate::audio::OutputPhase::Unavailable | crate::audio::OutputPhase::Failed
+                audio_core::OutputPhase::Unavailable | audio_core::OutputPhase::Failed
             );
         let note = s.error.as_deref().or(if waiting {
             Some("Waiting for audio output · Settings → Audio")

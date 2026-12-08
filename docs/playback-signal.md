@@ -14,7 +14,7 @@ The transport bar’s **Master output** meter reads the program Dekzer hands to 
 | Master observation | The backend borrows the final rendered channels. Meter, spectrum, spectrogram and stereo field share this point. Both display lanes show the single folded sample on mono hardware. With a private silent sink, observations see the program immediately before the sink substitutes zeros. |
 | Endpoint | CPAL submits the buffer to WASAPI. Windows session volume, shared mixing, endpoint processing, transport to the hardware and acoustic output are downstream. |
 
-The mixed-voice test produces (2.8, 0.5) before master gain. Half gain followed by clamping yields (1, 0.25) in both the meter and PCM capture. Mono yields 0.625. The streaming CUE fixture compares every rendered stereo sample across a chapter join. [Tests](../src/audio/tests.rs) · [Kira streaming voice](https://docs.rs/kira/0.12.6/src/kira/sound/streaming/sound.rs.html) · [Main track](https://docs.rs/kira/0.12.6/src/kira/track/main.rs.html) · [Output renderer](https://docs.rs/kira/0.12.6/src/kira/backend/renderer.rs.html)
+The mixed-voice test produces (2.8, 0.5) before master gain. Half gain followed by clamping yields (1, 0.25) in both the meter and PCM capture. Mono yields 0.625. The streaming CUE fixture compares every rendered stereo sample across a chapter join. [Tests](../crates/audio/src/tests.rs) · [Kira streaming voice](https://docs.rs/kira/0.12.6/src/kira/sound/streaming/sound.rs.html) · [Main track](https://docs.rs/kira/0.12.6/src/kira/track/main.rs.html) · [Output renderer](https://docs.rs/kira/0.12.6/src/kira/backend/renderer.rs.html)
 
 ## Measurement and publication
 

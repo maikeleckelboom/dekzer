@@ -82,7 +82,7 @@ impl From<library_core::library::TrackList> for Selection {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl<T: Into<Arc<Track>>> FromIterator<T> for Selection {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         library_core::library::TrackList::from_iter(iter.into_iter().map(Into::into)).into()

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 type ShuffleOrder = Arc<Vec<OccurrenceId>>;
 
-pub(crate) struct QueueChange {
+pub struct QueueChange {
     left: Option<OccurrenceId>,
     right: Option<OccurrenceId>,
     entries: (Vec<Entry>, Vec<Entry>),

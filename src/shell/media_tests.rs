@@ -32,7 +32,7 @@ fn explicit_drop_navigation_and_restart() {
     let path = PathBuf::from(std::env::var_os("DEKZER_EXPLICIT_FIXTURE").unwrap());
     assert!(path.starts_with(&profile) && path.is_file());
     let restored = profile.join("workspace-v1.json").exists();
-    crate::audio::qualify_silently();
+    audio_core::qualify_silently();
     let done = Rc::new(Cell::new(false));
     let completed = done.clone();
     gpui_kit::application()

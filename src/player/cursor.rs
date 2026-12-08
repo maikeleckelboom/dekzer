@@ -5,7 +5,7 @@
 //! rebuilt nor laid out. Its position comes from the same stabilized audio
 //! clock and the same rules as the detailed waveform's playhead.
 use super::wave::WaveTrack;
-use crate::audio::PlaybackIdentity;
+use audio_core::PlaybackIdentity;
 use gpui_kit::*;
 use library_core::timeline::Program;
 use std::{sync::Arc, time::Instant};

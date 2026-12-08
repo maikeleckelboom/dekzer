@@ -1,9 +1,9 @@
 use super::Shell;
 use crate::{
-    audio::{Command, Endpoint, OutputPhase, OutputPolicy, TransportState},
     player::{Player, PlayerEvent},
     theme::{materials, size},
 };
+use audio_core::{Command, Endpoint, OutputPhase, OutputPolicy, TransportState};
 use gpui_kit::{
     base::RadioGroup,
     component::{

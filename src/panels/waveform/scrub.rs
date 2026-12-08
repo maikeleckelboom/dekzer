@@ -1,6 +1,6 @@
 //! Pointer ownership and source-space drag interaction for the detail deck.
 use super::*;
-use crate::audio::scrub::{End as ScrubEnd, Gesture};
+use audio_core::scrub::{End as ScrubEnd, Gesture};
 
 /// A press on the detailed waveform: a grip on the recording itself. It
 /// holds playback at once, wherever the waveform is grabbed, and moving the

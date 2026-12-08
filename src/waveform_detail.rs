@@ -3,7 +3,7 @@
 //! Each active program source receives an engine `SourceKey`. Verified audio
 //! revisions guard detail across worker bursts. Generation changes retire old
 //! evidence and fence in-flight reads.
-use crate::waveform_source::{self, Evidence as RequestEvidence, Reader};
+use audio_core::waveform_source::{self, Evidence as RequestEvidence, Reader};
 use library_core::timeline::Source;
 #[cfg(test)]
 use std::ops::Range;

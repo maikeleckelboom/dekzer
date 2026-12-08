@@ -1,9 +1,7 @@
 //! The playing program's marker observation and captured native actions.
 use super::{Player, PlayerEvent};
-use crate::{
-    audio::{Commands, PlaybackIdentity},
-    catalog::{Catalog, CatalogEvent},
-};
+use crate::catalog::{Catalog, CatalogEvent};
+use audio_core::{Commands, PlaybackIdentity};
 use gpui_kit::{
     component::{
         Disableable, h_flex,
@@ -79,8 +77,8 @@ struct PendingCue {
 
 struct PreparedCue {
     row: library_core::store::markers::SavedMarker,
-    seek: Box<crate::audio::ProgramSeek>,
-    region: Arc<crate::audio::prepared::Region>,
+    seek: Box<audio_core::ProgramSeek>,
+    region: Arc<audio_core::prepared::Region>,
 }
 
 impl Markers {
@@ -119,7 +117,7 @@ impl Markers {
 
     fn retain_cue(&mut self, segment: usize, cue: PreparedCue) {
         let key = (segment, cue.row.id);
-        if self.ready.len() == crate::audio::prepared::MAX_REGIONS
+        if self.ready.len() == audio_core::prepared::MAX_REGIONS
             && !self.ready.contains_key(&key)
             && let Some((_, oldest)) = self.ready.pop_front()
         {
@@ -549,7 +547,7 @@ impl Player {
     }
 
     fn prepare_cues(&mut self, cx: &mut Context<Self>) {
-        use crate::audio::prepared::{MAX_REGIONS, Region};
+        use audio_core::prepared::{MAX_REGIONS, Region};
         // The Windows lease pins the opened audio and sheet against writes
         // and replacement. Other platforms retain the verified cold path.
         if !cfg!(windows) || !self.markers.pending_edits.is_empty() {
@@ -652,7 +650,7 @@ impl Player {
         &self,
         program: &Program,
         row: &ProjectedMarker,
-    ) -> Result<Box<crate::audio::ProgramSeek>, &'static str> {
+    ) -> Result<Box<audio_core::ProgramSeek>, &'static str> {
         let mut seek = self.target_frame(program, row.segment, row.marker.frame)?;
         let destination = &mut Arc::make_mut(&mut seek.program)[row.segment];
         Arc::make_mut(destination).library_id = Some(row.marker.track_id);
@@ -944,10 +942,10 @@ impl Player {
         {
             let mut seek = prepared.seek.clone();
             seek.origin = at.identity.entry_id();
-            seek.marker = Some(crate::audio::MarkerSeek {
+            seek.marker = Some(audio_core::MarkerSeek {
                 identity: at.identity,
                 preparation: at.preparation,
-                audio: crate::audio::CueAudio::Prepared(prepared.region.clone()),
+                audio: audio_core::CueAudio::Prepared(prepared.region.clone()),
             });
             match self.transport.send_marker(seek) {
                 Ok(true) => diagnostics::stage(trigger, "cue_admit", row.id as u64, 1),
@@ -994,7 +992,7 @@ impl Player {
             let segment = &program.segments[segment];
             let (lease, reader) = store.marker_reader(segment, &binding, &row, &alive)?;
             let audio = if cfg!(windows) {
-                crate::audio::CueAudio::Prepared(crate::audio::prepared::Region::prepare(
+                audio_core::CueAudio::Prepared(audio_core::prepared::Region::prepare(
                     segment.source.clone(),
                     row.frame,
                     lease,
@@ -1004,7 +1002,7 @@ impl Player {
                     &alive,
                 )?)
             } else {
-                crate::audio::CueAudio::Verified(lease)
+                audio_core::CueAudio::Verified(lease)
             };
             Ok((row, audio))
         });
@@ -1020,7 +1018,7 @@ impl Player {
                 }
                 match result {
                     Ok((row, audio)) => {
-                        if let crate::audio::CueAudio::Prepared(region) = &audio {
+                        if let audio_core::CueAudio::Prepared(region) = &audio {
                             if !region.current() {
                                 return;
                             }
@@ -1033,7 +1031,7 @@ impl Player {
                                 },
                             );
                         }
-                        seek.marker = Some(crate::audio::MarkerSeek {
+                        seek.marker = Some(audio_core::MarkerSeek {
                             identity: at.identity,
                             preparation: at.preparation,
                             audio,

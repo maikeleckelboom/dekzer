@@ -30,7 +30,7 @@ fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {
     let source = &p.segments[0].source;
     let exact = waveform_source::Evidence {
         playable: 0..source.frames,
-        plan: waveform::analysis::Plan {
+        plan: waveform_core::analysis::Plan {
             start_frame: boundary - 1,
             end_frame: boundary + 1,
             frames_per_column: 32,
@@ -53,7 +53,7 @@ fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {
     assert_eq!(leaf.bounds(), page.leaves().unwrap().bounds());
     let next_chapter = waveform_source::Evidence {
         playable: p.segments[1].frames.clone(),
-        plan: waveform::analysis::Plan::overview(rate, p.segments[1].frames.len(), 128),
+        plan: waveform_core::analysis::Plan::overview(rate, p.segments[1].frames.len(), 128),
     };
     let silent = waveform_source::load(source, &next_chapter, &mut reader, &|| true).unwrap();
     assert!(silent.facts().iter().all(|value| *value == 0.0));
@@ -83,12 +83,12 @@ fn spectral_pages_agree_from_a_seek_and_sequential_decode() {
     let mut decoder = None;
     let request = |start_frame, end_frame| waveform_source::Evidence {
         playable: 0..source.frames,
-        plan: waveform::analysis::Plan {
+        plan: waveform_core::analysis::Plan {
             start_frame,
             end_frame,
             frames_per_column: 256,
             leaf_frames: Some(32),
-            octave: Some(waveform::analysis::Spectrum::Blackman),
+            octave: Some(waveform_core::analysis::Spectrum::Blackman),
             overview: false,
             fallback_energy: false,
             preview: false,
@@ -110,7 +110,7 @@ fn spectral_pages_agree_from_a_seek_and_sequential_decode() {
 
 #[test]
 fn coarse_unaligned_leaves_keep_true_extrema_after_an_evidence_round_trip() {
-    use waveform::analysis::{Plan, Spectrum};
+    use waveform_core::analysis::{Plan, Spectrum};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.wav");
     fixture(&path, 96_000, 11_231);
@@ -154,8 +154,8 @@ fn coarse_unaligned_leaves_keep_true_extrema_after_an_evidence_round_trip() {
         assert_eq!(b.left.max(b.right), extrema[1]);
     }
     let engine = request.request().unwrap();
-    let record = waveform::evidence_codec::encode(&page, &engine).unwrap();
-    let cached = waveform::evidence_codec::decode(&record, &engine).unwrap();
+    let record = waveform_core::evidence_codec::encode(&page, &engine).unwrap();
+    let cached = waveform_core::evidence_codec::decode(&record, &engine).unwrap();
     assert_eq!(cached.pooled_spectrum(), page.pooled_spectrum());
     assert_eq!(cached.leaves().unwrap().offsets(), detail.offsets());
     assert!(
@@ -181,7 +181,7 @@ fn replacing_a_source_with_the_same_length_and_time_invalidates_wave_pages() {
     assert!(source.object.is_some());
     let request = waveform_source::Evidence {
         playable: 0..source.frames,
-        plan: waveform::analysis::Plan::overview(source.rate, source.frames, 128),
+        plan: waveform_core::analysis::Plan::overview(source.rate, source.frames, 128),
     };
     let old_page = waveform_source::load(source, &request, &mut None, &|| true).unwrap();
     let mut bytes = fs::read(&path).unwrap();

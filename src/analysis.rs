@@ -5,8 +5,8 @@
 use crate::{
     musical_analysis::{AnalysisHost, PinnedStream},
     waveform_detail::{Store, View},
-    waveform_source::{self, Evidence, Reader},
 };
+use audio_core::waveform_source::{self, Evidence, Reader};
 use library_core::cache::Cache;
 use library_core::library::{DiscContext, Track};
 use library_core::timeline::Program;

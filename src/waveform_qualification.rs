@@ -231,7 +231,7 @@ fn replay(cases: &Path, facts: &Path, output: &Path) -> Result<()> {
 /// journey (`DEKZER_QUALIFY_TARGET_FAILURE`, muted qualification only).
 #[cfg(windows)]
 pub fn arm_target_failure() {
-    if crate::audio::silent_qualification()
+    if audio_core::silent_qualification()
         && std::env::var_os("DEKZER_QUALIFY_TARGET_FAILURE").is_some()
     {
         waveform::gpui::fail_next_target();
@@ -241,7 +241,7 @@ pub fn arm_target_failure() {
 #[cfg(windows)]
 pub(crate) fn exercise_device_recreation(window: &mut Window, cx: &App) {
     use std::time::Duration;
-    if !crate::audio::silent_qualification() {
+    if !audio_core::silent_qualification() {
         return;
     }
     let Some(delay) = std::env::var("DEKZER_QUALIFY_DEVICE_RECREATION_MS")

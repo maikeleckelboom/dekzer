@@ -1,11 +1,9 @@
 use super::*;
-use crate::audio::scrub::{End as ScrubEnd, Gesture};
-use crate::audio::{PlaybackIdentity, Presentation, WaveSeekAnchor};
+use crate::overview::{StripFrame, StripSurface, Surface};
 use crate::theme::Materials;
-use crate::{
-    overview::{StripFrame, StripSurface, Surface},
-    queue::OccurrenceId,
-};
+use audio_core::queue::OccurrenceId;
+use audio_core::scrub::{End as ScrubEnd, Gesture};
+use audio_core::{PlaybackIdentity, Presentation, WaveSeekAnchor};
 use gpui_kit::component::menu::ContextMenuExt;
 use library_core::timeline::{Overview, Source};
 use std::time::Instant;
@@ -80,13 +78,13 @@ pub(crate) struct Presented {
     pub frame: f64,
     /// Whether playback moves it.
     pub advancing: bool,
-    pub sample: Option<crate::audio::RendererPosition>,
+    pub sample: Option<audio_core::RendererPosition>,
 }
 
 impl WaveTrack {
-    pub fn position(&self, at: Instant) -> Option<crate::audio::RendererPosition> {
+    pub fn position(&self, at: Instant) -> Option<audio_core::RendererPosition> {
         self.presentation.as_ref().map_or(
-            Some(crate::audio::RendererPosition::held(self.frame as f64)),
+            Some(audio_core::RendererPosition::held(self.frame as f64)),
             |clock| clock.position(at),
         )
     }
@@ -227,8 +225,8 @@ impl Player {
             return frames.clone();
         }
         let run = match self.program_tracks() {
-            Some(program) => crate::audio::program_run(&program, &segment.source, &segment.frames),
-            None => crate::audio::scrub_run(&self.queue, &segment.source),
+            Some(program) => audio_core::program_run(&program, &segment.source, &segment.frames),
+            None => audio_core::scrub_run(&self.queue, &segment.source),
         };
         let frames = run
             .map(|(_, frames)| frames)
@@ -516,7 +514,7 @@ impl Player {
 
     fn target_in(&self, fraction: f64, disc: bool) -> Result<Command, &'static str> {
         let Some((p, active)) = self.program.as_ref().zip(self.segment) else {
-            return Ok(Command::Seek(crate::audio::Fraction(fraction)));
+            return Ok(Command::Seek(audio_core::Fraction(fraction)));
         };
         let (i, frame) =
             Self::locate_fraction(p, active, fraction, disc).ok_or(UNAVAILABLE_POSITION)?;
@@ -549,7 +547,7 @@ impl Player {
         p: &Program,
         i: usize,
         frame: usize,
-    ) -> Result<Box<crate::audio::ProgramSeek>, &'static str> {
+    ) -> Result<Box<audio_core::ProgramSeek>, &'static str> {
         let seg = p.segments.get(i).ok_or(UNAVAILABLE_POSITION)?;
         if !seg.frames.contains(&frame) {
             return Err(UNAVAILABLE_POSITION);
@@ -558,7 +556,7 @@ impl Player {
             return Err(UNAVAILABLE_TRACK);
         }
         let origin = self.status.entry.ok_or(UNAVAILABLE_POSITION)?;
-        Ok(Box::new(crate::audio::ProgramSeek {
+        Ok(Box::new(audio_core::ProgramSeek {
             overview_series: None,
             marker: None,
             origin,

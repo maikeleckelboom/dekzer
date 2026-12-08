@@ -6,10 +6,8 @@ use std::{fs, sync::Arc};
 
 #[test]
 fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records() {
-    use crate::{
-        profile::Profile,
-        queue::{Queue, SavedQueue},
-    };
+    use crate::profile::Profile;
+    use audio_core::queue::{Queue, SavedQueue};
     use library_core::{
         listening::{Occurrence, Recording},
         store::{Locator, Store},

@@ -1,7 +1,7 @@
 //! The transport is real; only the inventory, driver-open results and device
 //! callbacks are supplied by the test. No test changes Windows audio policy.
 use super::*;
-use crate::audio::Command;
+use crate::Command;
 use library_core::library::Track;
 
 struct Devices {
@@ -203,7 +203,7 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     devices.survey(&mut engine, &["a", "b"], "b");
     devices.opened(&mut engine, devices.opening("a"), "a", 48_000, 2);
     let source = engine.voice.as_ref().unwrap().state.clone();
-    crate::audio::tests::await_queued_fixture(engine.voice.as_ref().unwrap(), 16_000);
+    crate::tests::await_queued_fixture(engine.voice.as_ref().unwrap(), 16_000);
     let render = |e: &mut Engine, n| {
         e.device
             .as_mut()
@@ -288,7 +288,7 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     let credited: i64 = heard.iter().map(|row| row.credited_us).sum();
     assert!((credited - 1_200_000).abs() < 2_000);
     engine
-        .command(Command::SeekTo(crate::audio::Seconds(0.35)))
+        .command(Command::SeekTo(crate::Seconds(0.35)))
         .unwrap();
     engine.command(Command::Volume(0.)).unwrap();
     devices.survey(&mut engine, &["a"], "a");

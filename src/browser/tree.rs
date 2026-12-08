@@ -1,11 +1,11 @@
 use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
-    audio::Command,
     catalog::{Catalog, ListeningList},
     collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
     panels::Destination,
     table::{Field, RowKey, Viewport, play_library, reselect},
 };
+use audio_core::Command;
 use gpui_kit::{
     component::table::{ColumnSort, TableState},
     *,

@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use waveform::clock::{OutputSpan, OutputTiming, TimeReference};
+use waveform_core::clock::{OutputSpan, OutputTiming, TimeReference};
 
 const HISTORY: usize = 8;
 // A visual estimate can bridge a late publication for at most four milliseconds.
@@ -82,7 +82,7 @@ pub(super) struct Clock {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Position {
+pub struct Position {
     pub frame: f64,
     pub advancing: bool,
     pub observation_age_ns: u64,
@@ -91,7 +91,7 @@ pub(crate) struct Position {
 }
 
 impl Position {
-    pub(crate) fn held(frame: f64) -> Self {
+    pub fn held(frame: f64) -> Self {
         Self {
             frame,
             advancing: false,

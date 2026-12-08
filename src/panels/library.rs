@@ -10,13 +10,13 @@ use super::{
 };
 use crate::{
     artwork::identity::{self, Editor},
-    audio::Command,
     browser::{Location, ViewChanged},
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     player::Player,
     table::{playlist_target, queue_targets},
     theme::materials,
 };
+use audio_core::Command;
 use gpui_kit::{
     assets::IconName,
     component::{

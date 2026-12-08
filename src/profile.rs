@@ -1,9 +1,9 @@
 use crate::{
     panels::{InstanceId, PanelRecord},
     places::PlacesState,
-    queue::SavedQueue,
     table::Layouts,
 };
+use audio_core::queue::SavedQueue;
 use gpui_kit::component::dock::{DockAreaState, DockPlacement};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -61,7 +61,7 @@ pub struct ClosedPanel {
 #[serde(default)]
 pub struct Profile {
     pub volume: f32,
-    pub output: crate::audio::OutputPolicy,
+    pub output: audio_core::OutputPolicy,
     pub full_cd: bool,
     /// Whether the player shows a seek slider or the overview waveform.
     pub timeline: crate::player::Timeline,
@@ -311,7 +311,7 @@ mod tests {
             before: Some(InstanceId(4)),
         };
         let p = Profile {
-            output: crate::audio::OutputPolicy::Device {
+            output: audio_core::OutputPolicy::Device {
                 id: "fixture:endpoint-a".into(),
                 name: "USB interface".into(),
             },
@@ -341,7 +341,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(p.volume, 0.4);
-        assert_eq!(p.output, crate::audio::OutputPolicy::SystemDefault);
+        assert_eq!(p.output, audio_core::OutputPolicy::SystemDefault);
         assert!(p.full_cd);
         let saved = serde_json::to_value(&p).unwrap();
         for key in ["detailed_levels", "wave_layout", "show_levels"] {

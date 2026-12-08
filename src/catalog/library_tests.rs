@@ -88,7 +88,7 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
         (ids(&tracks.tracks), start),
         (vec![single, single, three, one], 1)
     );
-    let mut queue = crate::queue::Queue::default();
+    let mut queue = audio_core::queue::Queue::default();
     queue.replace(tracks, start);
     assert_eq!(
         queue
@@ -98,7 +98,7 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
             .collect::<Vec<_>>(),
         EntryId::from_keys(&occurrences)
     );
-    let restored: crate::queue::Queue =
+    let restored: audio_core::queue::Queue =
         serde_json::from_str(&serde_json::to_string(&queue).unwrap()).unwrap();
     let current = restored.current_entry().unwrap();
     let occurrence = current.playlist_occurrence.unwrap();

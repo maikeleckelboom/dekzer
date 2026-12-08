@@ -4,7 +4,8 @@
 //! Both drive the same transport as the window, through the application, so
 //! there is one playback state. The tray lives on a hidden window owned by the
 //! interface thread; GPUI's message loop dispatches its messages.
-use crate::{audio::Status, player::NowPlaying};
+use crate::player::NowPlaying;
+use audio_core::Status;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemEvent {
@@ -26,10 +27,7 @@ mod imp {
     use super::*;
     pub struct System;
     impl System {
-        pub fn new(
-            _: async_channel::Sender<SystemEvent>,
-            _: crate::audio::Commands,
-        ) -> Option<Self> {
+        pub fn new(_: async_channel::Sender<SystemEvent>, _: audio_core::Commands) -> Option<Self> {
             None
         }
         pub fn tray_available(&self) -> bool {
@@ -50,7 +48,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::audio::Command;
+    use audio_core::Command;
     use std::cell::RefCell;
     use windows::{
         Foundation::{TimeSpan, TypedEventHandler},
@@ -114,7 +112,7 @@ mod imp {
 
     pub fn reduce_motion() -> bool {
         #[cfg(feature = "qualification")]
-        if crate::audio::silent_qualification()
+        if audio_core::silent_qualification()
             && std::env::var_os("DEKZER_QUALIFY_REDUCED_MOTION").is_some()
         {
             return true;
@@ -301,7 +299,7 @@ mod imp {
         }
     }
     impl Media {
-        fn new(hwnd: HWND, tx: crate::audio::Commands) -> windows::core::Result<Self> {
+        fn new(hwnd: HWND, tx: audio_core::Commands) -> windows::core::Result<Self> {
             let interop = windows::core::factory::<
                 SystemMediaTransportControls,
                 ISystemMediaTransportControlsInterop,
@@ -345,7 +343,7 @@ mod imp {
             >::new(
                 move |_, args| {
                     let at = args.ok()?.RequestedPlaybackPosition()?.Duration as f64 / 10_000_000.;
-                    tx.send(Command::SeekTo(crate::audio::Seconds(at)))
+                    tx.send(Command::SeekTo(audio_core::Seconds(at)))
                         .map_err(|e| {
                             windows::core::Error::new(
                                 windows::Win32::Foundation::E_FAIL,
@@ -358,7 +356,7 @@ mod imp {
             Ok(media)
         }
         fn update(&mut self, now: Option<&NowPlaying>, s: &Status) -> windows::core::Result<()> {
-            use crate::audio::TransportState;
+            use audio_core::TransportState;
             let status = if s.track.is_none() {
                 MediaPlaybackStatus::Closed
             } else {
@@ -446,7 +444,7 @@ mod imp {
     impl System {
         pub fn new(
             events: async_channel::Sender<SystemEvent>,
-            transport: crate::audio::Commands,
+            transport: audio_core::Commands,
         ) -> Option<Self> {
             unsafe {
                 let instance = GetModuleHandleW(None).ok()?;

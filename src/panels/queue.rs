@@ -8,11 +8,11 @@
 //! never changes the sequence.
 use super::{Panel, PanelContent, PanelType, Services};
 use crate::{
-    audio::Command,
     player::{Player, PlayerEvent, reveal_items},
-    queue::{Entry, OccurrenceId, Queue, Repeat},
     theme::{materials, size},
 };
+use audio_core::Command;
+use audio_core::queue::{Entry, OccurrenceId, Queue, Repeat};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -555,7 +555,7 @@ mod tests {
             .map(|i| row_index(mode, &indices, i))
             .collect()
     }
-    use crate::queue::Queue;
+    use audio_core::queue::Queue;
     use library_core::library::Track;
 
     fn queue(n: usize, current: Option<usize>) -> Queue {

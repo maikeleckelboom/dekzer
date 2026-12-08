@@ -1,3 +1,15 @@
+//! Dekzer's audio engine, without an interface: the transport engine and the
+//! queue it plays, the output backend and its callback, routing, the shared
+//! clock, scrubbing, the captured output signal and its levels, and the
+//! verified source readers that waveform evidence and cue audio decode from.
+//! Kira and CPAL are private to this crate.
+pub mod capture;
+pub mod levels;
+pub mod queue;
+pub mod queue_edits;
+pub mod signal;
+pub mod waveform_source;
+
 use crate::queue::{OccurrenceId, Queue, Repeat, Selection};
 use anyhow::{Context, Result};
 use kira::{
@@ -23,16 +35,16 @@ use std::{
 
 mod clock;
 mod output;
-pub(crate) mod prepared;
+pub mod prepared;
 mod routing;
 
-pub(crate) use output::{ActiveOutput, Endpoint};
-pub(crate) use routing::{OutputPhase, OutputPolicy, OutputStatus};
+pub use output::{ActiveOutput, Endpoint};
+pub use routing::{OutputPhase, OutputPolicy, OutputStatus};
 
-pub(crate) use clock::Position as RendererPosition;
+pub use clock::Position as RendererPosition;
 pub use library_core::playback_reader::PlaybackReader;
 
-pub(crate) mod scrub;
+pub mod scrub;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub track: Option<Arc<Track>>,
@@ -59,20 +71,20 @@ pub struct Status {
     pub settled_preparation: u64,
     occurrence_revision: u64,
     seek_revision: u64,
-    pub(crate) presentation: Option<Presentation>,
-    pub(crate) scrub: Option<ScrubPosition>,
-    pub(crate) scrub_error: Option<(u64, String)>,
+    pub presentation: Option<Presentation>,
+    pub scrub: Option<ScrubPosition>,
+    pub scrub_error: Option<(u64, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ScrubPosition {
+pub struct ScrubPosition {
     pub id: u64,
     pub frame: f64,
     pub was_playing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlaybackIdentity {
+pub struct PlaybackIdentity {
     entry: OccurrenceId,
     occurrence: u64,
     seek: u64,
@@ -81,21 +93,21 @@ pub(crate) struct PlaybackIdentity {
 }
 
 impl PlaybackIdentity {
-    pub(crate) fn entry_id(self) -> OccurrenceId {
+    pub fn entry_id(self) -> OccurrenceId {
         self.entry
     }
 
-    pub(crate) fn same_occurrence(self, other: Self) -> bool {
+    pub fn same_occurrence(self, other: Self) -> bool {
         self.entry == other.entry && self.occurrence == other.occurrence
     }
 
-    pub(crate) fn same_queue_occurrence(self, other: Self) -> bool {
+    pub fn same_queue_occurrence(self, other: Self) -> bool {
         self.same_occurrence(other) && self.queue == other.queue
     }
 
     /// A queue occurrence preserves position across pause or output recovery.
     /// Adjacent CUE occurrences can also continue on the same physical voice.
-    pub(crate) fn continues(self, previous: Self) -> bool {
+    pub fn continues(self, previous: Self) -> bool {
         self.seek == previous.seek
             && (self.occurrence == previous.occurrence
                 || (self.voice.is_some() && self.voice == previous.voice))
@@ -103,7 +115,7 @@ impl PlaybackIdentity {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Presentation {
+pub struct Presentation {
     id: u64,
     origin: usize,
     limit: usize,
@@ -117,7 +129,7 @@ impl PartialEq for Presentation {
 }
 
 impl Presentation {
-    pub(crate) fn position(&self, at: Instant) -> Option<RendererPosition> {
+    pub fn position(&self, at: Instant) -> Option<RendererPosition> {
         let mut position = self.clock.position(at)?;
         position.frame = (position.frame + self.origin as f64).min(self.limit as f64);
         position.advancing &= position.frame < self.limit as f64;
@@ -126,7 +138,7 @@ impl Presentation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WaveSeekAnchor {
+pub struct WaveSeekAnchor {
     pub identity: PlaybackIdentity,
     pub source: Arc<library_core::timeline::Source>,
     pub playable: Range<usize>,
@@ -137,7 +149,7 @@ pub(crate) struct WaveSeekAnchor {
 /// program, not the queue, defines where a listener may go; the transport
 /// reconciles the queue only when the destination is committed.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ProgramSeek {
+pub struct ProgramSeek {
     /// Consecutive overview releases awaiting the same UI reconciliation.
     pub overview_series: Option<u64>,
     pub marker: Option<MarkerSeek>,
@@ -155,7 +167,7 @@ pub(crate) struct ProgramSeek {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MarkerSeek {
+pub struct MarkerSeek {
     pub identity: PlaybackIdentity,
     /// Captured before asynchronous media verification.
     pub preparation: u64,
@@ -164,7 +176,7 @@ pub(crate) struct MarkerSeek {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum CueAudio {
+pub enum CueAudio {
     Verified(library_core::store::markers::MarkerLease),
     Prepared(Arc<prepared::Region>),
 }
@@ -179,7 +191,7 @@ pub enum TransportState {
     Stopped,
 }
 impl Status {
-    pub(crate) fn playback_identity(&self) -> Option<PlaybackIdentity> {
+    pub fn playback_identity(&self) -> Option<PlaybackIdentity> {
         Some(PlaybackIdentity {
             entry: self.entry?,
             occurrence: self.occurrence_revision,
@@ -272,7 +284,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub(crate) fn queue_edit_label(&self) -> Option<&'static str> {
+    pub fn queue_edit_label(&self) -> Option<&'static str> {
         Some(match self {
             Self::PlayNext(_) => "Queue Next",
             Self::Enqueue(_) => "Add to Queue",
@@ -389,7 +401,7 @@ pub struct Commands {
     preparation: library_core::store::Ticket,
     pub play_request: library_core::store::Ticket,
     shutdown: Arc<Shutdown>,
-    pub(crate) scrub_control: Arc<scrub::Control>,
+    pub scrub_control: Arc<scrub::Control>,
     tx: mpsc::SyncSender<Slot>,
     tail: Arc<Mutex<std::sync::Weak<CommandSlot>>>,
     shared: Arc<Mutex<Shared>>,
@@ -401,11 +413,11 @@ struct Shutdown {
 }
 
 impl Commands {
-    pub(crate) fn preparation_revision(&self) -> u64 {
+    pub fn preparation_revision(&self) -> u64 {
         self.preparation.current()
     }
 
-    pub(crate) fn position_is_current(&self, identity: PlaybackIdentity, revision: u64) -> bool {
+    pub fn position_is_current(&self, identity: PlaybackIdentity, revision: u64) -> bool {
         self.preparation.is_current(revision)
             && self.shared.lock().unwrap().status.playback_identity() == Some(identity)
     }
@@ -577,7 +589,7 @@ impl Drop for Transport {
 }
 
 impl Transport {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(
         volume: f32,
         listening: Option<listening::Writer>,
@@ -723,7 +735,7 @@ impl Transport {
     pub fn send(&self, command: Command, entry: Option<OccurrenceId>) -> Result<()> {
         self.tx.send_for(command, entry)
     }
-    pub(crate) fn send_marker(&self, seek: Box<ProgramSeek>) -> Result<bool> {
+    pub fn send_marker(&self, seek: Box<ProgramSeek>) -> Result<bool> {
         let origin = seek.origin;
         Ok(self
             .tx
@@ -1177,7 +1189,7 @@ pub fn silent_qualification() -> bool {
     SILENT_QUALIFICATION.get().is_some()
 }
 
-#[cfg(any(test, feature = "qualification"))]
+#[cfg(any(test, feature = "test-support", feature = "qualification"))]
 pub fn qualify_silently() {
     SILENT_QUALIFICATION.get_or_init(|| ());
 }
@@ -1198,7 +1210,7 @@ fn contiguous(a: &Track, b: &Track) -> bool {
             .is_some_and(|(a, b)| a.sheet == b.sheet && a.end == Some(b.start))
 }
 
-pub(crate) fn scrub_run(
+pub fn scrub_run(
     queue: &Queue,
     source: &library_core::timeline::Source,
 ) -> Option<(Range<usize>, Range<usize>)> {
@@ -1229,7 +1241,7 @@ pub(crate) fn scrub_run(
 /// The authored chapters around the one spanning `playable` that continue
 /// each other in `source`, independent of the queue: their indices in
 /// `program` and the source frames they cover.
-pub(crate) fn program_run(
+pub fn program_run(
     program: &[Arc<Track>],
     source: &library_core::timeline::Source,
     playable: &Range<usize>,
@@ -2343,7 +2355,7 @@ impl Engine {
             let mut device = AudioManager::new(AudioManagerSettings {
                 backend_settings: output::OutputSettings {
                     signal: self.signal.clone(),
-                    silent: cfg!(test) || silent_qualification(),
+                    silent: cfg!(any(test, feature = "test-support")) || silent_qualification(),
                 },
                 ..Default::default()
             })

@@ -1,6 +1,7 @@
 use super::{History, Transforms, measured};
-use crate::{capture::BLOCK, spectral_history as spectral, spectrum::Speed, stereo_field as field};
+use crate::{spectral_history as spectral, spectrum::Speed, stereo_field as field};
 use async_channel::Sender;
+use audio_core::capture::BLOCK;
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering::Relaxed},

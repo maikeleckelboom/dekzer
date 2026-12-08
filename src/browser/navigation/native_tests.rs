@@ -27,7 +27,7 @@ fn delay_reveal(
 #[::core::prelude::v1::test]
 #[ignore = "requires a native Windows window"]
 fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
-    crate::audio::qualify_silently();
+    audio_core::qualify_silently();
     let music = tempfile::tempdir().unwrap();
     let first = Arc::new(Track::file(music.path().join("First").join("One.wav")));
     let second_folder = music.path().join("Second");
@@ -48,7 +48,7 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
                 .update(cx, |_, w, cx| {
                     let catalog = cx.new(|cx| Catalog::open(None, cx));
                     let folders = cx.new(Folders::new);
-                    let transport = Rc::new(crate::audio::Transport::new(0., None, None));
+                    let transport = Rc::new(audio_core::Transport::new(0., None, None));
                     let player = cx.new(|cx| {
                         Player::new(
                             0.,

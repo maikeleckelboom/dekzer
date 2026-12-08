@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum OutputPolicy {
+pub enum OutputPolicy {
     #[default]
     SystemDefault,
     Device {
@@ -20,7 +20,7 @@ pub(crate) enum OutputPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum OutputPhase {
+pub enum OutputPhase {
     #[default]
     Searching,
     Switching,
@@ -30,7 +30,7 @@ pub(crate) enum OutputPhase {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct OutputStatus {
+pub struct OutputStatus {
     pub policy: OutputPolicy,
     pub available: Vec<Endpoint>,
     pub active: Option<ActiveOutput>,

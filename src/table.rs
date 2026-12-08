@@ -10,7 +10,6 @@ mod thumbnails;
 mod transfer;
 use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
 use crate::{
-    audio::Command,
     catalog::{Catalog, Targets},
     collection::{Disc, Page},
     player::Player,
@@ -20,6 +19,7 @@ use crate::{
     },
     theme::materials,
 };
+use audio_core::Command;
 #[cfg(test)]
 use columns::resize_owner;
 pub(crate) use columns::{ColumnInteraction, TableColumns, browser_table, managed_table};
@@ -1097,7 +1097,7 @@ pub fn queue_targets(
     catalog: &Entity<Catalog>,
     player: &Entity<Player>,
     targets: Targets,
-    command: impl FnOnce(crate::queue::Selection) -> Command + 'static,
+    command: impl FnOnce(audio_core::queue::Selection) -> Command + 'static,
     cx: &mut App,
 ) {
     let intent = crate::editing::begin(cx);
@@ -3176,7 +3176,7 @@ impl TableDelegate for MusicTable {
         let send = {
             let (player, catalog) = (player.clone(), catalog.clone());
             move |targets: Targets,
-                  command: fn(crate::queue::Selection) -> Command,
+                  command: fn(audio_core::queue::Selection) -> Command,
                   cx: &mut App| {
                 queue_targets(&catalog, &player, targets, command, cx)
             }
