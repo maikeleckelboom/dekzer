@@ -1,21 +1,21 @@
 //! Queue edits operate on occurrence IDs. Playback position stays with the transport.
 use crate::{
-    queue::{Entry, Queue, Repeat},
+    queue::{Entry, OccurrenceId, Queue, Repeat},
     store::Direction,
 };
 use anyhow::{Result, ensure};
 use std::sync::Arc;
 
-type ShuffleOrder = Arc<Vec<u64>>;
+type ShuffleOrder = Arc<Vec<OccurrenceId>>;
 
 pub(crate) struct QueueChange {
-    left: Option<u64>,
-    right: Option<u64>,
+    left: Option<OccurrenceId>,
+    right: Option<OccurrenceId>,
     entries: (Vec<Entry>, Vec<Entry>),
     shuffle_order: Option<(ShuffleOrder, ShuffleOrder)>,
     repeat: (Repeat, Repeat),
     shuffle: (bool, bool),
-    active: Option<u64>,
+    active: Option<OccurrenceId>,
     history: (usize, usize),
     pub bytes: usize,
 }

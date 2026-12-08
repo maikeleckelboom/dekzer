@@ -210,7 +210,7 @@ fn scrub_renders_decoded_pcm_in_both_directions_and_reaches_silence() {
         control.clone(),
         WaveSeekAnchor {
             identity: PlaybackIdentity {
-                entry: 1,
+                entry: OccurrenceId::new(1),
                 occurrence: 1,
                 seek: 0,
                 voice: None,
@@ -499,7 +499,7 @@ fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
     engine
         .queue
         .replace([tracks[0].clone(), unrelated].into_iter().collect(), 0);
-    let ids: Vec<u64> = engine.queue.entries.iter().map(|e| e.id).collect();
+    let ids: Vec<OccurrenceId> = engine.queue.entries.iter().map(|e| e.id).collect();
     engine.select(Some(0), 0.5);
     engine.refresh_flags();
     let segment = &program.segments[0];
@@ -841,7 +841,7 @@ fn delayed_transport_fixture(
             cursor: 0,
             activity_at: start,
             segments: vec![CreditSegment {
-                id: 1,
+                id: OccurrenceId::new(1),
                 start: 0,
                 recording,
             }],
@@ -1188,12 +1188,12 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
         activity_at: i64::MIN,
         segments: vec![
             CreditSegment {
-                id: 1,
+                id: OccurrenceId::new(1),
                 start: 0,
                 recording: wrap(0),
             },
             CreditSegment {
-                id: 2,
+                id: OccurrenceId::new(2),
                 start: 35 * SECOND,
                 recording: wrap(1),
             },
@@ -1489,7 +1489,7 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
         status: Default::default(),
         queue: Default::default(),
     }));
-    shared.lock().unwrap().status.entry = Some(7);
+    shared.lock().unwrap().status.entry = Some(OccurrenceId::new(7));
     let (tx, rx) = Commands::channel(shared, 3);
     for n in 0..1000 {
         tx.send(Command::SeekTo(Seconds(f64::from(n)))).unwrap();
@@ -1508,8 +1508,8 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     };
     let seek = take();
     assert!(matches!(seek.command, Command::SeekTo(Seconds(999.))));
-    assert!(seek.applies_to(Some(7)));
-    assert!(!seek.applies_to(Some(8)));
+    assert!(seek.applies_to(Some(OccurrenceId::new(7))));
+    assert!(!seek.applies_to(Some(OccurrenceId::new(8))));
     assert!(matches!(take().command, Command::Stop));
     assert!(matches!(take().command, Command::Seek(Fraction(0.5))));
     assert!(rx.try_recv().is_err());

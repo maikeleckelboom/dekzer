@@ -11,7 +11,7 @@ use crate::{
     audio::Command,
     library::clock,
     player::{Player, PlayerEvent, reveal_items},
-    queue::{Entry, Queue, Repeat},
+    queue::{Entry, OccurrenceId, Queue, Repeat},
     theme::{materials, size},
 };
 use gpui_kit::{
@@ -69,7 +69,7 @@ pub static HISTORY: PanelType = PanelType {
 
 #[derive(Clone)]
 struct DraggedEntry {
-    id: u64,
+    id: OccurrenceId,
     title: SharedString,
 }
 impl Render for DraggedEntry {
@@ -106,7 +106,7 @@ pub struct Entries {
     mode: Mode,
     player: Entity<Player>,
     focus: FocusHandle,
-    selected: Option<u64>,
+    selected: Option<OccurrenceId>,
     scroll: UniformListScrollHandle,
     /// Whether rows have room for an artist beside the title, as of the
     /// panel's last layout. Otherwise the artist goes beneath it.
@@ -298,7 +298,7 @@ impl Entries {
             .text_color(m.text_faint)
             .child(duration);
         let row = h_flex()
-            .id(("entry", id))
+            .id(("entry", id.get()))
             .role(Role::ListBoxOption)
             .aria_selected(selected)
             .aria_label(title.clone())

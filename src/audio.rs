@@ -1,7 +1,7 @@
 use crate::{
     library::{DiscContext, Track},
     listening::{self, End},
-    queue::{Queue, Repeat, Selection},
+    queue::{OccurrenceId, Queue, Repeat, Selection},
 };
 use anyhow::{Context, Result};
 use kira::{
@@ -39,7 +39,7 @@ pub(crate) mod scrub;
 pub struct Status {
     pub track: Option<Arc<Track>>,
     /// The queue entry that is playing, which tells two copies of a track apart.
-    pub entry: Option<u64>,
+    pub entry: Option<OccurrenceId>,
     pub source_revision: Option<crate::cache::Stamp>,
     pub source_object: Option<crate::store::NativeFile>,
     pub position: f64,
@@ -53,7 +53,7 @@ pub struct Status {
     pub previous: bool,
     pub next: bool,
     pub error: Option<String>,
-    pub skipped: Option<(u64, String)>,
+    pub skipped: Option<(OccurrenceId, String)>,
     pub shuffle: bool,
     pub repeat: Repeat,
     pub queue_revision: u64,
@@ -75,7 +75,7 @@ pub(crate) struct ScrubPosition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlaybackIdentity {
-    entry: u64,
+    entry: OccurrenceId,
     occurrence: u64,
     seek: u64,
     voice: Option<u64>,
@@ -83,7 +83,7 @@ pub(crate) struct PlaybackIdentity {
 }
 
 impl PlaybackIdentity {
-    pub(crate) fn entry_id(self) -> u64 {
+    pub(crate) fn entry_id(self) -> OccurrenceId {
         self.entry
     }
 
@@ -144,7 +144,7 @@ pub(crate) struct ProgramSeek {
     pub overview_series: Option<u64>,
     pub marker: Option<MarkerSeek>,
     /// The queue entry that was active when the seek was requested.
-    pub origin: u64,
+    pub origin: OccurrenceId,
     /// Every chapter of the program in authored order.
     pub program: crate::library::TrackList,
     /// The destination's index in `program`.
@@ -246,13 +246,13 @@ pub enum Command {
     Volume(f32),
     SelectOutput(OutputPolicy),
     RetryOutput,
-    Jump(u64),
+    Jump(OccurrenceId),
     PlayNext(Selection),
     Enqueue(Selection),
-    Remove(Vec<u64>),
-    MoveUpcoming(u64, Option<u64>),
-    ScheduleNext(u64),
-    ContinueDisc(u64, crate::library::TrackList, DiscContext),
+    Remove(Vec<OccurrenceId>),
+    MoveUpcoming(OccurrenceId, Option<OccurrenceId>),
+    ScheduleNext(OccurrenceId),
+    ContinueDisc(OccurrenceId, crate::library::TrackList, DiscContext),
     ClearUpcoming,
     ClearHistory,
     Shuffle(bool),
@@ -330,9 +330,13 @@ type Slot = Arc<CommandSlot>;
 #[derive(PartialEq)]
 enum Coalescing {
     Output,
-    Volume(Option<u64>),
-    Seek(Option<u64>),
-    Program(Option<u64>, u64, crate::library::TrackList),
+    Volume(Option<OccurrenceId>),
+    Seek(Option<OccurrenceId>),
+    Program(
+        Option<OccurrenceId>,
+        OccurrenceId,
+        crate::library::TrackList,
+    ),
 }
 
 struct CommandSlot {
@@ -360,7 +364,7 @@ impl CommandSlot {
 struct Pending {
     preparation: u64,
     command: Command,
-    entry: Option<u64>,
+    entry: Option<OccurrenceId>,
 }
 impl Pending {
     fn coalescing(&self) -> Option<Coalescing> {
@@ -374,7 +378,7 @@ impl Pending {
             _ => return None,
         })
     }
-    fn applies_to(&self, entry: Option<u64>) -> bool {
+    fn applies_to(&self, entry: Option<OccurrenceId>) -> bool {
         !matches!(
             self.command,
             Command::Seek(_) | Command::SeekTo(_) | Command::SeekProgram(_)
@@ -471,7 +475,7 @@ impl Commands {
         let entry = self.shared.lock().unwrap().status.entry;
         self.send_for(command, entry)
     }
-    fn send_for(&self, command: Command, entry: Option<u64>) -> Result<()> {
+    fn send_for(&self, command: Command, entry: Option<OccurrenceId>) -> Result<()> {
         self.enqueue(command, entry, None).map(|_| ())
     }
     pub fn play_if_current(&self, command: Command, generation: u64) -> Result<bool> {
@@ -481,7 +485,7 @@ impl Commands {
     fn enqueue(
         &self,
         command: Command,
-        entry: Option<u64>,
+        entry: Option<OccurrenceId>,
         generation: Option<u64>,
     ) -> Result<Option<u64>> {
         let marker = match &command {
@@ -718,7 +722,7 @@ impl Transport {
             changed,
         }
     }
-    pub fn send(&self, command: Command, entry: Option<u64>) -> Result<()> {
+    pub fn send(&self, command: Command, entry: Option<OccurrenceId>) -> Result<()> {
         self.tx.send_for(command, entry)
     }
     pub(crate) fn send_marker(&self, seek: Box<ProgramSeek>) -> Result<bool> {
@@ -728,7 +732,7 @@ impl Transport {
             .enqueue(Command::SeekProgram(seek), Some(origin), None)?
             .is_some())
     }
-    pub fn send_overview_seek(&self, command: Command, entry: Option<u64>) -> Result<u64> {
+    pub fn send_overview_seek(&self, command: Command, entry: Option<OccurrenceId>) -> Result<u64> {
         self.tx
             .enqueue(command, entry, None)?
             .context("Overview seek was superseded")
@@ -753,7 +757,7 @@ impl Transport {
 /// A CUE chapter decoded by the running voice, and where it starts in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Chapter {
-    id: u64,
+    id: OccurrenceId,
     offset: f64,
 }
 
@@ -791,8 +795,8 @@ struct Engine {
     scrubbing: Option<ActiveScrub>,
     listening: Option<listening::Writer>,
     credit: Option<VoiceCredit>,
-    occurrence: Option<(u64, listening::Occurrence)>,
-    suppressed_entry: Option<u64>,
+    occurrence: Option<(OccurrenceId, listening::Occurrence)>,
+    suppressed_entry: Option<OccurrenceId>,
     pause_checkpoint: bool,
     queue: Queue,
     /// Consecutive chapters of one disc image share a decoder.
@@ -811,7 +815,7 @@ struct Engine {
     discarded_errors: u64,
     consecutive_failures: usize,
     retry_next: bool,
-    deferred_voice: Option<(u64, f64, Option<Tween>)>,
+    deferred_voice: Option<(OccurrenceId, f64, Option<Tween>)>,
     volume: f32,
     status: Status,
     voice_id: u64,
@@ -1154,7 +1158,7 @@ impl kira::sound::SoundData for ObservedData {
 }
 
 struct CreditSegment {
-    id: u64,
+    id: OccurrenceId,
     start: i64,
     recording: listening::Recording,
 }
@@ -1568,7 +1572,7 @@ impl Engine {
                     Ok((reader, start))
                 })
                 .with_context(|| SourceFailure(entry.track.title.clone()));
-            crate::diagnostics::stage(decoder_at, "voice_open_position", entry.id, 0);
+            crate::diagnostics::stage(decoder_at, "voice_open_position", entry.id.get(), 0);
             Some(prepared)
         } else {
             None
@@ -2297,7 +2301,7 @@ impl Engine {
             started,
             "wave_program_commit",
             seek.seconds.to_bits(),
-            self.status.entry.unwrap_or(0),
+            self.status.entry.map_or(0, OccurrenceId::get),
         );
         Ok(())
     }

@@ -95,9 +95,26 @@ impl<T: Into<Arc<Track>>> FromIterator<T> for Selection {
     }
 }
 
+/// One occurrence of a Track in the queue. The queue issues it, and never
+/// reuses it within that queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OccurrenceId(u64);
+
+impl OccurrenceId {
+    /// The raw value, for element identities and diagnostics.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+    #[cfg(test)]
+    pub(crate) const fn new(id: u64) -> Self {
+        Self(id)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
-    pub id: u64,
+    pub id: OccurrenceId,
     pub track: Arc<Track>,
     #[serde(default)]
     pub disc_context: DiscContext,
@@ -144,7 +161,7 @@ pub struct Queue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// The order of upcoming entries before shuffle was switched on.
-    pub(crate) unshuffled: Arc<Vec<u64>>,
+    pub(crate) unshuffled: Arc<Vec<OccurrenceId>>,
     next_id: u64,
     #[serde(skip)]
     pub revision: u64,
@@ -171,7 +188,7 @@ impl Queue {
                 && self
                     .entries
                     .iter()
-                    .all(|e| e.id > 0 && e.id <= self.next_id && ids.insert(e.id)),
+                    .all(|e| e.id.0 > 0 && e.id.0 <= self.next_id && ids.insert(e.id)),
             "Invalid queue entry identities"
         );
         anyhow::ensure!(
@@ -189,7 +206,7 @@ impl Queue {
     fn entry(&mut self, track: impl Into<Arc<Track>>) -> Entry {
         self.next_id += 1;
         Entry {
-            id: self.next_id,
+            id: OccurrenceId(self.next_id),
             track: track.into(),
             disc_context: DiscContext::Inferred,
             playlist_occurrence: None,
@@ -210,7 +227,7 @@ impl Queue {
     pub fn current_entry(&self) -> Option<&Entry> {
         self.entries.get(self.current?)
     }
-    pub fn index_of(&self, id: u64) -> Option<usize> {
+    pub fn index_of(&self, id: OccurrenceId) -> Option<usize> {
         self.entries.iter().position(|e| e.id == id)
     }
     /// The first entry that has not played yet.
@@ -244,11 +261,11 @@ impl Queue {
         self.touch();
     }
     /// Inserts tracks right after the current entry, in the order given.
-    pub fn play_next(&mut self, selection: &Selection) -> Vec<u64> {
+    pub fn play_next(&mut self, selection: &Selection) -> Vec<OccurrenceId> {
         let new = self.selection_entries(selection);
         self.insert_next(new)
     }
-    fn insert_next(&mut self, new: Vec<Entry>) -> Vec<u64> {
+    fn insert_next(&mut self, new: Vec<Entry>) -> Vec<OccurrenceId> {
         let at = self.upcoming_start().min(self.entries.len());
         let ids = new.iter().map(|e| e.id).collect::<Vec<_>>();
         Arc::make_mut(&mut self.entries).splice(at..at, new);
@@ -258,7 +275,7 @@ impl Queue {
         self.touch();
         ids
     }
-    pub fn add(&mut self, selection: &Selection) -> Vec<u64> {
+    pub fn add(&mut self, selection: &Selection) -> Vec<OccurrenceId> {
         let new = self.selection_entries(selection);
         let ids = new.iter().map(|e| e.id).collect::<Vec<_>>();
         Arc::make_mut(&mut self.entries).extend(new);
@@ -273,7 +290,7 @@ impl Queue {
     /// their relative order. A delayed action belongs to one exact occurrence.
     pub fn continue_disc(
         &mut self,
-        entry: u64,
+        entry: OccurrenceId,
         program: &[Arc<Track>],
         context: DiscContext,
     ) -> bool {
@@ -394,9 +411,9 @@ impl Queue {
     /// never removed: a queue edit cannot stop or replace the recording that
     /// is playing, and a stale request that names it is ignored. Returns
     /// whether anything was removed.
-    pub fn remove(&mut self, ids: &[u64]) -> bool {
+    pub fn remove(&mut self, ids: &[OccurrenceId]) -> bool {
         let active = self.current_entry().map(|e| e.id);
-        let removed = |id: u64| Some(id) != active && ids.contains(&id);
+        let removed = |id: OccurrenceId| Some(id) != active && ids.contains(&id);
         let history = self.history().iter().filter(|e| removed(e.id)).count();
         let before = self.entries.len();
         Arc::make_mut(&mut self.entries).retain(|e| !removed(e.id));
@@ -412,7 +429,7 @@ impl Queue {
         true
     }
     /// Reorders upcoming entries without crossing the current recording.
-    pub fn move_upcoming(&mut self, id: u64, before: Option<u64>) {
+    pub fn move_upcoming(&mut self, id: OccurrenceId, before: Option<OccurrenceId>) {
         let start = self.upcoming_start();
         let to = match before {
             Some(before) => {
@@ -431,7 +448,7 @@ impl Queue {
     }
 
     /// Promote an upcoming entry or schedule a fresh occurrence from History.
-    pub fn schedule_next(&mut self, id: u64) {
+    pub fn schedule_next(&mut self, id: OccurrenceId) {
         let Some(from) = self.index_of(id) else {
             return;
         };
@@ -590,7 +607,7 @@ mod tests {
         let mut q = Queue::default();
         let selection: Selection = program[1..4].iter().cloned().collect();
         q.replace(selection, 1);
-        let ids: Vec<u64> = q.entries.iter().map(|e| e.id).collect();
+        let ids: Vec<OccurrenceId> = q.entries.iter().map(|e| e.id).collect();
         let revision = q.revision;
         // Chapters 2–4 are queued around the active chapter 3.
         assert_eq!(q.program_destination(&program, 3), Some(2));
@@ -629,14 +646,14 @@ mod tests {
         q.add(&[file("a"), file("b")].into_iter().collect());
         q.set_shuffle(true);
         q.set_repeat(Repeat::All);
-        let before: Vec<u64> = q.entries.iter().map(|e| e.id).collect();
-        let upcoming: Vec<u64> = q.upcoming().iter().map(|e| e.id).collect();
+        let before: Vec<OccurrenceId> = q.entries.iter().map(|e| e.id).collect();
+        let upcoming: Vec<OccurrenceId> = q.upcoming().iter().map(|e| e.id).collect();
         let destination = q.program_destination(&program, 4).unwrap();
         assert_eq!(destination, 1);
         assert_eq!(q.entries[1].track.title, "cd 5");
         assert!(!before.contains(&q.entries[1].id));
         assert_eq!(q.entries[0].id, before[0]);
-        let after: Vec<u64> = q.entries[2..].iter().map(|e| e.id).collect();
+        let after: Vec<OccurrenceId> = q.entries[2..].iter().map(|e| e.id).collect();
         assert_eq!(after, upcoming, "unrelated entries keep identity and order");
         assert!(q.shuffle && q.repeat == Repeat::All);
         // Backward, from the newly active chapter: chapter 3 is now history and
@@ -795,7 +812,7 @@ mod tests {
             .collect(),
             1,
         );
-        let ids: Vec<u64> = q.entries.iter().map(|e| e.id).collect();
+        let ids: Vec<OccurrenceId> = q.entries.iter().map(|e| e.id).collect();
         let active = ids[1];
         let still_active = |q: &Queue| {
             assert_eq!(q.current_entry().map(|e| e.id), Some(active));

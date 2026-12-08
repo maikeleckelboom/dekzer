@@ -4,6 +4,7 @@ use crate::audio::{PlaybackIdentity, Presentation, WaveSeekAnchor};
 use crate::theme::Materials;
 use crate::{
     overview::{StripFrame, StripSurface, Surface},
+    queue::OccurrenceId,
     timeline::{Overview, Source},
 };
 use gpui_kit::component::menu::ContextMenuExt;
@@ -435,8 +436,10 @@ impl Player {
             self.view_trace
                 .switch
                 .set(Some((std::time::Instant::now(), full_cd)));
-            d.entry
-                .store(self.status.entry.unwrap_or(0), Ordering::Relaxed);
+            d.entry.store(
+                self.status.entry.map_or(0, OccurrenceId::get),
+                Ordering::Relaxed,
+            );
             d.chapter_ms
                 .store((self.status.position * 1000.) as u64, Ordering::Relaxed);
             if let Some((p, i)) = self.program.as_ref().zip(self.segment) {
@@ -918,8 +921,8 @@ impl Player {
         } else {
             "wave_compact_track"
         };
-        let entry = self.status.entry.unwrap_or(0);
-        let queue_entry = self.queue.current_entry().map_or(0, |entry| entry.id);
+        let entry = self.status.entry.map_or(0, OccurrenceId::get);
+        let queue_entry = self.queue.current_entry().map_or(0, |entry| entry.id.get());
         let queue_len = self.queue.entries.len() as u64;
         let queue_state = if self.status.playing {
             "wave_compact_playing"
