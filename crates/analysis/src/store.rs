@@ -1,7 +1,7 @@
 #[cfg(any(test, feature = "test-fixtures"))]
 use crate::Member;
 use crate::{Output, RequestId, Status, Target, target::path_bytes};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -125,7 +125,7 @@ pub(crate) fn submit(
     output: Output,
     membership: &dyn crate::LibraryMembership,
 ) -> Result<RequestId> {
-    ensure!(
+    anyhow::ensure!(
         !token.is_empty() && token.len() <= 1024,
         "Invalid request token"
     );
@@ -135,7 +135,7 @@ pub(crate) fn submit(
         [],
     )?;
     for member in members {
-        ensure!(
+        anyhow::ensure!(
             membership.admits(
                 crate::TrackKey {
                     catalog,
@@ -148,7 +148,7 @@ pub(crate) fn submit(
         );
         let job = job(&tx, &member.target, output)?;
         let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(track) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.track, job])?;
-        ensure!(
+        anyhow::ensure!(
             changed == 1,
             "Track has conflicting bindings in the request"
         );
@@ -163,7 +163,7 @@ pub(crate) fn submit(
     let id = if let Some((id, product, scope)) = existing {
         let matches: bool = tx.query_row("SELECT NOT EXISTS(SELECT track,job FROM incoming EXCEPT SELECT track,job FROM members WHERE request=?1)
            AND NOT EXISTS(SELECT track,job FROM members WHERE request=?1 EXCEPT SELECT track,job FROM incoming)", [id], |r|r.get(0))?;
-        ensure!(
+        anyhow::ensure!(
             product == output as i64
                 && scope == serde_json::to_string(&crate::Scope::BoundMembers)?
                 && matches,
