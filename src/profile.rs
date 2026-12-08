@@ -144,6 +144,17 @@ impl Profile {
 }
 
 pub fn location() -> Option<PathBuf> {
+    directory().map(|p| p.join("workspace-v1.json"))
+}
+
+/// The library database of this profile.
+pub fn library_database() -> Option<PathBuf> {
+    directory().map(|p| crate::store::Store::in_profile(&p))
+}
+
+/// The profile directory: `DEKZER_PROFILE_DIR`, or Dekzer's folder in local
+/// application data.
+pub fn directory() -> Option<PathBuf> {
     std::env::var_os("DEKZER_PROFILE_DIR")
         .map(PathBuf::from)
         .or_else(|| {
@@ -154,7 +165,6 @@ pub fn location() -> Option<PathBuf> {
             }
             std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Dekzer"))
         })
-        .map(|p| p.join("workspace-v1.json"))
 }
 /// Preserve an unreadable snapshot before starting a fresh workspace.
 pub fn restore(p: &Path) -> anyhow::Result<(Profile, Option<String>)> {

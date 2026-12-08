@@ -101,12 +101,8 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("Analysis arguments must be text"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let profile = crate::profile::location().context("No profile location")?;
-    execute(
-        profile.parent().context("Invalid profile location")?,
-        &args,
-        &mut io::stdout().lock(),
-    )
+    let profile = crate::profile::directory().context("No profile location")?;
+    execute(&profile, &args, &mut io::stdout().lock())
 }
 
 pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> Result<()> {

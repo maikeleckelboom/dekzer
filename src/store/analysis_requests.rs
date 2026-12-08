@@ -35,7 +35,7 @@ impl MembershipReader {
     fn check(&self, query: impl FnOnce(&Connection) -> Result<bool>) -> Result<bool> {
         let mut reader = self.reader.lock().unwrap();
         if reader.is_none() {
-            if !self.profile.join("library.sqlite3").try_exists()? {
+            if !super::Store::in_profile(&self.profile).try_exists()? {
                 return Ok(false);
             }
             *reader = Some(catalog(&self.profile)?.0);
@@ -123,7 +123,7 @@ pub(crate) fn playback_rows(
 
 fn catalog(profile: &Path) -> Result<(Connection, [u8; 16])> {
     let db = Connection::open_with_flags(
-        profile.join("library.sqlite3"),
+        super::Store::in_profile(profile),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .context("Open the existing library for analysis")?;

@@ -140,7 +140,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
         picture_sources = direct.picture_sources;
         (
             direct.scope,
-            crate::profile::location().map(|p| p.with_file_name("artwork-conventions.json")),
+            crate::profile::directory().map(|p| p.join("artwork-conventions.json")),
         )
     } else if mode == "catalog" {
         let member = disc_id(args.next())?;

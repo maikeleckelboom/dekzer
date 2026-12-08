@@ -313,8 +313,9 @@ impl Store {
         schema::catalog_instance(&self.db)
     }
 
-    pub fn location() -> Option<PathBuf> {
-        crate::profile::location().map(|p| p.with_file_name("library.sqlite3"))
+    /// The library database in a profile directory.
+    pub fn in_profile(profile: &Path) -> PathBuf {
+        profile.join("library.sqlite3")
     }
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {

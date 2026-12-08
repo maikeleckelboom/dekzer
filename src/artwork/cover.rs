@@ -147,7 +147,7 @@ impl Asset for CoverQuery {
 impl CoverQuery {
     async fn load_plan(self) -> Option<Arc<Plan>> {
         let _permit = DECODERS.acquire().await;
-        let database = Store::location();
+        let database = crate::profile::library_database();
         let store = database
             .as_deref()
             .and_then(|path| Store::open_inventory_reader(path).ok());

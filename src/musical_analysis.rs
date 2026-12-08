@@ -118,8 +118,7 @@ impl AnalysisHost {
     }
 
     pub fn install(cx: &mut App) {
-        let Some(profile) = crate::profile::location().and_then(|p| p.parent().map(Path::to_owned))
-        else {
+        let Some(profile) = crate::profile::directory() else {
             return;
         };
         let host = Self::new(profile);
@@ -180,7 +179,7 @@ impl AnalysisHost {
         use crate::store::analysis_requests;
         let c = self.coordinator()?;
         // A newly created profile need not have opened its library yet.
-        if !self.0.profile.join("library.sqlite3").is_file() {
+        if !crate::store::Store::in_profile(&self.0.profile).is_file() {
             return Ok(());
         }
         let catalog = analysis_requests::catalog_instance(&self.0.profile)?;

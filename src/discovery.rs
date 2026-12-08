@@ -53,8 +53,8 @@ impl Scanner {
                 .name(format!("dekzer-discovery-{i}"))
                 .spawn(move || {
                     while let Ok(job) = rx.recv_blocking() {
-                        let cache = crate::profile::location()
-                            .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
+                        let cache = crate::profile::directory()
+                            .and_then(|p| Cache::open(&p.join("Cache")).ok());
                         scan(
                             &job.path,
                             job.recursive,
@@ -421,8 +421,7 @@ pub(crate) fn tree_folder(
             notice: None,
         });
     };
-    let cache =
-        crate::profile::location().and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
+    let cache = crate::profile::directory().and_then(|p| Cache::open(&p.join("Cache")).ok());
     let (audio, sheets, claimed, paged) = match files {
         library::ListedFiles::All { audio, sheets } => (audio, sheets, HashSet::new(), false),
         library::ListedFiles::Page {

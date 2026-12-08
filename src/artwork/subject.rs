@@ -62,7 +62,7 @@ pub(crate) fn catalog_edition(
     picture_file: Option<i64>,
     active: &dyn Fn() -> bool,
 ) -> Result<Edition> {
-    let path = Store::location().context("The Library is unavailable")?;
+    let path = crate::profile::library_database().context("The Library is unavailable")?;
     let gallery = Gallery::open(&path, member, OwnerKind::Release, active)?;
     let gallery = match picture_file {
         Some(file) => gallery.with_pictures(file, active)?,
@@ -76,7 +76,7 @@ pub(crate) fn open(
     selected: Option<&Path>,
     active: &dyn Fn() -> bool,
 ) -> Result<Opened> {
-    let database = Store::location();
+    let database = crate::profile::library_database();
     let catalog = |member: AlbumId, title: Option<String>| -> Result<Opened> {
         Ok(Opened {
             subject: Subject::Catalog(member),

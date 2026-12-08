@@ -389,7 +389,7 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::open(Store::location(), cx)
+        Self::open(crate::profile::library_database(), cx)
     }
 
     pub(crate) fn open(path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {

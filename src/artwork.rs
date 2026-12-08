@@ -483,8 +483,8 @@ impl Thumbnail {
         let mut cache = match file {
             ThumbnailSource::External { .. }
             | ThumbnailSource::Pinned { .. }
-            | ThumbnailSource::GalleryPicture { .. } => crate::profile::location()
-                .and_then(|p| crate::cache::Cache::open(&p.with_file_name("Cache")).ok()),
+            | ThumbnailSource::GalleryPicture { .. } => crate::profile::directory()
+                .and_then(|p| crate::cache::Cache::open(&p.join("Cache")).ok()),
             _ => None,
         };
         let image = file.render(edge, &active, cache.as_mut())?;
@@ -517,7 +517,7 @@ pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool)
     if !active() {
         return info;
     }
-    let database = crate::store::Store::location();
+    let database = crate::profile::library_database();
     let Some((plan, source)) = cover::playing_plan(track, database.as_deref(), &active) else {
         return info;
     };
