@@ -1142,39 +1142,34 @@ impl Catalog {
             move |s, _| s.delete_playlist(id).map(|()| id),
         );
     }
-    pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        let Some(identities) = crate::artwork::identity::authority(cx) else {
-            cx.emit(CatalogEvent::Notice(
-                "The artwork store is unavailable.".into(),
-            ));
-            return;
-        };
-        let copy_identity = match identities.read(cx).reserve_copy(Subject::Playlist(id)) {
-            Ok(copy) => copy,
-            Err(error) => {
-                cx.emit(CatalogEvent::Notice(error.to_string()));
-                return;
-            }
-        };
+    /// Duplicates a playlist as one undoable edit. `copy` runs in the same
+    /// write once the copy's identity is known, so what it records commits
+    /// or rolls back with the playlist; `published` receives its result
+    /// after the catalog shows the copy.
+    pub fn duplicate_playlist<T: Send + 'static>(
+        &mut self,
+        id: PlaylistId,
+        copy: impl FnOnce(PlaylistId) -> anyhow::Result<T> + Send + 'static,
+        published: impl FnOnce(PlaylistId, T, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let intent = crate::editing::begin(cx);
         self.request(
             RequestKind::Edit,
             cx,
             move |s| {
-                let copy = s.reserve_playlist_copy(id)?;
-                let ((playlists, choice), delta) = s.capture_playlist(None, |s| {
-                    s.duplicate_playlist(id, copy)?;
+                let duplicate = s.reserve_playlist_copy(id)?;
+                let ((playlists, copied), delta) = s.capture_playlist(None, |s| {
+                    s.duplicate_playlist(id, duplicate)?;
                     let playlists = s.playlists()?;
-                    let choice = copy_identity(Subject::Playlist(copy))?;
-                    Ok((copy, (playlists, choice)))
+                    let copied = copy(duplicate)?;
+                    Ok((duplicate, (playlists, copied)))
                 })?;
-                Ok((copy, playlists, choice, delta))
+                Ok((duplicate, playlists, copied, delta))
             },
-            move |c, (copy, playlists, choice, delta), cx| {
+            move |c, (copy, playlists, copied, delta), cx| {
                 c.playlists = playlists;
-                identities.update(cx, |i, cx| {
-                    i.publish_copy(Subject::Playlist(copy), choice, cx)
-                });
+                published(copy, copied, cx);
                 if let Some(delta) = delta {
                     c.record_edit(
                         intent,

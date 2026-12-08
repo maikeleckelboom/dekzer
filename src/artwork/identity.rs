@@ -25,9 +25,15 @@ pub use library_core::identities::{
 };
 pub use tile::{browsing_tile, placeholder, radius, symbol_icon, tile, tint_color, unavailable};
 
-use crate::{artwork::ThumbnailSource, catalog::Catalog};
+use crate::{
+    artwork::ThumbnailSource,
+    catalog::{Catalog, CatalogEvent},
+};
 use gpui_kit::{prelude::*, *};
-use library_core::{identities::store::Prepared, store::Subject};
+use library_core::{
+    identities::store::Prepared,
+    store::{PlaylistId, Subject},
+};
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 use publication::Edit;
@@ -59,6 +65,33 @@ struct Authority(Entity<Identities>);
 impl Global for Authority {}
 
 /// The identity authority, once the workspace has created it.
+/// Duplicates a playlist together with its artwork identity, in one write
+/// and one undoable edit.
+pub fn duplicate_playlist(catalog: &Entity<Catalog>, id: PlaylistId, cx: &mut App) {
+    let notice = |message: String, cx: &mut App| {
+        catalog.update(cx, |_, cx| cx.emit(CatalogEvent::Notice(message)));
+    };
+    let Some(identities) = authority(cx) else {
+        return notice("The artwork store is unavailable.".into(), cx);
+    };
+    let copy_identity = match identities.read(cx).reserve_copy(Subject::Playlist(id)) {
+        Ok(copy) => copy,
+        Err(error) => return notice(error.to_string(), cx),
+    };
+    catalog.update(cx, |c, cx| {
+        c.duplicate_playlist(
+            id,
+            move |copy| copy_identity(Subject::Playlist(copy)),
+            move |copy, choice, cx| {
+                identities.update(cx, |i, cx| {
+                    i.publish_copy(Subject::Playlist(copy), choice, cx)
+                });
+            },
+            cx,
+        );
+    });
+}
+
 pub fn authority(cx: &App) -> Option<Entity<Identities>> {
     cx.try_global::<Authority>().map(|a| a.0.clone())
 }

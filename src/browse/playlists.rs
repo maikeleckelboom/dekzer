@@ -155,8 +155,9 @@ pub(crate) fn playlist_editing(
             .on_click(move |_, w, cx| Editor::open(Subject::Playlist(id), name.clone(), w, cx)),
     )
     .item(
-        PopupMenuItem::new("Duplicate")
-            .on_click(move |_, _, cx| duplicate.update(cx, |c, cx| c.duplicate_playlist(id, cx))),
+        PopupMenuItem::new("Duplicate").on_click(move |_, _, cx| {
+            crate::artwork::identity::duplicate_playlist(&duplicate, id, cx)
+        }),
     )
     .separator()
     .item(
