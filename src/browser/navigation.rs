@@ -127,7 +127,7 @@ impl Route {
                 _ => false,
             }
             && match (&self.location, &other.location) {
-                (Location::Folder(a), Location::Folder(b)) => crate::places::same_path(a, b),
+                (Location::Folder(a), Location::Folder(b)) => crate::store::same_path(a, b),
                 (
                     Location::Album {
                         root: ar, id: a, ..
@@ -164,7 +164,7 @@ impl Route {
         let mut hash = DefaultHasher::new();
         std::mem::discriminant(&self.location).hash(&mut hash);
         match &self.location {
-            Location::Folder(path) => crate::places::path_key(path).hash(&mut hash),
+            Location::Folder(path) => crate::store::path_key(path).hash(&mut hash),
             Location::Library(root) => root.hash(&mut hash),
             Location::Artwork { root, release } => {
                 root.hash(&mut hash);
@@ -183,9 +183,9 @@ impl Route {
             let (Page::Disc(id) | Page::Release(id)) = page;
             std::mem::discriminant(id).hash(&mut hash);
             match id {
-                DiscId::Cue(path) => crate::places::path_key(path).hash(&mut hash),
+                DiscId::Cue(path) => crate::store::path_key(path).hash(&mut hash),
                 DiscId::Album(path, title, number) => {
-                    crate::places::path_key(path).hash(&mut hash);
+                    crate::store::path_key(path).hash(&mut hash);
                     title.hash(&mut hash);
                     number.hash(&mut hash);
                 }
@@ -784,7 +784,7 @@ impl Browser {
                 let mut visit = SavedVisit::new(route.clone(), self.prefs.mode);
                 visit.root = place;
                 if matches!(&route.location, Location::Folder(path)
-                    if self.location.is_folder() && crate::places::same_path(path, &self.path))
+                    if self.location.is_folder() && crate::store::same_path(path, &self.path))
                 {
                     visit.subfolders = Some(self.subfolders);
                 }
@@ -818,7 +818,7 @@ impl Browser {
             Arrival::Row(key) => {
                 if self.subfolders
                     && self.page.is_some()
-                    && matches!(&visit.route.location, Location::Folder(path) if crate::places::same_path(path, &self.path))
+                    && matches!(&visit.route.location, Location::Folder(path) if crate::store::same_path(path, &self.path))
                     && matches!(key, RowKey::Disc(_) | RowKey::Release(_))
                 {
                     visit.subfolders = Some(true);
@@ -985,7 +985,7 @@ impl Browser {
                 .unwrap_or_else(|| self.prefs.includes_subfolders(&path));
             if (self.folder_ready || self.busy)
                 && self.location.is_folder()
-                && crate::places::same_path(&self.path, &path)
+                && crate::store::same_path(&self.path, &path)
                 && self.subfolders == recursive
                 && file.is_none()
                 && !admission_changed
@@ -1336,18 +1336,18 @@ impl Browser {
                         let sheet = self.alternate_sheet(&disc.sheet).unwrap_or(&disc.sheet);
                         (0..table.len()).find(|&i| {
                             table.track(i).is_some_and(|t| {
-                                crate::places::same_path(source, &t.source)
+                                crate::store::same_path(source, &t.source)
                                     && t.disc.as_ref().is_some_and(|d| {
                                         (disc.number, disc.start, disc.end)
                                             == (d.number, d.start, d.end)
-                                            && crate::places::same_path(sheet, &d.sheet)
+                                            && crate::store::same_path(sheet, &d.sheet)
                                     })
                             })
                         })
                     }
                     RowKey::Track(source, None) => (0..table.len()).find(|&i| {
                         table.track(i).is_some_and(|t| {
-                            t.disc.is_none() && crate::places::same_path(source, &t.source)
+                            t.disc.is_none() && crate::store::same_path(source, &t.source)
                         })
                     }),
                     RowKey::Disc(id) | RowKey::Release(id) => table.child_position(key, id),
@@ -1781,7 +1781,7 @@ impl Browser {
                                 .is_some_and(|release| release.key.same(shown))
                     }),
                     None => {
-                        crate::places::same_path(folder, &self.path)
+                        crate::store::same_path(folder, &self.path)
                             || (self.subfolders || mode == ViewMode::Tree)
                                 && library::within(folder, &self.path)
                     }

@@ -371,7 +371,7 @@ impl FolderScope {
             .chain(roots.filter(|root| library::within(folder, root)))
             .max_by_key(|root| root.as_os_str().len());
         if let Some(root) = known {
-            return (!crate::places::same_path(folder, root)).then(|| Self {
+            return (!crate::store::same_path(folder, root)).then(|| Self {
                 path: root.to_owned(),
                 release_only: false,
             });
@@ -448,7 +448,7 @@ impl Browser {
     pub(super) fn program_title(&self, route: &Route, compact: bool) -> Option<String> {
         let (id, kind) = route.program()?;
         match &route.location {
-            Location::Folder(path) if crate::places::same_path(path, &self.path) => {
+            Location::Folder(path) if crate::store::same_path(path, &self.path) => {
                 if let Some(node) = self.folder_sequence.physical_node(&id) {
                     return Some(node.label(kind, compact));
                 }
@@ -554,7 +554,7 @@ impl Browser {
     ) -> Result<ProgramSequence, BreadcrumbChoices> {
         Ok(match &route.location {
             Location::Folder(_) if self.busy => return Err(BreadcrumbChoices::Waiting),
-            Location::Folder(path) if crate::places::same_path(path, &self.path) => {
+            Location::Folder(path) if crate::store::same_path(path, &self.path) => {
                 let local = self.folder_sequence.physical_node(id);
                 // Preserve the projection that already defines this CD's
                 // release. Release-level siblings may use the wider traversal.
@@ -601,7 +601,7 @@ impl Browser {
                         n.stop
                             && id
                                 .folder()
-                                .is_some_and(|folder| crate::places::same_path(folder, &self.path))
+                                .is_some_and(|folder| crate::store::same_path(folder, &self.path))
                     })
                     .map(|n| &n.id)
             }
@@ -628,7 +628,7 @@ impl Browser {
             {
                 self.physical_sequence_disc()
                     .and_then(DiscId::folder)
-                    .filter(|folder| crate::places::same_path(folder, &self.path))
+                    .filter(|folder| crate::store::same_path(folder, &self.path))
                     .and_then(|folder| self.physical_scope(folder, cx))
             } else {
                 None
@@ -854,7 +854,7 @@ impl Browser {
     pub(super) fn sequence_arrival(&self, route: &Route) -> Arrival {
         match (&route.location, &route.page) {
             (Location::Folder(folder), Some(_)) => {
-                Arrival::Sequence(self.subfolders || !crate::places::same_path(folder, &self.path))
+                Arrival::Sequence(self.subfolders || !crate::store::same_path(folder, &self.path))
             }
             _ => Arrival::Regular,
         }

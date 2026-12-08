@@ -2175,3 +2175,16 @@ fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow
     assert_eq!(store.entries(playlist)?, vec![entries[1]]);
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn paths_compare_the_way_windows_compares_them() {
+    for (a, b) in [
+        (r"C:\Music\", "c:/music"),
+        (r"C:\Music\Live\..", r"C:\MUSIC"),
+        (r"D:\", "d:/"),
+    ] {
+        assert!(same_path(Path::new(a), Path::new(b)), "{a} and {b}");
+    }
+    assert!(!same_path(Path::new(r"C:\Music"), Path::new(r"C:\Musical")));
+}

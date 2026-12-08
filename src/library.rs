@@ -669,7 +669,7 @@ pub fn list_page(
         }
         if is_sheet(&p)
             || is_music_path(&p)
-            || explicit.is_some_and(|file| crate::places::same_path(file, &p))
+            || explicit.is_some_and(|file| crate::store::same_path(file, &p))
         {
             // A CUE and its image commonly have identical stems.
             files.offer(

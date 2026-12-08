@@ -5,6 +5,7 @@
 //! Known Folders and the drives present on this machine; the user may remove
 //! them, and "Restore Missing Default Places" brings them back without
 //! touching anything the user added.
+use crate::store::same_path;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -222,17 +223,6 @@ impl Place {
         }
         .name()
     }
-}
-
-pub fn same_path(a: &Path, b: &Path) -> bool {
-    path_key(a) == path_key(b)
-}
-
-pub(crate) fn path_key(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches(['\\', '/'])
-        .to_lowercase()
 }
 
 fn defaults() -> Vec<Place> {

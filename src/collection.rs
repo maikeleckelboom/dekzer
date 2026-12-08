@@ -139,9 +139,9 @@ impl DiscId {
     }
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Cue(a), Self::Cue(b)) => crate::places::same_path(a, b),
+            (Self::Cue(a), Self::Cue(b)) => crate::store::same_path(a, b),
             (Self::Album(a, title, number), Self::Album(b, other_title, other_number)) => {
-                title == other_title && number == other_number && crate::places::same_path(a, b)
+                title == other_title && number == other_number && crate::store::same_path(a, b)
             }
             _ => self == other,
         }

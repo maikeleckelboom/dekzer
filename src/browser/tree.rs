@@ -1464,7 +1464,7 @@ fn indexed_contents(
                 );
                 contents.push(Node::release(release, path.to_owned()));
             }
-            Shelf::Disc(disc) if crate::places::same_path(&disc.folder, path) => {
+            Shelf::Disc(disc) if crate::store::same_path(&disc.folder, path) => {
                 contents.push(Node::disc(disc, path.to_owned()));
             }
             _ => {}

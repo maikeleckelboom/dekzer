@@ -1925,7 +1925,7 @@ impl Browser {
                 self.equivalent_sheets
                     .iter()
                     .find_map(|(alias, canonical)| {
-                        crate::places::same_path(alias, sheet).then_some(canonical)
+                        crate::store::same_path(alias, sheet).then_some(canonical)
                     })
             })
             .map(PathBuf::as_path)
@@ -1937,10 +1937,10 @@ impl Browser {
             .find(|t| match request {
                 Reveal::Select(path) | Reveal::Play(path, _) => {
                     let path = self.alternate_sheet(path).unwrap_or(path);
-                    crate::places::same_path(&t.source, path)
+                    crate::store::same_path(&t.source, path)
                         || t.disc
                             .as_ref()
-                            .is_some_and(|d| crate::places::same_path(&d.sheet, path))
+                            .is_some_and(|d| crate::store::same_path(&d.sheet, path))
                 }
             })
             .cloned();

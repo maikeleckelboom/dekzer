@@ -23,7 +23,7 @@ fn folder_lineage(base: &Path, folder: &Path, root: Option<RootId>) -> Option<Ve
     }
     let mut lineage = Vec::new();
     for ancestor in folder.ancestors() {
-        if crate::places::same_path(base, ancestor) {
+        if crate::store::same_path(base, ancestor) {
             lineage.reverse();
             return Some(lineage);
         }

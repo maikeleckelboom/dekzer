@@ -284,13 +284,13 @@ fn scan_into(
         if let Some(file) = explicit
             && file
                 .parent()
-                .is_some_and(|parent| crate::places::same_path(path, parent))
+                .is_some_and(|parent| crate::store::same_path(path, parent))
             && !media_core::is_music_path(file)
             && !library::is_sheet(file)
             && !folder
                 .tracks
                 .iter()
-                .any(|t| crate::places::same_path(&t.source, file))
+                .any(|t| crate::store::same_path(&t.source, file))
         {
             match crate::library::probe_explicit(file, alive) {
                 Ok(_) => folder.tracks.push(Track::file(file.to_owned())),

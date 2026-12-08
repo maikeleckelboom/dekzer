@@ -117,7 +117,7 @@ fn folder_choices(selected: PathBuf) -> Option<Vec<BreadcrumbChoice>> {
         // A hidden folder can still be opened by its address.
         if !folders
             .iter()
-            .any(|p| crate::places::same_path(p, &selected))
+            .any(|p| crate::store::same_path(p, &selected))
             && selected.is_dir()
         {
             folders.push(selected.clone());
@@ -128,7 +128,7 @@ fn folder_choices(selected: PathBuf) -> Option<Vec<BreadcrumbChoice>> {
                 .into_iter()
                 .map(|path| {
                     let label = folder_label(&path);
-                    let current = crate::places::same_path(&path, &selected);
+                    let current = crate::store::same_path(&path, &selected);
                     choice(path, label, current)
                 })
                 .collect(),
@@ -138,7 +138,7 @@ fn folder_choices(selected: PathBuf) -> Option<Vec<BreadcrumbChoice>> {
     let mut volumes: Vec<_> = crate::places::drives()
         .into_iter()
         .map(|(path, label)| {
-            let current = crate::places::same_path(&path, &selected)
+            let current = crate::store::same_path(&path, &selected)
                 || disk_letter(&path).is_some_and(|letter| disk_letter(&selected) == Some(letter));
             current_listed |= current;
             choice(path, label, current)

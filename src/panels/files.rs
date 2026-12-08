@@ -15,7 +15,8 @@ use crate::{
     assets::FileIcon,
     catalog::Catalog,
     folders::{ExpansionChanged, Folders},
-    places::{Known, Origin, Places, PlacesState, same_path},
+    places::{Known, Origin, Places, PlacesState},
+    store::same_path,
     theme::materials,
 };
 use gpui_kit::{

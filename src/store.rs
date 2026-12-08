@@ -135,6 +135,11 @@ pub fn path_key(path: &Path) -> String {
     }
 }
 
+/// Whether two paths name the same file, by [`path_key`].
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
 pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

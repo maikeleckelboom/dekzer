@@ -227,7 +227,7 @@ impl Plan {
                 .iter()
                 .filter(|role| {
                     role.pin.picture_source.as_deref().is_some_and(|source| {
-                        source == path || crate::places::same_path(source, path)
+                        source == path || crate::store::same_path(source, path)
                     })
                 })
                 .cloned()
