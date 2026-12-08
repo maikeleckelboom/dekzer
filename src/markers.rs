@@ -144,3 +144,9 @@ impl Overlay {
         });
     }
 }
+
+/// A cue's time as minutes, seconds and milliseconds.
+pub(crate) fn timestamp(nanos: u64) -> String {
+    let ms = nanos / 1_000_000 + u64::from(nanos % 1_000_000 >= 500_000);
+    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}

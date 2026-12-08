@@ -2,15 +2,19 @@
 //! them, over the player's Track or Full CD snapshot. A cue starts on press.
 //! Edits open in a sheet below the cues, so every cue stays playable while
 //! one is edited.
-use super::{
-    editor::{Form, action_button, timestamp},
-    *,
-};
+mod editor;
+
+use crate::markers::timestamp;
+use crate::playback::player::markers::Position;
+use crate::playback::player::markers::*;
+use crate::playback::player::{Player, PlayerEvent};
 use crate::{
     ui::header,
     ui::theme::{Materials, materials, size},
     workspace::panels::{Instances, Panel, PanelContent, PanelRequest, PanelType},
 };
+pub(crate) use editor::bind_keys;
+use editor::{Form, action_button};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Selectable, Sizable,
@@ -19,7 +23,10 @@ use gpui_kit::component::{
     menu::ContextMenuExt,
     v_flex,
 };
+use gpui_kit::{component::Disableable, prelude::*, *};
 use library_core::store::markers::automatic_name;
+use library_core::store::markers::{MarkerEdit, ProgramMarkers, ProjectedMarker};
+use std::ops::Range;
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 pub(crate) static TYPE: PanelType = PanelType {
@@ -983,10 +990,10 @@ impl Render for CuePoints {
         let (Some(program), Some(scope), Some(snapshot)) = (p.program.clone(), scope, snapshot)
         else {
             self.crossing = None;
-            let message = if p.markers.store.is_none() {
+            let message = if !p.markers.storage_available() {
                 Some("Cue point storage unavailable.".into())
             } else {
-                p.markers.error.clone().or_else(|| p.unavailable.clone())
+                p.markers.error().cloned().or_else(|| p.unavailable.clone())
             };
             return match message {
                 Some(message) => root.child(note(message)),

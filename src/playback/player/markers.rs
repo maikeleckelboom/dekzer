@@ -5,7 +5,7 @@ use crate::markers::{CueStyle, Overlay, cue_at};
 use audio_core::{Commands, PlaybackIdentity};
 use gpui_kit::{
     component::{
-        Disableable, h_flex,
+        h_flex,
         menu::{PopupMenu, PopupMenuItem},
     },
     prelude::*,
@@ -18,12 +18,7 @@ use library_core::store::{
 use library_core::timeline::Program;
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
-mod editor;
-mod panel;
-pub(crate) use editor::bind_keys;
-pub(crate) use panel::{TYPE, edit_in_panel};
-
-pub(super) struct Markers {
+pub(crate) struct Markers {
     store: Option<Handle>,
     preparer: Option<Handle>,
     readiness: Ticket,
@@ -78,6 +73,16 @@ struct PreparedCue {
 }
 
 impl Markers {
+    /// Whether cue points can be read and written at all.
+    pub(crate) fn storage_available(&self) -> bool {
+        self.store.is_some()
+    }
+
+    /// Why the program's cue points could not be read, if they could not.
+    pub(crate) fn error(&self) -> Option<&String> {
+        self.error.as_ref()
+    }
+
     pub(super) fn new(catalog: &Entity<Catalog>, cx: &mut Context<Player>) -> Self {
         cx.subscribe(catalog, |player, _, event, cx| {
             if matches!(event, CatalogEvent::Content | CatalogEvent::SourcesMoved(_)) {
@@ -160,15 +165,15 @@ pub(crate) struct Position {
 
 #[derive(Clone)]
 pub(crate) struct MarkerContext {
-    generation: u64,
-    ticket: Ticket,
+    pub(crate) generation: u64,
+    pub(crate) ticket: Ticket,
     transport: Commands,
     preparation: u64,
-    identity: PlaybackIdentity,
+    pub(crate) identity: PlaybackIdentity,
 }
 
 impl MarkerContext {
-    fn current(&self) -> bool {
+    pub(crate) fn current(&self) -> bool {
         self.ticket.is_current(self.generation)
             && self
                 .transport
@@ -176,7 +181,7 @@ impl MarkerContext {
     }
 }
 
-fn row_range(snapshot: &ProgramMarkers, segments: Range<usize>) -> Range<usize> {
+pub(crate) fn row_range(snapshot: &ProgramMarkers, segments: Range<usize>) -> Range<usize> {
     snapshot
         .markers
         .partition_point(|m| m.segment < segments.start)
@@ -420,7 +425,11 @@ impl Player {
                 .as_ref()
                 .map_or(0, |p| p.segments[row.segment].time.start)
         };
-        format!("{} · {}", row.name(), editor::timestamp(row.time - start))
+        format!(
+            "{} · {}",
+            row.name(),
+            crate::markers::timestamp(row.time - start)
+        )
     }
 
     pub(super) fn strip_cue(&self, position: Point<Pixels>) -> Option<&ProjectedMarker> {
@@ -471,7 +480,7 @@ impl Player {
         }
     }
 
-    fn marker_scope(&self) -> Option<Range<usize>> {
+    pub(crate) fn marker_scope(&self) -> Option<Range<usize>> {
         let i = self.segment?;
         Some(if self.disc_view() {
             0..self.program.as_ref()?.segments.len()
@@ -682,7 +691,11 @@ impl Player {
         })
     }
 
-    fn adjacent_marker(&self, scope: Range<usize>, next: bool) -> Option<&ProjectedMarker> {
+    pub(crate) fn adjacent_marker(
+        &self,
+        scope: Range<usize>,
+        next: bool,
+    ) -> Option<&ProjectedMarker> {
         let here = self.marker_playhead()?;
         let at = self.program.as_ref()?.segments[here.segment].at(here.frame);
         let snapshot = self.program_markers()?;

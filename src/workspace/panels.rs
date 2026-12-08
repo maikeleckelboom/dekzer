@@ -21,6 +21,7 @@
 //! creates, places, closes, saves and restores it without knowing the type.
 pub(crate) mod artwork;
 pub mod browser;
+pub(crate) mod cue_points;
 pub mod files;
 mod instruments;
 pub mod library;
@@ -123,7 +124,7 @@ pub static TYPES: &[&PanelType] = &[
     &listening::HISTORY,
     &listening::STATISTICS,
     &waveform::TYPE,
-    &crate::playback::player::markers::TYPE,
+    &cue_points::TYPE,
     &artwork::TYPE,
     &spectrum::TYPE,
     &instruments::SPECTROGRAM,

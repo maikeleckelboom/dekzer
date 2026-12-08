@@ -95,7 +95,7 @@ gpui_kit::actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    crate::playback::player::markers::bind_keys(cx);
+    crate::workspace::panels::cue_points::bind_keys(cx);
     output::bind_keys(cx);
     settings::bind_keys(cx);
     cx.bind_keys([
@@ -530,8 +530,9 @@ impl Shell {
                 PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
-                    let pane = s.open_panel(&crate::playback::player::markers::TYPE, None, w, cx);
-                    crate::playback::player::markers::edit_in_panel(
+                    let pane =
+                        s.open_panel(&crate::workspace::panels::cue_points::TYPE, None, w, cx);
+                    crate::workspace::panels::cue_points::edit_in_panel(
                         &pane,
                         at.clone(),
                         row.clone(),
@@ -540,7 +541,7 @@ impl Shell {
                     );
                 }
                 PlayerEvent::ShowCuePoints => {
-                    s.open_panel(&crate::playback::player::markers::TYPE, None, w, cx);
+                    s.open_panel(&crate::workspace::panels::cue_points::TYPE, None, w, cx);
                 }
                 PlayerEvent::Notice(text) => {
                     crate::editing::notify(w, text.clone(), cx);

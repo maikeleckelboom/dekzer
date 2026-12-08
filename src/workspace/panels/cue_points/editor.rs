@@ -1,5 +1,6 @@
 //! The cue editor sheet. Keep the captured row and draft until the write succeeds.
 use super::*;
+use crate::markers::timestamp;
 use gpui_kit::component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -51,11 +52,6 @@ pub(super) fn action_button(
 
 /// Minute counts remain unbounded on long sets. Only explicit time edits
 /// take the millisecond-to-frame path.
-pub(super) fn timestamp(nanos: u64) -> String {
-    let ms = nanos / 1_000_000 + u64::from(nanos % 1_000_000 >= 500_000);
-    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
-}
-
 fn time_frame(text: &str, frames: &Range<usize>, rate: u32) -> Option<usize> {
     let (minutes, rest) = text.trim().split_once(':')?;
     let (seconds, fraction) = rest.split_once('.').unwrap_or((rest, ""));

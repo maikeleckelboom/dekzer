@@ -407,7 +407,7 @@ impl Player {
             }
         }
     }
-    pub(super) fn overview(&self) -> Option<Overview> {
+    pub(crate) fn overview(&self) -> Option<Overview> {
         let track = self.status.track.as_deref()?;
         let mut scope = Overview::for_track(track, self.program.as_deref())?;
         scope.enabled &= self.segment.is_some();
@@ -416,7 +416,7 @@ impl Player {
     fn full_cd_available(&self) -> bool {
         self.overview().is_some_and(|overview| overview.enabled)
     }
-    pub(super) fn disc_view(&self) -> bool {
+    pub(crate) fn disc_view(&self) -> bool {
         self.full_cd && self.full_cd_available()
     }
     pub(crate) fn set_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
