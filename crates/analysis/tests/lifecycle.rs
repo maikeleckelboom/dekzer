@@ -1,5 +1,7 @@
 #[path = "lifecycle/dependencies.rs"]
 mod dependencies;
+#[path = "lifecycle/golden_products.rs"]
+mod golden_products;
 #[path = "lifecycle/regional_retention.rs"]
 mod regional_retention;
 
