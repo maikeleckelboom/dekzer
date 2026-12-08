@@ -2,7 +2,7 @@
 //! owns its zoom and may hold a separate position for inspection.
 use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
-    player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
+    playback::player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
     ui::theme::materials,
     waveform::overview::{self, Surface, Texture, Viewport},
     waveform::waveform_detail::{Coverage, View},
@@ -74,7 +74,7 @@ struct MotionState {
     presented: Vec<WeakEntity<Waveform>>,
     spare: Vec<WeakEntity<Waveform>>,
     /// The compact waveform waiting for the next frame.
-    strip: Option<WeakEntity<crate::player::WaveStrip>>,
+    strip: Option<WeakEntity<crate::playback::player::WaveStrip>>,
     armed: bool,
 }
 
@@ -123,7 +123,7 @@ impl Motion {
     /// with every deck that moves.
     pub(crate) fn request_strip(
         &self,
-        strip: WeakEntity<crate::player::WaveStrip>,
+        strip: WeakEntity<crate::playback::player::WaveStrip>,
         window: &mut Window,
     ) {
         self.0.borrow_mut().strip = Some(strip);
@@ -403,9 +403,9 @@ struct Waveform {
     focus: FocusHandle,
     layout: Rc<Cell<Option<Layout>>>,
     displayed: Rc<RefCell<Option<Displayed>>>,
-    cues: crate::player::markers::CueLayer,
-    cue_hover: crate::player::markers::CueHover,
-    inspection_locator: Rc<RefCell<crate::player::cursor::Locator>>,
+    cues: crate::playback::player::markers::CueLayer,
+    cue_hover: crate::playback::player::markers::CueHover,
+    inspection_locator: Rc<RefCell<crate::playback::player::cursor::Locator>>,
     position: DeckPosition,
     coverage: Option<&'static str>,
     evidence_pending: bool,
@@ -529,7 +529,7 @@ impl Waveform {
         &self,
         pointer: Point<Pixels>,
         cx: &App,
-    ) -> Option<crate::player::markers::Position> {
+    ) -> Option<crate::playback::player::markers::Position> {
         let displayed = self.displayed.borrow();
         let shown = displayed.as_ref()?;
         let p = self.player.read(cx);
@@ -559,7 +559,7 @@ impl Waveform {
             return None;
         }
         let marks = p.marker_overlay(None)?;
-        crate::player::markers::cue_at(
+        crate::playback::player::markers::cue_at(
             marks.rows(),
             shown.layout.bounds,
             shown.layout.axis,
@@ -1248,7 +1248,7 @@ impl Render for Waveform {
                                 return;
                             }
                             if let Some(fraction) = locator {
-                                crate::player::cursor::paint_locator(
+                                crate::playback::player::cursor::paint_locator(
                                     bounds,
                                     fraction,
                                     axis.vertical(),

@@ -9,7 +9,7 @@ use crate::{
     browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
     collection::{ReleaseLayout, ViewMode, ViewPrefs},
     location::LocationBar,
-    player::Player,
+    playback::player::Player,
     table::{Layouts, queue_targets},
     ui::theme::{materials, size},
 };
@@ -399,7 +399,9 @@ fn browser_menu(
         menu.item(
             PopupMenuItem::new("Continue This CD").on_click(move |_, _, cx| {
                 player.update(cx, |_, cx| {
-                    cx.emit(crate::player::PlayerEvent::ContinueCd(entry.clone()))
+                    cx.emit(crate::playback::player::PlayerEvent::ContinueCd(
+                        entry.clone(),
+                    ))
                 })
             }),
         )
@@ -1315,7 +1317,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use crate::collection::Disc;
-        use crate::playback_indicator::AncestorPlayback;
+        use crate::playback::playback_indicator::AncestorPlayback;
         let table = self.table.read(cx);
         let delegate = table.delegate();
         let bytes = delegate.page_source_bytes;

@@ -8,11 +8,13 @@ mod playback;
 pub(crate) mod release_list;
 mod thumbnails;
 mod transfer;
-use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP};
+use crate::playback::playback_indicator::{
+    AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP,
+};
 use crate::{
     catalog::{Catalog, Targets},
     collection::{Disc, Page},
-    player::Player,
+    playback::player::Player,
     shell::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
         RateTwo, ToggleLike,
@@ -1107,7 +1109,7 @@ pub fn queue_targets(
     cx.spawn(async move |cx| match selection.await {
         Ok(selection) if !selection.tracks.is_empty() => player.update(cx, |p, cx| {
             if let Err(e) = p.resolved_command(command(selection), intent, None, cx) {
-                cx.emit(crate::player::PlayerEvent::Notice(e.to_string()));
+                cx.emit(crate::playback::player::PlayerEvent::Notice(e.to_string()));
             }
         }),
         result => catalog.update(cx, |_, cx| {

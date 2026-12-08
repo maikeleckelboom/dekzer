@@ -4,7 +4,7 @@
 //! Both drive the same transport as the window, through the application, so
 //! there is one playback state. The tray lives on a hidden window owned by the
 //! interface thread; GPUI's message loop dispatches its messages.
-use crate::player::NowPlaying;
+use crate::playback::player::NowPlaying;
 use audio_core::Status;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

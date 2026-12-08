@@ -8,7 +8,7 @@
 //! never changes the sequence.
 use super::{Panel, PanelContent, PanelType, Services};
 use crate::{
-    player::{Player, PlayerEvent, reveal_items},
+    playback::player::{Player, PlayerEvent, reveal_items},
     ui::theme::{materials, size},
 };
 use audio_core::Command;

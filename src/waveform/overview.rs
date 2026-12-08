@@ -72,7 +72,7 @@ impl Surface {
 #[derive(Clone, Default)]
 pub(crate) struct StripSurface {
     texture: Texture,
-    pub cues: crate::player::markers::CueLayer,
+    pub cues: crate::playback::player::markers::CueLayer,
     pub detail: Option<Rc<crate::waveform::waveform_detail::View>>,
 }
 

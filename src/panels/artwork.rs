@@ -9,7 +9,7 @@ pub(crate) mod viewer;
 use super::{Instances, PanelContent, PanelType, Services};
 use crate::{
     artwork::subject::{Request, Subject},
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
 };
 use gpui_kit::{prelude::*, *};
 use serde::{Deserialize, Serialize};

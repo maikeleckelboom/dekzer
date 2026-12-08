@@ -1,5 +1,7 @@
 use super::*;
-use crate::playback_indicator::{AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot};
+use crate::playback::playback_indicator::{
+    AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot,
+};
 use crate::{
     panels::Router,
     table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
@@ -58,14 +60,14 @@ pub(crate) struct TreeTable {
     browser: WeakEntity<Browser>,
     pub(crate) router: Option<Entity<Router>>,
     catalog: Entity<Catalog>,
-    player: Entity<crate::player::Player>,
+    player: Entity<crate::playback::player::Player>,
 }
 
 impl TreeTable {
     pub(crate) fn new(
         browser: WeakEntity<Browser>,
         catalog: Entity<Catalog>,
-        player: Entity<crate::player::Player>,
+        player: Entity<crate::playback::player::Player>,
     ) -> Self {
         Self {
             tree: Tree::default(),

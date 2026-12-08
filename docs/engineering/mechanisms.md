@@ -432,5 +432,5 @@ Any failure along the way is reported, not discarded.
 
 Long-lived `cx.spawn` loops that update a `WeakEntity` and exit when the
 update fails (for example the player's transport listener in
-[`src/player.rs`](../../src/player.rs)) may be detached. Request tasks are
+[`src/playback/player.rs`](../../src/playback/player.rs)) may be detached. Request tasks are
 always stored by the state that awaits them.

@@ -12,7 +12,7 @@ use crate::{
     artwork::identity::{self, Editor},
     browser::{Location, ViewChanged},
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
-    player::Player,
+    playback::player::Player,
     table::{playlist_target, queue_targets},
     ui::theme::materials,
 };

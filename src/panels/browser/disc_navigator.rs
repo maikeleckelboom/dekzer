@@ -17,7 +17,7 @@
 use crate::{
     browser::{Browser, DiscChoice},
     collection::Disc,
-    playback_indicator::{AncestorPlayback, Playback},
+    playback::playback_indicator::{AncestorPlayback, Playback},
     ui::theme::{Materials, materials, size},
 };
 use gpui_kit::{

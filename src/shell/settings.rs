@@ -167,7 +167,7 @@ impl SettingsView {
         crate::ui::theme::preferences(&mut registry, cx, move |cx| {
             let _ = shell.update(cx, |s, cx| s.schedule_save(cx));
         });
-        crate::player::preferences(&self.player, &mut registry);
+        crate::playback::player::preferences(&self.player, &mut registry);
 
         let output = self.output.clone();
         registry.add(

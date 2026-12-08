@@ -2,7 +2,7 @@
 use super::{PanelContent, PanelType, Router, Services};
 use crate::{
     catalog::CatalogEvent,
-    player::Player,
+    playback::player::Player,
     ui::theme::{materials, size},
 };
 use audio_core::Command;
@@ -69,7 +69,9 @@ fn erase(player: &Entity<Player>, row: Option<i64>, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Ok(Err(error)) = result.recv().await {
             player.update(cx, |_, cx| {
-                cx.emit(crate::player::PlayerEvent::Notice(error.to_string()))
+                cx.emit(crate::playback::player::PlayerEvent::Notice(
+                    error.to_string(),
+                ))
             });
         }
     })

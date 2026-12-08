@@ -7,7 +7,7 @@ use crate::{
     catalog::{Catalog, CatalogEvent},
     collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
     folders::{Folders, TreeReveal},
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
     table::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,

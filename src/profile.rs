@@ -64,7 +64,7 @@ pub struct Profile {
     pub output: audio_core::OutputPolicy,
     pub full_cd: bool,
     /// Whether the player shows a seek slider or the overview waveform.
-    pub timeline: crate::player::Timeline,
+    pub timeline: crate::playback::player::Timeline,
     /// The dock layout, with every panel instance's own state. A layout with
     /// another version is replaced by the default layout.
     pub layout: Option<DockAreaState>,
@@ -352,15 +352,18 @@ mod tests {
     fn the_player_timeline_defaults_to_the_slider_and_round_trips() {
         // Profiles from before the choice existed open with the slider.
         let earlier: Profile = serde_json::from_value(serde_json::json!({"volume": 0.4})).unwrap();
-        assert_eq!(earlier.timeline, crate::player::Timeline::Slider);
+        assert_eq!(earlier.timeline, crate::playback::player::Timeline::Slider);
         let p = Profile {
-            timeline: crate::player::Timeline::Waveform,
+            timeline: crate::playback::player::Timeline::Waveform,
             ..Default::default()
         };
         let saved = serde_json::to_value(&p).unwrap();
         assert_eq!(saved["timeline"], "waveform");
         let restored: Profile = serde_json::from_value(saved).unwrap();
-        assert_eq!(restored.timeline, crate::player::Timeline::Waveform);
+        assert_eq!(
+            restored.timeline,
+            crate::playback::player::Timeline::Waveform
+        );
     }
     #[test]
     fn earlier_cover_choices_are_saved_unchanged_until_adopted() {

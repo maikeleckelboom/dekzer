@@ -28,7 +28,7 @@ use crate::{
         files::{Files, FilesChanged},
     },
     platform::system::{System, SystemEvent},
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
     profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     table::Layouts,
     ui::theme::materials,
@@ -103,7 +103,7 @@ gpui_kit::actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    crate::player::markers::bind_keys(cx);
+    crate::playback::player::markers::bind_keys(cx);
     output::bind_keys(cx);
     settings::bind_keys(cx);
     cx.bind_keys([
@@ -203,7 +203,7 @@ const LAYOUT_VERSION: usize = 4;
 /// change. The player adds its controls; with the seek slider it is as tall
 /// as its controls alone.
 const OVERVIEW_HEIGHT: f32 = 76.;
-const OVERVIEW_MIN: f32 = crate::player::OVERVIEW_MIN_HEIGHT;
+const OVERVIEW_MIN: f32 = crate::playback::player::OVERVIEW_MIN_HEIGHT;
 const OVERVIEW_MAX: f32 = 176.;
 const LEADING_WIDTH: f32 = 232.;
 const TRAILING_WIDTH: f32 = 300.;
@@ -538,11 +538,17 @@ impl Shell {
                 PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
-                    let pane = s.open_panel(&crate::player::markers::TYPE, None, w, cx);
-                    crate::player::markers::edit_in_panel(&pane, at.clone(), row.clone(), w, cx);
+                    let pane = s.open_panel(&crate::playback::player::markers::TYPE, None, w, cx);
+                    crate::playback::player::markers::edit_in_panel(
+                        &pane,
+                        at.clone(),
+                        row.clone(),
+                        w,
+                        cx,
+                    );
                 }
                 PlayerEvent::ShowCuePoints => {
-                    s.open_panel(&crate::player::markers::TYPE, None, w, cx);
+                    s.open_panel(&crate::playback::player::markers::TYPE, None, w, cx);
                 }
                 PlayerEvent::Notice(text) => {
                     crate::editing::notify(w, text.clone(), cx);
@@ -2016,8 +2022,8 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let resizable =
-            self.services.player.read(cx).presented_timeline() == crate::player::Timeline::Waveform;
+        let resizable = self.services.player.read(cx).presented_timeline()
+            == crate::playback::player::Timeline::Waveform;
         let player_height = self
             .services
             .player

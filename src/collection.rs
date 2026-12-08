@@ -1,6 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
-use crate::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
+use crate::playback::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
 use crate::ui::facts::Facts;
 use crate::{
     artwork::{

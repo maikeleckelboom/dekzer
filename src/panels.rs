@@ -36,7 +36,7 @@ use crate::{
     browser::{Browser, Location},
     catalog::Catalog,
     collection::ViewPrefs,
-    player::Player,
+    playback::player::Player,
     table::Layouts,
 };
 use gpui_kit::{
@@ -130,7 +130,7 @@ pub static TYPES: &[&PanelType] = &[
     &listening::HISTORY,
     &listening::STATISTICS,
     &waveform::TYPE,
-    &crate::player::markers::TYPE,
+    &crate::playback::player::markers::TYPE,
     &artwork::TYPE,
     &spectrum::TYPE,
     &instruments::SPECTROGRAM,

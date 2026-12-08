@@ -5,7 +5,7 @@ use crate::instruments::spectrum::Style;
 use crate::{
     instruments::spectrum::*,
     instruments::spectrum_worker,
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
     ui::theme::materials,
 };
 use gpui_kit::{

@@ -25,8 +25,7 @@ mod musical_analysis;
 mod panels;
 mod places;
 mod platform;
-mod playback_indicator;
-mod player;
+mod playback;
 mod profile;
 #[cfg(all(windows, feature = "qualification"))]
 pub mod qualification;

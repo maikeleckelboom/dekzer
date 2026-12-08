@@ -1,7 +1,7 @@
 use crate::{
     analysis::{Analysis, Shape, Update},
     artwork,
-    playback_indicator::{Playback, PlaybackIndicator},
+    playback::playback_indicator::{Playback, PlaybackIndicator},
     ui::theme::materials,
 };
 use audio_core::queue::{Queue, Repeat};
@@ -511,10 +511,13 @@ impl Player {
         Playback::of(&self.status)
     }
     pub fn playback_glyph(&self) -> Div {
-        PlaybackIndicator::glyph(&self.indicator, crate::playback_indicator::SLOT)
+        PlaybackIndicator::glyph(&self.indicator, crate::playback::playback_indicator::SLOT)
     }
     pub(crate) fn playback_icon(&self) -> Div {
-        PlaybackIndicator::glyph(&self.indicator, crate::playback_indicator::ICON_SLOT)
+        PlaybackIndicator::glyph(
+            &self.indicator,
+            crate::playback::playback_indicator::ICON_SLOT,
+        )
     }
     pub fn playing_entry(&self) -> Option<&audio_core::queue::Entry> {
         self.queue

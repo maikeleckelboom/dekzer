@@ -4,7 +4,7 @@ use crate::{
     instruments::spectrum::{Mode, Range, Speed},
     instruments::spectrum_worker::{Delivery, Request, Subscription as Feed},
     instruments::stereo_field as field,
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
     ui::theme::materials,
 };
 use gpui_kit::{

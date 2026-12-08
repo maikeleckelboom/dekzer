@@ -1941,7 +1941,7 @@ mod native_tests;
 /// for when no open browser lists that CD.
 pub fn continue_cd(
     catalog: &Entity<Catalog>,
-    player: &Entity<crate::player::Player>,
+    player: &Entity<crate::playback::player::Player>,
     request: audio_core::queue::Entry,
     cx: &mut App,
 ) {
@@ -1980,7 +1980,9 @@ pub fn continue_cd(
                         Some(generation),
                         cx,
                     ) {
-                        cx.emit(crate::player::PlayerEvent::Notice(error.to_string()));
+                        cx.emit(crate::playback::player::PlayerEvent::Notice(
+                            error.to_string(),
+                        ));
                     }
                 });
             }

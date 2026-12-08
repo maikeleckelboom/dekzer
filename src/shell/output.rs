@@ -1,6 +1,6 @@
 use super::Shell;
 use crate::{
-    player::{Player, PlayerEvent},
+    playback::player::{Player, PlayerEvent},
     ui::theme::{materials, size},
 };
 use audio_core::{Command, Endpoint, OutputPhase, OutputPolicy, TransportState};
