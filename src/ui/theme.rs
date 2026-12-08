@@ -183,6 +183,10 @@ pub mod size {
     pub const ICON: f32 = 16.;
     pub const ICON_SMALL: f32 = 14.;
 
+    /// The text inset on either side of a tab label. Sidebar rows start at
+    /// the same edge.
+    pub const TAB_X: f32 = 14.;
+
     // Horizontal spacing. Columns and alignment edges stay put at every
     // density.
     /// The horizontal inset of panel content from its edges.

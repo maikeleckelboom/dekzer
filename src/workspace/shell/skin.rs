@@ -10,8 +10,9 @@ use super::{
 use crate::{
     browse::table::DraggedTracks,
     ui::header::HeaderContext,
+    ui::nav::DraggedFolder,
     ui::theme::materials,
-    workspace::panels::{Panel, PanelRequest, nav::DraggedFolder},
+    workspace::panels::{Panel, PanelRequest},
 };
 use gpui_kit::{
     assets::IconName,
@@ -43,8 +44,7 @@ use std::{
 const DWELL: Duration = Duration::from_millis(550);
 const PREVIEW_HEIGHT: f32 = 28.;
 const ADD_PANEL_WIDTH: f32 = 26.;
-/// The text inset on either side of a tab label.
-pub const TAB_X: f32 = 14.;
+use crate::ui::theme::size::TAB_X;
 const TAB_GAP: f32 = 8.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_END: f32 = 6.;

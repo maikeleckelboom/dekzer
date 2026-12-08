@@ -5,12 +5,10 @@
 //! The Places, their availability and the folder tree are shared state in
 //! [`Files`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
-use super::{
-    PanelContent, PanelType, Services,
-    nav::{DraggedFolder, INDENT},
-};
+use super::{PanelContent, PanelType, Services};
 use crate::browse::router::{Destination, Router, RouterEvent};
 use crate::ui::disclosure::{Disclosure, VirtualFocus};
+use crate::ui::nav::{DraggedFolder, INDENT};
 
 use crate::{
     browse::folders::{ExpansionChanged, Folders},

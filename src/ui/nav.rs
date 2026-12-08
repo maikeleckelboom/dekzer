@@ -55,7 +55,7 @@ pub const ART: f32 = 28.;
 const ICON_GAP: f32 = 10.;
 /// The sidebar's leading edge. Sheet labels, section headings and every
 /// row's leading column start here.
-pub const EDGE: f32 = crate::workspace::shell::skin::TAB_X;
+pub const EDGE: f32 = crate::ui::theme::size::TAB_X;
 
 /// Section headings: smaller and stronger than the rows they introduce,
 /// sitting close to their first row and well clear of the section above.

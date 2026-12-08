@@ -26,7 +26,6 @@ pub mod files;
 mod instruments;
 pub mod library;
 pub(crate) mod listening;
-pub mod nav;
 pub(crate) mod preparation;
 pub mod queue;
 pub mod spectrum;

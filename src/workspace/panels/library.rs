@@ -4,11 +4,9 @@
 //! A folder dragged here from Files is added to the library as a
 //! collection: it is indexed where it is, never moved or copied. Tracks
 //! dropped on a playlist are added to it as new entries.
-use super::{
-    PanelContent, PanelType, Services,
-    nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row},
-};
+use super::{PanelContent, PanelType, Services};
 use crate::browse::router::{Destination, Router};
+use crate::ui::nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row};
 use crate::{
     artwork::identity::{self, Editor},
     browse::browser::ViewChanged,
@@ -93,7 +91,7 @@ impl Item {
 struct SidebarDrag(Item, SharedString);
 impl Render for SidebarDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        super::nav::chip(self.1.clone(), cx)
+        crate::ui::nav::chip(self.1.clone(), cx)
     }
 }
 /// A sidebar order a drop or a move produces.

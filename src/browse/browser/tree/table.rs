@@ -7,7 +7,7 @@ use crate::{
     browse::table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
     ui::theme::materials,
 };
-use crate::{ui::disclosure::Disclosure, workspace::panels::nav::INDENT};
+use crate::{ui::disclosure::Disclosure, ui::nav::INDENT};
 use gpui_kit::{
     assets::IconName,
     component::{

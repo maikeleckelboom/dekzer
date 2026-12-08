@@ -74,7 +74,7 @@ struct DraggedEntry {
 }
 impl Render for DraggedEntry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        super::nav::chip(self.title.clone(), cx)
+        crate::ui::nav::chip(self.title.clone(), cx)
     }
 }
 
