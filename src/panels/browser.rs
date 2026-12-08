@@ -30,6 +30,8 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+mod disc_navigator;
+
 gpui_kit::actions!(music_browser, [ToggleSingleColumn]);
 
 pub static TYPE: PanelType = PanelType {
@@ -1295,6 +1297,7 @@ impl Browser {
     /// and year, and what it holds, then its play actions. A release of
     /// several CDs adds its disc navigator, the whole release and each of
     /// its CDs, so a release and its CDs read as one place with a scope.
+    /// Without `navigator` it is left out, to measure the rest.
     ///
     /// With `side`, the identity is a column `width` wide beside the tracks,
     /// its artwork `side` logical pixels square, or left out at zero to
@@ -1304,6 +1307,7 @@ impl Browser {
         &self,
         width: Pixels,
         side: Option<f32>,
+        navigator: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1519,22 +1523,20 @@ impl Browser {
             .line_height(px(16.))
             .text_color(m.text_faint)
             .font_features(crate::theme::number_features());
+        // The CDs follow what the release is, so the scope stays in view
+        // beside the tracks while they scroll, and leads them above.
+        let navigator = navigator
+            .then(|| self.disc_navigator(width - 2. * size::INSET, window, cx))
+            .flatten();
         let content = if side {
-            // The CDs are chosen at the head of the tracks, beside this.
             v_flex()
                 .w_full()
                 .when(edge > 0., |d| d.child(artwork))
                 .child(info.pt(px(if edge > 0. { 20. } else { 0. })))
                 .child(actions.pt(px(16.)))
                 .child(facts.pt(px(20.)))
+                .children(navigator.map(|navigator| navigator.mt(px(20.))))
         } else {
-            // Above the tracks the CDs are chosen just before them, where
-            // their titles begin.
-            let navigator = self.disc_navigator(&m, cx).map(|navigator| {
-                div()
-                    .pl(px(crate::table::LISTING_TITLE_X - size::INSET))
-                    .child(navigator)
-            });
             // Beside the artwork while the actions fit there in one row;
             // in a narrower page they and the facts run beneath it, the
             // full width of the page, rather than crowding the title.
@@ -1578,12 +1580,12 @@ impl Browser {
                 .children(navigator)
         };
         // Beside the tracks the column ends with room to scroll past its
-        // last choice. Above them, a release's first CD divider brings its
-        // own space.
+        // last choice. Above them, the space before a release's first CD
+        // heading is the section break a later CD's heading brings.
         let bottom = if side {
             crate::theme::metrics().section
         } else if discs.len() > 1 {
-            size::GAP / 2.
+            size::GAP / 2. + crate::table::LISTING_DIVIDER - crate::table::LISTING_FIRST_DIVIDER
         } else {
             size::INSET
         };
@@ -1598,72 +1600,11 @@ impl Browser {
     }
 
     /// What leads the tracks beside the identity column: the content origin
-    /// the artwork shares, then, for a release of several CDs, their
-    /// navigator. It scrolls with the tracks, so the first track or CD
-    /// choice starts level with the artwork and nothing stays pinned above
-    /// the list.
-    pub(crate) fn tracks_lead(&self, cx: &mut Context<Self>) -> AnyElement {
-        let m = *materials(cx);
-        let several = self.table.read(cx).delegate().page_discs.len() > 1;
-        let navigator = self.disc_navigator(&m, cx).map(|navigator| {
-            // A release's first CD heading brings its own space.
-            div()
-                .pl(px(crate::table::LISTING_TITLE_X))
-                .pb(px(if several { size::GAP / 2. } else { size::INSET }))
-                .child(navigator)
-        });
-        v_flex()
-            .w_full()
-            .pt(px(size::INSET))
-            .children(navigator)
-            .into_any_element()
-    }
-
-    /// The whole release and each of its CDs, as one row of scope choices
-    /// beneath the play actions. Choosing one opens it, as the breadcrumb
-    /// would. A CD's subtitle is its tooltip, and the extent line names it
-    /// while the CD is shown.
-    pub(crate) fn disc_navigator(
-        &self,
-        m: &crate::theme::Materials,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let choices = self.disc_choices();
-        if choices.is_empty() {
-            return None;
-        }
-        let browser = cx.weak_entity();
-        let count = choices.len() - 1;
-        let items = choices.into_iter().enumerate().map(|(i, choice)| {
-            let label = choice.label();
-            let spoken = match (choice.number, choice.subtitle.is_empty()) {
-                (None, _) => format!("All {count} CDs"),
-                (Some(_), true) => label.clone(),
-                (Some(_), false) => format!("{label}, {}", choice.subtitle),
-            };
-            let browser = browser.clone();
-            let route = choice.route.clone();
-            super::header::scope_choice(("disc-choice", i), label, choice.current, m)
-                .accessibility_label(spoken)
-                .tab_stop(true)
-                .when(!choice.subtitle.is_empty(), |b| b.tooltip(choice.subtitle))
-                .on_click(move |_, w, cx| {
-                    let route = route.clone();
-                    let _ = browser.update(cx, |b, cx| b.open_disc_choice(route, w, cx));
-                })
-        });
-        // Each choice's padding stands outside the identity's edge, so the
-        // first label starts where the title does.
-        Some(
-            h_flex()
-                .id("disc-navigator")
-                .flex_wrap()
-                .role(Role::Group)
-                .aria_label("CDs")
-                .ml(px(-super::header::SCOPE_PADDING))
-                .children(items)
-                .into_any_element(),
-        )
+    /// the artwork shares, so the first track or CD heading starts level
+    /// with the artwork. It scrolls with the tracks, and nothing stays
+    /// pinned above the list.
+    pub(crate) fn tracks_lead(&self) -> AnyElement {
+        div().w_full().pt(px(size::INSET)).into_any_element()
     }
 }
 

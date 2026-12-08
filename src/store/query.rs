@@ -326,6 +326,9 @@ pub struct Listing {
     pub page_albums: Option<Vec<AlbumRow>>,
     /// Bytes in distinct source files across the complete disc or release page.
     pub page_source_bytes: Option<u64>,
+    /// Every disc of the release a disc page belongs to, in authored order,
+    /// for its disc navigator. A release page lists them already.
+    pub release_albums: Option<Vec<AlbumRow>>,
     /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
@@ -641,6 +644,13 @@ impl Store {
                 )?
                 .map(u64::try_from)
                 .transpose()?;
+        }
+        // One indexed look-up of the few discs that share this disc's release.
+        if let Scope::Album(id) = query.scope {
+            let release = self.release_contents(id)?;
+            if release.discs.len() > 1 {
+                listing.release_albums = Some(self.album_rows(Albums::Release(&release), "")?);
+            }
         }
         snapshot.commit()?;
         Ok((listing, sections))

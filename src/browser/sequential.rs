@@ -50,6 +50,8 @@ pub(super) fn program_label(
 pub(crate) struct DiscChoice {
     /// The CD's number, or `None` for the whole release.
     pub number: Option<u32>,
+    /// The CD, or `None` for the whole release.
+    pub disc: Option<DiscId>,
     /// What the CD adds to the release title, such as `Filthy Kicks`.
     pub subtitle: String,
     pub route: Route,
@@ -267,6 +269,7 @@ impl Sequence {
         }
         let mut choices = vec![DiscChoice {
             number: None,
+            disc: None,
             subtitle: String::new(),
             route: first.route(SequenceKind::Release, root, folder)?,
             current: current.is_none(),
@@ -275,6 +278,7 @@ impl Sequence {
             let member = node.membership.as_deref()?;
             choices.push(DiscChoice {
                 number: Some(member.number),
+                disc: Some(node.id.clone()),
                 subtitle: member.subtitle.clone(),
                 route: node.route(SequenceKind::Disc, root, folder)?,
                 current: current.is_some_and(|id| node.id.same(id)),
@@ -512,6 +516,19 @@ impl Browser {
             choice.route.shelf.clone_from(&self.shelf_origin);
         }
         choices
+    }
+
+    /// The CD `id` a disc navigator choice names, as the page, its release
+    /// or the folder already holds it.
+    pub(crate) fn choice_disc(&self, id: &DiscId, cx: &App) -> Option<Arc<Disc>> {
+        let delegate = self.table.read(cx).delegate();
+        delegate
+            .release_discs
+            .iter()
+            .chain(delegate.page_discs.iter())
+            .chain(self.programs.iter())
+            .find(|disc| disc.id.same(id))
+            .cloned()
     }
 
     /// Opens a place the disc navigator offers, as the breadcrumb would.

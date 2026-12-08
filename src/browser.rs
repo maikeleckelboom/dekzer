@@ -29,7 +29,7 @@ use gpui_kit::{
 pub use navigation::continue_cd;
 use navigation::{Arrival, History, Pending};
 pub(crate) use navigation::{Route, SavedVisit};
-pub(crate) use sequential::SequenceKind;
+pub(crate) use sequential::{DiscChoice, SequenceKind};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -1248,6 +1248,7 @@ impl Browser {
             t.delegate_mut()
                 .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;
+            t.delegate_mut().release_discs = Arc::default();
             t.delegate_mut().page_source_bytes = None;
             t.delegate_mut().folder_page = self.page.clone();
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {

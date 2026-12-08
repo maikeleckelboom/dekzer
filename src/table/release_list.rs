@@ -138,12 +138,14 @@ struct Introduction {
     density: crate::theme::Density,
     /// The introduction leading the list, or nothing beside a column.
     height: Pixels,
-    /// The identity column without its artwork, which takes what remains.
+    /// The identity column without its artwork and its CDs. The artwork
+    /// takes what remains; the CDs follow it, and the column scrolls.
     side_rest: Pixels,
     discs: Arc<[Arc<Disc>]>,
     membership: Option<Arc<crate::collection::Membership>>,
-    /// The disc navigator's choices and which is current.
-    scope: Vec<(Option<u32>, bool)>,
+    /// The disc navigator's choices, which is current and which have
+    /// authored titles.
+    scope: Vec<(Option<u32>, bool, bool)>,
 }
 
 struct ItemSizes {
@@ -156,7 +158,7 @@ struct ItemSizes {
 impl MusicTable {
     fn release_row_height(&self, row: usize) -> f32 {
         if self.header(row).is_some() {
-            LISTING_DIVIDER
+            divider_height(row)
         } else {
             self.row_height
         }
@@ -186,7 +188,7 @@ impl MusicTable {
         let mut sizes = vec![size(px(0.), px(self.row_height)); count + 1];
         sizes[0].height = height;
         for section in self.rows.sections.0.iter() {
-            sizes[section.header + 1].height = px(LISTING_DIVIDER);
+            sizes[section.header + 1].height = px(divider_height(section.header));
         }
         if count == 0 {
             sizes.push(size(px(0.), px(EMPTY_HEIGHT)));
@@ -203,9 +205,25 @@ impl MusicTable {
 
     fn release_row_top(&self, row: usize) -> f32 {
         let dividers = self.rows.sections.preceding(row);
+        let first = if dividers > 0 && self.header(0).is_some() {
+            LISTING_DIVIDER - LISTING_FIRST_DIVIDER
+        } else {
+            0.
+        };
         self.intro_height()
             + (row - dividers) as f32 * self.row_height
             + dividers as f32 * LISTING_DIVIDER
+            - first
+    }
+}
+
+/// A CD divider's height at `row`: the first leaves its section break to
+/// what leads the list.
+fn divider_height(row: usize) -> f32 {
+    if row == 0 {
+        LISTING_FIRST_DIVIDER
+    } else {
+        LISTING_DIVIDER
     }
 }
 
@@ -312,7 +330,7 @@ fn surface_at(
     let scope: Vec<_> = browser
         .disc_choices()
         .iter()
-        .map(|c| (c.number, c.current))
+        .map(|c| (c.number, c.current, !c.subtitle.is_empty()))
         .collect();
     let d = table.read(cx).delegate();
     let scroll = d.scroll.clone();
@@ -331,25 +349,29 @@ fn surface_at(
                 && s.scope == scope
         })
         .map(|s| (s.height, s.side_rest));
-    let measure =
-        |width: Pixels, art: Option<f32>, window: &mut Window, cx: &mut Context<Browser>| {
-            browser
-                .release_identity(width, art, window, cx)
-                .map_or(px(1.), |mut intro| {
-                    intro
-                        .layout_as_root(
-                            size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
-                            window,
-                            cx,
-                        )
-                        .height
-                })
-        };
-    // Beside the tracks the identity is its own column: the list starts
-    // with the shared content origin and, for several CDs, their navigator.
+    let measure = |width: Pixels,
+                   art: Option<f32>,
+                   navigator: bool,
+                   window: &mut Window,
+                   cx: &mut Context<Browser>| {
+        browser
+            .release_identity(width, art, navigator, window, cx)
+            .map_or(px(1.), |mut intro| {
+                intro
+                    .layout_as_root(
+                        size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                        window,
+                        cx,
+                    )
+                    .height
+            })
+    };
+    // Beside the tracks the identity is its own column, ending with the
+    // CDs, and the list starts with the shared content origin. Above the
+    // tracks the CDs come just before them.
     let (height, side_rest) = measured.unwrap_or_else(|| match side {
         Some(side) => {
-            let mut lead = browser.tracks_lead(cx);
+            let mut lead = browser.tracks_lead();
             let lead = lead
                 .layout_as_root(
                     size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
@@ -357,9 +379,9 @@ fn surface_at(
                     cx,
                 )
                 .height;
-            (lead, measure(side, Some(0.), window, cx))
+            (lead, measure(side, Some(0.), false, window, cx))
         }
-        None => (measure(width, None, window, cx), px(0.)),
+        None => (measure(width, None, true, window, cx), px(0.)),
     });
     let measured = measured.map(|(height, _)| height);
     let (sizes, count) = table.update(cx, |t, _| {
@@ -410,10 +432,10 @@ fn surface_at(
             let mut children = Vec::with_capacity(items.len());
             if items.contains(&0) {
                 children.push(if stacked {
-                    b.release_identity(width, None, w, cx)
+                    b.release_identity(width, None, true, w, cx)
                         .unwrap_or_else(|| div().into_any_element())
                 } else {
-                    b.tracks_lead(cx)
+                    b.tracks_lead()
                 });
             }
             // Kit measures the first item separately along the cross axis.
@@ -519,7 +541,7 @@ fn surface_at(
         f32::from(side_rest),
     );
     let identity = browser
-        .release_identity(side, Some(art), window, cx)
+        .release_identity(side, Some(art), true, window, cx)
         .unwrap_or_else(|| div().into_any_element());
     // The edge is painted after the tracks, so no row, heading or hover
     // ever interrupts its line.
