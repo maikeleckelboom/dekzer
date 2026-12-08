@@ -134,7 +134,7 @@ impl Analysis {
                         detail_reader = None;
                         let current = || version.load(Relaxed) == job.id;
                         if cache.is_none() {
-                            cache = crate::profile::directory()
+                            cache = crate::app::profile::directory()
                                 .and_then(|p| Cache::open(&p.join("Cache")).ok());
                         }
                         let send = |u| current() && tx.send_blocking((job.id, u)).is_ok();

@@ -1,6 +1,12 @@
 //! The composition root: installs every feature in construction order, binds
 //! the default keymap and opens the window. The workspace itself, its saved
-//! state and the shutdown order live in [`crate::shell`].
+//! state and the shutdown order live in [`crate::workspace::shell`].
+
+pub mod cli;
+pub(crate) mod profile;
+#[cfg(all(windows, feature = "qualification"))]
+pub mod qualification;
+
 use crate::{
     analysis::musical_analysis, artwork, browse::location, ui::assets, ui::disclosure, ui::theme,
     workspace::panels, workspace::shell,

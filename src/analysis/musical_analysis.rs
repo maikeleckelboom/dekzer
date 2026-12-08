@@ -118,7 +118,7 @@ impl AnalysisHost {
     }
 
     pub fn install(cx: &mut App) {
-        let Some(profile) = crate::profile::directory() else {
+        let Some(profile) = crate::app::profile::directory() else {
             return;
         };
         let host = Self::new(profile);

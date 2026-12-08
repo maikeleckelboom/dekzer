@@ -2,7 +2,7 @@
 //! The shell addresses the browser most recently activated in the dock.
 //!
 //! Every view in the dock is a [`Panel`]: an instance of a registered
-//! [`PanelType`](crate::panels::PanelType). The workspace creates, places,
+//! [`PanelType`](crate::workspace::panels::PanelType). The workspace creates, places,
 //! closes, reopens, saves and restores instances without knowing their types,
 //! and coordinates the one thing that spans them, the active Music Browser.
 //! The player is not a dock panel: it is part of the window, so no
@@ -18,13 +18,13 @@ mod settings;
 pub(crate) mod skin;
 
 use crate::{
+    app::profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     artwork::identity::{Identities, IdentityEvent},
     browse::browser::{Browser, Reveal},
     browse::table::Layouts,
     catalog::{Catalog, CatalogEvent, Targets},
     platform::system::{System, SystemEvent},
     playback::player::{Player, PlayerEvent},
-    profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     ui::theme::materials,
     workspace::panels::{
         self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
@@ -326,7 +326,7 @@ impl Shell {
         .detach();
         let volume = saved.volume.clamp(0., 1.);
         let catalog = cx.new(Catalog::new);
-        let listening = crate::profile::library_database().map(|path| {
+        let listening = crate::app::profile::library_database().map(|path| {
             let (writer, updates) = library_core::listening::Writer::spawn(path);
             catalog.update(cx, |c, cx| c.watch_listening(updates, cx));
             writer

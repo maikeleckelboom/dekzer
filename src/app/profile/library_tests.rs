@@ -6,7 +6,7 @@ use std::{fs, sync::Arc};
 
 #[test]
 fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records() {
-    use crate::profile::Profile;
+    use crate::app::profile::Profile;
     use audio_core::queue::{Queue, SavedQueue};
     use library_core::{
         listening::{Occurrence, Recording},
@@ -113,7 +113,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
     );
 
     assert_eq!(fs::read(&workspace).unwrap(), profile_bytes);
-    let (profile, warning) = crate::profile::restore(&workspace).unwrap();
+    let (profile, warning) = crate::app::profile::restore(&workspace).unwrap();
     assert!(warning.is_none());
     assert!(profile.full_cd);
     let saved = profile.queue.unwrap();

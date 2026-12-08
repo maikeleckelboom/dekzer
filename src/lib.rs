@@ -8,20 +8,16 @@ extern crate gpui_kit as gpui;
 extern crate release_structure as release;
 
 mod analysis;
-mod app;
+pub mod app;
 mod artwork;
 mod browse;
 mod catalog;
-pub mod cli;
 mod editing;
 mod instruments;
 #[cfg(test)]
 mod media_bench;
 mod platform;
 mod playback;
-mod profile;
-#[cfg(all(windows, feature = "qualification"))]
-pub mod qualification;
 mod ui;
 mod waveform;
 mod workspace;

@@ -1,5 +1,5 @@
-//! The headless command line (see `dekzer::cli`).
+//! The headless command line (see `dekzer::app::cli`).
 
 fn main() -> std::process::ExitCode {
-    dekzer::cli::run(std::env::args_os().skip(1))
+    dekzer::app::cli::run(std::env::args_os().skip(1))
 }

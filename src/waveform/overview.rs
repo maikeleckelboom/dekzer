@@ -18,7 +18,7 @@ pub struct Surface {
     pub playable: Range<usize>,
     pub viewport: Viewport,
     /// The surface the waveform is drawn on, in display codes
-    /// ([`crate::theme::display_code`]). The waveform continues it rather
+    /// ([`crate::ui::theme::display_code`]). The waveform continues it rather
     /// than sitting on a plate of its own. Changing it redraws the waveform
     /// and never touches its evidence.
     pub background: [u8; 3],

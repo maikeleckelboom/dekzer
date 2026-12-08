@@ -24,7 +24,7 @@ pub(crate) fn index_fixture(mut args: impl Iterator<Item = OsString>) -> Result<
         "Expected an absolute fixture directory"
     );
     let mut store = library_core::store::Store::open(
-        &crate::profile::library_database().context("Missing fixture profile")?,
+        &crate::app::profile::library_database().context("Missing fixture profile")?,
     )?;
     let existing = store
         .roots()?
