@@ -40,6 +40,7 @@ pub static TYPE: PanelType = PanelType {
     minimum_content: |_| size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,
+    comfortable_width: None,
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
     },
@@ -346,16 +347,13 @@ impl DeckPosition {
         if (source_changed || occurrence_changed) && self.inspecting.is_some() {
             self.inspecting = Some(frame);
         }
-        let rate = f64::from(track.source.rate);
         self.viewport = Viewport::centered(
             if grabbed {
                 frame
             } else {
                 self.inspecting.unwrap_or(frame)
             },
-            self.zoom
-                .frames(track.source.rate)
-                .clamp(32., DETAIL_SECONDS * rate),
+            self.requested_frames(track.source.rate),
         );
         self.velocity.observe(at, self.viewport.frame_at(0.5));
         if let Some(at) = crate::diagnostics::begin_stage() {
@@ -378,6 +376,9 @@ struct Settings {
     vertical: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reverse_time_axis: bool,
+    /// The visible span in seconds the listener last settled on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    span: Option<f64>,
 }
 
 impl Settings {
@@ -414,8 +415,10 @@ struct Waveform {
     zoom_label: Option<Task<()>>,
     #[cfg(all(windows, feature = "qualification"))]
     zoom_center: Rc<Cell<Option<Point<Pixels>>>>,
-    zoom_focus: FocusHandle,
-    zoom_editor: Option<Entity<zoom::InputState>>,
+    span_control: Entity<crate::drag_value::State>,
+    /// The recording the span control's entry was opened for: an entry
+    /// left open while another loads closes unapplied.
+    span_subject: Option<(Arc<Source>, u64)>,
     press: Option<Press>,
 }
 
@@ -440,9 +443,7 @@ impl Waveform {
         cx.observe_window_activation(window, |panel, window, cx| {
             if !window.is_window_active() {
                 panel.cancel_press(window, cx);
-                if panel.zoom_editor.take().is_some() {
-                    cx.notify();
-                }
+                panel.interrupt_span(cx);
             }
         })
         .detach();
@@ -452,6 +453,16 @@ impl Waveform {
             |panel, player, event, window, cx| {
                 if matches!(event, PlayerEvent::WaveChanged) && panel.scrub_ended() {
                     panel.cancel_press(window, cx);
+                }
+                if matches!(event, PlayerEvent::WaveChanged) {
+                    let subject = player
+                        .read(cx)
+                        .wave_track()
+                        .map(|t| (t.source.clone(), t.generation));
+                    if subject != panel.span_subject {
+                        panel.span_subject = subject;
+                        panel.span_control.update(cx, |c, cx| c.discard_entry(cx));
+                    }
                 }
                 if panel.presented
                     && (matches!(
@@ -492,7 +503,13 @@ impl Waveform {
             cues: Default::default(),
             cue_hover: Default::default(),
             inspection_locator: Default::default(),
-            position: DeckPosition::default(),
+            position: DeckPosition {
+                zoom: settings
+                    .span
+                    .filter(|s| s.is_finite() && *s > 0.)
+                    .map_or(DeckPosition::default().zoom, zoom::Zoom::Seconds),
+                ..DeckPosition::default()
+            },
             coverage: None,
             evidence_pending: false,
             presented: false,
@@ -501,8 +518,8 @@ impl Waveform {
             zoom_label: None,
             #[cfg(all(windows, feature = "qualification"))]
             zoom_center: Default::default(),
-            zoom_focus: cx.focus_handle().tab_stop(true),
-            zoom_editor: None,
+            span_control: cx.new(crate::drag_value::State::new),
+            span_subject: None,
             press: None,
         }
     }
@@ -610,6 +627,10 @@ impl Waveform {
             if state.inspecting.is_some() {
                 state.inspecting = Some(zoomed.frame_at(0.5));
             }
+            // The save that follows is debounced, so a run of notches
+            // settles into one.
+            self.settings.span = Some(zoomed.span / f64::from(track.source.rate));
+            cx.emit(SettingsChanged);
             // A stationary deck needs its new readout on the same interaction.
             // During playback the texture moves on retained frames, so coalesce
             // label updates across fractional wheel events.
@@ -746,7 +767,6 @@ impl Waveform {
         self.layout.set(None);
         self.displayed.borrow_mut().take();
         self.zoom_label = None;
-        self.zoom_editor = None;
         self.input_at = None;
         self.press = None;
     }
@@ -908,8 +928,7 @@ impl Waveform {
     ) -> Option<Div> {
         let material = *materials(cx);
         let track = self.player.read(cx).wave_track()?;
-        let seconds = self.position.viewport.span / f64::from(track.source.rate);
-        let title = zoom::scale_label(seconds);
+        let title = zoom::scale_label(self.requested_seconds(track.source.rate));
         let status = if self.player.read(cx).overview_unprepared() {
             Some("No prepared waveform")
         } else if self.texture.unavailable() {
@@ -999,6 +1018,7 @@ impl PanelContent for Entity<Waveform> {
                 .player
                 .update(cx, |p, _| p.set_waveform_presented(id, presented));
             if !presented {
+                panel.interrupt_span(cx);
                 panel.release_surface();
             }
             cx.notify();
@@ -1327,10 +1347,12 @@ mod tests {
             let settings = Settings {
                 vertical,
                 reverse_time_axis: reverse,
+                span: Some(12.5),
             };
             let decoded: Settings =
                 serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
             assert_eq!(decoded.axis(), axis);
+            assert_eq!(decoded.span, Some(12.5), "each panel keeps its own span");
             let layout = Layout {
                 axis,
                 bounds: Bounds::new(point(px(10.), px(16.)), size(px(400.), px(200.))),

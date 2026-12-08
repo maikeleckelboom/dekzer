@@ -227,6 +227,8 @@ pub struct Browser {
     /// the pages it opens on.
     pub(crate) reader: crate::panels::artwork::Preferences,
     pub(crate) presented: bool,
+    /// The release identity's edge while the pointer moves it.
+    pub(crate) identity_edge: Option<crate::table::release_list::EdgePress>,
 }
 
 /// A release page's artwork reader, and the image to show once the page's
@@ -596,6 +598,7 @@ impl Browser {
             visual_library: None,
             reader: Default::default(),
             presented: false,
+            identity_edge: None,
         }
     }
     pub(crate) fn navigation_ticket(&self) -> Ticket {
@@ -1245,6 +1248,7 @@ impl Browser {
             t.delegate_mut()
                 .set_folder_programs(self.programs.clone(), cx);
             t.delegate_mut().page_discs = page_discs;
+            t.delegate_mut().page_source_bytes = None;
             t.delegate_mut().folder_page = self.page.clone();
             t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
                 path: self.path.clone(),

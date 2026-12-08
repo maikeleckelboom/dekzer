@@ -30,7 +30,8 @@ pub struct Hit {
     pub target: Target,
     pub title: String,
     pub detail: String,
-    pub context: String,
+    /// Where the hit belongs, beneath its title.
+    pub context: crate::facts::Facts,
 }
 #[derive(Default)]
 pub struct Matches {
@@ -93,11 +94,9 @@ impl Store {
                 .map(|disc| format!("Ch. {}", disc.number))
                 .unwrap_or_default();
             result.hits.push(Hit {
-                context: [t.artist.as_str(), &chapter, t.album.as_str()]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
+                context: crate::facts::Facts::new(
+                    [t.artist.as_str(), &chapter, t.album.as_str()].map(str::to_owned),
+                ),
                 target: Target::Track(row.id),
                 title: t.title.clone(),
                 detail: [t.artist.as_str(), t.album.as_str(), &source]
@@ -124,7 +123,7 @@ impl Store {
                 target: Target::Artist(id),
                 title: name,
                 detail: String::new(),
-                context: String::new(),
+                context: Default::default(),
             }));
         let album_sql = "SELECT a.root_id, a.id, a.title, a.folder, d.first_id, d.title
             FROM albums_fts(?1) JOIN albums a ON a.id = albums_fts.rowid
@@ -158,14 +157,14 @@ impl Store {
                     target: Target::Release(root, first),
                     title,
                     detail: String::new(),
-                    context: String::new(),
+                    context: Default::default(),
                 });
             }
             result.hits.push(Hit {
                 target: Target::Album(root, id),
                 title,
                 detail,
-                context: String::new(),
+                context: Default::default(),
             });
         }
         result.hits.extend(releases);
@@ -189,7 +188,7 @@ impl Store {
                     },
                     title,
                     detail: String::new(),
-                    context: String::new(),
+                    context: Default::default(),
                 }));
         }
         snapshot.commit()?;

@@ -6,7 +6,7 @@ use crate::{
     playback_indicator::{Playback, PlaybackIndicator},
     queue::{PlaylistOccurrence, Queue, Repeat},
     theme::materials,
-    timeline::{Program, SECOND},
+    timeline::{Program, SECOND, Segment},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -43,7 +43,7 @@ pub(crate) use wave::WaveTrack;
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
-const OVERVIEW_MIN_HEIGHT: f32 = 36.;
+pub const OVERVIEW_MIN_HEIGHT: f32 = 36.;
 const IDENTITY_ACTION: f32 = 22.;
 const METADATA_LINE_GAP: f32 = 2.;
 /// How the player shows where playback is. Both seek the same position,
@@ -69,6 +69,8 @@ impl Timeline {
     }
 }
 
+const TRANSPORT_ROW_GAP: f32 = 2.;
+
 /// Logical geometry shared by the shell allocation and the controls it contains.
 struct PlayerGeometry {
     play: f32,
@@ -78,6 +80,20 @@ struct PlayerGeometry {
     controls: f32,
     play_clearance: f32,
     bottom_inset: f32,
+}
+impl PlayerGeometry {
+    /// The stacked transport's timeline row. It is as tall as the clocks,
+    /// so the rail sits close beneath the transport; the slider's and the
+    /// scope button's taller targets overflow it evenly.
+    fn rail_row(&self) -> f32 {
+        self.clock_line
+    }
+
+    /// What the rail row's targets add beyond it, kept below the clocks so
+    /// the player stays as tall as before.
+    fn rail_row_slack(&self) -> f32 {
+        self.clock_line.max(slider::HIT).max(self.scope) - self.rail_row()
+    }
 }
 impl PlayerGeometry {
     fn new(timeline: Timeline) -> Self {
@@ -90,7 +106,11 @@ impl PlayerGeometry {
         let scope = 24.;
         let deck_height = match timeline {
             Timeline::Slider => {
-                play_clearance + play + 2. + clock_line.max(slider::HIT).max(scope) + bottom_inset
+                play_clearance
+                    + play
+                    + TRANSPORT_ROW_GAP
+                    + clock_line.max(slider::HIT).max(scope)
+                    + bottom_inset
             }
             Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
         };
@@ -255,6 +275,8 @@ pub struct Player {
     scrub: Option<wave::StripSeek>,
     pending_seek: Option<wave::PendingSeek>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The pointer's place on the seek slider, as a fraction of it.
+    seek_hover: Option<f32>,
     catalog: WeakEntity<crate::catalog::Catalog>,
     source_info: artwork::MediaInfo,
     cover_ticket: crate::store::Ticket,
@@ -359,6 +381,7 @@ impl Player {
             scrub: None,
             pending_seek: None,
             seek_bounds: Default::default(),
+            seek_hover: None,
             catalog: catalog.downgrade(),
             source_info: Default::default(),
             cover_ticket: Default::default(),
@@ -568,12 +591,14 @@ impl Player {
         }
     }
 
-    pub fn allocated_height(&self, requested: f32) -> f32 {
+    /// The player's height with its overview waveform `overview` tall. The
+    /// controls follow the interface's density; the waveform does not.
+    pub fn allocated_height(&self, overview: f32) -> f32 {
         let timeline = self.presented_timeline();
         let controls_and_divider = 1. + PlayerGeometry::new(timeline).controls;
         match timeline {
             Timeline::Slider => controls_and_divider,
-            Timeline::Waveform => requested.max(controls_and_divider + OVERVIEW_MIN_HEIGHT),
+            Timeline::Waveform => controls_and_divider + overview.max(OVERVIEW_MIN_HEIGHT),
         }
     }
 
@@ -931,7 +956,7 @@ impl Render for Player {
         };
 
         let geometry = PlayerGeometry::new(self.presented_timeline());
-        let identity = self.identity(&geometry, compact, cx);
+        let identity = self.identity(&geometry, compact, window, cx);
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
         // One light disc with a dark glyph: the transport's only filled
@@ -962,11 +987,11 @@ impl Render for Player {
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
-            .tooltip(if play_will_pause {
-                "Pause · Space"
-            } else {
-                "Play · Space"
-            })
+            .tooltip_with_action(
+                if play_will_pause { "Pause" } else { "Play" },
+                &crate::shell::PlayPause,
+                Some("Dekzer"),
+            )
             .tooltip_placement(gpui_kit::base::Placement::Top)
             .disabled(!enabled)
             .when(!enabled, |b| b.opacity(0.4))
@@ -1096,17 +1121,18 @@ impl Render for Player {
         let deck = if slider {
             v_flex()
                 .pt(px(geometry.play_clearance))
-                .pb(px(geometry.bottom_inset))
+                .pb(px(geometry.bottom_inset + geometry.rail_row_slack()))
                 .flex_shrink_0()
                 .w(relative(0.4))
                 .min_w(px(300.))
                 .max_w(px(600.))
-                .gap(px(2.))
+                .gap(px(TRANSPORT_ROW_GAP))
                 .items_center()
                 .child(transport)
                 .child(
                     h_flex()
                         .w_full()
+                        .h(px(geometry.rail_row()))
                         .gap(px(8.))
                         .items_center()
                         .child(
@@ -1114,7 +1140,7 @@ impl Render for Player {
                                 .text_right()
                                 .text_color(m.text_muted),
                         )
-                        .child(self.seek_slider(shown, cx))
+                        .child(self.seek_slider(shown, &geometry, window, cx))
                         .child(time(duration, "total-time", "Duration"))
                         .child(scope),
                 )

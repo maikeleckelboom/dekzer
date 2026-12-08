@@ -1,7 +1,9 @@
 //! One release surface for a release and for each of its CDs. A wide page
 //! keeps the identity in a column beside one virtualized list of CD dividers
-//! and recordings; a narrow page leads that list with the identity instead,
-//! as its item zero. Item zero is presentation only. Selection, targets and
+//! and recordings, led by the content origin it shares with the artwork and
+//! any CD navigator; a narrow page leads that list with the identity
+//! instead. Either lead is the list's item zero, so it scrolls with the
+//! tracks, and it is presentation only. Selection, targets and
 //! playback always use the music table's row indices and stable keys.
 use super::*;
 use crate::browser::Browser;
@@ -14,17 +16,97 @@ use std::rc::Rc;
 const EMPTY_HEIGHT: f32 = 80.;
 use crate::collection::ReleaseLayout as Preference;
 
-/// Negotiate the identity's share after reserving a readable track row.
-/// Automatic changes layout at one width for every release, so moving
-/// between releases in a pane never flips it; a long title wraps instead.
-fn side_width(width: f32, preference: Preference, scale: f32) -> Option<f32> {
+/// The identity column's bounds at the standard type size: the narrowest
+/// a listener can make it, the narrowest the default keeps before the page
+/// becomes one column, and the widest.
+const SIDE_MIN: f32 = 240.;
+const SIDE_DEFAULT_MIN: f32 = 288.;
+const SIDE_MAX: f32 = 560.;
+/// The identity's width until the listener chooses one. It does not follow
+/// the page, so resizing the window gives and takes from the tracks alone.
+const SIDE_DEFAULT: f32 = 320.;
+
+/// Negotiate the identity's width after reserving a readable track row.
+/// `chosen` is the width the listener gave it, at the standard type size;
+/// it holds while the page has room, and the tracks take any more. Without
+/// one, it keeps a fixed default. Automatic changes layout at
+/// one width for every release, so moving between releases in a pane never
+/// flips it; a long title wraps instead.
+fn side_width(width: f32, preference: Preference, chosen: Option<f32>, scale: f32) -> Option<f32> {
     if preference == Preference::Single {
         return None;
     }
     let tracks = LISTING_ARTIST_COLUMN * scale;
-    let minimum = 288. * scale;
-    (width >= minimum + tracks)
-        .then(|| (width * 0.29).clamp(minimum, (width - tracks).min(348. * scale).max(minimum)))
+    let floor = chosen.map_or(SIDE_DEFAULT_MIN, |c| c.clamp(SIDE_MIN, SIDE_DEFAULT_MIN)) * scale;
+    let wanted = chosen.unwrap_or(SIDE_DEFAULT) * scale;
+    (width >= floor + tracks)
+        .then(|| wanted.clamp(floor, (width - tracks).min(SIDE_MAX * scale).max(floor)))
+}
+
+/// The widths a pointer can give the identity on a page `width` wide.
+fn side_range(width: f32, scale: f32) -> (f32, f32) {
+    let min = SIDE_MIN * scale;
+    (
+        min,
+        (width - LISTING_ARTIST_COLUMN * scale)
+            .min(SIDE_MAX * scale)
+            .max(min),
+    )
+}
+
+/// A press on the identity's edge, from the button going down until it
+/// ends: where it began, the width shown there, and the widths the page it
+/// was pressed on allows.
+pub(crate) struct EdgePress {
+    origin: Pixels,
+    start: f32,
+    range: (f32, f32),
+    scale: f32,
+    /// The width the pointer gives the identity, at the standard type size.
+    current: f32,
+    #[cfg(windows)]
+    _capture: Option<crate::pointer_capture::PointerCapture>,
+}
+
+impl EdgePress {
+    /// The identity's width with the pointer at `x`, at the standard type
+    /// size. It is measured from the press, so the edge stays under the
+    /// pointer through a limit and back.
+    fn width_at(&self, x: Pixels) -> f32 {
+        (self.start + f32::from(x - self.origin)).clamp(self.range.0, self.range.1) / self.scale
+    }
+
+    /// Follow the pointer to `x`; whether the width changed.
+    fn follow(&mut self, x: Pixels) -> bool {
+        let width = self.width_at(x);
+        width != std::mem::replace(&mut self.current, width)
+    }
+
+    /// The width a release keeps: none when it ends where it began.
+    fn kept(&self) -> Option<f32> {
+        (self.current != self.start / self.scale).then_some(self.current)
+    }
+}
+
+/// How a press on the identity's edge ends. Each ends exactly once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EdgeEnd {
+    /// The button came up here.
+    Release(Pixels),
+    /// The press was taken away: the width stays where it is.
+    Interrupt,
+    /// Escape or a right click: the width the press began with.
+    Cancel,
+}
+
+/// The drag a press on the identity's edge becomes; it draws nothing, as
+/// the edge itself follows the pointer.
+#[derive(Clone)]
+struct IdentityEdge;
+impl Render for IdentityEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 /// The smallest artwork the identity column keeps on a short page.
@@ -213,7 +295,18 @@ fn surface_at(
     let scale = crate::theme::size::type_scale();
     let font = window.text_style().font();
     let density = crate::theme::density();
-    let side = side_width(f32::from(page.width), browser.prefs.release_layout, scale).map(px);
+    let chosen = browser
+        .identity_edge
+        .as_ref()
+        .map(|press| press.current)
+        .or(browser.prefs.identity_width);
+    let side = side_width(
+        f32::from(page.width),
+        browser.prefs.release_layout,
+        chosen,
+        scale,
+    )
+    .map(px);
     let width = (page.width - side.unwrap_or_default()).max(px(1.));
     let table = &browser.table;
     let scope: Vec<_> = browser
@@ -253,9 +346,19 @@ fn surface_at(
                 })
         };
     // Beside the tracks the identity is its own column: the list starts
-    // with its first divider or recording.
+    // with the shared content origin and, for several CDs, their navigator.
     let (height, side_rest) = measured.unwrap_or_else(|| match side {
-        Some(side) => (px(0.), measure(side, Some(0.), window, cx)),
+        Some(side) => {
+            let mut lead = browser.tracks_lead(cx);
+            let lead = lead
+                .layout_as_root(
+                    size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                    window,
+                    cx,
+                )
+                .height;
+            (lead, measure(side, Some(0.), window, cx))
+        }
         None => (measure(width, None, window, cx), px(0.)),
     });
     let measured = measured.map(|(height, _)| height);
@@ -306,12 +409,12 @@ fn surface_at(
         move |b, items, w, cx| {
             let mut children = Vec::with_capacity(items.len());
             if items.contains(&0) {
-                children.push(
-                    stacked
-                        .then(|| b.release_identity(width, None, w, cx))
-                        .flatten()
-                        .unwrap_or_else(|| div().into_any_element()),
-                );
+                children.push(if stacked {
+                    b.release_identity(width, None, w, cx)
+                        .unwrap_or_else(|| div().into_any_element())
+                } else {
+                    b.tracks_lead(cx)
+                });
             }
             // Kit measures the first item separately along the cross axis.
             if items.end <= 1 {
@@ -364,11 +467,11 @@ fn surface_at(
         navigate(-1, true),
         navigate(1, true),
     );
-    let recordings = div()
+    let tracks = div()
         .id("release-recordings")
-        .h_full()
-        .w(width)
-        .flex_shrink_0()
+        .flex_1()
+        .min_h_0()
+        .w_full()
         .relative()
         .key_context("DataTable")
         .track_focus(&focus)
@@ -395,9 +498,21 @@ fn surface_at(
                     .border_color(outline),
             )
         });
+    let listener = identity_edge_listener(browser.identity_edge.is_some(), cx.weak_entity());
     let Some(side) = side else {
-        return recordings.into_any_element();
+        return gpui_kit::component::v_flex()
+            .h_full()
+            .w(width)
+            .flex_shrink_0()
+            .child(tracks)
+            .child(listener)
+            .into_any_element();
     };
+    let recordings = gpui_kit::component::v_flex()
+        .h_full()
+        .w(width)
+        .flex_shrink_0()
+        .child(tracks);
     let art = side_art(
         f32::from(side),
         f32::from(page.height),
@@ -406,8 +521,11 @@ fn surface_at(
     let identity = browser
         .release_identity(side, Some(art), window, cx)
         .unwrap_or_else(|| div().into_any_element());
+    // The edge is painted after the tracks, so no row, heading or hover
+    // ever interrupts its line.
     gpui_kit::component::h_flex()
         .size_full()
+        .relative()
         .items_start()
         .child(
             div()
@@ -419,7 +537,186 @@ fn surface_at(
                 .child(identity),
         )
         .child(recordings)
+        .child(identity_edge(page.width, side, scale, cx))
+        .child(listener)
         .into_any_element()
+}
+
+/// The edge between the identity and the tracks. The pointer moves it from
+/// where it pressed, so a press alone never moves it; releasing keeps the
+/// width where the button came up as the listener's own, Escape or a right
+/// click restores the width the press began with, and a double click
+/// restores the default.
+fn identity_edge(
+    page: Pixels,
+    side: Pixels,
+    scale: f32,
+    cx: &mut Context<Browser>,
+) -> impl IntoElement {
+    let (min, max) = side_range(f32::from(page), scale);
+    let kit = gpui_kit::component::resize_handle_appearance();
+    // At rest the edge is the gap between the columns; the pointer finds
+    // it, and it answers as every divider does.
+    let appearance: gpui_kit::base::ResizeHandleRenderer = Rc::new(move |handle, w, cx| {
+        let line = kit(handle, w, cx);
+        if handle.state() == gpui_kit::base::ResizeHandleState::Idle {
+            Some(div().w(px(1.)).h_full().into_any_element())
+        } else {
+            line
+        }
+    });
+    div()
+        .absolute()
+        .top_0()
+        .left(side)
+        .h_full()
+        .w(px(0.))
+        .child(
+            gpui_kit::base::resize_handle::<IdentityEdge, IdentityEdge>(
+                "release-identity-edge",
+                Axis::Horizontal,
+            )
+            .with_appearance(appearance)
+            .on_drag(IdentityEdge, |edge, _, _, cx| cx.new(|_| edge.clone()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |b, e: &MouseDownEvent, window, cx| {
+                    // A press whose release never arrived keeps its width.
+                    b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                    if e.click_count > 1 {
+                        b.set_identity_width(None, cx);
+                        return;
+                    }
+                    b.identity_edge = Some(EdgePress {
+                        origin: e.position.x,
+                        start: f32::from(side),
+                        range: (min, max),
+                        scale,
+                        current: f32::from(side) / scale,
+                        #[cfg(windows)]
+                        _capture: crate::pointer_capture::PointerCapture::acquire(
+                            window,
+                            cx,
+                            |b: &mut Browser, _, cx| {
+                                b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                            },
+                        ),
+                    });
+                    #[cfg(not(windows))]
+                    let _ = window;
+                    cx.notify();
+                }),
+            ),
+        )
+}
+
+/// The window-wide listeners that carry a press on the identity's edge to
+/// its end. They are installed whether or not a press is under way, and
+/// whichever composition the page shows, so a release that arrives before
+/// the next paint, or after the page turns to one column, still ends it.
+fn identity_edge_listener(pressed: bool, browser: WeakEntity<Browser>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            if pressed {
+                window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
+            }
+            let moves = browser.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let _ = moves.update(cx, |b, cx| {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        // The release went elsewhere: keep the width shown.
+                        b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                    } else if let Some(press) = b.identity_edge.as_mut()
+                        && press.follow(e.position.x)
+                    {
+                        cx.notify();
+                    }
+                });
+            });
+            let ups = browser.clone();
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                    let _ = ups.update(cx, |b, cx| {
+                        b.end_identity_edge(EdgeEnd::Release(e.position.x), cx)
+                    });
+                }
+            });
+            let cancels = browser.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && e.button == MouseButton::Right
+                    && cancels
+                        .update(cx, |b, cx| b.end_identity_edge(EdgeEnd::Cancel, cx))
+                        .unwrap_or(false)
+                {
+                    cx.stop_propagation();
+                }
+            });
+            let escapes = browser.clone();
+            window.on_key_event(move |e: &KeyDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && e.keystroke.key == "escape"
+                    && escapes
+                        .update(cx, |b, cx| b.end_identity_edge(EdgeEnd::Cancel, cx))
+                        .unwrap_or(false)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+impl Browser {
+    /// End a press on the identity's edge, if one is under way. Every way a
+    /// press ends comes through here: a release keeps the width where the
+    /// button came up, an interruption keeps the width shown, and a cancel
+    /// restores the one it began with. Returns whether a press ended.
+    fn end_identity_edge(&mut self, end: EdgeEnd, cx: &mut Context<Self>) -> bool {
+        let Some(mut press) = self.identity_edge.take() else {
+            return false;
+        };
+        let kept = match end {
+            EdgeEnd::Release(x) => {
+                press.follow(x);
+                press.kept()
+            }
+            EdgeEnd::Interrupt => press.kept(),
+            EdgeEnd::Cancel => None,
+        };
+        if let Some(width) = kept {
+            self.set_identity_width(Some(width), cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// The listener's width for the identity, as an edit they can undo.
+    fn set_identity_width(&mut self, after: Option<f32>, cx: &mut Context<Self>) {
+        let before = self.prefs.identity_width;
+        if before == after {
+            return;
+        }
+        self.prefs.identity_width = after;
+        let browser = cx.weak_entity();
+        crate::editing::record(cx, "Resize Release Identity", move |dir, _, cx| {
+            browser.update(cx, |b, cx| {
+                b.prefs.identity_width = *dir.values(&before, &after).1;
+                cx.emit(crate::browser::ViewChanged);
+                cx.notify();
+            })?;
+            Ok(())
+        });
+        cx.emit(crate::browser::ViewChanged);
+        cx.notify();
+    }
 }
 
 fn release_row(
@@ -441,11 +738,12 @@ fn release_row(
         .as_ref()
         .map_or(primary, |k| Some(k) == key.as_ref());
     let height = d.release_row_height(row);
+    let heading = d.header(row).is_some();
+    // A CD heading answers the pointer only in its band, so its hover never
+    // touches the tracks on either side.
+    let band = if heading { LISTING_HEADING } else { height };
     let label = d.cell_label(row, 0, cx);
-    let content = d
-        .header(row)
-        .is_none()
-        .then(|| d.render_td(row, 0, window, cx).into_any_element());
+    let content = (!heading).then(|| d.render_td(row, 0, window, cx).into_any_element());
     let cell = d
         .render_tr(row, window, cx)
         .role(Role::GridCell)
@@ -454,7 +752,7 @@ fn release_row(
         .when_some(label, |r, label| r.aria_label(label))
         .when(active && focused, |r| r.aria_active_descendant())
         .w_full()
-        .h(px(height))
+        .h(px(band))
         .relative()
         .when(!selected, |d| d.hover(|d| d.bg(m.hover)))
         .when(primary, |d| d.bg(m.selected))
@@ -482,25 +780,96 @@ fn release_row(
         .aria_selected(selected)
         .w_full()
         .h(px(height))
+        .when(heading, |d| {
+            d.flex()
+                .flex_col()
+                .justify_end()
+                .pb(px(LISTING_HEADING_BELOW))
+        })
         .child(cell)
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Preference, side_width};
+    use super::{EdgePress, Preference, side_width};
+    use gpui_kit::px;
+
+    fn press(start: f32, scale: f32) -> EdgePress {
+        EdgePress {
+            origin: px(500.),
+            start,
+            range: (240. * scale, 560. * scale),
+            scale,
+            current: start / scale,
+            #[cfg(windows)]
+            _capture: None,
+        }
+    }
+
+    #[test]
+    fn the_identity_edge_follows_the_pointer_through_its_limits() {
+        for scale in [1., 1.14] {
+            let mut edge = press(320. * scale, scale);
+            // A press alone, or a release where it began, keeps nothing.
+            assert!(!edge.follow(px(500.)));
+            assert_eq!(edge.kept(), None);
+            // Past the widest limit it holds there.
+            assert!(edge.follow(px(1_400.)));
+            assert!((edge.current - 560.).abs() < 1e-3);
+            assert!(!edge.follow(px(900.)));
+            // Reversing measures from the press, so the edge meets the
+            // pointer again exactly where it left it.
+            assert!(edge.follow(px(500. - 40. * scale)));
+            assert!((edge.current - 280.).abs() < 1e-3);
+            assert!(edge.follow(px(-400.)));
+            assert!((edge.current - 240.).abs() < 1e-3);
+            // A release is measured where the button came up, not at the
+            // last movement before it.
+            edge.follow(px(500. + 10. * scale));
+            assert!((edge.width_at(px(500. + 60. * scale)) - 380.).abs() < 1e-3);
+        }
+    }
     #[test]
     fn columns_yield_to_the_track_measure_and_restore_the_requested_layout() {
         for scale in [0.92, 1., 1.14] {
-            assert!(side_width(600., Preference::Automatic, scale).is_none());
-            let side = side_width(1200., Preference::Automatic, scale).unwrap();
+            assert!(side_width(600., Preference::Automatic, None, scale).is_none());
+            let side = side_width(1200., Preference::Automatic, None, scale).unwrap();
             assert!(1200. - side >= super::LISTING_ARTIST_COLUMN * scale);
         }
         // Automatic keeps one breakpoint, whatever the release is called.
         let breakpoint = 288. + super::LISTING_ARTIST_COLUMN;
-        assert!(side_width(breakpoint - 1., Preference::Automatic, 1.).is_none());
-        assert!(side_width(breakpoint, Preference::Automatic, 1.).is_some());
-        assert!(side_width(2000., Preference::Single, 1.).is_none());
+        assert!(side_width(breakpoint - 1., Preference::Automatic, None, 1.).is_none());
+        assert!(side_width(breakpoint, Preference::Automatic, None, 1.).is_some());
+        // The default does not follow the page, so a wider window widens
+        // only the tracks.
+        assert_eq!(
+            side_width(1200., Preference::Automatic, None, 1.),
+            Some(320.)
+        );
+        assert_eq!(
+            side_width(2400., Preference::Automatic, None, 1.),
+            Some(320.)
+        );
+        assert!(side_width(2000., Preference::Single, Some(400.), 1.).is_none());
+    }
+    #[test]
+    fn a_chosen_width_holds_and_the_tracks_take_the_rest() {
+        let side =
+            |page: f32, chosen: f32| side_width(page, Preference::Automatic, Some(chosen), 1.);
+        // Wider pages give the tracks the room; the identity keeps its width.
+        assert_eq!(side(1200., 400.), Some(400.));
+        assert_eq!(side(2400., 400.), Some(400.));
+        // A narrower page takes from the identity down to the default's
+        // floor, then becomes one column at the same width as before.
+        assert_eq!(side(900., 400.), Some(380.));
+        assert_eq!(side(808., 400.), Some(288.));
+        assert_eq!(side(807., 400.), None);
+        // A narrow choice keeps two columns on narrower pages.
+        assert_eq!(side(800., 240.), Some(240.));
+        assert_eq!(side(759., 240.), None);
+        // Restoring room restores the choice.
+        assert_eq!(side(1200., 240.), Some(240.));
     }
     #[test]
     fn the_artwork_gives_way_so_the_cds_stay_on_a_short_page() {

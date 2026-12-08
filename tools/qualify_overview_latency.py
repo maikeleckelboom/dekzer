@@ -174,7 +174,7 @@ def measure(args):
     os.environ.update(DEKZER_PRESENTATION_STAGES=str(stages), DEKZER_PLAYBACK_TRACE=str(out / "trace.csv"),
                       DEKZER_DXGI_TRACE=str(out / "frames.csv"))
     config = settings(args.source, 1)
-    config.update(full_cd=args.disc, workspace=dict(player_height=136),
+    config.update(full_cd=args.disc, workspace=dict(overview_height=73),
                   collection=dict(mode="tracks", subfolders=[]))
     if args.warm_profile is not None:
         # A closed qualification fixture provides identical cue rows and disk

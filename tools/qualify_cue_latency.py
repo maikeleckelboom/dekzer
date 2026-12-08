@@ -63,7 +63,7 @@ def measure(args):
     stages = out / "stages.csv"
     os.environ.update(DEKZER_PRESENTATION_STAGES=str(stages), DEKZER_PLAYBACK_TRACE=str(out / "trace.csv"))
     config = settings(args.source, 2)
-    config.update(full_cd=args.disc, workspace=dict(player_height=136), collection=dict(mode="tracks", subfolders=[]))
+    config.update(full_cd=args.disc, workspace=dict(overview_height=73), collection=dict(mode="tracks", subfolders=[]))
     seed_load(args)
     register_fixture(args.exe, out, args.source.parent)
     app = launch(args.exe, out, config, source=args.source)

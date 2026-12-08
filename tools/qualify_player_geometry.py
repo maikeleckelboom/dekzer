@@ -38,7 +38,7 @@ def journey(exe, out):
     layout = native.split(0, [710, 350], tabs(native.browser(1, None, "tracks")), tabs(panel("analysis", 2)))
     record = native.settings(layout)
     record.update(appearance=dict(theme="light", type_size="large", density="compact", figures="proportional"))
-    record["workspace"]["player_height"] = 82
+    record["workspace"]["overview_height"] = 40
     app = native.launch(exe, profile, layout, "native", workspace=record)
     notes = {}
     try:
@@ -116,7 +116,7 @@ def journey(exe, out):
     finally:
         close(app)
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
-    assert saved["workspace"]["player_height"] == 82
+    assert saved["workspace"]["overview_height"] == 40
     # An explicit release request also works in a workspace containing only Queue.
     queue_only = tabs(panel("queue", 1))
     saved["layout"] = native.settings(queue_only)["layout"]

@@ -14,6 +14,7 @@ use crate::{
 use gpui_kit::{prelude::*, *};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
+pub(crate) use viewer::bind_keys;
 pub(crate) use viewer::{ArtworkViewer, Association, Chrome, Pin, Preferences, Start, ViewerEvent};
 
 pub static TYPE: PanelType = PanelType {
@@ -21,6 +22,7 @@ pub static TYPE: PanelType = PanelType {
     title: "Artwork",
     instances: Instances::Multiple,
     minimum_content: |_| size(200., 160.),
+    comfortable_width: None,
     build: |services, record, window, cx| {
         Rc::new(cx.new(|cx| ArtworkPanel::new(services, record.state(), window, cx)))
     },

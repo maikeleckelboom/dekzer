@@ -324,6 +324,8 @@ pub struct Listing {
     pub duration: Option<f64>,
     /// Complete program metadata when the visible rows were filtered or sorted.
     pub page_albums: Option<Vec<AlbumRow>>,
+    /// Bytes in distinct source files across the complete disc or release page.
+    pub page_source_bytes: Option<u64>,
     /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
@@ -618,6 +620,27 @@ impl Store {
                 }
                 _ => None,
             };
+        }
+        if matches!(query.scope, Scope::Album(_) | Scope::Release(_)) {
+            let albums = listing.page_albums.as_deref().unwrap_or(&sections);
+            let ids = albums
+                .iter()
+                .map(|album| album.id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            listing.page_source_bytes = self
+                .db
+                .query_row(
+                    &format!(
+                        "SELECT sum(size) FROM files WHERE id IN (
+                    SELECT source FROM tracks WHERE present = 1 AND album_id IN ({ids})
+                )"
+                    ),
+                    [],
+                    |row| row.get::<_, Option<i64>>(0),
+                )?
+                .map(u64::try_from)
+                .transpose()?;
         }
         snapshot.commit()?;
         Ok((listing, sections))

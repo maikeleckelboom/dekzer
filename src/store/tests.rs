@@ -1167,6 +1167,11 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     assert_eq!(sections[0].id, two.id);
     // The filter narrows the table to CD 2. Header metadata and explicit
     // release/CD commands still describe the entire authored program.
+    // Equal-sized images in separate files count twice, even through a filter.
+    let bytes = fs::metadata(root.join("Vol I/CD1/disc.flac"))
+        .unwrap()
+        .len();
+    assert_eq!(listing.page_source_bytes, Some(2 * bytes));
     let full = listing.page_albums.as_ref().unwrap();
     assert_eq!(
         full.iter().map(|a| (a.id, a.count)).collect::<Vec<_>>(),
@@ -1232,6 +1237,38 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     index(&mut s, r);
     assert_eq!(s.disc_keys(Scope::Release(one.id)).unwrap()[2], liked);
     assert_eq!(all(&s, Scope::Liked)[0].id, liked);
+}
+
+#[test]
+fn shared_cue_image_counts_once_on_release_and_disc_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    releases(root);
+    let cue = root.join("Vol I/CD2/disc.cue");
+    let sheet = fs::read_to_string(&cue)
+        .unwrap()
+        .replace("disc.flac", "../CD1/disc.flac");
+    fs::write(cue, sheet).unwrap();
+    fs::remove_file(root.join("Vol I/CD2/disc.flac")).unwrap();
+    let mut store = Store::memory();
+    let r = store.add_root(root).unwrap();
+    index(&mut store, r);
+    let discs = store.albums(Some(r), "").unwrap();
+    let cd = discs.iter().find(|row| row.title == "Vol I (CD2)").unwrap();
+    let release = cd.release.as_ref().unwrap().first;
+    let bytes = fs::metadata(root.join("Vol I/CD1/disc.flac"))
+        .unwrap()
+        .len();
+    for scope in [Scope::Release(release), Scope::Album(cd.id)] {
+        let query = Query {
+            scope,
+            search: "title:cd2".into(),
+            order: None,
+        };
+        let (listing, _) = store.table_listing(&query, true, None).unwrap();
+        assert_eq!(listing.keys.len(), 2);
+        assert_eq!(listing.page_source_bytes, Some(bytes));
+    }
 }
 
 #[test]

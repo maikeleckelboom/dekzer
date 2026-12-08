@@ -171,7 +171,7 @@ fn stale_tagged_album_context_has_a_disabled_album_overview() {
     assert_eq!((o.label, o.enabled), ("Album", false));
     assert_eq!(
         o.unavailable_tip(p.limitation.as_deref(), false),
-        "Album timeline unavailable · No larger sequence was found"
+        "Album timeline unavailable. No larger sequence was found"
     );
     assert_eq!(p.segments.len(), 1);
 }

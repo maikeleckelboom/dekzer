@@ -16,6 +16,17 @@ use crate::{
 use gpui_kit::{prelude::*, *};
 use std::time::{Duration, Instant};
 
+actions!(artwork_viewer, [ToggleFullWindow, LeaveArtwork]);
+
+/// The reader's commands that its buttons name, so their tooltips show the
+/// keys that perform them.
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("f", ToggleFullWindow, Some("ArtworkViewer")),
+        KeyBinding::new("escape", LeaveArtwork, Some("ArtworkViewer")),
+    ]);
+}
+
 /// Movement before a press becomes a drag, in logical pixels.
 const DRAG_THRESHOLD: f32 = 4.;
 /// A release faster than this moves on to the next image in its direction,
@@ -345,13 +356,38 @@ impl ArtworkViewer {
         cx.notify();
     }
 
+    /// Escape steps back one level: out of arranging, out of the full
+    /// window, back to the whole picture, and finally out of the reader
+    /// where it stands in for a release's tracks.
+    pub(super) fn leave(&mut self, _: &LeaveArtwork, window: &mut Window, cx: &mut Context<Self>) {
+        if self.arrangement.is_some() {
+            self.cancel_arrangement(cx);
+        } else if self.immersive.is_some() {
+            self.exit_immersive(window, cx);
+        } else if !self.stage.view.is_fit() {
+            self.fit(cx);
+        } else if self.chrome == Chrome::Browser {
+            cx.emit(ViewerEvent::Close);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    pub(super) fn full_window_key(
+        &mut self,
+        _: &ToggleFullWindow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.arrangement.is_some() {
+            cx.propagate();
+        } else {
+            self.toggle_immersive(window, cx);
+        }
+    }
+
     pub(super) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.arrangement.is_some() {
-            if e.keystroke.key == "escape" {
-                self.cancel_arrangement(cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
             return;
         }
         let modifiers = e.keystroke.modifiers;
@@ -372,10 +408,6 @@ impl ArtworkViewer {
             ("-", _) => self.zoom(Some(1. / KEY_ZOOM), None, cx),
             ("0", _) => self.fit(cx),
             ("1", _) => self.zoom(None, None, cx),
-            ("f", _) if !modifiers.shift => self.toggle_immersive(window, cx),
-            ("escape", _) if self.immersive.is_some() => self.exit_immersive(window, cx),
-            ("escape", _) if !self.stage.view.is_fit() => self.fit(cx),
-            ("escape", _) if self.chrome == Chrome::Browser => cx.emit(ViewerEvent::Close),
             _ => return,
         }
         window.prevent_default();

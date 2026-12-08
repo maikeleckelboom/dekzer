@@ -1,13 +1,6 @@
 use super::*;
-pub(super) use gpui_kit::component::input::InputState;
-use gpui_kit::{
-    assets::IconName,
-    component::{
-        Icon, h_flex,
-        input::{Input, InputEvent},
-        tooltip::Tooltip,
-    },
-};
+use crate::drag_value::{Change, DragValue, Scale};
+use gpui_kit::assets::IconName;
 
 /// The span control's height, shared by its label and its editor, so
 /// switching between them moves nothing.
@@ -73,138 +66,119 @@ pub(super) fn scale_label(seconds: f64) -> String {
     }
 }
 
-impl Waveform {
-    pub(super) fn cancel_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.zoom_editor.take().is_none() {
-            return false;
-        }
-        self.zoom_focus.focus(window, cx);
-        cx.notify();
-        true
+/// The readouts that need the most room in tabular figures, so the header
+/// holds still while the span is scrubbed or typed.
+const WIDEST_LABELS: [&str; 3] = ["88.88 s", "8.88 ms", "888 ms"];
+
+/// The shortest span the deck draws, in frames.
+const SHORTEST: f64 = 32.;
+
+/// The span the deck draws for a request of `frames` at `rate`.
+pub(super) fn drawn_frames(frames: f64, rate: u32) -> f64 {
+    frames.clamp(SHORTEST, DETAIL_SECONDS * f64::from(rate))
+}
+
+impl DeckPosition {
+    /// The span the listener asked for, in frames at `rate`. The drawn
+    /// viewport follows it on the next frame; until then this, not the
+    /// viewport on screen, is the authoritative span.
+    pub(super) fn requested_frames(&self, rate: u32) -> f64 {
+        drawn_frames(self.zoom.frames(rate), rate)
     }
 
-    fn edit_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.zoom_editor.is_some() {
-            return;
-        }
-        let Some(track) = self.player.read(cx).wave_track() else {
-            return;
-        };
-        let span = self.position.viewport.span;
-        let initial = duration_label(span / f64::from(track.source.rate));
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()));
-        cx.subscribe_in(&input, window, move |panel, input, event, window, cx| {
-            if panel.zoom_editor.as_ref() != Some(input) {
-                return;
-            }
-            match event {
-                InputEvent::PressEnter { .. } => {
-                    if let Some(current) = panel.player.read(cx).wave_track()
-                        && current.source == track.source
-                        && current.generation == track.generation
-                        && input.read(cx).value().as_ref() != initial
-                        && let Some(zoom) =
-                            Zoom::parse(&input.read(cx).value(), current.source.rate)
-                    {
-                        let rate = current.source.rate;
-                        let viewport = panel.position.viewport.zoom(
-                            zoom.frames(rate),
-                            0.5,
-                            (DETAIL_SECONDS * f64::from(rate)) as usize,
-                            current.source.frames,
-                        );
-                        panel.position.zoom = Zoom::frames_at(viewport.span, rate);
-                        panel.displayed.borrow_mut().take();
-                    }
-                    panel.cancel_zoom(window, cx);
-                }
-                InputEvent::Blur => {
-                    panel.zoom_editor = None;
+    /// Ask for `seconds` of a recording at `rate` around the same center.
+    /// Returns the span in seconds the deck will draw, and whether it
+    /// differs from the one asked for before.
+    pub(super) fn request_span(&mut self, seconds: f64, rate: u32) -> (f64, bool) {
+        let before = self.requested_frames(rate);
+        let frames = drawn_frames(seconds * f64::from(rate), rate);
+        self.zoom = Zoom::frames_at(frames, rate);
+        (frames / f64::from(rate), frames != before)
+    }
+}
+
+impl Waveform {
+    /// Show `seconds` of the recording around the same center. The deck
+    /// keeps playing and redraws on its next frame. A commit is the span the
+    /// panel keeps; previews and cancellations leave the preference alone.
+    pub(super) fn set_span(&mut self, seconds: f64, change: Change, cx: &mut Context<Self>) {
+        let settled = match self.player.read(cx).wave_track() {
+            Some(track) => {
+                let (settled, changed) = self.position.request_span(seconds, track.source.rate);
+                if changed {
+                    self.zoom_label.take();
                     cx.notify();
                 }
-                _ => {}
+                settled
             }
-        })
-        .detach();
-        self.zoom_editor = Some(input.clone());
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        cx.notify();
+            // Without a recording the span is still the panel's to keep.
+            None => {
+                self.position.zoom = Zoom::Seconds(seconds);
+                seconds
+            }
+        };
+        if change == Change::Commit && self.settings.span != Some(settled) {
+            self.settings.span = Some(settled);
+            cx.emit(SettingsChanged);
+        }
     }
 
+    /// End a span gesture the listener did not finish. A drag settles on
+    /// the span it last asked for and reports it as a release would.
+    pub(super) fn interrupt_span(&mut self, cx: &mut Context<Self>) {
+        self.span_control.update(cx, |c, cx| c.interrupt(cx));
+    }
+
+    /// The span the deck is asked to draw, in seconds.
+    pub(super) fn requested_seconds(&self, rate: u32) -> f64 {
+        self.position.requested_frames(rate) / f64::from(rate)
+    }
+
+    /// The visible span, read like a dimension along the time axis. Dragging
+    /// it along that axis scrubs the span; clicking it types an exact one.
     pub(super) fn zoom_control(&self, title: String, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = &self.zoom_editor {
-            return div()
-                .capture_key_down(cx.listener(|panel, event: &KeyDownEvent, w, cx| {
-                    if event.keystroke.key == "escape" && panel.cancel_zoom(w, cx) {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(
-                    Input::new(input)
-                        .xsmall()
-                        .w(px(112.))
-                        .h(px(CONTROL_HEIGHT))
-                        .aria_label("Visible span"),
-                )
-                .into_any_element();
-        }
-        let m = *materials(cx);
-        // The span along the time axis, read like a dimension: arrows to
-        // both edges in the axis's direction, then the duration. Clicking
-        // it types an exact one.
+        let Some(track) = self.player.read(cx).wave_track() else {
+            return div().into_any_element();
+        };
+        let rate = f64::from(track.source.rate);
+        let seconds = self.requested_seconds(track.source.rate);
+        let shortest = SHORTEST / rate;
+        let longest = (DETAIL_SECONDS).min((track.source.frames as f64 / rate).max(shortest));
         let along = if self.settings.vertical {
             IconName::MoveVertical
         } else {
             IconName::MoveHorizontal
         };
-        let control = h_flex()
-            .id("waveform-zoom")
-            .track_focus(&self.zoom_focus)
-            .role(gpui_kit::Role::Button)
-            .aria_label(format!("Visible span, {title}"))
-            .aria_description("Activate to type a duration in seconds or milliseconds")
-            .flex_shrink_0()
-            .h(px(CONTROL_HEIGHT))
-            .px(px(6.))
-            .gap(px(5.))
-            .items_center()
-            .rounded(px(crate::theme::size::radius()))
-            .border_1()
-            .border_color(transparent_black())
-            .text_size(px(crate::theme::size::text_small()))
-            .text_color(m.text_muted)
-            .cursor_pointer()
-            .hover(|s| s.bg(m.hover).text_color(m.text))
-            .focus_visible(|s| s.border_color(m.focus_line()))
-            .tooltip(|w, cx| Tooltip::new("Visible span · Click to type a duration").build(w, cx))
-            .on_click(cx.listener(|panel, _, w, cx| panel.edit_zoom(w, cx)))
-            .on_key_down(cx.listener(|panel, e: &KeyDownEvent, w, cx| {
-                if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                    cx.stop_propagation();
-                    w.prevent_default();
-                    panel.edit_zoom(w, cx);
-                }
-            }))
-            .child(
-                Icon::new(along)
-                    .size(px(crate::theme::size::ICON_SMALL))
-                    .text_color(m.text_faint),
-            )
-            .child(
-                div()
-                    .font_features(crate::theme::number_features())
-                    .child(title),
-            );
+        let panel = cx.weak_entity();
+        let control = DragValue::new(
+            "waveform-zoom",
+            "Visible span",
+            seconds,
+            (shortest, longest.max(shortest)),
+            // Every 48 logical pixels doubles or halves the span.
+            Scale {
+                per_pixel: std::f64::consts::LN_2 / 48.,
+                step: 1.25,
+            },
+        )
+        .state(&self.span_control)
+        .label(title, duration_label(seconds))
+        .icon(along)
+        .vertical(self.settings.vertical)
+        .reserve(WIDEST_LABELS, px(CONTROL_HEIGHT))
+        .parse(move |text| match Zoom::parse(text, track.source.rate)? {
+            Zoom::Seconds(seconds) => Some(seconds),
+            Zoom::Frames { span, rate } => Some(span / f64::from(rate)),
+        })
+        .on_change(move |seconds, change, cx| {
+            let _ = panel.update(cx, |p, cx| p.set_span(seconds, change, cx));
+        });
         #[cfg(all(windows, feature = "qualification"))]
         let control = {
             use gpui_kit::component::ElementExt;
             let center = self.zoom_center.clone();
             let id = cx.entity_id().as_u64();
-            control.on_prepaint(move |bounds, w, _| {
+            div().child(control).on_prepaint(move |bounds, w, _| {
                 let p = bounds.center();
                 center.set(Some(p));
                 let physical = |value: Pixels| (f32::from(value) * w.scale_factor()).round() as u32;
@@ -224,7 +198,33 @@ impl Waveform {
 
 #[cfg(test)]
 mod tests {
+    use super::super::DeckPosition;
     use super::Zoom;
+
+    #[test]
+    fn the_requested_span_is_authoritative_before_the_next_frame() {
+        let mut position = DeckPosition::default();
+        let rate = 48_000;
+        // A drawn viewport from an earlier frame.
+        position.viewport = waveform::Viewport::centered(96_000., 8. * f64::from(rate));
+        // A preview and its reversal arrive before the deck draws again.
+        assert_eq!(position.request_span(16., rate), (16., true));
+        assert_eq!(position.request_span(8., rate), (8., true));
+        assert_eq!(position.requested_frames(rate), 8. * f64::from(rate));
+        // Asking again for what is already asked changes nothing.
+        assert_eq!(position.request_span(8., rate), (8., false));
+        // Limits are the deck's: the shortest span and the detail horizon.
+        assert_eq!(position.request_span(1e-9, rate).0, 32. / f64::from(rate));
+        assert_eq!(position.request_span(1e9, rate).0, super::DETAIL_SECONDS);
+    }
+
+    #[test]
+    fn a_span_carries_its_duration_across_sample_rates() {
+        let mut position = DeckPosition::default();
+        position.request_span(0.125, 44_100);
+        assert_eq!(position.requested_frames(44_100), 0.125 * 44_100.);
+        assert!((position.requested_frames(192_000) - 0.125 * 192_000.).abs() < 1e-6);
+    }
     #[test]
     fn duration_zoom_preserves_deep_zoom_and_rejects_inspection_units() {
         for rate in [44_100, 48_000, 192_000] {
