@@ -281,8 +281,8 @@ function.
 | Edits never silently overwrite | Compare-and-set, foreign keys, replay conflict tests | Exists |
 | An entity is never updated re-entrantly | GPUI's runtime check | Exists |
 | Engines do not depend on GPUI | Crate dependencies | Exists for the engine crates |
-| Only facades are reachable | Private submodules | Planned |
-| No new cycles between features | `tools/check_architecture.py` | Exists |
+| Only facades are reachable | Private submodules | Open |
+| The feature graph stays acyclic | `tools/check_architecture.py` | Exists |
 | Exceptions are documented and expire | `#[expect(…, reason = "…")]` under `[workspace.lints]` | Exists |
 | Names | `tools/check_names.py` | Exists |
 | Panels release everything | Open and close each panel kind, assert its weak handle is dead | On demand |

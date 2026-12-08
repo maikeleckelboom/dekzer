@@ -6,8 +6,8 @@ point, and how that is enforced. The order of the work is in the
 
 ## Current state
 
-- One application crate with about 40 flat top-level modules, next to
-  the engine crates `media-core`, `analysis-core`, `artwork-image`,
+- One application crate whose top-level modules are the feature groups of
+  the [target tree](#target-tree), next to the engine crates `media-core`, `analysis-core`, `artwork-image`,
   `release-structure`, `library-core` and `audio-core`, and the
   `diagnostics` concept crate.
 - The application is a library with three executables: the player
@@ -20,16 +20,13 @@ point, and how that is enforced. The order of the work is in the
 - The library and the audio engine are crates without GPUI, so their
   boundaries are enforced by Cargo.
   [`tools/architecture.toml`](../../tools/architecture.toml) records the
-  application's feature graph: most interface features belong to one
-  cycle. The main tangles:
-  - `collection` imports `panels::Router` and the table.
-  - `table` imports `shell`, `panels`, `player` and `browser`.
-  - `profile` imports most features.
-- Some concepts are spread across many modules: analysis (`analysis`,
-  `musical_analysis`, `analysis_cli`, `panels/preparation`), waveform
-  (`overview`, `waveform_detail`, `player/wave`, `panels/waveform`,
-  `waveform_qualification`) and the output instruments (`level_meter`,
-  `spectrum`, `spectrum_worker`, `spectral_history`, `stereo_field`).
+  application's feature graph, which is acyclic. From the bottom:
+  `editing` and `platform`; `ui`; `catalog`; `artwork`, `markers`,
+  `waveform` and `instruments`; `analysis`; `playback`; `browse`;
+  `workspace`; `app`.
+- Panels are workspace surfaces built from the workspace's shared
+  handles, so they stay in `workspace/panels` and the features own the
+  models and views those panels compose.
 - Specialized dependencies stay with their owners: Symphonia in Media
   Core, Kira and CPAL in `audio-core`, SQLite in `library-core` and
   `analysis-core`. The application manifest lists none of them. Its tests
@@ -55,22 +52,25 @@ dekzer/
 ├─ src/                      one cohesive GPUI application
 │  ├─ lib.rs                 the application; main.rs is the player entry
 │  ├─ bin/                   qualification entry (feature-gated) and headless CLI
-│  ├─ app/                   composition root: construction order, saved workspace,
-│  │                         undo history, keymap, window lifecycle, shutdown
-│  ├─ workspace/             dock, panel kinds and instances, recovery, router,
-│  │                         search overlay, Settings destination
-│  ├─ catalog/               the application's model of the library
-│  ├─ playback/              transport model, queue panel, player bar, timeline, listening
-│  ├─ analysis/              analysis host, requests, observation, Preparation panel
-│  ├─ browse/                Music Browser, tree, track columns, location,
-│  │                         collections, places, files, search
-│  ├─ waveform/              source, evidence, surfaces, panel
-│  ├─ markers/               cue points
+│  ├─ app/                   composition root: construction order, keymap, window;
+│  │                         headless commands and qualification dispatch
+│  ├─ workspace/             dock, panel kinds, instances and panels, saved
+│  │                         workspace file, recovery, search, Settings, shutdown
+│  ├─ catalog/               the application's model of the library: collections,
+│  │                         discs and releases, playlists, locations and pages
+│  ├─ playback/              transport model, player bar, queue, playback indicator
+│  ├─ analysis/              analysis host, requests, observation, controls, commands
+│  ├─ browse/                Music Browser and its router, tree, track table,
+│  │                         location bar, collections, places, folders, playlists
+│  ├─ waveform/              detail evidence, overview surfaces, frame motion
+│  ├─ markers/               cue presentation: placed overlay, cue layer, locator
 │  ├─ artwork/               covers, gallery, viewer, identity editor, delivery
 │  ├─ instruments/           spectrum, stereo field, meters
-│  ├─ ui/                    domain-free primitives: materials, motion, disclosure,
-│  │                         activity, virtual table core, pointer capture
-│  └─ platform/              Windows integration: media controls, tray, native handles
+│  ├─ editing/               the shared undo history
+│  ├─ ui/                    domain-free primitives: appearance and materials,
+│  │                         disclosure, activity, headers, navigation rows,
+│  │                         pointer capture, the settings registry
+│  └─ platform/              Windows integration and where the profile lives
 ├─ crates/
 │  ├─ media_core/            Exists
 │  ├─ release_structure/     Exists; CUE parsing moves here
@@ -117,14 +117,20 @@ useful guide, not a mandatory layout:
 A small feature stays one file until something else needs its model or
 view (see [feature anatomy](coding-conventions.md#feature-anatomy)). Only
 `workspace` and `app` name surfaces; surfaces reach each other through
-actions.
+actions. The panels themselves live in `workspace/panels`: each is built
+from the handles the workspace holds, so placing it with its feature would
+make every feature depend on the workspace.
+
+`editing` is a shared capability rather than a feature: models record
+their edits in it, and it knows none of them.
 
 ### Navigation
 
 An address is plain data owned by what it addresses: a library location by
 `catalog`, a folder by `browse`. A surface dispatches an action carrying
-the address (`Reveal(Location)`), and `workspace`, which owns the router,
-chooses the target instance. No feature depends on another feature's
+the address (`Reveal(Location)`), and the router in `browse` chooses the
+Music Browser that shows it; `workspace` places a new browser when the
+router asks for one. No feature depends on another feature's
 panel. The action type lives with the address it carries.
 
 ### Reactions between models
@@ -153,10 +159,11 @@ downcasting. A test can then iterate every kind.
 
 ## Visibility
 
-- A feature's submodules are private. Its facade file re-exports what other
-  modules may use, so the compiler guarantees only facades are reachable.
-- A facade re-exports only items from inside its own module. No glob
-  imports across features.
+- A facade re-exports only items from inside its own module, never another
+  feature's or another crate's types. No glob imports across features.
+- Feature submodules are visible to the crate today; the declared feature
+  graph, not visibility, bounds which features reach them. Narrowing them
+  to private submodules behind facades is open.
 
 ## Enforcement
 
@@ -164,16 +171,16 @@ downcasting. A test can then iterate every kind.
 | --- | --- | --- |
 | Engine crates do not depend on GPUI | Cargo dependencies | Exists for the engine crates |
 | A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia, Kira, CPAL and SQLite |
-| Only facades are reachable | Private submodules | Planned with the regrouping |
-| No new edges between features | [`tools/check_architecture.py`](../../tools/check_architecture.py) against [`tools/architecture.toml`](../../tools/architecture.toml) | Exists |
+| Only facades are reachable | Private submodules | Open: submodules are visible to the crate |
+| No new edges between features; the feature graph is acyclic | [`tools/check_architecture.py`](../../tools/check_architecture.py) against [`tools/architecture.toml`](../../tools/architecture.toml) | Exists |
 | One Waveform Native revision; each dependency declared once | The same check over `Cargo.lock` and the manifests | Exists |
 
 The architecture check is a lexical scan of non-test code: it sees `use`
 paths and qualified paths, including `super`, but not dependencies reached
 through values, macros generating `$crate` paths, or procedural macros. The
-declaration records today's graph, cycles included. A new edge fails, and
-so does a declared edge that no longer exists, so the declaration tightens
-as cycles are removed. Crate boundaries remain the stronger guarantee.
+declaration records today's graph. A new edge fails, a declared edge that
+no longer exists fails, and so does a declaration that contains a cycle,
+so an edge that closes a cycle cannot be added by declaring it. Crate boundaries remain the stronger guarantee.
 
 ## Naming and files
 
@@ -185,16 +192,18 @@ as cycles are removed. Crate boundaries remain the stronger guarantee.
 - Larger test suites live in `foo/tests.rs`; small ones may stay inline.
 - About 1,000 lines per file is a prompt to look for separate
   responsibilities, not a limit.
-- Action namespace, module name and key context agree.
+- Key context and module name agree. Actions keep the `dekzer` namespace
+  wherever they are declared, because keymaps name them.
 
 ## Composition root
 
 `app` is the only module that knows every feature: the initialization list,
-the typed workspace file composed of each feature's saved state, the undo
-history, the default keymap, window lifecycle and the
-[shutdown order](mechanisms.md#shutdown-order). Where the profile lives is a
-platform fact (`platform::profile`); the engine crates receive the profile
-directory as a value instead of looking it up.
+the default keymap and the window. The workspace owns what one window holds:
+the typed workspace file composed of each feature's saved state, panel
+instances and the [shutdown order](mechanisms.md#shutdown-order). The undo
+history is the `editing` capability. Where the profile lives is a platform
+fact (`platform::profile`); the engine crates receive the profile directory
+as a value instead of looking it up.
 
 ## Extraction policy
 
