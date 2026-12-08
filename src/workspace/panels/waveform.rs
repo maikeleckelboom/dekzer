@@ -6,8 +6,13 @@ use crate::{
     playback::player::{Player, PlayerEvent, WaveTrack},
     ui::theme::materials,
     waveform::motion::{Animate, Motion, frame_time},
-    waveform::overview::{self, Surface, Texture, Viewport},
-    waveform::waveform_detail::{Coverage, View},
+    waveform::overview::Surface,
+    waveform::waveform_detail::View,
+};
+use ::waveform::{
+    Viewport,
+    gpui::{SurfaceEvidence, WaveformSurface as Texture},
+    store::Coverage,
 };
 use audio_core::{PlaybackIdentity, WaveSeekAnchor};
 use gpui_kit::{
@@ -539,12 +544,12 @@ impl Waveform {
         track: &WaveTrack,
         surface: &Surface,
         view: Option<&waveform::View>,
-    ) -> (overview::Evidence, Coverage) {
+    ) -> (SurfaceEvidence, Coverage) {
         // Evidence is read for the reachable frames only, counted from their
         // start, as the surface draws them.
         let reach = surface.playable.clone();
         let viewport = self.position.viewport;
-        let mut evidence = overview::Evidence {
+        let mut evidence = SurfaceEvidence {
             overview: Some(track.overview.clone()),
             overview_start: track.range.start.saturating_sub(reach.start),
             ..Default::default()

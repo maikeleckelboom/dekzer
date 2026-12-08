@@ -25,8 +25,6 @@ use waveform::{
     store::{self, Budget, DecodeLatency, EvidenceStore, Request, Reservation},
 };
 
-pub use waveform::store::Coverage;
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     source: Arc<Source>,

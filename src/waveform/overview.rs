@@ -8,8 +8,8 @@ use std::{
 use waveform::PixelViewport;
 use waveform::{Role, Style, View};
 
-pub use waveform::Viewport;
-pub use waveform::gpui::{SurfaceEvidence as Evidence, WaveformSurface as Texture};
+use waveform::Viewport;
+use waveform::gpui::{SurfaceEvidence as Evidence, WaveformSurface as Texture};
 
 #[derive(Clone)]
 pub struct Surface {

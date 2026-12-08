@@ -138,7 +138,7 @@ impl Publications {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::identity::{Symbol, default_identity};
+    use library_core::identities::{Symbol, default_identity};
     use library_core::testing::rusqlite;
 
     #[test]

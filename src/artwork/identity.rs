@@ -20,7 +20,7 @@ mod publication;
 mod tile;
 
 pub use editor::{Editor, bind_keys};
-pub use library_core::identities::{
+use library_core::identities::{
     Choices, Identity, Symbol, Tint, default_identity, fallback_symbol, store,
 };
 pub use tile::{browsing_tile, placeholder, radius, symbol_icon, tile, tint_color, unavailable};

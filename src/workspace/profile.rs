@@ -20,7 +20,7 @@ pub struct WindowPrefs {
     pub close_to_tray: bool,
 }
 
-pub use crate::ui::theme::AppearancePrefs;
+use crate::ui::theme::AppearancePrefs;
 
 /// Workspace preferences and panel placement beyond the dock geometry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -83,8 +83,8 @@ pub struct Profile {
     /// Cover choices an earlier build saved here. The identity store beside
     /// the library adopts them; until it confirms that, they are saved here
     /// unchanged, so failing to open the store loses nothing.
-    #[serde(skip_serializing_if = "crate::artwork::identity::Choices::is_empty")]
-    pub identities: crate::artwork::identity::Choices,
+    #[serde(skip_serializing_if = "library_core::identities::Choices::is_empty")]
+    pub identities: library_core::identities::Choices,
 }
 impl Default for Profile {
     fn default() -> Self {

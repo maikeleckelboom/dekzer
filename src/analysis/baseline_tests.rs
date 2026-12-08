@@ -82,7 +82,7 @@ fn timeline_waveform_baseline() {
             role: waveform::Role::Detail,
             rate: segment.source.rate,
             playable: 0..segment.source.frames,
-            viewport: crate::waveform::overview::Viewport::centered(
+            viewport: ::waveform::Viewport::centered(
                 (segment.frames.start + segment.frames.len() / 2) as f64,
                 f64::from(segment.source.rate) * 8.,
             ),
