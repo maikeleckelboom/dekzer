@@ -87,8 +87,8 @@ impl Mapping {
         let program = &self.program;
         let shown = program.segments.get(self.segment)?;
         if !self.full_program {
-            let span = shown.time.end.saturating_sub(shown.time.start) as f64;
-            let at = shown.at_fractional(frame) - shown.time.start as f64;
+            let span = shown.nanos.end.saturating_sub(shown.nanos.start) as f64;
+            let at = shown.at_fractional(frame) - shown.nanos.start as f64;
             return Some(if span > 0. {
                 (at / span).clamp(0., 1.)
             } else {
@@ -104,7 +104,7 @@ impl Mapping {
                 .find(|s| s.source == shown.source && s.frames.contains(&(frame.max(0.) as usize)))
                 .unwrap_or(shown)
         };
-        let duration = program.duration as f64;
+        let duration = program.duration_nanos as f64;
         Some(if duration > 0. {
             (segment.at_fractional(frame) / duration).clamp(0., 1.)
         } else {
@@ -487,7 +487,7 @@ mod tests {
         fs::write(&sheet, cue).unwrap();
         let track = Arc::new(library_core::cue::read(&sheet).unwrap().remove(1));
         let program = Arc::new(Program::resolve(&track, DiscContext::Inferred, None).unwrap());
-        let duration = program.duration as f64;
+        let duration = program.duration_nanos as f64;
         for (index, segment) in program.segments.iter().enumerate() {
             let track_view = Mapping {
                 program: program.clone(),

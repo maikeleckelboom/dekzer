@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 #[test]
-fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()> {
+fn all_catalog_scopes_seal_distinct_tracks_and_durable_owners() -> Result<()> {
     let mut f = fixture(65)?;
     // An interpretation upgrade can retain the existing strong container authority.
     f.store.db.execute(

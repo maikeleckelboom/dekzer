@@ -468,7 +468,7 @@ pub fn period_range(period: Period) -> (i64, i64) {
 #[derive(Default, Debug)]
 pub struct Statistics {
     pub totals: Totals,
-    pub recordings: i64,
+    pub distinct_tracks: i64,
     pub artists: i64,
     pub releases: i64,
     pub days: Vec<(NaiveDate, i64)>,
@@ -604,7 +604,7 @@ fn ranks(db: &rusqlite::Connection, sql: &str, args: impl rusqlite::Params) -> R
 fn dated(db: &rusqlite::Connection, by_time: bool) -> Result<Statistics> {
     // Drive from the selected period. A week never scans the full history.
     let joined = "listening_period p CROSS JOIN listening_occurrences o ON o.id=p.id";
-    let (time, plays, recordings, artists, releases) = db.query_row(
+    let (time, plays, distinct_tracks, artists, releases) = db.query_row(
         &format!(
             "SELECT coalesce(sum(time),0),coalesce(sum(plays),0),
          count(DISTINCT coalesce(track_id,-o.id)) FILTER (WHERE time>0),
@@ -633,7 +633,7 @@ fn dated(db: &rusqlite::Connection, by_time: bool) -> Result<Statistics> {
             credited_us: time,
             last_played: None,
         },
-        recordings,
+        distinct_tracks,
         artists,
         releases,
         tracks: rank(
@@ -649,7 +649,7 @@ fn dated(db: &rusqlite::Connection, by_time: bool) -> Result<Statistics> {
 }
 
 fn all_time(db: &rusqlite::Connection, by_time: bool) -> Result<Statistics> {
-    let (time, plays, recordings) = db.query_row(
+    let (time, plays, distinct_tracks) = db.query_row(
         "SELECT sum(time),sum(plays),sum(count) FROM (
             SELECT coalesce(sum(credited_us),0) time,coalesce(sum(plays),0) plays,count(*) count
             FROM listening_totals
@@ -703,7 +703,7 @@ fn all_time(db: &rusqlite::Connection, by_time: bool) -> Result<Statistics> {
             credited_us: time,
             last_played: None,
         },
-        recordings,
+        distinct_tracks,
         artists: count(0)?,
         releases: count(1)?,
         tracks,

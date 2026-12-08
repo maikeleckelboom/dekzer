@@ -17,12 +17,12 @@ fn silence_constants_sine_and_over_level_are_channel_independent() {
     };
     let silent = measure(&[StereoFrame::ZERO; 4800]);
     assert_eq!(dbfs(silent.rms[0]), f32::NEG_INFINITY);
-    assert_eq!(dbfs(silent.peak[1]), f32::NEG_INFINITY);
+    assert_eq!(dbfs(silent.sample_peak[1]), f32::NEG_INFINITY);
     let dc = measure(&[StereoFrame::new(-0.5, 1.25); 4800]);
     close(dbfs(dc.rms[0]), -6.0206);
-    close(dbfs(dc.peak[0]), -6.0206);
+    close(dbfs(dc.sample_peak[0]), -6.0206);
     close(dbfs(dc.rms[1]), 1.9382);
-    assert_eq!(dc.held, [0.5, 1.25]);
+    assert_eq!(dc.held_sample_peak, [0.5, 1.25]);
     // An integer number of cycles, with the extrema on sample positions.
     let sine: Vec<_> = (0..4800)
         .map(|i| {
@@ -32,7 +32,7 @@ fn silence_constants_sine_and_over_level_are_channel_independent() {
         .collect();
     let tone = measure(&sine);
     close(dbfs(tone.rms[0]), -3.0103);
-    close(dbfs(tone.peak[0]), 0.);
+    close(dbfs(tone.sample_peak[0]), 0.);
     assert_eq!(tone.rms[1], 0.);
 }
 
@@ -48,9 +48,9 @@ fn rolling_window_and_hold_use_rendered_frames_including_startup() {
     close(snapshots[0].rms[0], 0.7f32.sqrt());
     meter.observe(&[StereoFrame::ZERO; 400], |v| snapshots.push(v));
     close(snapshots[3].rms[0], (7f32 / 40.).sqrt());
-    assert_eq!(snapshots[4].peak[0], 0.);
-    assert_eq!(snapshots[39].held[0], 1.);
-    assert_eq!(snapshots[40].held[0], 0.);
+    assert_eq!(snapshots[4].sample_peak[0], 0.);
+    assert_eq!(snapshots[39].held_sample_peak[0], 1.);
+    assert_eq!(snapshots[40].held_sample_peak[0], 0.);
 
     let data: Vec<_> = (0..11025)
         .map(|i| StereoFrame::new((i % 11) as f32 * 0.1, (i % 17) as f32 * -0.03))
@@ -92,7 +92,7 @@ fn output_observation_preserves_float_bits_and_resets_on_route_and_subscription_
     tap.finish_buffer(input.as_flattened_mut(), 2, false);
     assert_eq!(original, input.map(|v| v.map(f32::to_bits)));
     let levels = reader.latest().unwrap();
-    assert_eq!(levels.peak, [1.25, 0.5]);
+    assert_eq!(levels.sample_peak, [1.25, 0.5]);
     close(levels.rms[0], ((0.25f32 + 1.5625) / 10.).sqrt());
     close(levels.rms[1], (0.5f32 / 10.).sqrt());
     let other = monitor.subscribe();

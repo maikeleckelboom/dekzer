@@ -207,8 +207,8 @@ def profile(scenario, source):
         center = split(0, [560, 665], browser, split(1, [300, 300], history, other))
         if scenario == "fields":
             center = split(0, [560, 665], browser, split(1, [300, 300],
-                tabs(pane("stereo-field", 6, speed="Fast")),
-                tabs(pane("stereo-field", 8, speed="Slow", statistics=False))))
+                tabs(pane("stereo-field", 6, refresh_rate="Fast")),
+                tabs(pane("stereo-field", 8, refresh_rate="Slow", statistics=False))))
         if scenario in ("all", "sustained", "activity"):
             center = split(0, [560, 665], split(1, [360, 240], browser, spectrum),
                            split(1, [365, 235], history, field))
@@ -220,7 +220,7 @@ def profile(scenario, source):
     elif scenario in ("baseline", "off"):
         center = browser
     elif scenario in ("two", "two-only"):
-        second = tabs(pane("spectrum", 4, mode="Side", style="Bands", speed="Slow", resolution="Fine"))
+        second = tabs(pane("spectrum", 4, mode="Side", style="Bands", refresh_rate="Slow", resolution="Fine"))
         center = split(0, [605, 620], browser, split(1, [300, 300], spectrum, second))
     else:
         center = split(0, [610, 615], browser, spectrum)

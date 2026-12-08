@@ -64,7 +64,7 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
         1,
         request,
         Delivery {
-            speed: Speed::Slow,
+            refresh_rate: RefreshRate::Slow,
 
             field_side: 0,
         },
@@ -75,7 +75,7 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
         2,
         request,
         Delivery {
-            speed: Speed::Fast,
+            refresh_rate: RefreshRate::Fast,
 
             field_side: 0,
         },
@@ -277,5 +277,5 @@ fn independent_dock_settings_round_trip_with_partial_records() {
     let f: field::Settings = serde_json::from_str(r#"{"axes":"XY","statistics":false}"#).unwrap();
     assert_eq!(f.analysis.axes, field::Axes::XY);
     assert!(serde_json::to_value(f).unwrap().get("statistics").is_none());
-    assert_eq!(f.speed, Speed::Normal);
+    assert_eq!(f.refresh_rate, RefreshRate::Normal);
 }

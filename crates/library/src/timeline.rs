@@ -1,9 +1,9 @@
 //! Authored listening time. Frame zero is the decoder's trimmed source origin.
 mod file_change;
 use crate::{
-    cache::{Cache, DiscSource, Revision, Stamp},
+    cache::{Cache, CueSource, Revision, Stamp},
     library::{DiscContext, Track, TrackList},
-    playback_reader::{PlaybackReader, disc_frame},
+    playback_reader::{PlaybackReader, cue_tick_frame},
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) use file_change::FileChange;
@@ -93,7 +93,8 @@ impl Overview {
         }
     }
 }
-pub fn frame_time(frame: usize, rate: u32) -> u64 {
+/// Nanoseconds from the start of a source to `frame`, rounded to nearest.
+pub fn frame_nanos(frame: usize, rate: u32) -> u64 {
     ((frame as u128 * u128::from(SECOND) + u128::from(rate / 2)) / u128::from(rate)) as u64
 }
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -109,11 +110,11 @@ pub struct Source {
 
 impl Source {
     pub fn playable(&self, track: &Track) -> Option<Range<usize>> {
-        let disc = track.cue.as_ref();
-        let first = disc.map_or(0, |d| disc_frame(d.start_tick, self.rate));
-        let end = disc
+        let cue = track.cue.as_ref();
+        let first = cue.map_or(0, |d| cue_tick_frame(d.start_tick, self.rate));
+        let end = cue
             .and_then(|d| d.end_tick)
-            .map_or(self.frames, |e| disc_frame(e, self.rate));
+            .map_or(self.frames, |e| cue_tick_frame(e, self.rate));
         (self.path == track.source && first < end && end <= self.frames).then_some(first..end)
     }
 
@@ -140,22 +141,23 @@ pub struct Segment {
     pub source: Arc<Source>,
     pub(crate) source_change: Option<FileChange>,
     pub frames: Range<usize>,
-    pub time: Range<u64>,
+    /// Program time in nanoseconds.
+    pub nanos: Range<u64>,
 }
 impl Segment {
     pub fn at(&self, frame: usize) -> u64 {
-        self.time.start
-            + (frame_time(
+        self.nanos.start
+            + (frame_nanos(
                 frame.clamp(self.frames.start, self.frames.end),
                 self.source.rate,
-            ) - frame_time(self.frames.start, self.source.rate))
+            ) - frame_nanos(self.frames.start, self.source.rate))
     }
     /// Program time at a fractional source `frame`, for positions between
     /// frames such as an interpolated playhead. Agrees with [`Self::at`] at
     /// whole frames to within a nanosecond.
     pub fn at_fractional(&self, frame: f64) -> f64 {
         let (start, end) = (self.frames.start as f64, self.frames.end as f64);
-        self.time.start as f64
+        self.nanos.start as f64
             + (frame.clamp(start, end) - start) * SECOND as f64 / f64::from(self.source.rate)
     }
     pub fn elapsed_frame(&self, elapsed: f64) -> usize {
@@ -164,7 +166,7 @@ impl Segment {
                 .min(self.frames.len())
     }
     fn frame_at(&self, time: u64) -> usize {
-        let ns = time - self.time.start + frame_time(self.frames.start, self.source.rate);
+        let ns = time - self.nanos.start + frame_nanos(self.frames.start, self.source.rate);
         // Invert round-to-nearest frame starts: choose the latest start <= ns.
         (((u128::from(ns) + 1) * u128::from(self.source.rate)
             - 1
@@ -175,7 +177,8 @@ impl Segment {
 #[derive(Clone, Debug)]
 pub struct Program {
     pub segments: Vec<Segment>,
-    pub duration: u64,
+    /// Program length in nanoseconds.
+    pub duration_nanos: u64,
     /// The program around the Track was resolved; false for the one-Track
     /// fallback.
     pub resolved_program: bool,
@@ -186,8 +189,8 @@ pub struct Program {
 }
 impl Program {
     /// Directory and sheet discovery only know locators. Preserve the active
-    /// queue recording when a program is discovered or reused across chapters.
-    pub fn bind_queue_recording(program: &mut Arc<Self>, index: usize, track: &Track) -> bool {
+    /// queue Track when a program is discovered or reused across chapters.
+    pub fn bind_queue_track(program: &mut Arc<Self>, index: usize, track: &Track) -> bool {
         if program.segments[index].track.library_id == track.library_id {
             return false;
         }
@@ -202,7 +205,7 @@ impl Program {
             .position(|s| s.track.source == t.source && s.track.cue == t.cue)
     }
     pub fn locate(&self, time: u64) -> Option<(usize, usize)> {
-        let i = self.segments.partition_point(|s| s.time.end <= time);
+        let i = self.segments.partition_point(|s| s.nanos.end <= time);
         let seg = self.segments.get(i)?;
         Some((i, seg.frame_at(time)))
     }
@@ -320,7 +323,7 @@ impl Program {
             let start = duration;
             duration = duration
                 .checked_add(
-                    frame_time(frames.end, source.rate) - frame_time(frames.start, source.rate),
+                    frame_nanos(frames.end, source.rate) - frame_nanos(frames.start, source.rate),
                 )
                 .context("Program duration overflow")?;
             segments.push(Segment {
@@ -328,13 +331,13 @@ impl Program {
                 source,
                 source_change,
                 frames,
-                time: start..duration,
+                nanos: start..duration,
             });
         }
         ensure!(duration > 0, "Empty program");
         Ok(Self {
             segments,
-            duration,
+            duration_nanos: duration,
             resolved_program,
             limitation: None,
             sheet,
@@ -380,13 +383,13 @@ pub fn describe(
         );
         // Keep a verified length tied to the authored sheet revision for offline files.
         if let (Some(c), Some((p, s))) = (cache, sheet) {
-            let known = DiscSource {
+            let known = CueSource {
                 stamp: stamp.clone(),
                 rate,
                 frames,
                 stream_key: reader.stream_key,
             };
-            let _ = c.remember_disc_source(p, &s.stamp, path, &known);
+            let _ = c.remember_cue_source(p, &s.stamp, path, &known);
         }
         Source {
             path: path.into(),
@@ -400,7 +403,7 @@ pub fn describe(
     } else {
         let known = cache
             .zip(sheet)
-            .and_then(|(c, (p, s))| c.disc_source(p, &s.stamp, path))
+            .and_then(|(c, (p, s))| c.cue_source(p, &s.stamp, path))
             .map(|known| Source {
                 path: path.into(),
                 stamp: known.stamp,

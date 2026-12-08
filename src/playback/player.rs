@@ -846,7 +846,7 @@ impl Player {
                 self.preparer.focus(i);
                 if let Some((program, track)) =
                     self.program.as_mut().zip(self.status.track.as_deref())
-                    && library_core::timeline::Program::bind_queue_recording(program, i, track)
+                    && library_core::timeline::Program::bind_queue_track(program, i, track)
                 {
                     self.refresh_markers(cx);
                 }

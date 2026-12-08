@@ -1,6 +1,6 @@
 use super::{History, Transforms, measured};
 use crate::{
-    instruments::spectral_history as spectral, instruments::spectrum::Speed,
+    instruments::spectral_history as spectral, instruments::spectrum::RefreshRate,
     instruments::stereo_field as field,
 };
 use async_channel::Sender;
@@ -17,7 +17,7 @@ pub enum Request {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Delivery {
-    pub speed: Speed,
+    pub refresh_rate: RefreshRate,
     pub field_side: usize,
 }
 pub enum Payload {
@@ -79,7 +79,7 @@ impl Streams {
         self.groups
             .values()
             .flat_map(|g| &g.clients)
-            .map(|c| c.delivery.speed.hz())
+            .map(|c| c.delivery.refresh_rate.hz())
             .max()
             .unwrap_or(0)
     }
@@ -204,7 +204,7 @@ impl Streams {
             };
             let mut frames = Vec::<(usize, Arc<VisualFrame>)>::new();
             for c in &mut g.clients {
-                if !tick.is_multiple_of(60 / u64::from(c.delivery.speed.hz()))
+                if !tick.is_multiple_of(60 / u64::from(c.delivery.refresh_rate.hz()))
                     || (c.sent && (c.last_end == Some(end) || (settled && c.settled)))
                 {
                     continue;

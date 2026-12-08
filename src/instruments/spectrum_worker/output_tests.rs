@@ -83,7 +83,7 @@ fn sustained_output_observation() {
         }
         if let Some(levels) = reader.latest() {
             audible += usize::from(levels.rms.iter().all(|v| *v > 0.));
-            for (maximum, level) in peak.iter_mut().zip(levels.peak) {
+            for (maximum, level) in peak.iter_mut().zip(levels.sample_peak) {
                 *maximum = maximum.max(level);
             }
         }

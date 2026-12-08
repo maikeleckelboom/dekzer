@@ -9,8 +9,10 @@ const HOLD_BUCKETS: usize = 40;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Levels {
     pub rms: [f32; 2],
-    pub peak: [f32; 2],
-    pub held: [f32; 2],
+    /// Sample peak over the RMS window, not an inter-sample (true) peak.
+    pub sample_peak: [f32; 2],
+    /// Highest sample peak over the last second.
+    pub held_sample_peak: [f32; 2],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -74,8 +76,8 @@ impl Measurement {
         for ch in 0..2 {
             let sum: f64 = self.recent.iter().map(|b| b.squares[ch]).sum();
             levels.rms[ch] = (sum / frames).sqrt() as f32;
-            levels.peak[ch] = self.recent.iter().map(|b| b.peaks[ch]).fold(0., f32::max);
-            levels.held[ch] = self.peaks.iter().map(|p| p[ch]).fold(0., f32::max);
+            levels.sample_peak[ch] = self.recent.iter().map(|b| b.peaks[ch]).fold(0., f32::max);
+            levels.held_sample_peak[ch] = self.peaks.iter().map(|p| p[ch]).fold(0., f32::max);
         }
         levels
     }

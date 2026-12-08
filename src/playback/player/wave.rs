@@ -333,7 +333,7 @@ impl Player {
             Update::Program(mut p) => {
                 self.segment = self.status.track.as_ref().and_then(|t| p.index(t));
                 if let Some((i, track)) = self.segment.zip(self.status.track.as_deref()) {
-                    Program::bind_queue_recording(&mut p, i, track);
+                    Program::bind_queue_track(&mut p, i, track);
                     if self
                         .status
                         .source_revision
@@ -461,7 +461,7 @@ impl Player {
         let program = self.program.as_ref()?;
         let segment = &program.segments[self.segment?];
         Some(if self.disc_view() {
-            (program.duration as f64 * f64::from(segment.source.rate) / SECOND as f64).round()
+            (program.duration_nanos as f64 * f64::from(segment.source.rate) / SECOND as f64).round()
                 as usize
         } else {
             segment.frames.len()
@@ -480,11 +480,14 @@ impl Player {
         let s = &p.segments[i];
         let ns = s.at(frame.unwrap_or_else(|| s.elapsed_frame(self.status.position)));
         if self.disc_view() {
-            (ns as f64 / SECOND as f64, p.duration as f64 / SECOND as f64)
+            (
+                ns as f64 / SECOND as f64,
+                p.duration_nanos as f64 / SECOND as f64,
+            )
         } else {
             (
-                (ns - s.time.start) as f64 / SECOND as f64,
-                (s.time.end - s.time.start) as f64 / SECOND as f64,
+                (ns - s.nanos.start) as f64 / SECOND as f64,
+                (s.nanos.end - s.nanos.start) as f64 / SECOND as f64,
             )
         }
     }
@@ -529,9 +532,9 @@ impl Player {
     ) -> Option<(usize, usize)> {
         let seg = &p.segments[active];
         let range = if disc {
-            0..p.duration
+            0..p.duration_nanos
         } else {
-            seg.time.clone()
+            seg.nanos.clone()
         };
         let length = range.end - range.start;
         // Keep the click in f64 and round once to timeline nanoseconds. A
@@ -991,7 +994,7 @@ impl Player {
             let indices = if full { 0..p.segments.len() } else { k..k + 1 };
             let part = |i: usize| {
                 self.camera
-                    .chapter(&p.segments[i], full.then_some(p.duration))
+                    .chapter(&p.segments[i], full.then_some(p.duration_nanos))
             };
             images.retain(|i, _| indices.contains(i) && part(*i).is_some());
             for i in indices {
@@ -1305,7 +1308,7 @@ impl WaveStrip {
             return false;
         };
         let segment = &program.segments[index];
-        let disc = p.disc_view().then_some(program.duration);
+        let disc = p.disc_view().then_some(program.duration_nanos);
         let full_width = |camera: camera::Camera| {
             let (left, width, viewport) = camera.chapter(segment, disc)?;
             (left.abs() < 1e-10 && (width - 1.).abs() < 1e-10).then_some(viewport)
@@ -1441,7 +1444,7 @@ impl WaveStrip {
                         player.scrub_fraction().map(|f| player.camera.screen(f)),
                     )
                 };
-                let at = crate::waveform::motion::frame_time(Instant::now());
+                let at = crate::waveform::motion::frame_nanos(Instant::now());
                 let mut cursor = cursor.borrow_mut();
                 let place = cursor.place(track.as_ref(), at);
                 let fraction = camera.screen(place.as_ref().map_or(progress.get(), |p| p.fraction));
@@ -1538,7 +1541,7 @@ impl Render for WaveStrip {
                     cursor.mapping = mapping;
                 }
                 if p.camera.following && p.scrub.is_none() && p.pending_seek.is_none() {
-                    let now = crate::waveform::motion::frame_time(Instant::now());
+                    let now = crate::waveform::motion::frame_nanos(Instant::now());
                     let fraction = self
                         .cursor
                         .borrow_mut()

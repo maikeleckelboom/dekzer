@@ -115,7 +115,7 @@ impl<'a> SheetReader<'a> {
             .filter(|_| names.get(&sheet_key).and_then(Option::as_deref) == Some(sheet))
         else {
             return Ok(Some(
-                "The CUE reference lacks a unique local recording and sheet".into(),
+                "The CUE reference lacks a unique local audio file and sheet".into(),
             ));
         };
         let mut file = match open_candidate(candidate) {
@@ -215,7 +215,7 @@ fn fits_timeline(file: fs::File, tracks: &[Track], alive: &dyn Fn() -> bool) -> 
     };
     let mut previous = None;
     Ok(tracks.iter().all(|track| {
-        let start = crate::playback_reader::disc_frame(
+        let start = crate::playback_reader::cue_tick_frame(
             track.cue.as_ref().unwrap().start_tick,
             reader.sample_rate(),
         ) as u64;

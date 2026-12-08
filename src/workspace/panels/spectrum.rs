@@ -175,7 +175,7 @@ impl Spectrum {
         }
         setting!(hold, Hold, "Peak hold");
         setting!(release, Release, "Release");
-        setting!(speed, Speed, "Update rate");
+        setting!(refresh_rate, RefreshRate, "Refresh rate");
         menu
     }
 }

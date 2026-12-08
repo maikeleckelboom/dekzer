@@ -2,7 +2,7 @@ use super::*;
 use kira::Frame;
 use kira::backend::{Backend, Renderer};
 use library_core::library::CueSlice;
-use library_core::playback_reader::disc_frame;
+use library_core::playback_reader::cue_tick_frame;
 use library_core::testing::rusqlite;
 use std::time::Instant;
 
@@ -600,7 +600,7 @@ fn master_levels_and_capture_follow_final_gain_clamp_and_endpoint_mapping() {
             [1., 0.25]
         };
         let latest = levels.latest().unwrap();
-        for (actual, expected) in latest.peak.into_iter().zip(expected) {
+        for (actual, expected) in latest.sample_peak.into_iter().zip(expected) {
             assert!((actual - expected).abs() < 1e-4);
         }
         let mut last = None;
@@ -698,7 +698,7 @@ fn check_chapter_render(silent: bool) {
         reader
             .latest()
             .unwrap()
-            .held
+            .held_sample_peak
             .iter()
             .all(|peak| *peak > 0.35)
     );
@@ -707,7 +707,7 @@ fn check_chapter_render(silent: bool) {
         return;
     }
     let start = frames.iter().position(|s| s[0] != 0.).unwrap();
-    let boundary = disc_frame(tracks[1].cue.as_ref().unwrap().start_tick, 48000);
+    let boundary = cue_tick_frame(tracks[1].cue.as_ref().unwrap().start_tick, 48000);
     assert_eq!(boundary, 5120);
     for i in 0..9600 {
         assert_eq!(
@@ -1248,7 +1248,7 @@ fn cue_seek_and_both_channels_match_original_samples() {
             end_tick: Some(47),
         });
         let mut d = PlaybackReader::open(&t, Some(47)).unwrap();
-        let start = disc_frame(11, rate);
+        let start = cue_tick_frame(11, rate);
         for offset in [0, 1, 313, 1503, 0] {
             d.seek(offset).unwrap();
             let f = d.decode().unwrap()[0];
@@ -1260,7 +1260,7 @@ fn cue_seek_and_both_channels_match_original_samples() {
             );
         }
         d.seek(0).unwrap();
-        assert_eq!(read_all(&mut d).len(), disc_frame(47, rate) - start);
+        assert_eq!(read_all(&mut d).len(), cue_tick_frame(47, rate) - start);
     }
 }
 #[test]
@@ -1413,7 +1413,7 @@ fn output_levels_follow_transport_and_contiguous_chapters() {
     let _demand = pcm.subscribe();
     e.command(Command::Play(chapters.into(), 0)).unwrap();
     let audible = |_: &Engine, levels: Levels| levels.rms.iter().all(|v| *v > 0.015);
-    let silent = |_: &Engine, levels: Levels| levels.peak == [0.; 2];
+    let silent = |_: &Engine, levels: Levels| levels.sample_peak == [0.; 2];
     until(&mut e, &reader, audible);
     let epoch = reader.epoch();
     let pcm_epoch = pcm.epoch();
@@ -1573,7 +1573,7 @@ fn continuing_cd_reuses_active_decoder_range_and_entry_after_queue_edits() {
 }
 
 #[test]
-fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
+fn queue_edits_never_restart_replace_or_eject_the_active_track() {
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join(library_core::schema::FILE_NAME);
     let (writer, _) = listening::Writer::spawn(database.clone());
@@ -2382,7 +2382,7 @@ fn separate_files_continue_past_source_and_decoder_failures() {
         {
             failed.push(*id);
         }
-        if e.queue.current == Some(4) && reader.latest().is_some_and(|m| m.peak[0] > 0.) {
+        if e.queue.current == Some(4) && reader.latest().is_some_and(|m| m.sample_peak[0] > 0.) {
             heard_last = true;
         }
         std::thread::sleep(Duration::from_millis(10));

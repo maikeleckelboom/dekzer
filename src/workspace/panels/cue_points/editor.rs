@@ -82,7 +82,8 @@ fn time_frame(text: &str, frames: &Range<usize>, rate: u32) -> Option<usize> {
     let offset = (u128::from(time) * u128::from(rate) + 500) / 1000;
     let length = frames.len();
     // A final sub-millisecond interval can display the rounded duration.
-    if time > (library_core::timeline::frame_time(length, rate).saturating_add(500_000) / 1_000_000)
+    if time
+        > (library_core::timeline::frame_nanos(length, rate).saturating_add(500_000) / 1_000_000)
     {
         return None;
     }
@@ -147,7 +148,7 @@ impl Form {
         let program_label = p.overview().filter(|o| o.enabled).map(|o| o.label);
         let position = Some(row.marker.frame);
         let time = cx.new(|cx| {
-            InputState::new(window, cx).default_value(timestamp(row.time - segment.time.start))
+            InputState::new(window, cx).default_value(timestamp(row.time - segment.nanos.start))
         });
         // An automatic name opens as the cue's current one. Keeping it keeps
         // the name automatic, so it goes on following the cue's position.
@@ -200,7 +201,7 @@ impl Form {
                                 (
                                     &form.time,
                                     form.position.map(|f| {
-                                        timestamp(form.segment.at(f) - form.segment.time.start)
+                                        timestamp(form.segment.at(f) - form.segment.nanos.start)
                                     }),
                                 )
                             };
@@ -653,7 +654,7 @@ mod tests {
             assert_eq!(time_frame(text, &range, 44_100), None);
         }
         assert_eq!(
-            timestamp(library_core::timeline::frame_time(544_415, 44_100)),
+            timestamp(library_core::timeline::frame_nanos(544_415, 44_100)),
             "0:12.345"
         );
     }

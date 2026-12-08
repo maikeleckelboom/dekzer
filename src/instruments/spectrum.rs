@@ -31,14 +31,14 @@ macro_rules! choices {
 }
 pub(crate) use choices;
 choices!(Mode { Stereo => "Stereo power", Left => "Left", Right => "Right", Mid => "Mid", Side => "Side" });
-choices!(Style { Trace => "Spectrum trace", Bands => "Band energy" });
+choices!(Style { Trace => "Spectrum trace", Bands => "Band power" });
 choices!(Resolution { Standard => "Standard · 170 ms", Fast => "Fast · 85 ms", Fine => "Fine · 340 ms" });
 choices!(Smoothing { Raw => "None", Twelfth => "1/12 octave", Third => "1/3 octave" });
 choices!(Tilt { Flat => "Flat", Three => "+3 dB/oct", Six => "+6 dB/oct" });
 choices!(Hold { Short => "1 second", Off => "Off", Long => "2 seconds" });
 choices!(Release { Normal => "36 dB/s", Slow => "18 dB/s", Fast => "72 dB/s" });
 choices!(Range { Full => "20 Hz – 20 kHz", Bass => "20 Hz – 500 Hz" });
-choices!(Speed { Normal => "30 Hz", Slow => "15 Hz", Fast => "60 Hz" });
+choices!(RefreshRate { Normal => "30 Hz", Slow => "15 Hz", Fast => "60 Hz" });
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,7 +51,7 @@ pub struct Settings {
     pub hold: Hold,
     pub release: Release,
     pub range: Range,
-    pub speed: Speed,
+    pub refresh_rate: RefreshRate,
 }
 impl Resolution {
     pub fn len(self, rate: u32) -> usize {
@@ -63,7 +63,7 @@ impl Resolution {
         1 << ((rate as f32 * seconds).log2().round() as u32).clamp(10, 15)
     }
 }
-impl Speed {
+impl RefreshRate {
     pub fn hz(self) -> u32 {
         match self {
             Self::Slow => 15,

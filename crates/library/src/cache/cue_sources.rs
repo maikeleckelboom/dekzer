@@ -1,11 +1,11 @@
 //! Verified lengths of a CUE sheet's audio files, keyed by the sheet's
-//! revision, so an offline file keeps its place in the disc's timeline.
+//! revision, so an offline file keeps its place in the program timeline.
 use super::{Cache, Stamp};
 use rusqlite::params;
 use std::path::Path;
 
 /// An audio file as a revision of its CUE sheet last saw it.
-pub struct DiscSource {
+pub struct CueSource {
     pub stamp: Stamp,
     pub rate: u32,
     pub frames: usize,
@@ -13,16 +13,16 @@ pub struct DiscSource {
 }
 
 impl Cache {
-    pub(crate) fn remember_disc_source(
+    pub(crate) fn remember_cue_source(
         &self,
         sheet: &Path,
         sheet_stamp: &Stamp,
         path: &Path,
-        source: &DiscSource,
+        source: &CueSource,
     ) -> rusqlite::Result<()> {
         self.0
             .prepare_cached(
-                "INSERT OR REPLACE INTO disc_sources(sheet,sheet_bytes,sheet_modified,path,bytes,modified,rate,frames,stream)
+                "INSERT OR REPLACE INTO cue_sources(sheet,sheet_bytes,sheet_modified,path,bytes,modified,rate,frames,stream)
                  VALUES(?,?,?,?,?,?,?,?,?)",
             )?
             .execute(params![
@@ -39,15 +39,15 @@ impl Cache {
         Ok(())
     }
 
-    pub(crate) fn disc_source(
+    pub(crate) fn cue_source(
         &self,
         sheet: &Path,
         sheet_stamp: &Stamp,
         path: &Path,
-    ) -> Option<DiscSource> {
+    ) -> Option<CueSource> {
         self.0
             .prepare_cached(
-                "SELECT bytes,modified,rate,frames,stream FROM disc_sources
+                "SELECT bytes,modified,rate,frames,stream FROM cue_sources
                  WHERE sheet=? AND sheet_bytes=? AND sheet_modified=? AND path=?",
             )
             .ok()?
@@ -59,7 +59,7 @@ impl Cache {
                     path.as_os_str().as_encoded_bytes()
                 ],
                 |r| {
-                    Ok(DiscSource {
+                    Ok(CueSource {
                         stamp: Stamp {
                             bytes: r.get(0)?,
                             modified: r.get(1)?,

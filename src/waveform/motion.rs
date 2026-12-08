@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 /// Use the timing of this window's current native request. The scheduled
 /// refresh slot removes immediate-mode wake jitter from the audio sample.
-pub(crate) fn frame_time(now: Instant) -> Instant {
+pub(crate) fn frame_nanos(now: Instant) -> Instant {
     #[cfg(windows)]
     if let Some(tick) = gpui_windows_gpu::frame_tick() {
         return tick.sample_at;
@@ -180,7 +180,7 @@ impl Motion {
             };
             let mut decks = decks;
             let woke = Instant::now();
-            let now = frame_time(woke);
+            let now = frame_nanos(woke);
             let start = diagnostics::begin_stage();
             let count = decks.len() as u64;
             diagnostics::stage(requested, "wave_request_to_dispatch", count, 0);

@@ -76,7 +76,7 @@ def measure(args):
                     raise RuntimeError("Reconciliation did not settle within five minutes")
                 disk_bytes = machine_disk_reads() - physical
                 assert personal_rows(db) == initial
-                cache = out / "Cache/music-cache-v3.sqlite3"
+                cache = out / "Cache/music-cache-v4.sqlite3"
                 with sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True) as c:
                     receipts = c.execute("SELECT count(*) FROM catalog_verification").fetchone()[0]
                 results.append(dict(run=tag, online_roots=len(previous), ready_s=round(window, 3),

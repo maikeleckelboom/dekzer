@@ -160,7 +160,7 @@ fn read_sheet(
         let info = match pin {
             SheetAudio::Verified(pin) => {
                 let info = FileInfo::from_verified(&path, &pin, AUDIO, owner, alive)
-                    .context("The recovered CUE recording changed during verification")?;
+                    .context("The recovered CUE audio file changed during verification")?;
                 #[cfg(windows)]
                 if let Some((_, cache, _)) = scan {
                     journal::remember(cache, &info, &pin);
@@ -171,7 +171,7 @@ fn read_sheet(
             SheetAudio::Journal(info, pin) => {
                 ensure!(
                     journal::same_locator(&pin, &path),
-                    "The recovered CUE recording moved during verification"
+                    "The recovered CUE audio file moved during verification"
                 );
                 *info
             }
@@ -180,7 +180,7 @@ fn read_sheet(
             files
                 .get(&path)
                 .is_none_or(|old| old.container == info.container),
-            "The recovered CUE recording changed during this scan"
+            "The recovered CUE audio file changed during this scan"
         );
         files.insert(path, info);
     }

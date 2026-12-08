@@ -539,7 +539,7 @@ impl Shown<'_> {
         if self.full {
             entry.time
         } else {
-            entry.time - self.program.segments[entry.segment].time.start
+            entry.time - self.program.segments[entry.segment].nanos.start
         }
     }
 

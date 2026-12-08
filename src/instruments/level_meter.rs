@@ -35,9 +35,9 @@ impl Lane {
     fn update(&mut self, levels: Levels, ch: usize, release: f32) {
         let fall = |last: f32, value: f32| dbfs(value).max(last - release).clamp(FLOOR, 0.);
         self.rms = fall(self.rms, levels.rms[ch]);
-        self.peak = fall(self.peak, levels.peak[ch]);
-        self.held = fall(self.held, levels.held[ch]);
-        self.full_scale = levels.held[ch] >= 1.;
+        self.peak = fall(self.peak, levels.sample_peak[ch]);
+        self.held = fall(self.held, levels.held_sample_peak[ch]);
+        self.full_scale = levels.held_sample_peak[ch] >= 1.;
     }
 }
 
@@ -77,7 +77,7 @@ impl LevelMeter {
 
     /// Stereo sample peaks in dBFS from the last observed measurement window.
     pub fn sample_peaks(&self) -> [f32; 2] {
-        self.measured.peak.map(dbfs)
+        self.measured.sample_peak.map(dbfs)
     }
 
     /// What the display shows, at the precision it can show it. Movement
@@ -169,7 +169,7 @@ impl Render for LevelMeter {
                 .aria_label(name)
                 .aria_value(format!(
                     "{:.1} dBFS sample peak, {:.1} dBFS RMS",
-                    dbfs(levels.peak[ch]),
+                    dbfs(levels.sample_peak[ch]),
                     dbfs(levels.rms[ch])
                 ))
                 .w_full()

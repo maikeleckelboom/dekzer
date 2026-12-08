@@ -71,12 +71,12 @@ fn mixed_rate_program_round_trips_every_decoded_frame_and_excludes_eof() {
             count += 1;
         }
         if let Some(next) = p.segments.get(i + 1) {
-            assert_eq!(p.locate(s.time.end), Some((i + 1, next.frames.start)));
+            assert_eq!(p.locate(s.nanos.end), Some((i + 1, next.frames.start)));
         }
     }
     assert_eq!(count, 220136);
-    assert_eq!(p.segments[3].time.start, 1_000_385_488);
-    assert_eq!(p.locate(p.duration), None);
+    assert_eq!(p.segments[3].nanos.start, 1_000_385_488);
+    assert_eq!(p.locate(p.duration_nanos), None);
 }
 #[test]
 fn standalone_recordings_and_one_track_albums_have_no_second_perspective() {
@@ -116,7 +116,7 @@ fn tagged_album_overview_follows_track_numbers_and_stays_on_the_playing_disc() {
     assert_eq!(overview(&two, Some(&p)), Some(("Disc", true)));
     assert_eq!(p.segments.len(), 2);
     assert_eq!(p.index(&unrelated), None);
-    assert_eq!(p.locate(p.segments[1].time.start), Some((1, 0)));
+    assert_eq!(p.locate(p.segments[1].nanos.start), Some((1, 0)));
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn explicit_cd_cue_and_other_authored_recordings_label_the_same_timeline_differe
         assert_eq!(overview(&chapter, Some(&p)), Some((label, true)));
         assert_eq!(p.index(&chapter), Some(1));
         assert_eq!(p.locate(SECOND), Some((1, 48000)));
-        assert_eq!(p.duration, 2 * SECOND);
+        assert_eq!(p.duration_nanos, 2 * SECOND);
     }
 }
 
@@ -206,7 +206,7 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
         overview(&track, Some(&offline)),
         Some(("Full Recording", true))
     );
-    assert_eq!(present.duration, offline.duration);
+    assert_eq!(present.duration_nanos, offline.duration_nanos);
     assert!(!offline.segments[0].source.available);
     fs::write(&cue, format!("REM changed\n{text}")).unwrap();
     assert!(!resolve().resolved_program);

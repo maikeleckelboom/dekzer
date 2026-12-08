@@ -137,7 +137,10 @@ fn listen_splits_credit_at_local_midnight_and_counts_in_qualification_period() {
     assert_eq!(stats.totals.plays, 2);
     assert_eq!(stats.days.len(), 7);
     assert_eq!(stats.days[0].1, 21 * SECOND);
-    assert_eq!((stats.recordings, stats.artists, stats.releases), (1, 1, 0));
+    assert_eq!(
+        (stats.distinct_tracks, stats.artists, stats.releases),
+        (1, 1, 0)
+    );
     assert_eq!(
         (stats.tracks[0].plays, stats.performers[0].credited_us),
         (2, 21 * SECOND)
@@ -569,7 +572,7 @@ fn listening_scale() {
             assert_eq!(stats.totals.plays, 1_000_000);
             assert_eq!(stats.totals.credited_us, 90_000_000_000_000);
             assert_eq!(
-                (stats.recordings, stats.artists, stats.releases),
+                (stats.distinct_tracks, stats.artists, stats.releases),
                 (100_000, 3000, 6000)
             );
         }
@@ -619,7 +622,7 @@ fn listening_scale() {
     let mut occurrence = Occurrence::new(evidence(&dir.path().join("new.wav"), ""), base);
     credit(&mut s, &mut occurrence, None, base, 31);
     println!(
-        "New unindexed recording and qualifying checkpoint {:.1} ms",
+        "New unindexed Track and qualifying checkpoint {:.1} ms",
         elapsed(start)
     );
     let start = Instant::now();

@@ -27,7 +27,7 @@ fn create(store: &mut Store, p: &Program, index: usize, frame: usize) -> Result<
 }
 
 #[test]
-fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner() -> Result<()> {
+fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_track_owner() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let a = dir.path().join("a.wav");
     let b = dir.path().join("b.wav");
@@ -289,7 +289,7 @@ fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_marke
         scan(&mut store)?;
         let locator = Locator::of(&track);
         let current = |s: &Store| -> Result<_> {
-            let id = s.find(&locator)?.context("missing catalog recording")?;
+            let id = s.find(&locator)?.context("missing catalog Track")?;
             Ok(
                 s.rows(crate::store::Scope::Library(Some(root)), &[id.get()])?
                     .remove(0)

@@ -6,7 +6,7 @@ use crate::{
     playback::player::{Player, PlayerEvent, WaveTrack},
     ui::theme::materials,
     waveform::detail::View,
-    waveform::motion::{Animate, Motion, frame_time},
+    waveform::motion::{Animate, Motion, frame_nanos},
     waveform::overview::Surface,
 };
 use ::waveform::{
@@ -445,7 +445,7 @@ impl Waveform {
         }
         let moving = self
             .position
-            .update(&track, frame_time(Instant::now()), false);
+            .update(&track, frame_nanos(Instant::now()), false);
         let input_at = diagnostics::get().map(|_| Instant::now());
         let delta = e.delta.pixel_delta(px(40.));
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
@@ -905,7 +905,7 @@ impl Render for Waveform {
         let grabbed = self.grabbed();
         let moving = self
             .position
-            .update(&track, frame_time(Instant::now()), grabbed);
+            .update(&track, frame_nanos(Instant::now()), grabbed);
         let active = self.presented && window.visibility() == WindowVisibility::Visible;
         let surface = self.surface(&track, cx);
         let shown = self.position.viewport;
@@ -962,7 +962,7 @@ impl Render for Waveform {
         let locator = if inspecting {
             let (fraction, advancing) =
                 self.position
-                    .inspection_playhead(&track, frame_time(Instant::now()), axis);
+                    .inspection_playhead(&track, frame_nanos(Instant::now()), axis);
             if active && advancing {
                 self.motion.request(cx.weak_entity(), window);
             }

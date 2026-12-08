@@ -1,6 +1,6 @@
 //! Paired PCM occupancy at the largest live subscriber's physical plot size. Sample time controls phosphor
 //! decay, including during digital silence. Neither coordinate is synthesized.
-use crate::instruments::spectrum::{Speed, choices};
+use crate::instruments::spectrum::{RefreshRate, choices};
 use media_core::StereoFrame;
 use serde::{Deserialize, Serialize};
 pub const MAX_SIDE: usize = 2049;
@@ -59,7 +59,7 @@ pub struct Analysis {
 pub struct Settings {
     #[serde(flatten)]
     pub analysis: Analysis,
-    pub speed: Speed,
+    pub refresh_rate: RefreshRate,
 }
 impl Axes {
     pub fn coordinates(self, f: StereoFrame) -> (f32, f32) {

@@ -17,8 +17,8 @@ pub struct PlaybackReader {
     pub object: Option<crate::store::NativeFile>,
     pub playback_probe: Option<std::time::Instant>,
 }
-pub fn disc_frame(tick: u64, rate: u32) -> usize {
-    media_core::frame_at_cd_tick(tick, rate)
+pub fn cue_tick_frame(tick: u64, rate: u32) -> usize {
+    media_core::frame_at_cue_tick(tick, rate)
         .and_then(|frame| usize::try_from(frame).ok())
         .unwrap_or(usize::MAX)
 }
@@ -84,8 +84,8 @@ impl PlaybackReader {
         let start = track
             .cue
             .as_ref()
-            .map_or(0, |d| disc_frame(d.start_tick, rate));
-        let end = end.map_or(total, |tick| disc_frame(tick, rate));
+            .map_or(0, |d| cue_tick_frame(d.start_tick, rate));
+        let end = end.map_or(total, |tick| cue_tick_frame(tick, rate));
         ensure!(
             start < end && end <= total,
             "Track boundaries exceed the source"

@@ -14,7 +14,8 @@ pub const ENCODED_LIMIT: u64 = 64 << 20;
 /// The largest encoded image read whole into memory rather than streamed.
 pub const MEMORY_LIMIT: usize = 12 << 20;
 const DIMENSION: u32 = 8192;
-const PIXEL_BUDGET: u64 = 96 << 20;
+/// The largest decoded raster, in bytes, an image may allocate.
+const DECODED_BYTE_BUDGET: u64 = 96 << 20;
 
 /// Fixed raster classes keep zoom/pan independent of decoding and cache keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -147,7 +148,7 @@ fn decode_range(
             || decoder
                 .total_bytes()
                 .checked_mul(if interlaced { 2 } else { 1 })?
-                > PIXEL_BUDGET
+                > DECODED_BYTE_BUDGET
         {
             return None;
         }
@@ -190,7 +191,7 @@ fn jpeg(mut reader: Input<'_>) -> Option<DynamicImage> {
             0
         })
         + u64::from(w.next_multiple_of(32)) * 32 * components * 4;
-    if w == 0 || h == 0 || w > DIMENSION || h > DIMENSION || bytes > PIXEL_BUDGET {
+    if w == 0 || h == 0 || w > DIMENSION || h > DIMENSION || bytes > DECODED_BYTE_BUDGET {
         return None;
     }
     let pixels = decoder.decode().ok()?;

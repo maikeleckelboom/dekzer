@@ -1,7 +1,7 @@
 use super::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec, Services};
 use crate::{
     instruments::spectral_history as spec,
-    instruments::spectrum::{Mode, Range, Speed},
+    instruments::spectrum::{Mode, Range, RefreshRate},
     instruments::spectrum_worker::{Delivery, Request, Subscription as Feed},
     instruments::stereo_field as field,
     playback::player::{Player, PlayerEvent},
@@ -55,11 +55,11 @@ impl Config {
     fn delivery(self, field_side: usize) -> Delivery {
         match self {
             Self::Spectral(s) => Delivery {
-                speed: s.speed,
+                refresh_rate: s.refresh_rate,
                 field_side,
             },
             Self::Field(s) => Delivery {
-                speed: s.speed,
+                refresh_rate: s.refresh_rate,
                 field_side,
             },
         }
@@ -243,7 +243,7 @@ impl Instrument {
                 setting!(Spectral, s, spec::Floor, "Intensity floor", floor);
                 setting!(Spectral, s, spec::Ceiling, "Intensity ceiling", ceiling);
                 setting!(Spectral, s, spec::Palette, "Color", palette);
-                setting!(Spectral, s, Speed, "Refresh rate", speed);
+                setting!(Spectral, s, RefreshRate, "Refresh rate", refresh_rate);
             }
             Config::Field(s) => {
                 setting!(Field, s, field::Axes, "Axes", analysis.axes);
@@ -256,7 +256,7 @@ impl Instrument {
                     "Persistence half-life",
                     analysis.persistence
                 );
-                setting!(Field, s, Speed, "Refresh rate", speed);
+                setting!(Field, s, RefreshRate, "Refresh rate", refresh_rate);
             }
         }
         menu

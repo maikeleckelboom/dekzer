@@ -1,5 +1,5 @@
 //! Compact timeline coordinates. A fraction addresses program time across
-//! independently clocked disc sources, or physical frames within a single chapter.
+//! independently clocked program sources, or physical frames within a single chapter.
 use waveform::{Viewport, interaction::ZoomLimits};
 
 #[derive(Clone, Copy)]
@@ -84,8 +84,8 @@ impl Camera {
     ) -> Option<(f64, f64, Viewport)> {
         let (first, span) = disc_duration.map_or((0., 1.), |duration| {
             (
-                segment.time.start as f64 / duration as f64,
-                (segment.time.end - segment.time.start) as f64 / duration as f64,
+                segment.nanos.start as f64 / duration as f64,
+                (segment.nanos.end - segment.nanos.start) as f64 / duration as f64,
             )
         });
         self.part(first, span, segment.frames.len())

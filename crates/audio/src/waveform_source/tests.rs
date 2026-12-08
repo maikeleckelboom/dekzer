@@ -18,7 +18,7 @@ fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {
     fixture(&path, rate, frames);
     let mut wav = fs::read(&path).unwrap();
     wav[44..].fill(0);
-    let boundary = library_core::playback_reader::disc_frame(1, rate);
+    let boundary = library_core::playback_reader::cue_tick_frame(1, rate);
     let offset = 44 + (boundary - 1) * 4;
     wav[offset..offset + 4].copy_from_slice(&[0xff, 0x7f, 0x00, 0x80]);
     fs::write(&path, &wav).unwrap();

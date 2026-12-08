@@ -1269,7 +1269,7 @@ pub fn program_run(
     Some((first..last + 1, start..end))
 }
 
-fn disc_start(t: &Track) -> u64 {
+fn cue_start_tick(t: &Track) -> u64 {
     t.cue.as_ref().map_or(0, |d| d.start_tick)
 }
 impl Engine {
@@ -1499,8 +1499,8 @@ impl Engine {
             while let Some(next) = self.queue.entries.get(last + 1) {
                 if !contiguous(&self.queue.entries[last].track, &next.track)
                     || ready.is_some_and(|(r, _)| {
-                        library_core::playback_reader::disc_frame(
-                            disc_start(&next.track),
+                        library_core::playback_reader::cue_tick_frame(
+                            cue_start_tick(&next.track),
                             r.source.rate,
                         ) >= r.source.frames
                     })
@@ -1533,12 +1533,12 @@ impl Engine {
             let decoder_at = diagnostics::begin_stage();
             let grouped = open(end).and_then(|reader| {
                 let rate = reader.sample_rate();
-                let offset = library_core::playback_reader::disc_frame(
-                    disc_start(&self.queue.entries[last].track),
+                let offset = library_core::playback_reader::cue_tick_frame(
+                    cue_start_tick(&self.queue.entries[last].track),
                     rate,
                 )
-                .saturating_sub(library_core::playback_reader::disc_frame(
-                    disc_start(&entry.track),
+                .saturating_sub(library_core::playback_reader::cue_tick_frame(
+                    cue_start_tick(&entry.track),
                     rate,
                 ));
                 anyhow::ensure!(
@@ -1565,9 +1565,11 @@ impl Engine {
                         .as_ref()
                         .and_then(|d| {
                             d.end_tick.map(|end| {
-                                library_core::playback_reader::disc_frame(end, rate).saturating_sub(
-                                    library_core::playback_reader::disc_frame(d.start_tick, rate),
-                                )
+                                library_core::playback_reader::cue_tick_frame(end, rate)
+                                    .saturating_sub(library_core::playback_reader::cue_tick_frame(
+                                        d.start_tick,
+                                        rate,
+                                    ))
                             })
                         })
                         .unwrap_or(reader.frames())
@@ -1605,10 +1607,12 @@ impl Engine {
         let reader = cold.transpose()?;
         let (stamp, object, rate, frame_count, start) = if let Some((region, _)) = ready {
             let source = &region.source;
-            let first =
-                library_core::playback_reader::disc_frame(disc_start(&entry.track), source.rate);
+            let first = library_core::playback_reader::cue_tick_frame(
+                cue_start_tick(&entry.track),
+                source.rate,
+            );
             let stop = end.map_or(source.frames, |tick| {
-                library_core::playback_reader::disc_frame(tick, source.rate).min(source.frames)
+                library_core::playback_reader::cue_tick_frame(tick, source.rate).min(source.frames)
             });
             anyhow::ensure!(
                 first <= region.frame && region.frame < stop && stop <= source.frames,
@@ -1638,9 +1642,11 @@ impl Engine {
             d.opens.fetch_add(1, Ordering::Relaxed);
             reader.playback_probe = Some(std::time::Instant::now());
         }
-        let first = library_core::playback_reader::disc_frame(disc_start(&entry.track), rate);
+        let first =
+            library_core::playback_reader::cue_tick_frame(cue_start_tick(&entry.track), rate);
         for (chapter, queued) in group.iter_mut().zip(&self.queue.entries[index..]) {
-            let frame = library_core::playback_reader::disc_frame(disc_start(&queued.track), rate);
+            let frame =
+                library_core::playback_reader::cue_tick_frame(cue_start_tick(&queued.track), rate);
             chapter.offset = (frame - first) as f64 / f64::from(rate);
         }
         let (credit, progress) = if self.listening.is_some() {
@@ -1795,7 +1801,7 @@ impl Engine {
         let active = &self.queue.entries[ix].track;
         let Some(segment) = &active.cue else { return };
         let offset = |tick: u64| {
-            let frame = |tick| library_core::playback_reader::disc_frame(tick, self.rate);
+            let frame = |tick| library_core::playback_reader::cue_tick_frame(tick, self.rate);
             current.offset
                 + frame(tick).saturating_sub(frame(segment.start_tick)) as f64
                     / f64::from(self.rate)
@@ -1814,7 +1820,7 @@ impl Engine {
                 {
                     break;
                 }
-                let start = offset(disc_start(&next.track));
+                let start = offset(cue_start_tick(&next.track));
                 self.group.push(Chapter {
                     id: next.id,
                     offset: start,

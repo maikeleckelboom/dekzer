@@ -192,7 +192,11 @@ fn readout_parts(segment: &Segment, time: Option<f64>) -> (Option<String>, Strin
         library_core::library::clock(time)
     } else {
         let at = |t: u64| library_core::library::clock(t as f64 / SECOND as f64);
-        format!("{}\u{2013}{}", at(segment.time.start), at(segment.time.end))
+        format!(
+            "{}\u{2013}{}",
+            at(segment.nanos.start),
+            at(segment.nanos.end)
+        )
     };
     (number, detail)
 }
@@ -242,7 +246,7 @@ impl Player {
         let program = self
             .program
             .as_ref()
-            .filter(|p| self.disc_view() && p.duration > 0);
+            .filter(|p| self.disc_view() && p.duration_nanos > 0);
         let shown = shown.clamp(0., 1.) as f32;
         // The pointer's place on the rail, or the thumb's while it is held.
         let pointer = if grabbed {
@@ -251,13 +255,13 @@ impl Player {
             self.seek_hover.filter(|_| active)
         };
         let fraction_of = |time: u64, p: &library_core::timeline::Program| {
-            (time as f64 / p.duration as f64) as f32
+            (time as f64 / p.duration_nanos as f64) as f32
         };
         let chapter_at = |p: &library_core::timeline::Program, fraction: f32| {
-            let time = (f64::from(fraction) * p.duration as f64) as u64;
+            let time = (f64::from(fraction) * p.duration_nanos as f64) as u64;
             p.segments
                 .iter()
-                .rposition(|s| s.time.start <= time)
+                .rposition(|s| s.nanos.start <= time)
                 .unwrap_or(0)
         };
         let hovered = program
@@ -266,7 +270,7 @@ impl Player {
         let span = |i: usize| {
             program.map(|p| {
                 let s = &p.segments[i];
-                (fraction_of(s.time.start, p), fraction_of(s.time.end, p))
+                (fraction_of(s.nanos.start, p), fraction_of(s.nanos.end, p))
             })
         };
         let rail = Rail {
@@ -276,7 +280,7 @@ impl Player {
                 p.segments
                     .iter()
                     .skip(1)
-                    .map(|s| fraction_of(s.time.start, p))
+                    .map(|s| fraction_of(s.nanos.start, p))
                     .collect()
             }),
             current: self.segment.and_then(span),

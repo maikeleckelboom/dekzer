@@ -217,7 +217,7 @@ impl Client {
         }
         let silent = h.end - h.audible_end >= n as u64;
         let dt = if self.last_end == 0 {
-            1. / self.settings.speed.hz() as f32
+            1. / self.settings.refresh_rate.hz() as f32
         } else {
             (h.end - self.last_end) as f32 / h.rate as f32
         };
@@ -342,7 +342,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
         }
         let hz = clients
             .values()
-            .map(|c| c.settings.speed.hz())
+            .map(|c| c.settings.refresh_rate.hz())
             .max()
             .unwrap_or(15)
             .max(streams.hz());
@@ -355,7 +355,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
                 if client.projection.is_some() {
                     client.clear();
                 }
-            } else if tick.is_multiple_of(60 / u64::from(client.settings.speed.hz())) {
+            } else if tick.is_multiple_of(60 / u64::from(client.settings.refresh_rate.hz())) {
                 client.update(&h, &mut transforms);
             }
         }

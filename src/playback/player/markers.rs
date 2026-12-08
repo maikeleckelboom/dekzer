@@ -423,7 +423,7 @@ impl Player {
         } else {
             self.program
                 .as_ref()
-                .map_or(0, |p| p.segments[row.segment].time.start)
+                .map_or(0, |p| p.segments[row.segment].nanos.start)
         };
         format!(
             "{} · {}",
@@ -438,9 +438,9 @@ impl Player {
         let bounds = self.seek_bounds.get();
         let snapshot = self.program_markers()?;
         let interval = if self.disc_view() {
-            0..program.duration
+            0..program.duration_nanos
         } else {
-            program.segments[scope.start].time.clone()
+            program.segments[scope.start].nanos.clone()
         };
         let rows = &snapshot.markers[row_range(snapshot, scope)];
         cue_at(

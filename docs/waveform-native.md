@@ -71,7 +71,7 @@ python -B tools/qualify_waveform_wheel.py target/release/dekzer.exe .local/pause
 
 ## Derived data
 
-Dekzer opens the current rebuildable cache in `Cache/music-cache-v3.sqlite3`. The database filename versions the complete schema. Opening it reclaims the earlier recognized cache files, independently of the library and workspace.
+Dekzer opens the current rebuildable cache in `Cache/music-cache-v4.sqlite3`. The database filename versions the complete schema. Opening it reclaims the earlier recognized cache files, independently of the library and workspace.
 
 ## Archived extraction qualification
 

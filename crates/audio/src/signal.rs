@@ -46,8 +46,8 @@ impl Publication {
         let version = self.version.load(SeqCst);
         self.version.store(version.wrapping_add(1), SeqCst);
         self.rms.store(pack(levels.rms), SeqCst);
-        self.peak.store(pack(levels.peak), SeqCst);
-        self.held.store(pack(levels.held), SeqCst);
+        self.peak.store(pack(levels.sample_peak), SeqCst);
+        self.held.store(pack(levels.held_sample_peak), SeqCst);
         self.epoch.store(epoch, SeqCst);
         self.version.store(version.wrapping_add(2), SeqCst);
     }
@@ -59,8 +59,8 @@ impl Publication {
         }
         let levels = Levels {
             rms: unpack(self.rms.load(SeqCst)),
-            peak: unpack(self.peak.load(SeqCst)),
-            held: unpack(self.held.load(SeqCst)),
+            sample_peak: unpack(self.peak.load(SeqCst)),
+            held_sample_peak: unpack(self.held.load(SeqCst)),
         };
         (self.version.load(SeqCst) == version).then_some(levels)
     }

@@ -1,9 +1,9 @@
 //! Rebuildable data only. The versioned database can be removed independently
 //! of the workspace and queue. Paths use the OS encoding without lossy conversion.
-mod disc_sources;
+mod cue_sources;
 mod thumbnails;
 use crate::library::Track;
-pub use disc_sources::DiscSource;
+pub use cue_sources::CueSource;
 use rusqlite::{Connection, params};
 use std::{fs, path::Path, time::UNIX_EPOCH};
 pub use thumbnails::RgbaPixels;
@@ -87,10 +87,14 @@ fn change_time(file: &fs::File) -> Option<i64> {
 }
 
 /// The cache's file. A cache with another layout is a new file.
-pub(crate) const DATABASE: &str = "music-cache-v3.sqlite3";
+pub(crate) const DATABASE: &str = "music-cache-v4.sqlite3";
 /// Earlier cache files, reclaimed when the current one opens. Nothing else
 /// in the folder is touched.
-const PREVIOUS: [&str; 2] = ["music-cache-v1.sqlite3", "music-cache-v2.sqlite3"];
+const PREVIOUS: [&str; 3] = [
+    "music-cache-v1.sqlite3",
+    "music-cache-v2.sqlite3",
+    "music-cache-v3.sqlite3",
+];
 
 /// Removes recognized earlier cache files and their journals. A file another
 /// process still holds stays until a later start.
@@ -117,7 +121,7 @@ impl Cache {
                 UNIQUE(digest,edge));
             CREATE TABLE IF NOT EXISTS audio_tags(path BLOB PRIMARY KEY, bytes INTEGER, modified INTEGER, data BLOB) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS catalog_verification(path BLOB PRIMARY KEY, witness BLOB NOT NULL, container BLOB NOT NULL) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS disc_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,
+            CREATE TABLE IF NOT EXISTS cue_sources(sheet BLOB, sheet_bytes INTEGER, sheet_modified INTEGER,
                 path BLOB, bytes INTEGER, modified INTEGER, rate INTEGER, frames INTEGER, stream INTEGER, PRIMARY KEY(sheet,path)) WITHOUT ROWID;")?;
         Ok(Self(db))
     }

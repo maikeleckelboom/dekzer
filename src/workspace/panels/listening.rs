@@ -900,7 +900,7 @@ impl Render for Stats {
                     [
                         ("Listening time", long_duration(stats.totals.credited_us)),
                         ("Qualified plays", grouped_count(stats.totals.plays)),
-                        ("Tracks", grouped_count(stats.recordings)),
+                        ("Tracks", grouped_count(stats.distinct_tracks)),
                         ("Artists", grouped_count(stats.artists)),
                         ("Releases", grouped_count(stats.releases)),
                     ]

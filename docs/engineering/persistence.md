@@ -16,7 +16,7 @@ relative to the repository root.
 | `dekzer-library.sqlite3` | [`crates/library/src/schema.rs`](../../crates/library/src/schema.rs) | Personal data, the index and authored identities | `application_id` `DZLB`; `user_version` through the migration chain |
 | `Library/Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection images | Rows in `images` name and digest each file |
 | `dekzer-analysis.sqlite3` | [`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs) | Analysis requests, scheduling, retention and products | `application_id` `DZAN`; `user_version` through the migration chain |
-| `Cache/music-cache-v3.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; earlier recognized files are reclaimed |
+| `Cache/music-cache-v4.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, CUE sheet sources | Version in the file name; earlier recognized files are reclaimed |
 | `workspace-v1.json` | [`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
 | `*.lock` | Several | Process coordination | Not versioned |
 
@@ -54,7 +54,7 @@ the connection configuration.
 | **Index** | File and Track identities, verified revisions, metadata, search keys | Attributes may be recomputed by a verified rescan. Identities referenced by personal data are preserved like personal data. |
 | **Durable intent** | Analysis requests, execution policy, labels, retention decisions | Migrates like personal data |
 | **Durable derived** | Analysis products | Never transformed. Re-keyed, outdated and recomputed. Compatible products are retained by default. |
-| **Cache** | Thumbnails, tags, verification witnesses, disc sources | Version in the file name. Never migrated. |
+| **Cache** | Thumbnails, tags, verification witnesses, CUE sheet sources | Version in the file name. Never migrated. |
 | **Preferences** | `workspace-v1.json` | Lenient reading, written in the current format |
 | **Ephemeral** | Locks, temporary files | Never versioned |
 

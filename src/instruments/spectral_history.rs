@@ -1,6 +1,6 @@
 //! Time is counted in captured mix frames. A column is the calibrated peak
 //! line power in each frequency cell, sampled at a quarter-window hop.
-use crate::instruments::spectrum::{Mode, Range, Speed, Transform, choices};
+use crate::instruments::spectrum::{Mode, Range, RefreshRate, Transform, choices};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 
@@ -83,7 +83,7 @@ pub struct Settings {
     pub palette: Palette,
     pub floor: Floor,
     pub ceiling: Ceiling,
-    pub speed: Speed,
+    pub refresh_rate: RefreshRate,
 }
 
 // Half-dB steps, from −120 through +7.5 dBFS. Zero includes digital silence.

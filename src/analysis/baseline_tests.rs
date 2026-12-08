@@ -174,7 +174,7 @@ fn timeline_waveform_baseline() {
         println!(
             "{kind},{},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{:016x}",
             shapes.len(),
-            program.duration as f64 / library_core::timeline::SECOND as f64,
+            program.duration_nanos as f64 / library_core::timeline::SECOND as f64,
             ms(first.unwrap()),
             ms(full_overview.unwrap()),
             detail_time
