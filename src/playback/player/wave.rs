@@ -1051,7 +1051,7 @@ impl Player {
                                 ) {
                                     cues.paint(
                                         Some(&markers),
-                                        markers::CueStyle::Overview,
+                                        crate::markers::CueStyle::Overview,
                                         projection,
                                         surface.viewport.first,
                                         target,
@@ -1249,7 +1249,7 @@ pub(crate) struct WaveStrip {
     player: WeakEntity<Player>,
     images: BTreeMap<usize, StripSurface>,
     generation: u64,
-    cue_hover: markers::CueHover,
+    cue_hover: crate::markers::CueHover,
     motion: crate::waveform::motion::Motion,
     cursor: Rc<RefCell<cursor::Cursor>>,
     /// Where the playhead is by the last transport snapshot, for when the
@@ -1334,7 +1334,7 @@ impl WaveStrip {
         };
         if !image.cues.repaint(
             p.marker_overlay(Some(index)).as_ref(),
-            markers::CueStyle::Overview,
+            crate::markers::CueStyle::Overview,
             projection,
             frame.surface.viewport.first,
             window,

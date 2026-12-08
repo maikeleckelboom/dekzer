@@ -2,7 +2,8 @@
 //! owns its zoom and may hold a separate position for inspection.
 use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
-    playback::player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
+    markers::CueStyle,
+    playback::player::{Player, PlayerEvent, WaveTrack},
     ui::theme::materials,
     waveform::motion::{Animate, Motion, frame_time},
     waveform::overview::{self, Surface, Texture, Viewport},
@@ -253,8 +254,8 @@ struct Waveform {
     focus: FocusHandle,
     layout: Rc<Cell<Option<Layout>>>,
     displayed: Rc<RefCell<Option<Displayed>>>,
-    cues: crate::playback::player::markers::CueLayer,
-    cue_hover: crate::playback::player::markers::CueHover,
+    cues: crate::markers::CueLayer,
+    cue_hover: crate::markers::CueHover,
     inspection_locator: Rc<RefCell<crate::playback::player::cursor::Locator>>,
     position: DeckPosition,
     coverage: Option<&'static str>,
@@ -409,7 +410,7 @@ impl Waveform {
             return None;
         }
         let marks = p.marker_overlay(None)?;
-        crate::playback::player::markers::cue_at(
+        crate::markers::cue_at(
             marks.rows(),
             shown.layout.bounds,
             shown.layout.axis,
