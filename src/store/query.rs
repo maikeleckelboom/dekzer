@@ -307,16 +307,6 @@ pub struct RegisteredDisc {
     pub release: Option<AlbumRelease>,
 }
 
-impl RegisteredDisc {
-    pub(crate) fn shelf_key(&self) -> crate::table::RowKey {
-        use crate::{collection::DiscId, table::RowKey};
-        match &self.release {
-            Some(release) => RowKey::Release(DiscId::Library(release.first)),
-            None => RowKey::Disc(DiscId::Library(self.album)),
-        }
-    }
-}
-
 /// A materialized view: its ordered keys and their total duration.
 #[derive(Clone, Debug, Default)]
 pub struct Listing {

@@ -344,6 +344,16 @@ pub(crate) enum RowKey {
     Tree(crate::browser::TreeId),
     Key(i64),
 }
+impl RowKey {
+    /// A registered disc's row on the shelf: its release heading when it
+    /// belongs to one, otherwise the disc itself.
+    pub(crate) fn shelf(disc: &crate::store::query::RegisteredDisc) -> Self {
+        match &disc.release {
+            Some(release) => Self::Release(DiscId::Library(release.first)),
+            None => Self::Disc(DiscId::Library(disc.album)),
+        }
+    }
+}
 pub(crate) fn key(t: &Track) -> RowKey {
     RowKey::Track(t.source.clone(), t.disc.clone())
 }

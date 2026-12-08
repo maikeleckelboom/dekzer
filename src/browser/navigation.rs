@@ -1763,7 +1763,7 @@ impl Browser {
                 let key = if self.listing_discs() {
                     registration
                         .as_ref()
-                        .map_or_else(|| RowKey::Disc(disc.clone()), |reg| reg.shelf_key())
+                        .map_or_else(|| RowKey::Disc(disc.clone()), RowKey::shelf)
                 } else {
                     RowKey::Key(key)
                 };
@@ -1824,7 +1824,7 @@ impl Browser {
             if let Some(reg) = registration {
                 let (location, key) = match mode {
                     ViewMode::Tree => (Location::Library(Some(reg.root)), RowKey::Key(reg.track)),
-                    ViewMode::Albums => (Location::Library(Some(reg.root)), reg.shelf_key()),
+                    ViewMode::Albums => (Location::Library(Some(reg.root)), RowKey::shelf(&reg)),
                     ViewMode::Tracks => (
                         Location::Album {
                             root: Some(reg.root),
