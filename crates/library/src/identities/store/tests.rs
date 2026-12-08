@@ -1,16 +1,20 @@
-use super::{Fault, Ledger, STORED_EDGE, image_path, prepare};
+use super::{Fault, Ledger, Prepared, image_path};
 use crate::{
     identities::{Choices, Identity, Symbol, Tint, default_identity},
     store::Subject,
 };
 use std::path::{Path, PathBuf};
 
+/// A picture file with distinct content. The store never decodes images, so
+/// any bytes stand in for an encoded one.
 fn picture(dir: &Path, name: &str, w: u32, h: u32, shade: u8) -> PathBuf {
     let path = dir.join(name);
-    image::RgbImage::from_pixel(w, h, image::Rgb([shade, 40, 90]))
-        .save(&path)
-        .unwrap();
+    std::fs::write(&path, format!("{w}x{h} picture, shade {shade}").repeat(4)).unwrap();
     path
+}
+/// The chosen file as the interface prepares it, without bounding it.
+fn prepare(path: &Path) -> Option<Prepared> {
+    std::fs::read(path).ok().map(Prepared::from_png)
 }
 fn open(dir: &Path) -> Ledger {
     Ledger::open(&dir.join("identities.sqlite3"), dir.join("Artwork")).unwrap()
@@ -38,10 +42,9 @@ const STAR: Identity = Identity::Symbol {
 };
 
 #[test]
-fn prepared_images_are_bounded_named_by_content_and_never_outside_the_folder() {
+fn stored_images_are_named_by_content_and_never_outside_the_folder() {
     let dir = tempfile::tempdir().unwrap();
     let source = picture(dir.path(), "photo.png", 1600, 900, 10);
-    let original = std::fs::read(&source).unwrap();
     let first = prepare(&source).unwrap();
     assert_eq!(first.digest, prepare(&source).unwrap().digest);
     assert_eq!(first.digest.len(), 32);
@@ -49,10 +52,7 @@ fn prepared_images_are_bounded_named_by_content_and_never_outside_the_folder() {
     let name = ledger.adopt(Subject::Playlist(1), &first).unwrap();
     assert!(name.starts_with(&first.digest));
     let file = dir.path().join("Artwork").join(&name);
-    let copy = image::open(&file).unwrap();
-    assert_eq!((copy.width(), copy.height()), (STORED_EDGE, 288));
-    // The original is only read.
-    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(std::fs::read(&file).unwrap(), first.png);
     let store = dir.path().join("Artwork");
     assert_eq!(image_path(&store, &name), Some(file));
     for bad in [
@@ -64,9 +64,6 @@ fn prepared_images_are_bounded_named_by_content_and_never_outside_the_folder() {
         assert!(image_path(&store, bad).is_none(), "{bad}");
     }
     assert!(image_path(&store, "0123456789abcdef.png").is_some());
-    assert!(prepare(&dir.path().join("missing.png")).is_none());
-    std::fs::write(dir.path().join("text.png"), b"not an image").unwrap();
-    assert!(prepare(&dir.path().join("text.png")).is_none());
 }
 
 #[test]
@@ -288,13 +285,16 @@ fn a_stored_file_is_reused_only_while_it_holds_the_expected_picture() {
     let again = ledger.adopt(Subject::Playlist(2), &picture).unwrap();
     assert_ne!(again, name);
     let file = dir.path().join("Artwork").join(&again);
-    assert!(image::open(&file).is_ok());
+    assert_eq!(std::fs::read(&file).unwrap(), picture.png);
     // The damaged file still belongs to playlist 1 and is kept.
     assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
     std::fs::remove_file(&file).unwrap();
     let fresh = ledger.adopt(Subject::Playlist(3), &picture).unwrap();
     assert_ne!(again, fresh);
-    assert!(image::open(dir.path().join("Artwork").join(&fresh)).is_ok());
+    assert_eq!(
+        std::fs::read(dir.path().join("Artwork").join(&fresh)).unwrap(),
+        picture.png
+    );
 }
 
 #[test]

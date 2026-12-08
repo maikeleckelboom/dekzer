@@ -6,9 +6,10 @@ use std::fs;
 
 #[test]
 fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::Result<()> {
+    use crate::artwork::identity::prepare;
     use library_core::identities::{
         Choices,
-        store::{self as identity, Ledger, prepare},
+        store::{self as identity, Ledger},
     };
     use library_core::store::Direction::Undo;
     use library_core::store::Subject;

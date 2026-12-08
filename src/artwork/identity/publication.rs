@@ -75,7 +75,7 @@ impl Publications {
                 let prepared = {
                     let _permit = crate::artwork::DECODERS.acquire_blocking();
                     anyhow::ensure!(!canceled(), "Image choice superseded");
-                    store::prepare(&path).ok_or_else(|| {
+                    super::prepare(&path).ok_or_else(|| {
                         anyhow::anyhow!("That file could not be read as a PNG or JPEG image.")
                     })?
                 };

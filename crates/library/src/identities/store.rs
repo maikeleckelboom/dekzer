@@ -62,10 +62,6 @@ CREATE INDEX image_digests ON images(digest) WHERE reclaimed = 0;
 CREATE TABLE adopted(source TEXT PRIMARY KEY) WITHOUT ROWID;
 ";
 
-/// Edge of an authored image, in pixels: enough for a large header at 200 %
-/// without keeping the original's full resolution.
-pub const STORED_EDGE: u32 = 512;
-
 fn kind(subject: Subject) -> (i64, i64) {
     match subject {
         Subject::Playlist(id) => (0, id),
@@ -104,23 +100,37 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 /// A chosen image, bounded and encoded, with the digest of its content, but
-/// not yet written anywhere.
+/// not yet written anywhere. The store keeps the bytes as they are; it never
+/// decodes them.
 pub struct Prepared {
     pub digest: String,
     png: Vec<u8>,
 }
 
-/// Reads and bounds an image the listener chose. The original is only read.
-/// The caller holds a permit of the shared decoder budget.
-pub fn prepare(path: &Path) -> Option<Prepared> {
-    let image = artwork_image::thumbnail_path(path, STORED_EDGE)?;
-    let mut png = std::io::Cursor::new(Vec::new());
-    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    let png = png.into_inner();
-    Some(Prepared {
-        digest: digest(&png),
-        png,
-    })
+impl Prepared {
+    pub fn from_png(png: Vec<u8>) -> Self {
+        Self {
+            digest: digest(&png),
+            png,
+        }
+    }
+}
+
+/// The largest image the store reads back to compare with a choice. Every
+/// image it has written is far smaller.
+const MAX_IMAGE_BYTES: u64 = 12 << 20;
+
+/// Reads a stored image, stopping one byte past [`MAX_IMAGE_BYTES`] so an
+/// oversized file never compares equal.
+fn read_image(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
 }
 
 /// Points where tests interrupt the store, as a crash or failure would.
@@ -183,8 +193,7 @@ impl ChoiceChange {
                 if tx
                     .prepare_cached("SELECT 1 FROM images WHERE file=?1 AND digest=''")?
                     .exists([file])?
-                    && let Some(bytes) =
-                        image_path(dir, file).and_then(|path| artwork_image::read_bounded(&path))
+                    && let Some(bytes) = image_path(dir, file).and_then(|path| read_image(&path))
                 {
                     legacy.push((file.to_owned(), digest(&bytes)));
                 }
@@ -396,8 +405,7 @@ impl Ledger {
                 |r| r.get(0),
             )?;
             let path = image_path(&self.dir, file).context("The saved artwork is unavailable")?;
-            let bytes =
-                artwork_image::read_bounded(&path).context("The saved artwork is unavailable")?;
+            let bytes = read_image(&path).context("The saved artwork is unavailable")?;
             let expected_digest = if hash.is_empty() {
                 change
                     .legacy
@@ -476,7 +484,7 @@ impl Ledger {
             .collect::<rusqlite::Result<_>>()?;
         let reusable = stored.into_iter().find(|file| {
             image_path(&self.dir, file)
-                .and_then(|path| artwork_image::read_bounded(&path))
+                .and_then(|path| read_image(&path))
                 .is_some_and(|bytes| bytes == image.png)
         });
         let file = match reusable {

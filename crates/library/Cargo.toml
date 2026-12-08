@@ -16,14 +16,12 @@ workspace = true
 [dependencies]
 analysis-core.workspace = true
 anyhow.workspace = true
-artwork-image.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 diagnostics.workspace = true
 encoding_rs.workspace = true
 fastrand.workspace = true
 futures-lite.workspace = true
-image = { workspace = true, features = ["png", "jpeg"] }
 lofty.workspace = true
 media-core.workspace = true
 release-structure.workspace = true

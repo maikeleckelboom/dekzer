@@ -27,12 +27,25 @@ pub use tile::{browsing_tile, placeholder, radius, symbol_icon, tile, tint_color
 
 use crate::{artwork::ThumbnailSource, catalog::Catalog};
 use gpui_kit::{prelude::*, *};
-use library_core::store::Subject;
-use std::{collections::HashMap, sync::Arc};
+use library_core::{identities::store::Prepared, store::Subject};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use publication::Edit;
 
 type Update = Box<dyn FnOnce(&mut Identities, &mut Context<Identities>) + Send>;
+
+/// Edge of an authored image, in pixels: enough for a large header at 200 %
+/// without keeping the original's full resolution.
+pub const STORED_EDGE: u32 = 512;
+
+/// Reads and bounds an image the listener chose. The original is only read.
+/// The caller holds a permit of the shared decoder budget.
+pub fn prepare(path: &Path) -> Option<Prepared> {
+    let image = artwork_image::thumbnail_path(path, STORED_EDGE)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(Prepared::from_png(png.into_inner()))
+}
 
 #[derive(PartialEq, Eq)]
 enum StoreState {
@@ -416,5 +429,36 @@ impl Identities {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STORED_EDGE, prepare};
+
+    #[test]
+    fn prepared_images_are_bounded_and_the_original_is_only_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        image::RgbImage::from_pixel(1600, 900, image::Rgb([10, 40, 90]))
+            .save(&source)
+            .unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let prepared = prepare(&source).unwrap();
+        assert_eq!(prepared.digest, prepare(&source).unwrap().digest);
+        let mut ledger = library_core::identities::store::Ledger::open(
+            &dir.path().join("identities.sqlite3"),
+            dir.path().join("Artwork"),
+        )
+        .unwrap();
+        let name = ledger
+            .adopt(library_core::store::Subject::Playlist(1), &prepared)
+            .unwrap();
+        let copy = image::open(dir.path().join("Artwork").join(name)).unwrap();
+        assert_eq!((copy.width(), copy.height()), (STORED_EDGE, 288));
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert!(prepare(&dir.path().join("missing.png")).is_none());
+        std::fs::write(dir.path().join("text.png"), b"not an image").unwrap();
+        assert!(prepare(&dir.path().join("text.png")).is_none());
     }
 }

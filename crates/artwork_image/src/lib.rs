@@ -259,18 +259,6 @@ pub fn reduce(image: image::DynamicImage, edge: u32) -> image::DynamicImage {
     }
 }
 
-/// Reads `path` into memory, stopping one byte past [`MEMORY_LIMIT`] so an
-/// oversized file is recognizable without reading all of it.
-pub fn read_bounded(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take((MEMORY_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
