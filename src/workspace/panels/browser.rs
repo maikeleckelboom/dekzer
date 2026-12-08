@@ -593,8 +593,6 @@ impl PanelContent for BrowserPane {
         true
     }
     fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
-        let pane = cx.weak_entity();
-        self.browser.update(cx, |b, _| b.pane = Some(pane));
         vec![
             cx.observe(&self.browser, |pane, _, cx| pane.refresh(cx)),
             cx.subscribe(

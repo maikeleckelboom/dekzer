@@ -138,8 +138,6 @@ pub struct Browser {
     shelf_loading: bool,
     /// The path editor Ctrl+L opens in this browser's header.
     pub address: Option<WeakEntity<crate::browse::location::LocationBar>>,
-    /// The dock panel showing this browser, whose commands its header offers.
-    pub pane: Option<WeakEntity<crate::workspace::panels::Panel>>,
     /// Where the browser asks for other panels, such as an Artwork panel.
     pub(crate) router: Option<Entity<crate::browse::router::Router>>,
     /// The page's artwork, shown in place of its tracks.
@@ -516,7 +514,6 @@ impl Browser {
             albums: Ticket::default(),
             shelf_loading: false,
             address: None,
-            pane: None,
             router: None,
             artwork: None,
             visual_library: None,
