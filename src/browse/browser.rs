@@ -1,4 +1,4 @@
-pub(crate) mod artwork_library;
+mod artwork_library;
 mod breadcrumb;
 mod navigation;
 mod sequential;

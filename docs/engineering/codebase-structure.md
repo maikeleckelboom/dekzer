@@ -159,15 +159,23 @@ never passed into model code.
 
 Panel kinds, destinations and settings are known at compile time, so they
 are enums with exhaustive matching, not trait objects found by
-downcasting. A test can then iterate every kind.
+downcasting. A test can then iterate every kind. `PanelKind` maps each kind
+to its specification, and `Content` holds each instance's concrete content;
+the workspace matches on them. Only GPUI Kit's dock, which stores panels as
+dynamic views, recovers a `Panel` by downcasting, in one adapter in the
+shell's skin.
 
 ## Visibility
 
+- A feature's interface is its crate-visible submodules: each is a
+  coherent unit another feature uses, such as `playback::player` or
+  `artwork::identity`. A submodule no other module outside its parent uses
+  is private. Root re-exports are not added just to hide a coherent module
+  behind a second name.
 - A facade re-exports only items from inside its own module, never another
   feature's or another crate's types. No glob imports across features.
-- Feature submodules are visible to the crate today; the declared feature
-  graph, not visibility, bounds which features reach them. Narrowing them
-  to private submodules behind facades is open.
+- The declared feature graph bounds which features may reach each other;
+  visibility bounds which of a feature's modules they may reach.
 
 ## Enforcement
 
@@ -175,7 +183,7 @@ downcasting. A test can then iterate every kind.
 | --- | --- | --- |
 | Engine crates do not depend on GPUI | Cargo dependencies | Exists for the engine crates |
 | A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia, Kira, CPAL and SQLite |
-| Only facades are reachable | Private submodules | Open: submodules are visible to the crate |
+| Only a feature's interface modules are reachable | Private submodules; a submodule is crate-visible only when a module outside its parent uses it | Exists; narrowed by compiling with every submodule private and restoring only those the compiler requires |
 | No new edges between features; the feature graph is acyclic | [`tools/check_architecture.py`](../../tools/check_architecture.py) against [`tools/architecture.toml`](../../tools/architecture.toml) | Exists |
 | One Waveform Native revision; each dependency declared once | The same check over `Cargo.lock` and the manifests | Exists |
 

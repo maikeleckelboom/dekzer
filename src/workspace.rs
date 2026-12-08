@@ -2,5 +2,5 @@
 //! recovery, search and the Settings destination.
 
 pub(crate) mod panels;
-pub(crate) mod profile;
+mod profile;
 pub(crate) mod shell;

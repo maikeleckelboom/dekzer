@@ -1,5 +1,5 @@
 //! Profile service shared by durable requests, visible track rows and the player.
-pub mod observation;
+pub(crate) mod observation;
 pub(crate) mod presentation;
 pub(crate) mod previews;
 

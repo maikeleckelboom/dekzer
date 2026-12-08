@@ -22,16 +22,16 @@
 //! workspace creates, places, closes, saves and restores panels through these
 //! closed types; only GPUI Kit's dock sees them as dynamic views.
 pub(crate) mod artwork;
-pub mod browser;
+pub(crate) mod browser;
 pub(crate) mod cue_points;
-pub mod files;
+pub(crate) mod files;
 mod instruments;
-pub mod library;
+mod library;
 pub(crate) mod listening;
 pub(crate) mod preparation;
-pub mod queue;
-pub mod spectrum;
-pub mod waveform;
+pub(crate) mod queue;
+mod spectrum;
+mod waveform;
 
 use crate::{browse::router::Router, catalog::Catalog, playback::player::Player};
 use gpui_kit::{

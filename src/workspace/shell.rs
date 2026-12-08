@@ -15,7 +15,7 @@ mod output;
 mod recovery;
 mod search;
 mod settings;
-pub(crate) mod skin;
+mod skin;
 
 use crate::{
     artwork::identity::{Identities, IdentityEvent},

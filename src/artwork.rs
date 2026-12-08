@@ -1,10 +1,10 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
-pub(crate) mod carousel;
+mod carousel;
 pub(crate) mod cover;
 pub(crate) mod delivery;
 pub(crate) mod edition;
 pub(crate) mod gallery;
-pub mod identity;
+pub(crate) mod identity;
 mod inspection;
 mod inventory;
 pub(crate) mod picture;
