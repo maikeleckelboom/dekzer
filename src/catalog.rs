@@ -6,10 +6,10 @@
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
 use crate::{
-    artwork::identity::Subject,
     cache::Cache,
     library::{DiscContext, Track, TrackList},
     queue::Selection,
+    store::Subject,
     store::{
         self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row,
         Scope, Store, TrackId,

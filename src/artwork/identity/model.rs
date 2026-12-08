@@ -1,39 +1,26 @@
 //! The identity a playlist or collection carries, and the listener's
 //! choices of it.
-use crate::store::{PlaylistId, RootId};
+use crate::store::{PlaylistId, RootId, Subject};
 use gpui_kit::{Hsla, assets::IconName, rgb};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Something in the library with an identity of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Subject {
-    Playlist(PlaylistId),
-    Collection(RootId),
+/// The identity a subject has until the listener chooses another.
+pub fn default_identity(subject: Subject) -> Identity {
+    match subject {
+        Subject::Playlist(_) => Identity::ReleaseCovers,
+        Subject::Collection(_) => Identity::Symbol {
+            symbol: Symbol::Folder,
+            tint: None,
+        },
+    }
 }
-impl Subject {
-    /// The identity a subject has until the listener chooses another.
-    pub fn default_identity(self) -> Identity {
-        match self {
-            Self::Playlist(_) => Identity::ReleaseCovers,
-            Self::Collection(_) => Identity::Symbol {
-                symbol: Symbol::Folder,
-                tint: None,
-            },
-        }
-    }
-    /// The symbol shown when no artwork can be found.
-    pub fn fallback(self) -> Symbol {
-        match self {
-            Self::Playlist(_) => Symbol::ListMusic,
-            Self::Collection(_) => Symbol::Folder,
-        }
-    }
-    pub fn noun(self) -> &'static str {
-        match self {
-            Self::Playlist(_) => "playlist",
-            Self::Collection(_) => "collection",
-        }
+
+/// The symbol shown when no artwork can be found.
+pub fn fallback_symbol(subject: Subject) -> Symbol {
+    match subject {
+        Subject::Playlist(_) => Symbol::ListMusic,
+        Subject::Collection(_) => Symbol::Folder,
     }
 }
 
@@ -180,7 +167,7 @@ impl Choices {
     /// Records `identity`, or forgets the subject's choice when it is the
     /// default. Returns the identity it replaces.
     pub fn set(&mut self, subject: Subject, identity: Option<Identity>) -> Option<Identity> {
-        let identity = identity.filter(|i| *i != subject.default_identity());
+        let identity = identity.filter(|i| *i != default_identity(subject));
         match (subject, identity) {
             (Subject::Playlist(id), Some(i)) => self.playlists.insert(id, i),
             (Subject::Playlist(id), None) => self.playlists.remove(&id),

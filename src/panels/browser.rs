@@ -1177,7 +1177,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::artwork::identity::{self, Editor, Subject};
+        use crate::{
+            artwork::identity::{self, Editor},
+            store::Subject,
+        };
         let playlist = self.catalog.read(cx).playlist(id)?.clone();
         let m = *materials(cx);
         let compact = self.compact_playlist_header;

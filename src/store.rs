@@ -273,6 +273,21 @@ pub struct Playlist {
     pub duration: Option<f64>,
 }
 
+/// Something in the library with an identity of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Subject {
+    Playlist(PlaylistId),
+    Collection(RootId),
+}
+impl Subject {
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Playlist(_) => "playlist",
+            Self::Collection(_) => "collection",
+        }
+    }
+}
+
 /// The highest playlist and collection ids the library has issued. Ids are
 /// never reused, so a subject above these was created after they were read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -340,8 +355,7 @@ impl Store {
         Ok(listing)
     }
 
-    pub(crate) fn require_subject(&self, subject: crate::artwork::identity::Subject) -> Result<()> {
-        use crate::artwork::identity::Subject;
+    pub(crate) fn require_subject(&self, subject: Subject) -> Result<()> {
         let (table, id) = match subject {
             Subject::Playlist(id) => ("playlists", id),
             Subject::Collection(id) => ("roots", id),
@@ -359,12 +373,8 @@ impl Store {
     /// its decision. Stable IDs can reappear below the allocation watermark.
     pub(crate) fn with_subject_ids<T>(
         &self,
-        visit: impl FnOnce(
-            std::collections::HashSet<crate::artwork::identity::Subject>,
-            SubjectBounds,
-        ) -> Result<T>,
+        visit: impl FnOnce(std::collections::HashSet<Subject>, SubjectBounds) -> Result<T>,
     ) -> Result<T> {
-        use crate::artwork::identity::Subject;
         let tx = rusqlite::Transaction::new_unchecked(
             &self.db,
             rusqlite::TransactionBehavior::Immediate,

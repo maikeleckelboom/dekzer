@@ -256,8 +256,8 @@ impl ShelfLink {
             Self::Playlist(id) => Location::Playlist(id),
         }
     }
-    pub fn subject(self) -> crate::artwork::identity::Subject {
-        use crate::artwork::identity::Subject;
+    pub fn subject(self) -> crate::store::Subject {
+        use crate::store::Subject;
         match self {
             Self::Collection(id) => Subject::Collection(id),
             Self::Playlist(id) => Subject::Playlist(id),
@@ -1593,7 +1593,7 @@ impl TableDelegate for Discs {
                         gpui_kit::component::menu::PopupMenuItem::new("Appearance…").on_click(
                             move |_, w, cx| {
                                 crate::artwork::identity::Editor::open(
-                                    crate::artwork::identity::Subject::Collection(id),
+                                    crate::store::Subject::Collection(id),
                                     name.clone().into(),
                                     w,
                                     cx,

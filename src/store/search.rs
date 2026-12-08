@@ -30,8 +30,8 @@ pub struct Hit {
     pub target: Target,
     pub title: String,
     pub detail: String,
-    /// Where the hit belongs, beneath its title.
-    pub context: crate::facts::Facts,
+    /// Where the hit belongs, beneath its title: the nonempty facts in order.
+    pub context: Vec<String>,
 }
 #[derive(Default)]
 pub struct Matches {
@@ -94,9 +94,11 @@ impl Store {
                 .map(|disc| format!("Ch. {}", disc.number))
                 .unwrap_or_default();
             result.hits.push(Hit {
-                context: crate::facts::Facts::new(
-                    [t.artist.as_str(), &chapter, t.album.as_str()].map(str::to_owned),
-                ),
+                context: [t.artist.as_str(), &chapter, t.album.as_str()]
+                    .into_iter()
+                    .filter(|fact| !fact.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
                 target: Target::Track(row.id),
                 title: t.title.clone(),
                 detail: [t.artist.as_str(), t.album.as_str(), &source]

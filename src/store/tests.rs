@@ -1869,10 +1869,11 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
 #[test]
 fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::Result<()> {
     use crate::artwork::identity::{
-        Choices, Subject,
+        Choices,
         store::{self as identity, Ledger, prepare},
     };
     use crate::store::Direction::Undo;
+    use crate::store::Subject;
     let dir = tempfile::tempdir()?;
     let path = dir.path();
     let database = path.join("library.sqlite3");

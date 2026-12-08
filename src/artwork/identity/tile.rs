@@ -3,8 +3,9 @@
 use super::{
     Identities,
     compose::{Composition, compose},
-    model::{Identity, Subject, Symbol, Tint},
+    model::{Identity, Symbol, Tint, fallback_symbol},
 };
+use crate::store::Subject;
 use crate::{
     artwork::{
         CoverThumbnail, ThumbnailSource,
@@ -90,13 +91,13 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
         Identity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
         Identity::Image { file } => match this.image(&file) {
             None if this.state == super::StoreState::Unavailable => {
-                symbol_tile(frame, subject.fallback(), None, size, &m)
+                symbol_tile(frame, fallback_symbol(subject), None, size, &m)
             }
             None => frame.bg(m.control),
-            Some(None) => symbol_tile(frame, subject.fallback(), None, size, &m),
+            Some(None) => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
             Some(Some(file)) => match CoverThumbnail::get(&file, size, window, cx) {
                 None => frame.bg(m.control),
-                Some(None) => symbol_tile(frame, subject.fallback(), None, size, &m),
+                Some(None) => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
                 Some(Some(image)) => frame.child(cover(image)),
             },
         },
@@ -137,7 +138,7 @@ fn release_covers(
     });
     match compose(lookups, crate::artwork::Fingerprint::matches) {
         Composition::Pending => frame.bg(m.control),
-        Composition::Missing => symbol_tile(frame, subject.fallback(), None, size, &m),
+        Composition::Missing => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
         Composition::Covers(covers) => {
             mosaic(frame, covers.into_iter().map(|(_, image)| image).collect())
         }

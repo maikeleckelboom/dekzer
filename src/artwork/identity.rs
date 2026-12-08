@@ -22,10 +22,10 @@ pub mod store;
 mod tile;
 
 pub use editor::{Editor, bind_keys};
-pub use model::{Choices, Identity, Subject, Symbol, Tint};
+pub use model::{Choices, Identity, Symbol, Tint, default_identity, fallback_symbol};
 pub use tile::{browsing_tile, placeholder, radius, tile, unavailable};
 
-use crate::{artwork::ThumbnailSource, catalog::Catalog};
+use crate::{artwork::ThumbnailSource, catalog::Catalog, store::Subject};
 use gpui_kit::{prelude::*, *};
 use std::{collections::HashMap, sync::Arc};
 
@@ -165,7 +165,7 @@ impl Identities {
         self.choices
             .get(subject)
             .cloned()
-            .unwrap_or_else(|| subject.default_identity())
+            .unwrap_or_else(|| default_identity(subject))
     }
     /// An authored image's file: `None` while it is looked up, `Some(None)`
     /// when it is gone.
@@ -304,7 +304,7 @@ impl Identities {
 
     pub fn set(&mut self, subject: Subject, identity: Option<Identity>, cx: &mut Context<Self>) {
         if self.available(subject, cx) {
-            let choice = identity.unwrap_or_else(|| subject.default_identity());
+            let choice = identity.unwrap_or_else(|| default_identity(subject));
             self.publish(subject, Edit::Choose(choice), cx);
         }
     }
@@ -326,7 +326,7 @@ impl Identities {
                 let to = destination.recv()?;
                 Ok(ledger
                     .copy(from, to)?
-                    .unwrap_or_else(|| to.default_identity()))
+                    .unwrap_or_else(|| default_identity(to)))
             });
             let _ = saved.send(result);
         });

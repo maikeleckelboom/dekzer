@@ -29,8 +29,9 @@
 //!   finished when the store next opens.
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
-use super::model::{Choices, Identity, Subject};
+use super::model::{Choices, Identity, default_identity};
 use crate::artwork::ThumbnailSource;
+use crate::store::Subject;
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -210,7 +211,7 @@ fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
     Ok(json
         .map(|value| serde_json::from_str(&value))
         .transpose()?
-        .unwrap_or_else(|| subject.default_identity()))
+        .unwrap_or_else(|| default_identity(subject)))
 }
 
 pub struct Ledger {
@@ -362,7 +363,7 @@ impl Ledger {
             subject,
             identity
                 .cloned()
-                .unwrap_or_else(|| subject.default_identity()),
+                .unwrap_or_else(|| default_identity(subject)),
             None,
             false,
         )
@@ -541,7 +542,7 @@ impl Ledger {
         let released = write(
             &tx,
             to,
-            Some(identity.as_ref().unwrap_or(&to.default_identity())),
+            Some(identity.as_ref().unwrap_or(&default_identity(to))),
         )?;
         commit(tx, &self.faults)?;
         self.cleanup(released);

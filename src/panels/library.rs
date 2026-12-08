@@ -9,12 +9,12 @@ use super::{
     nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row},
 };
 use crate::{
-    artwork::identity::{self, Editor, Subject},
+    artwork::identity::{self, Editor},
     audio::Command,
     browser::{Location, ViewChanged},
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     player::Player,
-    store::{PlaylistId, RootId, Scope},
+    store::{PlaylistId, RootId, Scope, Subject},
     table::{playlist_target, queue_targets},
     theme::materials,
 };

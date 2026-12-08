@@ -1,7 +1,8 @@
 //! A subject keeps its visible choice while its latest edit is outstanding.
 //! The worker acknowledges writes in submission order. A superseded commit
 //! is the fallback if the edit following it fails.
-use super::{Choices, Identity, Subject, store};
+use super::{Choices, Identity, store};
+use crate::store::Subject;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -139,7 +140,7 @@ impl Publications {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::identity::Symbol;
+    use crate::artwork::identity::{Symbol, default_identity};
 
     #[test]
     fn reset_reconciles_an_image_committed_before_its_acknowledgement() -> anyhow::Result<()> {
@@ -155,7 +156,7 @@ mod tests {
             let (import, publish) = writes.begin(subject, Edit::Import(picture.clone()));
             let committed = publish(&mut ledger)?.after;
             assert_eq!(visible.get(subject), None);
-            let (reset, write) = writes.begin(subject, Edit::Choose(subject.default_identity()));
+            let (reset, write) = writes.begin(subject, Edit::Choose(default_identity(subject)));
             assert!(
                 writes
                     .acknowledge(subject, import, Ok(committed.clone()), &mut visible)

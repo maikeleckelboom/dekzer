@@ -1,5 +1,6 @@
 use super::{Fault, Ledger, STORED_EDGE, image_path, prepare};
-use crate::artwork::identity::model::{Choices, Identity, Subject, Symbol, Tint};
+use crate::artwork::identity::model::{Choices, Identity, Symbol, Tint, default_identity};
+use crate::store::Subject;
 use std::path::{Path, PathBuf};
 
 fn picture(dir: &Path, name: &str, w: u32, h: u32, shade: u8) -> PathBuf {
@@ -380,7 +381,7 @@ fn adoption_preserves_an_image_named_by_an_unopened_workspace() {
     ledger.load("primary", &earlier).unwrap();
     let subject = Subject::Collection(1);
     let change = ledger
-        .choose(subject, subject.default_identity(), None, true)
+        .choose(subject, default_identity(subject), None, true)
         .unwrap();
     let restore = |ledger: &mut Ledger| {
         ledger.choose(

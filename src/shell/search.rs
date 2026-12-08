@@ -395,7 +395,7 @@ impl LibrarySearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use crate::artwork::identity::{self, Subject};
+        use crate::{artwork::identity, store::Subject};
         let m = *materials(cx);
         let group = hit.target.group();
         let header = self.full_results()
@@ -478,8 +478,7 @@ impl LibrarySearch {
                                     )
                                     .when(!hit.context.is_empty(), |d| {
                                         d.child(
-                                            hit.context
-                                                .clone()
+                                            crate::facts::Facts::new(hit.context.clone())
                                                 .separated(crate::theme::size::label())
                                                 .run()
                                                 .text_size(px(crate::theme::size::label()))

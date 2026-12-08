@@ -1,6 +1,7 @@
 //! The dialog that changes a playlist's or collection's identity. Each
 //! choice applies as it is made.
-use super::{Identities, Identity, Subject, Symbol, Tint, tile};
+use super::{Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, tile};
+use crate::store::Subject;
 use crate::theme::{Materials, materials};
 use gpui_kit::{
     component::{
@@ -119,7 +120,7 @@ impl Editor {
     }
     fn reset(&mut self, cx: &mut Context<Self>) {
         let subject = self.subject;
-        self.kind = Kind::of(&subject.default_identity());
+        self.kind = Kind::of(&default_identity(subject));
         self.identities.update(cx, |i, cx| i.set(subject, None, cx));
     }
     fn choose(&mut self, kind: Kind, cx: &mut Context<Self>) {
@@ -130,7 +131,7 @@ impl Editor {
             Kind::ReleaseCovers => self.set(Identity::ReleaseCovers, cx),
             Kind::Symbol if Kind::of(&current) != Kind::Symbol => self.set(
                 Identity::Symbol {
-                    symbol: subject.fallback(),
+                    symbol: fallback_symbol(subject),
                     tint: None,
                 },
                 cx,
@@ -267,7 +268,7 @@ impl Editor {
     fn requested_symbol(&self, cx: &App) -> (Symbol, Option<Tint>) {
         match self.identities.read(cx).requested(self.subject) {
             Identity::Symbol { symbol, tint } => (symbol, tint),
-            _ => (self.subject.fallback(), None),
+            _ => (fallback_symbol(self.subject), None),
         }
     }
 
