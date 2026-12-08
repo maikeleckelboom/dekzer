@@ -27,9 +27,9 @@ use crate::{
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
+    platform::system::{System, SystemEvent},
     player::{Player, PlayerEvent},
     profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
-    system::{System, SystemEvent},
     table::Layouts,
     ui::theme::materials,
 };
@@ -1674,7 +1674,7 @@ impl Shell {
         }
     }
     fn show_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::system::show_window(self.hwnd);
+        crate::platform::system::show_window(self.hwnd);
         window.activate_window();
         self.hidden_to_tray = false;
         cx.notify();
@@ -1688,7 +1688,7 @@ impl Shell {
             return;
         }
         self.hidden_to_tray = true;
-        crate::system::hide_window(self.hwnd);
+        crate::platform::system::hide_window(self.hwnd);
         self.services
             .player
             .update(cx, |p, cx| p.set_visible(false, cx));

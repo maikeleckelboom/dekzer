@@ -29,7 +29,7 @@ pub fn launch(source: Option<OsString>) {
             gpui_kit::init(cx);
             musical_analysis::AnalysisHost::install(cx);
             #[cfg(windows)]
-            cx.set_reduce_motion(crate::system::reduce_motion());
+            cx.set_reduce_motion(crate::platform::system::reduce_motion());
             observe_waveform_surfaces(cx);
             watch_foreground(cx);
             theme::install(theme::Appearance::Dark, cx);

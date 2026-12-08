@@ -367,7 +367,9 @@ pub fn apply_requested(prefs: AppearancePrefs, cx: &mut App) {
     super::PROPORTIONAL_FIGURES.set(prefs.figures == Figures::Proportional);
     super::size::set_proportions(prefs.type_size.factor(), prefs.corners.radius());
     #[cfg(windows)]
-    cx.set_reduce_motion(prefs.motion == Motion::Reduced || crate::system::reduce_motion());
+    cx.set_reduce_motion(
+        prefs.motion == Motion::Reduced || crate::platform::system::reduce_motion(),
+    );
     install_materials(prefs.materials(light, backdrop), prefs, light, cx);
     cx.refresh_windows();
 }

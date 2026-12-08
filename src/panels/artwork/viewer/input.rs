@@ -294,7 +294,7 @@ impl ArtworkViewer {
                 );
             }
             ScrollDelta::Lines(lines) => {
-                let notches = lines.y / crate::system::wheel_lines();
+                let notches = lines.y / crate::platform::system::wheel_lines();
                 let whole =
                     lines.x == 0. && notches != 0. && (notches - notches.round()).abs() < 0.001;
                 let touchpad = self.stage.touchpad_until.is_some_and(|until| now < until);
