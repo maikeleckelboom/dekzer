@@ -18,6 +18,8 @@ pub fn frame_at_cd_tick(tick: u64, sample_rate: u32) -> Option<u64> {
 
 mod flac;
 mod input;
+mod interval;
+pub use interval::{IntervalReader, StereoFrame};
 mod linear;
 mod metadata;
 mod wavpack;

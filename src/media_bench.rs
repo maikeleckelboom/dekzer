@@ -1,6 +1,5 @@
 //! Worker timings on an explicitly supplied, generated local fixture.
 use crate::{library::Track, playback_reader::PlaybackReader};
-use kira::sound::streaming::Decoder;
 use std::{hint::black_box, path::PathBuf, time::Instant};
 
 #[derive(Default, Debug)]
@@ -20,10 +19,10 @@ fn decode(track: &Track) -> Pass {
         }
         pass.frames += block.len();
         pass.packets += 1;
-        pass.returned_pcm_bytes += block.capacity() * size_of::<kira::Frame>();
+        pass.returned_pcm_bytes += block.capacity() * size_of::<media_core::StereoFrame>();
         black_box(&block);
     }
-    assert_eq!(pass.frames, reader.num_frames());
+    assert_eq!(pass.frames, reader.frames());
     pass
 }
 
@@ -57,7 +56,7 @@ fn media_worker_costs() {
     let mut reader = PlaybackReader::open(&track, None).unwrap();
     let mut seeks = Vec::new();
     for i in 0..101 {
-        let target = reader.num_frames() / 101 * ((i * 37) % 101);
+        let target = reader.frames() / 101 * ((i * 37) % 101);
         let start = Instant::now();
         reader.seek(target).unwrap();
         assert!(!reader.decode().unwrap().is_empty());

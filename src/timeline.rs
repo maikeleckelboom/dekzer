@@ -7,7 +7,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) use file_change::FileChange;
-use kira::sound::streaming::Decoder;
 use rusqlite::params;
 use std::{
     collections::HashMap,
@@ -375,7 +374,7 @@ pub(crate) fn describe(
         let stamp = revision.stamp.clone();
         let reader = PlaybackReader::open_while(&Track::file(path.into()), None, current)?;
         let rate = reader.sample_rate();
-        let frames = reader.num_frames();
+        let frames = reader.frames();
         ensure!(
             reader.stamp.as_ref() == Some(&stamp)
                 && reader.object == revision.object

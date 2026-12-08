@@ -5,7 +5,7 @@
 //! Dekzer owns decoding and checks the active presentation source.
 use crate::{cache::Stamp, library::Track, playback_reader::PlaybackReader, timeline::Source};
 use anyhow::{Result, ensure};
-use kira::{Frame, sound::streaming::Decoder};
+use media_core::StereoFrame;
 use media_core::{AudioRevision, VerifiedSource};
 
 use std::{ops::Range, path::PathBuf};
@@ -24,7 +24,7 @@ pub struct Reader {
     object: Option<crate::store::NativeFile>,
     decoder: PlaybackReader,
     cursor: usize,
-    buffer: Vec<Frame>,
+    buffer: Vec<StereoFrame>,
     stereo: Vec<[f32; 2]>,
     used: usize,
 }
@@ -40,7 +40,7 @@ impl Reader {
                 && decoder.stream_key == s.stream_key
                 && decoder.object == s.object
                 && decoder.sample_rate() == s.rate
-                && decoder.num_frames() == s.frames,
+                && decoder.frames() == s.frames,
             "Media source changed"
         );
         Ok(Self {
@@ -86,7 +86,7 @@ impl Reader {
         ensure!(
             decoder.stream_key == source.stream_key
                 && decoder.sample_rate() == source.rate
-                && decoder.num_frames() == source.frames,
+                && decoder.frames() == source.frames,
             "Detail source timeline changed"
         );
         let revision = pin.audio_revision();
@@ -129,16 +129,20 @@ impl Reader {
         Ok(())
     }
 
-    pub(crate) fn read_into(
+    /// Fills `output` from `start`, converting each decoded frame once.
+    pub(crate) fn read_into<T>(
         &mut self,
         start: usize,
-        output: &mut [Frame],
+        output: &mut [T],
+        convert: impl Fn(StereoFrame) -> T,
         current: &impl Fn() -> bool,
     ) -> Result<()> {
         self.position(start, current)?;
         self.visit(start + output.len(), current, |first, chunk| {
             let index = first - start;
-            output[index..index + chunk.len()].copy_from_slice(chunk);
+            for (slot, &frame) in output[index..index + chunk.len()].iter_mut().zip(chunk) {
+                *slot = convert(frame);
+            }
         })
     }
 
@@ -146,12 +150,12 @@ impl Reader {
         &mut self,
         end: usize,
         current: &impl Fn() -> bool,
-        mut visit: impl FnMut(usize, &[Frame]),
+        mut visit: impl FnMut(usize, &[StereoFrame]),
     ) -> Result<()> {
         while self.cursor < end {
             if self.used == self.buffer.len() {
                 ensure!(current(), "Analysis canceled");
-                self.buffer = self.decoder.decode_while(current)?;
+                self.buffer = self.decoder.decode_while(current, std::convert::identity)?;
                 self.used = 0;
                 ensure!(!self.buffer.is_empty(), "Unexpected source end");
             }
@@ -171,7 +175,7 @@ pub fn samples(
     range: Range<usize>,
     reader: &mut Option<Reader>,
     current: &impl Fn() -> bool,
-) -> Result<Vec<Frame>> {
+) -> Result<Vec<StereoFrame>> {
     ensure!(current(), "Analysis canceled");
     ensure!(
         range.start < range.end && range.end <= s.frames && source_unchanged(s),

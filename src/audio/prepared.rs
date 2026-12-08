@@ -110,7 +110,7 @@ impl Region {
         let mut reader = Reader::from_decoder(&source, decoder)?;
         let mut prefix =
             vec![Frame::ZERO; PREFIX_FRAMES.min(source.frames - frame)].into_boxed_slice();
-        reader.read_into(frame, &mut prefix, &alive)?;
+        reader.read_into(frame, &mut prefix, super::kira_frame, &alive)?;
         ensure!(alive(), "Cue preparation superseded");
         Ok(Arc::new(Self {
             source,
@@ -138,7 +138,7 @@ impl Region {
                 self.lease.reopen_reader(&self.source, current)?,
             )?),
         };
-        let result = reader.read_into(start, output, current);
+        let result = reader.read_into(start, output, super::kira_frame, current);
         if result.is_err() {
             // Cancellation can arrive after a demuxer consumed a packet and
             // before the caller received it. Its cached cursor is now unknown.

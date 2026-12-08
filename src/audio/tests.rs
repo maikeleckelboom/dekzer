@@ -70,7 +70,7 @@ pub(crate) fn fixture(path: &Path, rate: u32, n: usize) {
     }
     std::fs::write(path, wav).unwrap();
 }
-fn read_all(dec: &mut PlaybackReader) -> Vec<Frame> {
+fn read_all(dec: &mut PlaybackReader) -> Vec<media_core::StereoFrame> {
     let mut frames = vec![];
     loop {
         let block = dec.decode().unwrap();
@@ -762,7 +762,7 @@ fn renderer_credits_a_drained_tail_and_never_the_truncated_remainder() {
         let mut track = Track::file(path);
         track.duration = Some(40.); // Display metadata does not control credit.
         let reader = PlaybackReader::open(&track, None).unwrap();
-        assert_eq!(reader.num_frames(), expected);
+        assert_eq!(reader.frames(), expected);
         let rate = f64::from(reader.sample_rate());
         let (publish, mut progress) = rtrb::RingBuffer::new(8192);
         let mut output = AudioManager::<Capture>::new(AudioManagerSettings::default()).unwrap();
@@ -1279,7 +1279,7 @@ fn cue_seek_and_both_channels_match_original_samples() {
             let [l, r] = samples(start + offset);
             assert_eq!(
                 f,
-                Frame::new(l as f32 / 32768., r as f32 / 32768.),
+                media_core::StereoFrame::new(l as f32 / 32768., r as f32 / 32768.),
                 "rate={rate}, relative={offset}"
             );
         }
@@ -2468,7 +2468,7 @@ fn separate_files_continue_past_source_and_decoder_failures() {
         .set_len(44 + 2_048 * 4)
         .unwrap();
     assert_eq!(
-        PlaybackReader::open(&files[3], None).unwrap().num_frames(),
+        PlaybackReader::open(&files[3], None).unwrap().frames(),
         48_000
     );
     fixture(&files[4].source, 48000, 24000);

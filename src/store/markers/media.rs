@@ -6,7 +6,6 @@ use crate::{
     timeline::{FileChange, Segment, Source},
 };
 use anyhow::{Result, ensure};
-use kira::sound::streaming::Decoder;
 use media_core::{AudioRevision, VerifiedSource};
 use std::{
     collections::HashSet,
@@ -39,7 +38,7 @@ impl Audio {
         )?;
         ensure!(
             reader.sample_rate() == source.rate
-                && reader.num_frames() == source.frames
+                && reader.frames() == source.frames
                 && reader.stream_key == source.stream_key,
             "Playback timeline changed"
         );
@@ -53,7 +52,7 @@ impl Audio {
             audio: *audio.as_bytes(),
             stream: self.reader.stream_id(),
             rate: self.reader.sample_rate(),
-            length: self.reader.num_frames(),
+            length: self.reader.frames(),
             first: segment.frames.start,
             end: segment.frames.end,
         }

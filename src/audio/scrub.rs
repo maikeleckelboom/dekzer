@@ -462,11 +462,12 @@ impl Decoder {
                     && (id == plan.id || id == 0)
                     && self.config.source.load(Acquire) == plan.generation
             };
-            self.reader
-                .as_mut()
-                .unwrap()
-                .1
-                .read_into(start, &mut page.frames[..len], &finish_page)
+            self.reader.as_mut().unwrap().1.read_into(
+                start,
+                &mut page.frames[..len],
+                super::kira_frame,
+                &finish_page,
+            )
         })();
         if decoded.is_err() || !current() {
             if decoded.is_err() {

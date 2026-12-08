@@ -1,8 +1,8 @@
-//! Adapt a source-frame interval to Kira and the stereo waveform pipeline.
+//! Open a Track's source-frame interval with the identity evidence that
+//! playback, waveforms and cue points compare.
 use crate::library::Track;
 use anyhow::{Result, ensure};
-use kira::{Frame, sound::streaming::Decoder};
-use media_core::{AudioReader, MediaSource};
+use media_core::{IntervalReader, MediaSource, StereoFrame};
 use std::{fs::File, io};
 
 pub(crate) fn preparation_cache() -> &'static media_core::PreparationCache {
@@ -11,12 +11,8 @@ pub(crate) fn preparation_cache() -> &'static media_core::PreparationCache {
 }
 
 pub struct PlaybackReader {
-    reader: AudioReader,
+    interval: IntervalReader,
     pub(crate) stream_key: Option<u32>,
-    mix: media_core::StereoMix,
-    start: usize,
-    length: usize,
-    cursor: usize,
     pub stamp: Option<crate::cache::Stamp>,
     pub(crate) object: Option<crate::store::NativeFile>,
     pub(crate) playback_probe: Option<std::time::Instant>,
@@ -28,7 +24,14 @@ pub fn disc_frame(tick: u64, rate: u32) -> usize {
 }
 impl PlaybackReader {
     pub(crate) fn stream_id(&self) -> u32 {
-        self.reader.stream_id()
+        self.interval.stream_id()
+    }
+    pub fn sample_rate(&self) -> u32 {
+        self.interval.sample_rate()
+    }
+    /// The number of frames in the Track.
+    pub fn frames(&self) -> usize {
+        self.interval.frames()
     }
 
     #[cfg(test)]
@@ -84,35 +87,13 @@ impl PlaybackReader {
             start < end && end <= total,
             "Track boundaries exceed the source"
         );
-        if start != 0 {
-            reader.seek_while(start as u64, current)?;
-        }
         Ok(Self {
-            reader,
+            interval: IntervalReader::new_while(reader, start as u64..end as u64, current)?,
             stream_key,
-            mix: Default::default(),
-            start,
-            length: end - start,
-            cursor: 0,
             stamp,
             object,
             playback_probe: None,
         })
-    }
-}
-impl Decoder for PlaybackReader {
-    type Error = io::Error;
-    fn sample_rate(&self) -> u32 {
-        self.reader.sample_rate()
-    }
-    fn num_frames(&self) -> usize {
-        self.length
-    }
-    fn seek(&mut self, index: usize) -> io::Result<usize> {
-        self.seek_while(index, &|| true)
-    }
-    fn decode(&mut self) -> io::Result<Vec<Frame>> {
-        self.decode_while(&|| true)
     }
 }
 impl PlaybackReader {
@@ -121,15 +102,14 @@ impl PlaybackReader {
         index: usize,
         current: &dyn Fn() -> bool,
     ) -> io::Result<usize> {
-        let local = index.min(self.length);
-        if local != self.cursor && local < self.length {
-            self.reader
-                .seek_while((self.start + local) as u64, current)?;
-        }
-        self.cursor = local;
-        Ok(local)
+        self.interval.seek_while(index, current)
     }
-    pub(crate) fn decode_while(&mut self, current: &dyn Fn() -> bool) -> io::Result<Vec<Frame>> {
+    /// Decodes the next block, converting each frame once.
+    pub(crate) fn decode_while<T>(
+        &mut self,
+        current: &dyn Fn() -> bool,
+        convert: impl FnMut(StereoFrame) -> T,
+    ) -> io::Result<Vec<T>> {
         let _timer = self.playback_probe.as_mut().and_then(|last| {
             let d = crate::diagnostics::get()?;
             let now = std::time::Instant::now();
@@ -141,22 +121,14 @@ impl PlaybackReader {
             d.packets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             crate::diagnostics::Timer::measure(|d| &d.decode_us)
         });
-        if self.cursor == self.length {
-            return Ok(Vec::new());
-        }
-        let block = self.reader.next_block_while(current)?.ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Source ended before track boundary",
-            )
-        })?;
-        let count = block.frames().min(self.length - self.cursor);
-        let samples = &block.samples[..count * block.layout.count()];
-        let mut frames = Vec::with_capacity(count);
-        self.mix.visit(block.layout, samples, |[left, right]| {
-            frames.push(Frame::new(left, right));
-        })?;
-        self.cursor += count;
-        Ok(frames)
+        self.interval.decode_while(current, convert)
+    }
+    #[cfg(test)]
+    pub(crate) fn seek(&mut self, index: usize) -> io::Result<usize> {
+        self.seek_while(index, &|| true)
+    }
+    #[cfg(test)]
+    pub(crate) fn decode(&mut self) -> io::Result<Vec<StereoFrame>> {
+        self.decode_while(&|| true, std::convert::identity)
     }
 }

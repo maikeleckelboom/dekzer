@@ -887,6 +887,12 @@ impl Drop for OutputVoice {
     }
 }
 
+/// Kira's frame for a decoded stereo frame. Conversion happens once, where
+/// decoded audio enters the renderer's buffers.
+fn kira_frame(frame: media_core::StereoFrame) -> kira::Frame {
+    kira::Frame::new(frame.left, frame.right)
+}
+
 struct ObservedDecoder {
     reader: PlaybackReader,
     state: Arc<OutputState>,
@@ -901,7 +907,7 @@ impl StreamDecoder for ObservedDecoder {
         self.reader.sample_rate()
     }
     fn num_frames(&self) -> usize {
-        self.reader.num_frames()
+        self.reader.frames()
     }
     fn seek(&mut self, start: usize) -> io::Result<usize> {
         self.cursor = self.reader.seek_while(start, &|| {
@@ -917,10 +923,10 @@ impl StreamDecoder for ObservedDecoder {
             std::thread::sleep(Duration::from_millis(1));
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
-        match self
-            .reader
-            .decode_while(&|| self.state.gate.load(Ordering::Acquire) & CLOSED == 0)
-        {
+        match self.reader.decode_while(
+            &|| self.state.gate.load(Ordering::Acquire) & CLOSED == 0,
+            kira_frame,
+        ) {
             Ok(frames) => {
                 self.cursor += frames.len();
                 self.state.decoded.store(self.cursor, Ordering::Release);
@@ -1090,7 +1096,7 @@ impl kira::sound::SoundData for ObservedData {
 
     fn into_sound(self) -> io::Result<(Box<dyn kira::sound::Sound>, Self::Handle)> {
         let rate = f64::from(self.reader.sample_rate());
-        let frames = self.reader.num_frames();
+        let frames = self.reader.frames();
         let cursor = position_us(self.start as f64 / rate);
         let clock = Arc::new(clock::Clock::new(self.start));
         let state = Arc::new(OutputState {
@@ -1511,7 +1517,7 @@ impl Engine {
                     rate,
                 ));
                 anyhow::ensure!(
-                    offset < reader.num_frames(),
+                    offset < reader.frames(),
                     "A CUE track begins beyond the source"
                 );
                 Ok(reader)
@@ -1539,8 +1545,8 @@ impl Engine {
                                 )
                             })
                         })
-                        .unwrap_or(reader.num_frames())
-                        .min(reader.num_frames());
+                        .unwrap_or(reader.frames())
+                        .min(reader.frames());
                     // A saved endpoint replays this occurrence. An underestimated catalog
                     // duration must preserve a saved position within the measured interval.
                     let start = if position >= chapter_frames as f64 / f64::from(rate) {
@@ -1595,7 +1601,7 @@ impl Engine {
                 reader.stamp.clone(),
                 reader.object,
                 reader.sample_rate(),
-                reader.num_frames(),
+                reader.frames(),
                 *start,
             )
         };
