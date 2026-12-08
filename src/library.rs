@@ -9,14 +9,6 @@ use std::{
 
 pub type TrackList = std::sync::Arc<[std::sync::Arc<Track>]>;
 
-/// Whether a format, as the catalog names it, is a lossless encoding by
-/// definition. A container that may hold either, such as WAV or AIFF, does
-/// not say, so it is not counted. This is about the encoding alone: audio
-/// once encoded lossily and stored losslessly is not detected here.
-pub fn lossless_format(format: &str) -> bool {
-    matches!(format, "FLAC" | "ALAC")
-}
-
 /// A size in bytes as Windows Explorer reads it: binary multiples, named
 /// KB, MB and GB, with three significant figures.
 pub fn byte_size(bytes: u64) -> String {

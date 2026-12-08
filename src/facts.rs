@@ -51,6 +51,26 @@ impl Facts {
                     .map(|fact| div().min_w_0().truncate().child(fact)),
             )
     }
+    /// The facts set apart by space, wrapping onto further lines between
+    /// facts when the run is too wide. Lines keep the same spacing as the
+    /// facts within them, and only a fact wider than the whole run gives
+    /// way with an ellipsis.
+    pub fn wrap(self) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .min_w_0()
+            .gap_x(px(gap()))
+            .children(self.0.into_iter().map(|fact| {
+                div()
+                    .flex_shrink_0()
+                    .max_w_full()
+                    .min_w_0()
+                    .truncate()
+                    .child(fact)
+            }))
+    }
 }
 
 #[cfg(test)]

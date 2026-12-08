@@ -1100,24 +1100,6 @@ const PAGE_EDGE: f32 = 4. + size::INSET;
 /// A page at least this wide leads its tracks with larger artwork.
 const STACKED_WIDE: f32 = 520.;
 
-/// Says a release's encoding is lossless, as its format establishes. It
-/// says nothing about the audio's history before that encoding.
-fn lossless_badge(m: &crate::theme::Materials) -> Div {
-    div()
-        .flex_shrink_0()
-        .h(px(16.))
-        .px(px(5.))
-        .flex()
-        .items_center()
-        .rounded(px(3.))
-        .border_1()
-        .border_color(m.control_line)
-        .text_size(px(size::label() - 1.))
-        .line_height(px(14.))
-        .text_color(m.text_muted)
-        .child("Lossless")
-}
-
 fn playlist_header_height(compact: bool) -> f32 {
     if compact {
         COMPACT_PLAYLIST_ART + 2. * size::GAP
@@ -1380,23 +1362,18 @@ impl Browser {
             discs.iter().map(|d| d.duration()).sum(),
             discs.iter().all(|d| d.is_complete()),
         ));
-        // What the audio is, as the library already knows it: the format,
-        // lossless where every disc's encoding is so by definition, and the
-        // size of its files, each counted once.
+        // What the audio is, as the library already knows it: the format
+        // and the size of its files, each counted once.
         let format =
             if discs.iter().all(|d| d.format() == first.format()) && first.format() != "Mixed" {
                 first.format().to_owned()
             } else {
                 "Mixed formats".to_owned()
             };
-        let lossless = discs
-            .iter()
-            .all(|d| crate::library::lossless_format(d.format()));
-        let technical = crate::facts::Facts::new(
-            [Some(format), bytes.map(crate::library::byte_size)]
-                .into_iter()
-                .flatten(),
-        );
+        holds.push(format);
+        if let Some(bytes) = bytes {
+            holds.push(crate::library::byte_size(bytes));
+        }
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
@@ -1499,6 +1476,9 @@ impl Browser {
             .focusable()
             .tab_stop(true)
             .flex_shrink_0()
+            // The focus ring stands outside the artwork, so the image itself
+            // starts at the content origin the tracks share.
+            .m(px(-1.))
             .rounded(px(size::radius()))
             .border_1()
             .border_color(transparent_black())
@@ -1527,24 +1507,15 @@ impl Browser {
                         .line_height(px(20.)),
                 )
             });
-        // What the release holds and what its audio is: footnotes to the
-        // identity, quiet enough to leave the artwork and title in front.
-        let fact = |facts: crate::facts::Facts| {
-            facts
-                .run()
-                .text_size(px(size::label()))
-                .line_height(px(16.))
-                .text_color(m.text_faint)
-                .font_features(crate::theme::number_features())
-        };
-        let facts = v_flex().min_w_0().gap(px(2.)).child(fact(holds)).child(
-            h_flex()
-                .min_w_0()
-                .gap(px(size::GAP))
-                .items_center()
-                .when(lossless, |d| d.child(lossless_badge(&m)))
-                .child(fact(technical)),
-        );
+        // What the release holds and what its audio is: one quiet group of
+        // footnotes to the identity that wraps between facts, never within
+        // one, leaving the artwork and title in front.
+        let facts = holds
+            .wrap()
+            .text_size(px(size::label()))
+            .line_height(px(16.))
+            .text_color(m.text_faint)
+            .font_features(crate::theme::number_features());
         let content = if side {
             // The CDs are chosen at the head of the tracks, beside this.
             v_flex()
@@ -1621,6 +1592,28 @@ impl Browser {
                 .child(content)
                 .into_any_element(),
         )
+    }
+
+    /// What leads the tracks beside the identity column: the content origin
+    /// the artwork shares, then, for a release of several CDs, their
+    /// navigator. It scrolls with the tracks, so the first track or CD
+    /// choice starts level with the artwork and nothing stays pinned above
+    /// the list.
+    pub(crate) fn tracks_lead(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = *materials(cx);
+        let several = self.table.read(cx).delegate().page_discs.len() > 1;
+        let navigator = self.disc_navigator(&m, cx).map(|navigator| {
+            // A release's first CD heading brings its own space.
+            div()
+                .pl(px(crate::table::LISTING_TITLE_X))
+                .pb(px(if several { size::GAP / 2. } else { size::INSET }))
+                .child(navigator)
+        });
+        v_flex()
+            .w_full()
+            .pt(px(size::INSET))
+            .children(navigator)
+            .into_any_element()
     }
 
     /// The whole release and each of its CDs, as one row of scope choices

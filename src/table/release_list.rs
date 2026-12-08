@@ -1,7 +1,9 @@
 //! One release surface for a release and for each of its CDs. A wide page
 //! keeps the identity in a column beside one virtualized list of CD dividers
-//! and recordings; a narrow page leads that list with the identity instead,
-//! as its item zero. Item zero is presentation only. Selection, targets and
+//! and recordings, led by the content origin it shares with the artwork and
+//! any CD navigator; a narrow page leads that list with the identity
+//! instead. Either lead is the list's item zero, so it scrolls with the
+//! tracks, and it is presentation only. Selection, targets and
 //! playback always use the music table's row indices and stable keys.
 use super::*;
 use crate::browser::Browser;
@@ -344,9 +346,19 @@ fn surface_at(
                 })
         };
     // Beside the tracks the identity is its own column: the list starts
-    // with its first divider or recording.
+    // with the shared content origin and, for several CDs, their navigator.
     let (height, side_rest) = measured.unwrap_or_else(|| match side {
-        Some(side) => (px(0.), measure(side, Some(0.), window, cx)),
+        Some(side) => {
+            let mut lead = browser.tracks_lead(cx);
+            let lead = lead
+                .layout_as_root(
+                    size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                    window,
+                    cx,
+                )
+                .height;
+            (lead, measure(side, Some(0.), window, cx))
+        }
         None => (measure(width, None, window, cx), px(0.)),
     });
     let measured = measured.map(|(height, _)| height);
@@ -397,12 +409,12 @@ fn surface_at(
         move |b, items, w, cx| {
             let mut children = Vec::with_capacity(items.len());
             if items.contains(&0) {
-                children.push(
-                    stacked
-                        .then(|| b.release_identity(width, None, w, cx))
-                        .flatten()
-                        .unwrap_or_else(|| div().into_any_element()),
-                );
+                children.push(if stacked {
+                    b.release_identity(width, None, w, cx)
+                        .unwrap_or_else(|| div().into_any_element())
+                } else {
+                    b.tracks_lead(cx)
+                });
             }
             // Kit measures the first item separately along the cross axis.
             if items.end <= 1 {
@@ -496,23 +508,10 @@ fn surface_at(
             .child(listener)
             .into_any_element();
     };
-    // Beside the identity, the CDs are chosen at the head of their tracks,
-    // where their titles begin.
-    let m = *materials(cx);
-    let navigator = browser.disc_navigator(&m, cx).map(|navigator| {
-        h_flex()
-            .flex_shrink_0()
-            .w_full()
-            .min_h(px(crate::theme::metrics().header))
-            .pl(px(LISTING_TITLE_X))
-            .items_center()
-            .child(navigator)
-    });
     let recordings = gpui_kit::component::v_flex()
         .h_full()
         .w(width)
         .flex_shrink_0()
-        .children(navigator)
         .child(tracks);
     let art = side_art(
         f32::from(side),
@@ -522,8 +521,11 @@ fn surface_at(
     let identity = browser
         .release_identity(side, Some(art), window, cx)
         .unwrap_or_else(|| div().into_any_element());
+    // The edge is painted after the tracks, so no row, heading or hover
+    // ever interrupts its line.
     gpui_kit::component::h_flex()
         .size_full()
+        .relative()
         .items_start()
         .child(
             div()
@@ -534,8 +536,8 @@ fn surface_at(
                 .overflow_y_scroll()
                 .child(identity),
         )
-        .child(identity_edge(page.width, side, scale, cx))
         .child(recordings)
+        .child(identity_edge(page.width, side, scale, cx))
         .child(listener)
         .into_any_element()
 }
@@ -563,43 +565,49 @@ fn identity_edge(
             line
         }
     });
-    div().relative().h_full().w(px(0.)).flex_shrink_0().child(
-        gpui_kit::base::resize_handle::<IdentityEdge, IdentityEdge>(
-            "release-identity-edge",
-            Axis::Horizontal,
+    div()
+        .absolute()
+        .top_0()
+        .left(side)
+        .h_full()
+        .w(px(0.))
+        .child(
+            gpui_kit::base::resize_handle::<IdentityEdge, IdentityEdge>(
+                "release-identity-edge",
+                Axis::Horizontal,
+            )
+            .with_appearance(appearance)
+            .on_drag(IdentityEdge, |edge, _, _, cx| cx.new(|_| edge.clone()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |b, e: &MouseDownEvent, window, cx| {
+                    // A press whose release never arrived keeps its width.
+                    b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                    if e.click_count > 1 {
+                        b.set_identity_width(None, cx);
+                        return;
+                    }
+                    b.identity_edge = Some(EdgePress {
+                        origin: e.position.x,
+                        start: f32::from(side),
+                        range: (min, max),
+                        scale,
+                        current: f32::from(side) / scale,
+                        #[cfg(windows)]
+                        _capture: crate::pointer_capture::PointerCapture::acquire(
+                            window,
+                            cx,
+                            |b: &mut Browser, _, cx| {
+                                b.end_identity_edge(EdgeEnd::Interrupt, cx);
+                            },
+                        ),
+                    });
+                    #[cfg(not(windows))]
+                    let _ = window;
+                    cx.notify();
+                }),
+            ),
         )
-        .with_appearance(appearance)
-        .on_drag(IdentityEdge, |edge, _, _, cx| cx.new(|_| edge.clone()))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |b, e: &MouseDownEvent, window, cx| {
-                // A press whose release never arrived keeps its width.
-                b.end_identity_edge(EdgeEnd::Interrupt, cx);
-                if e.click_count > 1 {
-                    b.set_identity_width(None, cx);
-                    return;
-                }
-                b.identity_edge = Some(EdgePress {
-                    origin: e.position.x,
-                    start: f32::from(side),
-                    range: (min, max),
-                    scale,
-                    current: f32::from(side) / scale,
-                    #[cfg(windows)]
-                    _capture: crate::pointer_capture::PointerCapture::acquire(
-                        window,
-                        cx,
-                        |b: &mut Browser, _, cx| {
-                            b.end_identity_edge(EdgeEnd::Interrupt, cx);
-                        },
-                    ),
-                });
-                #[cfg(not(windows))]
-                let _ = window;
-                cx.notify();
-            }),
-        ),
-    )
 }
 
 /// The window-wide listeners that carry a press on the identity's edge to
