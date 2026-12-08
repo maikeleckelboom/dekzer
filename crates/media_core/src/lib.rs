@@ -8,6 +8,14 @@ pub use preparation::PreparationCache;
 mod revision;
 pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedSource};
 
+/// The revision of the samples Media Core's readers decode. Change it
+/// deliberately with any change that could alter decoded samples: a codec,
+/// resampling, channel mixing or trimming change, or a decoder dependency
+/// upgrade that changes output. Analysis producers include it, so a change
+/// outdates every product computed from decoded audio. A dependency upgrade
+/// that leaves decoded samples unchanged keeps it.
+pub const DECODE_REVISION: u32 = 1;
+
 /// Nearest source frame on the selected stream for a 75 Hz CD timecode.
 pub fn frame_at_cd_tick(tick: u64, sample_rate: u32) -> Option<u64> {
     let frame = (u128::from(tick) * u128::from(sample_rate) + 37) / 75;

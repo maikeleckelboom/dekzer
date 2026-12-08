@@ -58,8 +58,9 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// The engine's revision and the decoder revision it computed from.
     pub fn producer(&self) -> String {
-        (self.version)()
+        producer((self.version)(), media_core::DECODE_REVISION)
     }
 
     fn admit(&self) -> Result<()> {
@@ -77,6 +78,17 @@ impl Engine {
     pub(crate) fn execute(&self, execution: &Execution<'_>, jobs: &[Job]) -> Result<()> {
         self.admit()?;
         (self.run)(execution, jobs)
+    }
+}
+
+/// Decode revision 1, the first, is the unsuffixed engine revision, so the
+/// products computed before decode revisions were named keep their keys.
+/// Every later revision is part of the producer and so of every recipe key.
+fn producer(revision: String, decode: u32) -> String {
+    if decode == 1 {
+        revision
+    } else {
+        format!("{revision}+decode{decode}")
     }
 }
 
@@ -117,6 +129,16 @@ impl Output {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_decoder_revision_changes_every_producer() {
+        for engine in ENGINES {
+            let revision = (engine.version)();
+            assert_eq!(producer(revision.clone(), 1), revision);
+            assert_ne!(producer(revision.clone(), 2), producer(revision.clone(), 1));
+            assert_ne!(producer(revision.clone(), 2), producer(revision, 3));
+        }
+    }
 
     #[test]
     fn registered_engines_and_outputs_are_unique_and_dependencies_are_acyclic() {
