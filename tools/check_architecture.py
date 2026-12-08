@@ -28,7 +28,7 @@ SOURCE = ROOT / "src"
 DECLARATION = Path(__file__).with_name("architecture.toml")
 ROOT_FILES = {"main.rs", "lib.rs"}
 
-PATH = re.compile(r"\b(crate|super(?:::super)*)::((?:\{[^;]*?\})|[a-z_][a-z0-9_]*)", re.S)
+PATH = re.compile(r"\b(crate|super(?:::super)*)::(\{|[a-z_][a-z0-9_]*)")
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 STRING = re.compile(r'r#*"(?:.|\n)*?"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'')
 TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{")
@@ -54,6 +54,17 @@ def strip_inline_tests(text: str) -> str:
 
 def is_test_file(file: Path) -> bool:
     return file.stem == "tests" or file.stem.endswith("_tests") or "tests" in file.relative_to(SOURCE).parts[:-1]
+
+
+def group_at(text: str, start: int) -> str:
+    """The balanced `{...}` use group that opens at `start`."""
+    depth, index = 0, start
+    while index < len(text):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        index += 1
+        if not depth:
+            break
+    return text[start:index]
 
 
 def first_names(group: str) -> set[str]:
@@ -92,7 +103,10 @@ def scan() -> dict[str, set[str]]:
             continue
         # A file's own module is `here`; `super` names its parent.
         text = strip_inline_tests(STRING.sub('""', COMMENT.sub("", file.read_text(encoding="utf-8"))))
-        for anchor, target in PATH.findall(text):
+        for match in PATH.finditer(text):
+            anchor, target = match.groups()
+            if target == "{":
+                target = group_at(text, match.start(2))
             if anchor == "crate":
                 base: list[str] = []
             else:
