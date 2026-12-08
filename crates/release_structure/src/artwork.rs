@@ -131,13 +131,30 @@ pub struct Manifest {
 impl Manifest {
     /// Auto selection requires complete coverage and an unambiguous owner front.
     pub fn front(&self, owner: &Owner) -> Option<&Candidate> {
-        self.front_with(owner, |a| Some(&a.role))
+        self.role_with(owner, &Role::FrontCover, |a| Some(&a.role))
     }
 
-    /// Resolve a front after applying this owner's verified role corrections.
-    pub fn front_with<'a>(
+    /// A disc's own label picture, under the same rules as its front.
+    pub fn disc_label(&self, owner: &Owner) -> Option<&Candidate> {
+        self.unique(owner, &Role::DiscLabel, |a| Some(&a.role))
+    }
+
+    /// The one image of `owner` in the `wanted` role after applying this
+    /// owner's verified role corrections, if exactly one.
+    pub fn role_with<'a>(
         &'a self,
         owner: &Owner,
+        wanted: &Role,
+        role: impl Fn(&'a Candidate) -> Option<&'a Role>,
+    ) -> Option<&'a Candidate> {
+        self.unique(owner, wanted, role)
+    }
+
+    /// The one image of `owner` in the `wanted` role, if exactly one.
+    fn unique<'a>(
+        &'a self,
+        owner: &Owner,
+        wanted: &Role,
         role: impl Fn(&'a Candidate) -> Option<&'a Role>,
     ) -> Option<&'a Candidate> {
         if !self.issues.is_empty() || owner == &Owner::Unresolved {
@@ -153,7 +170,7 @@ impl Manifest {
                             .iter()
                             .any(|e| e.eq_ignore_ascii_case(ext))
                     })
-                && role(a) == Some(&Role::FrontCover)
+                && role(a) == Some(wanted)
         });
         let first = fronts.next()?;
         fronts.next().is_none().then_some(first)

@@ -208,11 +208,10 @@ impl Player {
         } else {
             None
         });
-        // The artist and the release it belongs to are set apart by space,
-        // and the release, a link, by its quieter tone.
+        // The artist and the release it belongs to are parted by a
+        // separator, and the release, a link, by its quieter tone.
         let subtitle = h_flex()
             .min_w_0()
-            .gap(px(crate::facts::gap()))
             .items_center()
             .text_size(px(crate::theme::size::text_small()))
             .line_height(px(geometry.clock_line))
@@ -275,8 +274,12 @@ impl Player {
             // The artist is read first. Under compression the release yields:
             // it truncates while a recognizable part of it still fits beside
             // the whole artist, and otherwise steps aside for the Now Playing
-            // menu's Go to Release, rather than leaving two fragments.
-            let gap = px(crate::facts::gap());
+            // menu's Go to Release, rather than leaving two fragments. The
+            // separator leads the release and steps aside with it.
+            let separated = credit.is_some();
+            let gap = px(crate::facts::separator_width(
+                crate::theme::size::text_small(),
+            ));
             let floor = text_size * 6.;
             container_query(move |size, _, _| {
                 let room = size.width;
@@ -291,7 +294,12 @@ impl Player {
                     .when_some(credit, |row, (credit, _)| {
                         row.child(credit.when(show_link && link.is_some(), |d| d.flex_shrink_0()))
                     })
-                    .when_some(link.filter(|_| show_link), |row, (link, _)| row.child(link))
+                    .when_some(link.filter(|_| show_link), |row, (link, _)| {
+                        row.when(separated, |row| {
+                            row.child(crate::facts::separator(crate::theme::size::text_small()))
+                        })
+                        .child(link)
+                    })
             })
             .w_full()
             .h(px(geometry.clock_line))

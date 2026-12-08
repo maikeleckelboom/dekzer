@@ -414,9 +414,11 @@ pub(crate) const LISTING_HEADING: f32 = 38.;
 const LISTING_HEADING_ABOVE: f32 = 16.;
 pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
 /// A CD's divider on a release page. The space above its name separates
-/// the CDs; no rule is drawn.
+/// the CDs; no rule is drawn. The first CD's divider leaves that space to
+/// what leads the list, so its band can start level with the artwork.
 pub(crate) const LISTING_DIVIDER: f32 =
     LISTING_HEADING_ABOVE + LISTING_HEADING + LISTING_HEADING_BELOW;
+pub(crate) const LISTING_FIRST_DIVIDER: f32 = LISTING_HEADING + LISTING_HEADING_BELOW;
 
 fn listing_pitch(compilation: bool, wide: bool) -> f32 {
     if compilation && !wide {
@@ -799,6 +801,10 @@ pub struct MusicTable {
     rows: Rows,
     /// The discs of the release or CD page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
+    /// Every CD of the release an indexed CD page belongs to, for its disc
+    /// navigator. Empty elsewhere: a release page's own discs, and a
+    /// folder's programs, already hold them.
+    pub release_discs: Arc<[Arc<Disc>]>,
     pub page_source_bytes: Option<u64>,
     /// Whether the page shown credits several artists, so each of its rows
     /// names its artist: beside the title in a wide list, beneath it in a
@@ -1152,6 +1158,7 @@ impl MusicTable {
                 },
             },
             page_discs: Arc::default(),
+            release_discs: Arc::default(),
             page_source_bytes: None,
             compilation: false,
             listing_wide: false,
@@ -1326,6 +1333,7 @@ impl MusicTable {
             self.view += 1;
             self.clear_marks();
             self.page_discs = Arc::default();
+            self.release_discs = Arc::default();
             self.page_source_bytes = None;
             self.rows.sections = Sections::default();
             self.rows.data = Contents::Library(Box::new(Paged {
@@ -1475,6 +1483,13 @@ impl MusicTable {
                     (Arc::new(Disc::from_album(a)), count, duration)
                 })
                 .collect();
+            let release: Arc<[Arc<Disc>]> = listing
+                .release_albums
+                .take()
+                .into_iter()
+                .flatten()
+                .map(|album| Arc::new(Disc::from_album(album)))
+                .collect();
             let discs: Arc<[Arc<Disc>]> = if let Some(albums) = listing.page_albums.take() {
                 albums
                     .into_iter()
@@ -1488,7 +1503,7 @@ impl MusicTable {
             Ok((
                 listing,
                 Sections::new(groups, grouping),
-                discs,
+                (discs, release),
                 Some(s.catalog_instance()?),
             ))
         });
@@ -1544,7 +1559,9 @@ impl MusicTable {
                     t.delegate_mut().media_revision = generation;
                 }
                 t.delegate_mut().rows.sections = sections;
+                let (discs, release) = discs;
                 t.delegate_mut().page_discs = discs;
+                t.delegate_mut().release_discs = release;
                 t.delegate_mut().page_source_bytes = listing.page_source_bytes;
                 if page {
                     let discs = t.delegate().page_discs.clone();

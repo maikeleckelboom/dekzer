@@ -55,6 +55,9 @@ pub(crate) struct Plan {
     pub automatic: Vec<ThumbnailSource>,
     pub representative: Option<PathBuf>,
     pub picture_roles: Vec<PictureRole>,
+    /// A disc's own label picture, the printed face of the CD. Only a disc
+    /// view looks for one.
+    pub label: Option<ThumbnailSource>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -303,6 +306,21 @@ impl IndexedCovers<'_> {
         edits: &OwnerEdits,
         active: &dyn Fn() -> bool,
     ) -> Option<ThumbnailSource> {
+        self.resolve(names, owner, edits, &Role::FrontCover, active)
+    }
+
+    /// The owner's one picture in the `wanted` role after its verified role
+    /// corrections: a correction can give an image the role or take it
+    /// away, and a corrected image is shown from its verified pin. A
+    /// picture chosen as a cover is never resolved automatically.
+    fn resolve(
+        &self,
+        names: &artwork::Manifest,
+        owner: &Owner,
+        edits: &OwnerEdits,
+        wanted: &Role,
+        active: &dyn Fn() -> bool,
+    ) -> Option<ThumbnailSource> {
         let mut corrected = std::collections::HashMap::new();
         if names.issues.is_empty()
             && let Some(binding) = edits.binding.as_ref()
@@ -313,8 +331,7 @@ impl IndexedCovers<'_> {
                     .assets
                     .iter()
                     .find(|a| a.owner == *owner && a.path == edit.path)?;
-                (found.role == Role::FrontCover || *role == Role::FrontCover)
-                    .then_some((edit, role))
+                (found.role == *wanted || role == wanted).then_some((edit, role))
             });
             for (index, (edit, role)) in relevant.enumerate() {
                 if index == 32 {
@@ -328,7 +345,7 @@ impl IndexedCovers<'_> {
                 }
             }
         }
-        let front = names.front_with(owner, |a| {
+        let found = names.role_with(owner, wanted, |a| {
             if edits
                 .edits
                 .iter()
@@ -342,10 +359,10 @@ impl IndexedCovers<'_> {
                     .map_or(&a.role, |entry| entry.0),
             )
         })?;
-        if let Some((_, pin)) = corrected.remove(front.path.as_path()) {
+        if let Some((_, pin)) = corrected.remove(found.path.as_path()) {
             return Some(ThumbnailSource::pinned(pin, self.revision));
         }
-        ThumbnailSource::scoped(self.scope.root(), &front.path)
+        ThumbnailSource::scoped(self.scope.root(), &found.path)
     }
 
     fn picture_roles(&self, edits: &OwnerEdits) -> Vec<PictureRole> {
@@ -433,6 +450,15 @@ pub(super) fn album_plan(
         owner(Owner::Disc(number), &disc),
     );
     plan.representative = representative;
+    if view == View::Disc {
+        plan.label = contexts.resolve(
+            &names,
+            &Owner::Disc(number),
+            &disc,
+            &Role::DiscLabel,
+            active,
+        );
+    }
     plan.picture_roles.extend(contexts.picture_roles(&release));
     plan.picture_roles.extend(contexts.picture_roles(&disc));
     Ok(plan)
@@ -472,6 +498,11 @@ fn folder_plan(
         ..OwnerCover::default()
     };
     let mut plan = Plan::for_view(view, front(Owner::Release), front(Owner::Disc(number)));
+    if view == View::Disc {
+        plan.label = names
+            .disc_label(&Owner::Disc(number))
+            .and_then(|label| ThumbnailSource::scoped(cover.scope.root(), &label.path));
+    }
     if view != View::Track {
         plan.representative = Some(if view == View::Release {
             cover.release_representative.clone()

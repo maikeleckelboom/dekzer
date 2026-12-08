@@ -32,8 +32,8 @@ pub fn inventory(
     observe(scope, policy, budget, active, None)
 }
 
-/// Keep only raster front suggestions and locations with saved cover or role
-/// edits. Traverse the same names so ambiguity and coverage mean the same thing.
+/// Keep only raster front and disc label suggestions and locations with saved
+/// cover or role edits. Traverse the same names so ambiguity and coverage mean the same thing.
 pub fn cover_inventory(
     scope: &Scope,
     policy: &Conventions,
@@ -125,17 +125,17 @@ fn observe(
                     .and_then(|s| s.to_str())
                     .unwrap_or_default();
                 let relative = local.join(name);
+                let (owner, role, rule_origin) =
+                    classify(stem, ext, &owner, scope, policy, &folder, depth > 0);
                 if let Some(edited) = edited
                     && !edited.contains(relative.as_path())
                     && !(["jpg", "jpeg", "png"]
                         .iter()
                         .any(|s| s.eq_ignore_ascii_case(ext))
-                        && policy.front(&folder, stem).0)
+                        && matches!(role, Role::FrontCover | Role::DiscLabel))
                 {
                     continue;
                 }
-                let (owner, role, rule_origin) =
-                    classify(stem, ext, &owner, scope, policy, &folder, depth > 0);
                 result.assets.push(Candidate {
                     path: relative,
                     encoded_length: edited
