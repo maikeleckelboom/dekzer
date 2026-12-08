@@ -495,7 +495,7 @@ impl Store {
     // Likes and ratings
 
     pub fn marks(&self) -> Result<Vec<TrackMark>> {
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             trace
                 .full_mark_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

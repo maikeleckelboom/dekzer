@@ -1,6 +1,5 @@
 use crate::spectrum::Style;
 use crate::{
-    diagnostics,
     spectrum::*,
     spectrum_worker::Reading,
     theme::{Materials, materials},

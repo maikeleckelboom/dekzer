@@ -27,8 +27,8 @@ pub(super) struct Residency {
 
 impl Residency {
     fn trace(&self) {
-        crate::diagnostics::stage(
-            crate::diagnostics::begin_stage(),
+        diagnostics::stage(
+            diagnostics::begin_stage(),
             "artwork_thumbnail_residency",
             self.visible.len() as u64,
             self.idle_bytes as u64,
@@ -51,7 +51,7 @@ impl Residency {
         } else {
             if let Some(bytes) = cache.idle.remove(key) {
                 cache.idle_bytes -= bytes;
-                if let Some(d) = crate::diagnostics::get() {
+                if let Some(d) = diagnostics::get() {
                     d.cover_reactivations
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -102,7 +102,7 @@ impl Residency {
         let Some(result) = cx.fetch_asset::<CoverThumbnail>(&key) else {
             // Dropping the GPUI entry cancels queued work and prevents a
             // late worker from publishing into a newly requested entry.
-            if let Some(d) = crate::diagnostics::get() {
+            if let Some(d) = diagnostics::get() {
                 d.cover_canceled
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
@@ -115,7 +115,7 @@ impl Residency {
             bytes = cover.image.as_bytes(0).map_or(0, <[u8]>::len);
             // Entity release is flushed outside the window update. All
             // windows are available here, including the last presenter.
-            if let Some(d) = crate::diagnostics::get() {
+            if let Some(d) = diagnostics::get() {
                 d.cover_atlas_releases
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
@@ -124,7 +124,7 @@ impl Residency {
         let cache = &mut cx.global_mut::<Covers>().images;
         let evicted = cache.keep_idle(key, bytes);
         cache.trace();
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_evictions
                 .fetch_add(evicted.len() as u64, std::sync::atomic::Ordering::Relaxed);
         }

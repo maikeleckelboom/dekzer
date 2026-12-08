@@ -288,7 +288,7 @@ mod native {
                 self.last = marks.map(|m| (m.clone(), view, first));
                 return Ok(());
             }
-            let start = crate::diagnostics::begin_stage();
+            let start = diagnostics::begin_stage();
             let vertical = view.axis.vertical();
             let [width, height] = self.size.map(|v| v as f32);
             let cross = if vertical { width } else { height };
@@ -401,7 +401,7 @@ mod native {
             })?;
             self.empty = rows.is_empty();
             self.last = marks.map(|m| (m.clone(), view, first));
-            crate::diagnostics::stage(start, "wave_cue_layer", rows.len() as u64, 0);
+            diagnostics::stage(start, "wave_cue_layer", rows.len() as u64, 0);
             Ok(())
         }
     }

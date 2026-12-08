@@ -45,7 +45,7 @@ pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     Some(rendition::reduce(image, edge))
 }
 fn count_thumbnail_decode() {
-    if let Some(d) = crate::diagnostics::get() {
+    if let Some(d) = diagnostics::get() {
         d.cover_original_decodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -422,7 +422,7 @@ impl CoverThumbnail {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Option<Cover>> {
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_requests
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -474,11 +474,11 @@ impl Thumbnail {
         if !active() {
             return None;
         }
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_loads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
+        let _timer = diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
         let mut cache = match file {
             ThumbnailSource::External { .. }

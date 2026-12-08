@@ -111,7 +111,7 @@ impl PlaybackReader {
         convert: impl FnMut(StereoFrame) -> T,
     ) -> io::Result<Vec<T>> {
         let _timer = self.playback_probe.as_mut().and_then(|last| {
-            let d = crate::diagnostics::get()?;
+            let d = diagnostics::get()?;
             let now = std::time::Instant::now();
             d.packet_gap_us.fetch_max(
                 now.duration_since(*last).as_micros() as u64,
@@ -119,7 +119,7 @@ impl PlaybackReader {
             );
             *last = now;
             d.packets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            crate::diagnostics::Timer::measure(|d| &d.decode_us)
+            diagnostics::Timer::measure(|d| &d.decode_us)
         });
         self.interval.decode_while(current, convert)
     }

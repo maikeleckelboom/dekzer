@@ -1306,6 +1306,7 @@ dependencies = [
  "async-channel",
  "async-lock",
  "chrono",
+ "diagnostics",
  "embed-resource",
  "encoding_rs",
  "fastrand",
@@ -1355,6 +1356,14 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "diagnostics"
+version = "0.1.0"
+dependencies = [
+ "media-core",
+ "rtrb",
 ]
 
 [[package]]

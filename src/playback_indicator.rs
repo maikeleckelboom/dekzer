@@ -483,7 +483,7 @@ impl PlaybackIndicator {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let color = materials(cx).accent;
         #[cfg(windows)]
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             trace.indicator_paints.fetch_add(1, Ordering::Relaxed);
         }
         #[cfg(windows)]
@@ -536,7 +536,7 @@ impl PlaybackIndicator {
         let sprite = match sprite::Sprite::paint(old, pose, color, bounds, window) {
             Ok(sprite) => sprite,
             Err(error) => {
-                if crate::diagnostics::get().is_some() {
+                if diagnostics::get().is_some() {
                     eprintln!("Playback indicator sprite unavailable: {error:#}");
                 }
                 return false;
@@ -592,7 +592,7 @@ impl PlaybackIndicator {
     ) {
         if sprite.select(pose, window) {
             let requested = frames.request_frame(window);
-            if let Some(trace) = crate::diagnostics::get() {
+            if let Some(trace) = diagnostics::get() {
                 trace.indicator_frames.fetch_add(1, Ordering::Relaxed);
                 trace
                     .indicator_requests

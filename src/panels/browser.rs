@@ -1666,7 +1666,7 @@ fn view_picker(
 /// The table of recordings, or of albums and CDs.
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _timer = crate::diagnostics::Timer::measure(|d| &d.browser_render_us);
+        let _timer = diagnostics::Timer::measure(|d| &d.browser_render_us);
         self.navigation_trace.rows(self.listed_rows(cx));
         let m = *materials(cx);
         // Rows follow the Cover column, also while its boundary is dragged:
@@ -1832,7 +1832,7 @@ impl Render for Browser {
                 // Keep the outermost header grips clear of the dock splitters.
                 .mx(px(4.))
                 .on_prepaint(move |bounds, w, _| {
-                    if let Some(d) = crate::diagnostics::get() {
+                    if let Some(d) = diagnostics::get() {
                         d.browser_prepaints
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }

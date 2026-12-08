@@ -1486,7 +1486,7 @@ impl MusicTable {
         };
         let child = p.requested_child;
         let listing = store.query(&self.keys_ticket, generation, move |s| {
-            if let Some(trace) = crate::diagnostics::get() {
+            if let Some(trace) = diagnostics::get() {
                 trace
                     .track_listings
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1698,7 +1698,7 @@ impl MusicTable {
         generation: u64,
         cx: &App,
     ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + use<> {
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             trace
                 .track_pages
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2802,7 +2802,7 @@ impl TableDelegate for MusicTable {
             .when(f.right_aligned(), |d| d.justify_end());
         let Some(t) = self.rows.track(row).cloned() else {
             if f == Field::Title
-                && let Some(trace) = crate::diagnostics::get()
+                && let Some(trace) = diagnostics::get()
                 && matches!(self.rows.key(row), Some(RowKey::Key(_)))
             {
                 trace

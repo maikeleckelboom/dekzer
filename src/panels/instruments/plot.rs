@@ -1,6 +1,5 @@
 use super::{Config, field, spec};
 use crate::{
-    diagnostics,
     spectrum_worker::{Payload, VisualFrame},
     theme::materials,
 };

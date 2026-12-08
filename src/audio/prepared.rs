@@ -4,8 +4,6 @@
 use super::{
     CLOSED, OutputState, OutputVoice, PAUSE, RENDERING, RESUME, RenderProgress, clock, position_us,
 };
-#[cfg(all(windows, feature = "qualification"))]
-use crate::diagnostics;
 use crate::{
     listening,
     store::{Ticket, markers::MarkerLease},

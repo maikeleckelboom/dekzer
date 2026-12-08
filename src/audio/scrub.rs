@@ -442,13 +442,13 @@ impl Decoder {
                 .is_none_or(|(generation, _)| *generation != plan.generation)
             {
                 self.reader = Some((plan.generation, Reader::open(&plan.source, &current)?));
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
+                diagnostics::stage(
+                    diagnostics::begin_stage(),
                     "wave_scrub_reader_open",
                     plan.generation,
                     plan.id,
                 );
-                if let Some(trace) = crate::diagnostics::get() {
+                if let Some(trace) = diagnostics::get() {
                     trace.scrub_decoder_opens.fetch_add(1, Relaxed);
                 }
             }
@@ -472,8 +472,8 @@ impl Decoder {
         if decoded.is_err() || !current() {
             if decoded.is_err() {
                 self.reader = None;
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
+                diagnostics::stage(
+                    diagnostics::begin_stage(),
                     "wave_scrub_reader_drop",
                     plan.generation,
                     plan.id,
@@ -647,7 +647,7 @@ impl Sound for Audition {
             && self.observed_motion != motion.serial
         {
             self.observed_motion = motion.serial;
-            if let Some(trace) = crate::diagnostics::get() {
+            if let Some(trace) = diagnostics::get() {
                 let elapsed = self.control.nanos(Instant::now()).saturating_sub(motion.at);
                 trace.scrub_rendered.fetch_add(1, Relaxed);
                 trace.scrub_render_us.fetch_max(elapsed / 1000, Relaxed);

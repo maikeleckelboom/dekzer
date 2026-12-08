@@ -89,8 +89,8 @@ impl StripSurface {
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
-                let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
-                if let Some(d) = crate::diagnostics::get() {
+                let _timer = diagnostics::Timer::measure(|d| &d.paint_us);
+                if let Some(d) = diagnostics::get() {
                     d.frames.fetch_add(1, Ordering::Relaxed);
                 }
                 image.draw(&frame, bounds, false, window, cx);

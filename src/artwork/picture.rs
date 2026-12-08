@@ -17,7 +17,7 @@ pub(crate) fn thumbnail(
         .and_then(|c| c.thumbnail(source.digest(), edge))
     {
         source.revalidate_while(active).ok()?;
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_rehydrated
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

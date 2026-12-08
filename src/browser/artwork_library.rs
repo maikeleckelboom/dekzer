@@ -289,7 +289,7 @@ impl ArtworkLibrary {
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_spawn(async move {
-                        if let Some(d) = crate::diagnostics::get() {
+                        if let Some(d) = diagnostics::get() {
                             d.artwork_inventories
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }

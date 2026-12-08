@@ -126,7 +126,7 @@ impl Writer {
                 self.next += BLOCK as u64;
                 self.filled = 0;
                 capture.latest_end.store(self.next, Release);
-                if let Some(d) = crate::diagnostics::get() {
+                if let Some(d) = diagnostics::get() {
                     let counter = if accepted {
                         &d.capture_frames
                     } else {

@@ -310,7 +310,7 @@ impl Player {
         self.generation = 0;
         self.view_trace
             .request
-            .set(crate::diagnostics::get().map(|_| std::time::Instant::now()));
+            .set(diagnostics::get().map(|_| std::time::Instant::now()));
         self.view_trace.first_paint.set(None);
         if let Some(entry) = self.playing_entry() {
             self.generation = self.analysis.request(
@@ -369,7 +369,7 @@ impl Player {
             Update::Wave(i, shape) => {
                 if let Some(slot) = self.shapes.get_mut(i) {
                     *slot = shape;
-                    if let Some(d) = crate::diagnostics::get() {
+                    if let Some(d) = diagnostics::get() {
                         if self.segment == Some(i)
                             && let Some(start) = self.view_trace.request.take()
                         {
@@ -431,8 +431,8 @@ impl Player {
         if !self.full_cd_available() {
             return;
         }
-        let _timer = crate::diagnostics::Timer::measure(|d| &d.switch_us);
-        if let Some(d) = crate::diagnostics::get() {
+        let _timer = diagnostics::Timer::measure(|d| &d.switch_us);
+        if let Some(d) = diagnostics::get() {
             self.view_trace
                 .switch
                 .set(Some((std::time::Instant::now(), full_cd)));
@@ -578,8 +578,8 @@ impl Player {
         let first = seek.preview.is_none();
         if seek.applies_to(self) && seek.has_capture(window) {
             let fraction = seek.fraction(x);
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "wave_overview_input",
                 seek.camera.screen(fraction).to_bits(),
                 0,
@@ -654,8 +654,8 @@ impl Player {
             capture,
             scale: w.scale_factor(),
         });
-        crate::diagnostics::stage(
-            crate::diagnostics::begin_stage(),
+        diagnostics::stage(
+            diagnostics::begin_stage(),
             "wave_overview_grab_camera",
             camera.view.first.to_bits(),
             camera.view.span.to_bits(),
@@ -706,8 +706,8 @@ impl Player {
         };
         if seek.applies_to(self) && seek.has_capture(window) {
             let position = seek.fraction(x);
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "wave_overview_release",
                 position.to_bits(),
                 0,
@@ -736,8 +736,8 @@ impl Player {
                     }
                 }
                 Err(reason) => {
-                    crate::diagnostics::stage(
-                        crate::diagnostics::begin_stage(),
+                    diagnostics::stage(
+                        diagnostics::begin_stage(),
                         "wave_compact_blocked",
                         u64::from(reason == UNAVAILABLE_TRACK),
                         0,
@@ -947,8 +947,8 @@ impl Player {
                         if active {
                             Self::listen_for_overview_seek(&player, window);
                         }
-                        if settled && let Some(at) = crate::diagnostics::begin_stage() {
-                            crate::diagnostics::stage(
+                        if settled && let Some(at) = diagnostics::begin_stage() {
+                            diagnostics::stage(
                                 Some(at),
                                 "wave_compact_camera",
                                 camera.first.to_bits(),
@@ -957,7 +957,7 @@ impl Player {
                             let scale = window.scale_factor();
                             let left = f64::from(f32::from(b.origin.x) * scale);
                             let width = f64::from(f32::from(b.size.width) * scale);
-                            crate::diagnostics::stage(
+                            diagnostics::stage(
                                 Some(at),
                                 "wave_compact_bounds",
                                 left.to_bits(),
@@ -965,24 +965,19 @@ impl Player {
                             );
                             let top = f64::from(f32::from(b.origin.y) * scale);
                             let height = f64::from(f32::from(b.size.height) * scale);
-                            crate::diagnostics::stage(
+                            diagnostics::stage(
                                 Some(at),
                                 "wave_compact_rows",
                                 top.to_bits(),
                                 height.to_bits(),
                             );
-                            crate::diagnostics::stage(
+                            diagnostics::stage(
                                 Some(at),
                                 phase,
                                 f64::from(progress).to_bits(),
                                 entry,
                             );
-                            crate::diagnostics::stage(
-                                Some(at),
-                                queue_state,
-                                queue_entry,
-                                queue_len,
-                            );
+                            diagnostics::stage(Some(at), queue_state, queue_entry, queue_len);
                         }
                     },
                 )
@@ -1407,11 +1402,11 @@ impl WaveStrip {
             drop(cursor);
             cx.notify();
         }
-        if let Some(at) = crate::diagnostics::begin_stage() {
+        if let Some(at) = diagnostics::begin_stage() {
             if let Some(x) = preview {
-                crate::diagnostics::stage(Some(at), "wave_overview_preview", x.to_bits(), 1);
+                diagnostics::stage(Some(at), "wave_overview_preview", x.to_bits(), 1);
             }
-            crate::diagnostics::stage(
+            diagnostics::stage(
                 Some(at),
                 "wave_compact_cursor",
                 (fraction * width).to_bits(),
@@ -1478,8 +1473,8 @@ impl WaveStrip {
                             preview_color,
                         ));
                     }
-                    crate::diagnostics::stage(
-                        crate::diagnostics::begin_stage(),
+                    diagnostics::stage(
+                        diagnostics::begin_stage(),
                         "wave_overview_preview",
                         x.to_bits(),
                         0,
@@ -1498,7 +1493,7 @@ impl WaveStrip {
 
 impl Render for WaveStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::diagnostics::stage(crate::diagnostics::begin_stage(), "wave_strip_render", 0, 0);
+        diagnostics::stage(diagnostics::begin_stage(), "wave_strip_render", 0, 0);
         let cursor = self.cursor(cx);
         self.player
             .clone()

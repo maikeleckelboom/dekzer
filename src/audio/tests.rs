@@ -1528,7 +1528,7 @@ fn sustained_output_observation() {
         ..Default::default()
     };
     connect_default(&mut engine);
-    crate::diagnostics::start();
+    diagnostics::start();
     engine.command(Command::Play(tracks.into(), 0)).unwrap();
     let epoch = reader.epoch();
     let mut audible = 0;

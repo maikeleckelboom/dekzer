@@ -16,7 +16,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     #[cfg(windows)]
     {
         use gpui_windows_gpu::frame_statistics as statistics;
-        crate::diagnostics::record_stages(crate::diagnostics::StageRecorder {
+        diagnostics::record_stages(diagnostics::StageRecorder {
             start: statistics::start,
             now: statistics::qpc,
             stage: statistics::stage,

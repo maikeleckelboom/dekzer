@@ -1,6 +1,6 @@
 //! Bounded presentation demand. Committed catalog products are delivered before media work.
 use super::{AnalysisHost, PinnedStream};
-use crate::{diagnostics, library::Track, store::Row};
+use crate::{library::Track, store::Row};
 use analysis_core::Output;
 use gpui::BackgroundExecutor;
 use std::{sync::Arc, time::Duration};

@@ -138,11 +138,11 @@ impl Motion {
         }
         state.armed = true;
         drop(state);
-        let requested = crate::diagnostics::begin_stage();
+        let requested = diagnostics::begin_stage();
         #[cfg(windows)]
         gpui_windows_gpu::present_retained_next_frame(window);
         let motion = self.clone();
-        crate::diagnostics::stage(requested, "wave_request", 0, 0);
+        diagnostics::stage(requested, "wave_request", 0, 0);
         window.on_next_frame(move |window, cx| {
             let (panels, strip) = {
                 let mut state = motion.0.borrow_mut();
@@ -156,18 +156,18 @@ impl Motion {
             let mut panels = panels;
             let woke = Instant::now();
             let now = frame_time(woke);
-            let start = crate::diagnostics::begin_stage();
+            let start = diagnostics::begin_stage();
             let count = panels.len() as u64;
-            crate::diagnostics::stage(requested, "wave_request_to_dispatch", count, 0);
+            diagnostics::stage(requested, "wave_request_to_dispatch", count, 0);
             #[cfg(windows)]
             if let Some(tick) = gpui_windows_gpu::frame_tick() {
-                crate::diagnostics::stage(
+                diagnostics::stage(
                     start,
                     "wave_frame_target",
                     signed_ns(tick.intended_at, woke) as u64,
                     tick.period.as_nanos() as u64,
                 );
-                crate::diagnostics::stage(
+                diagnostics::stage(
                     start,
                     "wave_frame_signal",
                     woke.saturating_duration_since(tick.at).as_nanos() as u64,
@@ -191,7 +191,7 @@ impl Motion {
                 });
             }
             let lag = woke.saturating_duration_since(now).as_micros() as u64;
-            crate::diagnostics::stage(start, "wave_frame", count, lag);
+            diagnostics::stage(start, "wave_frame", count, lag);
         });
         true
     }
@@ -318,19 +318,19 @@ impl DeckPosition {
                 .map(|(_, frame)| frame);
             let presented = track.presented_frame(at, previous);
             let (frame, sample) = (presented.frame, presented.sample);
-            if let (Some(d), Some(sample)) = (crate::diagnostics::get(), sample) {
+            if let (Some(d), Some(sample)) = (diagnostics::get(), sample) {
                 d.wave_clock_age_us
                     .fetch_max(sample.observation_age_ns / 1000, Relaxed);
             }
             if let Some(sample) = sample {
-                let start = crate::diagnostics::begin_stage();
-                crate::diagnostics::stage(
+                let start = diagnostics::begin_stage();
+                diagnostics::stage(
                     start,
                     "wave_clock",
                     sample.phase_ns as u64,
                     sample.prediction_ns,
                 );
-                crate::diagnostics::stage(
+                diagnostics::stage(
                     start,
                     "wave_clock_position",
                     frame.to_bits(),
@@ -356,8 +356,8 @@ impl DeckPosition {
             self.requested_frames(track.source.rate),
         );
         self.velocity.observe(at, self.viewport.frame_at(0.5));
-        if let Some(at) = crate::diagnostics::begin_stage() {
-            crate::diagnostics::stage(
+        if let Some(at) = diagnostics::begin_stage() {
+            diagnostics::stage(
                 Some(at),
                 "wave_deck_position",
                 self.viewport.frame_at(0.5).to_bits(),
@@ -472,7 +472,7 @@ impl Waveform {
                         && (!player.read(cx).status.playing
                             || panel.position.inspecting.is_some())))
                 {
-                    if let Some(d) = crate::diagnostics::get() {
+                    if let Some(d) = diagnostics::get() {
                         d.wave_invalidations.fetch_add(1, Relaxed);
                     }
                     #[cfg(windows)]
@@ -590,7 +590,7 @@ impl Waveform {
         let moving = self
             .position
             .update(&track, frame_time(Instant::now()), false);
-        let input_at = crate::diagnostics::get().map(|_| Instant::now());
+        let input_at = diagnostics::get().map(|_| Instant::now());
         let delta = e.delta.pixel_delta(px(40.));
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         let state = &mut self.position;
@@ -814,7 +814,7 @@ impl Waveform {
             cx.notify();
             return false;
         }
-        let start = crate::diagnostics::begin_stage();
+        let start = diagnostics::begin_stage();
         let surface = self.surface(&track, cx);
         let Some((bounds, projection)) =
             surface.target_on(layout.bounds, layout.scale, layout.axis)
@@ -833,11 +833,11 @@ impl Waveform {
             cx.notify();
             return false;
         }
-        crate::diagnostics::stage(start, "wave_projection", 0, 0);
-        let start = crate::diagnostics::begin_stage();
+        diagnostics::stage(start, "wave_projection", 0, 0);
+        let start = diagnostics::begin_stage();
         let (evidence, coverage) = self.prepare(&track, &surface, Some(&view));
         let status = Self::coverage(coverage, track.source.available);
-        crate::diagnostics::stage(
+        diagnostics::stage(
             start,
             "wave_evidence_projection",
             coverage.exact as u64,
@@ -845,7 +845,7 @@ impl Waveform {
         );
         #[cfg(windows)]
         {
-            let start = crate::diagnostics::begin_stage();
+            let start = diagnostics::begin_stage();
             let scrubbing = track.scrub_frame.is_some();
             let ready = self.cues.repaint(
                 marks.as_ref(),
@@ -860,30 +860,30 @@ impl Waveform {
                 &evidence,
                 surface.viewport.first,
             );
-            crate::diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
+            diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
             if !ready {
                 *self.displayed.borrow_mut() = None;
             } else {
-                if let (Some(input), Some(d)) = (self.input_at.take(), crate::diagnostics::get()) {
+                if let (Some(input), Some(d)) = (self.input_at.take(), diagnostics::get()) {
                     d.wave_input_us
                         .fetch_max(input.elapsed().as_micros() as u64, Relaxed);
                 }
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
+                diagnostics::stage(
+                    diagnostics::begin_stage(),
                     "wave_playhead",
                     self.position.viewport.frame_at(0.5).to_bits(),
                     self.position.viewport.span.to_bits(),
                 );
                 // The continuous device origin this retained draw shows.
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
+                diagnostics::stage(
+                    diagnostics::begin_stage(),
                     "wave_motion",
                     view.origin().to_bits(),
                     view.width as u64,
                 );
                 if scrubbing && (self.position.inspecting.is_none() || grabbed) {
-                    crate::diagnostics::stage(
-                        crate::diagnostics::begin_stage(),
+                    diagnostics::stage(
+                        diagnostics::begin_stage(),
                         "wave_scrub_draw",
                         self.position.viewport.frame_at(0.5).to_bits(),
                         cx.entity_id().as_u64(),
@@ -894,8 +894,8 @@ impl Waveform {
             }
             if self.coverage != status || !ready {
                 if scrubbing {
-                    crate::diagnostics::stage(
-                        crate::diagnostics::begin_stage(),
+                    diagnostics::stage(
+                        diagnostics::begin_stage(),
                         "wave_scrub_layout",
                         u64::from(ready),
                         0,
@@ -1064,10 +1064,10 @@ impl Render for Waveform {
             .and_then(|layout| surface.target_on(layout.bounds, layout.scale, axis));
         let panel_id = cx.entity_id().as_u64();
         let (evidence, coverage) = with_panel(panel_id, || {
-            let start = crate::diagnostics::begin_stage();
+            let start = diagnostics::begin_stage();
             let (evidence, coverage) =
                 self.prepare(&track, &surface, target.as_ref().map(|(_, p)| &p.view));
-            crate::diagnostics::stage(
+            diagnostics::stage(
                 start,
                 "wave_scene",
                 self.position.viewport.span.to_bits(),
@@ -1135,8 +1135,8 @@ impl Render for Waveform {
                                 return;
                             }
                             Self::listen_for_scrub(&panel, window);
-                            let _timer = crate::diagnostics::Timer::measure(|d| &d.paint_us);
-                            if let Some(d) = crate::diagnostics::get() {
+                            let _timer = diagnostics::Timer::measure(|d| &d.paint_us);
+                            if let Some(d) = diagnostics::get() {
                                 d.frames.fetch_add(1, Relaxed);
                             }
                             let scale = window.scale_factor();
@@ -1150,7 +1150,7 @@ impl Render for Waveform {
                                 displayed.borrow_mut().take();
                                 return;
                             };
-                            let start = crate::diagnostics::begin_stage();
+                            let start = diagnostics::begin_stage();
                             let view = projection.view;
                             let layout = Layout {
                                 axis,
@@ -1181,20 +1181,20 @@ impl Render for Waveform {
                                     let _ = &texture;
                                     false
                                 };
-                                crate::diagnostics::stage(
+                                diagnostics::stage(
                                     start,
                                     "wave_deck_paint",
                                     u64::from(ready),
                                     (scale * 96.).round() as u64,
                                 );
                                 if ready {
-                                    crate::diagnostics::stage(
+                                    diagnostics::stage(
                                         start,
                                         "wave_scene_motion",
                                         view.origin().to_bits(),
                                         view.width as u64,
                                     );
-                                    crate::diagnostics::stage(
+                                    diagnostics::stage(
                                         start,
                                         "wave_scene_playhead",
                                         shown.frame_at(0.5).to_bits(),
@@ -1208,8 +1208,7 @@ impl Render for Waveform {
                             } else {
                                 None
                             };
-                            if let (true, Some(d), Some(input)) =
-                                (ready, crate::diagnostics::get(), input)
+                            if let (true, Some(d), Some(input)) = (ready, diagnostics::get(), input)
                             {
                                 d.wave_input_us
                                     .fetch_max(input.elapsed().as_micros() as u64, Relaxed);

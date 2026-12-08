@@ -169,7 +169,7 @@ impl Waveform {
             .as_secs_f64()
             .clamp(0.001, 0.05);
         let velocity = (offset - press.previous) / seconds;
-        let start = crate::diagnostics::begin_stage();
+        let start = diagnostics::begin_stage();
         press.gesture.turn_by(offset, press.previous, velocity, now);
         let target = press
             .gesture
@@ -179,7 +179,7 @@ impl Waveform {
         let gesture = press.gesture.id;
         press.previous = offset;
         press.at = now;
-        crate::diagnostics::stage(start, "wave_scrub_input", target.to_bits(), gesture);
+        diagnostics::stage(start, "wave_scrub_input", target.to_bits(), gesture);
         self.motion.follow_scrub(cx.entity_id(), window, cx);
     }
 

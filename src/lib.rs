@@ -21,7 +21,6 @@ mod catalog;
 pub mod cli;
 mod collection;
 mod cue;
-mod diagnostics;
 mod disclosure;
 mod discovery;
 mod drag_value;

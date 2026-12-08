@@ -729,10 +729,10 @@ impl TabGroupRenderer for Tabs {
                     .relative()
                     .on_prepaint(move |bounds, _window, _| {
                         #[cfg(all(windows, feature = "qualification"))]
-                        if let Some(start) = crate::diagnostics::begin_stage() {
+                        if let Some(start) = diagnostics::begin_stage() {
                             let x =
                                 (f32::from(bounds.left()) * _window.scale_factor()).round() as i32;
-                            crate::diagnostics::stage(
+                            diagnostics::stage(
                                 Some(start),
                                 "dock_group_left",
                                 x as u32 as u64,

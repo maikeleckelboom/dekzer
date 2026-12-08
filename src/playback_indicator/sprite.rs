@@ -93,7 +93,7 @@ impl Sprite {
         // SAFETY: the initial data covers every row of this single-subresource
         // texture and stays alive until creation returns.
         unsafe { device.CreateTexture2D(&desc, Some(&data), Some(&mut atlas))? };
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             trace.indicator_atlases.fetch_add(1, Relaxed);
         }
         Ok(Self {
@@ -208,7 +208,7 @@ impl Sprite {
                 );
             }
         }
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             if tile.is_some() {
                 trace.indicator_copies.fetch_add(1, Relaxed);
             } else {

@@ -279,7 +279,7 @@ pub fn load(
     )?;
     let page = analyzer.finish()?;
     ensure!(current(), "Analysis canceled");
-    if let Some(trace) = crate::diagnostics::get() {
+    if let Some(trace) = diagnostics::get() {
         trace
             .page_misses
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

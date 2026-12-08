@@ -280,7 +280,7 @@ impl Engine {
 
     pub(super) fn output_error(&mut self, error: kira::backend::cpal::cpal::Error) {
         use kira::backend::cpal::cpal::ErrorKind;
-        if let Some(trace) = crate::diagnostics::get() {
+        if let Some(trace) = diagnostics::get() {
             trace
                 .device_errors
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -501,14 +501,14 @@ impl Engine {
                     .load(std::sync::atomic::Ordering::Acquire)
                     .saturating_sub(cursor.unwrap_or(0))
             });
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "output_period",
                 active.sample_rate as u64,
                 diagnostics.callback_frames as u64,
             );
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "output_latency",
                 diagnostics.latency_us.unwrap_or(u64::MAX),
                 diagnostics.xruns,

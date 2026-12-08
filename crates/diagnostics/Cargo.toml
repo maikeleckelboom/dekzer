@@ -1,0 +1,18 @@
+[package]
+name = "diagnostics"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Dekzer's optional playback trace: counters and recorded stage timings"
+
+[features]
+# Stage recording for the qualification player, including the audio
+# callback's trace ring.
+qualification = ["dep:media-core", "dep:rtrb"]
+
+[lints]
+workspace = true
+
+[dependencies]
+media-core = { workspace = true, optional = true }
+rtrb = { workspace = true, optional = true }

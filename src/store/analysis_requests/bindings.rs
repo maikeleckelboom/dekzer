@@ -111,12 +111,7 @@ impl Locator {
                     .into(),
             ));
         }
-        crate::diagnostics::stage(
-            crate::diagnostics::begin_stage(),
-            "analysis_source_bind",
-            1,
-            0,
-        );
+        diagnostics::stage(diagnostics::begin_stage(), "analysis_source_bind", 1, 0);
         let path = Path::new(self.path.as_deref().unwrap());
         let source =
             VerifiedSource::open_while(path, alive).map_err(|e| BindingIssue::io(e.into()))?;
@@ -367,8 +362,8 @@ pub(super) fn resolve(
         }
         let reused: HashSet<_> = reuse(&observed)?.into_iter().collect();
         if !reused.is_empty() {
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "analysis_retained_members",
                 reused.len() as u64,
                 0,

@@ -2,7 +2,6 @@
 //! issued by the UI. Sample and presentation queues have fixed capacities.
 use crate::{
     capture::{BLOCK, Block, Capture, Demand},
-    diagnostics,
     spectrum::*,
 };
 use async_channel::{Receiver, Sender};

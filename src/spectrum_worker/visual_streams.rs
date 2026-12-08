@@ -1,8 +1,5 @@
 use super::{History, Transforms, measured};
-use crate::{
-    capture::BLOCK, diagnostics, spectral_history as spectral, spectrum::Speed,
-    stereo_field as field,
-};
+use crate::{capture::BLOCK, spectral_history as spectral, spectrum::Speed, stereo_field as field};
 use async_channel::Sender;
 use std::{
     collections::HashMap,

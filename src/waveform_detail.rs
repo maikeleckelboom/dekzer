@@ -458,7 +458,7 @@ impl View {
             }
         };
         let (evidence, changed) = store.evidence.request_timed(id, &required, &ahead, preview);
-        if let Some(timestamp) = crate::diagnostics::begin_stage() {
+        if let Some(timestamp) = diagnostics::begin_stage() {
             let at = Some(timestamp);
             #[cfg(feature = "qualification")]
             {
@@ -475,7 +475,7 @@ impl View {
                     .chain(ahead.iter().map(|item| (&item.key, true)))
                 {
                     if trace.requested.insert(*key) {
-                        crate::diagnostics::stage(
+                        diagnostics::stage(
                             at,
                             "wave_evidence_requested",
                             trace_key(key),
@@ -483,12 +483,7 @@ impl View {
                         );
                     }
                     if !speculative && store.evidence.is_exact(key) && trace.consumed.insert(*key) {
-                        crate::diagnostics::stage(
-                            at,
-                            "wave_evidence_consumed",
-                            trace_key(key),
-                            self.id,
-                        );
+                        diagnostics::stage(at, "wave_evidence_consumed", trace_key(key), self.id);
                     }
                 }
             }
@@ -498,7 +493,7 @@ impl View {
                 ("wave_residency_spectral", visible.spectral),
                 ("wave_residency_pcm", visible.pcm),
             ] {
-                crate::diagnostics::stage(
+                diagnostics::stage(
                     at,
                     stage,
                     count.exact as u64,
@@ -506,8 +501,8 @@ impl View {
                 );
             }
             if changed {
-                crate::diagnostics::stage(at, "wave_evidence_demand", self.id, ahead.len() as u64);
-                crate::diagnostics::stage(
+                diagnostics::stage(at, "wave_evidence_demand", self.id, ahead.len() as u64);
+                diagnostics::stage(
                     at,
                     "wave_evidence_bytes",
                     store.evidence.resident_bytes() as u64,

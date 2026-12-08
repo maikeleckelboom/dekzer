@@ -290,7 +290,7 @@ pub struct Player {
     waveform_panels: HashSet<EntityId>,
     analysis: Analysis,
     generation: u64,
-    view_trace: Rc<crate::diagnostics::ViewTrace>,
+    view_trace: Rc<diagnostics::ViewTrace>,
     program: Option<Arc<Program>>,
     segment: Option<usize>,
     shapes: Vec<Shape>,
@@ -786,8 +786,7 @@ impl Player {
             }
             a == status
         };
-        let _transition =
-            track_changed.then(|| crate::diagnostics::Timer::measure(|d| &d.transition_us));
+        let _transition = track_changed.then(|| diagnostics::Timer::measure(|d| &d.transition_us));
         let identity_changed = self.status.playback_identity() != status.playback_identity();
         let wave_changed = closed_scrub
             || track_changed
@@ -933,8 +932,8 @@ impl Player {
 
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _timer = crate::diagnostics::Timer::measure(|d| &d.ui_us);
-        crate::diagnostics::stage(crate::diagnostics::begin_stage(), "player_render", 0, 0);
+        let _timer = diagnostics::Timer::measure(|d| &d.ui_us);
+        diagnostics::stage(diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
         let slider = self.presented_timeline() == Timeline::Slider;
         if slider {

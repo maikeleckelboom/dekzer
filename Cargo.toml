@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/analysis", "crates/artwork_image", "crates/media_core", "crates/release_structure"]
+members = [
+    "crates/analysis",
+    "crates/artwork_image",
+    "crates/diagnostics",
+    "crates/media_core",
+    "crates/release_structure",
+]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +19,7 @@ publish = false
 [workspace.dependencies]
 analysis-core = { path = "crates/analysis" }
 artwork-image = { path = "crates/artwork_image" }
+diagnostics = { path = "crates/diagnostics" }
 media-core = { path = "crates/media_core" }
 release-structure = { path = "crates/release_structure" }
 
@@ -79,6 +86,7 @@ description = "Native local music player for Windows"
 [features]
 qualification = [
     "analysis-core/qualification",
+    "diagnostics/qualification",
     "gpui-windows-gpu/frame-statistics",
     "gpui-kit/profiler",
     "waveform-native/qualification",
@@ -124,6 +132,7 @@ gpui-kit = { workspace = true, features = ["gpui-fast"] }
 hashlink.workspace = true
 image = { workspace = true, features = ["png", "jpeg"] }
 kira = { workspace = true, features = ["cpal"] }
+diagnostics.workspace = true
 media-core.workspace = true
 raw-window-handle.workspace = true
 realfft.workspace = true

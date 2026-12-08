@@ -381,10 +381,10 @@ impl Store {
         marker: &SavedMarker,
         alive: &dyn Fn() -> bool,
     ) -> Result<(MarkerLease, crate::playback_reader::PlaybackReader)> {
-        let open = crate::diagnostics::begin_stage();
+        let open = diagnostics::begin_stage();
         let (lease, reader) = MarkerLease::open(segment, binding, alive)?;
-        crate::diagnostics::stage(open, "cue_verify_media", marker.id as u64, 0);
-        let check = crate::diagnostics::begin_stage();
+        diagnostics::stage(open, "cue_verify_media", marker.id as u64, 0);
+        let check = diagnostics::begin_stage();
         let tx = self.db.unchecked_transaction()?;
         ensure!(
             self.catalog_instance()? == binding.catalog,
@@ -406,7 +406,7 @@ impl Store {
         ensure!(current, "Marker changed");
         lease.validate(alive)?;
         tx.commit()?;
-        crate::diagnostics::stage(check, "cue_verify_catalog", marker.id as u64, 0);
+        diagnostics::stage(check, "cue_verify_catalog", marker.id as u64, 0);
         Ok((lease, reader))
     }
 

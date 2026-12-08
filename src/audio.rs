@@ -872,7 +872,7 @@ struct OutputVoice {
     rate: f64,
     clock: Arc<clock::Clock>,
     #[cfg(all(windows, feature = "qualification"))]
-    trace: Option<rtrb::Consumer<crate::diagnostics::AudioStage>>,
+    trace: Option<rtrb::Consumer<diagnostics::AudioStage>>,
 }
 
 impl OutputVoice {
@@ -980,7 +980,7 @@ struct ObservedSound {
     rendered: f64,
     progress: Option<rtrb::Producer<RenderProgress>>,
     #[cfg(all(windows, feature = "qualification"))]
-    trace: Option<crate::diagnostics::AudioTrace>,
+    trace: Option<diagnostics::AudioTrace>,
 }
 
 impl kira::sound::Sound for ObservedSound {
@@ -1128,7 +1128,7 @@ impl kira::sound::SoundData for ObservedData {
         .start_position(kira::sound::PlaybackPosition::Samples(self.start));
         let (inner, handle) = data.into_sound()?;
         #[cfg(all(windows, feature = "qualification"))]
-        let (trace, trace_rx) = crate::diagnostics::AudioTrace::channel().unzip();
+        let (trace, trace_rx) = diagnostics::AudioTrace::channel().unzip();
         Ok((
             Box::new(ObservedSound {
                 inner,
@@ -1518,7 +1518,7 @@ impl Engine {
         };
         let cold = if ready.is_none() {
             let open = |end| PlaybackReader::open_while(&entry.track, end, &current);
-            let decoder_at = crate::diagnostics::begin_stage();
+            let decoder_at = diagnostics::begin_stage();
             let grouped = open(end).and_then(|reader| {
                 let rate = reader.sample_rate();
                 let offset = crate::playback_reader::disc_frame(
@@ -1572,7 +1572,7 @@ impl Engine {
                     Ok((reader, start))
                 })
                 .with_context(|| SourceFailure(entry.track.title.clone()));
-            crate::diagnostics::stage(decoder_at, "voice_open_position", entry.id.get(), 0);
+            diagnostics::stage(decoder_at, "voice_open_position", entry.id.get(), 0);
             Some(prepared)
         } else {
             None
@@ -1620,7 +1620,7 @@ impl Engine {
         };
         let mut reader = reader.map(|(reader, _)| reader);
         if let Some(reader) = &mut reader
-            && let Some(d) = crate::diagnostics::get()
+            && let Some(d) = diagnostics::get()
         {
             d.opens.fetch_add(1, Ordering::Relaxed);
             reader.playback_probe = Some(std::time::Instant::now());
@@ -1690,8 +1690,8 @@ impl Engine {
             else {
                 return Ok(());
             };
-            crate::diagnostics::stage(
-                crate::diagnostics::begin_stage(),
+            diagnostics::stage(
+                diagnostics::begin_stage(),
                 "cue_switch",
                 region.frame as u64,
                 0,
@@ -1734,7 +1734,7 @@ impl Engine {
             clock: voice.clock.clone(),
         });
         self.voice = Some(voice);
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.voices.fetch_add(1, Ordering::Relaxed);
         }
         self.group = group;
@@ -1968,7 +1968,7 @@ impl Engine {
     }
 
     fn command(&mut self, c: Command) -> Result<()> {
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.commands.fetch_add(1, Ordering::Relaxed);
         }
         let c = match c {
@@ -2216,7 +2216,7 @@ impl Engine {
     /// seek as one transport operation. A stale or changed destination is
     /// rejected before the queue changes.
     fn seek_program(&mut self, seek: &ProgramSeek) -> Result<()> {
-        let started = crate::diagnostics::begin_stage();
+        let started = diagnostics::begin_stage();
         if let Some(marker) = &seek.marker
             && (self.status.playback_identity() != Some(marker.identity)
                 || self.queue.revision != marker.identity.queue)
@@ -2256,11 +2256,11 @@ impl Engine {
         {
             return Ok(());
         }
-        let reconcile = crate::diagnostics::begin_stage();
+        let reconcile = diagnostics::begin_stage();
         let Some(i) = self.queue.program_destination(&seek.program, seek.chapter) else {
             return Ok(());
         };
-        crate::diagnostics::stage(reconcile, "seek_reconcile", i as u64, 0);
+        diagnostics::stage(reconcile, "seek_reconcile", i as u64, 0);
         if let Some(region) = ready
             && self.device.is_some()
             && self.status.output.active.is_some()
@@ -2297,7 +2297,7 @@ impl Engine {
                 program: seek.program.clone(),
             });
         }
-        crate::diagnostics::stage(
+        diagnostics::stage(
             started,
             "wave_program_commit",
             seek.seconds.to_bits(),
@@ -2419,8 +2419,8 @@ impl Engine {
             frame: gesture.frame().unwrap_or(gesture.origin),
             was_playing: gesture.was_playing,
         });
-        crate::diagnostics::stage(
-            crate::diagnostics::begin_stage(),
+        diagnostics::stage(
+            diagnostics::begin_stage(),
             "wave_scrub_begin",
             gesture.held().unwrap_or(gesture.origin).to_bits(),
             gesture.id,
@@ -2486,8 +2486,8 @@ impl Engine {
             if !moved && gesture.was_playing && self.voice.is_some() {
                 self.resume()?;
                 let held = gesture.held().unwrap_or(gesture.origin);
-                crate::diagnostics::stage(
-                    crate::diagnostics::begin_stage(),
+                diagnostics::stage(
+                    diagnostics::begin_stage(),
                     "wave_scrub_resume",
                     held.to_bits(),
                     gesture.id,
@@ -2591,8 +2591,8 @@ impl Engine {
     }
 
     fn trace_scrub_end(gesture: &scrub::Gesture, frame: usize) {
-        crate::diagnostics::stage(
-            crate::diagnostics::begin_stage(),
+        diagnostics::stage(
+            diagnostics::begin_stage(),
             "wave_scrub_end",
             frame as u64,
             gesture.id,
@@ -2642,7 +2642,7 @@ impl Engine {
     #[cfg(all(windows, feature = "qualification"))]
     fn trace_audio(&mut self) {
         if let Some(trace) = self.voice.as_mut().and_then(|voice| voice.trace.as_mut()) {
-            crate::diagnostics::AudioTrace::drain(trace);
+            diagnostics::AudioTrace::drain(trace);
         }
     }
 
@@ -2712,7 +2712,7 @@ impl Engine {
         let Some(v) = &mut self.voice else {
             return Ok(());
         };
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             if let Some(device) = &mut self.device {
                 let backend = device.backend_mut();
                 while let Some(ratio) = backend.pop_cpu_usage() {
@@ -2748,7 +2748,7 @@ impl Engine {
         }
         let stopped = v.state() == PlaybackState::Stopped;
         if let Some(error) = v.pop_error() {
-            if let Some(d) = crate::diagnostics::get() {
+            if let Some(d) = diagnostics::get() {
                 d.decode_errors.fetch_add(1, Ordering::Relaxed);
             }
             let position = v.position();

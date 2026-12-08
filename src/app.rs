@@ -1,9 +1,7 @@
 //! The composition root: installs every feature in construction order, binds
 //! the default keymap and opens the window. The workspace itself, its saved
 //! state and the shutdown order live in [`crate::shell`].
-use crate::{
-    artwork, assets, diagnostics, disclosure, location, musical_analysis, panels, shell, theme,
-};
+use crate::{artwork, assets, disclosure, location, musical_analysis, panels, shell, theme};
 use gpui_kit::{component::TitleBar, prelude::*, *};
 use std::{ffi::OsString, path::PathBuf};
 

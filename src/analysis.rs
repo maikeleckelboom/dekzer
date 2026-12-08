@@ -187,8 +187,8 @@ impl Analysis {
                                 .filter(|(index, _)| catalog.registered(*index).is_some())
                                 .map(|(_, segment)| &segment.source),
                         );
-                        crate::diagnostics::stage(
-                            crate::diagnostics::begin_stage(),
+                        diagnostics::stage(
+                            diagnostics::begin_stage(),
                             "wave_catalog_members",
                             catalog
                                 .rows
@@ -292,11 +292,11 @@ fn load_detail(
         return false;
     };
     let work = key.reservation();
-    let start = crate::diagnostics::begin_stage();
+    let start = diagnostics::begin_stage();
     let deadline = work.deadline();
     #[cfg(feature = "qualification")]
     if start.is_some() {
-        crate::diagnostics::stage(
+        diagnostics::stage(
             start,
             "wave_evidence_started",
             work.serial(),
@@ -325,7 +325,7 @@ fn load_detail(
     };
     drop(store);
     if start.is_some() {
-        crate::diagnostics::stage(
+        diagnostics::stage(
             start,
             "wave_evidence_completed",
             work.serial(),
@@ -516,7 +516,7 @@ fn shared_overview(
 ) -> anyhow::Result<Option<Page>> {
     let mut page = coordinator.overview(target)?;
     if page.is_some()
-        && let Some(trace) = crate::diagnostics::get()
+        && let Some(trace) = diagnostics::get()
     {
         trace.page_hits.fetch_add(1, Relaxed);
     }

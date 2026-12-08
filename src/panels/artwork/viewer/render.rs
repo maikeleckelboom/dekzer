@@ -512,7 +512,7 @@ impl ArtworkViewer {
         // draws a frame for its earlier size.
         let images = canvas(
             move |bounds, window, cx| {
-                let start = crate::diagnostics::begin_stage();
+                let start = diagnostics::begin_stage();
                 let mut images = painter
                     .update(cx, |v, cx| v.stage_images(bounds, window, cx))
                     .ok()?;
@@ -522,7 +522,7 @@ impl ArtworkViewer {
                     window,
                     cx,
                 );
-                crate::diagnostics::stage(start, "artwork_prepaint", 0, 0);
+                diagnostics::stage(start, "artwork_prepaint", 0, 0);
                 Some(images)
             },
             |_, images, window, cx| {

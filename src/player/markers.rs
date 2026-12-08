@@ -601,7 +601,7 @@ impl Player {
                 let context = context.clone();
                 let result = worker
                     .query(&ticket, generation, move |store| {
-                        let started = crate::diagnostics::begin_stage();
+                        let started = diagnostics::begin_stage();
                         let alive = || active.is_current(generation);
                         let segment = &program.segments[index];
                         let (lease, decoder) =
@@ -615,7 +615,7 @@ impl Player {
                             epoch,
                             &alive,
                         )?;
-                        crate::diagnostics::stage(
+                        diagnostics::stage(
                             started,
                             "cue_prepared",
                             marker.id as u64,
@@ -931,8 +931,8 @@ impl Player {
     ) {
         let segment = marker.segment;
         let row = &marker.marker;
-        let trigger = crate::diagnostics::begin_stage();
-        crate::diagnostics::stage(trigger, "cue_input", row.id as u64, row.frame as u64);
+        let trigger = diagnostics::begin_stage();
+        diagnostics::stage(trigger, "cue_input", row.id as u64, row.frame as u64);
         if !at.ticket.is_current(at.generation) {
             return;
         }
@@ -950,7 +950,7 @@ impl Player {
                 audio: crate::audio::CueAudio::Prepared(prepared.region.clone()),
             });
             match self.transport.send_marker(seek) {
-                Ok(true) => crate::diagnostics::stage(trigger, "cue_admit", row.id as u64, 1),
+                Ok(true) => diagnostics::stage(trigger, "cue_admit", row.id as u64, 1),
                 Ok(false) => {}
                 Err(error) => cx.emit(PlayerEvent::Notice(error.to_string())),
             }
@@ -986,7 +986,7 @@ impl Player {
         let readiness = self.markers.readiness.clone();
         let generation = readiness.current();
         let verify = store.query(&navigation, request, move |store| {
-            crate::diagnostics::stage(trigger, "cue_worker_wait", row.id as u64, row.frame as u64);
+            diagnostics::stage(trigger, "cue_worker_wait", row.id as u64, row.frame as u64);
             anyhow::ensure!(checked.current(), Canceled);
             let alive = || {
                 readiness.is_current(generation) && active.is_current(request) && checked.current()
@@ -1039,9 +1039,7 @@ impl Player {
                             audio,
                         });
                         match p.transport.send_marker(seek) {
-                            Ok(true) => {
-                                crate::diagnostics::stage(trigger, "cue_admit", marker_id, 0)
-                            }
+                            Ok(true) => diagnostics::stage(trigger, "cue_admit", marker_id, 0),
                             Ok(false) => {}
                             Err(error) => cx.emit(PlayerEvent::Notice(error.to_string())),
                         }
