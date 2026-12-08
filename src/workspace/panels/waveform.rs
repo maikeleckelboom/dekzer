@@ -774,7 +774,7 @@ impl Waveform {
     /// listener inspects, and the visible span, which edits as a zoom.
     fn header(
         &mut self,
-        context: super::header::HeaderContext,
+        context: crate::ui::header::HeaderContext,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let material = *materials(cx);
@@ -796,7 +796,7 @@ impl Waveform {
             status => (status, None),
         };
         Some(
-            super::header::controls()
+            crate::ui::header::controls()
                 .child(match notice {
                     Some(status) => context.detail(status, &material),
                     None => context.space(),
@@ -843,7 +843,7 @@ impl PanelContent for Entity<Waveform> {
     }
     fn header(
         &self,
-        context: super::header::HeaderContext,
+        context: crate::ui::header::HeaderContext,
         _: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {

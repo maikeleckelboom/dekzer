@@ -6,11 +6,9 @@ use super::{
 };
 use crate::{
     artwork::CoverThumbnail,
+    artwork::carousel::Axis,
+    ui::header::{self, icon_button, panel_header},
     ui::theme::{materials, size},
-    workspace::panels::{
-        artwork::carousel::Axis,
-        header::{self, icon_button, panel_header},
-    },
 };
 use gpui_kit::{
     assets::IconName,

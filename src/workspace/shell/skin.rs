@@ -9,8 +9,9 @@ use super::{
 };
 use crate::{
     browse::table::DraggedTracks,
+    ui::header::HeaderContext,
     ui::theme::materials,
-    workspace::panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
+    workspace::panels::{Panel, PanelRequest, nav::DraggedFolder},
 };
 use gpui_kit::{
     assets::IconName,
@@ -504,7 +505,7 @@ impl TabGroupRenderer for Tabs {
         let actions = active
             .as_ref()
             .map_or(0, |p| p.read(cx).content.tab_actions(cx));
-        let action_room = px(crate::workspace::panels::header::tab_action_room(actions));
+        let action_room = px(crate::ui::header::tab_action_room(actions));
         let tabs: Vec<_> = tabs
             .into_iter()
             .map(|ix| (ix, tabs::label_width(group, ix, window, cx)))
@@ -904,11 +905,11 @@ fn drag_space(
     group: &TabGroupContext,
     ix: usize,
     state: &SkinState,
-    tab_zone: Option<crate::workspace::panels::header::DragZone>,
+    tab_zone: Option<crate::ui::header::DragZone>,
     hovered: bool,
     cx: &App,
-) -> Option<crate::workspace::panels::header::DragSpace> {
-    use crate::workspace::panels::header::DragZone;
+) -> Option<crate::ui::header::DragSpace> {
+    use crate::ui::header::DragZone;
     let drag = group
         .is_draggable()
         .then(|| group.drag_panel(ix, cx))
@@ -1049,9 +1050,9 @@ fn pane_header(
                 ix,
                 &state,
                 names_itself.then_some(if caption {
-                    crate::workspace::panels::header::DragZone::Grip
+                    crate::ui::header::DragZone::Grip
                 } else {
-                    crate::workspace::panels::header::DragZone::Fill
+                    crate::ui::header::DragZone::Fill
                 }),
                 hover.as_ref().is_some_and(|h| h.get()),
                 cx,

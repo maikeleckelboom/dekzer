@@ -182,7 +182,7 @@ impl Render for Editor {
         let preview = tile(self.subject, 72., window, cx);
         let choice = |id: &'static str, label: &'static str, kind: Kind, cx: &mut Context<Self>| {
             on_enter(
-                crate::workspace::panels::header::scope_choice(id, label, self.kind == kind, &m)
+                crate::ui::header::scope_choice(id, label, self.kind == kind, &m)
                     .toggled(self.kind == kind)
                     .on_click(cx.listener(move |e, _, _, cx| e.choose(kind, cx))),
                 cx.listener(move |e, _, _, cx| e.choose(kind, cx)),

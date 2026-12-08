@@ -361,7 +361,7 @@ impl Render for History {
                 ),
             )
             .children(Period::OPTIONS.into_iter().map(|period| {
-                super::header::scope_choice(
+                crate::ui::header::scope_choice(
                     period.label(),
                     period.label(),
                     current == period
@@ -375,7 +375,7 @@ impl Render for History {
                     }))
             }))
             .child(
-                super::header::scope_choice("history-dates", "Dates…", self.dates_open, &m)
+                crate::ui::header::scope_choice("history-dates", "Dates…", self.dates_open, &m)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.dates_open = !s.dates_open;
                         cx.notify();
@@ -855,7 +855,7 @@ impl Render for Stats {
             .gap(px(5.))
             .flex_wrap()
             .children(Period::OPTIONS.map(|period| {
-                super::header::scope_choice(
+                crate::ui::header::scope_choice(
                     period.label(),
                     period.label(),
                     self.prefs.period == period,
@@ -871,7 +871,7 @@ impl Render for Stats {
             .child(div().text_color(m.text_muted).child("Rank by"))
             .children(
                 [(false, "Plays"), (true, "Listening Time")].map(|(by_time, name)| {
-                    super::header::scope_choice(name, name, self.prefs.by_time == by_time, &m)
+                    crate::ui::header::scope_choice(name, name, self.prefs.by_time == by_time, &m)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.select(StatsPrefs { by_time, ..s.prefs }, cx);
                         }))

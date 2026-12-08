@@ -397,7 +397,7 @@ impl ArtworkViewer {
     }
 
     /// Keep a requested release through a save or an undo while its inventory loads.
-    pub(super) fn kept_pin(&self) -> Option<Pin> {
+    pub(crate) fn kept_pin(&self) -> Option<Pin> {
         self.pin().or_else(|| {
             let Request::Subject(subject) = self.request.as_ref()? else {
                 return None;

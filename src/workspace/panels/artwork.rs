@@ -3,10 +3,10 @@
 //! a booklet being read stays put. Turning to an image of one's own stops
 //! following until asked to return to the playing release, and a release
 //! the listener chose is kept until they ask to follow playback again.
-pub(crate) mod carousel;
-pub(crate) mod viewer;
-
 use super::{Instances, PanelContent, PanelType, Services};
+use crate::artwork::viewer::{
+    ArtworkViewer, Association, Chrome, Pin, Preferences, Start, ViewerEvent,
+};
 use crate::{
     artwork::subject::{Request, Subject},
     playback::player::{Player, PlayerEvent},
@@ -14,8 +14,6 @@ use crate::{
 use gpui_kit::{prelude::*, *};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
-pub(crate) use viewer::bind_keys;
-pub(crate) use viewer::{ArtworkViewer, Association, Chrome, Pin, Preferences, Start, ViewerEvent};
 
 pub static TYPE: PanelType = PanelType {
     key: "dekzer.artwork",
@@ -256,7 +254,7 @@ impl PanelContent for Entity<ArtworkPanel> {
     }
     fn header(
         &self,
-        context: super::header::HeaderContext,
+        context: crate::ui::header::HeaderContext,
         _: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {

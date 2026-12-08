@@ -42,7 +42,7 @@ pub fn launch(source: Option<OsString>) {
             shell::bind_keys(cx);
             disclosure::bind_keys(cx);
             artwork::identity::bind_keys(cx);
-            panels::artwork::bind_keys(cx);
+            artwork::viewer::bind_keys(cx);
             location::bind_keys(cx);
             panels::queue::bind_keys(cx);
             panels::preparation::bind_keys(cx);

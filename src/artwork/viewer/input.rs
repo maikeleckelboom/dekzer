@@ -11,7 +11,7 @@
 use super::{ArtworkViewer, Gesture, Pressing, ViewerEvent};
 use crate::{
     artwork::edition::{View, Zoom},
-    workspace::panels::artwork::{Chrome, carousel::Axis},
+    artwork::{carousel::Axis, viewer::Chrome},
 };
 use gpui_kit::{prelude::*, *};
 use std::time::{Duration, Instant};

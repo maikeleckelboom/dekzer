@@ -296,7 +296,7 @@ impl PanelContent for Entity<Instrument> {
     }
     fn header(
         &self,
-        header: super::header::HeaderContext,
+        header: crate::ui::header::HeaderContext,
         _: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -307,11 +307,11 @@ impl PanelContent for Entity<Instrument> {
     }
 }
 impl Instrument {
-    fn header(&self, header: super::header::HeaderContext, cx: &mut Context<Self>) -> Div {
+    fn header(&self, header: crate::ui::header::HeaderContext, cx: &mut Context<Self>) -> Div {
         let config = self.config;
         let label = format!("{} settings", config.title());
         let this = cx.weak_entity();
-        let button = super::header::tab_action("instrument-settings")
+        let button = crate::ui::header::tab_action("instrument-settings")
             .icon(Icon::new(IconName::SlidersHorizontal))
             .accessibility_label(label.clone())
             .tooltip(label)
@@ -321,11 +321,11 @@ impl Instrument {
         } else {
             "Freeze history"
         };
-        super::header::tab_controls()
+        crate::ui::header::tab_controls()
             .child(header.space())
             .when(matches!(config, Config::Spectral(_)), |row| {
                 row.child(
-                    super::header::tab_action("history-freeze")
+                    crate::ui::header::tab_action("history-freeze")
                         .icon(Icon::new(if self.frozen {
                             IconName::Play
                         } else {

@@ -137,7 +137,7 @@ pub fn controls() -> Div {
 }
 
 /// A square pointer and focus target for an icon-only header action.
-pub(super) fn icon_button(id: &'static str) -> Button {
+pub(crate) fn icon_button(id: &'static str) -> Button {
     Button::new(id)
         .ghost()
         .size(px(crate::ui::theme::metrics().icon_button))
@@ -148,14 +148,14 @@ pub(super) fn icon_button(id: &'static str) -> Button {
 const TAB_ACTION: f32 = 20.;
 const TAB_ACTION_GAP: f32 = 4.;
 
-pub(super) fn tab_controls() -> Div {
+pub(crate) fn tab_controls() -> Div {
     controls().gap(px(TAB_ACTION_GAP))
 }
 
 /// An icon action that shares its group's tab strip with the tabs, as an
 /// analyzer's settings do. It is smaller than a header action, and the
 /// strip reserves exactly its width.
-pub(super) fn tab_action(id: &'static str) -> Button {
+pub(crate) fn tab_action(id: &'static str) -> Button {
     icon_button(id).xsmall().size(px(TAB_ACTION))
 }
 

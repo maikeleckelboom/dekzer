@@ -3,8 +3,8 @@
 use super::{ArtworkViewer, Edition};
 use crate::{
     artwork::{CoverThumbnail, edition::caption},
+    ui::header,
     ui::theme::{materials, size},
-    workspace::panels::header,
 };
 use gpui_kit::{
     assets::IconName,

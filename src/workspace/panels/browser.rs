@@ -4,7 +4,8 @@
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
 //! catalog, the player and the Files tree are shared.
-use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
+use super::{Panel, PanelContent, PanelType, Router, Services};
+use crate::ui::header::HeaderContext;
 use crate::{
     browse::browser::{Browser, Route, SavedVisit, SequenceKind, music_home},
     browse::collection::{ReleaseLayout, ViewMode, ViewPrefs},
@@ -92,7 +93,7 @@ pub struct BrowserState {
     pub filter_open: bool,
     /// How the artwork reader presents a release.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) reader: Option<crate::workspace::panels::artwork::Preferences>,
+    pub(crate) reader: Option<crate::artwork::viewer::Preferences>,
 }
 fn read_visits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedVisit>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -937,7 +938,7 @@ impl Browser {
                     .gap(px(CONTROL_GAP))
                     .items_center()
                     .child(
-                        super::header::icon_button("open-filter")
+                        crate::ui::header::icon_button("open-filter")
                             .icon(
                                 Icon::new(IconName::ListFilter)
                                     .size(px(size::ICON))
@@ -978,7 +979,7 @@ impl Browser {
                         ))
                     })
                     .child(
-                        super::header::icon_button("browser-menu")
+                        crate::ui::header::icon_button("browser-menu")
                             .icon(
                                 Icon::new(IconName::Ellipsis)
                                     .size(px(size::ICON))
@@ -1078,7 +1079,7 @@ impl Browser {
                     ),
                 )
                 .child(
-                    super::header::icon_button("close-filter")
+                    crate::ui::header::icon_button("close-filter")
                         .icon(
                             Icon::new(IconName::X)
                                 .size(px(size::ICON_SMALL))
@@ -1405,7 +1406,7 @@ impl Browser {
         };
         let source_page = page.clone();
         let browser = cx.weak_entity();
-        let add = super::header::icon_button("add-program-to-playlist")
+        let add = crate::ui::header::icon_button("add-program-to-playlist")
             .icon(IconName::ListPlus)
             .accessibility_label("Add to Playlist")
             .tooltip("Add to Playlist")
@@ -1431,7 +1432,7 @@ impl Browser {
             let _ = tracks.update(cx, |t, cx| t.delegate().play_page(&page, cx));
         };
         let tracks = self.table.downgrade();
-        let shuffle = super::header::icon_button("shuffle-program")
+        let shuffle = crate::ui::header::icon_button("shuffle-program")
             .icon(IconName::Shuffle)
             .accessibility_label("Shuffle")
             .tooltip("Shuffle")
@@ -1440,7 +1441,7 @@ impl Browser {
                 let _ = tracks.update(cx, |t, cx| t.delegate().play_all(true, cx));
             });
         let browser = cx.weak_entity();
-        let show_artwork = super::header::icon_button("release-artwork-button")
+        let show_artwork = crate::ui::header::icon_button("release-artwork-button")
             .icon(IconName::Images)
             .accessibility_label("Artwork")
             .tooltip("Artwork")

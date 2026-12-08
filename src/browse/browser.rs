@@ -156,7 +156,7 @@ pub struct Browser {
     pub(crate) visual_library: Option<Entity<artwork_library::ArtworkLibrary>>,
     /// How this browser's artwork reader presents a release, kept across
     /// the pages it opens on.
-    pub(crate) reader: crate::workspace::panels::artwork::Preferences,
+    pub(crate) reader: crate::artwork::viewer::Preferences,
     pub(crate) presented: bool,
     /// The release identity's edge while the pointer moves it.
     pub(crate) identity_edge: Option<crate::browse::table::release_list::EdgePress>,
@@ -165,7 +165,7 @@ pub struct Browser {
 /// A release page's artwork reader, and the image to show once the page's
 /// discs are known.
 pub(crate) struct Artwork {
-    pub viewer: Entity<crate::workspace::panels::artwork::ArtworkViewer>,
+    pub viewer: Entity<crate::artwork::viewer::ArtworkViewer>,
     pub path: Option<PathBuf>,
     _events: Subscription,
 }
@@ -692,8 +692,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::artwork::viewer::{ArtworkViewer, Chrome, ViewerEvent};
         use crate::browse::router::RouterEvent;
-        use crate::workspace::panels::artwork::{ArtworkViewer, Chrome, ViewerEvent};
         let catalog = self.catalog.clone();
         let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Browser, &catalog, cx));
         let events = cx.subscribe_in(&viewer, window, |b: &mut Self, _, e, window, cx| match e {
@@ -734,7 +734,7 @@ impl Browser {
     /// A CD page starts at that CD's artwork.
     pub(crate) fn open_artwork(&mut self, cx: &mut Context<Self>) {
         use crate::artwork::subject::{Request, Subject};
-        use crate::workspace::panels::artwork::Start;
+        use crate::artwork::viewer::Start;
         let Some(artwork) = &self.artwork else { return };
         if artwork.viewer.read(cx).has_release() || self.busy {
             return;

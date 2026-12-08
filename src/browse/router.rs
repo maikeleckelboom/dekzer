@@ -73,7 +73,7 @@ pub enum RouterEvent {
     /// Show the active browser where it sits in the dock.
     Reveal(EntityId),
     /// Keep a release in an Artwork panel.
-    ShowArtwork(crate::workspace::panels::artwork::Pin),
+    ShowArtwork(crate::artwork::viewer::Pin),
     Analysis(Option<([u8; 16], analysis_core::RequestId)>),
 }
 

@@ -207,7 +207,7 @@ impl PanelContent for Entity<Spectrum> {
     }
     fn header(
         &self,
-        header: super::header::HeaderContext,
+        header: crate::ui::header::HeaderContext,
         _: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -239,15 +239,19 @@ impl Render for Spectrum {
 }
 
 impl Spectrum {
-    fn header(&self, header: super::header::HeaderContext, cx: &mut Context<Self>) -> Div {
+    fn header(&self, header: crate::ui::header::HeaderContext, cx: &mut Context<Self>) -> Div {
         let entity = cx.weak_entity();
         let s = self.settings;
-        super::header::tab_controls().child(header.space()).child(
-            super::header::tab_action("spectrum-settings")
-                .icon(Icon::new(IconName::SlidersHorizontal))
-                .accessibility_label("Spectrum settings")
-                .tooltip("Spectrum settings")
-                .dropdown_menu(move |menu, w, cx| Self::options(entity.clone(), s, menu, w, cx)),
-        )
+        crate::ui::header::tab_controls()
+            .child(header.space())
+            .child(
+                crate::ui::header::tab_action("spectrum-settings")
+                    .icon(Icon::new(IconName::SlidersHorizontal))
+                    .accessibility_label("Spectrum settings")
+                    .tooltip("Spectrum settings")
+                    .dropdown_menu(move |menu, w, cx| {
+                        Self::options(entity.clone(), s, menu, w, cx)
+                    }),
+            )
     }
 }

@@ -2,7 +2,8 @@
 //! and the one whole-library command. Finished work is history and leaves
 //! the panel; each track row keeps its own result. Closing the pane drops
 //! only its observation.
-use super::{Instances, Panel, PanelContent, PanelType, Router, Services, header};
+use super::{Instances, Panel, PanelContent, PanelType, Router, Services};
+use crate::ui::header;
 use crate::{
     analysis::musical_analysis::{
         observation::{

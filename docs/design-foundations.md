@@ -44,7 +44,7 @@ Durations, counts, levels and times use tabular figures by default. The Numerals
 
 At the Standard text size GPUI Kit uses a 16 px rem, 14 px menu text and 26 px menu rows. The Text size preference scales the Kit rem and Dekzer's text roles together.
 
-Analyzer and Waveform panels build their header row from [`panels::header`](../src/workspace/panels/header.rs), which fixes its height, inset, summary and detail styles.
+Analyzer and Waveform panels build their header row from [`panels::header`](../src/ui/header.rs), which fixes its height, inset, summary and detail styles.
 
 ## Shell
 

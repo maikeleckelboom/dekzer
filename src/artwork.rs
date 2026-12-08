@@ -1,4 +1,5 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
+pub(crate) mod carousel;
 pub(crate) mod cover;
 pub(crate) mod delivery;
 pub(crate) mod edition;
@@ -9,6 +10,7 @@ mod inventory;
 pub(crate) mod picture;
 mod residency;
 pub(crate) mod subject;
+pub(crate) mod viewer;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 

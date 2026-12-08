@@ -22,7 +22,6 @@
 pub(crate) mod artwork;
 pub mod browser;
 pub mod files;
-pub mod header;
 mod instruments;
 pub mod library;
 pub(crate) mod listening;
@@ -203,11 +202,11 @@ pub trait PanelContent: 'static {
     /// below the tab strip while the pane holds several panels.
     ///
     /// The pane keeps the controls out of the window caption. Flexible space
-    /// made with [`header::HeaderContext::space`] moves the window when the
+    /// made with [`crate::ui::header::HeaderContext::space`] moves the window when the
     /// header is in the window's top row.
     fn header(
         &self,
-        _header: header::HeaderContext,
+        _header: crate::ui::header::HeaderContext,
         _window: &mut Window,
         _cx: &mut App,
     ) -> Option<AnyElement> {

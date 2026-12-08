@@ -271,7 +271,7 @@ pub struct Shell {
     /// Where focus was when Settings opened, to return it there.
     settings_return: Option<FocusHandle>,
     overview_height: f32,
-    playing_artwork: Option<(Entity<panels::artwork::ArtworkViewer>, Subscription)>,
+    playing_artwork: Option<(Entity<crate::artwork::viewer::ArtworkViewer>, Subscription)>,
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
     quitting: bool,
@@ -759,11 +759,11 @@ impl Shell {
     /// another release is left as it is.
     fn show_artwork(
         &mut self,
-        pin: panels::artwork::Pin,
+        pin: crate::artwork::viewer::Pin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use panels::artwork::Association;
+        use crate::artwork::viewer::Association;
         let candidates = self.artwork_panels(cx);
         let showing = candidates
             .iter()
@@ -780,7 +780,7 @@ impl Shell {
     /// Borrow the window for the shared artwork reader. Closing releases the
     /// reader and its workers without adding a panel or changing browser history.
     fn view_playing_artwork(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        use panels::artwork::{ArtworkViewer, Chrome, ViewerEvent};
+        use crate::artwork::viewer::{ArtworkViewer, Chrome, ViewerEvent};
         let Some(track) = self.services.player.read(cx).status.track.clone() else {
             return;
         };
@@ -813,7 +813,7 @@ impl Shell {
     /// Reopen the current release where the listener is reading it, preserving
     /// its page and association. Otherwise use a following panel or open one.
     fn show_playing_artwork_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use panels::artwork::Association;
+        use crate::artwork::viewer::Association;
         let Some(track) = self.services.player.read(cx).status.track.as_deref() else {
             return;
         };
