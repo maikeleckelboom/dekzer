@@ -49,9 +49,10 @@ def seconds(text):
 
 
 def position(hwnd):
-    """The slider's position and length in seconds."""
+    """The slider's position and length in seconds. Within a program the
+    value also names the current chapter."""
     text = value(hwnd, SLIDER)
-    match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})", text or "")
+    match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})(?:, .+)?", text or "")
     return (seconds(match[1]), seconds(match[2])) if match else None
 
 
