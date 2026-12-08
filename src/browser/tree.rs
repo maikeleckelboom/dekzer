@@ -2,8 +2,8 @@ use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
     audio::Command,
     catalog::{Catalog, ListeningList},
-    collection::{Disc, DiscId, Discs, Page, Release, Shelf, ViewMode, tree_releases},
-    library::{Track, TrackList},
+    collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
+    library::{DiscId, Track, TrackList},
     panels::Destination,
     store::{RootId, Scope, Ticket},
     table::{Field, RowKey, Viewport, play_library, reselect},

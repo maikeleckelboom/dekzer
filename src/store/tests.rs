@@ -1713,7 +1713,7 @@ fn independent_large_artist_and_release_shelves_page_in_both_directions() {
             let key = if artists {
                 RowKey::Artist(ArtistId(id))
             } else {
-                RowKey::Disc(crate::collection::DiscId::Library(id))
+                RowKey::Disc(crate::library::DiscId::Library(id))
             };
             assert_eq!(page[0].key(), key);
             assert_eq!(index.snapshot.position(&key).unwrap(), Some(offset));

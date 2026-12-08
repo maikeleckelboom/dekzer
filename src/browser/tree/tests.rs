@@ -1037,7 +1037,7 @@ fn expansion_survives_a_restart_and_stale_results_never_reopen() {
 
 #[test]
 fn saved_exceptions_keep_unloaded_indexed_ancestors_across_subtree_commands() {
-    use crate::collection::DiscId;
+    use crate::library::DiscId;
     let collection = TreeId::Collection(7);
     let release = TreeId::Release(DiscId::Library(18));
     let disc = TreeId::Disc(DiscId::Library(19));

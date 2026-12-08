@@ -377,10 +377,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     #[test]
     fn only_physical_folder_views_offer_an_address() {
-        use crate::{
-            browser::Location,
-            collection::{DiscId, Page},
-        };
+        use crate::{browser::Location, collection::Page, library::DiscId};
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
         let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));
         assert_eq!(

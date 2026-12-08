@@ -5,10 +5,10 @@ mod sequential;
 mod tree;
 use crate::{
     catalog::{Catalog, CatalogEvent},
-    collection::{Disc, DiscId, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
+    collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
     discovery::Scanner,
     folders::{Folders, TreeReveal},
-    library::{self, Track, TrackList},
+    library::{self, DiscId, Track, TrackList},
     player::{Player, PlayerEvent},
     store::{PlaylistId, RootId, Scope, Term, Ticket},
     table::{

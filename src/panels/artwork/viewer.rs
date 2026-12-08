@@ -384,7 +384,7 @@ impl ArtworkViewer {
                     .is_some_and(|e| e.gallery.discs.iter().any(|d| d.member == member));
         }
         matches!(&self.request, Some(Request::Track { track: previous, .. })
-            if crate::collection::DiscId::of(previous).contains(track))
+            if crate::library::DiscId::of(previous).contains(track))
     }
 
     /// The release and image shown, to show again.
@@ -423,7 +423,7 @@ impl ArtworkViewer {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && crate::collection::DiscId::of(previous).contains(&track)
+            && crate::library::DiscId::of(previous).contains(&track)
         {
             return;
         }
@@ -445,7 +445,7 @@ impl ArtworkViewer {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && crate::collection::DiscId::of(previous).contains(&track)
+            && crate::library::DiscId::of(previous).contains(&track)
             && self.edition.is_some()
         {
             self.travel_to_front(cx);

@@ -79,6 +79,59 @@ impl DiscContext {
     }
 }
 
+/// A disc: an authored CUE program, or a tagged album in one folder. Two
+/// identically titled rips in different folders remain distinct.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DiscId {
+    Cue(PathBuf),
+    Album(PathBuf, String, Option<u32>),
+    /// A disc of a registered collection.
+    Library(crate::store::AlbumId),
+}
+impl DiscId {
+    pub fn of(t: &Track) -> Self {
+        match &t.disc {
+            Some(d) => Self::Cue(d.sheet.clone()),
+            None => Self::Album(
+                t.source.parent().unwrap_or(Path::new("")).into(),
+                t.album.clone(),
+                t.disc_number,
+            ),
+        }
+    }
+    pub fn contains(&self, t: &Track) -> bool {
+        match (self, &t.disc) {
+            (Self::Cue(p), Some(d)) => p == &d.sheet,
+            (Self::Album(p, album, n), None) => {
+                t.source.parent() == Some(p) && album == &t.album && *n == t.disc_number
+            }
+            _ => false,
+        }
+    }
+    pub fn album(&self) -> Option<crate::store::AlbumId> {
+        match self {
+            Self::Library(id) => Some(*id),
+            _ => None,
+        }
+    }
+    pub fn folder(&self) -> Option<&Path> {
+        match self {
+            Self::Cue(sheet) => sheet.parent(),
+            Self::Album(folder, ..) => Some(folder),
+            Self::Library(_) => None,
+        }
+    }
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Cue(a), Self::Cue(b)) => crate::store::same_path(a, b),
+            (Self::Album(a, title, number), Self::Album(b, other_title, other_number)) => {
+                title == other_title && number == other_number && crate::store::same_path(a, b)
+            }
+            _ => self == other,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TagRead {
     Complete,

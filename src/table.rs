@@ -12,8 +12,8 @@ use crate::playback_indicator::{AncestorPlayback, Playback, PlaybackOwner, TITLE
 use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
-    collection::{Disc, DiscId, Page},
-    library::{DiscTrack, Track, TrackList, clock},
+    collection::{Disc, Page},
+    library::{DiscId, DiscTrack, Track, TrackList, clock},
     player::Player,
     shell::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
