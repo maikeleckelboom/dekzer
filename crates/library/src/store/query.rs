@@ -1204,7 +1204,7 @@ impl Store {
         })
     }
 
-    pub fn visit_matching_folders(
+    pub(crate) fn visit_matching_folders(
         &self,
         root: Option<RootId>,
         search: &str,

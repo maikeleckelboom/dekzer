@@ -34,6 +34,7 @@ pub mod artwork_edits;
 mod artwork_owners;
 pub mod edits;
 pub use edits::{Direction, MAX_EDIT_BYTES};
+mod folder_matches;
 mod identity;
 mod index;
 pub mod listening;
@@ -53,6 +54,7 @@ mod worker;
 
 pub use artists::{ArtistId, ArtistRow};
 pub use artwork::ReleaseCoverCandidate;
+pub use folder_matches::{FolderMatchReader, FolderMatches};
 pub use identity::NativeFile;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::index_root;
