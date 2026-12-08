@@ -813,8 +813,9 @@ fn upsert_file(tx: &Connection, f: &FileInfo, generation: i64) -> Result<i64> {
         e.volume, e.index, e.digest, e.sample, generation, f.container, f.audio_scheme, f.audio], |r| r.get(0))?)
 }
 
-/// A CUE program is its own disc. Tagged files group by folder, album and
-/// disc number, so identical album names never merge editions.
+/// A CUE program is its own disc. Other files group by folder, album title
+/// and disc number, so identical album names never merge editions; files
+/// without an album title form one loose disc per folder.
 fn disc_for(
     tx: &Connection,
     t: &Track,

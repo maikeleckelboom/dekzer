@@ -1,9 +1,14 @@
-//! Indexed performer and album-artist credits.
+//! Indexed artist credits: the performer and album-artist strings of
+//! Tracks, each interned whole. A credit is not a person: `A feat. B` is
+//! one credit, and two spellings of one person are two credits. Credits
+//! are compared trimmed and case-folded, never split on punctuation.
 use super::{Store, Track};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+/// One artist credit in the catalog, stable while any Track or disc keeps
+/// its normalized string. The Artists destination lists these credits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArtistId(pub i64);
 
@@ -11,7 +16,7 @@ pub struct ArtistId(pub i64);
 pub struct ArtistRow {
     pub id: ArtistId,
     pub name: String,
-    /// Available recordings with this performer credit.
+    /// Available Tracks with this performer credit.
     pub tracks: usize,
     /// Distinct releases it performs on or is credited for as album artist.
     pub releases: usize,

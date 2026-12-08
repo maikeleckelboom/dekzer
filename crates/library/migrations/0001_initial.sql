@@ -45,16 +45,20 @@ CREATE INDEX files_missing ON files(kind, size) WHERE present = 0;
 CREATE INDEX files_detached_move ON files(kind, size) WHERE root_id IS NULL AND present = 1;
 CREATE INDEX files_live_native_identity ON files(volume, file_index)
     WHERE present = 1 AND volume IS NOT NULL AND file_index IS NOT NULL;
--- An authored, normalized credit has one stable catalog identity. Keep the
--- identity even when a rescan temporarily removes every matching recording.
+-- Artist credits: each whole performer or album-artist string, trimmed and
+-- case-folded, has one stable catalog identity. A credit is not a person
+-- and is never split. Keep the identity even when a rescan temporarily
+-- removes every matching Track.
 CREATE TABLE artists(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT NOT NULL UNIQUE CHECK (key <> ''),
     name TEXT NOT NULL
 ) STRICT;
 
--- Discs and albums: an authored CUE program, or tagged files sharing a
--- folder, album and disc number. Rebuilt by scans.
+-- Indexed discs: each authored CUE program, and each group of files sharing
+-- a folder, album title and disc number. Files without an album title form
+-- one loose disc per folder. A disc is a local grouping, not proof of a
+-- physical medium. Rebuilt by scans; durable subjects use catalog owners.
 CREATE TABLE discs(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT NOT NULL UNIQUE,
