@@ -3,7 +3,7 @@
 //! gesture and the same seek path, and needs no waveform evidence.
 //!
 //! In a Full Recording the rail is one continuous time axis. Each chapter
-//! after the first begins at a hairline seam, one device pixel in the
+//! after the first begins at a seam, a gap of about one logical pixel in the
 //! transport's own surface, so the rail reads as one line and no chapter
 //! gains or loses length to its edges. The rest of the current chapter is a
 //! shade lighter than the rest of the recording. Under the pointer, the chapter
@@ -28,8 +28,6 @@ const THUMB: f32 = 12.;
 /// drawing merges: hit-testing and the readout use each chapter's exact
 /// extent.
 const BOUNDARY_SPACING: f32 = 4.;
-/// How much of the transport's surface shows through a seam.
-const SEAM_OPACITY: f32 = 0.7;
 /// Clearance above the transport buttons and maximum readout width.
 const READOUT_GAP: f32 = 4.;
 const READOUT_MAX: f32 = 320.;
@@ -108,9 +106,12 @@ impl Rail {
         if let Some((start, end)) = hovered {
             stretch(start, end, raised);
         }
-        // A hairline across the piece of rail at each boundary. The hovered
-        // chapter's own edges always show.
-        let seam = scale.floor().max(1.);
+        // A gap through the rail at each boundary, the transport's own
+        // surface, so it reads over unplayed time as clearly as over played
+        // time. It is the nearest whole number of device pixels to one
+        // logical pixel, centered on the boundary. The hovered chapter's own
+        // edges always show.
+        let seam = scale.round().max(1.);
         let spacing = BOUNDARY_SPACING * scale;
         let mut last = f32::NEG_INFINITY;
         for &boundary in &self.boundaries {
@@ -288,7 +289,7 @@ impl Player {
                 m.text_muted
             },
             current_tint: m.text.opacity(0.14),
-            seam: m.transport.opacity(SEAM_OPACITY),
+            seam: m.transport,
         };
         let readout = pointer.filter(|_| active && duration > 0.).map(|fraction| {
             let time = f64::from(fraction) * duration;
