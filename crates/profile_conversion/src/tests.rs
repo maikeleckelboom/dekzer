@@ -138,6 +138,9 @@ fn historical(library: u32, analysis: Option<u32>) -> Historical {
                 "{ANALYSIS_3}{additions}
                  INSERT INTO jobs(id, key, source, spec, engine, producer, state)
                      VALUES(1, zeroblob(32), zeroblob(32), '{{}}', 'spectral', 'wn-1', 'succeeded');
+                 INSERT INTO jobs(id, key, source, spec, engine, producer, state, detail)
+                     VALUES(2, x'01', zeroblob(32), '{{}}', 'spectral', 'wn-1', 'failed',
+                            'Analysis storage budget exhausted');
                  INSERT INTO requests(id, token, catalog, product)
                      SELECT 7, 'library-1', instance, 1 FROM (SELECT zeroblob(16) AS instance);
                  INSERT INTO members(request, recording, job) VALUES(7, 1, 1);
@@ -187,6 +190,7 @@ fn a_historical_profile_converts_with_every_datum_verified() {
         "Marked the unreferenced, missing image gone-2.png reclaimed",
         "Adopted 2 cover choices",
         "Renamed 3 dekzer.locations panel keys",
+        "Requeued 1 analysis jobs",
     ] {
         assert!(
             report.rules.iter().any(|r| r.contains(rule)),
@@ -222,6 +226,12 @@ fn a_historical_profile_converts_with_every_datum_verified() {
     analysis_core::schema::SCHEMA
         .open(&mut analysis, "test")
         .unwrap();
+    let requeued: (String, Option<String>) = analysis
+        .query_row("SELECT state, detail FROM jobs WHERE id = 2", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(requeued, ("queued".to_owned(), None));
     assert!(!destination.join(LIBRARY).exists());
     assert!(!destination.join(IDENTITIES).exists());
     assert!(!destination.join(ANALYSIS).exists());

@@ -25,6 +25,8 @@
 //!   rebuilt by the new store's triggers and must equal the historical ones.
 //! - Analysis products keep their recipe keys and producers: every historical
 //!   product was decoded at decode revision 1.
+//! - An analysis job an earlier build failed for storage, without the denial
+//!   record that lets a larger budget requeue it, is queued again.
 //! - `Cache/`, locks and SQLite sidecars are not copied; every other file
 //!   is, and is verified by digest.
 use anyhow::{Context, Result, bail, ensure};
@@ -511,6 +513,19 @@ fn convert_analysis(
     // A schema-3 store has none of the later workload tables yet.
     complete(&staged, &fresh_analysis()?)?;
     staged.execute_batch("INSERT OR IGNORE INTO execution_policy VALUES(1,0,0,NULL);")?;
+    // Earlier builds failed a job for storage without recording the denial
+    // that lets a larger budget requeue it.
+    let requeued = staged.execute(
+        "UPDATE jobs SET state = 'queued', detail = NULL
+         WHERE state = 'failed' AND detail = ?1 AND NOT obsolete
+           AND id NOT IN (SELECT job FROM storage_denials)",
+        [analysis_core::STORAGE_EXHAUSTED],
+    )?;
+    if requeued > 0 {
+        report.rules.push(format!(
+            "Requeued {requeued} analysis jobs an earlier build failed for storage without recording the denial"
+        ));
+    }
     let intent = analysis_core::schema::verify_intent(&staged)?;
     let products = analysis_core::schema::verify_products(&staged)?;
     report.intent = sections(&intent);

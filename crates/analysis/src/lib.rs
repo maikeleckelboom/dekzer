@@ -244,9 +244,6 @@ impl Coordinator {
         let mut db = store::open(profile)?;
         admission::install(&mut db, membership.clone())?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
-        if limits.storage_bytes == UNLIMITED_STORAGE {
-            store::recover_legacy_storage(&db)?;
-        }
         let (paused, parallel): (bool, bool) =
             db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -514,17 +511,13 @@ impl Coordinator {
             bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
             "Invalid analysis storage budget"
         );
-        let db = inner.db();
+        // The store lock orders concurrent compare-and-set changes.
+        let _serialized = inner.db();
         let before = self.storage_budget();
         ensure!(
             expected.is_none_or(|value| before == value),
             "The analysis storage limit changed."
         );
-        if bytes > before {
-            // Repair legacy denial accounting before publishing the profile preference.
-            // Retried reservations still enforce the active limit if saving fails.
-            store::recover_legacy_storage(&db)?;
-        }
         persist(before)?;
         inner.storage_bytes.store(bytes, Ordering::Release);
         inner.notify();
