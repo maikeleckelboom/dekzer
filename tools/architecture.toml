@@ -2,7 +2,7 @@
 [features]
 analysis = ["catalog", "editing", "platform", "ui", "waveform"]
 app = ["analysis", "artwork", "browse", "platform", "ui", "waveform", "workspace"]
-artwork = ["browse", "catalog", "editing", "platform", "ui"]
+artwork = ["catalog", "editing", "platform", "ui"]
 browse = ["analysis", "artwork", "catalog", "editing", "platform", "playback", "ui"]
 catalog = ["editing", "platform", "ui"]
 editing = []

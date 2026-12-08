@@ -78,7 +78,7 @@ impl FolderAction {
                 displayed.iter().position(|t| t.same_item(chosen))?,
             )),
             Self::Program(page, chosen) => {
-                let discs = crate::browse::collection::folder_discs(programs, Some(page), true);
+                let discs = crate::catalog::discs::folder_discs(programs, Some(page), true);
                 let tracks: TrackList = discs
                     .iter()
                     .flat_map(|d| d.tracks.iter().cloned())
@@ -280,13 +280,12 @@ impl MusicTable {
                     if !work.is_current(generation) {
                         return None;
                     }
-                    let programs =
-                        crate::browse::collection::Discs::group(raw.iter().flatten(), &path);
+                    let programs = crate::catalog::discs::group(raw.iter().flatten(), &path);
                     if matches!(action, FolderAction::Program(..)) {
                         return action.command(&Arc::default(), &programs);
                     }
                     let discs =
-                        crate::browse::collection::folder_discs(&programs, page.as_ref(), grouped);
+                        crate::catalog::discs::folder_discs(&programs, page.as_ref(), grouped);
                     let terms = store::Term::parse(&search);
                     let keep = |t: &&Arc<Track>| {
                         crate::browse::collection::matches(t, &terms, || marks(t))
@@ -345,7 +344,6 @@ impl MusicTable {
 #[cfg(test)]
 mod tests {
     use super::{Command, FolderAction, Page, Track, TrackList};
-    use crate::browse::collection::Discs;
     use std::{path::Path, sync::Arc};
 
     #[test]
@@ -362,7 +360,7 @@ mod tests {
                 })
             })
             .collect();
-        let discs = Discs::group(all.iter(), root);
+        let discs = crate::catalog::discs::group(all.iter(), root);
         let chosen = all[1].clone();
         let filtered: TrackList = [all[3].clone(), chosen.clone(), all[2].clone()].into();
         let Some(Command::Play(tracks, start)) =

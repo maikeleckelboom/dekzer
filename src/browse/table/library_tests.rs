@@ -9,8 +9,9 @@ use library_core::{
 #[ignore = "high-cardinality artist and release qualification"]
 fn independent_large_artist_and_release_shelves_page_in_both_directions() {
     use crate::{
-        browse::collection::{Shelf, ShelfIndex},
+        browse::collection::ShelfIndex,
         browse::table::{Field, RowKey},
+        catalog::discs::Shelf,
     };
     use gpui_kit::component::table::ColumnSort;
     const N: usize = 40_960;

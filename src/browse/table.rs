@@ -12,8 +12,8 @@ use crate::playback::playback_indicator::{
     AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP,
 };
 use crate::{
-    browse::collection::Disc,
     catalog::Page,
+    catalog::discs::Disc,
     catalog::{Catalog, Targets},
     playback::player::Player,
     ui::theme::materials,
@@ -354,7 +354,7 @@ pub(crate) enum RowKey {
     Disc(DiscId),
     /// A release heading or shelf entry, identified by its first disc.
     Release(DiscId),
-    Link(crate::browse::collection::ShelfLink),
+    Link(crate::catalog::discs::ShelfLink),
     Artist(library_core::store::ArtistId),
     Track(PathBuf, Option<DiscTrack>),
     Tree(crate::browse::browser::TreeId),
@@ -500,7 +500,7 @@ impl Section {
         }
     }
 
-    pub(crate) fn release(&self) -> Option<&crate::browse::collection::Membership> {
+    pub(crate) fn release(&self) -> Option<&crate::catalog::discs::Membership> {
         match self.kind {
             Heading::Album(_) => self.disc.release.as_deref(),
             Heading::Divider { .. } => None,
@@ -3378,7 +3378,6 @@ mod tests {
 
     #[test]
     fn section_indices_map_only_tracks_into_actions() {
-        use crate::browse::collection::Discs;
         let mut files = Vec::new();
         for (folder, number) in [("CD1", 2), ("CD2", 1), ("CD1", 1)] {
             let mut t = Track::file(std::path::Path::new(folder).join(format!("{number}.wav")));
@@ -3386,7 +3385,7 @@ mod tests {
             t.number = Some(number);
             files.push(Arc::new(t));
         }
-        let discs = Discs::group(&files, std::path::Path::new(""));
+        let discs = crate::catalog::discs::group(&files, std::path::Path::new(""));
         assert_eq!(discs.len(), 2);
         assert_eq!(discs[0].tracks[0], files[2]);
         let sections = Sections::new(
@@ -3432,7 +3431,6 @@ mod tests {
     }
     #[test]
     fn a_grouped_release_spans_its_identity_and_divides_its_discs() {
-        use crate::browse::collection::Discs;
         let mut files = Vec::new();
         let discs = [
             (r"Live\CD1", "Live (CD1)", 2),
@@ -3448,7 +3446,7 @@ mod tests {
                 files.push(Arc::new(t));
             }
         }
-        let discs = Discs::group(&files, std::path::Path::new(r"M:\"));
+        let discs = crate::catalog::discs::group(&files, std::path::Path::new(r"M:\"));
         assert!(discs[0].release.is_some() && discs[2].release.is_none());
         let sections = Sections::new(
             discs
@@ -3569,7 +3567,7 @@ mod tests {
     }
     #[test]
     fn filtering_preserves_chapter_keys_and_indents_only_visible_children() {
-        use crate::browse::collection::{Discs, matches};
+        use crate::browse::collection::matches;
         use library_core::store::Term;
         use std::{fs, path::Path};
         let dir = tempfile::tempdir().unwrap();
@@ -3584,7 +3582,7 @@ mod tests {
             .into_iter()
             .map(Arc::new)
             .collect();
-        let discs = Discs::group(&chapters, dir.path());
+        let discs = crate::catalog::discs::group(&chapters, dir.path());
         let disc = &discs[0];
         assert!(disc.folder_cover.is_some());
         let standalone = Arc::new(Track::file(Path::new("Unattached.wav").into()));

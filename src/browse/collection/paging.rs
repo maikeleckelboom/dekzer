@@ -46,7 +46,7 @@ impl ShelfIndex {
                     .as_ref()
                     .map_or(album.id, |release| release.first);
                 if group != Some(key) {
-                    Discs::releases(std::mem::take(&mut discs))
+                    crate::catalog::discs::releases(std::mem::take(&mut discs))
                         .into_iter()
                         .try_for_each(&append)?;
                     group = Some(key);
@@ -58,7 +58,9 @@ impl ShelfIndex {
                 discs.push(Arc::new(Disc::from_album(album)));
                 Ok(())
             })?;
-            Discs::releases(discs).into_iter().try_for_each(append)?;
+            crate::catalog::discs::releases(discs)
+                .into_iter()
+                .try_for_each(append)?;
         }
         let descending = sort.is_some_and(|(_, d)| d == ColumnSort::Descending);
         Ok(Self {

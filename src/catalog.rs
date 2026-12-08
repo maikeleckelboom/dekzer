@@ -5,6 +5,7 @@
 //! shortcuts, the rating and like cells, the sidebar) calls these commands,
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
+pub(crate) mod discs;
 mod location;
 pub use location::{Location, Page};
 

@@ -671,7 +671,7 @@ impl Browser {
                     if !complete {
                         return None;
                     }
-                    let discs = Discs::group(tracks.iter().flatten(), &scope.path);
+                    let discs = crate::catalog::discs::group(tracks.iter().flatten(), &scope.path);
                     Some(Arc::new(Sequence::folder(&discs, &unreadable)))
                 })
                 .await;

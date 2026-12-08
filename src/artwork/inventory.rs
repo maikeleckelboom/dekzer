@@ -1,7 +1,7 @@
 //! Explicit release inspection for direct and indexed browsing. Automatic UI
 //! browsing never starts an inventory or hashes a collection.
 use crate::{
-    browse::collection::{Discs, Shelf},
+    catalog::discs::{FolderCover, Shelf},
     release::artwork::Scope,
 };
 use anyhow::{Context, Result, ensure};
@@ -25,7 +25,7 @@ pub(crate) fn direct_disc_cover(
     root: &Path,
     track: &library::Track,
     active: &dyn Fn() -> bool,
-) -> Result<super::cover::FolderCover> {
+) -> Result<FolderCover> {
     let (_, discs) = observe_release(root, false, active)?;
     discs
         .iter()
@@ -71,14 +71,16 @@ fn observe_release(
     active: &dyn Fn() -> bool,
 ) -> Result<(
     DirectRelease,
-    Vec<std::sync::Arc<crate::browse::collection::Disc>>,
+    Vec<std::sync::Arc<crate::catalog::discs::Disc>>,
 )> {
-    let (discs, notices) = Discs::inspect_folder(root, recursive, active)?;
-    let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
-        Shelf::Release(r) => Some(r.discs.clone()),
-        Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
-        _ => None,
-    });
+    let (discs, notices) = crate::catalog::discs::inspect_folder(root, recursive, active)?;
+    let mut releases = crate::catalog::discs::releases(discs)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shelf::Release(r) => Some(r.discs.clone()),
+            Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
+            _ => None,
+        });
     let members = releases
         .next()
         .context("No authored release in this folder")?;

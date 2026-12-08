@@ -2,6 +2,7 @@
 //! visible group and listing. Embedded pictures use the same plan, with their
 //! own bounded thumbnail request only if the owner choices do not resolve.
 use super::{DECODERS, ThumbnailSource, inspection, inventory, picture};
+use crate::catalog::discs::FolderCover;
 use crate::release::artwork::{self, Budget, Owner, Role, Scope};
 use anyhow::Result;
 use gpui_kit::Asset;
@@ -15,14 +16,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FolderCover {
-    pub scope: Arc<Scope>,
-    pub number: u32,
-    pub representative: PathBuf,
-    pub release_representative: PathBuf,
-}
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) enum Subject {

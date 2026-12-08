@@ -142,7 +142,7 @@ struct Introduction {
     /// takes what remains; the CDs follow it, and the column scrolls.
     side_rest: Pixels,
     discs: Arc<[Arc<Disc>]>,
-    membership: Option<Arc<crate::browse::collection::Membership>>,
+    membership: Option<Arc<crate::catalog::discs::Membership>>,
     /// The disc navigator's choices, which is current and which have
     /// authored titles.
     scope: Vec<(Option<u32>, bool, bool)>,

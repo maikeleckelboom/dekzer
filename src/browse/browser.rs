@@ -4,13 +4,14 @@ mod navigation;
 mod sequential;
 mod tree;
 use crate::{
-    browse::collection::{Disc, Discs, Membership, Shelf, ShelfLink, ViewMode, ViewPrefs},
+    browse::collection::{Discs, ViewMode, ViewPrefs},
     browse::folders::{Folders, TreeReveal},
     browse::table::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,
     },
     catalog::Page,
+    catalog::discs::{Disc, Membership, Shelf, ShelfLink},
     catalog::{Catalog, CatalogEvent, Location},
     playback::player::{Destination, Player, PlayerEvent},
 };
@@ -782,7 +783,7 @@ impl Browser {
             _ if self.busy => None,
             _ => {
                 let tracks: Vec<_> =
-                    crate::browse::collection::folder_discs(&self.programs, Some(page), true)
+                    crate::catalog::discs::folder_discs(&self.programs, Some(page), true)
                         .iter()
                         .flat_map(|disc| disc.tracks.iter().cloned())
                         .collect();
@@ -1060,7 +1061,7 @@ impl Browser {
     fn filter_folder(&mut self, discovered: bool, cx: &mut App) {
         let terms = Term::parse(&self.query);
         let catalog = self.catalog.read(cx);
-        let single_disc = crate::browse::collection::is_single_disc(&self.programs);
+        let single_disc = crate::catalog::discs::is_single_disc(&self.programs);
         let grouped = match &self.page {
             None => self.can_list_discs() && self.prefs.grouped,
             // A disc page is one group, headed once by its artwork.
@@ -1071,7 +1072,7 @@ impl Browser {
         let mut rows = Vec::new();
         let matches =
             |t: &&Arc<Track>| crate::browse::collection::matches(t, &terms, || catalog.mark_of(t));
-        let discs = crate::browse::collection::folder_discs(
+        let discs = crate::catalog::discs::folder_discs(
             &self.programs,
             self.page.as_ref(),
             grouped || shelf,
@@ -1197,7 +1198,7 @@ impl Browser {
         });
     }
     fn set_discs(&mut self, items: Vec<Arc<Disc>>, cx: &mut App) {
-        self.set_shelf(Discs::releases(items), None, cx);
+        self.set_shelf(crate::catalog::discs::releases(items), None, cx);
     }
     fn set_shelf(&mut self, rows: Vec<Shelf>, label: Option<&'static str>, cx: &mut App) {
         let empty = if self.busy || self.notice.is_some() {
@@ -1478,7 +1479,7 @@ impl Browser {
                                 .map(|sum| sum + album.duration);
                             items.push(Arc::new(Disc::from_album(album)));
                         }
-                        Ok((Discs::releases(items), count, duration))
+                        Ok((crate::catalog::discs::releases(items), count, duration))
                     })
                     .await
                 }
@@ -1780,7 +1781,7 @@ impl Browser {
                                 b.raw[i] = track;
                             }
                         }
-                        b.programs = Discs::group(b.raw.iter().flatten(), &b.path).into();
+                        b.programs = crate::catalog::discs::group(b.raw.iter().flatten(), &b.path).into();
                         b.albums.next();
                         b.filter_folder(true, cx);
                         if first && b.count > 0 {

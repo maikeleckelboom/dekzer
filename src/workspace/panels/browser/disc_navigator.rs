@@ -16,7 +16,7 @@
 //! and marker, so the two read apart.
 use crate::{
     browse::browser::{Browser, DiscChoice},
-    browse::collection::Disc,
+    catalog::discs::Disc,
     playback::playback_indicator::{AncestorPlayback, Playback},
     ui::theme::{Materials, materials, size},
 };

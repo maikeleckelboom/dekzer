@@ -78,7 +78,7 @@ impl Route {
         let disc = DiscId::of(track);
         let folder = disc.folder()?;
         let release_in = |root: &Path, recursive| {
-            let (discs, _) = Discs::inspect_folder(root, recursive, active).ok()?;
+            let (discs, _) = crate::catalog::discs::inspect_folder(root, recursive, active).ok()?;
             let membership = discs.iter().find(|d| d.id.same(&disc))?.release.as_ref()?;
             Some(Page::Release(membership.key.clone()))
         };

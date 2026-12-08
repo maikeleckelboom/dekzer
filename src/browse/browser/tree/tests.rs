@@ -1135,7 +1135,7 @@ fn expanded_pages_release_empty_and_nested_branches_and_reload_backward() {
 #[test]
 #[ignore = "measures residency of 36,864 authored releases"]
 fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
-    use crate::browse::collection::{Disc, Discs, Shelf};
+    use crate::catalog::discs::{Disc, Shelf};
     use library_core::store::{AlbumRow, query::AlbumRelease};
     use std::sync::Arc;
     fn release(i: usize) -> Node {
@@ -1167,7 +1167,7 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                 }))
             })
             .collect();
-        let Shelf::Release(group) = Discs::releases(discs).remove(0) else {
+        let Shelf::Release(group) = crate::catalog::discs::releases(discs).remove(0) else {
             panic!("release header");
         };
         Node::release(group, folder)

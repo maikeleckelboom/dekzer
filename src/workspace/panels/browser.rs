@@ -1196,7 +1196,7 @@ impl Browser {
         let holds = if playlist.entries == 0 {
             crate::ui::facts::Facts::new(["Empty".to_owned()])
         } else {
-            crate::browse::collection::Disc::extent(
+            crate::catalog::discs::Disc::extent(
                 1,
                 playlist.entries,
                 playlist.duration.unwrap_or(0.),
@@ -1320,7 +1320,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::browse::collection::Disc;
+        use crate::catalog::discs::Disc;
         use crate::playback::playback_indicator::AncestorPlayback;
         let table = self.table.read(cx);
         let delegate = table.delegate();

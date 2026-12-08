@@ -1,9 +1,10 @@
 use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
-    browse::collection::{Disc, Discs, Release, Shelf, ViewMode, tree_releases},
+    browse::collection::ViewMode,
     browse::router::Destination,
     browse::table::{Field, RowKey, Viewport, play_library, reselect},
     catalog::Page,
+    catalog::discs::{Disc, Release, Shelf, tree_releases},
     catalog::{Catalog, ListeningList},
 };
 use audio_core::Command;
@@ -1388,7 +1389,7 @@ fn physical_page(
         cache,
         alive,
     )?;
-    let programs = Discs::group(tracks.iter(), path);
+    let programs = crate::catalog::discs::group(tracks.iter(), path);
     let mut nodes = dirs
         .into_iter()
         .map(|dir| Node::folder(None, dir))
@@ -1396,7 +1397,7 @@ fn physical_page(
     let entries = if paged {
         programs.into_iter().map(Shelf::Disc).collect()
     } else {
-        Discs::releases(programs)
+        crate::catalog::discs::releases(programs)
     };
     for entry in entries {
         match entry {
@@ -1467,7 +1468,7 @@ fn indexed_contents(
     tree_releases(&mut discs);
     let mut taken = HashSet::new();
     let mut contents = Vec::new();
-    for entry in Discs::releases(discs) {
+    for entry in crate::catalog::discs::releases(discs) {
         match entry {
             Shelf::Release(release) => {
                 taken.extend(
