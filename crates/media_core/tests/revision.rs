@@ -220,3 +220,35 @@ fn pcm_wave_skips_descriptive_tags_but_keeps_format_and_every_sample() -> io::Re
     assert_eq!(unknown.1, AudioRevision::Container(unknown.0));
     Ok(())
 }
+
+/// Revision schemes are never redefined: persisted digests name them. These
+/// digests were recorded from the fixtures and must not change with a
+/// hashing, decoding or tag-parsing dependency.
+#[test]
+fn revision_schemes_keep_their_recorded_digests() -> io::Result<()> {
+    let fixtures = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"),
+    )
+    .join("tests/fixtures");
+    let hex = |bytes: &[u8; 32]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut recorded = Vec::new();
+    for name in ["impulses.flac", "lowrate.mp3", "edit.m4a", "linear.w64"] {
+        let pin = VerifiedSource::open(&fixtures.join(name))?;
+        let audio = pin.audio_revision();
+        recorded.push(format!(
+            "{name} {} {} {}",
+            hex(pin.revision().as_bytes()),
+            audio.scheme(),
+            hex(audio.as_bytes())
+        ));
+    }
+    assert_eq!(recorded, GOLDEN);
+    Ok(())
+}
+
+const GOLDEN: [&str; 4] = [
+    "impulses.flac a3435f65fad3a151b2cdc2e8801322b82e9b9ff1a3b8fb702100a0c1981d121a flac-audio-sha256-v2 d75344ff9282d6bd72f737efd1d3aa8a4b484f3c8b540a2b483d51b5625f1fc3",
+    "lowrate.mp3 001166640602f73447c9515471db48042d9e4dd96e9a34838ce6995a205f1147 mp3-audio-sha256-v1 76db09b5b2f4e6390f9e2365abc9e228a57690d51aefd3c682607a5ba3238fe7",
+    "edit.m4a c71c6c4024335892849996f4e1c6762ad8e286e213a7ff2a8c900eb63545fd03 container-sha256-v1 c71c6c4024335892849996f4e1c6762ad8e286e213a7ff2a8c900eb63545fd03",
+    "linear.w64 fb42866f695ad36b0e4b573a6a6a369b1a189ecdc5e0bbff7cb390bcba915491 container-sha256-v1 fb42866f695ad36b0e4b573a6a6a369b1a189ecdc5e0bbff7cb390bcba915491",
+];
