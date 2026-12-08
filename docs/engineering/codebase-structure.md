@@ -1,0 +1,206 @@
+# Codebase structure
+
+How Dekzer's crates and modules are organized, which way dependencies
+point, and how that is enforced. The order of the work is in the
+[roadmap](roadmap.md).
+
+## Current state at `e92e128`
+
+- One binary crate of about 100,000 lines with about 60 flat top-level
+  modules, next to four library crates: `media-core`, `analysis-core`,
+  `artwork-image` and `release-structure`.
+- `store/` and `audio/` are free of GPUI outside their tests, so the most
+  valuable boundaries exist in practice but are not enforced.
+- The module graph has cycles:
+  - `audio` imports `editing::Direction`, `queue_edits`,
+    `profile::SavedQueue` and `musical_analysis::AnalysisHost`.
+  - `store::query` returns `table::RowKey`.
+  - `library` and `store` import each other.
+  - `collection` imports `panels::Router` and the table.
+  - `table` imports `shell`, `panels`, `player` and `browser`.
+  - `profile` imports most features.
+- Some concepts are spread across many modules: analysis (`analysis`,
+  `musical_analysis`, `analysis_cli`, `panels/preparation`), waveform
+  (`overview`, `waveform_detail`, `waveform_source`, `player/wave`,
+  `panels/waveform`, `waveform_qualification`) and the output signal
+  (`capture`, `signal`, `levels`, `level_meter`, `spectrum`,
+  `spectrum_worker`, `spectral_history`, `stereo_field`).
+- `main.rs` dispatches eight command-line flags, and qualification hooks
+  ship in the production binary.
+- Dependency versions are repeated across manifests.
+- Specialized dependencies are contained unevenly. Symphonia is private to
+  Media Core and CPAL to `audio/output`, but `kira::Frame` and Kira's
+  streaming `Decoder` trait reach waveform, timeline, cue point storage,
+  signal and spectrum modules, and SQL runs outside `store/` in the cache,
+  the timeline (through the cache's connection) and two browser scratch
+  indexes.
+
+## Crates: one per constraint regime
+
+**Accepted.** A crate boundary is earned only by a constraint that differs
+from its neighbors: no GPUI, real-time execution, storage integrity, or a
+separate release cadence. Features are modules, not crates.
+
+Interface feature crates were considered and **rejected**. A track row
+shows playback, analysis, artwork and ratings at once. Crate boundaries
+would force that coupling into hub crates, inverted traits and registries
+with downcasting.
+
+### Target tree
+
+```
+dekzer/
+├─ Cargo.toml                package `dekzer` at the root; [workspace.dependencies],
+│                            [workspace.lints], [patch]
+├─ src/                      one cohesive GPUI application
+│  ├─ main.rs                production entry only
+│  ├─ bin/                   qualification entry (feature-gated) and headless CLI
+│  ├─ app/                   composition root: construction order, saved workspace,
+│  │                         undo history, keymap, window lifecycle, shutdown
+│  ├─ workspace/             dock, panel kinds and instances, recovery, router,
+│  │                         search overlay, Settings destination
+│  ├─ catalog/               the application's model of the library
+│  ├─ playback/              transport model, queue, player bar, timeline, listening
+│  ├─ analysis/              analysis host, requests, observation, Preparation panel
+│  ├─ browse/                Music Browser, tree, track columns, location,
+│  │                         collections, places, files, search
+│  ├─ waveform/              source, evidence, surfaces, panel
+│  ├─ markers/               cue points
+│  ├─ artwork/               covers, gallery, viewer, identity editor, delivery
+│  ├─ instruments/           spectrum, stereo field, meters
+│  ├─ ui/                    domain-free primitives: materials, motion, disclosure,
+│  │                         activity, virtual table core, pointer capture
+│  └─ platform/              Windows integration: media controls, tray, native handles
+├─ crates/
+│  ├─ media_core/            Exists
+│  ├─ release_structure/     Exists; CUE parsing moves here
+│  ├─ analysis/              Exists; gains migrations/
+│  ├─ artwork_image/         Exists
+│  ├─ library/               Planned: store, schema, migrations, index, cache, worker
+│  ├─ schema_migrations/     Planned: the migration runner shared by both stores
+│  └─ audio/                 Planned: transport engine, output backend and callback,
+│                            routing, clock, scrub, capture
+└─ vendor/  assets/  docs/  tools/
+```
+
+| Crate | Status | Why it is a crate |
+| --- | --- | --- |
+| `media_core`, `release_structure`, `analysis`, `artwork_image` | Exists | No GPUI; used headlessly |
+| `library` | Planned | Storage integrity and schema ownership; tests that should not link GPUI. SQLite is private to it. |
+| `audio` | Planned | The engine thread and the output callback; no GPUI. Kira and CPAL are private to it. |
+| `schema_migrations` | Planned | The shared SQLite migration mechanism only (see [persistence](persistence.md#schema-evolution)) |
+| `signal` (`no_std` DSP kernels) | On demand | Only if a measurement shows the restriction catches what lints and review do not |
+
+Waveform Native is already a model boundary: a separate repository at a
+pinned revision that never depends on Dekzer.
+
+Do not create a shared `domain`, `common`, `core`, `types` or `runtime`
+crate. A type lives with the crate that defines its invariant: frames and
+time with `media_core`, `TrackId` with `library`, physical pixels with
+`ui`. A concept crate named for one concept, such as `musical_time` once the
+audio engine needs beat grids, is an **extension point**.
+
+## Modules
+
+Top-level modules are product features. Inside a feature, three tiers are a
+useful guide, not a mandatory layout:
+
+| Tier | Contains | May depend on |
+| --- | --- | --- |
+| `model` | Entities, domain logic, requests, edits, events | Other models (acyclic), engine crates, shared capabilities |
+| `view` | Reusable rendering of the feature's domain | Models, other views, `ui` |
+| `surface` | What the workspace places: panels, bars, pages | Models, views, `ui`; never another surface |
+
+A small feature stays one file until something else needs its model or
+view (see [feature anatomy](coding-conventions.md#feature-anatomy)). Only
+`workspace` and `app` name surfaces; surfaces reach each other through
+actions.
+
+### Navigation
+
+An address is plain data owned by what it addresses: a library location by
+`catalog`, a folder by `browse`. A surface dispatches an action carrying
+the address (`Reveal(Location)`), and `workspace`, which owns the router,
+chooses the target instance. No feature depends on another feature's
+panel. The action type lives with the address it carries.
+
+### Reactions between models
+
+There is no central coordinator. A reaction lives with the model whose
+state it changes: listening history subscribes to playback; analysis
+subscribes to playback to prioritize the playing track. A reaction changes
+only its own state and never calls an upstream command.
+
+An acyclic model graph keeps dependencies legible but does not by itself
+prevent re-entry or feedback: callbacks and weak handles cross it at
+runtime. GPUI refuses a nested update of an entity that is already being
+updated, reactions reconcile with current state, and tests exercise paths
+where models react to each other. A workflow that genuinely spans owners
+is an explicit command on the owner that starts it.
+
+`app` builds models in dependency order and passes each its handles. That
+set of handles is used only by `app` and `workspace` to construct panels,
+never passed into model code.
+
+### Closed sets are enums
+
+Panel kinds, destinations and settings are known at compile time, so they
+are enums with exhaustive matching, not trait objects found by
+downcasting. A test can then iterate every kind.
+
+## Visibility
+
+- A feature's submodules are private. Its facade file re-exports what other
+  modules may use, so the compiler guarantees only facades are reachable.
+- A facade re-exports only items from inside its own module. No glob
+  imports across features.
+
+## Enforcement
+
+| Guarantee | Mechanism | Status |
+| --- | --- | --- |
+| Engine crates do not depend on GPUI | Cargo dependencies | Exists for the four engine crates |
+| A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia; Planned for Kira, CPAL and SQLite |
+| Only facades are reachable | Private submodules | Planned with the regrouping |
+| No new cycles between features; no surface → surface | A small architecture test over `crate::feature` paths, starting from today's graph | Planned |
+
+The architecture test is a lexical scan: it sees `use` paths and qualified
+paths, including `super`, but not dependencies reached through values,
+macros generating `$crate` paths, or procedural macros. It starts with
+today's graph, cycles included, and tightens as cycles are removed. Crate
+boundaries remain the stronger guarantee.
+
+## Naming and files
+
+- Module names name what they own. `util`, `utils`, `common`, `core`,
+  `types`, `helpers`, `manager`, `service`, `misc` and `shared` are not
+  module names. Do not use `bridge` or `sidecar` in new native names.
+- Use `foo.rs` with a `foo/` directory, not `mod.rs`
+  (`src/store/mod.rs` is the current exception).
+- Larger test suites live in `foo/tests.rs`; small ones may stay inline.
+- About 1,000 lines per file is a prompt to look for separate
+  responsibilities, not a limit.
+- Action namespace, module name and key context agree.
+
+## Composition root
+
+`app` is the only module that knows every feature: the initialization list,
+the typed workspace file composed of each feature's saved state, the undo
+history, the default keymap, window lifecycle and the
+[shutdown order](mechanisms.md#shutdown-order). Deep modules receive the
+profile directory as a value instead of looking it up.
+
+## Extraction policy
+
+Design every module so it could become a crate: its edges point only
+downward. Extract only for a different constraint, a headless consumer, or
+a measured rebuild cost.
+
+## Mistakes to avoid
+
+- Mixing file moves with behavior changes in one commit.
+- Hub crates or a central coordinator for convenience.
+- Changing qualification hooks while splitting binaries, which makes
+  earlier evidence incomparable.
+- Renaming persisted or serialized identifiers for neatness: panel keys,
+  action namespaces, revision scheme names.
