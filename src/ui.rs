@@ -1,6 +1,6 @@
 //! Domain-free interface primitives: appearance and materials, motion,
-//! disclosure, activity, tooltips, facts, value scrubbing, pointer capture
-//! and assets.
+//! disclosure, activity, tooltips, facts, value scrubbing, pointer capture,
+//! the settings registry and assets.
 
 pub(crate) mod activity;
 pub(crate) mod assets;
@@ -10,5 +10,6 @@ pub(crate) mod facts;
 #[cfg(windows)]
 pub(crate) mod pointer_capture;
 pub(crate) mod row_icon_button;
+pub(crate) mod settings;
 pub(crate) mod theme;
 pub(crate) mod tooltips;

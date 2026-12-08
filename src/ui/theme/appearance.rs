@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::settings::{Registry, Section};
+use crate::ui::settings::{Registry, Section};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -613,7 +613,7 @@ pub fn preferences(registry: &mut Registry, cx: &App, saved: impl Fn(&mut App) +
     let write = saved.clone();
     add(
         FINER,
-        crate::workspace::settings::switch(
+        crate::ui::settings::switch(
             "Reduce motion",
             false,
             |cx| requested(cx).motion == Motion::Reduced,

@@ -1915,11 +1915,7 @@ impl Shell {
                     .item(
                         PopupMenuItem::new("Audio Output…").on_click(move |_, w, cx| {
                             let _ = output.update(cx, |s, cx| {
-                                s.open_settings(
-                                    Some(crate::workspace::settings::Section::Audio),
-                                    w,
-                                    cx,
-                                )
+                                s.open_settings(Some(crate::ui::settings::Section::Audio), w, cx)
                             });
                         }),
                     )

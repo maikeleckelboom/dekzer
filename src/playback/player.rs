@@ -136,8 +136,8 @@ impl PlayerGeometry {
 }
 
 /// The playback preferences the player owns.
-pub fn preferences(player: &Entity<Player>, registry: &mut crate::workspace::settings::Registry) {
-    use crate::workspace::settings::{Section, choice, switch};
+pub fn preferences(player: &Entity<Player>, registry: &mut crate::ui::settings::Registry) {
+    use crate::ui::settings::{Section, choice, switch};
     let (read, write) = (player.downgrade(), player.downgrade());
     let timeline = choice(
         "Show As",
