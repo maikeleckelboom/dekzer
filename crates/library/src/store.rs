@@ -127,8 +127,11 @@ pub struct PlaylistOccurrence {
     pub entry: EntryId,
 }
 
-/// Files are compared the way the file system compares them: lexically
-/// normalized and, on Windows, without regard to case.
+/// A path key: the path lexically normalized (`.` and `..` resolved without
+/// touching the file system) and, on Windows, case folded. Equal keys name the
+/// same location in the usual case. They do not prove the same file: links,
+/// junctions, short names and case-sensitive folders can differ. Identity is
+/// decided by [`NativeFile`] and content revisions.
 pub fn path_key(path: &Path) -> String {
     let mut normal = PathBuf::new();
     for c in path.components() {
@@ -148,7 +151,7 @@ pub fn path_key(path: &Path) -> String {
     }
 }
 
-/// Whether two paths name the same file, by [`path_key`].
+/// Whether two paths have the same [`path_key`]. A lexical comparison only.
 pub fn same_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }

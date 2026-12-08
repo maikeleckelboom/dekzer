@@ -328,12 +328,12 @@ pub struct Thumbnail {
     edge: u32,
 }
 
-/// What a picture looks like, in a few bytes: the direction of brightness
-/// changes on a 9 by 8 grid, and its average color. The same artwork
-/// embedded in two recordings, or saved twice at different sizes or
-/// locations, gives matching prints, so a mosaic can show it once. It is
-/// computed from the thumbnail already being decoded, never by reading an
-/// original again.
+/// A perceptual image fingerprint: the direction of brightness changes on a
+/// 9 by 8 grid, and its average color. The same artwork embedded in two audio
+/// files, or saved twice at different sizes or locations, gives matching
+/// prints, so a mosaic can show it once. A match means visually similar, not
+/// identical bytes; nothing durable is keyed by it. It is computed from the
+/// thumbnail already being decoded, never by reading an original again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
     /// One bit per neighboring pair of cells: whether brightness falls

@@ -10,6 +10,9 @@ pub use thumbnails::RgbaPixels;
 
 pub struct Cache(pub(crate) Connection);
 
+/// A file stamp: byte length and modification time. A cheap change hint for
+/// caches, not content evidence. A rewrite that keeps both passes it; anything
+/// durable rechecks a content revision.
 #[derive(Debug, Clone, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     pub bytes: i64,

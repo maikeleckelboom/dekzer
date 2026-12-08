@@ -1,5 +1,9 @@
-//! Bounded evidence for music files. Metadata may be rewritten independently
-//! of audio. Compare encoded payload where its boundaries are recognizable.
+//! Bounded relocation evidence for music files: native file identity, a file
+//! stamp, and 64-bit FNV-1a hashes of a prefix and of payload samples. These
+//! hashes are cheap and not collision resistant. They narrow and corroborate
+//! a relocation; they do not attest to content like a `ContainerRevision`.
+//! Metadata may be rewritten independently of audio, so the payload sample
+//! skips tags where the encoded payload's boundaries are recognizable.
 use crate::cache::Stamp;
 use std::{
     fs,
@@ -11,10 +15,16 @@ use std::{
 pub(super) struct Evidence {
     pub volume: Option<i64>,
     pub index: Option<i64>,
-    /// Prefix digest, used to narrow relocation candidates.
+    /// Prefix hash over the length and the first bytes (64 KiB, or 1 MiB for
+    /// a CUE sheet). Narrows relocation candidates.
     pub digest: i64,
+    /// Payload sample hash: the whole encoded payload when it is at most three
+    /// 8 KiB windows, otherwise its start, middle and end windows.
     pub sample: i64,
-    /// Whole payload or a FLAC stream checksum corroborated by frame samples.
+    /// The sample covers the whole payload, or a FLAC stream checksum is
+    /// present, so a matching sample confirms a relocation without native
+    /// file identity. A CUE sheet's sample is its prefix hash and is always
+    /// treated as strong.
     pub strong: bool,
 }
 
@@ -108,7 +118,7 @@ impl Evidence {
     }
 }
 
-/// Return the byte range and format data that determine the recording.
+/// Return the byte range and format data of the encoded audio payload.
 /// Skip tags by seeking over their declared lengths. Cap header traversal.
 fn payload(file: &mut fs::File, head: &[u8], size: u64) -> Option<(u64, u64, Vec<u8>, bool)> {
     let raw = || Some((0, size, Vec::new(), false));
