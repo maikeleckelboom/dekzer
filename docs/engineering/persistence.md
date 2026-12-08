@@ -250,9 +250,15 @@ upgrade tests and future in-app upgrades all use it.
 - **A complete personal backup** contains the library store, `Library/Artwork/`,
   the analysis store's durable intent and, by default, the workspace file.
   A backup that leaves out analysis products says so.
-- Back up an open store with SQLite's backup API or `VACUUM INTO`, never by
-  copying the files of an open WAL database. Reopen a backup and run
-  `quick_check` before trusting it.
+- **The set must be coherent as a whole.** SQLite's backup API and
+  `VACUUM INTO` make each database consistent on its own, not the profile:
+  without coordination, the library copy could refer to artwork the copy
+  lacks, or the two stores could reflect different moments. Take a complete
+  backup while no process can write either store or `Library/Artwork/`,
+  using the same exclusive admission as upgrades. Then verify that every
+  artwork file the library copy refers to is present with its digest.
+- Never copy the files of an open WAL database. Reopen each copied store and
+  run `quick_check` before trusting the set.
 - Restore a complete set with the stores closed, and remove stale `-wal`
   and `-shm` files.
 - Automatic backups and rotation are **On demand** until in-app upgrades
