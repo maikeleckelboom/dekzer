@@ -60,14 +60,19 @@ one string literal in the named file. Times are wall seconds, single
 samples, serial, on a Ryzen 7 8845HS with 32 GiB under Windows 11. Results
 and raw reports are kept with the mission evidence outside the repository.
 
-| Scenario | Command after the edit | Before the refactor (`a85e47d`, Rust 1.99.1) |
-| --- | --- | ---: |
-| No change | `cargo check --locked` | 1.0 |
-| Interface edit, development player | `cargo build --locked --bin dekzer` | 12.6 |
-| Library edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <store test>` | 23.4 + 1.1 |
-| Audio edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <audio test>` | 15.9 + 0.9 |
-| Interface edit, production player | `cargo build --locked --release --bin dekzer` | 122.1 |
-| Workspace suite, warm (compile + run) | `cargo test --workspace --locked` | 0.9 + 22.6 |
+| Scenario | Command after the edit | Before the refactor (`a85e47d`, Rust 1.99.1) | After mission 1 (Rust 1.100.1) |
+| --- | --- | ---: | ---: |
+| No change | `cargo check --locked` | 1.0 | 0.9–1.1 |
+| Interface edit, development player | `cargo build --locked --bin dekzer` | 12.6 | 12.4–17.4 |
+| Library edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <store test>` | 23.4 + 1.1 | 20.1–22.5 + 1.1 |
+| Audio edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <audio test>` | 15.9 + 0.9 | 17.7–18.4 + 1.0 |
+| Interface edit, production player | `cargo build --locked --release --bin dekzer` | 122.1 | 81.6–111.1 |
+| Workspace suite, warm (compile + run) | `cargo test --workspace --locked` | 0.9 + 22.6 | 0.9 + 22.0–22.8 |
+
+Repeated runs vary by about two seconds on this machine. An interface
+edit spends roughly 7 s in the front end, 3 s in code generation and 4.5 s
+linking the player (Cargo `--timings`), equally before and after the
+library and executables were separated and the toolchain upgraded.
 
 At `a85e47d` the application was a binary crate, so its focused tests used
 `--bin dekzer` in place of `--lib`. When code moves, update the scenario's
