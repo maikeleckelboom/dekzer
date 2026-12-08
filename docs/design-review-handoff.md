@@ -323,7 +323,7 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
-- A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a schema version and a conversion of existing profiles.
+- A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a numbered schema migration.
 
 - The unified shell reran the dock, region and divider journeys and corrected them for the integrated headers. Its [handoff](unified-shell.md#handoff) records the results.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.

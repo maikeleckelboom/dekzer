@@ -68,7 +68,7 @@ External automatic fronts require complete name coverage and exactly one associa
 
 A catalog TrackId resolves through its current track and has priority over the locator. A locator can discover a catalog identity for a track without an ID. A registered disc supplies the catalog artwork owner. A detached track can use the authored program or tagged disc observed by the Files browser or a bounded inspection of its anchor folder. This also applies after adding the track to a playlist. An album row alone supplies no registered ownership. Broader release packaging requires established release membership, and a folder shared by several editions supplies no automatic packaging. The external source of a CUE chapter never grants sidecar access.
 
-Schema 9 reserves the retired `albums.cover` column. Remove it with the next necessary schema revision.
+The clean library baseline has no cover column on `discs`; artwork choices live in the artwork owner tables.
 
 Visible covers use a bounded, cached name lookup per group and listing. The lookup retains front suggestions and locations with cover or role edits. It reads no image bytes for ordinary suggestions until a candidate needs pixels. Only cover-related corrections and displayed candidates require verification. Media refresh reruns discovery. A committed artwork edit invalidates the displayed cover lookups, including identity compositions and the player's Windows media metadata.
 

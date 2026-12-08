@@ -49,7 +49,7 @@ The headless commands and paged Rust interfaces are the entry points for an anal
 
 ## Profile ownership
 
-The library schema is 9 and the separate analysis schema is 4. Persistent musical markers and authored booklet ordering use the catalog. An explicit schema-8 profile copy preserves its catalog namespace, verified revisions and schema-3 analysis journal. Analysis schema 3 records dependency manifests and refuses older analysis stores. Engine upgrades within that schema preserve historical results while explicit retry can fulfill the same sealed track with current evidence. Opening an incompatible database fails before changing it. Personal-profile conversion and activation each require explicit owner approval. The first explicit rescan of the converted profile establishes revision evidence for sources that match its historical catalog observations. The runbook covers the schema-6 rollback executable, full backup, separate destination, custom settings, and validation before and after that rescan. [Personal-profile conversion](persistent-library.md#personal-profile-conversion)
+The library and analysis stores each evolve through their own numbered migration chain from a clean `0001_initial.sql`. Persistent musical markers and authored booklet ordering use the catalog, and analysis rows are namespaced by its `catalog_identity`. Opening an incompatible database fails before changing it, and stores from before the clean baseline are refused unchanged. [Persistence](engineering/persistence.md)
 
 ## Acceptance evidence
 

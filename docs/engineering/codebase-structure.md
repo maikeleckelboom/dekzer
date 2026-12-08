@@ -82,7 +82,6 @@ dekzer/
 │  │                         worker, CUE programs, listening history, identities,
 │  │                         schema and migrations/
 │  ├─ schema_migrations/     Exists: the migration runner shared by both stores
-│  ├─ profile_conversion/    Exists: the one-time historical profile converter
 │  └─ audio/                 Exists: transport engine and the queue it plays, output
 │                            backend and callback, routing, clock, scrub, capture,
 │                            signal levels, verified source readers
@@ -95,7 +94,6 @@ dekzer/
 | `library` (`library-core`) | Exists | Storage integrity and schema ownership; tests that should not link GPUI. SQLite is private to it. |
 | `audio` (`audio-core`) | Exists | The engine thread and the output callback; no GPUI. Kira and CPAL are private to it. The engine owns the queue it plays, so the queue and its edits live here too. |
 | `schema_migrations` | Exists | The shared SQLite migration mechanism only (see [persistence](persistence.md#schema-evolution)) |
-| `profile_conversion` | Exists | The one-time historical conversion; nothing depends on it, so it leaves with the archive (see [persistence](persistence.md#the-historical-conversion)) |
 | `signal` (`no_std` DSP kernels) | On demand | Only if a measurement shows the restriction catches what lints and review do not |
 
 Waveform Native is already a model boundary: a separate repository at a

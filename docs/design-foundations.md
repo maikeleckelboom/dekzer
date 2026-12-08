@@ -199,7 +199,7 @@ Inspect the earlier Tracks and Releases presentation refinements and the player 
 
 ### Deferred work
 
-Unattended analysis policy and additional engine resource capabilities remain future research. Personal-profile conversion and release each require separate approval. [Analysis capabilities](musical-analysis.md#static-adapters)
+Unattended analysis policy and additional engine resource capabilities remain future research. Release requires separate approval. [Analysis capabilities](musical-analysis.md#static-adapters)
 
 ## Qualification
 

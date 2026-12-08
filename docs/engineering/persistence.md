@@ -111,69 +111,31 @@ evolves only through numbered migrations inside them.
   Track keys and is validated lazily by
   [admission](mechanisms.md#analysis-admission-and-publication). The
   library never refers to analysis.
-- **`catalog_identity` is the library's identity, not its schema's.** The
-  conversion preserves it, so retained products and requests stay valid.
+- **`catalog_identity` is the library's identity, not its schema's.** A
+  copy, backup or upgrade preserves it, so retained products and requests
+  stay valid.
 - **Compatibility paths leave the runtime**: the workspace key rename, the
   identity adoption, the analysis v3 path and the cache's in-place
   `ALTER TABLE`. Each is removed in the change that makes it unnecessary.
 
-### Isolation from historical builds
+### Historical profiles
 
-Historical builds check only `user_version`, and they still share
-`workspace-v1.json` and could reach assets. New file names protect database
-discovery, not the whole profile. Therefore:
+**Accepted.** Dekzer starts from a fresh profile. The owner decided not to
+convert the historical development profile (issue #124), so the clean
+generation holds no data from historical stores, and `0001_initial.sql`
+stays refinable until a retained profile applies it.
 
-- **Historical and converted profiles stay in separate directories.** The
-  converter writes a new profile and never modifies the original.
-- **Each executable runs only against its matching profile.** Rollback uses
-  the preserved historical executable with the original profile.
-
-### The historical conversion
-
-**Exists**:
-[`crates/profile_conversion`](../../crates/profile_conversion/src/lib.rs),
-the `dekzer-convert-profile` executable. A one-time tool, outside the
-permanent runtime and the production CLI.
-
-- It reads a closed, stable copy of a historical profile. A copy is stable
-  only if no process had the stores open and every `-wal` file was copied
-  with its database, or if it was produced by SQLite's backup API and
-  verified.
-- It writes the new profile through the new stores' own migration runner,
-  preserving all personal data, durable intent, `catalog_identity`, artwork
-  bytes (verified by digest) and compatible analysis products.
-- It proves preservation with `verify_personal`, independently of table
-  layout.
-- It is written in Rust, in a workspace member the application does not
-  depend on, and accepts only the schemas actually found in retained
-  profiles: library 8 or 9, identity store 2, analysis `DKAN` 3 or 4.
-- It stages each store with SQLite's backup API and checks integrity and
-  foreign keys, normalizes the staging copies by the recorded rules (the
-  digest of an image that had none, workspace cover choices not yet
-  adopted, the `dekzer.locations` panel key, analysis jobs failed for
-  storage without a recorded denial), creates the new stores
-  through their chains, copies rows by shared columns, lets the new
-  triggers rebuild derived projections and requires them to equal the
-  historical ones, and compares the canonical views before and after.
-  Its report lists every view digest, rule and copied file.
-
-```powershell
-cargo run --locked --release -p profile-conversion -- <closed historical profile> <new profile> --report <report.json>
-```
-
-Two separate gates:
-
-1. **Engineering qualification** on synthetic and fixture profiles,
-   including mutation tests that `verify_personal` must catch. This needs no
-   personal data and unblocks the rest of the refactor.
-2. **Owner authorization** to convert the actual profile, and separately to
-   activate the result.
-
-Afterward the converter, its revision, locked dependencies, fixtures,
-instructions and qualification evidence are archived in a reproducible
-bundle outside the checkout, and the crate is removed. The Python tool and
-the historical procedure it served are already gone; they remain at the
-mission's base revision.
+- **Historical stores are refused unchanged.** Their file names and
+  `application_id`s differ from the clean generation's, so no new build
+  opens them.
+- **Historical and new profiles stay in separate directories.** Historical
+  builds check only `user_version` and still read `workspace-v1.json`, so
+  each executable runs only against a profile it created.
+- **The converter is archived, not maintained.** The one-time
+  `profile-conversion` crate left the workspace with its fixtures. It was
+  never run on personal data and is not qualified. Its source, a Git
+  bundle of the revision it builds at, and its limitations are in
+  `dekzer-mission-evidence/architecture-refactor/profile-conversion-archive/`.
 
 ## Schema evolution
 
@@ -195,8 +157,7 @@ depends on `analysis`, and neither should own the other's schema mechanics.
 It holds only the shared SQLite mechanism: inspecting identity and version,
 applying a list of steps, `schema_history`, and the rebuild procedure. Each
 store owns its schema, migrations, invariants and preservation
-requirements, including its part of the verification; the converter
-combines both.
+requirements, including its part of the verification.
 
 Migration files use a four-digit number and a snake_case description. The
 number is the schema version. SQL is the default; a Rust step is used only
@@ -256,14 +217,14 @@ durable-intent datum: Favorites, ratings, playlists with entries in
 `playlist_id, position, id` order, listening occurrences, registered roots,
 referenced Track and file identities, authored identities and artwork
 digests, cue points, booklet order, `catalog_identity`, and analysis
-requests and policies. It compares meaning, not rows. The conversion,
-upgrade tests and future in-app upgrades all use it.
+requests and policies. It compares meaning, not rows. Upgrade tests and
+future in-app upgrades use it.
 
 ## Upgrades by phase
 
 | | Before public distribution | After it |
 | --- | --- | --- |
-| Historical store | Refused unchanged; only the archived converter reads it | Same |
+| Historical store | Refused unchanged | Same |
 | Older new-generation store | Refused unchanged; upgraded on a copy with the owner's approval | Back up, upgrade, verify, then open |
 | Newer store | Refused unchanged | Refused, naming the version that wrote it |
 
@@ -324,16 +285,8 @@ upgrade tests and future in-app upgrades all use it.
 | --- | --- |
 | Refusing an older, newer, foreign or historical store leaves its bytes unchanged, per store | With the baseline |
 | A fresh store equals the declared schema | With the baseline |
-| Mutation fixtures prove `verify_personal` catches lost values and occurrences | Before the conversion |
-| The converter preserves everything on synthetic and fixture profiles | Engineering gate |
-| The owner's conversion passes `verify_personal`, integrity and foreign key checks | Owner gate |
+| Mutation fixtures prove `verify_personal` catches lost values and occurrences | With the baseline |
 | Applied migrations match the digest list; fixtures upgrade to a store equal to a fresh one | From `0002` |
-
-## Open question
-
-Which historical schemas the retained profiles contain. The converter
-refuses any other schema without writing; a read-only inspection, with the
-owner's approval to read the profile, confirms it before the conversion.
 
 ## Mistakes to avoid
 
@@ -347,4 +300,4 @@ owner's approval to read the profile, confirms it before the conversion.
   products.
 - Truncating index rows that personal data references.
 - Letting a dependency upgrade change output without changing a key.
-- Pointing a historical executable at a converted profile.
+- Pointing a historical executable at a new-generation profile.

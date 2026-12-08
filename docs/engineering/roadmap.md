@@ -30,15 +30,16 @@ conventional. No new patterns are needed.
 | 2a. Engine dependency cuts | `store/` and `audio/` import no interface module; `TrackId`, entry and occurrence identities, typed seeks; the Track interval reader in Media Core; SQL and image decoding with their owners | No engine module imports an interface module |
 | 2b. Feature regrouping | Features moved toward the [target tree](codebase-structure.md#target-tree), one per commit | The declared feature graph is acyclic |
 | 3. Headless engines | `crates/library` and `crates/audio`, moved with their tests; SQLite, Kira and CPAL private to them | Both build and test without GPUI; the application manifest lists none of them |
-| 4. Persistence | Database review against measured workloads; `schema_migrations`; clean `0001_initial.sql` per store; `verify_personal`; the historical converter ([persistence](persistence.md#the-clean-baseline)) | Fresh profiles come from the chains; historical stores are refused unchanged; the converter passes engineering qualification; the application manifest no longer lists `rusqlite` |
+| 4. Persistence | Database review against measured workloads; `schema_migrations`; clean `0001_initial.sql` per store; `verify_personal` ([persistence](persistence.md#the-clean-baseline)) | Fresh profiles come from the chains; historical stores are refused unchanged; the application manifest no longer lists `rusqlite` |
 | 5. Qualification | The integration gate at the final revision, compared with mission 1; superseded code and documents removed | All engineering acceptance criteria hold |
 
-Converting the owner's profile, and activating the result, each need
-explicit owner authorization. Neither blocks the engineering work.
+The owner chose a fresh profile over converting the historical one (issue
+#124), so the converter that mission 4 built is archived outside the
+checkout ([persistence](persistence.md#historical-profiles)).
 
 ```
 1 ─► 2a ─┬─► 3 library ─► 4 library baseline ─┐
-         └─► 3 audio                          ├─► 4 converter ─► 5
+         └─► 3 audio                          ├─► 5
 1 ─────────► 4 analysis baseline ─────────────┘
 ```
 
@@ -99,7 +100,7 @@ needs them, verifying against the source at that time.
 | Acyclic imports prove no re-entry | Callbacks cross the graph at runtime |
 | Resetting the workspace on a version mismatch | Silently loses settings |
 | Disabling foreign keys for all migrations | Only declared rebuilds do |
-| A `profile upgrade` command in the production CLI | The conversion is one-time and archived |
+| A `profile upgrade` command in the production CLI | Historical profiles are not converted; new-generation stores upgrade through the runner |
 | Rebuilding the analysis store when its migration fails | It holds durable intent |
 | Invalidating all analysis on any dependency change | Keys name output semantics, checked by golden tests |
 | Deleting unknown files in the cache directory | Reclaim only recognized files |
