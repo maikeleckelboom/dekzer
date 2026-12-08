@@ -305,7 +305,7 @@ fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_marke
         assert_ne!(a.library_id, b.library_id);
         let stale = Program::resolve(&a, DiscContext::Selected, None)?;
         let i = stale.index(&a).unwrap();
-        assert!(stale.full_cd);
+        assert!(stale.resolved_program);
         assert_eq!(stale.segments[i].track.library_id, a.library_id);
         assert!(store.program_markers(&stale, &|| true)?.segments[i].is_none());
         let live = Program::resolve(&b, DiscContext::Selected, None)?;

@@ -50,12 +50,12 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
         return Ok(Vec::new());
     }
     let (path, name) = store.root_location(reg.root)?;
-    let Some(mut album) = store.tree_album(reg.album)? else {
+    let Some(mut disc_row) = store.tree_disc(reg.disc)? else {
         return Ok(Vec::new());
     };
-    album.folder = path.join(&album.folder);
-    let home = album.folder.clone();
-    let id = DiscId::Library(reg.album);
+    disc_row.folder = path.join(&disc_row.folder);
+    let home = disc_row.folder.clone();
+    let id = DiscRef::Library(reg.disc);
     let mut lineage = Vec::new();
     if root.is_none() {
         lineage.push(Node {
@@ -71,7 +71,7 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
     }
     let mut container = home.as_path();
     let mut program = None;
-    // A numbered CD directory can be replaced by its authored release in
+    // A numbered disc directory can be replaced by its authored release in
     // the parent's branch. Use the ordinary branch projection to confirm it.
     if reg.release.is_some() {
         let mut candidates = vec![home.as_path()];
@@ -113,11 +113,11 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
             return Ok(Vec::new());
         };
         lineage.extend(folders);
-        if album.authored
+        if disc_row.authored
             || crate::release::disc_folder(&library_core::library::folder_name(&home)).is_some()
         {
-            album.release = None;
-            program = Some(Arc::new(Disc::from_album(album)));
+            disc_row.release = None;
+            program = Some(Arc::new(Disc::from_row(disc_row)));
         }
     }
     if let Some(disc) = &program {

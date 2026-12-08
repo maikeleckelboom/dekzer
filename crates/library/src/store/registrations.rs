@@ -52,7 +52,7 @@ fn insert(tx: &Transaction, path: &Path, saved: Option<&Registration>) -> Result
     let id = tx.last_insert_rowid();
     if saved.is_some() {
         // Keep stable IDs even if the session closes before the rescan.
-        for table in ["tracks", "files", "albums"] {
+        for table in ["tracks", "files", "discs"] {
             tx.execute(
                 &format!("DELETE FROM temp.retired_{table} WHERE root=?1"),
                 [id],
@@ -127,17 +127,17 @@ impl Store {
                           CREATE TEMP TABLE IF NOT EXISTS retired_owners(owner INTEGER PRIMARY KEY,root INTEGER NOT NULL);
                           CREATE TEMP TABLE IF NOT EXISTS retired_tracks(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);
                           CREATE TEMP TABLE IF NOT EXISTS retired_files(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);
-                          CREATE TEMP TABLE IF NOT EXISTS retired_albums(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);")?;
+                          CREATE TEMP TABLE IF NOT EXISTS retired_discs(id INTEGER PRIMARY KEY,root INTEGER NOT NULL);")?;
         tx.execute(
             "INSERT OR REPLACE INTO retired_roots SELECT id,path_key FROM roots WHERE id=?1",
             [id],
         )?;
         tx.execute("INSERT OR REPLACE INTO retired_owners SELECT id,root_id FROM artwork_owners WHERE root_id=?1",[id])?;
-        for table in ["tracks", "files", "albums"] {
+        for table in ["tracks", "files", "discs"] {
             tx.execute(&format!("INSERT OR REPLACE INTO temp.retired_{table} SELECT id,root_id FROM {table} WHERE root_id=?1"),[id])?;
         }
         tx.execute(
-            "DELETE FROM release_discs WHERE album_id IN (SELECT id FROM albums WHERE root_id=?1)",
+            "DELETE FROM release_discs WHERE disc_id IN (SELECT id FROM discs WHERE root_id=?1)",
             [id],
         )?;
         tx.execute("DELETE FROM roots WHERE id=?1", [id])?;
@@ -170,7 +170,7 @@ impl Store {
                 .iter()
                 .any(|live| inside(live, &old) || inside(&old, live))
             {
-                for table in ["tracks", "files", "albums"] {
+                for table in ["tracks", "files", "discs"] {
                     tx.execute(
                         &format!("DELETE FROM temp.retired_{table} WHERE root=?1"),
                         [id],
@@ -188,8 +188,8 @@ impl Store {
                    (SELECT owner FROM artwork_edits UNION SELECT owner FROM artwork_booklet_order));
              DELETE FROM files WHERE root_id IS NULL AND id IN (SELECT id FROM retired_files)
                 AND id NOT IN (SELECT anchor FROM tracks UNION SELECT source FROM tracks);
-             DELETE FROM albums WHERE root_id IS NULL AND id IN (SELECT id FROM retired_albums)
-                AND id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL);")?;
+             DELETE FROM discs WHERE root_id IS NULL AND id IN (SELECT id FROM retired_discs)
+                AND id NOT IN (SELECT disc_id FROM tracks WHERE disc_id IS NOT NULL);")?;
         tx.commit()?;
         Ok(())
     }

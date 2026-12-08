@@ -12,7 +12,7 @@ CREATE TEMP VIEW dependency_blocks AS
         WHERE p.state IN ('failed','unavailable','outdated') ORDER BY CASE p.state WHEN 'outdated' THEN 0 WHEN 'unavailable' THEN 1 ELSE 2 END,p.id LIMIT 1
     ) AS cause FROM jobs j;
 CREATE TEMP VIEW member_status AS
-    SELECT m.request,m.recording,m.job,r.product,m.job IS NOT NULL AS bound,
+    SELECT m.request,m.track,m.job,r.product,m.job IS NOT NULL AS bound,
       CASE
         WHEN retry.request IS NOT NULL AND (a.id IS NULL OR j.state='outdated') THEN
           CASE WHEN r.resolution_error IS NOT NULL THEN 'failed' WHEN r.control='paused' THEN 'paused' ELSE 'resolving' END

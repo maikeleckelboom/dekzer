@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     cache::Stamp,
     library::Track,
-    listening::{End, Occurrence, Recording},
+    listening::{End, Evidence, Occurrence},
     store::{Order, Query},
 };
 use std::{path::Path, sync::Arc, time::Instant};
@@ -40,7 +40,7 @@ fn local_daylight_saving_boundaries() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::memory();
         let at = boundary - 10 * SECOND;
-        let mut occurrence = Occurrence::new(recording(&dir.path().join("transition.wav"), ""), at);
+        let mut occurrence = Occurrence::new(evidence(&dir.path().join("transition.wav"), ""), at);
         credit(&mut s, &mut occurrence, Some(30.), at, 20);
         let stats = s
             .statistics_in(&chrono::Local, next, Period::Week, true)
@@ -50,11 +50,11 @@ fn local_daylight_saving_boundaries() {
     }
 }
 
-fn recording(path: &Path, artist: &str) -> Recording {
+fn evidence(path: &Path, artist: &str) -> Evidence {
     std::fs::write(path, b"fixture recording bytes").unwrap();
     let mut track = Track::file(path.into());
     track.artist = artist.into();
-    Recording {
+    Evidence {
         track: Arc::new(track),
         source: Stamp::read(path),
         sheet: None,
@@ -85,7 +85,7 @@ fn recent(s: &Store) -> Vec<TrackId> {
 #[test]
 fn listening_qualification_and_removal_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
-    let audio = recording(&dir.path().join("study.wav"), "Ensemble");
+    let audio = evidence(&dir.path().join("study.wav"), "Ensemble");
     let start = 1700000000 * SECOND;
     let mut s = Store::memory();
     let mut first = Occurrence::new(audio.clone(), start);
@@ -121,7 +121,7 @@ fn listening_qualification_and_removal_are_idempotent() {
 #[test]
 fn listen_splits_credit_at_local_midnight_and_counts_in_qualification_period() {
     let dir = tempfile::tempdir().unwrap();
-    let audio = recording(&dir.path().join("mix.wav"), "Artist");
+    let audio = evidence(&dir.path().join("mix.wav"), "Artist");
     let today = NaiveDate::from_ymd_opt(2026, 3, 29).unwrap();
     let zone = chrono::FixedOffset::east_opt(5 * 3600 + 45 * 60).unwrap();
     let edge = midnight(&zone, today - Days::new(6));
@@ -156,7 +156,7 @@ fn listen_splits_credit_at_local_midnight_and_counts_in_qualification_period() {
 fn recovered_occurrences_keep_the_last_committed_checkpoint_and_catalog_data() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(crate::schema::FILE_NAME);
-    let audio = recording(&dir.path().join("disc.wav"), "");
+    let audio = evidence(&dir.path().join("disc.wav"), "");
     let mut s = Store::open(&path).unwrap();
     let start = 1700000000 * SECOND;
     let mut occurrence = Occurrence::new(audio.clone(), start);
@@ -231,7 +231,7 @@ fn listening_writer_recovers_from_delayed_sqlite_checkpoint() {
         .db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
-    let mut occurrence = Occurrence::new(recording(&dir.path().join("held.wav"), ""), 0);
+    let mut occurrence = Occurrence::new(evidence(&dir.path().join("held.wav"), ""), 0);
     writer.save(occurrence.credit(None, 0, SECOND).unwrap());
     writer.save(occurrence.finish(SECOND, End::Stopped));
     std::thread::sleep(std::time::Duration::from_millis(150));
@@ -261,7 +261,7 @@ fn listening_writer_retains_ordered_checkpoints_after_a_write_error() {
          BEGIN SELECT RAISE(ABORT, 'qualification write error'); END;",
         )
         .unwrap();
-    let mut occurrence = Occurrence::new(recording(&dir.path().join("retry.wav"), ""), 0);
+    let mut occurrence = Occurrence::new(evidence(&dir.path().join("retry.wav"), ""), 0);
     writer.save(occurrence.credit(Some(2.), 0, SECOND).unwrap());
     writer.save(occurrence.finish(SECOND, End::Stopped));
     assert!(
@@ -304,7 +304,7 @@ fn competing_writer_bounds_pending_work_and_recovers_in_order() {
             .contains("not yet saved")
     );
 
-    let track = recording(&dir.path().join("buffered.wav"), "");
+    let track = evidence(&dir.path().join("buffered.wav"), "");
     let mut first = Occurrence::new(track.clone(), 0);
     let first_checkpoint = first.credit(Some(2.), 0, SECOND).unwrap();
     assert!(writer.save(first_checkpoint));
@@ -382,7 +382,7 @@ fn authored_release_survives_detachment_retagging_and_reattachment() {
     let other = authored("Other edition", 3, "Live set (CD2)");
     let track = |sheet: &Path| {
         let t = Arc::new(crate::cue::read(sheet).unwrap().remove(0));
-        Recording {
+        Evidence {
             source: Stamp::read(&t.source),
             sheet: Stamp::read(sheet),
             source_object: None,
@@ -455,7 +455,7 @@ fn authored_release_survives_detachment_retagging_and_reattachment() {
 fn first_checkpoint_can_follow_an_already_verified_move() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("before.wav");
-    let mut recorded = recording(&source, "Quartet");
+    let mut recorded = evidence(&source, "Quartet");
     recorded.source_object = crate::store::NativeFile::of(&std::fs::File::open(&source).unwrap());
     assert!(recorded.source_object.is_some());
     let mut s = Store::memory();
@@ -616,7 +616,7 @@ fn listening_scale() {
     assert_eq!(blocking(all).unwrap().totals.plays, 1_000_000);
     println!("Concurrent all-time statistics {:.1} ms", elapsed(start));
     let start = Instant::now();
-    let mut occurrence = Occurrence::new(recording(&dir.path().join("new.wav"), ""), base);
+    let mut occurrence = Occurrence::new(evidence(&dir.path().join("new.wav"), ""), base);
     credit(&mut s, &mut occurrence, None, base, 31);
     println!(
         "New unindexed recording and qualifying checkpoint {:.1} ms",

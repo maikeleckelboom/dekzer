@@ -10,9 +10,9 @@ pub const SELECTION_LIMIT: usize = 4096;
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     Track(i64),
-    /// Half-open source-rate frames relative to this logical recording.
+    /// Half-open source-rate frames relative to this Track.
     Region {
-        recording: i64,
+        track: i64,
         first: u64,
         end: u64,
     },
@@ -45,16 +45,16 @@ impl Scope {
         }
         Ok(())
     }
-    fn admits(&self, recording: i64) -> bool {
+    fn admits(&self, track: i64) -> bool {
         match self {
-            Self::Track(id) | Self::Region { recording: id, .. } => *id == recording,
-            Self::Selection(ids) => ids.binary_search(&recording).is_ok(),
+            Self::Track(id) | Self::Region { track: id, .. } => *id == track,
+            Self::Selection(ids) => ids.binary_search(&track).is_ok(),
             _ => true,
         }
     }
     pub(crate) fn explicit_tracks(&self) -> Option<&[i64]> {
         match self {
-            Self::Track(id) | Self::Region { recording: id, .. } => Some(std::slice::from_ref(id)),
+            Self::Track(id) | Self::Region { track: id, .. } => Some(std::slice::from_ref(id)),
             Self::Selection(ids) => Some(ids),
             _ => None,
         }
@@ -86,13 +86,13 @@ pub struct RequestInfo {
 
 pub enum ResolvedMember {
     Bound(Member),
-    Unavailable { recording: i64, detail: String },
-    Outdated { recording: i64, detail: String },
-    Failed { recording: i64, detail: String },
+    Unavailable { track: i64, detail: String },
+    Outdated { track: i64, detail: String },
+    Failed { track: i64, detail: String },
 }
 
 struct Binding<'a> {
-    recording: i64,
+    track: i64,
     job: Option<i64>,
     state: Option<&'static str>,
     detail: Option<&'a str>,
@@ -105,12 +105,12 @@ impl ResolvedMember {
         request: &RequestInfo,
         policy: &dyn crate::LibraryMembership,
     ) -> Result<Binding<'_>> {
-        let (recording, state, detail) = match self {
+        let (track, state, detail) = match self {
             Self::Bound(m) => {
                 if !policy.admits(
                     crate::TrackKey {
                         catalog: request.catalog,
-                        track: m.recording,
+                        track: m.track,
                     },
                     &m.target,
                     match &request.scope {
@@ -119,29 +119,29 @@ impl ResolvedMember {
                     },
                 )? {
                     return Ok(Binding {
-                        recording: m.recording,
+                        track: m.track,
                         job: None,
                         state: Some("unavailable"),
                         detail: Some("Register this track in the Library to prepare it"),
                     });
                 }
                 return Ok(Binding {
-                    recording: m.recording,
+                    track: m.track,
                     job: Some(store::job(tx, &m.target, output)?),
                     state: None,
                     detail: None,
                 });
             }
-            Self::Unavailable { recording, detail } => (*recording, "unavailable", detail),
-            Self::Outdated { recording, detail } => (*recording, "outdated", detail),
-            Self::Failed { recording, detail } => (*recording, "failed", detail),
+            Self::Unavailable { track, detail } => (*track, "unavailable", detail),
+            Self::Outdated { track, detail } => (*track, "outdated", detail),
+            Self::Failed { track, detail } => (*track, "failed", detail),
         };
         ensure!(
             !detail.is_empty() && detail.len() <= 4096,
             "Invalid source binding diagnostic"
         );
         Ok(Binding {
-            recording,
+            track,
             job: None,
             state: Some(state),
             detail: Some(detail),
@@ -236,22 +236,22 @@ fn append_bindings<'a>(
         for index in 0..count {
             let item = bind(index, &r)?;
             ensure!(
-                r.scope.admits(item.recording),
+                r.scope.admits(item.track),
                 "Track falls outside the explicit selection"
             );
             if id == leader
                 && item.job.is_some()
                 && !tx
-                    .prepare_cached("SELECT 1 FROM members WHERE request=? AND recording=?")?
-                    .exists(params![id.0, item.recording])?
+                    .prepare_cached("SELECT 1 FROM members WHERE request=? AND track=?")?
+                    .exists(params![id.0, item.track])?
             {
-                added.push(item.recording);
+                added.push(item.track);
             }
-            let changed=tx.prepare_cached("INSERT INTO members(request,recording,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
-                ON CONFLICT(request,recording) DO UPDATE SET recording=excluded.recording
+            let changed=tx.prepare_cached("INSERT INTO members(request,track,job,binding_state,binding_detail) VALUES(?,?,?,?,?)
+                ON CONFLICT(request,track) DO UPDATE SET track=excluded.track
                 WHERE members.job IS excluded.job AND members.binding_state IS excluded.binding_state
                   AND members.binding_detail IS excluded.binding_detail")?
-                .execute(params![r.id.0,item.recording,item.job,item.state,item.detail])?;
+                .execute(params![r.id.0,item.track,item.job,item.state,item.detail])?;
             ensure!(
                 changed == 1,
                 "Conflicting track observations in one snapshot"
@@ -266,11 +266,11 @@ fn append_bindings<'a>(
         let mut complete = tx.prepare_cached(
             "SELECT NOT EXISTS(SELECT 1 FROM members m JOIN requests r ON r.id=m.request
                 LEFT JOIN artifacts a ON a.job=m.job AND a.product=r.product
-                WHERE m.recording=?2 AND a.id IS NULL AND m.request IN (
+                WHERE m.track=?2 AND a.id IS NULL AND m.request IN (
                     SELECT request FROM request_batches WHERE batch=?1 UNION SELECT ?1))",
         )?;
-        for recording in added {
-            if complete.query_row(params![leader.0, recording], |r| r.get::<_, bool>(0))? {
+        for track in added {
+            if complete.query_row(params![leader.0, track], |r| r.get::<_, bool>(0))? {
                 reused += 1;
             }
         }
@@ -402,7 +402,7 @@ impl Coordinator {
             let pending = tx
                 .query_row(
                     "SELECT t.request FROM track_requests t JOIN requests r ON r.id=t.request
-                WHERE t.catalog=?1 AND t.recording=?2 AND t.rank<=2 AND r.scope=?5 AND (?4 OR t.product=?3)
+                WHERE t.catalog=?1 AND t.track=?2 AND t.rank<=2 AND r.scope=?5 AND (?4 OR t.product=?3)
                   AND ?4 = EXISTS(SELECT 1 FROM request_batches b WHERE b.request=t.request)
                 ORDER BY t.rank,t.request DESC LIMIT 1",
                     params![catalog, track, products[0] as i64, products.len() > 1,stored],
@@ -559,10 +559,10 @@ impl Coordinator {
             .collect::<Result<Vec<_>>>()?;
         let mut manifests = crate::previews::CatalogManifests::new(&tx)?;
         let mut ready = Vec::new();
-        for (recording, observation) in observations {
+        for (track, observation) in observations {
             if !self.inner().membership.contains(crate::TrackKey {
                 catalog: request.catalog,
-                track: *recording,
+                track: *track,
             })? {
                 continue;
             }
@@ -584,7 +584,7 @@ impl Coordinator {
                 }
             }
             if jobs.len() == products.len() {
-                ready.push((*recording, jobs));
+                ready.push((*track, jobs));
             }
         }
         drop(manifests);
@@ -594,14 +594,14 @@ impl Coordinator {
         }
         append_bindings(&tx, submission, ready.len(), |index, r| {
             let output = r.output;
-            let (recording, jobs) = &ready[index];
+            let (track, jobs) = &ready[index];
             let job = jobs
                 .iter()
                 .find(|(p, _)| *p == output)
                 .context("Workload products changed")?
                 .1;
             Ok(Binding {
-                recording: *recording,
+                track: *track,
                 job: Some(job),
                 state: None,
                 detail: None,
@@ -609,7 +609,7 @@ impl Coordinator {
         })?;
         tx.commit()?;
         self.inner().notify();
-        Ok(ready.into_iter().map(|(recording, _)| recording).collect())
+        Ok(ready.into_iter().map(|(track, _)| track).collect())
     }
 
     /// Report the size of a scope's catalog snapshot before its pages arrive,
@@ -668,7 +668,7 @@ impl Coordinator {
     }
 
     /// Refresh unresolved members and replace an obsolete binding on explicit retry.
-    /// The catalog adapter rechecks the recording identity and chapter binding.
+    /// The catalog adapter rechecks the Track identity and chapter binding.
     pub fn reconcile_page(
         &self,
         id: RequestId,
@@ -709,22 +709,26 @@ impl Coordinator {
         for member in members {
             // Read eligibility before registering a newly observed path. A bind
             // can requeue the very unavailable job we are trying to reconcile.
-            let recording = match member {
-                ResolvedMember::Bound(m) => m.recording,
-                ResolvedMember::Failed { recording, .. }
-                | ResolvedMember::Unavailable { recording, .. }
-                | ResolvedMember::Outdated { recording, .. } => *recording,
+            let track = match member {
+                ResolvedMember::Bound(m) => m.track,
+                ResolvedMember::Failed { track, .. }
+                | ResolvedMember::Unavailable { track, .. }
+                | ResolvedMember::Outdated { track, .. } => *track,
             };
-            let eligible: bool = tx.query_row(
-                "SELECT needs_reconciliation FROM member_status WHERE request=? AND recording=?",
-                params![id.0,recording], |row| row.get(0)
-            ).optional()?.context("Track is outside sealed membership")?;
+            let eligible: bool = tx
+                .query_row(
+                    "SELECT needs_reconciliation FROM member_status WHERE request=? AND track=?",
+                    params![id.0, track],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .context("Track is outside sealed membership")?;
             if !eligible {
                 continue;
             }
             let item = member.binding(&tx, r.output, &r, self.inner().membership.as_ref())?;
-            tx.execute("UPDATE members SET job=?,binding_state=?,binding_detail=? WHERE request=? AND recording=?",
-                params![item.job,item.state,item.detail,id.0,recording])?;
+            tx.execute("UPDATE members SET job=?,binding_state=?,binding_detail=? WHERE request=? AND track=?",
+                params![item.job,item.state,item.detail,id.0,track])?;
         }
         store::reclaim(&tx, self.inner().limits.cache_bytes)?;
         tx.commit()?;
@@ -749,7 +753,7 @@ pub(crate) fn retire_priority(db: &Connection) -> Result<()> {
 }
 
 /// The newest unfinished workload for exactly this scope and product plan.
-/// Repeating Analyze Library or Analyze CD while it is still underway
+/// Repeating Analyze Library or Analyze Disc while it is still underway
 /// returns that workload instead of binding the same scope again.
 fn unfinished_scope(
     tx: &rusqlite::Transaction<'_>,

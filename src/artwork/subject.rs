@@ -9,7 +9,7 @@ use super::{
 use crate::release::artwork::Scope;
 use anyhow::{Context, Result, bail, ensure};
 use library_core::library::Track;
-use library_core::store::{AlbumId, Store, artwork_edits::OwnerKind};
+use library_core::store::{DiscId, Store, artwork_edits::OwnerKind};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -20,7 +20,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Subject {
     /// A catalog release, by any of its discs.
-    Catalog(AlbumId),
+    Catalog(DiscId),
     /// A release read directly from its folders.
     Folder(Arc<Scope>),
 }
@@ -55,7 +55,7 @@ pub(crate) fn anchor(track: &Track) -> Option<&Path> {
 }
 
 pub(crate) fn catalog_edition(
-    member: AlbumId,
+    member: DiscId,
     selected: Option<&Path>,
     picture_file: Option<i64>,
     active: &dyn Fn() -> bool,
@@ -76,7 +76,7 @@ pub(crate) fn open(
     active: &dyn Fn() -> bool,
 ) -> Result<Opened> {
     let database = crate::platform::profile::library_database();
-    let catalog = |member: AlbumId, title: Option<String>| -> Result<Opened> {
+    let catalog = |member: DiscId, title: Option<String>| -> Result<Opened> {
         Ok(Opened {
             subject: Subject::Catalog(member),
             title,
@@ -102,7 +102,7 @@ pub(crate) fn open(
                 .flatten();
             if let Some(disc) = registered {
                 return catalog(
-                    disc.album,
+                    disc.disc,
                     Some(disc.release.map_or(disc.title, |r| r.title)),
                 );
             }

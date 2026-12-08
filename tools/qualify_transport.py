@@ -233,7 +233,7 @@ def journey(exe, test_exe, output):
         close(process)
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
     checks["The workspace saves the overview waveform"] = saved.get("timeline") == "waveform"
-    checks["The workspace saves the whole-CD scope"] = saved.get("full_cd") is True
+    checks["The workspace saves the full-program scope"] = saved.get("show_full_program") is True
     result = dict(checks=checks, notes=notes, passed=all(checks.values()))
     (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result

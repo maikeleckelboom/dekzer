@@ -28,7 +28,7 @@ pub(crate) fn scope_noun(scope: &Scope) -> String {
         Scope::Track(_) | Scope::Region { .. } => "Track".into(),
         Scope::Selection(ids) if ids.len() == 1 => "Track".into(),
         Scope::Selection(ids) => format!("{} tracks", ids.len()),
-        Scope::Disc(_) => "CD".into(),
+        Scope::Disc(_) => "Disc".into(),
         Scope::Release(_) => "Release".into(),
         Scope::Playlist(_) => "Playlist".into(),
         Scope::Collection(_) => "Collection".into(),
@@ -150,7 +150,7 @@ pub(crate) enum TargetScope {
     Album { album: i64, release: bool },
 }
 
-/// Music the listener asked to analyze: a track, a selection, a CD or
+/// Music the listener asked to analyze: a track, a selection, a disc or
 /// release, a playlist, a collection or the whole library.
 #[derive(Clone)]
 pub(crate) struct Preparation {
@@ -158,7 +158,7 @@ pub(crate) struct Preparation {
     pub target: TargetScope,
     /// What notifications and the Analysis panel call it.
     pub name: String,
-    /// What menu items call it, such as "CD" or "12 Tracks".
+    /// What menu items call it, such as "Disc" or "12 Tracks".
     pub noun: String,
 }
 
@@ -169,10 +169,10 @@ impl Preparation {
         name: String,
     ) -> Option<Self> {
         use crate::catalog::Page;
-        use library_core::library::DiscId;
+        use library_core::library::DiscRef;
         let (album, release, noun) = match page {
-            Page::Disc(DiscId::Library(id)) => (*id, false, "CD"),
-            Page::Release(DiscId::Library(id)) => (*id, true, "Release"),
+            Page::Disc(DiscRef::Library(id)) => (*id, false, "Disc"),
+            Page::Release(DiscRef::Library(id)) => (*id, true, "Release"),
             _ => return None,
         };
         Some(Self {
@@ -276,7 +276,7 @@ mod tests {
             problem("failed", Some("os error 32")),
             "Could not be analyzed"
         );
-        assert_eq!(scope_noun(&Scope::Disc(17)), "CD");
+        assert_eq!(scope_noun(&Scope::Disc(17)), "Disc");
         assert_eq!(scope_noun(&Scope::Selection(vec![1, 2, 3])), "3 tracks");
         assert_eq!(TrackState::Analyzing(Some(0.426)).label(), "Analyzing 42%");
     }

@@ -75,8 +75,9 @@ impl Overview {
     pub fn for_track(track: &Track, program: Option<&Program>) -> Option<Self> {
         let kind = program.map_or_else(|| ProgramKind::of(track, false), |p| p.kind);
         let authored = track.disc.is_some();
-        let enabled = program.is_some_and(|p| p.full_cd && (authored || p.segments.len() > 1));
-        let single = program.is_some_and(|p| p.full_cd && p.segments.len() == 1);
+        let enabled =
+            program.is_some_and(|p| p.resolved_program && (authored || p.segments.len() > 1));
+        let single = program.is_some_and(|p| p.resolved_program && p.segments.len() == 1);
         (enabled || authored || (!single && kind != ProgramKind::Other)).then_some(Self {
             label: kind.label(),
             enabled,
@@ -175,7 +176,9 @@ impl Segment {
 pub struct Program {
     pub segments: Vec<Segment>,
     pub duration: u64,
-    pub full_cd: bool,
+    /// The program around the Track was resolved; false for the one-Track
+    /// fallback.
+    pub resolved_program: bool,
     pub limitation: Option<String>,
     pub sheet: Option<(PathBuf, Revision)>,
     kind: ProgramKind,
@@ -291,7 +294,7 @@ impl Program {
         tracks: &[Arc<Track>],
         sheet: Option<(PathBuf, Revision)>,
         cache: Option<&Cache>,
-        full_cd: bool,
+        resolved_program: bool,
         kind: ProgramKind,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
@@ -332,7 +335,7 @@ impl Program {
         Ok(Self {
             segments,
             duration,
-            full_cd,
+            resolved_program,
             limitation: None,
             sheet,
             kind,

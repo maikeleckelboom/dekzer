@@ -75,7 +75,7 @@ impl Route {
         {
             return None;
         }
-        let disc = DiscId::of(track);
+        let disc = DiscRef::of(track);
         let folder = disc.folder()?;
         let release_in = |root: &Path, recursive| {
             let (discs, _) = crate::catalog::discs::inspect_folder(root, recursive, active).ok()?;
@@ -183,23 +183,23 @@ impl Route {
             let (Page::Disc(id) | Page::Release(id)) = page;
             std::mem::discriminant(id).hash(&mut hash);
             match id {
-                DiscId::Cue(path) => library_core::store::path_key(path).hash(&mut hash),
-                DiscId::Album(path, title, number) => {
+                DiscRef::Cue(path) => library_core::store::path_key(path).hash(&mut hash),
+                DiscRef::Album(path, title, number) => {
                     library_core::store::path_key(path).hash(&mut hash);
                     title.hash(&mut hash);
                     number.hash(&mut hash);
                 }
-                DiscId::Library(id) => id.hash(&mut hash),
+                DiscRef::Library(id) => id.hash(&mut hash),
             }
         }
         hash.finish()
     }
 
-    pub(super) fn program(&self) -> Option<(DiscId, SequenceKind)> {
+    pub(super) fn program(&self) -> Option<(DiscRef, SequenceKind)> {
         match (&self.location, &self.page) {
-            (Location::Album { id, .. }, _) => Some((DiscId::Library(*id), SequenceKind::Disc)),
+            (Location::Album { id, .. }, _) => Some((DiscRef::Library(*id), SequenceKind::Disc)),
             (Location::Release { id, .. }, _) => {
-                Some((DiscId::Library(*id), SequenceKind::Release))
+                Some((DiscRef::Library(*id), SequenceKind::Release))
             }
             (_, Some(Page::Disc(id))) => Some((id.clone(), SequenceKind::Disc)),
             (_, Some(Page::Release(id))) => Some((id.clone(), SequenceKind::Release)),
@@ -275,7 +275,7 @@ impl Route {
                     .and_then(|m| {
                         Some(Location::Release {
                             root: *root,
-                            id: m.key.album()?,
+                            id: m.key.indexed()?,
                             title: m.title.clone(),
                         })
                     })
@@ -285,14 +285,14 @@ impl Route {
                             .map_or(Location::Library(*root), ShelfOrigin::location)
                     }),
                 None,
-                Some(RowKey::Disc(DiscId::Library(*id))),
+                Some(RowKey::Disc(DiscRef::Library(*id))),
             ),
             (Location::Release { root, id, .. }, _) => (
                 self.shelf
                     .as_ref()
                     .map_or(Location::Library(*root), ShelfOrigin::location),
                 None,
-                Some(RowKey::Release(DiscId::Library(*id))),
+                Some(RowKey::Release(DiscRef::Library(*id))),
             ),
             (Location::Library(Some(root)), _) => (
                 Location::Collections,
@@ -567,8 +567,8 @@ impl Pending {
 
     pub(super) fn indexed_child(&self) -> Option<Scope> {
         match self.target.as_ref()? {
-            RowKey::Disc(DiscId::Library(id)) => Some(Scope::Album(*id)),
-            RowKey::Release(DiscId::Library(id)) => Some(Scope::Release(*id)),
+            RowKey::Disc(DiscRef::Library(id)) => Some(Scope::Disc(*id)),
+            RowKey::Release(DiscRef::Library(id)) => Some(Scope::Release(*id)),
             _ => None,
         }
     }
@@ -956,7 +956,7 @@ impl Browser {
         let location = &visit.route.location;
         let presentation = presentation(location, self.prefs.mode);
         if self.page.is_none() {
-            if location.is_directory() || presentation == Some(ViewMode::Albums) {
+            if location.is_directory() || presentation == Some(ViewMode::Releases) {
                 self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
             } else if presentation != Some(ViewMode::Tree)
                 && !matches!(location, Location::Album { .. } | Location::Release { .. })
@@ -996,7 +996,7 @@ impl Browser {
                 self.filter(cx);
                 if !self.busy {
                     if !self.page_available() {
-                        self.notice = Some("This CD or release is unavailable.".into());
+                        self.notice = Some("This disc or release is unavailable.".into());
                     }
                     self.refresh_folder_traversal(cx);
                     self.finish_listing(cx);
@@ -1126,15 +1126,15 @@ impl Browser {
         Some(label)
     }
 
-    fn disc_label(&self, id: &DiscId) -> Option<String> {
+    fn disc_label(&self, id: &DiscRef) -> Option<String> {
         match id {
-            DiscId::Cue(sheet) => sheet.file_stem().map(|s| s.to_string_lossy().into_owned()),
-            DiscId::Album(folder, title, _) => Some(if title.is_empty() {
+            DiscRef::Cue(sheet) => sheet.file_stem().map(|s| s.to_string_lossy().into_owned()),
+            DiscRef::Album(folder, title, _) => Some(if title.is_empty() {
                 library::display_name(folder)
             } else {
                 title.clone()
             }),
-            DiscId::Library(_) => None,
+            DiscRef::Library(_) => None,
         }
     }
 
@@ -1660,7 +1660,7 @@ impl Browser {
                             root,
                         },
                         None => Location::Album {
-                            id: reg.album,
+                            id: reg.disc,
                             title: reg.title.clone(),
                             root,
                         },
@@ -1744,7 +1744,7 @@ impl Browser {
             in_playlist,
         } = site;
         let track = row.unwrap_or(original);
-        let disc = DiscId::of(&track);
+        let disc = DiscRef::of(&track);
         let Some(folder) = disc.folder() else { return };
         let current = self.route();
         let mode = self.presentation().unwrap_or(ViewMode::Tracks);
@@ -1786,7 +1786,7 @@ impl Browser {
                     }
                 };
                 if contains {
-                    let key = if mode == ViewMode::Albums {
+                    let key = if mode == ViewMode::Releases {
                         RowKey::Disc(disc.clone())
                     } else {
                         physical_key()
@@ -1826,11 +1826,11 @@ impl Browser {
                         Location::Library(Some(reg.root)),
                         RowKey::Key(reg.track.get()),
                     ),
-                    ViewMode::Albums => (Location::Library(Some(reg.root)), RowKey::shelf(&reg)),
+                    ViewMode::Releases => (Location::Library(Some(reg.root)), RowKey::shelf(&reg)),
                     ViewMode::Tracks => (
                         Location::Album {
                             root: Some(reg.root),
-                            id: reg.album,
+                            id: reg.disc,
                             title: reg.title,
                         },
                         RowKey::Key(reg.track.get()),
@@ -1853,7 +1853,7 @@ impl Browser {
         }
         let page =
             (mode == ViewMode::Tracks && context.allows(&track)).then(|| Page::Disc(disc.clone()));
-        let key = if mode == ViewMode::Albums {
+        let key = if mode == ViewMode::Releases {
             RowKey::Disc(disc.clone())
         } else {
             physical_key()
@@ -1904,7 +1904,7 @@ impl Browser {
         let player = self.table.read(cx).delegate().player.clone();
         continue_cd(&self.catalog, &player, request, cx);
     }
-    /// Continues a CD whose folder this browser has open, without asking the
+    /// Continues a disc whose folder this browser has open, without asking the
     /// library. Hands the request back when it cannot.
     fn continue_from_folder(
         &self,
@@ -1937,8 +1937,8 @@ impl Browser {
 #[cfg(all(test, windows))]
 mod native_tests;
 
-/// Continues the CD of a queue entry from the program Dekzer reads for it,
-/// for when no open browser lists that CD.
+/// Continues the disc of a queue entry from the program Dekzer reads for it,
+/// for when no open browser lists that disc.
 pub fn continue_cd(
     catalog: &Entity<Catalog>,
     player: &Entity<crate::playback::player::Player>,
@@ -1988,7 +1988,7 @@ pub fn continue_cd(
             }
             other => catalog.update(cx, |_, cx| {
                 cx.emit(CatalogEvent::Notice(other.err().map_or_else(
-                    || "This CD is unavailable.".into(),
+                    || "This disc is unavailable.".into(),
                     |e| format!("{e:#}"),
                 )))
             }),
@@ -2000,7 +2000,7 @@ pub fn continue_cd(
 #[cfg(test)]
 mod tests {
     use super::{
-        Arrival, DiscId, Field, HISTORY, History, Location, Membership, Page, PathBuf, Route,
+        Arrival, DiscRef, Field, HISTORY, History, Location, Membership, Page, PathBuf, Route,
         RowKey, SavedVisit, ShelfLink,
     };
     use crate::browse::collection::ViewMode;
@@ -2027,7 +2027,7 @@ mod tests {
         assert_eq!(route.location, Location::Folder(root.to_owned()));
         assert_eq!(
             route.page,
-            Some(Page::Release(DiscId::Cue(root.join("CD1/disc.cue"))))
+            Some(Page::Release(DiscRef::Cue(root.join("CD1/disc.cue"))))
         );
         assert!(matches!(arrival, Arrival::Sequence(true)));
 
@@ -2037,7 +2037,7 @@ mod tests {
             "TITLE \"Other edition\"\nFILE \"other.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
         let (route, arrival) = Route::playing_release(&playing, &|| true).unwrap();
         assert_eq!(route.location, Location::Folder(root.join("CD2")));
-        assert_eq!(route.page, Some(Page::Disc(DiscId::of(&playing))));
+        assert_eq!(route.page, Some(Page::Disc(DiscRef::of(&playing))));
         assert!(matches!(arrival, Arrival::Regular));
     }
 
@@ -2096,7 +2096,7 @@ mod tests {
         assert!(
             Route::new(
                 Location::Folder(path.clone()),
-                Some(Page::Disc(DiscId::Cue(path.join("album.cue"))))
+                Some(Page::Disc(DiscRef::Cue(path.join("album.cue"))))
             )
             .has_toolbar_parent()
         );
@@ -2113,13 +2113,13 @@ mod tests {
             None,
         );
         let membership = Membership {
-            key: DiscId::Library(21),
+            key: DiscRef::Library(21),
             title: "Album".into(),
             number: 2,
             subtitle: String::new(),
         };
         let (release, reveal) = child.parent(Some(&membership)).unwrap();
-        assert_eq!(reveal, Some(RowKey::Disc(DiscId::Library(22))));
+        assert_eq!(reveal, Some(RowKey::Disc(DiscRef::Library(22))));
         assert_eq!(
             release.location,
             Location::Release {
@@ -2129,7 +2129,7 @@ mod tests {
             }
         );
         let (collection, reveal) = release.parent(None).unwrap();
-        assert_eq!(reveal, Some(RowKey::Release(DiscId::Library(21))));
+        assert_eq!(reveal, Some(RowKey::Release(DiscRef::Library(21))));
         let (directory, reveal) = collection.parent(None).unwrap();
         assert_eq!(directory.location, Location::Collections);
         assert_eq!(reveal, Some(RowKey::Link(ShelfLink::Collection(3))));
@@ -2142,9 +2142,9 @@ mod tests {
     #[test]
     fn breadcrumb_to_collection_retains_the_departing_disc_across_a_release() {
         let folder = PathBuf::from(r"C:\Music\Collection");
-        let disc = DiscId::Cue(folder.join(r"VII\CD2\disc.cue"));
+        let disc = DiscRef::Cue(folder.join(r"VII\CD2\disc.cue"));
         let member = Membership {
-            key: DiscId::Cue(folder.join(r"VII\CD1\disc.cue")),
+            key: DiscRef::Cue(folder.join(r"VII\CD1\disc.cue")),
             title: "VII".into(),
             number: 2,
             subtitle: String::new(),
@@ -2184,9 +2184,9 @@ mod tests {
         let mut visit = SavedVisit::new(
             Route::new(
                 Location::Folder(directory),
-                Some(Page::Disc(DiscId::Cue(sheet.clone()))),
+                Some(Page::Disc(DiscRef::Cue(sheet.clone()))),
             ),
-            ViewMode::Albums,
+            ViewMode::Releases,
         );
         visit.bookmark.selected = Some(key(32, 1860));
         visit.subfolders = Some(true);

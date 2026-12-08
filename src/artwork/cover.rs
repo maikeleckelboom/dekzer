@@ -8,7 +8,7 @@ use anyhow::Result;
 use gpui_kit::Asset;
 use library_core::library::Track;
 use library_core::store::{
-    AlbumId, Store, TrackLookup,
+    DiscId, Store, TrackLookup,
     artwork_edits::{Binding, Edit, OwnerKind, hex},
 };
 use std::{
@@ -19,7 +19,7 @@ use std::{
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) enum Subject {
-    CatalogAlbum(AlbumId),
+    CatalogAlbum(DiscId),
     Folder {
         track: TrackLookup,
         cover: Option<FolderCover>,
@@ -46,7 +46,7 @@ pub(crate) struct Plan {
     pub automatic: Vec<ThumbnailSource>,
     pub representative: Option<PathBuf>,
     pub picture_roles: Vec<PictureRole>,
-    /// A disc's own label picture, the printed face of the CD. Only a disc
+    /// A disc's own label picture, the printed face of the disc. Only a disc
     /// view looks for one.
     pub label: Option<ThumbnailSource>,
 }
@@ -54,7 +54,7 @@ pub(crate) struct Plan {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct CoverPin {
     database: PathBuf,
-    member: AlbumId,
+    member: DiscId,
     binding: Binding,
     pub root: PathBuf,
     pub location: PathBuf,
@@ -159,19 +159,19 @@ impl CoverQuery {
         detached: impl FnOnce() -> Plan,
     ) -> Option<Plan> {
         let indexed = store.zip(database);
-        let album = |store, database, member| {
+        let indexed_disc = |store, database, member| {
             album_plan(store, database, member, self.view, self.revision, active)
                 .unwrap_or_default()
         };
         match &self.subject {
             Subject::CatalogAlbum(member) => {
-                indexed.map(|(store, database)| album(store, database, *member))
+                indexed.map(|(store, database)| indexed_disc(store, database, *member))
             }
             Subject::Folder { track, cover } => {
                 if let Some((store, database)) = indexed
                     && let Some(disc) = store.registered_disc_for(track).ok()?
                 {
-                    return Some(album(store, database, disc.album));
+                    return Some(indexed_disc(store, database, disc.disc));
                 }
                 Some(cover.as_ref().map_or_else(detached, |cover| {
                     folder_plan(cover, database, self.view, active)
@@ -245,7 +245,7 @@ struct OwnerEdits {
 }
 
 impl OwnerEdits {
-    fn load(store: &Store, member: AlbumId, kind: OwnerKind) -> Result<Self> {
+    fn load(store: &Store, member: DiscId, kind: OwnerKind) -> Result<Self> {
         let binding = store.observed_artwork_binding(member, kind)?;
         let mut edits = binding
             .as_ref()
@@ -260,7 +260,7 @@ impl OwnerEdits {
 struct IndexedCovers<'a> {
     store: &'a Store,
     database: &'a Path,
-    member: AlbumId,
+    member: DiscId,
     scope: &'a Scope,
     revision: u64,
 }
@@ -383,7 +383,7 @@ impl IndexedCovers<'_> {
 pub(super) fn album_plan(
     store: &Store,
     database: &Path,
-    member: AlbumId,
+    member: DiscId,
     view: View,
     revision: u64,
     active: &dyn Fn() -> bool,
@@ -393,7 +393,7 @@ pub(super) fn album_plan(
         Detached(Option<library_core::store::Row>),
         Unindexed(Option<PathBuf>),
         Indexed {
-            member: AlbumId,
+            member: DiscId,
             representative: Option<PathBuf>,
             scope: crate::release::artwork::Scope,
             number: u32,
@@ -410,7 +410,7 @@ pub(super) fn album_plan(
         let representative = store.representative_track(member)?;
         if let Some(track) = representative
             .as_ref()
-            .filter(|track| track.album_root.is_none())
+            .filter(|track| track.disc_root.is_none())
         {
             let row = store
                 .rows(library_core::store::Scope::Library(None), &[track.id.get()])?

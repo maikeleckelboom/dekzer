@@ -5,7 +5,7 @@
 //! collection costs one indexed scan and a sort per search or sort change.
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
-use super::{AlbumId, Mark, PlaylistId, RootId, Row, Store, TrackId, TrackLookup};
+use super::{DiscId, Mark, PlaylistId, RootId, Row, Store, TrackId, TrackLookup};
 use crate::library::{DiscTrack, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
@@ -19,9 +19,9 @@ use std::{
 pub enum Scope {
     /// One registered collection, or all of them.
     Library(Option<RootId>),
-    Album(AlbumId),
+    Disc(DiscId),
     /// Every disc of the release whose first disc this is, in disc order.
-    Release(AlbumId),
+    Release(DiscId),
     Liked,
     RecentlyPlayed,
     Playlist(PlaylistId),
@@ -175,10 +175,10 @@ fn order_sql(order: Order) -> &'static str {
     }
 }
 
-/// A disc or album of a collection view.
+/// An indexed disc of a collection view.
 #[derive(Clone, Debug)]
-pub struct AlbumRow {
-    pub id: AlbumId,
+pub struct DiscRow {
+    pub id: DiscId,
     pub root: Option<RootId>,
     pub title: String,
     pub album_artist: Option<String>,
@@ -193,40 +193,42 @@ pub struct AlbumRow {
     pub cue_image: Option<PathBuf>,
     pub count: usize,
     pub duration: f64,
-    pub complete: bool,
+    /// Every included Track's duration is known, so `duration` is their whole
+    /// total. Says nothing about whether the original release is complete.
+    pub duration_complete: bool,
     pub format: String,
     /// Its place in a release of several discs.
-    pub release: Option<AlbumRelease>,
+    pub release: Option<ReleaseMembership>,
 }
 
 /// A disc's place in a release, as [`release_structure`] finds it among the
 /// discs of its collection.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AlbumRelease {
-    pub first: AlbumId,
+pub struct ReleaseMembership {
+    pub first: DiscId,
     pub title: String,
     pub number: u32,
     pub subtitle: String,
 }
 
 /// The unfiltered collection shelf, without track rows, covers or durations.
-pub struct AlbumStructure {
-    pub id: AlbumId,
+pub struct DiscStructure {
+    pub id: DiscId,
     pub title: String,
     pub is_disc: bool,
-    pub release: Option<AlbumRelease>,
+    pub release: Option<ReleaseMembership>,
 }
 
-struct AlbumCandidate {
-    id: AlbumId,
+struct DiscCandidate {
+    id: DiscId,
     folder: PathBuf,
     title: String,
     number: Option<u32>,
     authored: bool,
-    release: Option<AlbumRelease>,
+    release: Option<ReleaseMembership>,
 }
 
-impl AlbumCandidate {
+impl DiscCandidate {
     fn is_release(&self) -> bool {
         self.authored
             || self.number.is_some_and(|number| number > 0)
@@ -239,9 +241,9 @@ impl AlbumCandidate {
     }
 }
 
-fn joined_release(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Option<AlbumRelease>> {
+fn joined_release(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Option<ReleaseMembership>> {
     Ok(match r.get(at)? {
-        Some(first) => Some(AlbumRelease {
+        Some(first) => Some(ReleaseMembership {
             first,
             title: r.get(at + 1)?,
             number: r.get(at + 2)?,
@@ -253,23 +255,23 @@ fn joined_release(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Option<A
 
 /// One page of the recordings a collection folder holds itself.
 pub struct IndexedBranch {
-    pub programs: Vec<AlbumRow>,
+    pub programs: Vec<DiscRow>,
     pub loose: Vec<Arc<Track>>,
     /// Where the next page starts when more recordings follow.
     pub next: Option<ContentsCursor>,
 }
 
-/// A position among a folder's albums and, within a loose album, its tracks.
+/// A position among a folder's discs and, within a loose disc, its Tracks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContentsCursor {
-    pub album: usize,
+    pub disc: usize,
     pub track: usize,
 }
 
-/// Which discs an album query reads.
+/// Which discs a disc query reads.
 #[derive(Clone)]
-enum Albums<'a> {
-    Disc(AlbumId),
+enum Discs<'a> {
+    Disc(DiscId),
     Root(Option<RootId>),
     TreeFolders(RootId, &'a [PathBuf]),
     Release(&'a ReleaseContents),
@@ -279,12 +281,12 @@ enum Albums<'a> {
 }
 
 struct ReleaseContents {
-    discs: Vec<AlbumId>,
+    discs: Vec<DiscId>,
 }
 
 // A release keeps the sort position of its first authored disc even when
 // the track filter excludes every recording on that disc.
-const FAMILY_JOIN: &str = "LEFT JOIN albums family ON family.id = coalesce(d.first_id, al.id)";
+const FAMILY_JOIN: &str = "LEFT JOIN discs family ON family.id = coalesce(d.first_id, al.id)";
 const FAMILY_ORDER: &str = "family.id IS NULL, coalesce(family.year, 4294967295),
     family.sort_key, family.id, d.number";
 const TRACK_ORDER: &str = "t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id";
@@ -292,19 +294,19 @@ const TRACK_ORDER: &str = "t.ordinal, coalesce(t.number, 4294967295), s.path_key
 enum ListingContext<'a> {
     FlatTable {
         child: Option<Scope>,
-        albums: &'a [AlbumId],
+        discs: &'a [DiscId],
     },
     Default,
-    Release(&'a [AlbumId]),
+    Release(&'a [DiscId]),
     Collection,
 }
 
 pub struct RegisteredDisc {
     pub root: RootId,
-    pub album: AlbumId,
+    pub disc: DiscId,
     pub title: String,
     pub track: TrackId,
-    pub release: Option<AlbumRelease>,
+    pub release: Option<ReleaseMembership>,
 }
 
 /// A materialized view: its ordered keys and their total duration.
@@ -313,13 +315,13 @@ pub struct Listing {
     pub keys: Vec<i64>,
     pub duration: Option<f64>,
     /// Complete program metadata when the visible rows were filtered or sorted.
-    pub page_albums: Option<Vec<AlbumRow>>,
+    pub page_discs: Option<Vec<DiscRow>>,
     /// Bytes in distinct source files across the complete disc or release page.
     pub page_source_bytes: Option<u64>,
     /// Every disc of the release a disc page belongs to, in authored order,
     /// for its disc navigator. A release page lists them already.
-    pub release_albums: Option<Vec<AlbumRow>>,
-    /// Playlist occurrences have distinct keys. Keep their recording IDs in display order.
+    pub release_discs: Option<Vec<DiscRow>>,
+    /// Playlist occurrences have distinct keys. Keep their Track IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
     pub page_artists: Vec<String>,
@@ -421,7 +423,7 @@ impl Store {
                 };
                 let ids = discs.iter().map(i64::to_string).collect::<Vec<_>>();
                 release_order = format!(
-                    "CASE t.album_id {} END, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
+                    "CASE t.disc_id {} END, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
                     ids.iter()
                         .enumerate()
                         .map(|(i, id)| format!("WHEN {id} THEN {i}"))
@@ -432,7 +434,7 @@ impl Store {
                     "t.id",
                     "tracks t",
                     vec![format!(
-                        "t.album_id IN ({}) AND t.present = 1",
+                        "t.disc_id IN ({}) AND t.present = 1",
                         ids.join(",")
                     )],
                     release_order.as_str(),
@@ -443,7 +445,7 @@ impl Store {
             | Scope::ArtistReleases(_)
             | Scope::Releases) => (
                 "t.id",
-                "tracks t LEFT JOIN albums al ON al.id = t.album_id",
+                "tracks t LEFT JOIN discs al ON al.id = t.disc_id",
                 vec![match scope {
                     Scope::Library(Some(root)) => {
                         args.push(Box::new(root));
@@ -459,21 +461,21 @@ impl Store {
                     }
                     Scope::ArtistReleases(id) => {
                         args.push(Box::new(id.0));
-                        let related = super::artists::albums_of(args.len());
+                        let related = super::artists::discs_of(args.len());
                         format!(
-                            "t.root_id IS NOT NULL AND t.present = 1 AND t.album_id IN ({related})"
+                            "t.root_id IS NOT NULL AND t.present = 1 AND t.disc_id IN ({related})"
                         )
                     }
                     _ => unreachable!(),
                 }],
                 "coalesce(al.year, 4294967295), al.sort_key, al.id, t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
             ),
-            Scope::Album(album) => {
-                args.push(Box::new(album));
+            Scope::Disc(disc) => {
+                args.push(Box::new(disc));
                 (
                     "t.id",
                     "tracks t",
-                    vec![format!("t.album_id = ?{} AND t.present = 1", args.len())],
+                    vec![format!("t.disc_id = ?{} AND t.present = 1", args.len())],
                     "t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id",
                 )
             }
@@ -502,7 +504,7 @@ impl Store {
         filter.extend(Term::parse(&q.search).iter().map(|t| t.sql(&mut args)));
         let (family_join, default) = if matches!(context, ListingContext::Collection) {
             (
-                format!("LEFT JOIN release_discs d ON d.album_id = al.id {FAMILY_JOIN}"),
+                format!("LEFT JOIN release_discs d ON d.disc_id = al.id {FAMILY_JOIN}"),
                 format!("{FAMILY_ORDER}, {TRACK_ORDER}"),
             )
         } else {
@@ -516,10 +518,10 @@ impl Store {
             ),
             None => default,
         };
-        let page = matches!(q.scope, Scope::Album(_) | Scope::Release(_));
+        let page = matches!(q.scope, Scope::Disc(_) | Scope::Release(_));
         let artist = if page { ", t.artist_key" } else { "" };
         let sql = format!(
-            "SELECT {key}, t.duration, t.album_id, t.id{artist} FROM {from} {family_join}
+            "SELECT {key}, t.duration, t.disc_id, t.id{artist} FROM {from} {family_join}
              JOIN files s ON s.id = t.source
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
@@ -541,14 +543,14 @@ impl Store {
                     listing.page_artists.push(artist.to_owned());
                 }
             }
-            if let ListingContext::FlatTable { child, albums } = context {
+            if let ListingContext::FlatTable { child, discs } = context {
                 if q.scope.keys_are_entries() {
                     listing.playlist_tracks.push(r.get(3)?);
                 }
                 if listing.child_row.is_none()
                     && let Some(child) = child
-                    && let Some(album) = r.get::<_, Option<AlbumId>>(2)?
-                    && albums.contains(&album)
+                    && let Some(disc) = r.get::<_, Option<DiscId>>(2)?
+                    && discs.contains(&disc)
                 {
                     listing.child_row = Some((child, key));
                 }
@@ -568,31 +570,31 @@ impl Store {
         query: &Query,
         grouped: bool,
         child: Option<Scope>,
-    ) -> Result<(Listing, Vec<AlbumRow>)> {
+    ) -> Result<(Listing, Vec<DiscRow>)> {
         let snapshot = self.db.unchecked_transaction()?;
         let (mut listing, sections) = match query.scope {
             Scope::Library(root) if grouped => (
                 self.listing_in_order(query, ListingContext::Collection)?,
-                self.album_rows(Albums::Root(root), &query.search)?,
+                self.disc_rows(Discs::Root(root), &query.search)?,
             ),
             Scope::Artist(id) if grouped => (
                 self.listing_in_order(query, ListingContext::Collection)?,
-                self.album_rows(Albums::Performed(id), &query.search)?,
+                self.disc_rows(Discs::Performed(id), &query.search)?,
             ),
             Scope::Release(first) if grouped => {
                 let release = self.release_contents(first)?;
                 (
                     self.listing_in_order(query, ListingContext::Release(&release.discs))?,
-                    self.album_rows(Albums::Release(&release), &query.search)?,
+                    self.disc_rows(Discs::Release(&release), &query.search)?,
                 )
             }
-            Scope::Album(id) if grouped => (
+            Scope::Disc(id) if grouped => (
                 self.listing(query)?,
-                self.album_rows(Albums::Disc(id), &query.search)?,
+                self.disc_rows(Discs::Disc(id), &query.search)?,
             ),
             _ => {
-                let albums = match child {
-                    Some(Scope::Album(id)) => vec![id],
+                let discs = match child {
+                    Some(Scope::Disc(id)) => vec![id],
                     Some(Scope::Release(id)) => self.release_discs(id)?,
                     _ => Vec::new(),
                 };
@@ -601,7 +603,7 @@ impl Store {
                         query,
                         ListingContext::FlatTable {
                             child,
-                            albums: &albums,
+                            discs: &discs,
                         },
                     )?,
                     vec![],
@@ -609,19 +611,19 @@ impl Store {
             }
         };
         if !grouped || !query.search.is_empty() {
-            listing.page_albums = match query.scope {
-                Scope::Album(id) => Some(self.album_rows(Albums::Disc(id), "")?),
+            listing.page_discs = match query.scope {
+                Scope::Disc(id) => Some(self.disc_rows(Discs::Disc(id), "")?),
                 Scope::Release(id) => {
-                    Some(self.album_rows(Albums::Release(&self.release_contents(id)?), "")?)
+                    Some(self.disc_rows(Discs::Release(&self.release_contents(id)?), "")?)
                 }
                 _ => None,
             };
         }
-        if matches!(query.scope, Scope::Album(_) | Scope::Release(_)) {
-            let albums = listing.page_albums.as_deref().unwrap_or(&sections);
-            let ids = albums
+        if matches!(query.scope, Scope::Disc(_) | Scope::Release(_)) {
+            let discs = listing.page_discs.as_deref().unwrap_or(&sections);
+            let ids = discs
                 .iter()
-                .map(|album| album.id.to_string())
+                .map(|disc| disc.id.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
             listing.page_source_bytes = self
@@ -629,7 +631,7 @@ impl Store {
                 .query_row(
                     &format!(
                         "SELECT sum(size) FROM files WHERE id IN (
-                    SELECT source FROM tracks WHERE present = 1 AND album_id IN ({ids})
+                    SELECT source FROM tracks WHERE present = 1 AND disc_id IN ({ids})
                 )"
                     ),
                     [],
@@ -639,10 +641,10 @@ impl Store {
                 .transpose()?;
         }
         // One indexed look-up of the few discs that share this disc's release.
-        if let Scope::Album(id) = query.scope {
+        if let Scope::Disc(id) = query.scope {
             let release = self.release_contents(id)?;
             if release.discs.len() > 1 {
-                listing.release_albums = Some(self.album_rows(Albums::Release(&release), "")?);
+                listing.release_discs = Some(self.disc_rows(Discs::Release(&release), "")?);
             }
         }
         snapshot.commit()?;
@@ -663,18 +665,18 @@ impl Store {
             .db
             .prepare_cached(
                 "SELECT t.root_id, al.id, al.title, d.first_id, d.title, d.number, d.subtitle
-             FROM tracks t JOIN albums al ON al.id = t.album_id
-             LEFT JOIN release_discs d ON d.album_id = al.id
+             FROM tracks t JOIN discs al ON al.id = t.disc_id
+             LEFT JOIN release_discs d ON d.disc_id = al.id
              WHERE t.id = ?1 AND t.present = 1",
             )?
             .query_row([key], |row| {
                 let root: Option<RootId> = row.get(0)?;
-                let album = row.get(1)?;
+                let disc = row.get(1)?;
                 let title = row.get(2)?;
                 let release = joined_release(row, 3)?;
                 Ok(root.map(|root| RegisteredDisc {
                     root,
-                    album,
+                    disc,
                     title,
                     track: key,
                     release,
@@ -712,9 +714,9 @@ impl Store {
         let (parameter, condition) = match scope {
             Scope::Library(None) => (0, "t.root_id IS NOT NULL".into()),
             Scope::Library(Some(root)) => (root, "t.root_id = ?1".into()),
-            Scope::Album(album) => (album, "t.album_id = ?1".into()),
-            Scope::Release(first) => (first, "coalesce(d.first_id, t.album_id) = ?1".into()),
-            Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.album_id IN ({})", super::artists::albums_of(1))),
+            Scope::Disc(disc) => (disc, "t.disc_id = ?1".into()),
+            Scope::Release(first) => (first, "coalesce(d.first_id, t.disc_id) = ?1".into()),
+            Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.disc_id IN ({})", super::artists::discs_of(1))),
             Scope::Artist(artist) => (artist.0, super::artists::tracks_of(1)),
             Scope::Releases => (0, "t.root_id IS NOT NULL AND al.is_release = 1".into()),
             Scope::Liked => (0, "EXISTS (SELECT 1 FROM likes WHERE track_id = t.id)".into()),
@@ -723,8 +725,8 @@ impl Store {
         };
         let query = format!(
             "SELECT t.id FROM tracks t
-             LEFT JOIN albums al ON al.id = t.album_id
-             LEFT JOIN release_discs d ON d.album_id = t.album_id
+             LEFT JOIN discs al ON al.id = t.disc_id
+             LEFT JOIN release_discs d ON d.disc_id = t.disc_id
              WHERE t.id = ?2 AND t.present = 1 AND {condition}"
         );
         Ok(self
@@ -734,8 +736,8 @@ impl Store {
             .optional()?)
     }
 
-    pub fn tree_album(&self, id: AlbumId) -> Result<Option<AlbumRow>> {
-        Ok(self.album_rows(Albums::Disc(id), "")?.pop())
+    pub fn tree_disc(&self, id: DiscId) -> Result<Option<DiscRow>> {
+        Ok(self.disc_rows(Discs::Disc(id), "")?.pop())
     }
 
     pub fn root_location(&self, id: RootId) -> Result<(PathBuf, String)> {
@@ -761,13 +763,13 @@ impl Store {
 
     pub fn disc_page(
         &self,
-        id: AlbumId,
+        id: DiscId,
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<Row>, Option<usize>)> {
         let mut stmt = self.db.prepare_cached(
             "SELECT t.id FROM tracks t JOIN files s ON s.id = t.source
-             WHERE t.album_id = ?1 AND t.present = 1
+             WHERE t.disc_id = ?1 AND t.present = 1
              ORDER BY t.ordinal, coalesce(t.number, 4294967295), s.path_key, t.id
              LIMIT ?2 OFFSET ?3",
         )?;
@@ -776,7 +778,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let next = (keys.len() > limit).then_some(offset + limit);
         keys.truncate(limit);
-        Ok((self.rows(Scope::Album(id), &keys)?, next))
+        Ok((self.rows(Scope::Disc(id), &keys)?, next))
     }
 
     /// The rows for `keys`, in the same order. Keys that no longer exist are
@@ -798,7 +800,7 @@ impl Store {
                 "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.first_tick, t.last_tick,
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
-                    s.verified_container, s.audio_scheme, s.verified_audio, t.album_id, credit.name, t.format,
+                    s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
                     s.id, a.id, a.verified_container, performer.id
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN artists credit ON credit.id = t.album_artist_id
@@ -834,7 +836,7 @@ impl Store {
                     id: r.get(1)?,
                     track: Arc::new(track),
                     available: r.get(15)?,
-                    album: r.get(21)?,
+                    disc: r.get(21)?,
                     root: r.get(16)?,
                     source_root: r.get(17)?,
                     performer: r.get::<_, Option<i64>>(27)?.map(super::ArtistId),
@@ -869,47 +871,47 @@ impl Store {
     }
 
     /// The discs of a collection view that hold matching tracks.
-    pub fn albums(&self, root: Option<RootId>, search: &str) -> Result<Vec<AlbumRow>> {
-        self.album_rows(Albums::Root(root), search)
+    pub fn discs(&self, root: Option<RootId>, search: &str) -> Result<Vec<DiscRow>> {
+        self.disc_rows(Discs::Root(root), search)
     }
 
-    pub fn collection_albums(&self, scope: Scope, search: &str) -> Result<Vec<AlbumRow>> {
+    pub fn collection_discs(&self, scope: Scope, search: &str) -> Result<Vec<DiscRow>> {
         match scope {
-            Scope::Library(root) => self.albums(root, search),
-            Scope::ArtistReleases(id) => self.album_rows(Albums::Artist(id), search),
-            Scope::Releases => self.album_rows(Albums::Catalog, search),
+            Scope::Library(root) => self.discs(root, search),
+            Scope::ArtistReleases(id) => self.disc_rows(Discs::Artist(id), search),
+            Scope::Releases => self.disc_rows(Discs::Catalog, search),
             _ => anyhow::bail!("Expected a collection scope"),
         }
     }
 
     /// Whether an indexed disc belongs to a release of several discs.
-    pub fn membership(&self, album: AlbumId) -> Result<Option<AlbumRelease>> {
+    pub fn membership(&self, disc: DiscId) -> Result<Option<ReleaseMembership>> {
         Ok(self
             .db
             .prepare_cached(
-                "SELECT first_id, title, number, subtitle FROM release_discs WHERE album_id = ?1",
+                "SELECT first_id, title, number, subtitle FROM release_discs WHERE disc_id = ?1",
             )?
-            .query_row([album], |r| joined_release(r, 0))
+            .query_row([disc], |r| joined_release(r, 0))
             .optional()?
             .flatten())
     }
 
     /// The discs of one release in disc order, or the album alone.
-    pub fn release_discs(&self, album: AlbumId) -> Result<Vec<AlbumId>> {
-        Ok(self.release_contents(album)?.discs)
+    pub fn release_discs(&self, disc: DiscId) -> Result<Vec<DiscId>> {
+        Ok(self.release_contents(disc)?.discs)
     }
 
-    fn release_contents(&self, album: AlbumId) -> Result<ReleaseContents> {
+    fn release_contents(&self, disc: DiscId) -> Result<ReleaseContents> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT album_id FROM release_discs
-             WHERE first_id = (SELECT first_id FROM release_discs WHERE album_id = ?1)
+            "SELECT disc_id FROM release_discs
+             WHERE first_id = (SELECT first_id FROM release_discs WHERE disc_id = ?1)
              ORDER BY number",
         )?;
         let mut discs = stmt
-            .query_map([album], |r| r.get(0))?
+            .query_map([disc], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if discs.is_empty() {
-            discs.push(album);
+            discs.push(disc);
         }
         Ok(ReleaseContents { discs })
     }
@@ -917,8 +919,8 @@ impl Store {
     pub(super) fn listening_release(
         &self,
         track: TrackId,
-        album: Option<AlbumId>,
-    ) -> Result<Option<(AlbumId, String)>> {
+        disc: Option<DiscId>,
+    ) -> Result<Option<(DiscId, String)>> {
         if let Some(release) = self
             .db
             .query_row(
@@ -930,13 +932,11 @@ impl Store {
         {
             return Ok(Some(release));
         }
-        let Some(album) = album else { return Ok(None) };
+        let Some(disc) = disc else { return Ok(None) };
         Ok((
-            album,
+            disc,
             self.db
-                .query_row("SELECT title FROM albums WHERE id=?1", [album], |r| {
-                    r.get(0)
-                })?,
+                .query_row("SELECT title FROM discs WHERE id=?1", [disc], |r| r.get(0))?,
         )
             .into())
     }
@@ -948,31 +948,31 @@ impl Store {
     ) -> Result<()> {
         let mut releases = std::collections::BTreeMap::new();
         let mut stmt = tx.prepare_cached(
-            "SELECT d.album_id, d.first_id, d.title FROM release_discs d
-             JOIN albums a ON a.id = d.album_id WHERE a.root_id = ?1",
+            "SELECT d.disc_id, d.first_id, d.title FROM release_discs d
+             JOIN discs a ON a.id = d.disc_id WHERE a.root_id = ?1",
         )?;
         for member in stmt.query_map([root], |r| {
             Ok((
-                r.get::<_, AlbumId>(0)?,
-                r.get::<_, AlbumId>(1)?,
+                r.get::<_, DiscId>(0)?,
+                r.get::<_, DiscId>(1)?,
                 r.get::<_, String>(2)?,
             ))
         })? {
-            let (album, first, title) = member?;
+            let (disc_id, first, title) = member?;
             releases
                 .entry(first)
                 .or_insert_with(Vec::new)
-                .push((album, title));
+                .push((disc_id, title));
         }
         for (first, discs) in releases {
             let mut known = std::collections::BTreeSet::new();
-            for (album, _) in &discs {
+            for (disc_id, _) in &discs {
                 let mut stmt = tx.prepare_cached(
                     "SELECT DISTINCT e.release_id FROM tracks t
                      JOIN listening_release_evidence e ON e.track_id=t.id
-                     WHERE t.album_id=?1 AND t.root_id=?2 AND t.present",
+                     WHERE t.disc_id=?1 AND t.root_id=?2 AND t.present",
                 )?;
-                for id in stmt.query_map(params![album, root], |r| r.get::<_, AlbumId>(0))? {
+                for id in stmt.query_map(params![disc_id, root], |r| r.get::<_, DiscId>(0))? {
                     known.insert(id?);
                 }
             }
@@ -982,27 +982,27 @@ impl Store {
                 continue;
             }
             let release = known.first().copied().unwrap_or(first);
-            for (album, title) in discs {
+            for (disc_id, title) in discs {
                 tx.prepare_cached(
                     "INSERT INTO listening_release_evidence
-                     SELECT id,?3,?4 FROM tracks WHERE album_id=?1 AND root_id=?2 AND present
+                     SELECT id,?3,?4 FROM tracks WHERE disc_id=?1 AND root_id=?2 AND present
                      ON CONFLICT(track_id) DO NOTHING",
                 )?
-                .execute(params![album, root, release, title])?;
-                if album != release {
+                .execute(params![disc_id, root, release, title])?;
+                if disc_id != release {
                     // Repair earlier standalone attribution only for recordings
                     // with evidence in this specific authored disc.
                     tx.prepare_cached(
                         "UPDATE listening_occurrences SET release_key=?3
                          WHERE track_id IN (
-                            SELECT id FROM tracks WHERE album_id=?1 AND root_id=?2 AND present
+                            SELECT id FROM tracks WHERE disc_id=?1 AND root_id=?2 AND present
                          ) AND release_key=?4",
                     )?
                     .execute(params![
-                        album,
+                        disc_id,
                         root,
-                        format!("album:{release}"),
-                        format!("album:{album}")
+                        format!("release:{release}"),
+                        format!("release:{disc_id}")
                     ])?;
                 }
             }
@@ -1010,25 +1010,25 @@ impl Store {
         Ok(())
     }
 
-    pub fn navigation_albums(
+    pub fn navigation_discs(
         &self,
         root: Option<RootId>,
-        album: AlbumId,
-    ) -> Result<Option<(RootId, Vec<AlbumStructure>)>> {
+        disc: DiscId,
+    ) -> Result<Option<(RootId, Vec<DiscStructure>)>> {
         let root = match root {
             Some(root) => Some(root),
-            None => self.album_root(album)?,
+            None => self.disc_root(disc)?,
         };
-        root.map(|root| Ok((root, self.album_structure(Some(root))?)))
+        root.map(|root| Ok((root, self.disc_structure(Some(root))?)))
             .transpose()
     }
 
-    fn album_structure(&self, root: Option<RootId>) -> Result<Vec<AlbumStructure>> {
-        Ok(Self::album_candidates(&self.db, root)?
+    fn disc_structure(&self, root: Option<RootId>) -> Result<Vec<DiscStructure>> {
+        Ok(Self::structure_candidates(&self.db, root)?
             .into_iter()
             .map(|disc| {
                 let is_disc = disc.is_release();
-                AlbumStructure {
+                DiscStructure {
                     id: disc.id,
                     title: disc.title,
                     is_disc,
@@ -1038,10 +1038,10 @@ impl Store {
             .collect())
     }
 
-    fn album_candidates(
+    fn structure_candidates(
         db: &rusqlite::Connection,
         root: Option<RootId>,
-    ) -> Result<Vec<AlbumCandidate>> {
+    ) -> Result<Vec<DiscCandidate>> {
         let (filter, args): (&str, Vec<RootId>) = match root {
             Some(root) => ("al.root_id = ?1", vec![root]),
             None => ("al.root_id IS NOT NULL", vec![]),
@@ -1049,21 +1049,21 @@ impl Store {
         // One indexed look-up per disc rather than a pass over every track.
         let sql = format!(
             "SELECT al.id, al.folder, al.title,
-                (SELECT min(t.disc_number) FROM tracks t INDEXED BY tracks_album
-                 WHERE t.album_id = al.id AND t.present = 1 AND t.root_id = al.root_id),
-                al.key LIKE 'sheet:%' OR EXISTS(SELECT 1 FROM tracks t INDEXED BY tracks_album
-                 WHERE t.album_id = al.id AND t.present = 1 AND t.root_id = al.root_id
+                (SELECT min(t.disc_number) FROM tracks t INDEXED BY tracks_disc
+                 WHERE t.disc_id = al.id AND t.present = 1 AND t.root_id = al.root_id),
+                al.key LIKE 'sheet:%' OR EXISTS(SELECT 1 FROM tracks t INDEXED BY tracks_disc
+                 WHERE t.disc_id = al.id AND t.present = 1 AND t.root_id = al.root_id
                    AND trim(t.album) <> ''),
                 d.first_id, d.title, d.number, d.subtitle
-             FROM albums al LEFT JOIN release_discs d ON d.album_id = al.id
-             WHERE {filter} AND EXISTS(SELECT 1 FROM tracks t INDEXED BY tracks_album
-                 WHERE t.album_id = al.id AND t.present = 1 AND t.root_id = al.root_id)
+             FROM discs al LEFT JOIN release_discs d ON d.disc_id = al.id
+             WHERE {filter} AND EXISTS(SELECT 1 FROM tracks t INDEXED BY tracks_disc
+                 WHERE t.disc_id = al.id AND t.present = 1 AND t.root_id = al.root_id)
              ORDER BY coalesce(al.year, 4294967295), al.sort_key, al.id"
         );
         let mut stmt = db.prepare_cached(&sql)?;
         let discs = stmt
             .query_map(params_from_iter(args.iter()), |r| {
-                Ok(AlbumCandidate {
+                Ok(DiscCandidate {
                     id: r.get(0)?,
                     folder: PathBuf::from(r.get::<_, String>(1)?),
                     title: r.get(2)?,
@@ -1081,19 +1081,19 @@ impl Store {
         root: RootId,
     ) -> Result<()> {
         tx.execute(
-            "UPDATE albums AS a SET is_release = 0, album_artist_id = (
+            "UPDATE discs AS a SET is_release = 0, album_artist_id = (
                 SELECT min(t.album_artist_id) FROM tracks t
-                WHERE t.album_id = a.id AND t.root_id = a.root_id AND t.present = 1
+                WHERE t.disc_id = a.id AND t.root_id = a.root_id AND t.present = 1
                 HAVING min(t.album_artist_id) = max(t.album_artist_id)
              ) WHERE a.root_id = ?1",
             [root],
         )?;
         tx.execute(
-            "DELETE FROM release_discs WHERE album_id IN (SELECT id FROM albums WHERE root_id = ?1)",
+            "DELETE FROM release_discs WHERE disc_id IN (SELECT id FROM discs WHERE root_id = ?1)",
             [root],
         )?;
-        let discs = Self::album_candidates(tx, Some(root))?;
-        let mut mark = tx.prepare_cached("UPDATE albums SET is_release = 1 WHERE id = ?1")?;
+        let discs = Self::structure_candidates(tx, Some(root))?;
+        let mut mark = tx.prepare_cached("UPDATE discs SET is_release = 1 WHERE id = ?1")?;
         for disc in &discs {
             if disc.is_release() {
                 mark.execute([disc.id])?;
@@ -1108,7 +1108,7 @@ impl Store {
             })
             .collect();
         let mut insert = tx.prepare_cached(
-            "INSERT INTO release_discs(album_id,first_id,title,number,subtitle)
+            "INSERT INTO release_discs(disc_id,first_id,title,number,subtitle)
              VALUES(?1,?2,?3,?4,?5)",
         )?;
         for g in release_structure::releases(&candidates) {
@@ -1127,7 +1127,7 @@ impl Store {
     }
 
     /// The musical programs and loose recordings owned by this directory,
-    /// at most `limit` of them from `at`. Named CD siblings can form a
+    /// at most `limit` of them from `at`. Named disc siblings can form a
     /// release when the catalog confirms they account for every program
     /// under the directory. Every statement is bounded by `limit`.
     pub fn tree_folder(
@@ -1140,43 +1140,43 @@ impl Store {
         let limit = limit.max(1);
         let snapshot = self.db.unchecked_transaction()?;
         let mut folders = vec![path.to_owned()];
-        let page = Some((limit + 1, at.album));
-        let mut albums = self.album_page(Albums::TreeFolders(root, &folders), "", page)?;
-        if at == ContentsCursor::default() && albums.is_empty() {
+        let page = Some((limit + 1, at.disc));
+        let mut discs = self.disc_row_page(Discs::TreeFolders(root, &folders), "", page)?;
+        if at == ContentsCursor::default() && discs.is_empty() {
             let dirs = self.disc_candidates(root, path)?;
             if !dirs.is_empty() {
                 folders = dirs;
-                albums = self.album_page(Albums::TreeFolders(root, &folders), "", page)?;
+                discs = self.disc_row_page(Discs::TreeFolders(root, &folders), "", page)?;
             }
         }
-        let more_albums = albums.len() > limit;
-        albums.truncate(limit);
+        let more_discs = discs.len() > limit;
+        discs.truncate(limit);
         let mut programs = Vec::new();
         let mut loose = Vec::new();
         let mut next = None;
-        for (index, album) in albums.into_iter().enumerate() {
-            let position = at.album + index;
+        for (index, disc) in discs.into_iter().enumerate() {
+            let position = at.disc + index;
             if programs.len() + loose.len() >= limit {
                 next = Some(ContentsCursor {
-                    album: position,
+                    disc: position,
                     track: 0,
                 });
                 break;
             }
-            if album.authored
-                || album
+            if disc.authored
+                || disc
                     .folder
                     .file_name()
                     .and_then(|name| name.to_str())
                     .and_then(release_structure::disc_folder)
                     .is_some()
             {
-                programs.push(album);
+                programs.push(disc);
                 continue;
             }
-            let first = if position == at.album { at.track } else { 0 };
+            let first = if position == at.disc { at.track } else { 0 };
             let room = limit - programs.len() - loose.len();
-            let (rows, continuation) = self.disc_page(album.id, first, room)?;
+            let (rows, continuation) = self.disc_page(disc.id, first, room)?;
             loose.extend(
                 rows.into_iter()
                     .filter(|row| row.available)
@@ -1184,15 +1184,15 @@ impl Store {
             );
             if let Some(continuation) = continuation {
                 next = Some(ContentsCursor {
-                    album: position,
+                    disc: position,
                     track: continuation,
                 });
                 break;
             }
         }
-        if next.is_none() && more_albums {
+        if next.is_none() && more_discs {
             next = Some(ContentsCursor {
-                album: at.album + limit,
+                disc: at.disc + limit,
                 track: 0,
             });
         }
@@ -1225,7 +1225,7 @@ impl Store {
         }
         filter.extend(terms.iter().map(|t| t.sql(&mut args)));
         let sql = format!(
-            "SELECT DISTINCT al.folder FROM tracks t JOIN albums al ON al.id = t.album_id
+            "SELECT DISTINCT al.folder FROM tracks t JOIN discs al ON al.id = t.disc_id
              JOIN files s ON s.id = t.source
              LEFT JOIN ratings r ON r.track_id = t.id
              LEFT JOIN likes l ON l.track_id = t.id
@@ -1240,7 +1240,7 @@ impl Store {
         Ok(())
     }
 
-    /// Named CD folders directly below `path` that hold every indexed
+    /// Named disc folders directly below `path` that hold every indexed
     /// program under it, so they can form one release. At most 32 are read.
     fn disc_candidates(&self, root: RootId, path: &Path) -> Result<Vec<PathBuf>> {
         let sep = std::path::MAIN_SEPARATOR;
@@ -1250,9 +1250,9 @@ impl Store {
         let mut statement = self.db.prepare_cached(
             "SELECT DISTINCT substr(al.folder, length(?2) + 1,
                         instr(substr(al.folder, length(?2) + 1) || ?4, ?4) - 1) AS child
-             FROM albums al WHERE al.root_id = ?1 AND al.sort_key >= ?2 AND al.sort_key < ?3
+             FROM discs al WHERE al.root_id = ?1 AND al.sort_key >= ?2 AND al.sort_key < ?3
                AND child <> '' AND EXISTS(SELECT 1 FROM tracks t
-                   WHERE t.album_id = al.id AND t.root_id = al.root_id AND t.present)
+                   WHERE t.disc_id = al.id AND t.root_id = al.root_id AND t.present)
              ORDER BY child COLLATE NOCASE LIMIT 33",
         )?;
         let dirs: Vec<PathBuf> = statement
@@ -1271,9 +1271,9 @@ impl Store {
             return Ok(Vec::new());
         }
         let count: i64 = self.db.query_row(
-            "SELECT count(*) FROM albums al
+            "SELECT count(*) FROM discs al
              WHERE al.root_id = ?1 AND al.sort_key >= ?2 AND al.sort_key < ?3
-               AND EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.root_id = al.root_id AND t.present)",
+               AND EXISTS(SELECT 1 FROM tracks t WHERE t.disc_id = al.id AND t.root_id = al.root_id AND t.present)",
             params![root, prefix, upper],
             |r| r.get(0),
         )?;
@@ -1284,23 +1284,23 @@ impl Store {
         })
     }
 
-    fn album_rows(&self, albums: Albums, search: &str) -> Result<Vec<AlbumRow>> {
-        self.album_page(albums, search, None)
+    fn disc_rows(&self, discs: Discs, search: &str) -> Result<Vec<DiscRow>> {
+        self.disc_row_page(discs, search, None)
     }
 
-    /// Album rows, at most `page.0` of them after skipping `page.1`.
-    fn album_page(
+    /// Disc rows, at most `page.0` of them after skipping `page.1`.
+    fn disc_row_page(
         &self,
-        albums: Albums,
+        discs: Discs,
         search: &str,
         page: Option<(usize, usize)>,
-    ) -> Result<Vec<AlbumRow>> {
+    ) -> Result<Vec<DiscRow>> {
         let mut rows = Vec::new();
-        self.visit_albums(albums.clone(), search, page, |row| {
+        self.visit_discs(discs.clone(), search, page, |row| {
             rows.push(row);
             Ok(())
         })?;
-        if matches!(albums, Albums::Release(_)) {
+        if matches!(discs, Discs::Release(_)) {
             rows.sort_by_key(|row| row.release.as_ref().map(|r| r.number));
         }
         Ok(rows)
@@ -1309,33 +1309,33 @@ impl Store {
     pub fn visit_releases(
         &self,
         search: &str,
-        visit: impl FnMut(AlbumRow) -> Result<()>,
+        visit: impl FnMut(DiscRow) -> Result<()>,
     ) -> Result<()> {
-        self.visit_albums(Albums::Catalog, search, None, visit)
+        self.visit_discs(Discs::Catalog, search, None, visit)
     }
 
-    fn visit_albums(
+    fn visit_discs(
         &self,
-        albums: Albums,
+        discs: Discs,
         search: &str,
         page: Option<(usize, usize)>,
-        mut visit: impl FnMut(AlbumRow) -> Result<()>,
+        mut visit: impl FnMut(DiscRow) -> Result<()>,
     ) -> Result<()> {
         let mut args: Vec<Box<dyn ToSql>> = vec![];
-        let mut filter = vec![match &albums {
-            Albums::Disc(id) => {
+        let mut filter = vec![match &discs {
+            Discs::Disc(id) => {
                 args.push(Box::new(*id));
-                format!("t.album_id = ?{} AND t.present = 1", args.len())
+                format!("t.disc_id = ?{} AND t.present = 1", args.len())
             }
-            Albums::Root(Some(root)) => {
+            Discs::Root(Some(root)) => {
                 args.push(Box::new(*root));
                 format!("t.root_id = ?{} AND t.present = 1", args.len())
             }
-            Albums::Root(None) => "t.root_id IS NOT NULL AND t.present = 1".into(),
-            Albums::Catalog => {
+            Discs::Root(None) => "t.root_id IS NOT NULL AND t.present = 1".into(),
+            Discs::Catalog => {
                 "t.root_id IS NOT NULL AND t.present = 1 AND al.is_release = 1".into()
             }
-            Albums::TreeFolders(root, folders) => {
+            Discs::TreeFolders(root, folders) => {
                 args.push(Box::new(*root));
                 let values = folders
                     .iter()
@@ -1350,8 +1350,8 @@ impl Store {
                     substr(al.sort_key, 1, instr(al.sort_key, char(1)) - 1) IN ({values})"
                 )
             }
-            Albums::Release(release) => format!(
-                "t.album_id IN ({}) AND t.present = 1",
+            Discs::Release(release) => format!(
+                "t.disc_id IN ({}) AND t.present = 1",
                 release
                     .discs
                     .iter()
@@ -1359,12 +1359,12 @@ impl Store {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            Albums::Artist(artist) => {
+            Discs::Artist(artist) => {
                 args.push(Box::new(artist.0));
-                let albums = super::artists::albums_of(args.len());
-                format!("t.present = 1 AND t.root_id IS NOT NULL AND t.album_id IN ({albums})")
+                let discs = super::artists::discs_of(args.len());
+                format!("t.present = 1 AND t.root_id IS NOT NULL AND t.disc_id IN ({discs})")
             }
-            Albums::Performed(artist) => {
+            Discs::Performed(artist) => {
                 args.push(Box::new(artist.0));
                 super::artists::tracks_of(args.len())
             }
@@ -1372,8 +1372,8 @@ impl Store {
         filter.extend(Term::parse(search).iter().map(|t| t.sql(&mut args)));
         // Section artwork belongs to the complete CUE, independent of
         // which chapters pass the outer query's filter.
-        let (family_join, order) = match albums {
-            Albums::Root(_) | Albums::Catalog | Albums::Artist(_) | Albums::Performed(_) => {
+        let (family_join, order) = match discs {
+            Discs::Root(_) | Discs::Catalog | Discs::Artist(_) | Discs::Performed(_) => {
                 (FAMILY_JOIN, FAMILY_ORDER)
             }
             _ => ("", "coalesce(al.year, 4294967295), al.sort_key, al.id"),
@@ -1386,18 +1386,18 @@ impl Store {
                 CASE WHEN min(t.first_tick) IS NOT NULL THEN (
                     SELECT CASE WHEN min(ch.source) = max(ch.source) THEN min(audio.path) END
                     FROM tracks ch JOIN files audio ON audio.id = ch.source
-                    WHERE ch.album_id = al.id AND ch.present = 1
+                    WHERE ch.disc_id = al.id AND ch.present = 1
                 ) END,
                 al.key LIKE 'sheet:%' OR max(trim(t.album) <> '') OR max(coalesce(t.disc_number,0)) > 0,
                 credit.name, d.first_id, d.title, d.number, d.subtitle,
                 CASE WHEN d.first_id IS NULL THEN al.year ELSE (
                     SELECT min(member.year) FROM release_discs sibling
-                    JOIN albums member ON member.id = sibling.album_id
+                    JOIN discs member ON member.id = sibling.disc_id
                     WHERE sibling.first_id = d.first_id
                     HAVING count(member.year) = count(*) AND min(member.year) = max(member.year)
                 ) END
-             FROM tracks t JOIN albums al ON al.id = t.album_id
-             LEFT JOIN release_discs d ON d.album_id = al.id
+             FROM tracks t JOIN discs al ON al.id = t.disc_id
+             LEFT JOIN release_discs d ON d.disc_id = al.id
              {family_join}
              LEFT JOIN artists credit ON credit.id = al.album_artist_id
              JOIN files s ON s.id = t.source
@@ -1416,10 +1416,10 @@ impl Store {
             let folder = PathBuf::from(r.get::<_, String>(3)?);
             let root: Option<String> = r.get(8)?;
             let folder = root
-                .filter(|_| !matches!(albums, Albums::TreeFolders(..)))
+                .filter(|_| !matches!(discs, Discs::TreeFolders(..)))
                 .and_then(|root| folder.strip_prefix(root).ok().map(PathBuf::from))
                 .unwrap_or(folder);
-            Ok(AlbumRow {
+            Ok(DiscRow {
                 id: r.get(0)?,
                 root: r.get(10)?,
                 title: r.get(1)?,
@@ -1432,9 +1432,9 @@ impl Store {
                 cue_image: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
                 count: r.get::<_, i64>(4)? as usize,
                 duration: r.get(5)?,
-                complete: r.get(6)?,
+                duration_complete: r.get(6)?,
                 format: r.get(7)?,
-                release: if matches!(albums, Albums::TreeFolders(..)) {
+                release: if matches!(discs, Discs::TreeFolders(..)) {
                     None
                 } else {
                     joined_release(r, 14)?
@@ -1446,13 +1446,13 @@ impl Store {
         }
         Ok(())
     }
-    fn album_root(&self, album: AlbumId) -> Result<Option<RootId>> {
+    fn disc_root(&self, disc: DiscId) -> Result<Option<RootId>> {
         Ok(self
             .db
             .prepare_cached(
-                "SELECT t.root_id FROM tracks t WHERE t.album_id = ?1 AND t.present = 1 LIMIT 1",
+                "SELECT t.root_id FROM tracks t WHERE t.disc_id = ?1 AND t.present = 1 LIMIT 1",
             )?
-            .query_row([album], |r| r.get(0))
+            .query_row([disc], |r| r.get(0))
             .optional()?
             .flatten())
     }

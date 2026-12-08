@@ -148,7 +148,7 @@ impl Player {
                         })
                         .when_some(entry.clone(), |menu, entry| {
                             let player = player.clone();
-                            menu.item(PopupMenuItem::new("Continue This CD").on_click(
+                            menu.item(PopupMenuItem::new("Continue This Disc").on_click(
                                 move |_, _, cx| {
                                     player.update(cx, |_, cx| {
                                         cx.emit(PlayerEvent::ContinueCd(entry.clone()))

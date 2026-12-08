@@ -29,7 +29,7 @@ def exercise(args):
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     config = settings(args.source, 1)
     browser, waveform = config["layout"]["center"]["children"]
-    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    config.update(show_full_program=False, collection=dict(mode="tracks", subfolders=[]))
     config["workspace"] = dict(overview_height=87)
     config["layout"]["center"] = split(0, [250, 560, 400], browser, waveform, tabs(panel("cue-points", 9)))
     register_fixture(args.exe, out, args.source.parent)

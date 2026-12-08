@@ -42,15 +42,15 @@ def detached_catalog(profile):
             SELECT id,printf('aa artist %06d',id-100000),printf('AA Artist %06d',id-100000)
             FROM files WHERE root_id=?""", (root,))
         db.execute("""
-            INSERT INTO albums(id,key,root_id,title,folder,sort_key,is_release)
+            INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
             SELECT id,path,root_id,printf('AA Release %06d',id-100000),?,path,1
             FROM files WHERE root_id=?""", (str(music), root))
         db.execute("""
-            INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,
+            INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,
                                title_key,artist_key,album_key,search,added_at)
             SELECT f.id,0,f.id,f.root_id,a.id,f.name,p.name,a.title,'WAV',f.name,p.key,
                    lower(a.title),f.path,1
-            FROM files f JOIN artists p ON p.id=f.id JOIN albums a ON a.id=f.id
+            FROM files f JOIN artists p ON p.id=f.id JOIN discs a ON a.id=f.id
             WHERE f.root_id=?""", (root,))
 
 

@@ -272,8 +272,8 @@ fn install_workload_counters(db: &Connection) -> Result<()> {
             request INTEGER NOT NULL, rank INTEGER NOT NULL, members INTEGER NOT NULL,
             PRIMARY KEY (request, rank)) WITHOUT ROWID;
         CREATE TEMP TABLE workload_track_states (
-            leader INTEGER NOT NULL, catalog BLOB NOT NULL, recording INTEGER NOT NULL,
-            state INTEGER NOT NULL, PRIMARY KEY (leader, catalog, recording)) WITHOUT ROWID;
+            leader INTEGER NOT NULL, catalog BLOB NOT NULL, track INTEGER NOT NULL,
+            state INTEGER NOT NULL, PRIMARY KEY (leader, catalog, track)) WITHOUT ROWID;
         CREATE TEMP TABLE workload_tracks (
             leader INTEGER NOT NULL, state INTEGER NOT NULL, tracks INTEGER NOT NULL,
             PRIMARY KEY (leader, state)) WITHOUT ROWID;
@@ -291,10 +291,10 @@ fn install_workload_counters(db: &Connection) -> Result<()> {
             LEFT JOIN request_batches b ON b.request=p.request
             WHERE p.rank IN (0,1,2) AND p.members>0;
         CREATE INDEX temp.workload_states ON workload_tracks(state, leader);
-        CREATE INDEX temp.track_requests_by_rank ON track_requests(request, rank, recording);
+        CREATE INDEX temp.track_requests_by_rank ON track_requests(request, rank, track);
         INSERT INTO request_progress SELECT request,rank,count(*) FROM track_requests GROUP BY 1,2;
         INSERT INTO workload_track_states
-            SELECT coalesce(b.batch,t.request),t.catalog,t.recording,{}
+            SELECT coalesce(b.batch,t.request),t.catalog,t.track,{}
             FROM track_requests t LEFT JOIN request_batches b ON b.request=t.request GROUP BY 1,2,3;
         INSERT INTO workload_tracks SELECT leader,state,count(*) FROM workload_track_states GROUP BY 1,2;
         CREATE TEMP TRIGGER workload_request_removed AFTER DELETE ON requests BEGIN
@@ -309,16 +309,15 @@ fn install_workload_counters(db: &Connection) -> Result<()> {
         let leader = format!(
             "coalesce((SELECT batch FROM request_batches WHERE request={row}.request),{row}.request)"
         );
-        let key =
-            format!("leader={leader} AND catalog={row}.catalog AND recording={row}.recording");
+        let key = format!("leader={leader} AND catalog={row}.catalog AND track={row}.track");
         format!(
             "INSERT INTO workload_tracks(leader,state,tracks)
                 SELECT leader,state,-1 FROM workload_track_states WHERE {key}
                 ON CONFLICT(leader,state) DO UPDATE SET tracks=tracks-1;
             DELETE FROM workload_track_states WHERE {key};
-            INSERT INTO workload_track_states(leader,catalog,recording,state)
-                SELECT g.leader,{row}.catalog,{row}.recording,{} FROM (SELECT {leader} AS leader) g
-                JOIN track_requests t ON t.catalog={row}.catalog AND t.recording={row}.recording
+            INSERT INTO workload_track_states(leader,catalog,track,state)
+                SELECT g.leader,{row}.catalog,{row}.track,{} FROM (SELECT {leader} AS leader) g
+                JOIN track_requests t ON t.catalog={row}.catalog AND t.track={row}.track
                 WHERE t.request IN (SELECT request FROM request_batches WHERE batch=g.leader UNION SELECT g.leader)
                 GROUP BY g.leader;
             INSERT INTO workload_tracks(leader,state,tracks)
@@ -366,9 +365,9 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
     // CROSS JOIN keeps the changed jobs as the outer loop. Otherwise the
     // planner can scan every member for each job event.
     let affected = |job| {
-        format!("(request,recording) IN (
+        format!("(request,track) IN (
         WITH RECURSIVE changed(id) AS (SELECT {job} UNION SELECT d.job FROM job_dependencies d JOIN changed c ON d.prerequisite=c.id)
-        SELECT m.request,m.recording FROM changed c CROSS JOIN members m ON m.job=c.id)")
+        SELECT m.request,m.track FROM changed c CROSS JOIN members m ON m.job=c.id)")
     };
     let (work, committed, withdrawn) =
         (affected("new.id"), affected("new.job"), affected("old.job"));
@@ -376,17 +375,17 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
         (
             "declaration",
             "AFTER INSERT ON track_requests",
-            "request=new.request AND recording=new.recording",
+            "request=new.request AND track=new.track",
         ),
         (
             "membership",
             "AFTER UPDATE OF job,binding_state,canceled ON members",
-            "request=new.request AND recording=new.recording",
+            "request=new.request AND track=new.track",
         ),
         (
             "bound",
             "AFTER INSERT ON members",
-            "request=new.request AND recording=new.recording",
+            "request=new.request AND track=new.track",
         ),
         (
             "control",
@@ -404,7 +403,7 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
         db.execute_batch(&format!(
             "CREATE TEMP TRIGGER track_rank_{name} {event} BEGIN
             UPDATE track_requests SET rank=(SELECT v.rank FROM track_ranks v
-                WHERE v.request=track_requests.request AND v.recording=track_requests.recording)
+                WHERE v.request=track_requests.request AND v.track=track_requests.track)
             WHERE {filter}; END;"
         ))?;
     }
@@ -425,8 +424,8 @@ pub(crate) fn declare_tracks(
 ) -> Result<()> {
     if let Some(tracks) = scope.explicit_tracks() {
         let mut insert = db.prepare_cached(
-            "INSERT INTO track_requests(catalog,recording,request,declared,product) SELECT ?1,?2,?3,1,product FROM requests WHERE id=?3
-             ON CONFLICT(catalog,recording,request) DO UPDATE SET declared=1",
+            "INSERT INTO track_requests(catalog,track,request,declared,product) SELECT ?1,?2,?3,1,product FROM requests WHERE id=?3
+             ON CONFLICT(catalog,track,request) DO UPDATE SET declared=1",
         )?;
         for track in tracks {
             insert.execute(params![catalog, track, id.0])?;
@@ -479,7 +478,7 @@ fn member(row: &Row<'_>) -> rusqlite::Result<MemberObservation> {
 // Apply the bound to the indexed lookup before querying member_status.
 const TRACK_QUERY: &str = "WITH page AS MATERIALIZED (
             SELECT request FROM track_requests
-            WHERE catalog=?1 AND recording=?2 AND request<=?3
+            WHERE catalog=?1 AND track=?2 AND request<=?3
             ORDER BY request DESC LIMIT ?4
         )
         SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
@@ -487,7 +486,7 @@ const TRACK_QUERY: &str = "WITH page AS MATERIALIZED (
 
 const TRACK_LEAD: &str =
     "SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
-    FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND recording=?
+    FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND track=?
     ORDER BY rank,request DESC LIMIT 1)";
 
 fn request_row(row: &Row<'_>) -> rusqlite::Result<TrackRequest> {
@@ -506,7 +505,7 @@ fn track_member_query() -> String {
     format!(
         "SELECT {ACTIVITY_COLUMNS},{WORK_COLUMNS}
          FROM member_status s LEFT JOIN jobs j ON j.id=s.job
-         WHERE s.request=?1 AND s.recording=?2"
+         WHERE s.request=?1 AND s.track=?2"
     )
 }
 
@@ -598,7 +597,7 @@ impl Coordinator {
                     }
                     let mut products=Vec::new();
                     let mut product_lead=db.prepare_cached("SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
-                        FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND recording=? AND product=?
+                        FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND track=? AND product=?
                         ORDER BY rank,request DESC LIMIT 1)")?;
                     for output in crate::TRACK_PRODUCTS {
                         if let Some(mut lead)=product_lead.query_row(params![catalog,track,output as i64],request_row).optional()? {
@@ -688,18 +687,18 @@ impl Coordinator {
             );
             let status = store::status(db, id)?;
             let fence = if after.is_some() {
-                "AND recording>?2"
+                "AND track>?2"
             } else {
                 ""
             };
             let mut query = db.prepare_cached(&format!(
                 "WITH page AS MATERIALIZED (
-                    SELECT request,recording FROM members WHERE request=?1 {fence}
-                    ORDER BY recording LIMIT ?3
+                    SELECT request,track FROM members WHERE request=?1 {fence}
+                    ORDER BY track LIMIT ?3
                 )
                 SELECT {ACTIVITY_COLUMNS},{WORK_COLUMNS}
-                FROM page p CROSS JOIN member_status s ON s.request=p.request AND s.recording=p.recording
-                LEFT JOIN jobs j ON j.id=s.job ORDER BY p.recording"
+                FROM page p CROSS JOIN member_status s ON s.request=p.request AND s.track=p.track
+                LEFT JOIN jobs j ON j.id=s.job ORDER BY p.track"
             ))?;
             let mut members = query
                 .query_map(
@@ -708,7 +707,7 @@ impl Coordinator {
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let next_after = next_page(&mut members, REQUEST_OBSERVATION_PAGE, |row| {
-                row.activity.recording
+                row.activity.track
             });
             let mut batch_unfinished = false;
             let mut batch_progress = None;
@@ -999,7 +998,7 @@ impl Coordinator {
             None => None,
         };
         let mut running = db.prepare_cached(
-            "SELECT r.catalog,m.recording,coalesce(b.batch,r.id),r.product,j.completed,j.total
+            "SELECT r.catalog,m.track,coalesce(b.batch,r.id),r.product,j.completed,j.total
             FROM jobs j JOIN members m ON m.job=j.id JOIN requests r ON r.id=m.request
             LEFT JOIN request_batches b ON b.request=r.id
             LEFT JOIN artifacts a ON a.job=j.id AND a.product=r.product
@@ -1059,8 +1058,8 @@ impl Coordinator {
         let mut tracks = Vec::new();
         {
             let mut page = db.prepare_cached(
-                "SELECT DISTINCT recording FROM track_requests
-                WHERE request=?1 AND rank=3 AND recording>?2 ORDER BY recording LIMIT ?3",
+                "SELECT DISTINCT track FROM track_requests
+                WHERE request=?1 AND rank=3 AND track>?2 ORDER BY track LIMIT ?3",
             )?;
             for request in &group {
                 for track in page.query_map(
@@ -1080,7 +1079,7 @@ impl Coordinator {
         let next_after = next_page(&mut tracks, REQUEST_OBSERVATION_PAGE, |t| *t);
         let mut detail = db.prepare_cached(
             "SELECT r.catalog,s.product,s.state,s.detail FROM member_status s JOIN requests r ON r.id=s.request
-            WHERE s.request=?1 AND s.recording=?2 AND s.state IN ('unavailable','failed','outdated')",
+            WHERE s.request=?1 AND s.track=?2 AND s.state IN ('unavailable','failed','outdated')",
         )?;
         let mut problems = Vec::new();
         for track in tracks {
@@ -1174,7 +1173,7 @@ mod tests {
             [catalog],
         )?;
         db.execute(
-            "INSERT INTO members(request,recording,binding_state) VALUES(1,7,'unavailable')",
+            "INSERT INTO members(request,track,binding_state) VALUES(1,7,'unavailable')",
             [],
         )?;
 
@@ -1201,7 +1200,7 @@ mod tests {
             [catalog],
         )?;
         db.execute(
-            "INSERT INTO members(request,recording,binding_state)
+            "INSERT INTO members(request,track,binding_state)
              SELECT id,7,'unavailable' FROM requests WHERE id>1",
             [],
         )?;

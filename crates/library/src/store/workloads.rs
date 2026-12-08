@@ -80,8 +80,8 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
          CREATE TEMP TABLE slots(i INTEGER PRIMARY KEY, album INTEGER NOT NULL);
          WITH RECURSIVE k(j) AS (SELECT 0 UNION ALL SELECT j+1 FROM k WHERE j<13)
          INSERT INTO slots SELECT p.first+k.j, p.album FROM plan p JOIN k ON k.j < p.size;
-         INSERT INTO albums(id,key,root_id,title,album_artist_id,is_release,year,folder,sort_key)
-         SELECT p.album, 'album:'||p.album, 1,
+         INSERT INTO discs(id,key,root_id,title,album_artist_id,is_release,year,folder,sort_key)
+         SELECT p.album, 'release:'||p.album, 1,
             (SELECT w FROM words WHERE i=1+(p.album*31)%64)||' '||(SELECT w FROM words WHERE i=1+(p.album*17/5)%64),
             p.artist, 1, 1960 + p.album%64,
             'D:\\Music\\'||a.name||'\\Album '||p.album, lower(a.name)||char(1)||'album '||p.album
@@ -92,8 +92,8 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             lower(replace(al.folder,'\\','/'))||'/'||printf('%02d',t.i-p.first+1)||'.flac',
             printf('%02d',t.i-p.first+1)||'.flac', 0, 1, 30000000 + t.i, 1700000000 + t.i, -(1700000000 + t.i) - 2, 0,
             'flac-audio-sha256-v2', randomblob(32)
-         FROM t JOIN slots sl ON sl.i=t.i JOIN plan p ON p.album=sl.album JOIN albums al ON al.id=p.album;
-         INSERT INTO tracks(id,anchor,part,source,root_id,album_id,ordinal,title,artist,album_artist_id,album,
+         FROM t JOIN slots sl ON sl.i=t.i JOIN plan p ON p.album=sl.album JOIN discs al ON al.id=p.album;
+         INSERT INTO tracks(id,anchor,part,source,root_id,disc_id,ordinal,title,artist,album_artist_id,album,
             number,disc_number,year,duration,format,title_key,artist_key,album_key,search,present,seen,added_at)
          SELECT f.id, f.id, 0, f.id, 1, al.id, f.id-p.first,
             (SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64),
@@ -103,7 +103,7 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             lower((SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64)||char(1)||a.name||char(1)||al.title),
             1, 0, 1700000000
          FROM files f JOIN slots sl ON sl.i=f.id JOIN plan p ON p.album=sl.album
-         JOIN albums al ON al.id=p.album JOIN artists a ON a.id=p.artist;
+         JOIN discs al ON al.id=p.album JOIN artists a ON a.id=p.artist;
          INSERT INTO likes SELECT id, 1700000000 FROM tracks WHERE id % 20 = 0;
          INSERT INTO ratings SELECT id, 1 + id % 5, 1700000000 FROM tracks WHERE id % 10 = 3;
          WITH RECURSIVE l(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM l WHERE i<max(1,{n}/200))
@@ -121,7 +121,7 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
         "WITH RECURSIVE o(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM o WHERE i<?1*2-1)
          INSERT INTO listening_occurrences(token,track_id,title,artist,artist_key,album,release_key,search,snapshot,
              started_at,activity_at,ended_at,reason,credited_us,qualified_at,checkpoint)
-         SELECT 'w'||o.i, t.id, t.title, t.artist, t.artist_key, t.album, 'album:'||t.album_id, t.search, '{}',
+         SELECT 'w'||o.i, t.id, t.title, t.artist, t.artist_key, t.album, 'release:'||t.disc_id, t.search, '{}',
              ?2+(o.i*113%1825)*86400000000+(o.i%1440)*60000000,
              ?2+(o.i*113%1825)*86400000000+(o.i%1440)*60000000+90000000,
              ?2+(o.i*113%1825)*86400000000+(o.i%1440)*60000000+90000000,
@@ -257,7 +257,7 @@ fn reads(s: &mut Store, long: PlaylistId) -> Vec<Operation> {
         }),
         measure(s, "artist summaries", 3, |s| Ok(s.artists("")?.len())),
         measure(s, "release shelf", 3, |s| {
-            Ok(s.collection_albums(Scope::Releases, "")?.len())
+            Ok(s.collection_discs(Scope::Releases, "")?.len())
         }),
         measure(s, "liked keys", 5, |s| {
             Ok(s.keys(&Query {

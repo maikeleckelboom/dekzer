@@ -145,7 +145,7 @@ pub struct WaveSeekAnchor {
     pub sheet: Option<(std::path::PathBuf, library_core::cache::Revision)>,
 }
 
-/// An explicit seek within the active recording's authored program. The
+/// An explicit seek within the active Track's authored program. The
 /// program, not the queue, defines where a listener may go; the transport
 /// reconciles the queue only when the destination is committed.
 #[derive(Clone, Debug, PartialEq)]
@@ -1170,7 +1170,7 @@ impl kira::sound::SoundData for ObservedData {
 struct CreditSegment {
     id: OccurrenceId,
     start: i64,
-    recording: listening::Recording,
+    evidence: listening::Evidence,
 }
 
 struct VoiceCredit {
@@ -1408,7 +1408,7 @@ impl Engine {
                     let (_, occurrence) = self.occurrence.get_or_insert_with(|| {
                         (
                             segment.id,
-                            listening::Occurrence::new(segment.recording.clone(), from),
+                            listening::Occurrence::new(segment.evidence.clone(), from),
                         )
                     });
                     let duration = (boundary - segment.start) as f64 / 1_000_000.;
@@ -1674,7 +1674,7 @@ impl Engine {
                     .map(|(chapter, entry)| CreditSegment {
                         id: chapter.id,
                         start: position_us(chapter.offset),
-                        recording: listening::Recording {
+                        evidence: listening::Evidence {
                             track: entry.track.clone(),
                             source: stamp.clone(),
                             sheet: sheet.clone(),
@@ -1833,11 +1833,11 @@ impl Engine {
             // The queued prefix has already been attributed. A queue edit
             // can change the identity of a later entry at the same offset.
             credit.segments.truncate(self.chapter + 1);
-            let recording = &credit.segments[self.chapter].recording;
-            let source = recording.source.clone();
-            let sheet = recording.sheet.clone();
-            let source_object = recording.source_object;
-            let sheet_object = recording.sheet_object;
+            let evidence = &credit.segments[self.chapter].evidence;
+            let source = evidence.source.clone();
+            let sheet = evidence.sheet.clone();
+            let source_object = evidence.source_object;
+            let sheet_object = evidence.sheet_object;
             credit.segments.extend(
                 self.group
                     .iter()
@@ -1846,7 +1846,7 @@ impl Engine {
                     .map(|(chapter, entry)| CreditSegment {
                         id: chapter.id,
                         start: position_us(chapter.offset),
-                        recording: listening::Recording {
+                        evidence: listening::Evidence {
                             track: entry.track.clone(),
                             source: source.clone(),
                             sheet: sheet.clone(),
@@ -2448,7 +2448,7 @@ impl Engine {
     }
 
     /// The frames a gesture may reach: the program's chapters in its source
-    /// for Full CD, the contiguous queue sequence for Track.
+    /// for full-program scope, the contiguous queue sequence for Track.
     fn scrub_bounds(&self, gesture: &scrub::Gesture) -> Option<Range<usize>> {
         let source = &gesture.anchor.source;
         match &gesture.program {
@@ -2547,7 +2547,7 @@ impl Engine {
         }
         let frame = frame.round() as usize;
         let destination = if let Some(program) = &gesture.program {
-            // Full CD: the authored chapter, reconciled into the queue now.
+            // Full program: the authored chapter, reconciled into the queue now.
             let (mut chapters, _) =
                 program_run(program, source, &gesture.anchor.playable).unwrap_or((0..0, 0..0));
             chapters

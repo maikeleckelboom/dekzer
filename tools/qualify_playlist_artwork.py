@@ -25,7 +25,7 @@ def fixture(test_exe, output):
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         tracks = [r[0] for r in db.execute("SELECT id FROM tracks ORDER BY id")]
-        for album, folder in db.execute("SELECT id,folder FROM albums").fetchall():
+        for album, folder in db.execute("SELECT id,folder FROM discs").fetchall():
             path = Path(folder).resolve() / "cover.png"
             assert output in path.parents
             Image.new("RGB", (192, 192), (album * 31 % 256, 60, album * 71 % 256)).save(path)

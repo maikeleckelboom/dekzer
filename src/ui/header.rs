@@ -193,8 +193,8 @@ pub fn detail(label: impl Into<SharedString>, m: &Materials) -> Div {
 /// should start on a text edge is offset by it.
 pub const SCOPE_PADDING: f32 = 7.;
 
-/// One choice of a local scope, such as a waveform's Track or Full CD, a
-/// history's period or a release's CDs. Scopes are not tabs or workspace
+/// One choice of a local scope, such as a waveform's Track or full program, a
+/// history's period or a release's discs. Scopes are not tabs or workspace
 /// panels: the chosen one is set in full-strength medium text, the others
 /// rest quietly, and none takes a fill, so a row of them reads as one
 /// control.

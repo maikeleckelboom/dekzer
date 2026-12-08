@@ -112,7 +112,7 @@ fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, prof
     let root = store.add_root(path).unwrap();
     let summary =
         library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-    let indexed = store.albums(Some(root), "").unwrap();
+    let indexed = store.discs(Some(root), "").unwrap();
     eprintln!(
         "{} direct rows in {} discs, {} indexed tracks in {} discs, notices {notices:?}",
         rows.len(),
@@ -138,7 +138,7 @@ fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, prof
         let playback =
             library_core::timeline::Program::resolve(target, library::DiscContext::Inferred, None)
                 .unwrap();
-        assert!(playback.full_cd, "{:?}", playback.limitation);
+        assert!(playback.resolved_program, "{:?}", playback.limitation);
         assert_eq!(playback.segments.len(), chapter_count);
         assert_eq!(playback.index(target), Some(chapter_count / 2));
         let stored = indexed

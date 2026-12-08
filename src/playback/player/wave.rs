@@ -65,7 +65,7 @@ pub(crate) struct WaveTrack {
     pub identity: PlaybackIdentity,
     pub seek: Option<WaveSeekAnchor>,
     /// Source frames the deck may seek to: the playing chapter for Track,
-    /// every authored chapter continuing it in this source for Full CD.
+    /// every authored chapter continuing it in this source for full-program scope.
     pub navigable: std::ops::Range<usize>,
     pub frame: usize,
     presentation: Option<Presentation>,
@@ -119,7 +119,7 @@ impl WaveTrack {
 }
 
 impl Player {
-    /// A Full CD camera survives the natural transition to the next chapter.
+    /// A full-program camera survives the natural transition to the next chapter.
     /// Binding the same Track to its verified reader also preserves its coordinates.
     pub(super) fn reconcile_strip_seek(
         &mut self,
@@ -141,8 +141,8 @@ impl Player {
         {
             return;
         }
-        // A multi-file CD starts a new physical voice at the next authored
-        // chapter. Full CD still uses the same immutable program coordinates.
+        // A multi-file disc starts a new physical voice at the next authored
+        // chapter. Full-program scope still uses the same immutable program coordinates.
         // Explicit transport edits advance the preparation ticket above.
         let next_chapter = seek.disc
             && same_order
@@ -204,7 +204,7 @@ impl Player {
     }
 
     /// The source frames a playhead can reach from chapter `index` without
-    /// leaving its source: in Full CD the authored chapters that continue it,
+    /// leaving its source: in full-program scope the authored chapters that continue it,
     /// whatever the queue holds; in Track the chapters the queue plays on
     /// from it without a gap, before and after. The detailed waveform draws,
     /// scrubs and seeks within exactly these frames, and the transport
@@ -262,7 +262,7 @@ impl Player {
         {
             return None;
         }
-        // Full CD navigates the authored program; Track keeps the contiguous
+        // Full-program scope navigates the authored program; Track keeps the contiguous
         // queue sequence: the frames the waveform shows.
         let program = self.program_tracks();
         let bounds = self.wave_track()?.navigable;
@@ -413,27 +413,27 @@ impl Player {
         scope.enabled &= self.segment.is_some();
         Some(scope)
     }
-    fn full_cd_available(&self) -> bool {
+    fn full_program_available(&self) -> bool {
         self.overview().is_some_and(|overview| overview.enabled)
     }
     pub(crate) fn disc_view(&self) -> bool {
-        self.full_cd && self.full_cd_available()
+        self.full_program && self.full_program_available()
     }
-    pub(crate) fn set_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
-        if self.full_cd == full_cd || !self.full_cd_available() {
+    pub(crate) fn set_perspective(&mut self, full_program: bool, cx: &mut Context<Self>) {
+        if self.full_program == full_program || !self.full_program_available() {
             return;
         }
-        self.prefer_full_program(full_cd, cx);
+        self.prefer_full_program(full_program, cx);
     }
-    pub(super) fn apply_perspective(&mut self, full_cd: bool, cx: &mut Context<Self>) {
-        if !self.full_cd_available() {
+    pub(super) fn apply_perspective(&mut self, full_program: bool, cx: &mut Context<Self>) {
+        if !self.full_program_available() {
             return;
         }
         let _timer = diagnostics::Timer::measure(|d| &d.switch_us);
         if let Some(d) = diagnostics::get() {
             self.view_trace
                 .switch
-                .set(Some((std::time::Instant::now(), full_cd)));
+                .set(Some((std::time::Instant::now(), full_program)));
             d.entry.store(
                 self.status.entry.map_or(0, OccurrenceId::get),
                 Ordering::Relaxed,
@@ -449,7 +449,7 @@ impl Player {
             }
             d.changes.fetch_add(1, Ordering::Relaxed);
         }
-        self.full_cd = full_cd;
+        self.full_program = full_program;
         self.rebase_camera();
         self.markers.invalidate_actions();
         cx.emit(PlayerEvent::WaveChanged);
@@ -1522,16 +1522,16 @@ impl Render for WaveStrip {
                         |(program, (segment, _))| cursor::Mapping {
                             program,
                             segment,
-                            full_cd: p.disc_view(),
+                            full_program: p.disc_view(),
                         },
                     );
                     if mapping
                         .as_ref()
-                        .map(|m| (Arc::as_ptr(&m.program), m.segment, m.full_cd))
+                        .map(|m| (Arc::as_ptr(&m.program), m.segment, m.full_program))
                         != cursor
                             .mapping
                             .as_ref()
-                            .map(|m| (Arc::as_ptr(&m.program), m.segment, m.full_cd))
+                            .map(|m| (Arc::as_ptr(&m.program), m.segment, m.full_program))
                     {
                         cursor.reset();
                     }

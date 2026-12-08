@@ -279,7 +279,7 @@ impl Queue {
         self.touch();
         ids
     }
-    /// Promote one existing occurrence of each remaining CD track, creating only
+    /// Promote one existing occurrence of each remaining disc track, creating only
     /// missing occurrences. Other entries (including intentional repeats) keep
     /// their relative order. A delayed action belongs to one exact occurrence.
     pub fn continue_disc(

@@ -306,10 +306,10 @@ fn playlists_order_duplicates_and_queries() {
         .map(|r| r.track.title.to_lowercase())
         .collect();
     assert!(titles.windows(2).all(|w| w[0] >= w[1]));
-    let albums = s.albums(Some(r), "").unwrap();
-    assert_eq!(albums.len(), 3);
-    assert_eq!(albums.iter().map(|a| a.count).sum::<usize>(), 8);
-    assert_eq!(s.albums(Some(r), "title:b1").unwrap()[0].count, 1);
+    let discs = s.discs(Some(r), "").unwrap();
+    assert_eq!(discs.len(), 3);
+    assert_eq!(discs.iter().map(|a| a.count).sum::<usize>(), 8);
+    assert_eq!(s.discs(Some(r), "title:b1").unwrap()[0].count, 1);
 }
 
 #[test]
@@ -386,10 +386,10 @@ fn search_and_disc_playback_share_exact_chapter_identity_across_relocation() {
     let selected = s.rows(query.scope, &listing.keys).unwrap().pop().unwrap();
     let disc = s.registered_disc(&selected.track).unwrap().unwrap();
     assert_eq!(
-        (disc.root, disc.album, disc.track),
+        (disc.root, disc.disc, disc.track),
         (r, sections[0].id, selected.id)
     );
-    let cd = s.disc_keys(Scope::Album(disc.album)).unwrap();
+    let cd = s.disc_keys(Scope::Disc(disc.disc)).unwrap();
     assert_eq!(cd.len(), 2);
     assert_eq!(cd[1], selected.id.get());
     fs::rename(root.join("Album B"), root.join("Moved B")).unwrap();
@@ -546,7 +546,7 @@ fn tagged_wave(title: &[u8; 8], value: i16) -> Vec<u8> {
 }
 
 #[test]
-fn tagged_compilation_rescans_preserve_recording_and_album_identity() {
+fn tagged_compilation_rescans_preserve_track_and_disc_identity() {
     use lofty::{
         config::WriteOptions,
         tag::{Accessor, ItemKey, Tag, TagExt, TagType},
@@ -570,8 +570,8 @@ fn tagged_compilation_rescans_preserve_recording_and_album_identity() {
     index(&mut s, root);
     let tracks = all(&s, Scope::Library(None));
     let original = tracks.iter().map(|r| r.id).collect::<Vec<_>>();
-    let album = &s.albums(Some(root), "").unwrap()[0];
-    assert_eq!(album.album_artist.as_deref(), Some("Various Artists"));
+    let disc = &s.discs(Some(root), "").unwrap()[0];
+    assert_eq!(disc.album_artist.as_deref(), Some("Various Artists"));
     let various = &s.artists("Various").unwrap()[0];
     assert_eq!((various.tracks, various.releases), (0, 1));
     s.set_liked(&original, true).unwrap();
@@ -581,10 +581,10 @@ fn tagged_compilation_rescans_preserve_recording_and_album_identity() {
     put("b.wav", b"Song Two", 53, "Beta", Some("Conflicting Credit"));
     index(&mut s, root);
     assert!(s.artists("Various").unwrap().is_empty());
-    let updated = &s.albums(Some(root), "").unwrap()[0];
+    let updated = &s.discs(Some(root), "").unwrap()[0];
     assert!(updated.album_artist.is_none());
-    assert_eq!(updated.id, album.id);
-    let keys = s.disc_keys(Scope::Album(album.id)).unwrap();
+    assert_eq!(updated.id, disc.id);
+    let keys = s.disc_keys(Scope::Disc(disc.id)).unwrap();
     assert_eq!(keys, original.iter().map(|id| id.get()).collect::<Vec<_>>());
     assert_eq!(all(&s, Scope::Liked).len(), 2);
 }
@@ -827,7 +827,7 @@ fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_da
     );
     let expected: Vec<_> = sections
         .iter()
-        .flat_map(|a| store.disc_keys(Scope::Album(a.id)).unwrap())
+        .flat_map(|a| store.disc_keys(Scope::Disc(a.id)).unwrap())
         .collect();
     assert_eq!(grouped.keys, expected);
     let mut flat_keys = flat.keys;
@@ -882,7 +882,7 @@ fn filtered_release_surfaces_and_collection_playback_share_authored_order() {
         groups.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
         expected
     );
-    let shelf = store.collection_albums(query.scope, &query.search).unwrap();
+    let shelf = store.collection_discs(query.scope, &query.search).unwrap();
     assert_eq!(
         shelf.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
         expected
@@ -897,7 +897,7 @@ fn filtered_release_surfaces_and_collection_playback_share_authored_order() {
     assert_eq!(catalog, expected);
     let keys: Vec<_> = groups
         .iter()
-        .flat_map(|a| store.disc_keys(Scope::Album(a.id)).unwrap())
+        .flat_map(|a| store.disc_keys(Scope::Disc(a.id)).unwrap())
         .collect();
     assert_eq!(listing.keys, keys);
     assert_eq!(
@@ -939,13 +939,13 @@ fn shared_cue_image_counts_once_on_release_and_disc_pages() {
     let mut store = Store::memory();
     let r = store.add_root(root).unwrap();
     index(&mut store, r);
-    let discs = store.albums(Some(r), "").unwrap();
+    let discs = store.discs(Some(r), "").unwrap();
     let cd = discs.iter().find(|row| row.title == "Vol I (CD2)").unwrap();
     let release = cd.release.as_ref().unwrap().first;
     let bytes = fs::metadata(root.join("Vol I/CD1/disc.flac"))
         .unwrap()
         .len();
-    for scope in [Scope::Release(release), Scope::Album(cd.id)] {
+    for scope in [Scope::Release(release), Scope::Disc(cd.id)] {
         let query = Query {
             scope,
             search: "title:cd2".into(),
@@ -973,16 +973,16 @@ fn indexed_navigation_uses_the_unfiltered_shelf_and_excludes_removed_media() {
     index(&mut s, root_id);
     index(&mut s, other_id);
 
-    let albums = s.albums(Some(root_id), "").unwrap();
-    let start = albums
+    let discs = s.discs(Some(root_id), "").unwrap();
+    let start = discs
         .iter()
-        .find(|album| album.title == "Vol I (CD1)")
+        .find(|disc| disc.title == "Vol I (CD1)")
         .unwrap();
-    let (scope, nodes) = s.navigation_albums(None, start.id).unwrap().unwrap();
+    let (scope, nodes) = s.navigation_discs(None, start.id).unwrap().unwrap();
     assert_eq!(scope, root_id);
     assert_eq!(
         nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
-        albums.iter().map(|album| album.id).collect::<Vec<_>>()
+        discs.iter().map(|disc| disc.id).collect::<Vec<_>>()
     );
     assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 5);
     assert!(nodes.iter().all(|node| node.title != "Empty"));
@@ -1001,7 +1001,7 @@ fn indexed_navigation_uses_the_unfiltered_shelf_and_excludes_removed_media() {
     fs::remove_file(nested.join("Single/CD/disc.flac")).unwrap();
     index(&mut s, root_id);
     let (_, nodes) = s
-        .navigation_albums(Some(root_id), start.id)
+        .navigation_discs(Some(root_id), start.id)
         .unwrap()
         .unwrap();
     assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 4);
@@ -1077,7 +1077,7 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
         .create_playlist("Duplicates", &[first.id, second.id, first.id])
         .unwrap();
     let occurrences = s.entries(playlist).unwrap();
-    let releases = s.collection_albums(Scope::Releases, "").unwrap();
+    let releases = s.collection_discs(Scope::Releases, "").unwrap();
     assert_eq!(
         releases
             .iter()
@@ -1101,7 +1101,7 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
     );
     let disc = s.registered_disc(&first.track).unwrap().unwrap();
     assert_eq!(
-        s.reveal_key(Scope::Album(disc.album), second.id, None)
+        s.reveal_key(Scope::Disc(disc.disc), second.id, None)
             .unwrap(),
         Some(second.id.get())
     );
@@ -1123,7 +1123,7 @@ fn registered_collection_membership_includes_descendant_discs_without_root_audio
     let scope = Scope::Library(Some(root));
     let rows = all(&store, scope);
     assert_eq!(rows.len(), 8);
-    let shelf = store.collection_albums(scope, "").unwrap();
+    let shelf = store.collection_discs(scope, "").unwrap();
     assert_eq!(
         shelf.iter().map(|disc| disc.count).sum::<usize>(),
         rows.len()
@@ -1232,7 +1232,7 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
     titles.sort();
     assert_eq!(titles, ["First", "Live 1", "Live 2", "Own One", "Own Two"]);
     let releases = s
-        .collection_albums(Scope::ArtistReleases(alpha.id), "")
+        .collection_discs(Scope::ArtistReleases(alpha.id), "")
         .unwrap();
     assert_eq!(releases.len(), 4);
     assert_eq!(
@@ -1242,7 +1242,7 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
     );
     assert!(all(&s, Scope::Artist(various.id)).is_empty());
     let compilation = s
-        .collection_albums(Scope::ArtistReleases(various.id), "")
+        .collection_discs(Scope::ArtistReleases(various.id), "")
         .unwrap();
     assert_eq!(compilation.len(), 1);
     assert_eq!(
@@ -1362,7 +1362,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     index(&mut s, r);
     let rows = all(&s, Scope::Library(Some(r)));
     let track = |title: &str| titled(&rows, title).id;
-    let member = |title: &str| titled(&rows, title).album;
+    let member = |title: &str| titled(&rows, title).disc;
     // CD 2 puts Vol I first. Its cover still resolves from the canonical
     // release, and another entry from that release adds no duplicate.
     let mix = s
@@ -1383,7 +1383,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let (id, sources) = &playlists[0];
     assert_eq!(*id, mix);
     assert_ne!(*id, empty);
-    let members: Vec<_> = sources.iter().map(|c| c.album).collect();
+    let members: Vec<_> = sources.iter().map(|c| c.disc).collect();
     assert_eq!(
         members,
         [
@@ -1407,7 +1407,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     let only = s.playlist_artwork(Some(mix)).unwrap();
     assert_eq!(only.len(), 1);
     assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
-    let members: Vec<_> = only[0].1.iter().map(|c| c.album).collect();
+    let members: Vec<_> = only[0].1.iter().map(|c| c.disc).collect();
     assert_eq!(
         members,
         [
@@ -1420,7 +1420,7 @@ fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
     // A collection offers its releases in folder order, each by its first disc.
     let collections = s.collection_artwork().unwrap();
     assert_eq!(collections.len(), 1);
-    let members: Vec<_> = collections[0].1.iter().map(|c| c.album).collect();
+    let members: Vec<_> = collections[0].1.iter().map(|c| c.disc).collect();
     assert_eq!(
         members,
         [
@@ -1675,8 +1675,7 @@ fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
     })?;
     assert_eq!(tracks.len(), 100);
     assert_eq!(
-        s.collection_albums(Scope::ArtistReleases(chosen), "")?
-            .len(),
+        s.collection_discs(Scope::ArtistReleases(chosen), "")?.len(),
         1
     );
     assert_eq!(

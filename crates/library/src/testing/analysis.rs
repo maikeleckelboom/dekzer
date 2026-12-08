@@ -43,7 +43,7 @@ pub fn fixture(count: usize) -> Result<Fixture> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let albums = store
-        .albums(Some(root), "")?
+        .discs(Some(root), "")?
         .into_iter()
         .map(|row| row.id)
         .collect();

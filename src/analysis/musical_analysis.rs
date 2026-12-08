@@ -344,7 +344,7 @@ mod tests {
         c.append_page(
             s,
             &[ResolvedMember::Unavailable {
-                recording: 17,
+                track: 17,
                 detail: "offline".into(),
             }],
         )?;

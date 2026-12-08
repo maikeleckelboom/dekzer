@@ -75,7 +75,7 @@ const PILLAR_RADIUS: f32 = 1.;
 const HIDDEN_HEIGHT: f32 = 2.;
 
 /// What a surface that owns playback shows. A stopped transport owns no
-/// surface: rows show their numbers and CD headings lose their badge.
+/// surface: rows show their numbers and disc headings lose their badge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Playback {
     Playing,

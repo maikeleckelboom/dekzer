@@ -35,7 +35,7 @@ fn headless_commands_submit_drain_and_observe_the_active_profile() -> Result<()>
         "inspect"
     );
     assert_eq!(
-        invoke(&format!("activity {id}"))?[0][0]["recording"],
+        invoke(&format!("activity {id}"))?[0][0]["track"],
         f.tracks[0]
     );
     assert_eq!(invoke("list")?[0][0]["id"], id);

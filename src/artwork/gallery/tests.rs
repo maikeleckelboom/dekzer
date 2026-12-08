@@ -58,8 +58,8 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         playing_plan(&direct, Some(&db), &|| true).context("Direct track cover plan")?;
     assert_eq!(color(plan), Some(60));
 
-    // Adding a file through a playlist gives it a track and album ID without
-    // registering it. The album, playlist and player still use its CUE folder.
+    // Adding a file through a playlist gives it a track and disc ID without
+    // registering it. The disc, playlist and player still use its CUE folder.
     let ids = store.resolve(std::slice::from_ref(&direct))?;
     let playlist = store.create_playlist("Set", &ids)?;
     let entry = store.entries(playlist)?[0].0;
@@ -71,7 +71,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         .remove(0);
     assert_eq!(row.track.library_id, Some(ids[0]));
     assert!(row.root.is_none());
-    let member = row.album.context("Detached album ID")?;
+    let member = row.disc.context("Detached disc ID")?;
     assert_eq!(
         color(album_plan(&store, &db, member, View::Disc, 0, &|| true)?),
         Some(60)
@@ -81,12 +81,12 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         .remove(0)
         .1
         .remove(0);
-    assert_eq!(candidate.album, Some(member));
+    assert_eq!(candidate.disc, Some(member));
     assert_eq!(
         color(album_plan(
             &store,
             &db,
-            candidate.album.unwrap(),
+            candidate.disc.unwrap(),
             View::Release,
             0,
             &|| true
@@ -99,7 +99,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
 
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let second = store.release_discs(first)?[1];
     let cover = |member, view| color(album_plan(&store, &db, member, view, 0, &|| true).unwrap());
     assert_eq!(cover(second, View::Release), Some(30));
@@ -147,10 +147,10 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     assert_eq!(cover(first, View::Disc), Some(90));
     assert_eq!(cover(second, View::Disc), Some(120));
 
-    let first_track = store.disc_keys(library_core::store::Scope::Album(first))?[0];
-    let second_track = store.disc_keys(library_core::store::Scope::Album(second))?[0];
+    let first_track = store.disc_keys(library_core::store::Scope::Disc(first))?[0];
+    let second_track = store.disc_keys(library_core::store::Scope::Disc(second))?[0];
     let mut stale = store
-        .rows(library_core::store::Scope::Album(second), &[second_track])?
+        .rows(library_core::store::Scope::Disc(second), &[second_track])?
         .remove(0)
         .track
         .as_ref()
@@ -206,7 +206,7 @@ TRACK 01 AUDIO
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let label = || -> Result<Option<u8>> {
         let plan = album_plan(&store, &db, first, View::Disc, 0, &|| true)?;
         Ok(plan.label.and_then(|source| {
@@ -267,7 +267,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     let mut store = Store::open(&db)?;
     let root = store.add_root(&album)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let member = store.albums(Some(root), "")?[0].id;
+    let member = store.discs(Some(root), "")?[0].id;
     let open = |kind| Gallery::open(&db, member, kind, &|| true);
     let mut gallery = open(OwnerKind::Release)?;
     let paths = |g: &Gallery| {
@@ -413,8 +413,8 @@ fn read_only_booklet_release() -> Result<()> {
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let albums = store.albums(Some(root), "")?;
-    let member = albums.first().context("No indexed disc")?.id;
+    let rows = store.discs(Some(root), "")?;
+    let member = rows.first().context("No indexed disc")?.id;
     let gallery = Gallery::open(&db, member, OwnerKind::Release, &|| true)?;
     let disc = Gallery::open(&db, member, OwnerKind::Disc, &|| true)?;
     assert!(gallery.booklet.iter().any(
@@ -459,7 +459,7 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
     let mut store = Store::open(&db)?;
     let root = store.add_root(&release)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let full = Gallery::open(&db, first, OwnerKind::Release, &|| true)?;
     let disc = Gallery::open(&db, first, OwnerKind::Disc, &|| true)?;
     let outside = full

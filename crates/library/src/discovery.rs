@@ -539,7 +539,7 @@ pub fn local_program(
             has_sibling_disc: false,
         });
     };
-    let disc = crate::library::DiscId::of(actual);
+    let disc = crate::library::DiscRef::of(actual);
     // Number tags alone can be present on single-disc albums. Look for another
     // disc of this album in the same listing without adding it to the program.
     let has_sibling_disc = !actual.album.trim().is_empty()
@@ -555,7 +555,7 @@ pub fn local_program(
         .flatten()
         .filter(|t| disc.contains(t))
         .collect();
-    if matches!(disc, crate::library::DiscId::Album(..)) {
+    if matches!(disc, crate::library::DiscRef::Album(..)) {
         tracks.sort_by_key(|t| t.number.unwrap_or(u32::MAX));
     }
     Ok(LocalProgram {

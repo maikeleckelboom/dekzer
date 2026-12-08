@@ -38,7 +38,7 @@ fn geometry(shapes: &[Shape]) -> Geometry {
 }
 
 #[test]
-#[ignore = "headless baseline benchmark; set DEKZER_WAVE_BASELINE_SOURCE to a recording or CUE"]
+#[ignore = "headless baseline benchmark; set DEKZER_WAVE_BASELINE_SOURCE to an audio file or CUE sheet"]
 fn timeline_waveform_baseline() {
     let source = PathBuf::from(
         env::var_os("DEKZER_WAVE_BASELINE_SOURCE").expect("set DEKZER_WAVE_BASELINE_SOURCE"),

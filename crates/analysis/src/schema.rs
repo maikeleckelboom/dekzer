@@ -43,8 +43,8 @@ const INTENT: &[(&str, &str)] = &[
     ),
     (
         "analysis members",
-        "SELECT m.request, m.recording, m.canceled, j.key, j.source, j.spec, j.engine
-         FROM members m LEFT JOIN jobs j ON j.id = m.job ORDER BY m.request, m.recording",
+        "SELECT m.request, m.track, m.canceled, j.key, j.source, j.spec, j.engine
+         FROM members m LEFT JOIN jobs j ON j.id = m.job ORDER BY m.request, m.track",
     ),
     (
         "analysis labels",

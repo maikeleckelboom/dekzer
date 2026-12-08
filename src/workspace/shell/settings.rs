@@ -37,7 +37,7 @@ const SHORTCUTS: &[(&str, &[Shortcut])] = &[
             ("Play or Pause", || Box::new(PlayPause)),
             ("Next Track", || Box::new(NextTrack)),
             ("Previous Track", || Box::new(PreviousTrack)),
-            ("Track or Full CD Timeline", || {
+            ("Track or Full Program Timeline", || {
                 Box::new(TogglePlaybackScope)
             }),
         ],

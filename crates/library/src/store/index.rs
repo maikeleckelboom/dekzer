@@ -15,7 +15,7 @@
 #[cfg(windows)]
 mod journal;
 
-use super::{AlbumId, RootId, Store, now, path_key};
+use super::{DiscId, RootId, Store, now, path_key};
 use crate::{
     cache::{Cache, Stamp},
     library::{self, Track},
@@ -594,7 +594,7 @@ fn index_from_walk(
             }
         }
         tx.execute(
-            "DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL)",
+            "DELETE FROM discs WHERE id NOT IN (SELECT disc_id FROM tracks WHERE disc_id IS NOT NULL)",
             [],
         )?;
         tx.execute(
@@ -755,7 +755,7 @@ fn write_group<'a>(
         } else {
             upsert_file(tx, source, generation)?
         };
-        let album = album_for(tx, t, group, anchor_id, anchor.owner)?;
+        let album = disc_for(tx, t, group, anchor_id, anchor.owner)?;
         upsert_track(
             tx,
             anchor_id,
@@ -815,13 +815,13 @@ fn upsert_file(tx: &Connection, f: &FileInfo, generation: i64) -> Result<i64> {
 
 /// A CUE program is its own disc. Tagged files group by folder, album and
 /// disc number, so identical album names never merge editions.
-fn album_for(
+fn disc_for(
     tx: &Connection,
     t: &Track,
     group: &Group,
     anchor_id: i64,
     root: Option<RootId>,
-) -> Result<AlbumId> {
+) -> Result<DiscId> {
     let folder = group.anchor.parent().unwrap_or(Path::new(""));
     let (key, title) = if group.sheet {
         let title = if t.album.is_empty() {
@@ -849,7 +849,7 @@ fn album_for(
     let sort_key = format!("{}\u{1}{}", path_key(folder), title.to_lowercase());
     Ok(tx
         .prepare_cached(
-            "INSERT INTO albums(key, root_id, title, year, folder, sort_key)
+            "INSERT INTO discs(key, root_id, title, year, folder, sort_key)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(key) DO UPDATE SET root_id = coalesce(excluded.root_id, root_id),
                 title = excluded.title, year = excluded.year,
@@ -874,7 +874,7 @@ fn upsert_track(
     source: i64,
     t: &Track,
     ordinal: usize,
-    album: AlbumId,
+    disc: DiscId,
     root: Option<RootId>,
     generation: i64,
 ) -> Result<()> {
@@ -893,7 +893,7 @@ fn upsert_track(
     // enriched as a whole recording. Reuse its observed end for the new
     // final slice. A zero-length chapter starting beyond EOF cannot supply it.
     tx.prepare_cached(
-        "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, album_id, ordinal,
+        "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, disc_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
             title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
@@ -906,7 +906,7 @@ fn upsert_track(
              WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
             ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
          ON CONFLICT(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1)) DO UPDATE SET
-            root_id = coalesce(excluded.root_id, root_id), album_id = excluded.album_id,
+            root_id = coalesce(excluded.root_id, root_id), disc_id = excluded.disc_id,
             ordinal = excluded.ordinal, title = excluded.title, artist = excluded.artist,
             album = excluded.album, number = excluded.number, disc_number = excluded.disc_number,
             year = excluded.year, duration = coalesce(excluded.duration, duration),
@@ -921,7 +921,7 @@ fn upsert_track(
         first,
         last,
         root,
-        album,
+        disc,
         ordinal as i64,
         t.title,
         t.artist,
@@ -1047,12 +1047,12 @@ fn enrich(
                     sheet: false,
                     tracks: vec![],
                 };
-                let album = album_for(&tx, &t, &group, f.id, Some(root))?;
+                let disc = disc_for(&tx, &t, &group, f.id, Some(root))?;
                 let credit = super::artists::record_credits(&tx, &t)?;
                 tx.prepare_cached(
                     "UPDATE tracks SET title = ?2, artist = ?3, album = ?4, number = ?5,
                         disc_number = ?6, year = ?7, duration = ?8, title_key = ?9,
-                        artist_key = ?10, album_key = ?11, search = ?12, album_id = ?13,
+                        artist_key = ?10, album_key = ?11, search = ?12, disc_id = ?13,
                         ordinal = ?14, album_artist_id = ?15
                      WHERE id = ?1",
                 )?
@@ -1069,7 +1069,7 @@ fn enrich(
                     credit.performer_key,
                     t.album.to_lowercase(),
                     search_text(&t),
-                    album,
+                    disc,
                     ordinal,
                     credit.album_artist
                 ])?;
@@ -1077,7 +1077,7 @@ fn enrich(
         }
         if (n + 1) * 64 >= total {
             tx.execute(
-                "DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL)",
+                "DELETE FROM discs WHERE id NOT IN (SELECT disc_id FROM tracks WHERE disc_id IS NOT NULL)",
                 [],
             )?;
         }

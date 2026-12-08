@@ -104,7 +104,7 @@ pub struct ProjectedMarker {
     pub marker: SavedMarker,
     pub time: u64,
     /// The cue's chronological position in its own track, counted from one.
-    /// Track and Full CD show the same number for a cue. Numbers are
+    /// Track and Full-program scope show the same number for a cue. Numbers are
     /// positions, not saved slots.
     pub number: usize,
 }

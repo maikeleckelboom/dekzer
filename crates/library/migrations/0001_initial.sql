@@ -55,7 +55,7 @@ CREATE TABLE artists(
 
 -- Discs and albums: an authored CUE program, or tagged files sharing a
 -- folder, album and disc number. Rebuilt by scans.
-CREATE TABLE albums(
+CREATE TABLE discs(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT NOT NULL UNIQUE,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
@@ -66,16 +66,16 @@ CREATE TABLE albums(
     folder TEXT NOT NULL,
     sort_key TEXT NOT NULL
 ) STRICT;
-CREATE INDEX albums_root ON albums(root_id);
-CREATE INDEX albums_tree_folder ON albums(root_id, substr(sort_key, 1, instr(sort_key, char(1)) - 1));
-CREATE INDEX albums_artist ON albums(album_artist_id) WHERE album_artist_id IS NOT NULL;
-CREATE INDEX albums_releases ON albums(root_id) WHERE is_release = 1;
+CREATE INDEX discs_root ON discs(root_id);
+CREATE INDEX discs_tree_folder ON discs(root_id, substr(sort_key, 1, instr(sort_key, char(1)) - 1));
+CREATE INDEX discs_artist ON discs(album_artist_id) WHERE album_artist_id IS NOT NULL;
+CREATE INDEX discs_releases ON discs(root_id) WHERE is_release = 1;
 
 -- The authored grouping of indexed discs. Computed once per root scan by
 -- the same release rules as physical browsing.
 CREATE TABLE release_discs(
-    album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
-    first_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    disc_id INTEGER PRIMARY KEY REFERENCES discs(id) ON DELETE CASCADE,
+    first_id INTEGER NOT NULL REFERENCES discs(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     number INTEGER NOT NULL,
     subtitle TEXT NOT NULL
@@ -94,7 +94,7 @@ CREATE TABLE tracks(
     first_tick INTEGER,
     last_tick INTEGER,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
-    album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+    disc_id INTEGER REFERENCES discs(id) ON DELETE SET NULL,
     ordinal INTEGER NOT NULL DEFAULT 0,
     title TEXT NOT NULL,
     artist TEXT NOT NULL,
@@ -115,11 +115,11 @@ CREATE TABLE tracks(
 ) STRICT;
 CREATE UNIQUE INDEX tracks_slice ON tracks(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1));
 CREATE INDEX tracks_root ON tracks(root_id, present);
-CREATE INDEX tracks_album ON tracks(album_id, ordinal);
+CREATE INDEX tracks_disc ON tracks(disc_id, ordinal);
 CREATE INDEX tracks_source ON tracks(source);
 CREATE INDEX tracks_title ON tracks(title_key);
 CREATE INDEX tracks_artist ON tracks(artist_key);
-CREATE INDEX tracks_performer ON tracks(artist_key, album_id) WHERE present = 1 AND root_id IS NOT NULL AND artist_key <> '';
+CREATE INDEX tracks_performer ON tracks(artist_key, disc_id) WHERE present = 1 AND root_id IS NOT NULL AND artist_key <> '';
 
 -- User-owned data. RESTRICT keeps every referenced track alive through
 -- rescans, collection removal and cleanup.
@@ -161,7 +161,7 @@ CREATE TABLE artwork_owners(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
     kind TEXT NOT NULL CHECK(kind IN ('release','disc')),
-    album INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+    album INTEGER REFERENCES discs(id) ON DELETE SET NULL,
     generation INTEGER NOT NULL,
     edit INTEGER NOT NULL DEFAULT 0,
     conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
@@ -202,17 +202,17 @@ WHEN old.title IS NOT new.title OR old.artist IS NOT new.artist OR old.album IS 
     INSERT INTO tracks_fts(rowid, title, artist, album) VALUES(new.id, new.title, new.artist, new.album);
 END;
 
-CREATE VIRTUAL TABLE albums_fts USING fts5(title, folder, content='albums', content_rowid='id');
-CREATE TRIGGER albums_fts_insert AFTER INSERT ON albums BEGIN
-    INSERT INTO albums_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
+CREATE VIRTUAL TABLE discs_fts USING fts5(title, folder, content='discs', content_rowid='id');
+CREATE TRIGGER albums_fts_insert AFTER INSERT ON discs BEGIN
+    INSERT INTO discs_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
 END;
-CREATE TRIGGER albums_fts_delete AFTER DELETE ON albums BEGIN
-    INSERT INTO albums_fts(albums_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
+CREATE TRIGGER albums_fts_delete AFTER DELETE ON discs BEGIN
+    INSERT INTO discs_fts(discs_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
 END;
-CREATE TRIGGER albums_fts_update AFTER UPDATE OF title, folder ON albums
+CREATE TRIGGER albums_fts_update AFTER UPDATE OF title, folder ON discs
 WHEN old.title IS NOT new.title OR old.folder IS NOT new.folder BEGIN
-    INSERT INTO albums_fts(albums_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
-    INSERT INTO albums_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
+    INSERT INTO discs_fts(discs_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
+    INSERT INTO discs_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
 END;
 
 CREATE VIRTUAL TABLE playlists_fts USING fts5(name, content='playlists', content_rowid='id');

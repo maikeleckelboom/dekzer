@@ -24,7 +24,7 @@ use gpui_kit::{
     *,
 };
 use hashlink::LinkedHashMap;
-use library_core::store::{AlbumId, RootId, Ticket};
+use library_core::store::{DiscId, RootId, Ticket};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
@@ -48,7 +48,7 @@ fn tile_edge(width: f32, dimensions: Option<(u32, u32)>) -> f32 {
 
 #[derive(Clone)]
 struct Release {
-    id: AlbumId,
+    id: DiscId,
     root: Option<RootId>,
     title: String,
 }
@@ -64,7 +64,7 @@ impl Release {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Position {
-    release: Option<AlbumId>,
+    release: Option<DiscId>,
     path: Option<PathBuf>,
     section: Option<Section>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,8 +79,8 @@ pub(crate) struct ArtworkLibrary {
     single: bool,
     query: String,
     releases: Vec<Release>,
-    previews: LinkedHashMap<AlbumId, Result<Arc<Edition>, String>>,
-    loading: Option<(AlbumId, Task<()>)>,
+    previews: LinkedHashMap<DiscId, Result<Arc<Edition>, String>>,
+    loading: Option<(DiscId, Task<()>)>,
     ticket: Ticket,
     directory: Ticket,
     directory_loading: bool,

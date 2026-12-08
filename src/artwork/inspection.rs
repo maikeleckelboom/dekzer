@@ -4,7 +4,7 @@ use super::inventory::{direct_release, indexed_scope};
 use crate::release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope};
 use anyhow::{Context, Result, bail, ensure};
 use library_core::store::{
-    AlbumId, Store,
+    DiscId, Store,
     artwork_edits::{Binding, Edit, EditRequest, OwnerKind, hex},
 };
 use media_core::VerifiedSource;
@@ -183,7 +183,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
     })
 }
 
-pub(super) fn disc_id(value: Option<OsString>) -> Result<AlbumId> {
+pub(super) fn disc_id(value: Option<OsString>) -> Result<DiscId> {
     value
         .context("Expected a catalog disc ID")?
         .into_string()
@@ -271,9 +271,9 @@ mod tests {
         let mut store = Store::open(&db).unwrap();
         let root = store.add_root(&folder).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let album = store.albums(Some(root), "").unwrap().remove(0).id;
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
-        let scope = indexed_scope(&store, album).unwrap();
+        let disc = store.discs(Some(root), "").unwrap().remove(0).id;
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
+        let scope = indexed_scope(&store, disc).unwrap();
         let manifest =
             artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let path = Path::new("album-proof.png");
@@ -281,7 +281,7 @@ mod tests {
         let digest = hex(source.digest());
         store
             .apply_artwork_change(
-                album,
+                disc,
                 &EditRequest {
                     binding,
                     change: Change::SetCover {
@@ -293,11 +293,11 @@ mod tests {
             )
             .unwrap();
         drop(source);
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
         let source = VerifiedImage::external(verified(&scope, &manifest, path).unwrap());
         store
             .apply_artwork_change(
-                album,
+                disc,
                 &EditRequest {
                     binding,
                     change: Change::SetRole {
@@ -315,7 +315,7 @@ mod tests {
         let plan = super::super::cover::album_plan(
             &store,
             &db,
-            album,
+            disc,
             super::super::cover::View::Release,
             0,
             &|| true,
@@ -339,7 +339,7 @@ mod tests {
         let refreshed = super::super::cover::album_plan(
             &store,
             &db,
-            album,
+            disc,
             super::super::cover::View::Release,
             1,
             &|| true,
@@ -350,7 +350,7 @@ mod tests {
                 .candidates(None)
                 .all(|cover| cover.render(128, &|| true, None).is_none())
         );
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
         let edits = store.artwork_edits(&binding).unwrap();
         assert_eq!(edits[0].digest, digest);
         assert_eq!(edits[0].role, Some(artwork::Role::FrontCover));

@@ -90,7 +90,7 @@ pub const STORAGE_EXHAUSTED: &str = "Analysis storage budget exhausted";
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestId(pub i64);
 pub struct Member {
-    pub recording: i64,
+    pub track: i64,
     pub target: Target,
 }
 #[derive(Default, Debug, serde::Serialize)]
@@ -113,7 +113,7 @@ pub struct Activity {
     pub needs_reconciliation: bool,
     pub bound: bool,
     pub work_state: Option<String>,
-    pub recording: i64,
+    pub track: i64,
     pub state: String,
     pub attempt: u64,
     pub completed: u64,
@@ -343,10 +343,10 @@ impl Coordinator {
     pub fn activity(
         &self,
         id: RequestId,
-        after_recording: Option<i64>,
+        after_track: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Activity>> {
-        reader::activity(&self.inner().db(), id, after_recording, limit)
+        reader::activity(&self.inner().db(), id, after_track, limit)
     }
     pub fn control(&self, id: RequestId, control: Control) -> Result<()> {
         self.change_control(id, control, None)
@@ -624,7 +624,7 @@ impl Coordinator {
             );
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product,interactive,catalog,recording) VALUES(?,?,?,?,?)",
+                "INSERT INTO leases(job,product,interactive,catalog,track) VALUES(?,?,?,?,?)",
                 params![job, output as i64, interactive, track.catalog, track.track],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
@@ -670,7 +670,7 @@ impl Coordinator {
             spectral::powers(&target.spec, data)
         })
     }
-    /// Duration-weighted mean powers derived from this recording interval's compact preview.
+    /// Duration-weighted mean powers derived from this Track interval's compact preview.
     pub fn spectral_summary(&self, target: &Target) -> Result<Option<SpectralSummary>> {
         self.read(target, Output::SpectralSummary, spectral_summary::decode)
     }

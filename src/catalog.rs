@@ -68,8 +68,8 @@ impl Targets {
 #[derive(Clone)]
 pub enum PlaylistSource {
     Selection(Targets),
-    Album(store::AlbumId),
-    Release(store::AlbumId),
+    Disc(store::DiscId),
+    Release(store::DiscId),
     Playlist(PlaylistId),
 }
 
@@ -91,7 +91,7 @@ impl PlaylistSource {
     pub(crate) fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
         let ids = match self {
             Self::Selection(targets) => return targets.resolve(store),
-            Self::Album(id) => TrackId::from_keys(&store.disc_keys(Scope::Album(id))?),
+            Self::Disc(id) => TrackId::from_keys(&store.disc_keys(Scope::Disc(id))?),
             Self::Release(id) => TrackId::from_keys(&store.disc_keys(Scope::Release(id))?),
             Self::Playlist(id) => store
                 .entries(id)?
@@ -118,7 +118,7 @@ impl ListeningList {
     pub fn for_row(scope: Scope, keys: &Arc<[i64]>, chosen: i64, track_only: bool) -> Self {
         if track_only {
             Self::Displayed(scope, Arc::from([chosen]))
-        } else if matches!(scope, Scope::Album(_) | Scope::Release(_)) {
+        } else if matches!(scope, Scope::Disc(_) | Scope::Release(_)) {
             Self::Disc(scope)
         } else {
             Self::Displayed(scope, keys.clone())
@@ -199,7 +199,7 @@ impl ListeningList {
                 .find(|c| c.root.id == id)
                 .map(|c| c.root.name.clone()),
             Scope::Releases => Some("Releases".into()),
-            Scope::Album(_) | Scope::Release(_) | Scope::Artist(_) | Scope::ArtistReleases(_) => {
+            Scope::Disc(_) | Scope::Release(_) | Scope::Artist(_) | Scope::ArtistReleases(_) => {
                 None
             }
         }
@@ -1381,7 +1381,7 @@ impl Catalog {
         if let Some(store) = store {
             let target = track.clone();
             if let Some(disc) = store.call(move |s| s.registered_disc(&target)).await? {
-                let tracks = Self::album_tracks(catalog, disc.album, cx).await?;
+                let tracks = Self::disc_tracks(catalog, disc.disc, cx).await?;
                 if tracks
                     .iter()
                     .any(|t| t.same_item(&track) && context.allows(t))
@@ -1394,7 +1394,7 @@ impl Catalog {
         let anchor = track.disc.as_ref().map_or(&track.source, |d| &d.sheet);
         let folder = anchor
             .parent()
-            .ok_or_else(|| anyhow::anyhow!("The CD folder is unavailable."))?
+            .ok_or_else(|| anyhow::anyhow!("The disc folder is unavailable."))?
             .to_owned();
         let cache_dir = catalog.read_with(cx, |c, _| c.cache_dir.clone());
         cx.background_spawn(async move {
@@ -1410,12 +1410,12 @@ impl Catalog {
         })
         .await
     }
-    pub async fn album_tracks(
+    pub async fn disc_tracks(
         catalog: Entity<Self>,
-        album: store::AlbumId,
+        disc: store::DiscId,
         cx: &AsyncApp,
     ) -> anyhow::Result<TrackList> {
-        Self::authored_tracks(catalog, Scope::Album(album), cx).await
+        Self::authored_tracks(catalog, Scope::Disc(disc), cx).await
     }
     /// The available tracks of an indexed disc, or of every disc of a
     /// release with [`Scope::Release`], in authored order.

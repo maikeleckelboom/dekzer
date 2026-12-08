@@ -1,5 +1,5 @@
 //! Compact timeline coordinates. A fraction addresses program time across
-//! independently clocked CD sources, or physical frames within a single chapter.
+//! independently clocked disc sources, or physical frames within a single chapter.
 use waveform::{Viewport, interaction::ZoomLimits};
 
 #[derive(Clone, Copy)]

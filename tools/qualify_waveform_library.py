@@ -124,7 +124,7 @@ def catalog(exe, test_exe, output):
     # supplies visible previews without preparing hours of unrelated music.
     with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         examples = [row[0] for row in db.execute("""SELECT min(id) FROM tracks
-            WHERE root_id IS NOT NULL AND present GROUP BY album_id ORDER BY min(id)""")]
+            WHERE root_id IS NOT NULL AND present GROUP BY disc_id ORDER BY min(id)""")]
     prepare(exe, profile, "selection", *examples, product="preview")
     views = scenarios(root, albums, library)
     for name in ("tracks-grouped", "release-cue"):

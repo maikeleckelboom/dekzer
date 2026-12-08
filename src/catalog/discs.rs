@@ -4,8 +4,8 @@
 //! distinct.
 use crate::catalog::Page;
 use crate::release::artwork::Scope;
-use library_core::library::{self, DiscId, Track};
-use library_core::store::{AlbumRow, PlaylistId, RootId};
+use library_core::library::{self, DiscRef, Track};
+use library_core::store::{DiscRow, PlaylistId, RootId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -26,7 +26,7 @@ pub(crate) struct FolderCover {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Membership {
     /// The release's first disc, which identifies it.
-    pub key: DiscId,
+    pub key: DiscRef,
     pub title: String,
     pub number: u32,
     /// What this disc adds to the release title, such as `Filthy Kicks`.
@@ -36,7 +36,7 @@ pub struct Membership {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Disc {
     pub tracks: Vec<Arc<Track>>,
-    pub id: DiscId,
+    pub id: DiscRef,
     pub root: Option<RootId>,
     pub title: String,
     pub(crate) album_artist: Option<String>,
@@ -49,12 +49,14 @@ pub struct Disc {
     pub(crate) format: String,
     pub count: usize,
     pub(crate) duration: f64,
-    pub(crate) complete: bool,
+    /// Every included Track's duration is known, so `duration` is their whole
+    /// total. Says nothing about whether the original release is complete.
+    pub(crate) duration_complete: bool,
     pub release: Option<Arc<Membership>>,
 }
 
 /// The discs of the release whose first disc is `key`, in disc order.
-pub fn release_discs(discs: &[Arc<Disc>], key: &DiscId) -> Vec<Arc<Disc>> {
+pub fn release_discs(discs: &[Arc<Disc>], key: &DiscRef) -> Vec<Arc<Disc>> {
     let mut found: Vec<_> = discs
         .iter()
         .filter(|d| d.release.as_ref().is_some_and(|m| m.key.same(key)))
@@ -135,7 +137,7 @@ impl ShelfLink {
 /// The discs of one release as the Releases list shows them.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Release {
-    pub key: DiscId,
+    pub key: DiscRef,
     pub title: String,
     pub discs: Vec<Arc<Disc>>,
     pub(crate) folder: PathBuf,
@@ -144,7 +146,9 @@ pub struct Release {
     pub(crate) format: String,
     pub(crate) count: usize,
     pub(crate) duration: f64,
-    pub(crate) complete: bool,
+    /// Every included Track's duration is known, so `duration` is their whole
+    /// total. Says nothing about whether the original release is complete.
+    pub(crate) duration_complete: bool,
 }
 
 fn folder_artwork_scope(
@@ -208,9 +212,9 @@ impl Disc {
     /// index. Folder discs already hold their actual track list.
     pub(crate) fn owns_playback(&self, track: &Track, catalog: &crate::catalog::Catalog) -> bool {
         match self.id {
-            DiscId::Library(id) => catalog
+            DiscRef::Library(id) => catalog
                 .playing_disc(track)
-                .is_some_and(|disc| disc.album == id),
+                .is_some_and(|disc| disc.disc == id),
             _ => self.id.contains(track) && self.tracks.iter().any(|t| t.same_item(track)),
         }
     }
@@ -218,33 +222,33 @@ impl Disc {
         self.tracks.push(t.clone());
         self.count += 1;
         self.duration += t.duration.unwrap_or(0.);
-        self.complete &= t.duration.is_some();
+        self.duration_complete &= t.duration.is_some();
         if self.format != "Mixed" && self.format != t.format() {
             self.format = "Mixed".into();
         }
     }
     /// A disc of a collection view. Reads the cover's file stamp, so it is
     /// built off the interface thread.
-    pub fn from_album(a: AlbumRow) -> Self {
+    pub fn from_row(row: DiscRow) -> Self {
         Self {
             tracks: Vec::new(),
-            id: DiscId::Library(a.id),
-            root: a.root,
-            title: a.title,
-            album_artist: a.album_artist,
-            folder: a.folder,
+            id: DiscRef::Library(row.id),
+            root: row.root,
+            title: row.title,
+            album_artist: row.album_artist,
+            folder: row.folder,
             folder_cover: None,
-            cue_image: a.cue_image,
-            year: a.year,
-            heading_year: a.heading_year,
-            number: a.disc_number,
-            format: a.format,
-            count: a.count,
-            duration: a.duration,
-            complete: a.complete,
-            release: a.release.map(|r| {
+            cue_image: row.cue_image,
+            year: row.year,
+            heading_year: row.heading_year,
+            number: row.disc_number,
+            format: row.format,
+            count: row.count,
+            duration: row.duration,
+            duration_complete: row.duration_complete,
+            release: row.release.map(|r| {
                 Arc::new(Membership {
-                    key: DiscId::Library(r.first),
+                    key: DiscRef::Library(r.first),
                     title: r.title,
                     number: r.number,
                     subtitle: r.subtitle,
@@ -252,10 +256,10 @@ impl Disc {
             }),
         }
     }
-    /// How a disc is named beneath its release: `CD 2`, and its subtitle.
+    /// How a disc is named beneath its release: `Disc 2`, and its subtitle.
     pub fn member_label(&self) -> Option<(String, &str)> {
         let m = self.release.as_ref()?;
-        Some((format!("CD {}", m.number), m.subtitle.as_str()))
+        Some((format!("Disc {}", m.number), m.subtitle.as_str()))
     }
     /// The name a release gives this disc, or its own title.
     pub fn release_title(&self) -> &str {
@@ -270,14 +274,14 @@ impl Disc {
     pub fn format(&self) -> &str {
         &self.format
     }
-    pub fn is_complete(&self) -> bool {
-        self.complete
+    pub fn has_known_duration(&self) -> bool {
+        self.duration_complete
     }
-    /// The disc's name within its release, such as `CD 2`. A disc without
+    /// The disc's name within its release, such as `Disc 2`. A disc without
     /// a number is named by its title.
     pub fn disc_label(&self) -> String {
         match self.release.as_ref().map(|m| m.number).or(self.number) {
-            Some(number) => format!("CD {number}"),
+            Some(number) => format!("Disc {number}"),
             None => self.title.clone(),
         }
     }
@@ -326,7 +330,7 @@ pub fn releases(discs: Vec<Arc<Disc>>) -> Vec<Shelf> {
             },
             count: found.iter().map(|d| d.count).sum(),
             duration: found.iter().map(|d| d.duration).sum(),
-            complete: found.iter().all(|d| d.complete),
+            duration_complete: found.iter().all(|d| d.duration_complete),
             discs: found,
         })));
     }
@@ -410,7 +414,7 @@ pub fn group<'a>(rows: impl IntoIterator<Item = &'a Arc<Track>>, root: &Path) ->
             items[i].add(t);
             continue;
         }
-        let id = DiscId::of(t);
+        let id = DiscRef::of(t);
         let i = *positions.entry(id.clone()).or_insert_with(|| {
             let folder = t
                 .disc
@@ -442,7 +446,7 @@ pub fn group<'a>(rows: impl IntoIterator<Item = &'a Arc<Track>>, root: &Path) ->
                 format: t.format(),
                 count: 0,
                 duration: 0.,
-                complete: true,
+                duration_complete: true,
                 release: None,
             });
             i
@@ -515,7 +519,7 @@ pub fn group<'a>(rows: impl IntoIterator<Item = &'a Arc<Track>>, root: &Path) ->
                     .iter()
                     .map(|track| track.album_artist.as_deref()),
             );
-            if matches!(disc.id, DiscId::Album(..)) {
+            if matches!(disc.id, DiscRef::Album(..)) {
                 disc.tracks.sort_by_key(|t| t.number.unwrap_or(u32::MAX));
             } else if let Some(first) = disc.tracks.first()
                 && disc.tracks.iter().all(|t| t.source == first.source)

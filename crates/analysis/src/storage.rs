@@ -120,7 +120,7 @@ mod tests {
             "owned",
             [7; 16],
             [Member {
-                recording: 1,
+                track: 1,
                 target: Target::bind(&song, None, CueSpan::default())?,
             }],
             Output::WaveformOverview,

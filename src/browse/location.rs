@@ -43,8 +43,8 @@ pub struct LocationBar {
     _view: Subscription,
 }
 
-/// Only a physical folder view has a filesystem address. A CD page can be
-/// projected from a folder while its navigation identity is the CD itself.
+/// Only a physical folder view has a filesystem address. A disc page can be
+/// projected from a folder while its navigation identity is the disc itself.
 pub(crate) fn physical_address<'a>(
     location: &'a Location,
     page: Option<&crate::catalog::Page>,
@@ -381,9 +381,9 @@ mod tests {
     #[test]
     fn only_physical_folder_views_offer_an_address() {
         use crate::catalog::{Location, Page};
-        use library_core::library::DiscId;
+        use library_core::library::DiscRef;
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
-        let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));
+        let page = Page::Disc(DiscRef::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));
         assert_eq!(
             super::physical_address(&folder, None),
             Some(Path::new(r"C:\Albums"))

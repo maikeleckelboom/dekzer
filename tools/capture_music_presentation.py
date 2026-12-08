@@ -40,7 +40,7 @@ def seed(test_exe, profile, opening_recording=None, *, prepare_library=None):
                    stdout=subprocess.DEVNULL)
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))
     with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
-        albums = {title: id for id, title in db.execute("SELECT id, title FROM albums")}
+        albums = {title: id for id, title in db.execute("SELECT id, title FROM discs")}
     return root, albums
 
 
@@ -59,7 +59,7 @@ def scenarios(root, albums, library):
     return {
         "tracks": (dict(location=dict(Library=root), mode="tracks"), {}, "Presentation Library"),
         "tracks-grouped": (dict(location=dict(Library=root), mode="tracks"), dict(grouped=True), "Presentation Library"),
-        "releases": (dict(location=dict(Library=root), mode="albums"), {}, "Presentation Library"),
+        "releases": (dict(location=dict(Library=root), mode="releases"), {}, "Presentation Library"),
         "release-cue": (dict(location=release(live_set, "Live Set")), {}, "Live Set"),
         "release-folders": (dict(location=release(long_form, "Long Form")), {}, "Long Form"),
         "album": (dict(location=album("Northern Lines")), {}, "Northern Lines"),

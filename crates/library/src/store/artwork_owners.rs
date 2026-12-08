@@ -25,14 +25,14 @@ pub(super) fn reconcile(
     )?;
     tx.execute(
         "INSERT INTO art_candidates
-        SELECT 'disc', t.album_id,t.id FROM tracks t JOIN albums a ON a.id=t.album_id
+        SELECT 'disc', t.disc_id,t.id FROM tracks t JOIN discs a ON a.id=t.disc_id
         WHERE t.root_id=?1 AND t.present=1 AND a.is_release=1",
         [root],
     )?;
     tx.execute(
         "INSERT INTO art_candidates
         SELECT 'release',coalesce(d.first_id,c.album),c.track
-        FROM art_candidates c LEFT JOIN release_discs d ON d.album_id=c.album
+        FROM art_candidates c LEFT JOIN release_discs d ON d.disc_id=c.album
         WHERE c.kind='disc'",
         [],
     )?;
@@ -112,11 +112,11 @@ mod tests {
         let mut store = Store::memory();
         let db = &store.db;
         db.execute_batch("INSERT INTO roots(id,path,path_key,name,added_at,generation) VALUES(1,'root','root','root',0,1);
-            INSERT INTO albums(id,key,root_id,title,is_release,folder,sort_key) VALUES
+            INSERT INTO discs(id,key,root_id,title,is_release,folder,sort_key) VALUES
             (1,'a',1,'a',1,'cd1','a'), (2,'b',1,'b',1,'cd2','b');
             INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified) VALUES
             (1,'a','a','a',0,1,1,1),(2,'b','b','b',0,1,1,1);
-            INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
+            INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
             VALUES(1,0,1,1,1,'a','','a','WAV','a','','a','a',0),(2,0,2,1,2,'b','','b','WAV','b','','b','b',0);
             INSERT INTO release_discs VALUES(1,1,'ab',1,''),(2,1,'ab',2,'');").unwrap();
         let reconcile_scan = |store: &mut Store, generation, complete| {

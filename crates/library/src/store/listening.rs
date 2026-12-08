@@ -42,10 +42,10 @@ impl Store {
                 },
             )
             .optional()?;
-        let track = &c.recording.track;
+        let track = &c.evidence.track;
         let first = existing.is_none() && c.sequence == 1;
         let resolved = if first {
-            self.listening_identity(&c.recording)?
+            self.listening_identity(&c.evidence)?
         } else {
             None
         };
@@ -135,11 +135,11 @@ impl Store {
 
     fn listening_identity(
         &mut self,
-        recording: &crate::listening::Recording,
+        evidence: &crate::listening::Evidence,
     ) -> Result<Option<ListeningIdentity>> {
         use super::Locator;
         use crate::cache::Stamp;
-        let track = &recording.track;
+        let track = &evidence.track;
         let source = Stamp::read(&track.source);
         let same_object = |path: &std::path::Path, expected: Option<super::NativeFile>| {
             expected.is_none_or(|expected| {
@@ -151,15 +151,15 @@ impl Store {
             })
         };
         let same_paths = source.is_some()
-            && source == recording.source
-            && same_object(&track.source, recording.source_object)
+            && source == evidence.source
+            && same_object(&track.source, evidence.source_object)
             && track.disc.as_ref().is_none_or(|d| {
-                recording.sheet.is_some()
-                    && Stamp::read(&d.sheet) == recording.sheet
-                    && same_object(&d.sheet, recording.sheet_object)
+                evidence.sheet.is_some()
+                    && Stamp::read(&d.sheet) == evidence.sheet
+                    && same_object(&d.sheet, evidence.sheet_object)
             });
         let id = if !same_paths {
-            let Some(id) = self.relocated_listening_track(recording)? else {
+            let Some(id) = self.relocated_listening_track(evidence)? else {
                 return Ok(None);
             };
             id
@@ -176,7 +176,7 @@ impl Store {
                     )?;
                 (source.bytes == size
                     && source.modified == modified
-                    && recording
+                    && evidence
                         .sheet
                         .as_ref()
                         .is_none_or(|s| s.bytes == a_size && s.modified == a_modified))
@@ -200,20 +200,18 @@ impl Store {
                 }
             }
         };
-        let album: Option<i64> = self
+        let disc: Option<i64> = self
             .db
-            .query_row("SELECT album_id FROM tracks WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row("SELECT disc_id FROM tracks WHERE id=?1", [id], |r| r.get(0))
             .optional()?
             .flatten();
         // A tagged album or authored sheet is meaningful release evidence.
         let release = self.listening_release(
             id,
-            album.filter(|_| !track.album.trim().is_empty() || track.disc.is_some()),
+            disc.filter(|_| !track.album.trim().is_empty() || track.disc.is_some()),
         )?;
         let (key, name) = release.map_or((None, track.album.clone()), |(id, label)| {
-            (Some(format!("album:{id}")), label)
+            (Some(format!("release:{id}")), label)
         });
         Ok(Some(ListeningIdentity {
             track: id,
@@ -224,20 +222,20 @@ impl Store {
 
     fn relocated_listening_track(
         &self,
-        recording: &crate::listening::Recording,
+        evidence: &crate::listening::Evidence,
     ) -> Result<Option<TrackId>> {
-        let Some((source, stamp)) = recording.source_object.zip(recording.source.as_ref()) else {
+        let Some((source, stamp)) = evidence.source_object.zip(evidence.source.as_ref()) else {
             return Ok(None);
         };
-        let anchor = if recording.track.disc.is_some() {
-            recording.sheet_object.zip(recording.sheet.as_ref())
+        let anchor = if evidence.track.disc.is_some() {
+            evidence.sheet_object.zip(evidence.sheet.as_ref())
         } else {
             Some((source, stamp))
         };
         let Some((anchor, anchor_stamp)) = anchor else {
             return Ok(None);
         };
-        let loc = super::Locator::of(&recording.track);
+        let loc = super::Locator::of(&evidence.track);
         let mut stmt = self.db.prepare_cached(
             "SELECT t.id FROM files s
              JOIN tracks t ON t.source=s.id JOIN files a ON a.id=t.anchor

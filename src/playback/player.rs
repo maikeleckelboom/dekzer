@@ -155,17 +155,17 @@ pub fn preferences(player: &Entity<Player>, registry: &mut crate::ui::settings::
     .keywords(["seek", "slider", "waveform", "overview", "progress", "position"]);
     let (read, write) = (player.downgrade(), player.downgrade());
     let scope = switch(
-        "Show the Whole CD",
+        "Show the Full Program",
         false,
-        move |cx| read.upgrade().is_some_and(|p| p.read(cx).full_cd),
+        move |cx| read.upgrade().is_some_and(|p| p.read(cx).full_program),
         move |full, cx| {
             let _ = write.update(cx, |p, cx| p.prefer_full_program(full, cx));
         },
     )
     .description(
-        "For a track that belongs to a CD or another program, the timeline spans all of it. Alt+W switches while listening.",
+        "For a Track that belongs to a disc or another program, the timeline spans all of it. Alt+W switches while listening.",
     )
-    .keywords(["scope", "full cd", "full recording", "album", "disc", "chapter"]);
+    .keywords(["scope", "full program", "full cd", "full recording", "album", "disc", "chapter"]);
     registry
         .add(Section::Playback, "Timeline", timeline)
         .add(Section::Playback, "Timeline", scope);
@@ -283,7 +283,7 @@ pub struct Player {
     cover_job: Option<Task<()>>,
     cover: Option<Arc<Image>>,
     cover_bytes: Option<Arc<Vec<u8>>>,
-    pub full_cd: bool,
+    pub full_program: bool,
     timeline: Timeline,
     /// The Waveform panels on screen, which draw the overview evidence too.
     waveform_panels: HashSet<EntityId>,
@@ -319,7 +319,7 @@ pub struct Player {
 impl Player {
     pub fn new(
         volume: f32,
-        full_cd: bool,
+        full_program: bool,
         timeline: Timeline,
         transport: Rc<Transport>,
         motion: crate::waveform::motion::Motion,
@@ -391,7 +391,7 @@ impl Player {
             cover_job: None,
             cover: None,
             cover_bytes: None,
-            full_cd,
+            full_program,
             timeline,
             waveform_panels: HashSet::new(),
             analysis,
@@ -563,7 +563,7 @@ impl Player {
     /// Whether the timeline spans a recording's whole program when it has
     /// one. Applies now where it can, and to later recordings otherwise.
     pub fn prefer_full_program(&mut self, full: bool, cx: &mut Context<Self>) {
-        if self.full_cd == full {
+        if self.full_program == full {
             return;
         }
         let player = cx.weak_entity();
@@ -577,8 +577,8 @@ impl Player {
     }
     fn apply_full_program(&mut self, full: bool, cx: &mut Context<Self>) {
         self.apply_perspective(full, cx);
-        if self.full_cd != full {
-            self.full_cd = full;
+        if self.full_program != full {
+            self.full_program = full;
             cx.notify();
         }
         cx.emit(PlayerEvent::StateChanged);

@@ -1,4 +1,4 @@
-//! The Music Browser: a content panel showing a folder, a collection, a CD
+//! The Music Browser: a content panel showing a folder, a collection, a disc
 //! or release, Favorites or a playlist.
 //!
 //! Every instance is its own [`Browser`] with its own location, history,
@@ -209,7 +209,7 @@ fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
 }
 
 /// Where the browser can go from here: its history, the enclosing location
-/// and the neighboring CDs or releases. Mouse buttons and shortcuts reach
+/// and the neighboring discs or releases. Mouse buttons and shortcuts reach
 /// the same places; this keeps them discoverable and accessible.
 fn go_menu(browser: &Entity<Browser>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
     use crate::workspace::shell::{GoBack, GoForward, GoUp, NextDestination, PreviousDestination};
@@ -370,7 +370,7 @@ fn browser_menu(
     let add_catalog = catalog.clone();
     let refresh = browser.clone();
     let folder = b.path.clone();
-    // The page shown: a CD, or every CD of a release.
+    // The page shown: a disc, or every disc of a release.
     let page = b.program_page();
     let release = match &page {
         Some(Page::Release(_)) => None,
@@ -390,7 +390,7 @@ fn browser_menu(
     let collection =
         b.can_list_discs() && !matches!(b.location, Location::Artist { .. } | Location::Releases);
     let play_label = match &page {
-        Some(Page::Disc(_)) => "Play CD",
+        Some(Page::Disc(_)) => "Play Disc",
         Some(Page::Release(_)) => "Play Release",
         None if collection => "Play Collection",
         None => "Play All",
@@ -399,7 +399,7 @@ fn browser_menu(
         entry.disc_context = library_core::library::DiscContext::Selected;
         let player = player.clone();
         menu.item(
-            PopupMenuItem::new("Continue This CD").on_click(move |_, _, cx| {
+            PopupMenuItem::new("Continue This Disc").on_click(move |_, _, cx| {
                 player.update(cx, |_, cx| {
                     cx.emit(crate::playback::player::PlayerEvent::ContinueCd(
                         entry.clone(),
@@ -613,7 +613,7 @@ const ADDRESS_GAP: f32 = size::GAP;
 const PICKER_PADDING: f32 = 8.;
 const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tracks, "Tracks", IconName::ListMusic),
-    (ViewMode::Albums, "Releases", IconName::DiscAlbum),
+    (ViewMode::Releases, "Releases", IconName::DiscAlbum),
     (ViewMode::Tree, "Tree", IconName::ListTree),
 ];
 const SCOPE_CHOICES: [(bool, &str, IconName); 2] = [
@@ -1299,10 +1299,10 @@ impl Browser {
         )
     }
 
-    /// A release or CD page names what it lists: its artwork, title, artist
+    /// A release or disc page names what it lists: its artwork, title, artist
     /// and year, and what it holds, then its play actions. A release of
-    /// several CDs adds its disc navigator, the whole release and each of
-    /// its CDs, so a release and its CDs read as one place with a scope.
+    /// several discs adds its disc navigator, the whole release and each of
+    /// its discs, so a release and its discs read as one place with a scope.
     /// Without `navigator` it is left out, to measure the rest.
     ///
     /// With `side`, the identity is a column `width` wide beside the tracks,
@@ -1343,7 +1343,7 @@ impl Browser {
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
             && (matches!(delegate.folder_page, Some(crate::catalog::Page::Disc(_)))
-                || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
+                || matches!(self.scope(), Some(library_core::store::Scope::Disc(_))))
         {
             crate::artwork::cover::View::Disc
         } else {
@@ -1358,8 +1358,8 @@ impl Browser {
         let title = release
             .as_ref()
             .map_or_else(|| first.title.clone(), |m| m.title.clone());
-        // A CD of a release says which one it is, and its authored title,
-        // where the release counts its CDs, so the identity keeps its
+        // A disc of a release says which one it is, and its authored title,
+        // where the release counts its discs, so the identity keeps its
         // height and the artwork its place across them.
         let mut holds = crate::ui::facts::Facts::default();
         if discs.len() == 1 && release.is_some() {
@@ -1372,7 +1372,7 @@ impl Browser {
             discs.len(),
             discs.iter().map(|d| d.count).sum(),
             discs.iter().map(|d| d.duration()).sum(),
-            discs.iter().all(|d| d.is_complete()),
+            discs.iter().all(|d| d.has_known_duration()),
         ));
         // What the audio is, as the library already knows it: the format
         // and the size of its files, each counted once.
@@ -1388,7 +1388,7 @@ impl Browser {
         }
         let page = self.program_page()?;
         let is_release = matches!(page, crate::catalog::Page::Release(_));
-        let action = if is_release { "Play" } else { "Play CD" };
+        let action = if is_release { "Play" } else { "Play Disc" };
         let year = if is_release {
             first.heading_year
         } else {
@@ -1529,7 +1529,7 @@ impl Browser {
             .line_height(px(16.))
             .text_color(m.text_faint)
             .font_features(crate::ui::theme::number_features());
-        // The CDs follow what the release is, so the scope stays in view
+        // The discs follow what the release is, so the scope stays in view
         // beside the tracks while they scroll, and leads them above.
         let navigator = navigator
             .then(|| self.disc_navigator(width - 2. * size::INSET, window, cx))
@@ -1586,8 +1586,8 @@ impl Browser {
                 .children(navigator)
         };
         // Beside the tracks the column ends with room to scroll past its
-        // last choice. Above them, the space before a release's first CD
-        // heading is the section break a later CD's heading brings.
+        // last choice. Above them, the space before a release's first disc
+        // heading is the section break a later disc's heading brings.
         let bottom = if side {
             crate::ui::theme::metrics().section
         } else if discs.len() > 1 {
@@ -1607,7 +1607,7 @@ impl Browser {
     }
 
     /// What leads the tracks beside the identity column: the content origin
-    /// the artwork shares, so the first track or CD heading starts level
+    /// the artwork shares, so the first track or disc heading starts level
     /// with the artwork. It scrolls with the tracks, and nothing stays
     /// pinned above the list.
     pub(crate) fn tracks_lead(&self) -> AnyElement {
@@ -1667,7 +1667,7 @@ fn view_picker(
         .into_any_element()
 }
 
-/// The table of recordings, or of albums and CDs.
+/// The table of recordings, or of albums and discs.
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = diagnostics::Timer::measure(|d| &d.browser_render_us);
@@ -1988,7 +1988,6 @@ mod tests {
         let saved = serde_json::to_value(restored).unwrap();
         assert_eq!(saved["back"][0]["mode"], "tracks");
         assert_eq!(saved["forward"][0]["mode"], "tracks");
-        assert!(saved["back"][0].get("albums").is_none());
     }
 
     #[test]
@@ -2048,10 +2047,10 @@ mod tests {
             "prefs":{"mode":"tracks","subfolders":[]}
         }));
         let browse = PanelRecord::with_state(serde_json::json!({
-            "current":{"location":{"Folder":"C:/Collection"},"mode":"albums","subfolders":true},
-            "forward":[{"location":{"Library":11},"mode":"albums"}],
+            "current":{"location":{"Folder":"C:/Collection"},"mode":"releases","subfolders":true},
+            "forward":[{"location":{"Library":11},"mode":"releases"}],
             "recent":[{"location":{"Playlist":2},"query":"Morning"}],
-            "prefs":{"mode":"albums","subfolders":[{"path":"C:/Collection","include":true}]}
+            "prefs":{"mode":"releases","subfolders":[{"path":"C:/Collection","include":true}]}
         }));
         let on_disk = serde_json::to_vec(&[pinned, browse]).unwrap();
         let [pinned, browse]: [PanelRecord; 2] = serde_json::from_slice(&on_disk).unwrap();

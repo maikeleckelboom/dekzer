@@ -139,9 +139,9 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let mut s = Store::memory();
     let r = s.add_root(&root).unwrap();
     index(&mut s, r);
-    let albums = s.albums(Some(r), "").unwrap();
-    assert_eq!(albums.len(), 5);
-    let by_title = |t: &str| albums.iter().find(|a| a.title == t).unwrap();
+    let discs = s.discs(Some(r), "").unwrap();
+    assert_eq!(discs.len(), 5);
+    let by_title = |t: &str| discs.iter().find(|a| a.title == t).unwrap();
     let (one, two) = (by_title("Vol I (CD1)"), by_title("Vol I (CD2)"));
     let release = two.release.clone().unwrap();
     assert_eq!(
@@ -194,13 +194,13 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     assert_eq!((listing.keys.len(), sections.len()), (2, 1));
     assert_eq!(sections[0].id, two.id);
     // The filter narrows the table to CD 2. Header metadata and explicit
-    // release/CD commands still describe the entire authored program.
+    // release/disc commands still describe the entire authored program.
     // Equal-sized images in separate files count twice, even through a filter.
     let bytes = fs::metadata(root.join("Vol I/CD1/disc.flac"))
         .unwrap()
         .len();
     assert_eq!(listing.page_source_bytes, Some(2 * bytes));
-    let full = listing.page_albums.as_ref().unwrap();
+    let full = listing.page_discs.as_ref().unwrap();
     assert_eq!(
         full.iter().map(|a| (a.id, a.count)).collect::<Vec<_>>(),
         [(one.id, 2), (two.id, 2)]
@@ -216,7 +216,7 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
         ids
     );
     assert_eq!(
-        PlaylistSource::Album(two.id).resolve(&mut s).unwrap(),
+        PlaylistSource::Disc(two.id).resolve(&mut s).unwrap(),
         ids[2..]
     );
     let repeated = [ids[2], ids[0], ids[2]];
@@ -257,7 +257,7 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
     let (listing, _) = s.table_listing(&flat, false, Some(child)).unwrap();
     let disc_keys = s
         .keys(&Query {
-            scope: Scope::Album(two.id),
+            scope: Scope::Disc(two.id),
             ..flat
         })
         .unwrap();

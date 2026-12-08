@@ -26,7 +26,7 @@ use gpui_kit::{
     *,
 };
 use library_core::discovery::Scanner;
-use library_core::library::{self, DiscId, Track, TrackList};
+use library_core::library::{self, DiscRef, Track, TrackList};
 use library_core::store::{RootId, Scope, Term, Ticket};
 pub use navigation::continue_cd;
 use navigation::{Arrival, History, Pending};
@@ -54,10 +54,10 @@ const HISTORY: usize = 100;
 pub fn presentations(location: &Location) -> &'static [ViewMode] {
     match location {
         Location::Folder(_) | Location::Library(_) => {
-            &[ViewMode::Tracks, ViewMode::Albums, ViewMode::Tree]
+            &[ViewMode::Tracks, ViewMode::Releases, ViewMode::Tree]
         }
-        Location::Artist { .. } => &[ViewMode::Tracks, ViewMode::Albums],
-        Location::Releases => &[ViewMode::Albums],
+        Location::Artist { .. } => &[ViewMode::Tracks, ViewMode::Releases],
+        Location::Releases => &[ViewMode::Releases],
         _ => &[],
     }
 }
@@ -120,9 +120,9 @@ pub struct Browser {
     pub prefs: ViewPrefs,
     pub discs: Entity<TableState<Discs>>,
     pub(crate) tree: Entity<TableState<TreeTable>>,
-    /// A CD or release page of the open folder's collection.
+    /// A disc or release page of the open folder's collection.
     pub page: Option<Page>,
-    /// The release of the CD page shown, folder or indexed.
+    /// The release of the disc page shown, folder or indexed.
     pub membership: Option<Arc<Membership>>,
     /// A short pane shows a playlist's header in a single line.
     pub(crate) compact_playlist_header: bool,
@@ -136,7 +136,7 @@ pub struct Browser {
     selected: Option<RowKey>,
     generation: u64,
     query: String,
-    albums: Ticket,
+    disc_shelf: Ticket,
     shelf_loading: bool,
     /// The path editor Ctrl+L opens in this browser's header.
     pub address: Option<WeakEntity<crate::browse::location::LocationBar>>,
@@ -513,7 +513,7 @@ impl Browser {
             slow: false,
             subfolders: false,
             folder_count: 0,
-            albums: Ticket::default(),
+            disc_shelf: Ticket::default(),
             shelf_loading: false,
             address: None,
             router: None,
@@ -637,7 +637,7 @@ impl Browser {
     }
 
     pub fn listing_discs(&self) -> bool {
-        self.presentation() == Some(ViewMode::Albums)
+        self.presentation() == Some(ViewMode::Releases)
     }
 
     pub(crate) fn folder_scope(&self) -> Option<bool> {
@@ -659,7 +659,7 @@ impl Browser {
             Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
             Location::Artist { id, .. } => Scope::Artist(*id),
             Location::Library(root) => Scope::Library(*root),
-            Location::Album { id, .. } => Scope::Album(*id),
+            Location::Album { id, .. } => Scope::Disc(*id),
             Location::Release { id, .. } => Scope::Release(*id),
             Location::Liked => Scope::Liked,
             Location::RecentlyPlayed => Scope::RecentlyPlayed,
@@ -675,7 +675,7 @@ impl Browser {
             _ => None,
         }
     }
-    /// A CD or release page of a collection, folder or indexed.
+    /// A disc or release page of a collection, folder or indexed.
     pub(crate) fn enter_artwork(
         &mut self,
         path: Option<PathBuf>,
@@ -721,7 +721,7 @@ impl Browser {
 
     /// Give the reader its release once the page's discs are listed: the
     /// catalog owner of an indexed page, or the folders of a folder page.
-    /// A CD page starts at that CD's artwork.
+    /// A disc page starts at that disc's artwork.
     pub(crate) fn open_artwork(&mut self, cx: &mut Context<Self>) {
         use crate::artwork::subject::{Request, Subject};
         use crate::artwork::viewer::Start;
@@ -734,7 +734,7 @@ impl Browser {
             return;
         };
         let request = match &first.id {
-            DiscId::Library(member) => Request::Subject(Subject::Catalog(*member)),
+            DiscRef::Library(member) => Request::Subject(Subject::Catalog(*member)),
             _ => {
                 let Some(track) = first.tracks.first().cloned() else {
                     return;
@@ -769,8 +769,8 @@ impl Browser {
     }
     pub(crate) fn program_page(&self) -> Option<Page> {
         match &self.location {
-            Location::Album { id, .. } => Some(Page::Disc(DiscId::Library(*id))),
-            Location::Release { id, .. } => Some(Page::Release(DiscId::Library(*id))),
+            Location::Album { id, .. } => Some(Page::Disc(DiscRef::Library(*id))),
+            Location::Release { id, .. } => Some(Page::Release(DiscRef::Library(*id))),
             _ => self.page.clone(),
         }
     }
@@ -778,8 +778,8 @@ impl Browser {
     pub(crate) fn playlist_source(&self, page: &Page) -> Option<crate::catalog::PlaylistSource> {
         use crate::catalog::{PlaylistSource, Targets};
         match page {
-            Page::Disc(DiscId::Library(id)) => Some(PlaylistSource::Album(*id)),
-            Page::Release(DiscId::Library(id)) => Some(PlaylistSource::Release(*id)),
+            Page::Disc(DiscRef::Library(id)) => Some(PlaylistSource::Disc(*id)),
+            Page::Release(DiscRef::Library(id)) => Some(PlaylistSource::Release(*id)),
             _ if self.busy => None,
             _ => {
                 let tracks: Vec<_> =
@@ -792,18 +792,18 @@ impl Browser {
         }
     }
 
-    /// The release shown, or the one the CD shown belongs to.
-    pub fn release_key(&self) -> Option<DiscId> {
+    /// The release shown, or the one the disc shown belongs to.
+    pub fn release_key(&self) -> Option<DiscRef> {
         match (&self.location, &self.page) {
-            (Location::Release { id, .. }, _) => Some(DiscId::Library(*id)),
+            (Location::Release { id, .. }, _) => Some(DiscRef::Library(*id)),
             (_, Some(Page::Release(key))) => Some(key.clone()),
             _ => self.membership.as_ref().map(|m| m.key.clone()),
         }
     }
-    /// Whether the page shown lists every CD of the release `key`.
-    pub fn shows_release(&self, key: &DiscId) -> bool {
+    /// Whether the page shown lists every disc of the release `key`.
+    pub fn shows_release(&self, key: &DiscRef) -> bool {
         match (&self.location, &self.page) {
-            (Location::Release { id, .. }, _) => *key == DiscId::Library(*id),
+            (Location::Release { id, .. }, _) => *key == DiscRef::Library(*id),
             (_, Some(Page::Release(shown))) => shown == key,
             _ => false,
         }
@@ -860,7 +860,7 @@ impl Browser {
         }
     }
     pub fn open_disc(&mut self, d: &Disc, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = d.id.album() {
+        if let Some(id) = d.id.indexed() {
             let root = d.root.or_else(|| self.library_root());
             self.open_indexed_program(
                 Location::Album {
@@ -877,16 +877,16 @@ impl Browser {
             self.show_page(Page::Disc(d.id.clone()), w, cx);
         }
     }
-    /// Opens the page listing every CD of a release.
+    /// Opens the page listing every disc of a release.
     pub fn open_release(
         &mut self,
-        key: &DiscId,
+        key: &DiscRef,
         title: String,
         root: Option<RootId>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let DiscId::Library(id) = key {
+        if let DiscRef::Library(id) = key {
             let root = root.or_else(|| self.library_root());
             self.open_indexed_program(
                 Location::Release {
@@ -1042,7 +1042,7 @@ impl Browser {
         cx.notify();
     }
     fn filter(&mut self, cx: &mut Context<Self>) {
-        self.albums.next();
+        self.disc_shelf.next();
         self.shelf_loading = false;
         if matches!(self.location, Location::Artwork { .. }) {
             self.open_visual_library(cx);
@@ -1269,12 +1269,12 @@ impl Browser {
         keys.extend(view.anchor.clone());
         let location = self.location.clone();
         let search = self.query.clone();
-        let ticket = self.albums.clone();
+        let ticket = self.disc_shelf.clone();
         let generation = ticket.next();
         self.shelf_loading = true;
         self.busy = artists;
         let watch = ticket.clone();
-        let reader = store.query(&self.albums, generation, move |s| {
+        let reader = store.query(&self.disc_shelf, generation, move |s| {
             s.reader(watch, generation)
         });
         cx.spawn(async move |browser, cx| {
@@ -1296,7 +1296,7 @@ impl Browser {
                 Err(e) => Err(e),
             };
             let _ = browser.update(cx, |b, cx| {
-                if !b.albums.is_current(generation) || b.location != location {
+                if !b.disc_shelf.is_current(generation) || b.location != location {
                     return;
                 }
                 b.shelf_loading = false;
@@ -1418,10 +1418,10 @@ impl Browser {
         });
         let search = self.query.clone();
         if self.listing_discs() {
-            self.load_albums(cx);
+            self.load_disc_shelf(cx);
         }
         let grouped = match scope {
-            Scope::Release(_) | Scope::Album(_) => true,
+            Scope::Release(_) | Scope::Disc(_) => true,
             Scope::Library(Some(_)) => self.prefs.grouped,
             _ => false,
         } && !self.listing_discs();
@@ -1429,7 +1429,7 @@ impl Browser {
             let context = match scope {
                 Scope::Playlist(_) => ContextKind::Playlist,
                 Scope::Liked => ContextKind::Favorites,
-                Scope::Album(_) | Scope::Release(_) => ContextKind::Release,
+                Scope::Disc(_) | Scope::Release(_) => ContextKind::Release,
                 Scope::Library(Some(_)) if grouped => ContextKind::Disc,
                 _ => ContextKind::Mixed,
             };
@@ -1443,7 +1443,7 @@ impl Browser {
             )
         });
     }
-    fn load_albums(&mut self, cx: &mut Context<Self>) {
+    fn load_disc_shelf(&mut self, cx: &mut Context<Self>) {
         if self.location == Location::Releases {
             self.refresh_paged_shelf(cx);
             return;
@@ -1456,28 +1456,28 @@ impl Browser {
         };
         let search = self.query.clone();
         let scope = self.scope().expect("library shelf has a scope");
-        let generation = self.albums.next();
+        let generation = self.disc_shelf.next();
         self.shelf_loading = true;
-        let albums = store.query(&self.albums, generation, move |s| {
-            s.collection_albums(scope, &search)
+        let rows = store.query(&self.disc_shelf, generation, move |s| {
+            s.collection_discs(scope, &search)
         });
-        let ticket = self.albums.clone();
+        let ticket = self.disc_shelf.clone();
         cx.spawn(async move |this, cx| {
-            let result = match albums.await {
-                Ok(albums) => {
+            let result = match rows.await {
+                Ok(rows) => {
                     cx.background_spawn(async move {
-                        let mut items = Vec::with_capacity(albums.len());
+                        let mut items = Vec::with_capacity(rows.len());
                         let mut count = 0;
                         let mut duration = Some(0.);
-                        for album in albums {
+                        for row in rows {
                             if !ticket.is_current(generation) {
                                 return Err(library_core::store::Canceled.into());
                             }
-                            count += album.count;
+                            count += row.count;
                             duration = duration
-                                .filter(|_| album.complete)
-                                .map(|sum| sum + album.duration);
-                            items.push(Arc::new(Disc::from_album(album)));
+                                .filter(|_| row.duration_complete)
+                                .map(|sum| sum + row.duration);
+                            items.push(Arc::new(Disc::from_row(row)));
                         }
                         Ok((crate::catalog::discs::releases(items), count, duration))
                     })
@@ -1486,7 +1486,9 @@ impl Browser {
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |b, cx| {
-                if !b.albums.is_current(generation) || b.location != location || !b.listing_discs()
+                if !b.disc_shelf.is_current(generation)
+                    || b.location != location
+                    || !b.listing_discs()
                 {
                     return;
                 }
@@ -1550,7 +1552,7 @@ impl Browser {
                     Location::Album { .. } | Location::Release { .. }
                 )
             {
-                self.notice = Some("This CD or release is unavailable.".into());
+                self.notice = Some("This disc or release is unavailable.".into());
             }
             self.finish_listing(cx);
             cx.notify();
@@ -1766,10 +1768,10 @@ impl Browser {
                             Arc::make_mut(&mut b.unreadable).extend(batch.unreadable);
                         }
                         b.equivalent_sheets.extend(batch.equivalent_sheets);
-                        if let Some(Page::Disc(DiscId::Cue(sheet))) = &b.page
+                        if let Some(Page::Disc(DiscRef::Cue(sheet))) = &b.page
                             && let Some(canonical) = b.alternate_sheet(sheet)
                         {
-                            b.page = Some(Page::Disc(DiscId::Cue(canonical.to_owned())));
+                            b.page = Some(Page::Disc(DiscRef::Cue(canonical.to_owned())));
                         }
                         if b.notice.is_none() {
                             b.notice = batch.notice;
@@ -1782,7 +1784,7 @@ impl Browser {
                             }
                         }
                         b.programs = crate::catalog::discs::group(b.raw.iter().flatten(), &b.path).into();
-                        b.albums.next();
+                        b.disc_shelf.next();
                         b.filter_folder(true, cx);
                         if first && b.count > 0 {
                             first = false;
@@ -1837,7 +1839,7 @@ impl Browser {
                         b.notice = Some("This track is unavailable.".into());
                     }
                     if b.page.is_some() && !b.page_available() && b.notice.is_none() {
-                        b.notice = Some("This CD or release is unavailable.".into());
+                        b.notice = Some("This disc or release is unavailable.".into());
                     }
                     b.filter(cx);
                     b.refresh_folder_traversal(cx);
@@ -1876,7 +1878,7 @@ impl Browser {
         let Some(item) = item else { return false };
         if self.listing_discs() {
             let list_had_focus = self.list_focus(cx).is_focused(window);
-            self.page = Some(Page::Disc(DiscId::of(&item)));
+            self.page = Some(Page::Disc(DiscRef::of(&item)));
             self.filter(cx);
             if list_had_focus {
                 self.list_focus(cx).focus(window, cx);
@@ -1899,7 +1901,7 @@ impl Browser {
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("cue"))
                     {
-                        t.delegate().play_page(&Page::Disc(DiscId::of(&item)), cx);
+                        t.delegate().play_page(&Page::Disc(DiscRef::of(&item)), cx);
                     } else {
                         t.delegate().play(i, cx);
                     }

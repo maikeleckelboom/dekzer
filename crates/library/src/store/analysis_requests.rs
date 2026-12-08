@@ -220,10 +220,10 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
                     let Some(last) = page.last() else {
                         break;
                     };
-                    cursor = Some(last.recording);
+                    cursor = Some(last.track);
                     for member in page {
                         if member.needs_reconciliation {
-                            add.execute([member.recording])?;
+                            add.execute([member.track])?;
                         }
                     }
                 }
@@ -233,7 +233,7 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
     };
     match scope {
         Scope::BoundMembers => anyhow::bail!("Already-bound membership has no catalog scope"),
-        Scope::Track(id) | Scope::Region { recording: id, .. } => {
+        Scope::Track(id) | Scope::Region { track: id, .. } => {
             add.execute([id])?;
         }
         Scope::Selection(ids) => {
@@ -270,7 +270,7 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
                 OwnerKind::Disc
             };
             ensure!(
-                musical_owners::current_album(db, *id, kind)?.is_some(),
+                musical_owners::current_disc(db, *id, kind)?.is_some(),
                 "The release or disc owner is no longer current"
             );
             let members = musical_owners::CURRENT_MEMBERS;
@@ -296,7 +296,7 @@ fn snapshot(
     let tx = db.transaction()?;
     seed(&tx, membership, alive)?;
     tx.execute_batch(
-        "CREATE TEMP TABLE locators AS SELECT q.id AS recording,
+        "CREATE TEMP TABLE locators AS SELECT q.id AS track,
           t.source,s.path AS source_path,s.verified_audio,s.audio_scheme,
           t.anchor,a.path AS sheet_path,a.verified_container AS sheet_revision,
           t.part,t.first_tick,t.last_tick,s.verified_container AS source_revision,
@@ -308,7 +308,7 @@ fn snapshot(
     )?;
     tx.commit()?;
     db.execute(
-        "CREATE INDEX temp.locators_order ON locators(source,anchor,recording)",
+        "CREATE INDEX temp.locators_order ON locators(source,anchor,track)",
         [],
     )?;
     Ok(())

@@ -56,13 +56,13 @@ CREATE INDEX requests_by_scope ON requests(catalog,scope,product,id);
 
 CREATE TABLE members (
     request INTEGER NOT NULL REFERENCES requests ON DELETE CASCADE,
-    recording INTEGER NOT NULL,
+    track INTEGER NOT NULL,
     canceled INTEGER NOT NULL DEFAULT 0,
     job INTEGER REFERENCES jobs,
     binding_state TEXT CHECK(binding_state IN ('unavailable','outdated','failed')),
     binding_detail TEXT,
     CHECK((job IS NULL) = (binding_state IS NOT NULL)),
-    PRIMARY KEY(request, recording)
+    PRIMARY KEY(request, track)
 ) STRICT;
 CREATE INDEX membership_by_job ON members(job, request);
 CREATE TABLE artifacts (

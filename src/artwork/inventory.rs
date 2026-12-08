@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use library_core::library;
-use library_core::store::{AlbumId, Store};
+use library_core::store::{DiscId, Store};
 use std::path::Path;
 
 /// Use the same enriched tracks, program deduplication and release grouping as
@@ -118,7 +118,7 @@ fn observe_release(
 fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {
     Ok(direct_release(root, active)?.scope)
 }
-pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
+pub(crate) fn indexed_scope(store: &Store, member: DiscId) -> Result<Scope> {
     let mut scope =
         Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)?;
     if let Some(parent) = store.artwork_parent(member, scope.root())? {
@@ -182,7 +182,7 @@ mod tests {
         let mut store = Store::memory();
         let root = store.add_root(&music).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let album = store.albums(Some(root), "").unwrap().remove(0).id;
+        let disc_id = store.discs(Some(root), "").unwrap().remove(0).id;
         let observe =
             |scope| artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let direct = observe(direct_scope(&music, &|| true).unwrap());
@@ -191,7 +191,7 @@ mod tests {
         let (scope, title) = playing_release(&disc, &track, &|| true).unwrap();
         assert_eq!(scope.root(), music);
         assert_eq!(title, "Volume");
-        assert_eq!(direct, observe(indexed_scope(&store, album).unwrap()));
+        assert_eq!(direct, observe(indexed_scope(&store, disc_id).unwrap()));
         assert!(direct.issues.is_empty());
         assert_eq!(direct.assets.len(), 2);
         assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
@@ -217,8 +217,8 @@ mod tests {
         let root = store.add_root(&path).unwrap();
         let result = index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
         assert!(result.complete);
-        let albums = store.albums(Some(root), "").unwrap();
-        let indexed = indexed_scope(&store, albums[0].id).unwrap();
+        let discs = store.discs(Some(root), "").unwrap();
+        let indexed = indexed_scope(&store, discs[0].id).unwrap();
         let scan = |scope: &Scope| {
             artwork::inventory(scope, &Conventions::default(), Budget::default(), || true)
         };
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(a, b);
         println!(
             "{} members, {} candidates, {} proof images",
-            albums.len(),
+            discs.len(),
             a.assets.len(),
             a.assets.iter().filter(|a| a.role == Role::Proof).count()
         );

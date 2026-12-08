@@ -1,5 +1,5 @@
 //! Cue Points: pads for playing cues and a chronological list for preparing
-//! them, over the player's Track or Full CD snapshot. A cue starts on press.
+//! them, over the player's Track or full-program snapshot. A cue starts on press.
 //! Edits open in a sheet below the cues, so every cue stays playable while
 //! one is edited.
 mod editor;
@@ -534,7 +534,7 @@ struct Shown<'a> {
 }
 
 impl Shown<'_> {
-    /// Disc time in Full CD, otherwise time from the track start.
+    /// Program time in full-program scope, otherwise time from the track start.
     fn elapsed(&self, entry: &Entry) -> u64 {
         if self.full {
             entry.time
@@ -656,7 +656,7 @@ impl Shown<'_> {
                             .text_color(m.text_muted)
                             .child(pad_time(self.elapsed(entry))),
                     )
-                    // Full CD numbers cues by chapter, so the pad names it.
+                    // Full-program scope numbers cues by chapter, so the pad names it.
                     .when_some(chapter.filter(|_| !narrow), |row, n| {
                         row.child(
                             div()
@@ -957,7 +957,7 @@ impl Render for CuePoints {
         };
         let full = p.disc_view();
         let scope_label = if full {
-            p.overview().map_or("Full CD", |o| o.label)
+            p.overview().map_or("Full Program", |o| o.label)
         } else {
             "Track"
         };
@@ -1291,7 +1291,7 @@ impl CuePoints {
         let track = p.status.track.clone()?;
         let full = p.disc_view();
         let scope_label = if full {
-            p.overview().map_or("Full CD", |o| o.label)
+            p.overview().map_or("Full Program", |o| o.label)
         } else {
             "Track"
         };

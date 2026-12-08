@@ -322,7 +322,7 @@ def measure(exe, output, case):
     source, rates = fixture(output / "fixture", case)
     register_fixture(exe, output, source.parent)
     config = settings(source, 1)
-    config["full_cd"] = False
+    config["show_full_program"] = False
     config["collection"] = dict(mode="tracks", subfolders=[])
     profile = output / "workspace-v1.json"
     profile.write_text(json.dumps(config), encoding="utf-8")

@@ -37,7 +37,7 @@ use gpui_kit::{
 };
 pub(crate) use layout::{ARTIST_FIELDS, Layout, SHELF_FIELDS};
 pub use layout::{ContextKind, Layouts};
-use library_core::library::{DiscId, DiscTrack, Track, TrackList, clock};
+use library_core::library::{DiscRef, DiscTrack, Track, TrackList, clock};
 use library_core::store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket};
 pub(crate) use playback::{ScanningFolder, play_library};
 use serde::{Deserialize, Serialize};
@@ -351,9 +351,9 @@ pub const NO_MATCHES: &str = "No matching tracks";
 /// absent, so a refresh or sort keeps the same selection.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum RowKey {
-    Disc(DiscId),
+    Disc(DiscRef),
     /// A release heading or shelf entry, identified by its first disc.
-    Release(DiscId),
+    Release(DiscRef),
     Link(crate::catalog::discs::ShelfLink),
     Artist(library_core::store::ArtistId),
     Track(PathBuf, Option<DiscTrack>),
@@ -365,8 +365,8 @@ impl RowKey {
     /// belongs to one, otherwise the disc itself.
     pub(crate) fn shelf(disc: &library_core::store::query::RegisteredDisc) -> Self {
         match &disc.release {
-            Some(release) => Self::Release(DiscId::Library(release.first)),
-            None => Self::Disc(DiscId::Library(disc.album)),
+            Some(release) => Self::Release(DiscRef::Library(release.first)),
+            None => Self::Disc(DiscRef::Library(disc.disc)),
         }
     }
 }
@@ -417,7 +417,7 @@ pub enum Grouping {
     /// Grouped tracks: each release by its artwork and identity, and the
     /// discs of a multi-disc release by their own dividers.
     Releases,
-    /// A release or CD page, whose header names the release: discs are
+    /// A release or disc page, whose header names the release: discs are
     /// divided only when there are several.
     Discs,
 }
@@ -431,16 +431,16 @@ pub(crate) const LISTING_ROW_TWO_LINES: f32 = 52.;
 /// A list this wide gives a compilation's artists a column of their own
 /// beside the titles, so every track keeps to one line.
 pub(crate) const LISTING_ARTIST_COLUMN: f32 = 520.;
-/// A CD heading's band within its divider: the heading's whole hit target
-/// and hover surface, a little taller than a track so the CD's name has
+/// A disc heading's band within its divider: the heading's whole hit target
+/// and hover surface, a little taller than a track so the disc's name has
 /// room around it. The space above the band is the section break and the
 /// narrower space below keeps the heading with its own tracks; neither
 /// responds to the pointer.
 pub(crate) const LISTING_HEADING: f32 = 38.;
 const LISTING_HEADING_ABOVE: f32 = 16.;
 pub(crate) const LISTING_HEADING_BELOW: f32 = 4.;
-/// A CD's divider on a release page. The space above its name separates
-/// the CDs; no rule is drawn. The first CD's divider leaves that space to
+/// A disc's divider on a release page. The space above its name separates
+/// the discs; no rule is drawn. The first disc's divider leaves that space to
 /// what leads the list, so its band can start level with the artwork.
 pub(crate) const LISTING_DIVIDER: f32 =
     LISTING_HEADING_ABOVE + LISTING_HEADING + LISTING_HEADING_BELOW;
@@ -465,7 +465,9 @@ pub(crate) struct Totals {
     pub discs: usize,
     pub count: usize,
     pub duration: f64,
-    pub complete: bool,
+    /// Every included Track's duration is known, so `duration` is their whole
+    /// total. Says nothing about whether the original release is complete.
+    pub duration_complete: bool,
 }
 
 /// Section offsets are in the displayed table; track keys and pages stay dense.
@@ -557,7 +559,7 @@ impl Sections {
             let divider = grouping == Grouping::Discs || key.is_some();
             if release {
                 let mut totals = Totals {
-                    complete: true,
+                    duration_complete: true,
                     ..Totals::default()
                 };
                 let members = groups[i..]
@@ -568,7 +570,7 @@ impl Sections {
                     totals.discs += 1;
                     totals.count += count;
                     totals.duration += duration.unwrap_or_default();
-                    totals.complete &= duration.is_some();
+                    totals.duration_complete &= duration.is_some();
                 }
                 push(
                     disc,
@@ -739,7 +741,7 @@ impl Rows {
             Contents::Folder { .. } => None,
         }
     }
-    /// Range selection visits tracks; ordinary arrow navigation can still focus a CD header.
+    /// Range selection visits tracks; ordinary arrow navigation can still focus a disc header.
     fn adjacent_track(&self, current: Option<usize>, direction: isize) -> Option<usize> {
         let last = self.len().checked_sub(1)?;
         let first = self.sections.display_index(0);
@@ -827,9 +829,9 @@ impl Selection {
 
 pub struct MusicTable {
     rows: Rows,
-    /// The discs of the release or CD page shown, which its header names.
+    /// The discs of the release or disc page shown, which its header names.
     pub page_discs: Arc<[Arc<Disc>]>,
-    /// Every CD of the release an indexed CD page belongs to, for its disc
+    /// Every disc of the release an indexed disc page belongs to, for its disc
     /// navigator. Empty elsewhere: a release page's own discs, and a
     /// folder's programs, already hold them.
     pub release_discs: Arc<[Arc<Disc>]>,
@@ -842,7 +844,7 @@ pub struct MusicTable {
     listing_wide: bool,
     folder_sections: Sections,
     programs: Arc<[Arc<Disc>]>,
-    playing_folder_release: Option<DiscId>,
+    playing_folder_release: Option<DiscRef>,
     pub folder_page: Option<Page>,
     pub scanning_folder: Option<ScanningFolder>,
     pub layouts: Layouts,
@@ -856,7 +858,7 @@ pub struct MusicTable {
     /// It holds still while a column boundary is dragged.
     settled_cover: f32,
     pub media_revision: u64,
-    cover_programs: HashMap<DiscId, Arc<Disc>>,
+    cover_programs: HashMap<DiscRef, Arc<Disc>>,
     pub sort: Option<(Field, ColumnSort)>,
     selection: Selection,
     primary: Option<RowKey>,
@@ -1024,7 +1026,7 @@ fn program_actions(
         return menu;
     };
     let (play, add) = match &page {
-        Page::Disc(_) => ("Play CD", "Add CD to Playlist"),
+        Page::Disc(_) => ("Play Disc", "Add Disc to Playlist"),
         Page::Release(_) => ("Play Release", "Add Release to Playlist"),
     };
     let b = browser.read(cx);
@@ -1059,7 +1061,7 @@ pub fn disc_menu(
     cx: &mut App,
 ) -> PopupMenu {
     let (d, b) = (disc.clone(), browser.clone());
-    let menu = menu.item(PopupMenuItem::new("Open CD").on_click(move |_, w, cx| {
+    let menu = menu.item(PopupMenuItem::new("Open Disc").on_click(move |_, w, cx| {
         let _ = b.update(cx, |b, cx| b.open_disc(&d, w, cx));
     }));
     let menu = program_actions(
@@ -1086,7 +1088,7 @@ pub fn disc_menu(
 
 pub fn release_items(
     menu: PopupMenu,
-    key: DiscId,
+    key: DiscRef,
     title: String,
     root: Option<library_core::store::RootId>,
     browser: WeakEntity<crate::browse::browser::Browser>,
@@ -1494,7 +1496,7 @@ impl MusicTable {
         let generation = self.keys_ticket.next();
         let view = self.view;
         let grouped = p.grouped && self.sort.is_none();
-        let page = matches!(p.scope, Scope::Album(_) | Scope::Release(_));
+        let page = matches!(p.scope, Scope::Disc(_) | Scope::Release(_));
         let grouping = if page {
             Grouping::Discs
         } else {
@@ -1507,26 +1509,25 @@ impl MusicTable {
                     .track_listings
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            let (mut listing, albums) = s.table_listing(&q, grouped, child)?;
-            let groups: Vec<_> = albums
+            let (mut listing, rows) = s.table_listing(&q, grouped, child)?;
+            let groups: Vec<_> = rows
                 .into_iter()
                 .map(|a| {
                     let count = a.count;
-                    let duration = a.complete.then_some(a.duration);
-                    (Arc::new(Disc::from_album(a)), count, duration)
+                    let duration = a.duration_complete.then_some(a.duration);
+                    (Arc::new(Disc::from_row(a)), count, duration)
                 })
                 .collect();
             let release: Arc<[Arc<Disc>]> = listing
-                .release_albums
+                .release_discs
                 .take()
                 .into_iter()
                 .flatten()
-                .map(|album| Arc::new(Disc::from_album(album)))
+                .map(|row| Arc::new(Disc::from_row(row)))
                 .collect();
-            let discs: Arc<[Arc<Disc>]> = if let Some(albums) = listing.page_albums.take() {
-                albums
-                    .into_iter()
-                    .map(|album| Arc::new(Disc::from_album(album)))
+            let discs: Arc<[Arc<Disc>]> = if let Some(rows) = listing.page_discs.take() {
+                rows.into_iter()
+                    .map(|row| Arc::new(Disc::from_row(row)))
                     .collect()
             } else if page {
                 groups.iter().map(|(d, _, _)| d.clone()).collect()
@@ -1876,7 +1877,7 @@ impl MusicTable {
         self.listing_wide = width >= LISTING_ARTIST_COLUMN;
         self.row_height = self.listing_pitch();
     }
-    /// Lists a release or CD page, naming each track's artist when the
+    /// Lists a release or disc page, naming each track's artist when the
     /// tracks credit several.
     pub fn set_page_tracks<'a>(
         table: &mut TableState<Self>,
@@ -1947,13 +1948,13 @@ impl MusicTable {
     pub fn first_track(&self) -> usize {
         self.rows.sections.display_index(0)
     }
-    pub(crate) fn child_position(&self, key: &RowKey, id: &DiscId) -> Option<usize> {
+    pub(crate) fn child_position(&self, key: &RowKey, id: &DiscRef) -> Option<usize> {
         match (&self.rows.data, id) {
-            (Contents::Library(p), DiscId::Library(id)) => {
+            (Contents::Library(p), DiscRef::Library(id)) => {
                 let child = if matches!(key, RowKey::Release(_)) {
                     Scope::Release(*id)
                 } else {
-                    Scope::Album(*id)
+                    Scope::Disc(*id)
                 };
                 let (_, row) = p.child_row.filter(|(scope, _)| *scope == child)?;
                 self.rows.position(&RowKey::Key(row))
@@ -2157,7 +2158,7 @@ impl MusicTable {
         let playback = player.playback()?;
         let track = player.status.track.as_ref()?;
         let owns = match &member.key {
-            DiscId::Library(id) => self
+            DiscRef::Library(id) => self
                 .catalog
                 .read(cx)
                 .playing_disc(track)
@@ -2413,14 +2414,14 @@ impl MusicTable {
         let row_data = self.rows.row(row);
         let embedded_revision = row_data.map_or(listing, |row| row.cover_revision(listing));
         let query = match &self.rows.data {
-            Contents::Library(_) => row_data.and_then(|row| row.album).map(|member| CoverQuery {
+            Contents::Library(_) => row_data.and_then(|row| row.disc).map(|member| CoverQuery {
                 subject: Subject::CatalogAlbum(member),
                 view: View::Disc,
                 revision: listing,
             }),
             Contents::Folder { .. } if t.has_disc_context() => self
                 .cover_programs
-                .get(&DiscId::of(t))
+                .get(&DiscRef::of(t))
                 .and_then(|disc| disc.cover_query(View::Disc, listing)),
             Contents::Folder { .. } => None,
         };
@@ -2718,7 +2719,8 @@ impl TableDelegate for MusicTable {
             let d = &section.disc;
             let name = match section.kind {
                 Heading::Album(t) => {
-                    let extent = Disc::extent(t.discs, t.count, t.duration, t.complete).spoken();
+                    let extent =
+                        Disc::extent(t.discs, t.count, t.duration, t.duration_complete).spoken();
                     match d.album_artist() {
                         Some(artist) => format!("{}, {artist}, {extent}", d.release_title()),
                         None => format!("{}, {extent}", d.release_title()),
@@ -3389,12 +3391,16 @@ mod tests {
         assert_eq!(discs.len(), 2);
         assert_eq!(discs[0].tracks[0], files[2]);
         let sections = Sections::new(
-            discs
-                .iter()
-                .map(|d| (d.clone(), d.count, d.is_complete().then(|| d.duration()))),
+            discs.iter().map(|d| {
+                (
+                    d.clone(),
+                    d.count,
+                    d.has_known_duration().then(|| d.duration()),
+                )
+            }),
             Grouping::Discs,
         );
-        // Each CD divider occupies one selectable row.
+        // Each disc divider occupies one selectable row.
         assert_eq!(
             (0..5).map(|i| sections.data_index(i)).collect::<Vec<_>>(),
             [None, Some(0), Some(1), None, Some(2)]
@@ -3449,9 +3455,13 @@ mod tests {
         let discs = crate::catalog::discs::group(&files, std::path::Path::new(r"M:\"));
         assert!(discs[0].release.is_some() && discs[2].release.is_none());
         let sections = Sections::new(
-            discs
-                .iter()
-                .map(|d| (d.clone(), d.count, d.is_complete().then(|| d.duration()))),
+            discs.iter().map(|d| {
+                (
+                    d.clone(),
+                    d.count,
+                    d.has_known_duration().then(|| d.duration()),
+                )
+            }),
             Grouping::Releases,
         );
         // Release identity (2 rows) and CD 1, two tracks, CD 2, a track, then
@@ -3554,7 +3564,7 @@ mod tests {
         let super::Heading::Album(total) = filtered.heading(0).unwrap().0.kind else {
             panic!("release heading")
         };
-        assert_eq!((total.count, total.complete), (1, false));
+        assert_eq!((total.count, total.duration_complete), (1, false));
         let filtered = Sections::new([(discs[1].clone(), 1, Some(12.5))], Grouping::Releases);
         assert!(matches!(
             filtered.heading(2).unwrap().0.kind,
@@ -3657,13 +3667,13 @@ mod tests {
                 search: search.into(),
                 order,
             };
-            let (listing, albums) = store.table_listing(&query, order.is_none(), None).unwrap();
+            let (listing, discs) = store.table_listing(&query, order.is_none(), None).unwrap();
             let sections = Sections::new(
-                albums.into_iter().map(|a| {
+                discs.into_iter().map(|a| {
                     let count = a.count;
                     {
-                        let duration = a.complete.then_some(a.duration);
-                        (Arc::new(super::Disc::from_album(a)), count, duration)
+                        let duration = a.duration_complete.then_some(a.duration);
+                        (Arc::new(super::Disc::from_row(a)), count, duration)
                     }
                 }),
                 Grouping::Releases,

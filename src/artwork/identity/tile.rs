@@ -124,7 +124,7 @@ fn release_covers(
     // sizes both share one decoded edge. Covers are told apart by what
     // they show, so the same picture in two places appears once.
     let lookups = sources.iter().map(|source| {
-        let cover = if let Some(member) = source.album {
+        let cover = if let Some(member) = source.disc {
             CoverQuery {
                 subject: CoverSubject::CatalogAlbum(member),
                 view: View::Release,

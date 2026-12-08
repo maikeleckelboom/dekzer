@@ -51,7 +51,7 @@ impl End {
 
 /// Evidence of the audio heard during a listening occurrence.
 #[derive(Clone)]
-pub struct Recording {
+pub struct Evidence {
     pub track: Arc<Track>,
     pub source: Option<Stamp>,
     pub sheet: Option<Stamp>,
@@ -62,7 +62,7 @@ pub struct Recording {
 #[derive(Clone)]
 pub struct Checkpoint {
     pub token: String,
-    pub recording: Recording,
+    pub evidence: Evidence,
     pub started_at: i64,
     pub activity_at: i64,
     pub qualified_at: Option<i64>,
@@ -77,11 +77,11 @@ pub struct Occurrence {
     last_checkpoint: i64,
 }
 impl Occurrence {
-    pub fn new(recording: Recording, started_at: i64) -> Self {
+    pub fn new(evidence: Evidence, started_at: i64) -> Self {
         Self {
             state: Checkpoint {
                 token: format!("{:032x}", fastrand::u128(..)),
-                recording,
+                evidence,
                 started_at,
                 activity_at: started_at,
                 qualified_at: None,

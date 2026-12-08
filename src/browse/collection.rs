@@ -23,7 +23,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use library_core::library::{self, DiscId, Track};
+use library_core::library::{self, DiscRef, Track};
 use library_core::store::{Mark, Term};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,7 +38,7 @@ use std::{
 pub enum ViewMode {
     #[default]
     Tracks,
-    Albums,
+    Releases,
     Tree,
 }
 
@@ -282,7 +282,7 @@ impl Discs {
 impl Disc {
     pub(crate) fn cover_query(&self, view: View, revision: u64) -> Option<CoverQuery> {
         let subject = match &self.id {
-            DiscId::Library(member) => Subject::CatalogAlbum(*member),
+            DiscRef::Library(member) => Subject::CatalogAlbum(*member),
             _ => Subject::Folder {
                 track: self.tracks.first()?.as_ref().into(),
                 cover: self.folder_cover.clone(),
@@ -313,17 +313,17 @@ impl Disc {
         )
     }
 
-    /// What discs and tracks add up to: `2 CDs`, `7 tracks`, `31:34`.
-    pub fn extent(discs: usize, count: usize, duration: f64, complete: bool) -> Facts {
+    /// What discs and tracks add up to: `2 discs`, `7 tracks`, `31:34`.
+    pub fn extent(discs: usize, count: usize, duration: f64, duration_complete: bool) -> Facts {
         let mut facts = Facts::default();
         if discs > 1 {
-            facts.push(format!("{discs} CDs"));
+            facts.push(format!("{discs} discs"));
         }
         facts.push(format!(
             "{count} {}",
             if count == 1 { "track" } else { "tracks" }
         ));
-        if complete && duration > 0. {
+        if duration_complete && duration > 0. {
             facts.push(library::clock(duration));
         }
         facts
@@ -403,7 +403,7 @@ impl Disc {
                                 totals.discs,
                                 totals.count,
                                 totals.duration,
-                                totals.complete,
+                                totals.duration_complete,
                             )
                             .run()
                             .flex_shrink_0()
@@ -433,9 +433,9 @@ impl Disc {
                         .text_size(px(size::text_small()))
                         .text_color(m.text_faint)
                         .font_features(crate::ui::theme::number_features());
-                // An authored title or description follows the CD's number in
+                // An authored title or description follows the disc's number in
                 // quieter type. It gives way first, and shows itself whole only
-                // while it is cut short, over the CD's name and never past it:
+                // while it is cut short, over the disc's name and never past it:
                 // not over the extent, nor into a neighboring panel.
                 let mut region = None;
                 let room = self
@@ -484,7 +484,7 @@ impl Disc {
                         .child(extent)
                 };
                 block.child(if grouped {
-                    // The compact divider keeps its disc icon until the CD
+                    // The compact divider keeps its disc icon until the disc
                     // is the most specific visible playback owner.
                     let leading = playback.marker(cx).map_or_else(
                         || {
@@ -523,10 +523,10 @@ impl Disc {
                                 .child(self.disc_label()),
                         ))
                 } else {
-                    // A CD of a release page names itself where the titles
+                    // A disc of a release page names itself where the titles
                     // start, centered in the compact band its table gives it.
                     // The space around the band, not a rule, separates it
-                    // from the CD before.
+                    // from the disc before.
                     h_flex()
                         .relative()
                         .h(px(row))
@@ -560,7 +560,7 @@ impl Disc {
             Field::Year if member.is_none() => self.year.map(|v| v.to_string()).unwrap_or_default(),
             Field::Artist if member.is_none() => self.album_artist.clone().unwrap_or_default(),
             Field::Count => self.count.to_string(),
-            Field::Length if self.complete => library::clock(self.duration),
+            Field::Length if self.duration_complete => library::clock(self.duration),
             Field::Format => self.format.clone(),
             Field::Path if member.is_some() => self
                 .folder
@@ -579,7 +579,7 @@ impl Release {
             Field::Artist => self.album_artist.clone().unwrap_or_default(),
             Field::Year => self.year.map(|v| v.to_string()).unwrap_or_default(),
             Field::Count => self.count.to_string(),
-            Field::Length if self.complete => library::clock(self.duration),
+            Field::Length if self.duration_complete => library::clock(self.duration),
             Field::Format => self.format.clone(),
             Field::Path => self.folder.display().to_string(),
             _ => String::new(),
@@ -936,7 +936,7 @@ impl TableDelegate for Discs {
             second.push(artist);
         }
         if discs > 1 {
-            second.push(format!("{discs} CDs"));
+            second.push(format!("{discs} discs"));
         }
         let label = row.label(Field::Title);
         cell.gap(px(crate::ui::theme::size::INSET))
@@ -1135,12 +1135,12 @@ mod tests {
     }
     #[test]
     fn a_presentation_preference_round_trips_independently_of_folder_scope() {
-        let prefs: ViewPrefs = serde_json::from_str(r#"{"mode":"albums"}"#).unwrap();
-        assert_eq!(prefs.mode, super::ViewMode::Albums);
+        let prefs: ViewPrefs = serde_json::from_str(r#"{"mode":"releases"}"#).unwrap();
+        assert_eq!(prefs.mode, super::ViewMode::Releases);
         assert!(!prefs.includes_subfolders(Path::new(r"C:\Users\Me\Music")));
         let again: ViewPrefs =
             serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
-        assert_eq!(again.mode, super::ViewMode::Albums);
+        assert_eq!(again.mode, super::ViewMode::Releases);
         assert!(again.subfolders.is_empty());
     }
 }

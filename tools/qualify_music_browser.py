@@ -366,9 +366,9 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
             path = str(Path(folder) / (name + ".wav"))
             source = db.execute("INSERT INTO files(path,path_key,name,kind,root_id,size,modified) VALUES(?,?,?,0,?,100,1)",
                                 (path, path.lower(), name, collection)).lastrowid
-            album = db.execute("INSERT INTO albums(key,root_id,title,folder,sort_key,is_release) VALUES(?,?,?,?,?,1)",
+            album = db.execute("INSERT INTO discs(key,root_id,title,folder,sort_key,is_release) VALUES(?,?,?,?,?,1)",
                                (path, collection, name, folder, name.lower())).lastrowid
-            db.execute("""INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,
+            db.execute("""INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,
                        title_key,artist_key,album_key,search,added_at)
                        VALUES(?,0,?,?,?,?,'',?,'WAV',?,'',?,?,1)""",
                        (source, source, collection, album, name, name, name.lower(), name.lower(), name.lower()))
@@ -505,14 +505,14 @@ def journey(exe, test_exe, output):
         ("filtered-narrow", 418, "View · Releases", "Chapter 02"),
         ("extreme", 240, "Panel menu", "Chapter 02"),
     ]:
-        process = launch(exe, output, profile(root, width, "albums", query))
+        process = launch(exe, output, profile(root, width, "releases", query))
         try:
             hwnd, _ = wait_for(process, label)
             screenshot(hwnd, output / f"toolbar-{name}.png")
         finally:
             close(process)
         saved = browser_states(output / "workspace-v1.json")
-        assert saved[1]["current"]["mode"] == "albums"
+        assert saved[1]["current"]["mode"] == "releases"
         assert saved[1]["current"]["query"] == query
         assert saved[4]["current"]["location"] == "Liked"
         assert saved[4]["current"]["mode"] == "tracks"

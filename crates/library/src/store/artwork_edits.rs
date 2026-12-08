@@ -1,7 +1,7 @@
 //! Optimistically serialized artwork edits. Snapshot reads and file verification
 //! run before the short write transaction. The transaction fences both the scan
 //! generation and the editor's expected revision, including the catalog instance.
-use super::{AlbumId, Store};
+use super::{DiscId, Store};
 use crate::store::VerifiedImage;
 use anyhow::{Context, Result, ensure};
 use release_structure::artwork::Role;
@@ -127,14 +127,14 @@ impl Store {
         )?)
     }
 
-    pub fn artwork_binding(&self, member: AlbumId, kind: OwnerKind) -> Result<Binding> {
+    pub fn artwork_binding(&self, member: DiscId, kind: OwnerKind) -> Result<Binding> {
         self.observed_artwork_binding(member, kind)?
             .context("A complete collection scan is required to bind this artwork owner")
     }
 
     pub fn observed_artwork_binding(
         &self,
-        member: AlbumId,
+        member: DiscId,
         kind: OwnerKind,
     ) -> Result<Option<Binding>> {
         use rusqlite::OptionalExtension;
@@ -200,23 +200,23 @@ impl Store {
 
     fn begin_artwork_edit(
         &mut self,
-        member: AlbumId,
+        member: DiscId,
         b: &Binding,
     ) -> Result<rusqlite::Transaction<'_>> {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure!(
-            super::musical_owners::current_album(&tx, b.owner, b.kind)?.is_some(),
+            super::musical_owners::current_disc(&tx, b.owner, b.kind)?.is_some(),
             "Artwork owner is unavailable"
         );
         let changed = tx.execute(
             "UPDATE artwork_owners SET edit=edit+1
              WHERE id=?1 AND kind=?2 AND edit=?3 AND generation=?4 AND root_id=(
-               SELECT root_id FROM albums WHERE id=?5) AND generation=(
+               SELECT root_id FROM discs WHERE id=?5) AND generation=(
                SELECT generation FROM roots WHERE id=artwork_owners.root_id)
              AND album=CASE WHEN ?2='release' THEN coalesce((
-                 SELECT first_id FROM release_discs WHERE album_id=?5),?5) ELSE ?5 END
+                 SELECT first_id FROM release_discs WHERE disc_id=?5),?5) ELSE ?5 END
              AND ?6=(SELECT lower(hex(instance)) FROM catalog_identity WHERE id=1)",
             params![
                 b.owner,
@@ -276,7 +276,7 @@ impl Store {
 
     pub fn restore_artwork(
         &mut self,
-        member: AlbumId,
+        member: DiscId,
         binding: &Binding,
         delta: &ArtworkDelta,
         dir: super::Direction,
@@ -342,7 +342,7 @@ impl Store {
     /// releases ranks on pages that have since been reclassified or detached.
     pub fn replace_booklet_order(
         &mut self,
-        member: AlbumId,
+        member: DiscId,
         binding: &Binding,
         pages: &[(PathBuf, VerifiedImage)],
     ) -> Result<Option<ArtworkDelta>> {
@@ -383,7 +383,7 @@ impl Store {
     /// keeps the verified reader alive until this transaction commits.
     pub fn apply_artwork_change(
         &mut self,
-        member: AlbumId,
+        member: DiscId,
         request: &EditRequest,
         source: Option<&VerifiedImage>,
     ) -> Result<Option<ArtworkDelta>> {

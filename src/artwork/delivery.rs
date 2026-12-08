@@ -313,10 +313,10 @@ mod tests {
         let mut store = Store::open(db)?;
         let root = store.add_root(folder)?;
         index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-        let album = store.albums(Some(root), "")?.remove(0).id;
+        let disc = store.discs(Some(root), "")?.remove(0).id;
         Ok(Arc::new(Gallery::open(
             db,
-            album,
+            disc,
             OwnerKind::Release,
             &|| true,
         )?))

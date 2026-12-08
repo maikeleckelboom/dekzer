@@ -4,9 +4,9 @@ successor, on a muted private desktop.
 A CUE program is played and paused in its first chapter; the saved queue is
 then cut to that chapter alone and, optionally, an unrelated recording, and
 the player restored. In the Track perspective the waveform must end where
-the chapter ends. With --full-cd the authored program continues instead.
+the chapter ends. With --full-program the authored program continues instead.
 
-    python tools/capture_timeline_boundary.py <dekzer.exe> <output> [--unrelated] [--full-cd]
+    python tools/capture_timeline_boundary.py <dekzer.exe> <output> [--unrelated] [--full-program]
 """
 import argparse
 import json
@@ -47,7 +47,7 @@ def measure(args):
     output.mkdir(parents=True, exist_ok=False)
     source, boundary = synthetic_cue(output)
     config = settings(source, 1)
-    config.update(volume=0.0, full_cd=args.full_cd)
+    config.update(volume=0.0, show_full_program=args.full_program)
     workspace = output / "workspace-v1.json"
     workspace.write_text(json.dumps(config), encoding="utf-8")
     stages = output / "stages.csv"
@@ -80,7 +80,7 @@ def measure(args):
         hwnd = wait_for(lambda: find_window(app.pid), "the restored player window")
         wait_for(lambda: [r for r in rows(stages) if r["stage"] == "wave_scene_playhead"], "the restored deck")
         time.sleep(1.5)
-        name = "full-cd" if args.full_cd else ("unrelated" if args.unrelated else "only-chapter")
+        name = "full-program" if args.full_program else ("unrelated" if args.unrelated else "only-chapter")
         screenshot(hwnd, output / f"boundary-{name}.png")
     finally:
         close(app)
@@ -93,7 +93,7 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=lambda value: Path(value).resolve(strict=True))
     parser.add_argument("output", type=lambda value: Path(value).resolve())
     parser.add_argument("--unrelated", action="store_true")
-    parser.add_argument("--full-cd", action="store_true")
+    parser.add_argument("--full-program", action="store_true")
     parser.add_argument("--desktop-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.desktop_worker:

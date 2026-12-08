@@ -12,7 +12,7 @@ use gpui_kit::{
     component::table::{ColumnSort, TableState},
     *,
 };
-use library_core::library::{DiscId, Track, TrackList};
+use library_core::library::{DiscRef, Track, TrackList};
 use library_core::store::{RootId, Scope, Ticket};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -78,8 +78,8 @@ impl<'a> Lens<'a> {
 pub(crate) enum TreeId {
     Collection(RootId),
     Folder(Option<RootId>, String),
-    Release(DiscId),
-    Disc(DiscId),
+    Release(DiscRef),
+    Disc(DiscRef),
     IndexedTrack(i64),
     File {
         source: String,
@@ -196,7 +196,7 @@ impl Node {
             Item::Collection { .. } | Item::Folder { .. } => return None,
             Item::Track { .. } => crate::ui::facts::Facts::new([self.value(Field::Length)]),
             Item::Release { release, .. } => crate::ui::facts::Facts::new([
-                format!("{} CDs", release.discs.len()),
+                format!("{} discs", release.discs.len()),
                 format!("{} tracks", release.label(Field::Count)),
                 release.label(Field::Length),
             ]),
@@ -238,7 +238,7 @@ impl Node {
                 root: place,
             },
             Item::Release { release, folder } => {
-                if let Some(id) = release.key.album() {
+                if let Some(id) = release.key.indexed() {
                     Destination::View(Location::Release {
                         root: release.discs.first().and_then(|disc| disc.root),
                         id,
@@ -252,7 +252,7 @@ impl Node {
                 }
             }
             Item::Disc { disc, folder } => {
-                if let Some(id) = disc.id.album() {
+                if let Some(id) = disc.id.indexed() {
                     Destination::View(Location::Album {
                         root: disc.root,
                         id,
@@ -335,7 +335,7 @@ impl TreeRow {
 #[derive(Clone)]
 enum Source {
     Folder { root: Option<RootId>, path: PathBuf },
-    Album(i64, Arc<Disc>),
+    Disc(i64, Arc<Disc>),
     Loaded(Arc<[Node]>),
     Offline,
 }
@@ -359,7 +359,7 @@ impl Node {
                 path: path.clone(),
             },
             Item::Disc { disc, .. } => match disc.id {
-                DiscId::Library(id) => Source::Album(id, disc.clone()),
+                DiscRef::Library(id) => Source::Disc(id, disc.clone()),
                 _ => Source::Loaded(
                     disc.tracks
                         .iter()
@@ -1463,7 +1463,7 @@ fn indexed_contents(
     } = store.tree_folder(root, path, at, PAGE)?;
     let mut discs = programs
         .into_iter()
-        .map(|a| Arc::new(Disc::from_album(a)))
+        .map(|a| Arc::new(Disc::from_row(a)))
         .collect::<Vec<_>>();
     tree_releases(&mut discs);
     let mut taken = HashSet::new();
@@ -1881,11 +1881,11 @@ impl Browser {
         let player = self.table.read(cx).delegate().player.clone();
         let program = disc.filter(|_| !single);
         if let Some(key) = track.library_id.map(library_core::store::TrackId::get) {
-            if let Some(id) = program.as_ref().and_then(|disc| disc.id.album()) {
+            if let Some(id) = program.as_ref().and_then(|disc| disc.id.indexed()) {
                 play_library(
                     &self.catalog,
                     &player,
-                    ListeningList::Disc(Scope::Album(id)),
+                    ListeningList::Disc(Scope::Disc(id)),
                     Some(key),
                     |selection, index| Command::PlayDisc {
                         tracks: selection.tracks,

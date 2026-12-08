@@ -61,7 +61,7 @@ pub use identity::NativeFile;
 pub use index::index_root;
 pub use index::{Progress, ScanMode, Summary, scan_root};
 pub use picture::{PictureLocator, VerifiedImage};
-pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
+pub use query::{DiscRow, DiscStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};
 
 /// Declares the identity of a library row. A value is created only from that
@@ -115,7 +115,10 @@ row_identity!(
 );
 pub type RootId = i64;
 pub type PlaylistId = i64;
-pub type AlbumId = i64;
+/// An indexed disc: the row a scan builds for one CUE program or one group of
+/// tagged files. Navigation binds to it; a rescan may renumber it, so durable
+/// subjects use the disc's catalog owner instead.
+pub type DiscId = i64;
 
 /// One entry of one playlist, as a queue or a reveal refers to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,7 +224,7 @@ pub struct Row {
     pub id: TrackId,
     pub performer: Option<ArtistId>,
     pub track: Arc<Track>,
-    pub album: Option<AlbumId>,
+    pub disc: Option<DiscId>,
     /// False when the last scan could not find the track or its source.
     pub available: bool,
     pub root: Option<RootId>,

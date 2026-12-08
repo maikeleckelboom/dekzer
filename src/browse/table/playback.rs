@@ -212,12 +212,12 @@ impl MusicTable {
             _ => {}
         }
     }
-    /// Plays one CD, or every CD of a release, from the beginning in authored
+    /// Plays one disc, or every disc of a release, from the beginning in authored
     /// order. The queue then ends with it.
     pub fn play_page(&self, page: &Page, cx: &mut App) {
         let scope = match page {
-            Page::Disc(DiscId::Library(album)) => Some(Scope::Album(*album)),
-            Page::Release(DiscId::Library(album)) => Some(Scope::Release(*album)),
+            Page::Disc(DiscRef::Library(disc)) => Some(Scope::Disc(*disc)),
+            Page::Release(DiscRef::Library(disc)) => Some(Scope::Release(*disc)),
             _ => None,
         };
         if let Some(scope) = scope {
@@ -329,13 +329,13 @@ impl MusicTable {
             Contents::Library(p) => p.cache.values().any(|r| r.track.same_item(track)),
         }
     }
-    pub fn page_contains(&self, disc: &DiscId, track: &Track) -> bool {
+    pub fn page_contains(&self, disc: &DiscRef, track: &Track) -> bool {
         match (&self.rows.data, disc) {
-            (Contents::Library(p), DiscId::Library(_)) => p
+            (Contents::Library(p), DiscRef::Library(_)) => p
                 .cache
                 .values()
                 .next()
-                .is_some_and(|r| DiscId::of(&r.track).contains(track)),
+                .is_some_and(|r| DiscRef::of(&r.track).contains(track)),
             _ => disc.contains(track),
         }
     }

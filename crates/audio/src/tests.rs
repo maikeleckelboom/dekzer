@@ -442,7 +442,7 @@ fn scrub_keeps_queue_occurrences_and_listening_separate_until_release() {
 }
 
 #[test]
-fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
+fn full_program_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("disc.wav");
     let sheet = dir.path().join("disc.cue");
@@ -791,7 +791,7 @@ fn delayed_transport_fixture(
     let writer = listening::Writer::spawn(path.join(library_core::schema::FILE_NAME)).0;
     let source = path.join("source.wav");
     fixture(&source, 8000, 8000);
-    let recording = listening::Recording {
+    let evidence = listening::Evidence {
         track: Arc::new(Track::file(source.clone())),
         source: library_core::cache::Stamp::read(&source),
         sheet: None,
@@ -817,7 +817,7 @@ fn delayed_transport_fixture(
             segments: vec![CreditSegment {
                 id: OccurrenceId::new(1),
                 start: 0,
-                recording,
+                evidence,
             }],
         }),
         ..Default::default()
@@ -1061,7 +1061,7 @@ fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
         .map(|(chapter, entry)| CreditSegment {
             id: chapter.id,
             start: position_us(chapter.offset),
-            recording: listening::Recording {
+            evidence: listening::Evidence {
                 track: entry.track.clone(),
                 source: library_core::cache::Stamp::read(&source),
                 sheet: library_core::cache::Stamp::read(&sheet),
@@ -1150,7 +1150,7 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
         .into_iter()
         .map(Arc::new)
         .collect();
-    let wrap = |i: usize| listening::Recording {
+    let wrap = |i: usize| listening::Evidence {
         track: tracks[i].clone(),
         source: Stamp::read(&path),
         sheet: Stamp::read(&sheet),
@@ -1165,12 +1165,12 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
             CreditSegment {
                 id: OccurrenceId::new(1),
                 start: 0,
-                recording: wrap(0),
+                evidence: wrap(0),
             },
             CreditSegment {
                 id: OccurrenceId::new(2),
                 start: 35 * SECOND,
-                recording: wrap(1),
+                evidence: wrap(1),
             },
         ],
     };
@@ -1648,7 +1648,7 @@ fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
                 revisions
             );
         }
-        // Clearing leaves the active recording alone, with an empty queue.
+        // Clearing leaves the active Track alone, with an empty queue.
         assert!(engine.queue.upcoming().is_empty());
         assert!(engine.queue.history().is_empty());
         assert_eq!(engine.queue.entries.len(), 1);
@@ -2018,7 +2018,7 @@ fn waveform_seek_rejects_rapid_obsolete_gestures_and_file_replacements() {
 }
 
 /// Grips the waveform at the start of `anchor`'s chapter, moves the
-/// recording to `frame` and releases, as a press on the detailed waveform
+/// playback to `frame` and releases, as a press on the detailed waveform
 /// does. The transport checks the gesture before it moves anything.
 fn release_hold(engine: &mut Engine, anchor: WaveSeekAnchor, frame: usize) {
     let bounds = scrub_run(&engine.queue, &anchor.source)

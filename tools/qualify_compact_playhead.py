@@ -101,7 +101,7 @@ def measure(args):
     register_fixture(args.exe, args.output, source.parent)
     config = settings(source, 1) if args.deck else profile("baseline", source)
     config["volume"] = 0.0
-    config["full_cd"] = False
+    config["show_full_program"] = False
     (args.output / "workspace-v1.json").write_text(json.dumps(config), encoding="utf-8")
     stages = args.output / "stages.csv"
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(args.output), DEKZER_PRESENTATION_STAGES=str(stages),

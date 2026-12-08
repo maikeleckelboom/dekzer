@@ -47,8 +47,8 @@ fn track_observer_replacement_close_and_request_control_keep_their_owners() {
     let bulk = coordinator
         .begin_scope("bulk", catalog, Scope::Selection(vec![7, 9]), output)
         .unwrap();
-    let members = [7, 9].map(|recording| ResolvedMember::Unavailable {
-        recording,
+    let members = [7, 9].map(|track| ResolvedMember::Unavailable {
+        track,
         detail: "No available media".into(),
     });
     coordinator.append_page(bulk, &members).unwrap();

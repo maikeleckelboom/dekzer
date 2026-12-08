@@ -308,7 +308,7 @@ def other_views(exe, profile, root, albums, output):
         click_control(hwnd, track)
         click_control(hwnd, track)
         wait_for(process, "2, Slow Build, 5:44 · Now playing")
-        wait_for(process, "CD 1, 4 tracks  ·  17:06 · Now playing")
+        wait_for(process, "Disc 1, 4 tracks  ·  17:06 · Now playing")
         wait_for(process, "Long Form · Now playing", role="Text")
         print_window(hwnd).save(output / "release-page.png")
         click(process, "Releases")
@@ -333,11 +333,11 @@ def other_views(exe, profile, root, albums, output):
         _, track = wait_for(process, "Slow Build")
         click_control(hwnd, track)
         click_control(hwnd, track)
-        for owner in ("Slow Build", "CD 1", "Long Form"):
+        for owner in ("Slow Build", "Disc 1", "Long Form"):
             wait_for(process, f"{owner} · Now playing")
         print_window(hwnd).save(output / "tree-playing.png")
         click(process, "Collapse CD 1")
-        wait_for(process, "CD 1 · Now playing")
+        wait_for(process, "Disc 1 · Now playing")
         steady(process, trace, "indicator_frames", False)
         assert int(trace_rows(trace)[-1]["callbacks"]) > 0
         print_window(hwnd).save(output / "tree-disc-fallback.png")
@@ -357,7 +357,7 @@ def other_views(exe, profile, root, albums, output):
         wait_for(process, "Slow Build · Now playing")
         steady(process, trace, "indicator_frames", True)
         click(process, "Pause")
-        for owner in ("Slow Build", "CD 1", "Long Form"):
+        for owner in ("Slow Build", "Disc 1", "Long Form"):
             wait_for(process, f"{owner} · Paused")
         print_window(hwnd).save(output / "tree-paused.png")
         click(process, "Collapse Long Form")

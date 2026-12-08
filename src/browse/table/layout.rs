@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum ContextKind {
     /// Tracks grouped by release in a collection or folder.
     Disc,
-    /// A release or CD page: an album track list for listening, without
+    /// A release or disc page: an album track list for listening, without
     /// configurable columns. Its rows compose number, title, artist and
     /// time themselves.
     Release,

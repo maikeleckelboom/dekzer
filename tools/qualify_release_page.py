@@ -111,13 +111,13 @@ def review_navigation(app, hwnd, art, output):
     press(hwnd, 0x1B)
     expect_selection(hwnd)
     press(hwnd, 0x28)
-    expect_selection(hwnd, "CD 1")
+    expect_selection(hwnd, "Disc 1")
     press(hwnd, 0x23)
     expect_selection(hwnd, "7, Opening Signal")
     press(hwnd, 0x24)
-    expect_selection(hwnd, "CD 1")
+    expect_selection(hwnd, "Disc 1")
     press(hwnd, 0x22)
-    first_page = until(lambda: (r := selected_rows(hwnd)) and not r[0].startswith("CD 1") and r,
+    first_page = until(lambda: (r := selected_rows(hwnd)) and not r[0].startswith("Disc 1") and r,
                        message="Page Down moved the cursor")
     press(hwnd, 0x21)
     until(lambda: (r := selected_rows(hwnd)) and r != first_page, message="Page Up moved back")
@@ -128,7 +128,7 @@ def review_navigation(app, hwnd, art, output):
     press(hwnd, 0x26)
     expect_selection(hwnd, "Disc lead-in")
     press(hwnd, 0x26)
-    expect_selection(hwnd, "CD 2")
+    expect_selection(hwnd, "Disc 2")
     press(hwnd, 0x26)
     expect_selection(hwnd, "12, Static Bloom")
     modified_key(hwnd, 0x10, 0x28)
@@ -151,28 +151,28 @@ def disc_navigator(app, hwnd, output):
     release with CD 2 selected. The scrolled viewport is restored by Back."""
     art = control_rects(hwnd, ["Artwork of Live Set"])[0]
     choices = [c for c in named_controls(hwnd)
-               if c["kind"] == "Button" and c["name"] in ("All 2 CDs", "CD 1", "CD 2")]
-    assert [c["name"] for c in choices] == ["All 2 CDs", "CD 1", "CD 2"], choices
+               if c["kind"] == "Button" and c["name"] in ("All 2 discs", "Disc 1", "Disc 2")]
+    assert [c["name"] for c in choices] == ["All 2 discs", "Disc 1", "Disc 2"], choices
     scrolled = next(c["name"] for c in named_controls(hwnd) if c["kind"] == "DataItem" and c["name"])
-    cd2 = next(c for c in choices if c["name"] == "CD 2")
+    cd2 = next(c for c in choices if c["name"] == "Disc 2")
     click_control(hwnd, W.POINT(cd2["x"] + cd2["width"] // 2, cd2["y"] + cd2["height"] // 2))
-    wait_for(app, "Play CD")
-    until(lambda: not any(c["name"].startswith("CD 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
-          message="CD 2 lists only its own rows")
+    wait_for(app, "Play Disc")
+    until(lambda: not any(c["name"].startswith("Disc 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
+          message="Disc 2 lists only its own rows")
     assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
     capture(hwnd, output / "navigator-cd2.png")
     history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2))
-    until(lambda: "Play CD" not in {c["name"] for c in named_controls(hwnd)}, message="Back to the release")
+    until(lambda: "Play Disc" not in {c["name"] for c in named_controls(hwnd)}, message="Back to the release")
     until(lambda: next(c["name"] for c in named_controls(hwnd)
                        if c["kind"] == "DataItem" and c["name"]) == scrolled,
           message="Back restored the scrolled release")
     history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2), forward=True)
-    wait_for(app, "Play CD")
+    wait_for(app, "Play Disc")
     playing = "Pause" in {c["name"] for c in named_controls(hwnd)}
-    control_rects(hwnd, ["All 2 CDs"], focus=True)
+    control_rects(hwnd, ["All 2 discs"], focus=True)
     press(hwnd, 0x20)
-    until(lambda: "Play CD" not in {c["name"] for c in named_controls(hwnd)}, message="Space chose All CDs")
-    expect_selection(hwnd, "CD 2")
+    until(lambda: "Play Disc" not in {c["name"] for c in named_controls(hwnd)}, message="Space chose All Discs")
+    expect_selection(hwnd, "Disc 2")
     # Space chose the scope; it did not pause or resume playback.
     assert ("Pause" in {c["name"] for c in named_controls(hwnd)}) == playing, "Space toggled playback"
     return [c["name"] for c in choices]
@@ -199,10 +199,10 @@ def long_credits(exe, profile, root, albums, output):
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 970, 820)
-        wait_for(app, "Play CD")
+        wait_for(app, "Play Disc")
         wait_for(app, "Artwork of " + title)
         grid, = control_rects(hwnd, ["Track list"])
-        heading, play, add = control_rects(hwnd, [title, "Play CD", "Add to Playlist"], min_y=grid[1])
+        heading, play, add = control_rects(hwnd, [title, "Play Disc", "Add to Playlist"], min_y=grid[1])
         # The 294 px functional pane has 4 px table insets on each side.
         assert abs(grid[2] * 96 / dpi - 286) <= 1, grid
         rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem"]
@@ -210,7 +210,7 @@ def long_credits(exe, profile, root, albums, output):
         assert play[1] == add[1] and play[1] + play[3] < rows[0]["y"], (play, rows[0])
         capture(hwnd, output / "minimum-disc.png")
         wheel(hwnd, .85, .55, -120)
-        until(lambda: control_rects(hwnd, ["Play CD"])[0][1] < play[1], message="scrolled within introduction")
+        until(lambda: control_rects(hwnd, ["Play Disc"])[0][1] < play[1], message="scrolled within introduction")
     finally:
         close(app)
     workspace = profile / "workspace-v1.json"
@@ -220,8 +220,8 @@ def long_credits(exe, profile, root, albums, output):
     try:
         hwnd = wait_for(app)
         resize(hwnd, 970, 820)
-        wait_for(app, "Play CD")
-        until(lambda: abs(control_rects(hwnd, ["Play CD"])[0][1] - (play[1] - saved["scroll"] * dpi / 96)) <= 2,
+        wait_for(app, "Play Disc")
+        until(lambda: abs(control_rects(hwnd, ["Play Disc"])[0][1] - (play[1] - saved["scroll"] * dpi / 96)) <= 2,
               message="restored offset inside the measured introduction")
     finally:
         close(app)

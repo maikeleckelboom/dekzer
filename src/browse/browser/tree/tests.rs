@@ -140,12 +140,12 @@ fn indexed_children_retain_names_and_build_only_verified_releases() {
             .iter()
             .map(|n| n.value(Field::Title))
             .collect::<Vec<_>>(),
-        ["CD 1", "CD 2"]
+        ["Disc 1", "Disc 2"]
     );
-    let Some(Source::Album(disc, _)) = discs[1].source() else {
+    let Some(Source::Disc(disc, _)) = discs[1].source() else {
         panic!("Expected an indexed disc");
     };
-    let keys = store.disc_keys(Scope::Album(disc)).unwrap();
+    let keys = store.disc_keys(Scope::Disc(disc)).unwrap();
     assert_eq!(keys.len(), 2);
     let again = indexed_branch(&store, id, &release).unwrap();
     assert_eq!(
@@ -738,9 +738,9 @@ fn indexed_filter_resolves_collapsed_ancestors_beyond_four_thousand_folders() {
     db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
         INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified)
         SELECT i,printf('folder-%d/song.wav',i),printf('folder-%d/song.wav',i),'song.wav',0,?,2,1 FROM n", [root]).unwrap();
-    db.execute_batch("INSERT INTO albums(id,key,root_id,title,folder,sort_key,is_release)
+    db.execute_batch("INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
         SELECT id,path,root_id,name,printf('folder-%d/disc',id),path,1 FROM files;
-        INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
+        INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
         SELECT id,0,id,root_id,id,name,'','','WAV',name,'','',name,1 FROM files;").unwrap();
     let index = Descendants::build(&store, Some(root), "format:wav".into()).unwrap();
     for i in [5000, 4097, 1, 5001] {
@@ -1037,11 +1037,11 @@ fn expansion_survives_a_restart_and_stale_results_never_reopen() {
 
 #[test]
 fn saved_exceptions_keep_unloaded_indexed_ancestors_across_subtree_commands() {
-    use library_core::library::DiscId;
+    use library_core::library::DiscRef;
     let collection = TreeId::Collection(7);
-    let release = TreeId::Release(DiscId::Library(18));
-    let disc = TreeId::Disc(DiscId::Library(19));
-    let other = TreeId::Disc(DiscId::Library(43));
+    let release = TreeId::Release(DiscRef::Library(18));
+    let disc = TreeId::Disc(DiscRef::Library(19));
+    let other = TreeId::Disc(DiscRef::Library(43));
     let mut tree = Tree::default();
     tree.deep.insert(None);
     tree.closed.extend([disc.clone(), other.clone()]);
@@ -1136,14 +1136,14 @@ fn expanded_pages_release_empty_and_nested_branches_and_reload_backward() {
 #[ignore = "measures residency of 36,864 authored releases"]
 fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
     use crate::catalog::discs::{Disc, Shelf};
-    use library_core::store::{AlbumRow, query::AlbumRelease};
+    use library_core::store::{DiscRow, query::ReleaseMembership};
     use std::sync::Arc;
     fn release(i: usize) -> Node {
         let first = 2 * i as i64 + 1;
         let folder = PathBuf::from(format!("fixture/release-{i}"));
         let discs = (1..=2)
             .map(|number| {
-                Arc::new(Disc::from_album(AlbumRow {
+                Arc::new(Disc::from_row(DiscRow {
                     id: first + i64::from(number) - 1,
                     root: Some(1),
                     title: format!("CD {number}"),
@@ -1156,9 +1156,9 @@ fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
                     cue_image: None,
                     count: 0,
                     duration: 0.,
-                    complete: true,
+                    duration_complete: true,
                     format: "WAV".into(),
-                    release: Some(AlbumRelease {
+                    release: Some(ReleaseMembership {
                         first,
                         title: format!("Release {i}"),
                         number,
@@ -1375,8 +1375,8 @@ fn seed_music_presentation() {
         &library.join("Meridian Collective - Long Form/cover.jpg"),
         4,
     );
-    // A two-CD compilation of image-backed sheets, each with a lead-in
-    // before its first chapter, as mixed CD compilations are authored.
+    // A two-disc compilation of image-backed sheets, each with a lead-in
+    // before its first chapter, as mixed disc compilations are authored.
     let live = library.join("Live Set");
     let performers = [
         "Kestrel Park",

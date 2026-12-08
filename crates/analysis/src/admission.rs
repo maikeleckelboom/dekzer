@@ -75,10 +75,10 @@ pub(super) fn withdraw(db: &Connection, job: Option<i64>) -> Result<()> {
         WHERE m.job IS NOT NULL AND m.canceled=0 AND {clause}
         AND EXISTS(SELECT 1 FROM requests r WHERE r.id=m.request AND r.control<>'canceled'
           AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=m.job AND a.product=r.product)
-          AND NOT analysis_registered(r.catalog,m.recording))"))?.execute([job])?;
+          AND NOT analysis_registered(r.catalog,m.track))"))?.execute([job])?;
     db.prepare_cached(&format!(
         "{affected} DELETE FROM leases
-        WHERE {clause} AND NOT analysis_registered(catalog,recording)"
+        WHERE {clause} AND NOT analysis_registered(catalog,track)"
     ))?
     .execute([job])?;
     Ok(())

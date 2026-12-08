@@ -1,4 +1,4 @@
-//! The artwork reader: one release's cover, booklet, CDs and other scans as a
+//! The artwork reader: one release's cover, booklet, discs and other scans as a
 //! sequence on a stage, the current image fitted in the middle and its
 //! neighbors partly in view, with an optional filmstrip beside it. The Music
 //! Browser shows it for a release, and the Artwork panel shows it beside
@@ -375,7 +375,7 @@ impl ArtworkViewer {
     pub fn shows_track(
         &self,
         track: &library_core::library::Track,
-        member: Option<library_core::store::AlbumId>,
+        member: Option<library_core::store::DiscId>,
     ) -> bool {
         if let Some(member) = member {
             return self.subject() == Some(&Subject::Catalog(member))
@@ -385,7 +385,7 @@ impl ArtworkViewer {
                     .is_some_and(|e| e.gallery.discs.iter().any(|d| d.member == member));
         }
         matches!(&self.request, Some(Request::Track { track: previous, .. })
-            if library_core::library::DiscId::of(previous).contains(track))
+            if library_core::library::DiscRef::of(previous).contains(track))
     }
 
     /// The release and image shown, to show again.
@@ -428,7 +428,7 @@ impl ArtworkViewer {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && library_core::library::DiscId::of(previous).contains(&track)
+            && library_core::library::DiscRef::of(previous).contains(&track)
         {
             return;
         }
@@ -454,7 +454,7 @@ impl ArtworkViewer {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && library_core::library::DiscId::of(previous).contains(&track)
+            && library_core::library::DiscRef::of(previous).contains(&track)
             && self.edition.is_some()
         {
             self.travel_to_front(cx);

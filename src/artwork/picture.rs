@@ -300,8 +300,8 @@ mod tests {
         let mut store = Store::open(&db)?;
         let collection = store.add_root(&root)?;
         index_root(&mut store, collection, None, &|| true, &mut |_| {})?;
-        let album = store.albums(Some(collection), "")?[0].id;
-        let mut gallery = Gallery::open(&db, album, OwnerKind::Release, &|| true)?;
+        let disc = store.discs(Some(collection), "")?[0].id;
+        let mut gallery = Gallery::open(&db, disc, OwnerKind::Release, &|| true)?;
         assert_eq!(gallery.assets.len(), 1);
         let files: Vec<_> = gallery.picture_files().map(|f| f.id.unwrap()).collect();
         assert_eq!(files.len(), 2);
@@ -352,14 +352,14 @@ mod tests {
         let mut store = Store::open(&db).unwrap();
         let root = store.add_root(&music).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let album = store.albums(Some(root), "").unwrap().remove(0).id;
-        let sources = store.picture_sources(album).unwrap();
+        let disc = store.discs(Some(root), "").unwrap().remove(0).id;
+        let sources = store.picture_sources(disc).unwrap();
         assert_eq!(sources.files.len(), 1);
         let id = sources.files[0].id.unwrap();
         let args = [
             OsString::from("catalog"),
             db.as_os_str().into(),
-            album.to_string().into(),
+            disc.to_string().into(),
             id.to_string().into(),
             "1".into(),
         ];
@@ -373,11 +373,11 @@ mod tests {
         let location = target.location.as_ref().unwrap();
         let digest = target.verified_sha256.as_ref().unwrap();
         for kind in [OwnerKind::Release, OwnerKind::Disc] {
-            let binding = store.artwork_binding(album, kind).unwrap();
+            let binding = store.artwork_binding(disc, kind).unwrap();
             let json = serde_json::json!({"binding":binding,"change":{"operation":"select","path":location,"digest":digest}});
             super::super::inspection::edit([
                 db.as_os_str().into(),
-                album.to_string().into(),
+                disc.to_string().into(),
                 json.to_string().into(),
             ])
             .unwrap();
@@ -385,7 +385,7 @@ mod tests {
         let plan = super::super::cover::album_plan(
             &store,
             &db,
-            album,
+            disc,
             super::super::cover::View::Disc,
             0,
             &|| true,
@@ -416,7 +416,7 @@ mod tests {
         {
             use super::super::gallery::Gallery;
             use library_core::store::artwork_edits::{Change, EditRequest};
-            let gallery = Gallery::open(&db, album, OwnerKind::Release, &|| true)
+            let gallery = Gallery::open(&db, disc, OwnerKind::Release, &|| true)
                 .unwrap()
                 .with_pictures(id, &|| true)
                 .unwrap();
@@ -452,7 +452,7 @@ mod tests {
             let plan = super::super::cover::album_plan(
                 &store,
                 &db,
-                album,
+                disc,
                 super::super::cover::View::Disc,
                 1,
                 &|| true,
@@ -481,7 +481,7 @@ mod tests {
         fs::copy(music.join("track.cue"), other.join("track.cue")).unwrap();
         let other_root = store.add_root(&other).unwrap();
         index_root(&mut store, other_root, None, &|| true, &mut |_| {}).unwrap();
-        let other_album = store.albums(Some(other_root), "").unwrap().remove(0).id;
+        let other_album = store.discs(Some(other_root), "").unwrap().remove(0).id;
         assert!(
             store
                 .picture_source(other_album, OwnerKind::Release, id)
@@ -493,7 +493,7 @@ mod tests {
         fs::write(&file, changed_audio).unwrap();
         assert!(VerifiedImage::embedded(&file, &loc, digest).is_err());
         assert!(
-            super::super::gallery::Gallery::open(&db, album, OwnerKind::Release, &|| true)
+            super::super::gallery::Gallery::open(&db, disc, OwnerKind::Release, &|| true)
                 .unwrap()
                 .with_pictures(id, &|| true)
                 .is_err()
@@ -502,7 +502,7 @@ mod tests {
             inspect([
                 OsString::from("catalog"),
                 db.as_os_str().into(),
-                album.to_string().into(),
+                disc.to_string().into(),
                 id.to_string().into()
             ])
             .is_err()

@@ -293,10 +293,10 @@ mod tests {
 
     #[test]
     fn empty_facts_are_left_out_and_spoken_facts_read_as_a_list() {
-        let mut facts = Facts::new(["2 CDs".to_owned(), String::new(), "23 tracks".to_owned()]);
+        let mut facts = Facts::new(["2 discs".to_owned(), String::new(), "23 tracks".to_owned()]);
         facts.push("");
         facts.push("0:51");
-        assert_eq!(facts.spoken(), "2 CDs, 23 tracks, 0:51");
+        assert_eq!(facts.spoken(), "2 discs, 23 tracks, 0:51");
         assert!(Facts::new([String::new()]).is_empty());
     }
 

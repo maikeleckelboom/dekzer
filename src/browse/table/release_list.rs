@@ -1,7 +1,7 @@
-//! One release surface for a release and for each of its CDs. A wide page
-//! keeps the identity in a column beside one virtualized list of CD dividers
+//! One release surface for a release and for each of its discs. A wide page
+//! keeps the identity in a column beside one virtualized list of disc dividers
 //! and recordings, led by the content origin it shares with the artwork and
-//! any CD navigator; a narrow page leads that list with the identity
+//! any disc navigator; a narrow page leads that list with the identity
 //! instead. Either lead is the list's item zero, so it scrolls with the
 //! tracks, and it is presentation only. Selection, targets and
 //! playback always use the music table's row indices and stable keys.
@@ -113,8 +113,8 @@ impl Render for IdentityEdge {
 const SIDE_ART_MIN: f32 = 96.;
 
 /// The artwork of an identity column `side` wide on a page `height` tall,
-/// whose names, actions and CDs take `rest`: as wide as the column, but
-/// never pushing the CDs below the page.
+/// whose names, actions and discs take `rest`: as wide as the column, but
+/// never pushing the discs below the page.
 pub(crate) fn side_art(side: f32, height: f32, rest: f32) -> f32 {
     (side - 2. * crate::ui::theme::size::INSET)
         .min(height - rest - crate::ui::theme::size::INSET)
@@ -138,8 +138,8 @@ struct Introduction {
     density: crate::ui::theme::Density,
     /// The introduction leading the list, or nothing beside a column.
     height: Pixels,
-    /// The identity column without its artwork and its CDs. The artwork
-    /// takes what remains; the CDs follow it, and the column scrolls.
+    /// The identity column without its artwork and its discs. The artwork
+    /// takes what remains; the discs follow it, and the column scrolls.
     side_rest: Pixels,
     discs: Arc<[Arc<Disc>]>,
     membership: Option<Arc<crate::catalog::discs::Membership>>,
@@ -217,7 +217,7 @@ impl MusicTable {
     }
 }
 
-/// A CD divider's height at `row`: the first leaves its section break to
+/// A disc divider's height at `row`: the first leaves its section break to
 /// what leads the list.
 fn divider_height(row: usize) -> f32 {
     if row == 0 {
@@ -367,8 +367,8 @@ fn surface_at(
             })
     };
     // Beside the tracks the identity is its own column, ending with the
-    // CDs, and the list starts with the shared content origin. Above the
-    // tracks the CDs come just before them.
+    // discs, and the list starts with the shared content origin. Above the
+    // tracks the discs come just before them.
     let (height, side_rest) = measured.unwrap_or_else(|| match side {
         Some(side) => {
             let mut lead = browser.tracks_lead();
@@ -761,7 +761,7 @@ fn release_row(
         .map_or(primary, |k| Some(k) == key.as_ref());
     let height = d.release_row_height(row);
     let heading = d.header(row).is_some();
-    // A CD heading answers the pointer only in its band, so its hover never
+    // A disc heading answers the pointer only in its band, so its hover never
     // touches the tracks on either side.
     let band = if heading { LISTING_HEADING } else { height };
     let label = d.cell_label(row, 0, cx);
@@ -898,7 +898,7 @@ mod tests {
         use super::side_art;
         // A tall page shows the artwork as wide as the column.
         assert_eq!(side_art(320., 900., 300.), 296.);
-        // A short page keeps the names, actions and CDs in view.
+        // A short page keeps the names, actions and discs in view.
         assert_eq!(side_art(320., 420., 300.), 108.);
         assert!(side_art(320., 420., 300.) + 300. + 12. <= 420.);
         // A tiny page keeps a recognizable cover and scrolls the column.

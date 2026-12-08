@@ -74,19 +74,19 @@ pub(crate) fn paint_locator(
 #[derive(Clone)]
 pub(super) struct Mapping {
     pub program: Arc<Program>,
-    /// The segment the strip shows, or the playing one in Full CD.
+    /// The segment the strip shows, or the playing one in full-program scope.
     pub segment: usize,
-    pub full_cd: bool,
+    pub full_program: bool,
 }
 
 impl Mapping {
-    /// The fraction of the strip at source `frame`. Full CD finds the
+    /// The fraction of the strip at source `frame`. Full-program scope finds the
     /// chapter of the shown source that holds it; Track stays within its
     /// chapter until the strip shows the next one.
     pub(super) fn fraction(&self, frame: f64) -> Option<f64> {
         let program = &self.program;
         let shown = program.segments.get(self.segment)?;
-        if !self.full_cd {
+        if !self.full_program {
             let span = shown.time.end.saturating_sub(shown.time.start) as f64;
             let at = shown.at_fractional(frame) - shown.time.start as f64;
             return Some(if span > 0. {
@@ -465,7 +465,7 @@ mod tests {
     use std::{fs, sync::Arc};
 
     #[test]
-    fn track_and_full_cd_place_the_playhead_by_program_time_at_mixed_rates() {
+    fn track_and_full_program_place_the_playhead_by_program_time_at_mixed_rates() {
         let dir = tempfile::tempdir().unwrap();
         let mut cue = String::new();
         let mut number = 0;
@@ -492,10 +492,10 @@ mod tests {
             let track_view = Mapping {
                 program: program.clone(),
                 segment: index,
-                full_cd: false,
+                full_program: false,
             };
-            let full_cd = Mapping {
-                full_cd: true,
+            let full_program = Mapping {
+                full_program: true,
                 ..track_view.clone()
             };
             let (start, end) = (segment.frames.start as f64, segment.frames.end as f64);
@@ -504,23 +504,23 @@ mod tests {
             // Before and after the chapter, Track stays at its edges.
             assert_eq!(track_view.fraction(start - 10.).unwrap(), 0.);
             assert!((track_view.fraction(end + 10.).unwrap() - 1.).abs() < 1e-6);
-            // Full CD agrees with program time at every whole frame, and
+            // Full-program scope agrees with program time at every whole frame, and
             // moves on between them.
             for frame in [start, ((start + end) / 2.).floor(), end - 1.] {
                 let expected = segment.at(frame as usize) as f64 / duration;
-                assert!((full_cd.fraction(frame).unwrap() - expected).abs() < 2. / duration);
+                assert!((full_program.fraction(frame).unwrap() - expected).abs() < 2. / duration);
             }
-            let between = full_cd.fraction(start + 0.5).unwrap();
-            assert!(between > full_cd.fraction(start).unwrap());
-            assert!(between < full_cd.fraction(start + 1.).unwrap());
-            // A Full CD playhead past the shown chapter, in the same source,
+            let between = full_program.fraction(start + 0.5).unwrap();
+            assert!(between > full_program.fraction(start).unwrap());
+            assert!(between < full_program.fraction(start + 1.).unwrap());
+            // A full-program playhead past the shown chapter, in the same source,
             // is placed in the chapter that holds it.
             if let Some(next) = program.segments.get(index + 1)
                 && next.source == segment.source
             {
                 let frame = next.frames.start as f64 + 3.;
                 let expected = next.at(next.frames.start + 3) as f64 / duration;
-                assert!((full_cd.fraction(frame).unwrap() - expected).abs() < 2. / duration);
+                assert!((full_program.fraction(frame).unwrap() - expected).abs() < 2. / duration);
             }
         }
     }

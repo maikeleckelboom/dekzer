@@ -22,7 +22,7 @@ def measure(exe, output):
     source = output / "Wheel control.wav"
     tone(source, 60)
     profile = settings(source, 1)
-    profile.update(volume=0.0, full_cd=False)
+    profile.update(volume=0.0, show_full_program=False)
     (output / "workspace-v1.json").write_text(json.dumps(profile), encoding="utf-8")
     stages = output / "stages.csv"
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(output), DEKZER_PRESENTATION_STAGES=str(stages))

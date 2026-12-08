@@ -53,9 +53,9 @@ impl ShelfIndex {
                 }
                 count += album.count;
                 duration = duration
-                    .filter(|_| album.complete)
+                    .filter(|_| album.duration_complete)
                     .map(|sum| sum + album.duration);
-                discs.push(Arc::new(Disc::from_album(album)));
+                discs.push(Arc::new(Disc::from_row(album)));
                 Ok(())
             })?;
             crate::catalog::discs::releases(discs)
@@ -91,10 +91,10 @@ impl ShelfPage {
             let mut rank = index.position(key)?;
             // Older bookmarks can name a disc which now shares its release's row.
             if rank.is_none()
-                && let RowKey::Disc(DiscId::Library(album)) = key
-                && let Some(member) = store.membership(*album)?
+                && let RowKey::Disc(DiscRef::Library(disc)) = key
+                && let Some(member) = store.membership(*disc)?
             {
-                rank = index.position(&RowKey::Release(DiscId::Library(member.first)))?;
+                rank = index.position(&RowKey::Release(DiscRef::Library(member.first)))?;
             }
             if let Some(rank) = rank {
                 known.insert(key.clone(), rank);
@@ -167,7 +167,7 @@ impl Discs {
             })
     }
     /// The row of a disc: its own, or its release's when it belongs to one.
-    pub(crate) fn track_disc(&self, id: &DiscId) -> Option<usize> {
+    pub(crate) fn track_disc(&self, id: &DiscRef) -> Option<usize> {
         self.position(&RowKey::Disc(id.clone())).or_else(|| {
             let release = self.rows.iter().find_map(|row| match row {
                 Shelf::Release(release) if release.discs.iter().any(|d| d.id.same(id)) => {

@@ -42,7 +42,7 @@ fn submit(c: &Coordinator, token: &str, r: i64, t: &Target, o: Output) -> Result
         token,
         CATALOG,
         [Member {
-            recording: r,
+            track: r,
             target: t.clone(),
         }],
         o,
@@ -194,8 +194,8 @@ fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()
     c.set_pressure(true);
     let id = submit(&c, "playlist-1", 7, &target, Output::SpectralPreview)?;
     let members = || {
-        [7, 7, 9].map(|recording| Member {
-            recording,
+        [7, 7, 9].map(|track| Member {
+            track,
             target: target.clone(),
         })
     };
@@ -393,7 +393,7 @@ fn chapter_shared_decode_matches_independent_stereo_measurement() -> Result<()> 
     let c = Coordinator::open(&d.path().join("profile"), Limits::default())?;
     c.set_pressure(true);
     let members = targets.iter().enumerate().map(|(i, target)| Member {
-        recording: i as i64,
+        track: i as i64,
         target: target.clone(),
     });
     let id = c.submit("release", CATALOG, members, Output::WaveformOverview)?;
@@ -812,7 +812,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         "cue",
         CATALOG,
         targets.iter().enumerate().map(|(i, target)| Member {
-            recording: i as i64,
+            track: i as i64,
             target: target.clone(),
         }),
         Output::WaveformOverview,
@@ -914,9 +914,9 @@ fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable(
         scope.clone(),
         Output::SpectralPreview,
     )?;
-    let member = |recording| {
+    let member = |track| {
         M::Bound(Member {
-            recording,
+            track,
             target: t.clone(),
         })
     };
@@ -947,11 +947,11 @@ fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable(
         &[
             member(1),
             M::Unavailable {
-                recording: 2,
+                track: 2,
                 detail: "Disconnected volume".into(),
             },
             M::Outdated {
-                recording: 3,
+                track: 3,
                 detail: "Sheet changed".into(),
             },
         ],
@@ -1010,15 +1010,15 @@ fn large_snapshot_pages_are_inert_until_sealed_and_counts_do_not_double_book_wor
     for page in 0..8 {
         let entries = (0..MEMBER_PAGE)
             .map(|row| {
-                let recording = (page * MEMBER_PAGE + row) as i64;
+                let track = (page * MEMBER_PAGE + row) as i64;
                 if row % 2 == 0 {
                     M::Bound(Member {
-                        recording,
+                        track,
                         target: t.clone(),
                     })
                 } else {
                     M::Unavailable {
-                        recording,
+                        track,
                         detail: "Offline".into(),
                     }
                 }
@@ -1093,13 +1093,13 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
             .enumerate()
             .map(|(n, t)| {
                 M::Bound(Member {
-                    recording: n as i64 + 1,
+                    track: n as i64 + 1,
                     target: t.clone(),
                 })
             })
             .collect::<Vec<_>>();
         members.push(M::Unavailable {
-            recording: 9,
+            track: 9,
             detail: "Disconnected volume".into(),
         });
         c.append_page(library, &members)
@@ -1395,12 +1395,12 @@ fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Resu
             .map(|n| {
                 Ok(if n % 10 == 0 {
                     M::Unavailable {
-                        recording: n as i64,
+                        track: n as i64,
                         detail: "Offline".into(),
                     }
                 } else {
                     M::Bound(Member {
-                        recording: n as i64,
+                        track: n as i64,
                         target: source.frames(n as u64, n as u64 + 100)?,
                     })
                 })

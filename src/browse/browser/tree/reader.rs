@@ -85,7 +85,7 @@ impl Reader {
                     Err(error) => Err(error),
                 }
             }
-            (Source::Album(id, disc), Some(store)) => {
+            (Source::Disc(id, disc), Some(store)) => {
                 let offset = match cursor {
                     Some(Cursor::Offset(offset)) => offset,
                     _ => 0,

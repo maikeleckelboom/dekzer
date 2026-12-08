@@ -248,7 +248,7 @@ def journey(args):
         click(app, "Panel menu", role="Button")
         click(app, "Analyze 1 Filtered Track", role="MenuItem")
         until(lambda: rows("SELECT count(*) FROM requests WHERE id>9 AND sealed") == [(3,)], message="filtered batch")
-        assert rows("SELECT DISTINCT recording FROM members WHERE request>9") == [(args.ids[0],)]
+        assert rows("SELECT DISTINCT track FROM members WHERE request>9") == [(args.ids[0],)]
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
         assert rows("SELECT tracks FROM request_reuse WHERE request=10") == [(1,)]
         report["filtered_batch_reused_tracks"] = 1

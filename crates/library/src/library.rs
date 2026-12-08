@@ -66,7 +66,7 @@ pub struct DiscTrack {
     pub end: Option<u64>,
 }
 
-/// Only a deliberately selected CD can supply the context missing from a recording.
+/// Only a deliberately selected disc can supply the context missing from a recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiscContext {
     #[default]
@@ -79,16 +79,18 @@ impl DiscContext {
     }
 }
 
-/// A disc: an authored CUE program, or a tagged album in one folder. Two
-/// identically titled rips in different folders remain distinct.
+/// A reference to a disc: an authored CUE program, a group of tagged files
+/// sharing a folder, album title and disc number, or an indexed disc of a
+/// registered collection. Two identically titled rips in different folders
+/// remain distinct. Not the stable catalog owner of a disc or release.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum DiscId {
+pub enum DiscRef {
     Cue(PathBuf),
     Album(PathBuf, String, Option<u32>),
-    /// A disc of a registered collection.
-    Library(crate::store::AlbumId),
+    /// An indexed disc of a registered collection.
+    Library(crate::store::DiscId),
 }
-impl DiscId {
+impl DiscRef {
     pub fn of(t: &Track) -> Self {
         match &t.disc {
             Some(d) => Self::Cue(d.sheet.clone()),
@@ -108,7 +110,7 @@ impl DiscId {
             _ => false,
         }
     }
-    pub fn album(&self) -> Option<crate::store::AlbumId> {
+    pub fn indexed(&self) -> Option<crate::store::DiscId> {
         match self {
             Self::Library(id) => Some(*id),
             _ => None,
@@ -259,7 +261,7 @@ impl Track {
     }
 }
 
-/// A numbered CD directory, such as `CD1` or `Disc 2 - Live`, supplies
+/// A numbered disc directory, such as `CD1` or `Disc 2 - Live`, supplies
 /// context when ordinary files have no tags.
 pub fn folder_disc_number(file: &Path) -> Option<u32> {
     release_structure::disc_folder(file.parent()?.file_name()?.to_str()?).map(|(n, _)| n)
@@ -653,7 +655,7 @@ pub struct FolderListing {
     pub complete: bool,
 }
 
-/// Source files and CUE sheets a folder groups into albums and programs at once.
+/// Source files and CUE sheets a folder groups into discs and programs at once.
 pub const GROUPED_FILES: usize = 4096;
 
 /// Lists one page of `path` in a single pass over its entries. Only names

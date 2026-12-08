@@ -1,6 +1,6 @@
 //! Ranked library lookup. FTS rowids are the catalog's durable ids. Resolve
 //! display metadata in the same read transaction as the match.
-use super::{AlbumId, ArtistId, PlaylistId, RootId, Scope, Store, TrackId};
+use super::{ArtistId, DiscId, PlaylistId, RootId, Scope, Store, TrackId};
 use anyhow::Result;
 use rusqlite::params;
 use std::collections::HashSet;
@@ -9,8 +9,8 @@ use std::collections::HashSet;
 pub enum Target {
     Track(TrackId),
     Artist(ArtistId),
-    Album(RootId, AlbumId),
-    Release(RootId, AlbumId),
+    Disc(RootId, DiscId),
+    Release(RootId, DiscId),
     Playlist(PlaylistId),
     Collection(RootId),
 }
@@ -19,7 +19,7 @@ impl Target {
         match self {
             Self::Track(_) => "Tracks",
             Self::Artist(_) => "Artists",
-            Self::Album(..) | Self::Release(..) => "Releases",
+            Self::Disc(..) | Self::Release(..) => "Releases",
             Self::Playlist(_) => "Playlists",
             Self::Collection(_) => "Collections",
         }
@@ -131,11 +131,11 @@ impl Store {
                 context: Default::default(),
             }));
         let album_sql = "SELECT a.root_id, a.id, a.title, a.folder, d.first_id, d.title
-            FROM albums_fts(?1) JOIN albums a ON a.id = albums_fts.rowid
-            LEFT JOIN release_discs d ON d.album_id = a.id
+            FROM discs_fts(?1) JOIN discs a ON a.id = discs_fts.rowid
+            LEFT JOIN release_discs d ON d.disc_id = a.id
             WHERE a.root_id IS NOT NULL AND a.is_release = 1 AND EXISTS (
-                SELECT 1 FROM tracks t INDEXED BY tracks_album
-                WHERE t.album_id = a.id AND t.present = 1 AND t.root_id = a.root_id
+                SELECT 1 FROM tracks t INDEXED BY tracks_disc
+                WHERE t.disc_id = a.id AND t.present = 1 AND t.root_id = a.root_id
             ) ORDER BY rank, a.id LIMIT ?2 OFFSET ?3";
         let albums = self
             .db
@@ -143,10 +143,10 @@ impl Store {
             .query_map(args, |r| {
                 Ok((
                     r.get::<_, RootId>(0)?,
-                    r.get::<_, AlbumId>(1)?,
+                    r.get::<_, DiscId>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
-                    r.get::<_, Option<AlbumId>>(4)?
+                    r.get::<_, Option<DiscId>>(4)?
                         .zip(r.get::<_, Option<String>>(5)?),
                 ))
             })?
@@ -166,7 +166,7 @@ impl Store {
                 });
             }
             result.hits.push(Hit {
-                target: Target::Album(root, id),
+                target: Target::Disc(root, id),
                 title,
                 detail,
                 context: Default::default(),

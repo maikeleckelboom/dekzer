@@ -71,10 +71,10 @@ impl AnalysisReader {
     pub fn activity(
         &self,
         id: RequestId,
-        after_recording: Option<i64>,
+        after_track: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Activity>> {
-        activity(&self.0, id, after_recording, limit)
+        activity(&self.0, id, after_track, limit)
     }
 }
 
@@ -97,29 +97,29 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
 pub(crate) fn activity(
     db: &Connection,
     id: RequestId,
-    after_recording: Option<i64>,
+    after_track: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Activity>> {
     ensure!((1..=1024).contains(&limit), "Invalid activity page size");
-    let fence = if after_recording.is_some() {
-        "AND recording>?2"
+    let fence = if after_track.is_some() {
+        "AND track>?2"
     } else {
         ""
     };
     let mut stmt = db.prepare(&format!(
         "SELECT {ACTIVITY_COLUMNS}
-            FROM member_status s WHERE request=?1 {fence} ORDER BY recording LIMIT ?3"
+            FROM member_status s WHERE request=?1 {fence} ORDER BY track LIMIT ?3"
     ))?;
     Ok(stmt
-        .query_map(params![id.0, after_recording, limit as i64], activity_row)?
+        .query_map(params![id.0, after_track, limit as i64], activity_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const ACTIVITY_COLUMNS: &str = "s.recording,s.state,s.attempt,s.completed,s.total,s.available,s.detail,s.bound,s.work_state,s.needs_reconciliation";
+pub(crate) const ACTIVITY_COLUMNS: &str = "s.track,s.state,s.attempt,s.completed,s.total,s.available,s.detail,s.bound,s.work_state,s.needs_reconciliation";
 
 pub(crate) fn activity_row(r: &Row<'_>) -> rusqlite::Result<Activity> {
     Ok(Activity {
-        recording: r.get(0)?,
+        track: r.get(0)?,
         state: r.get(1)?,
         attempt: r.get::<_, i64>(2)? as u64,
         completed: r.get::<_, i64>(3)? as u64,

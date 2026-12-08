@@ -31,10 +31,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
         old.submit(
             token,
             catalog,
-            [Member {
-                recording: id,
-                target,
-            }],
+            [Member { track: id, target }],
             Output::WaveformOverview,
         )
     };
@@ -79,7 +76,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
         (
             "region",
             Scope::Region {
-                recording: detached,
+                track: detached,
                 first: 1,
                 end: 3,
             },

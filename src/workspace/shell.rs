@@ -327,7 +327,7 @@ impl Shell {
         let player = cx.new(|cx| {
             Player::new(
                 volume,
-                saved.full_cd,
+                saved.show_full_program,
                 saved.timeline,
                 transport.clone(),
                 wave_motion.clone(),
@@ -799,7 +799,7 @@ impl Shell {
             .catalog
             .read(cx)
             .playing_disc(track)
-            .map(|d| d.album);
+            .map(|d| d.disc);
         let candidates = self.artwork_panels(cx);
         let showing = candidates
             .iter()
@@ -1473,7 +1473,7 @@ impl Shell {
         Profile {
             volume: p.saved_volume(cx),
             output: self.output_policy.clone(),
-            full_cd: p.full_cd,
+            show_full_program: p.full_program,
             timeline: p.timeline(),
             layout: Some(self.dock.read(cx).dump(cx)),
             workspace: WorkspaceState {
@@ -2137,7 +2137,7 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &TogglePlaybackScope, _, cx| {
                 s.services
                     .player
-                    .update(cx, |p, cx| p.set_perspective(!p.full_cd, cx))
+                    .update(cx, |p, cx| p.set_perspective(!p.full_program, cx))
             }))
             .on_action(cx.listener(|s, _: &PlayPause, _, cx| s.play_pause(cx)))
             .on_action(cx.listener(|s, _: &NextTrack, _, cx| {

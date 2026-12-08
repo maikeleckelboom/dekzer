@@ -61,7 +61,7 @@ fn mixed_rate_program_round_trips_every_decoded_frame_and_excludes_eof() {
     fs::write(&sheet, cue).unwrap();
     let track = Arc::new(crate::cue::read(&sheet).unwrap().remove(1));
     let p = Program::resolve(&track, DiscContext::Inferred, None).unwrap();
-    assert!(p.full_cd);
+    assert!(p.resolved_program);
     assert_eq!(p.segments.len(), 12);
     let mut count = 0;
     for (i, s) in p.segments.iter().enumerate() {
@@ -85,13 +85,13 @@ fn standalone_recordings_and_one_track_albums_have_no_second_perspective() {
     fixture(&wav, 32000, 32000);
     let single = Arc::new(Track::file(wav));
     let p = Program::resolve(&single, DiscContext::Selected, None).unwrap();
-    assert!(!p.full_cd && p.limitation.is_some());
+    assert!(!p.resolved_program && p.limitation.is_some());
     assert_eq!(overview(&single, None), None);
     assert_eq!(overview(&single, Some(&p)), None);
 
     let only = tagged_mp3(dir.path(), "only.mp3", "Single", 1, 1);
     let p = Program::resolve(&only, DiscContext::Inferred, None).unwrap();
-    assert!(p.full_cd && p.segments.len() == 1);
+    assert!(p.resolved_program && p.segments.len() == 1);
     assert_eq!(overview(&only, Some(&p)), None);
 }
 
@@ -187,7 +187,7 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     let db = Cache::open(dir.path()).unwrap();
     let resolve = || Program::resolve(&track, DiscContext::Inferred, Some(&db)).unwrap();
     let incomplete = resolve();
-    assert!(!incomplete.full_cd);
+    assert!(!incomplete.resolved_program);
     assert_eq!(
         incomplete.sheet.as_ref(),
         Some(&(cue.clone(), Revision::read(&cue).unwrap()))
@@ -198,10 +198,10 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     );
     fixture(&b, 48000, 24111);
     let present = resolve();
-    assert!(present.full_cd);
+    assert!(present.resolved_program);
     fs::remove_file(&b).unwrap();
     let offline = resolve();
-    assert!(offline.full_cd);
+    assert!(offline.resolved_program);
     assert_eq!(
         overview(&track, Some(&offline)),
         Some(("Full Recording", true))
@@ -209,9 +209,9 @@ fn missing_source_requires_a_verified_duration_for_this_sheet_revision() {
     assert_eq!(present.duration, offline.duration);
     assert!(!offline.segments[0].source.available);
     fs::write(&cue, format!("REM changed\n{text}")).unwrap();
-    assert!(!resolve().full_cd);
+    assert!(!resolve().resolved_program);
     fs::write(&cue, text.replace("00:00:01", "00:00:02")).unwrap();
     let stale = resolve();
-    assert!(!stale.full_cd);
+    assert!(!stale.resolved_program);
     assert!(stale.sheet.is_none());
 }

@@ -62,13 +62,13 @@ pub(super) fn record_credits(tx: &Connection, track: &Track) -> Result<Credits> 
 pub(super) const PERFORMS: &str = "t.present = 1 AND t.root_id IS NOT NULL AND t.artist_key <> ''";
 const CREDITED_ALBUMS: &str =
     "a.album_artist_id = p.id AND a.is_release = 1 AND a.root_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.present = 1
+        SELECT 1 FROM tracks t WHERE t.disc_id = a.id AND t.present = 1
           AND t.root_id = a.root_id)";
 
 pub(super) fn active() -> String {
     format!(
         "(EXISTS (SELECT 1 FROM tracks t WHERE {PERFORMS} AND t.artist_key = p.key)
-          OR EXISTS (SELECT 1 FROM albums a WHERE {CREDITED_ALBUMS}))"
+          OR EXISTS (SELECT 1 FROM discs a WHERE {CREDITED_ALBUMS}))"
     )
 }
 
@@ -92,13 +92,13 @@ impl Store {
             "SELECT p.id, p.name,
                 (SELECT count(*) FROM tracks t WHERE {PERFORMS} AND t.artist_key = p.key),
                 (SELECT count(*) FROM (
-                    SELECT coalesce(d.first_id, t.album_id)
-                    FROM tracks t JOIN albums a ON a.id = t.album_id
-                    LEFT JOIN release_discs d ON d.album_id = a.id
+                    SELECT coalesce(d.first_id, t.disc_id)
+                    FROM tracks t JOIN discs a ON a.id = t.disc_id
+                    LEFT JOIN release_discs d ON d.disc_id = a.id
                     WHERE {PERFORMS} AND t.artist_key = p.key AND a.is_release = 1
                     UNION
                     SELECT coalesce(d.first_id, a.id)
-                    FROM albums a LEFT JOIN release_discs d ON d.album_id = a.id
+                    FROM discs a LEFT JOIN release_discs d ON d.disc_id = a.id
                     WHERE {CREDITED_ALBUMS}
                 ))
              FROM artists p WHERE instr(p.key, ?1) > 0 AND {}
@@ -125,20 +125,20 @@ pub(super) fn tracks_of(arg: usize) -> String {
     format!("{PERFORMS} AND t.artist_key = (SELECT key FROM artists WHERE id = ?{arg})")
 }
 
-pub(super) fn albums_of(arg: usize) -> String {
+pub(super) fn discs_of(arg: usize) -> String {
     let performs = tracks_of(arg);
     format!(
         "WITH credited(album) AS MATERIALIZED (
-            SELECT DISTINCT t.album_id FROM tracks t JOIN albums a ON a.id = t.album_id
+            SELECT DISTINCT t.disc_id FROM tracks t JOIN discs a ON a.id = t.disc_id
             WHERE {performs} AND a.is_release = 1
             UNION
-            SELECT a.id FROM artists p JOIN albums a ON a.album_artist_id = p.id
+            SELECT a.id FROM artists p JOIN discs a ON a.album_artist_id = p.id
             WHERE p.id = ?{arg} AND {CREDITED_ALBUMS}
          )
          SELECT album FROM credited
          UNION
-         SELECT d.album_id FROM release_discs d WHERE d.first_id IN (
-            SELECT m.first_id FROM credited c JOIN release_discs m ON m.album_id = c.album
+         SELECT d.disc_id FROM release_discs d WHERE d.first_id IN (
+            SELECT m.first_id FROM credited c JOIN release_discs m ON m.disc_id = c.album
          )"
     )
 }

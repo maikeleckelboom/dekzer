@@ -28,14 +28,14 @@ impl BindingIssue {
         }
     }
 
-    fn member(&self, recording: i64) -> ResolvedMember {
+    fn member(&self, track: i64) -> ResolvedMember {
         // A filesystem diagnostic can include a very long path.
         let detail = self.detail();
         let detail = detail[..detail.floor_char_boundary(detail.len().min(4096))].to_owned();
         match self {
-            Self::Unavailable(_) => ResolvedMember::Unavailable { recording, detail },
-            Self::Outdated(_) => ResolvedMember::Outdated { recording, detail },
-            Self::Failed(_) => ResolvedMember::Failed { recording, detail },
+            Self::Unavailable(_) => ResolvedMember::Unavailable { track, detail },
+            Self::Outdated(_) => ResolvedMember::Outdated { track, detail },
+            Self::Failed(_) => ResolvedMember::Failed { track, detail },
         }
     }
     fn io(error: anyhow::Error) -> Self {
@@ -62,7 +62,7 @@ struct Stream {
 }
 
 struct Locator {
-    recording: i64,
+    track: i64,
     source: Option<i64>,
     path: Option<String>,
     audio: Option<[u8; 32]>,
@@ -87,7 +87,7 @@ impl Locator {
                 .transpose()
         };
         Ok(Self {
-            recording: r.get(0)?,
+            track: r.get(0)?,
             source: r.get(1)?,
             path: r.get(2)?,
             audio: r.get(3)?,
@@ -193,7 +193,7 @@ impl Bindings {
     ) -> Result<(analysis_core::Target, &VerifiedSource, &BoundSource)> {
         let disc = row.track.disc.as_ref();
         let locator = Locator {
-            recording: row.id.get(),
+            track: row.id.get(),
             source: Some(row.source_id),
             path: row.track.source.to_str().map(str::to_owned),
             audio: row.audio,
@@ -323,9 +323,9 @@ pub(super) fn resolve(
     mut publish: impl FnMut(&[ResolvedMember]) -> Result<()>,
 ) -> Result<()> {
     let mut stmt = db.prepare(
-        "SELECT recording,source,source_path,verified_audio,audio_scheme,
+        "SELECT track,source,source_path,verified_audio,audio_scheme,
         anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available,source_revision,registered FROM temp.locators
-        ORDER BY source,anchor,recording",
+        ORDER BY source,anchor,track",
     )?;
     let mut bindings = Bindings::default();
     let mut rows = stmt.query([])?;
@@ -344,7 +344,7 @@ pub(super) fn resolve(
                 && let (Some(scheme), Some(audio)) = (&row.scheme, row.audio)
             {
                 observed.push((
-                    row.recording,
+                    row.track,
                     analysis_core::CatalogPreview::new(
                         scheme,
                         audio,
@@ -371,16 +371,16 @@ pub(super) fn resolve(
         }
         let mut page = Vec::new();
         for row in locators {
-            if reused.contains(&row.recording) {
+            if reused.contains(&row.track) {
                 continue;
             }
             ensure!(alive(), "Analysis resolution interrupted");
             let member = match bindings.target(&row, scope, output, alive) {
                 Ok(target) => ResolvedMember::Bound(Member {
-                    recording: row.recording,
+                    track: row.track,
                     target,
                 }),
-                Err(issue) => issue.member(row.recording),
+                Err(issue) => issue.member(row.track),
             };
             page.push(member);
         }

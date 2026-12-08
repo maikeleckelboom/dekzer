@@ -40,7 +40,7 @@ def compositions(root, expanded, music, albums):
             center=split(0, [900], tabs(browser(1, root, "tracks"))),
             left=library_dock, right=queue_dock),
         "releases": dict(
-            center=split(0, [900], tabs(browser(1, root, "albums"))),
+            center=split(0, [900], tabs(browser(1, root, "releases"))),
             left=library_dock, right=docked("right", 340, panel("artwork", 12), panel("queue", 10))),
         # A release page with artwork, and one without.
         "release": dict(
@@ -54,7 +54,7 @@ def compositions(root, expanded, music, albums):
         "browsers": dict(
             center=split(0, [520, 520],
                          tabs(browser(1, root, "tree", tree_expanded=expanded)),
-                         split(1, [380, 300], tabs(browser(4, root, "tracks"), browser(5, root, "albums")),
+                         split(1, [380, 300], tabs(browser(4, root, "tracks"), browser(5, root, "releases")),
                                tabs(panel("waveform", 6)))),
             left=library_dock, right=queue_dock),
         "analysis": dict(
@@ -133,7 +133,7 @@ def journey(exe, test_exe, output, only, music):
     (archive / "cover.jpg").unlink()
     results = {}
     with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
-        albums = dict(db.execute("SELECT title, id FROM albums WHERE root_id = ?", (root,)))
+        albums = dict(db.execute("SELECT title, id FROM discs WHERE root_id = ?", (root,)))
     spaces = compositions(root, expanded, music, albums)
     for name, space in spaces.items():
         if only and name not in only:

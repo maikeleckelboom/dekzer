@@ -117,7 +117,7 @@ pub struct Gesture {
     pub origin: f64,
     pub was_playing: bool,
     pub bounds: Range<usize>,
-    /// The authored program the gesture navigates in Full CD, or `None` for
+    /// The authored program the gesture navigates in full-program scope, or `None` for
     /// the queue-scoped Track perspective.
     pub program: Option<library_core::library::TrackList>,
     control: Arc<Control>,

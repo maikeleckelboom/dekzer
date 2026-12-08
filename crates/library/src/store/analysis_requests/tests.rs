@@ -175,7 +175,7 @@ fn membership_snapshot_releases_catalog_before_opening_sources() -> Result<()> {
                 let ResolvedMember::Bound(m) = m else {
                     anyhow::bail!("Expected a bound snapshot member")
                 };
-                seen.push(m.recording);
+                seen.push(m.track);
             }
             Ok(())
         },
@@ -194,7 +194,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
             r.get(0)
         })?;
     let scope = Scope::Region {
-        recording: chapter,
+        track: chapter,
         first: 3,
         end: 1003,
     };
@@ -218,7 +218,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
     let c = Coordinator::open(&f.profile, Default::default())?;
     c.set_pressure(true);
     let outside = Scope::Region {
-        recording: chapter,
+        track: chapter,
         first: 0,
         end: 64_000,
     };
@@ -254,7 +254,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
     let status = c.status(mixed)?;
     assert_eq!((status.queued, status.failed), (1, 1));
     let short = Scope::Region {
-        recording: long,
+        track: long,
         first: 12_000,
         end: 44_000,
     };
@@ -324,22 +324,13 @@ fn retry_completed_summary_after_its_prerequisite_producer_changes() -> Result<(
 
 fn verify_upgrade(output: Output) -> Result<()> {
     let f = fixture(2)?;
-    let recording = f.tracks[0];
+    let track = f.tracks[0];
     let limits = analysis_core::Limits {
         cache_bytes: 0,
         ..Default::default()
     };
     let c = Coordinator::open(&f.profile, limits)?;
-    let request = |token| {
-        submit(
-            &f.profile,
-            &c,
-            token,
-            Scope::Track(recording),
-            output,
-            &|| true,
-        )
-    };
+    let request = |token| submit(&f.profile, &c, token, Scope::Track(track), output, &|| true);
     let first = request("update this request")?;
     let other = request("keep this historical result")?;
     fn fulfilled(c: &Coordinator, id: RequestId) -> Result<()> {
@@ -383,7 +374,7 @@ fn verify_upgrade(output: Output) -> Result<()> {
     fulfilled(&c, first)?;
     let current = c.activity(first, None, 2)?;
     assert_eq!(current.len(), 1);
-    assert_eq!(current[0].recording, recording);
+    assert_eq!(current[0].track, track);
     assert_eq!(old()?, historical);
     assert_eq!(c.status(other)?.outdated, 1);
     assert!(c.activity(other, None, 1)?[0].available);
@@ -446,7 +437,7 @@ fn retry_of_paused_dependent_finds_relocated_prerequisite_in_one_catalog_pass() 
     index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
     retry(&f.profile, &c, id, &|| true)?;
     wait(&|s| s.fulfilled == 1)?;
-    assert_eq!(c.activity(id, None, 1)?[0].recording, track);
+    assert_eq!(c.activity(id, None, 1)?[0].track, track);
     Ok(())
 }
 

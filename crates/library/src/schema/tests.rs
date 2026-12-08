@@ -92,8 +92,8 @@ pub(crate) fn personal_fixture(db: &Connection) {
          INSERT INTO files(id, path, path_key, name, kind, root_id, size, modified, audio_scheme, verified_audio)
              VALUES(1, 'D:\\Music\\a.flac', 'd:/music/a.flac', 'a.flac', 0, 1, 1, 1, 'flac-audio-sha256-v2', zeroblob(32)),
                    (2, 'D:\\Music\\b.flac', 'd:/music/b.flac', 'b.flac', 0, 1, 1, 1, 'flac-audio-sha256-v2', zeroblob(32));
-         INSERT INTO albums(id, key, root_id, title, folder, sort_key) VALUES(1, 'a', 1, 'Album', 'D:\\Music', 'album');
-         INSERT INTO tracks(id, anchor, part, source, root_id, album_id, title, artist, album, format, title_key, artist_key, album_key, search, added_at)
+         INSERT INTO discs(id, key, root_id, title, folder, sort_key) VALUES(1, 'a', 1, 'Album', 'D:\\Music', 'album');
+         INSERT INTO tracks(id, anchor, part, source, root_id, disc_id, title, artist, album, format, title_key, artist_key, album_key, search, added_at)
              VALUES(1, 1, 0, 1, 1, 1, 'One', 'Artist', 'Album', 'FLAC', 'one', 'artist', 'album', 'one', 0),
                    (2, 2, 0, 2, 1, 1, 'Two', 'Artist', 'Album', 'FLAC', 'two', 'artist', 'album', 'two', 0);
          INSERT INTO likes VALUES(1, 100);

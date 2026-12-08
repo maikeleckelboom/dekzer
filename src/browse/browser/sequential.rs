@@ -1,7 +1,7 @@
 //! Ordered destinations projected from a coherent, unfiltered collection.
 use super::*;
 use crate::release::Ordered;
-use library_core::store::AlbumStructure;
+use library_core::store::DiscStructure;
 use std::{collections::HashMap, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,8 +13,8 @@ pub(crate) enum SequenceKind {
 impl SequenceKind {
     pub(crate) fn action(self, next: bool) -> &'static str {
         match (self, next) {
-            (Self::Disc, false) => "Previous CD",
-            (Self::Disc, true) => "Next CD",
+            (Self::Disc, false) => "Previous Disc",
+            (Self::Disc, true) => "Next Disc",
             (Self::Release, false) => "Previous Release",
             (Self::Release, true) => "Next Release",
         }
@@ -33,7 +33,7 @@ pub(super) fn program_label(
     if kind == SequenceKind::Release {
         return member.title.clone();
     }
-    let mut disc = format!("CD {}", member.number);
+    let mut disc = format!("Disc {}", member.number);
     if !member.subtitle.is_empty() {
         disc.push_str(": ");
         disc.push_str(&member.subtitle);
@@ -46,14 +46,14 @@ pub(super) fn program_label(
 }
 
 /// One place in a release's disc navigator: the whole release, or one of
-/// its CDs. The routes are the ones the breadcrumb and Next CD open.
+/// its discs. The routes are the ones the breadcrumb and Next Disc open.
 #[derive(Clone)]
 pub(crate) struct DiscChoice {
-    /// The CD's number, or `None` for the whole release.
+    /// The disc's number, or `None` for the whole release.
     pub number: Option<u32>,
-    /// The CD, or `None` for the whole release.
-    pub disc: Option<DiscId>,
-    /// What the CD adds to the release title, such as `Filthy Kicks`.
+    /// The disc, or `None` for the whole release.
+    pub disc: Option<DiscRef>,
+    /// What the disc adds to the release title, such as `Filthy Kicks`.
     pub subtitle: String,
     pub route: Route,
     pub current: bool,
@@ -62,12 +62,12 @@ pub(crate) struct DiscChoice {
 impl DiscChoice {
     pub(crate) fn label(&self) -> String {
         self.number
-            .map_or_else(|| "All CDs".to_owned(), |n| format!("CD {n}"))
+            .map_or_else(|| "All Discs".to_owned(), |n| format!("Disc {n}"))
     }
 }
 
 struct DestinationNode {
-    id: DiscId,
+    id: DiscRef,
     title: String,
     membership: Option<Arc<Membership>>,
     stop: bool,
@@ -86,12 +86,12 @@ impl DestinationNode {
     ) -> Option<Route> {
         let release = kind == SequenceKind::Release && self.membership.is_some();
         let location = match self.id {
-            DiscId::Library(id) if release => Location::Release {
+            DiscRef::Library(id) if release => Location::Release {
                 root,
                 id,
                 title: self.label(kind, false),
             },
-            DiscId::Library(id) => Location::Album {
+            DiscRef::Library(id) => Location::Album {
                 root,
                 id,
                 title: self.title.clone(),
@@ -137,13 +137,13 @@ impl Order {
     }
 }
 
-/// Both axes use the same projection. A standalone CD is also a release.
+/// Both axes use the same projection. A standalone disc is also a release.
 /// A loose group is an anchor if deliberately opened and is skipped when
 /// stepping from another destination. The projection holds no track data.
 #[derive(Default)]
 pub(super) struct Sequence {
     nodes: Vec<DestinationNode>,
-    positions: HashMap<DiscId, usize>,
+    positions: HashMap<DiscRef, usize>,
     discs: Order,
     releases: Order,
 }
@@ -203,17 +203,17 @@ impl Sequence {
         )
     }
 
-    fn indexed(albums: Vec<AlbumStructure>) -> Self {
+    fn indexed(albums: Vec<DiscStructure>) -> Self {
         Self::new(
             albums
                 .into_iter()
                 .map(|album| DestinationNode {
-                    id: DiscId::Library(album.id),
+                    id: DiscRef::Library(album.id),
                     title: album.title,
                     stop: album.is_disc || album.release.is_some(),
                     membership: album.release.map(|m| {
                         Arc::new(Membership {
-                            key: DiscId::Library(m.first),
+                            key: DiscRef::Library(m.first),
                             title: m.title,
                             number: m.number,
                             subtitle: m.subtitle,
@@ -224,16 +224,16 @@ impl Sequence {
         )
     }
 
-    fn node(&self, id: &DiscId) -> Option<&DestinationNode> {
+    fn node(&self, id: &DiscRef) -> Option<&DestinationNode> {
         self.nodes.get(*self.positions.get(id)?)
     }
 
-    fn physical_node(&self, id: &DiscId) -> Option<&DestinationNode> {
+    fn physical_node(&self, id: &DiscRef) -> Option<&DestinationNode> {
         self.node(id)
             .or_else(|| self.nodes.iter().find(|n| n.id.same(id)))
     }
 
-    fn adjacent(&self, id: &DiscId, kind: SequenceKind, next: bool) -> Option<&DestinationNode> {
+    fn adjacent(&self, id: &DiscRef, kind: SequenceKind, next: bool) -> Option<&DestinationNode> {
         let (id, order) = match kind {
             SequenceKind::Disc => (id, &self.discs),
             SequenceKind::Release => (
@@ -245,13 +245,13 @@ impl Sequence {
             .get(order.adjacent(*self.positions.get(id)?, next)?)
     }
 
-    /// The release whose first disc is `key` and its CDs in authored order,
-    /// when it has several that can be opened. `current` is the CD shown,
+    /// The release whose first disc is `key` and its discs in authored order,
+    /// when it has several that can be opened. `current` is the disc shown,
     /// or `None` while the whole release is.
     fn release_choices(
         &self,
-        key: &DiscId,
-        current: Option<&DiscId>,
+        key: &DiscRef,
+        current: Option<&DiscRef>,
         root: Option<RootId>,
         folder: Option<&Path>,
     ) -> Option<Vec<DiscChoice>> {
@@ -291,7 +291,7 @@ impl Sequence {
     fn related(
         &self,
         selected: Route,
-        id: &DiscId,
+        id: &DiscRef,
         kind: SequenceKind,
         root: Option<RootId>,
         folder: Option<&Path>,
@@ -300,7 +300,7 @@ impl Sequence {
         let current_index = self.positions[&current.id];
         let member = current.membership.as_deref();
         // A release whose grouping disappeared after a rescan is no longer
-        // a destination. A standalone CD uses the release order instead.
+        // a destination. A standalone disc uses the release order instead.
         if kind == SequenceKind::Release && member.is_none() {
             return None;
         }
@@ -409,7 +409,7 @@ pub(super) struct FolderTraversal {
 }
 
 impl FolderTraversal {
-    fn current(&self, id: &DiscId) -> Option<(&Arc<Sequence>, &DiscId, &Path)> {
+    fn current(&self, id: &DiscRef) -> Option<(&Arc<Sequence>, &DiscRef, &Path)> {
         let scope = self.scope.as_ref()?;
         let sequence = self.sequence.as_ref()?;
         let node = sequence.physical_node(id)?;
@@ -424,7 +424,7 @@ impl FolderTraversal {
 pub(super) struct IndexedSequence {
     data: Option<(RootId, Arc<Sequence>)>,
     request: Ticket,
-    pending: Option<(Option<RootId>, library_core::store::AlbumId)>,
+    pending: Option<(Option<RootId>, library_core::store::DiscId)>,
 }
 
 impl IndexedSequence {
@@ -492,10 +492,10 @@ impl Browser {
         }))
     }
 
-    /// The disc navigator of the release shown, or of the release the CD
+    /// The disc navigator of the release shown, or of the release the disc
     /// shown belongs to. It reads the same projection as the breadcrumb and
-    /// Next CD, so all three offer the same CDs in the same order. Empty
-    /// for a single CD, or while the projection is unknown.
+    /// Next Disc, so all three offer the same discs in the same order. Empty
+    /// for a single disc, or while the projection is unknown.
     pub(crate) fn disc_choices(&self) -> Vec<DiscChoice> {
         let route = self.route();
         let Some((id, kind)) = route.program() else {
@@ -519,9 +519,9 @@ impl Browser {
         choices
     }
 
-    /// The CD `id` a disc navigator choice names, as the page, its release
+    /// The disc `id` a disc navigator choice names, as the page, its release
     /// or the folder already holds it.
-    pub(crate) fn choice_disc(&self, id: &DiscId, cx: &App) -> Option<Arc<Disc>> {
+    pub(crate) fn choice_disc(&self, id: &DiscRef, cx: &App) -> Option<Arc<Disc>> {
         let delegate = self.table.read(cx).delegate();
         delegate
             .release_discs
@@ -550,14 +550,14 @@ impl Browser {
     fn program_sequence(
         &self,
         route: &Route,
-        id: &DiscId,
+        id: &DiscRef,
         kind: SequenceKind,
     ) -> Result<ProgramSequence, BreadcrumbChoices> {
         Ok(match &route.location {
             Location::Folder(_) if self.busy => return Err(BreadcrumbChoices::Waiting),
             Location::Folder(path) if library_core::store::same_path(path, &self.path) => {
                 let local = self.folder_sequence.physical_node(id);
-                // Preserve the projection that already defines this CD's
+                // Preserve the projection that already defines this disc's
                 // release. Release-level siblings may use the wider traversal.
                 let traversal = self
                     .folder_traversal
@@ -591,7 +591,7 @@ impl Browser {
         })
     }
 
-    pub(super) fn physical_sequence_disc(&self) -> Option<&DiscId> {
+    pub(super) fn physical_sequence_disc(&self) -> Option<&DiscRef> {
         match &self.page {
             Some(Page::Disc(id)) => Some(id),
             None if !self.listing_shelf() && self.programs.len() == 1 => {
@@ -628,7 +628,7 @@ impl Browser {
             if !self.listing_tree() && self.location.is_folder() && self.folder_ready && !self.busy
             {
                 self.physical_sequence_disc()
-                    .and_then(DiscId::folder)
+                    .and_then(DiscRef::folder)
                     .filter(|folder| library_core::store::same_path(folder, &self.path))
                     .and_then(|folder| self.physical_scope(folder, cx))
             } else {
@@ -694,7 +694,7 @@ impl Browser {
         }
     }
 
-    fn indexed_destination(&self) -> Option<(Option<RootId>, library_core::store::AlbumId)> {
+    fn indexed_destination(&self) -> Option<(Option<RootId>, library_core::store::DiscId)> {
         match self.location {
             Location::Album { root, id, .. } | Location::Release { root, id, .. } => {
                 Some((root, id))
@@ -739,11 +739,11 @@ impl Browser {
         }
         if let Some((actual_root, sequence)) = &self.indexed_sequence.data
             && (root == Some(*actual_root)
-                || (root.is_none() && sequence.node(&DiscId::Library(id)).is_some()))
+                || (root.is_none() && sequence.node(&DiscRef::Library(id)).is_some()))
         {
             self.membership = if matches!(self.location, Location::Album { .. }) {
                 sequence
-                    .node(&DiscId::Library(id))
+                    .node(&DiscRef::Library(id))
                     .and_then(|n| n.membership.clone())
             } else {
                 None
@@ -766,7 +766,7 @@ impl Browser {
         self.indexed_sequence.pending = Some((root, id));
         let revision = self.indexed_sequence.request.next();
         let query = store.query(&self.indexed_sequence.request, revision, move |s| {
-            s.navigation_albums(root, id).map(|result| {
+            s.navigation_discs(root, id).map(|result| {
                 result.map(|(root, nodes)| (root, Arc::new(Sequence::indexed(nodes))))
             })
         });
@@ -820,7 +820,7 @@ impl Browser {
                 if root.is_some_and(|root| root != *actual_root) {
                     return None;
                 }
-                (sequence, DiscId::Library(*id), Some(*actual_root), None)
+                (sequence, DiscRef::Library(*id), Some(*actual_root), None)
             }
             _ => return None,
         };
@@ -865,18 +865,18 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::{
-        DestinationNode, DiscId, FolderScope, Location, Membership, Route, Sequence, SequenceKind,
+        DestinationNode, DiscRef, FolderScope, Location, Membership, Route, Sequence, SequenceKind,
         ViewPrefs,
     };
     use std::{path::Path, sync::Arc};
 
     fn disc(id: i64, first: Option<(i64, u32)>) -> DestinationNode {
         DestinationNode {
-            id: DiscId::Library(id),
+            id: DiscRef::Library(id),
             title: format!("Album {id}"),
             membership: first.map(|(first, number)| {
                 Arc::new(Membership {
-                    key: DiscId::Library(first),
+                    key: DiscRef::Library(first),
                     title: format!("Release {first}"),
                     number,
                     subtitle: String::new(),
@@ -888,9 +888,9 @@ mod tests {
 
     fn neighbor(sequence: &Sequence, id: i64, kind: SequenceKind, next: bool) -> Option<i64> {
         sequence
-            .adjacent(&DiscId::Library(id), kind, next)?
+            .adjacent(&DiscRef::Library(id), kind, next)?
             .id
-            .album()
+            .indexed()
     }
 
     #[test]
@@ -964,22 +964,22 @@ mod tests {
         ]);
         let root = Some(5);
         let choices = |current: Option<i64>| {
-            let current = current.map(DiscId::Library);
+            let current = current.map(DiscRef::Library);
             sequence
-                .release_choices(&DiscId::Library(1), current.as_ref(), root, None)
+                .release_choices(&DiscRef::Library(1), current.as_ref(), root, None)
                 .unwrap()
         };
         let release = choices(None);
         assert_eq!(
             release.iter().map(|c| c.label()).collect::<Vec<_>>(),
-            ["All CDs", "CD 1", "CD 2", "CD 3"]
+            ["All Discs", "Disc 1", "Disc 2", "Disc 3"]
         );
         assert_eq!(
             release.iter().map(|c| c.current).collect::<Vec<_>>(),
             [true, false, false, false]
         );
-        // The whole release opens as a release, each CD as a CD, with the
-        // same routes Next CD and the breadcrumb open.
+        // The whole release opens as a release, each disc as a disc, with the
+        // same routes Next Disc and the breadcrumb open.
         assert!(matches!(
             release[0].route.location,
             Location::Release {
@@ -992,7 +992,7 @@ mod tests {
             .iter()
             .map(|c| match c.route.location {
                 Location::Album { id, .. } => id,
-                _ => panic!("a CD opens as an album"),
+                _ => panic!("a disc opens as a disc page"),
             })
             .collect();
         assert_eq!(cds, [1, 2, 3]);
@@ -1001,17 +1001,17 @@ mod tests {
             cd2.iter().map(|c| c.current).collect::<Vec<_>>(),
             [false, false, true, false]
         );
-        // A standalone CD has no navigator.
+        // A standalone disc has no navigator.
         assert!(
             sequence
-                .release_choices(&DiscId::Library(8), None, root, None)
+                .release_choices(&DiscRef::Library(8), None, root, None)
                 .is_none()
         );
     }
 
     #[test]
     fn a_folder_release_navigates_within_its_folder() {
-        let cue = |n: u32| DiscId::Cue(Path::new(&format!("C:/Set/CD{n}/Set.cue")).into());
+        let cue = |n: u32| DiscRef::Cue(Path::new(&format!("C:/Set/CD{n}/Set.cue")).into());
         let node = |n: u32| DestinationNode {
             id: cue(n),
             title: format!("Set (CD{n})"),
@@ -1071,7 +1071,7 @@ mod tests {
         let siblings = sequence
             .related(
                 cd.clone(),
-                &DiscId::Library(2),
+                &DiscRef::Library(2),
                 SequenceKind::Disc,
                 root,
                 None,
@@ -1082,7 +1082,7 @@ mod tests {
                 .iter()
                 .map(|c| c.label.as_ref())
                 .collect::<Vec<_>>(),
-            ["CD 1", "CD 2", "CD 3"]
+            ["Disc 1", "Disc 2", "Disc 3"]
         );
         assert_eq!(siblings.iter().filter(|c| c.current).count(), 1);
         assert!(siblings[1].current && siblings[1].route.same(&cd));
@@ -1106,7 +1106,7 @@ mod tests {
         let alternatives = sequence
             .related(
                 release,
-                &DiscId::Library(1),
+                &DiscRef::Library(1),
                 SequenceKind::Release,
                 root,
                 None,
@@ -1139,7 +1139,7 @@ mod tests {
             sequence
                 .related(
                     removed,
-                    &DiscId::Library(40),
+                    &DiscRef::Library(40),
                     SequenceKind::Release,
                     root,
                     None
@@ -1205,8 +1205,8 @@ mod tests {
     fn an_inferred_release_requires_a_matching_membership_in_the_projection() {
         use super::FolderTraversal;
         let mut node = disc(1, None);
-        node.id = DiscId::Cue(r"C:\Music\CD 1\Disc.cue".into());
-        let id = DiscId::Cue("c:/music/cd 1/disc.cue".into());
+        node.id = DiscRef::Cue(r"C:\Music\CD 1\Disc.cue".into());
+        let id = DiscRef::Cue("c:/music/cd 1/disc.cue".into());
         let mut traversal = FolderTraversal {
             scope: Some(FolderScope {
                 path: r"C:\Music".into(),

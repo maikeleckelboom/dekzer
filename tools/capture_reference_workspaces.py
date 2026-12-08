@@ -64,7 +64,7 @@ def workspaces(root, expanded):
                     tabs(browser(1, root, "tree", tree_expanded=expanded)),
                     split(1, [430, 300],
                           tabs(browser(4, root, "tracks", filtered="Chapter 1")),
-                          tabs(browser(5, root, "albums"))))
+                          tabs(browser(5, root, "releases"))))
     analysis = split(0, [250, 560, 630],
                      tabs(panel("library", 2)),
                      split(1, [470, 260],

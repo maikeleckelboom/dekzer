@@ -224,7 +224,7 @@ def profile(scenario, source):
         center = split(0, [605, 620], browser, split(1, [300, 300], spectrum, second))
     else:
         center = split(0, [610, 615], browser, spectrum)
-    return dict(volume=1.0, full_cd=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=3, center=center))
+    return dict(volume=1.0, show_full_program=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=3, center=center))
 
 
 def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):

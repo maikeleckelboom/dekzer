@@ -75,7 +75,7 @@ pub enum ThumbnailSource {
     },
     GalleryPicture {
         database: PathBuf,
-        member: library_core::store::AlbumId,
+        member: library_core::store::DiscId,
         binding: library_core::store::artwork_edits::Binding,
         source: PathBuf,
         location: PathBuf,

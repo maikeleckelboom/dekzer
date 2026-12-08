@@ -20,7 +20,7 @@ const USAGE: &str = "dekzer --analysis <command>
   list [after-request-id]
   recover
   status <request-id>
-  activity <request-id> [after-recording-id]
+  activity <request-id> [after-track-id]
   run|pause|resume|cancel|retry|release <request-id>
 
 Scopes: track, region <track> <first-frame> <end-frame>, selection (up to 4096 ids),
@@ -48,7 +48,7 @@ fn scope(words: &[String]) -> Result<Scope> {
                 "Invalid frame region"
             );
             Ok(Scope::Region {
-                recording: id(n)?,
+                track: id(n)?,
                 first,
                 end,
             })

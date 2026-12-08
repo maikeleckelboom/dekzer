@@ -9,7 +9,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
     use crate::workspace::profile::Profile;
     use audio_core::queue::{Queue, SavedQueue};
     use library_core::{
-        listening::{Occurrence, Recording},
+        listening::{Evidence, Occurrence},
         store::{Locator, Store},
     };
     let profile = tempfile::tempdir().unwrap();
@@ -28,7 +28,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
             queue,
             position: 0.25,
         }),
-        full_cd: true,
+        show_full_program: true,
         ..Default::default()
     })
     .unwrap();
@@ -39,7 +39,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
         let id = ids[0];
         store.set_rating(&ids, 4).unwrap();
         store.set_liked(&ids, true).unwrap();
-        let recording = Recording {
+        let evidence = Evidence {
             track: track.clone(),
             source: library_core::cache::Stamp::read(&track.source),
             source_object: library_core::store::NativeFile::of(
@@ -49,7 +49,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
             sheet_object: None,
         };
         let at = 1_700_000_000_000_000;
-        let mut play = Occurrence::new(recording, at);
+        let mut play = Occurrence::new(evidence, at);
         let checkpoint = play.credit(Some(10.), at, 6_000_000).unwrap();
         store.checkpoint_listening(&checkpoint).unwrap();
         let totals = store.listening_totals(id).unwrap();
@@ -116,7 +116,7 @@ fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records
     assert_eq!(fs::read(&workspace).unwrap(), profile_bytes);
     let (profile, warning) = crate::workspace::profile::restore(&workspace).unwrap();
     assert!(warning.is_none());
-    assert!(profile.full_cd);
+    assert!(profile.show_full_program);
     let saved = profile.queue.unwrap();
     assert_eq!(
         saved

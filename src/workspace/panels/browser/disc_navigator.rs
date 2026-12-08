@@ -1,18 +1,18 @@
-//! The disc navigator of a release page: **All CDs** and each of the
-//! release's CDs as scope choices.
+//! The disc navigator of a release page: **All Discs** and each of the
+//! release's discs as scope choices.
 //!
-//! **All CDs** is a line of text. Each CD is a disc: the printed face of the
-//! CD from the release's artwork when the library has one, cut to its
+//! **All Discs** is a line of text. Each disc is drawn as one: the printed
+//! face of its label from the release's artwork when the library has one, cut to its
 //! circle, and otherwise a neutral drawn disc. A release's front cover is
-//! never repeated as a CD.
+//! never repeated as a disc.
 //!
 //! One navigator has two presentations of the same choices. Side by side,
 //! each disc stands over its number; it is used while every disc fits on one
-//! line and no CD has an authored title. Otherwise each CD takes a compact
+//! line and no disc has an authored title. Otherwise each disc takes a compact
 //! row with a smaller disc, its number, its title and its duration.
 //!
 //! The browsing scope is marked by a thin ring around its disc and a
-//! stronger name, never by a fill; the playing CD keeps the playback tint
+//! stronger name, never by a fill; the playing disc keeps the playback tint
 //! and marker, so the two read apart.
 use crate::{
     browse::browser::{Browser, DiscChoice},
@@ -27,12 +27,12 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-/// How the navigator sets out its CDs.
+/// How the navigator sets out its discs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Presentation {
     /// Discs side by side, each over its number.
     Row,
-    /// One compact row for each CD.
+    /// One compact row for each disc.
     List,
 }
 
@@ -48,14 +48,14 @@ const LIST_ROW: f32 = 30.;
 /// discs line up with the text by their own edge.
 const RING: [(f32, f32); 2] = [(1.5, 2.), (1., 1.5)];
 /// The focus outline's room around a choice. It stands outside the column
-/// edge, so the first disc and **All CDs** start where the artwork does.
+/// edge, so the first disc and **All Discs** start where the artwork does.
 const OUTLINE: f32 = 3.;
 /// How far a label scan reaches past the disc's edge on each side.
 const LABEL_OVERSCAN: f32 = 0.03;
-/// A CD's spindle hole, 15 mm of its 120 mm.
+/// A disc's spindle hole, 15 mm of its 120 mm.
 const SPINDLE_HOLE: f32 = 0.125;
 
-/// One CD, ready to draw.
+/// One disc, ready to draw.
 struct Entry {
     choice: DiscChoice,
     disc: Option<Arc<Disc>>,
@@ -72,14 +72,14 @@ impl Entry {
     }
     fn duration(&self) -> Option<String> {
         let disc = self.disc.as_ref()?;
-        (disc.is_complete() && disc.duration() > 0.)
+        (disc.has_known_duration() && disc.duration() > 0.)
             .then(|| library_core::library::clock(disc.duration()))
     }
 }
 
 impl Browser {
     /// The release's disc navigator in a column `width` wide, or nothing for
-    /// a single CD.
+    /// a single disc.
     pub(crate) fn disc_navigator(
         &self,
         width: f32,
@@ -126,14 +126,14 @@ impl Browser {
         // The whole release: a plain line of text.
         let release_playback = entries.iter().find_map(|e| e.playback);
         let whole = choice(("disc-choice", 0usize), &all, &m)
-            .aria_label(format!("All {count} CDs"))
+            .aria_label(format!("All {count} discs"))
             .group("disc-choice-all")
             .h(px(24.))
             .flex()
             .items_center()
             .text_size(px(size::text_small()))
             .child(name(
-                "All CDs",
+                "All Discs",
                 all.current,
                 AncestorPlayback::new(release_playback, false),
                 "disc-choice-all",
@@ -168,7 +168,7 @@ impl Browser {
                     .group(group.clone())
                     .on_click(open(entry.choice.route.clone()));
                 match presentation {
-                    // Side by side the playing CD wears its marker on the disc,
+                    // Side by side the playing disc wears its marker on the disc,
                     // so the number stays centered under it.
                     Presentation::Row => item
                         .flex()
@@ -179,11 +179,11 @@ impl Browser {
                         .child(playback.on_disc(disc, cx))
                         .child(label)
                         // An authored title would take the list; a tooltip
-                        // here would only repeat the CD's name.
+                        // here would only repeat the disc's name.
                         .into_any_element(),
                     Presentation::List => {
                         // A title cut short shows itself whole within the
-                        // CD's name and title, moving back over the name
+                        // disc's name and title, moving back over the name
                         // and wrapping only when wider, never over the
                         // duration or out of the column.
                         let (title, region) = match entry.choice.subtitle.is_empty() {
@@ -241,7 +241,7 @@ impl Browser {
             v_flex()
                 .id("disc-navigator")
                 .role(Role::Group)
-                .aria_label("CDs")
+                .aria_label("Discs")
                 .mx(px(-OUTLINE))
                 .gap(px(match presentation {
                     Presentation::Row => 8.,
@@ -331,7 +331,7 @@ fn ringed(
         .child(face)
 }
 
-/// The printed face of a CD cut to its circle, or a neutral drawn disc: a
+/// The printed face of a disc cut to its circle, or a neutral drawn disc: a
 /// quiet surface with a hairline rim around a small hub.
 fn disc_face(face: Option<Arc<RenderImage>>, edge: f32, m: &Materials) -> Div {
     let rim = div()
@@ -349,7 +349,7 @@ fn disc_face(face: Option<Arc<RenderImage>>, edge: f32, m: &Materials) -> Div {
     match face {
         // Label scans stand on the scanner's white: a slight overscan keeps
         // that white off the edge, and the spindle hole shows the page
-        // through, as a CD does.
+        // through, as a disc does.
         Some(image) => {
             let over = (edge * LABEL_OVERSCAN).round().max(1.);
             let hole = (edge * SPINDLE_HOLE).round().max(2.);

@@ -43,7 +43,7 @@ def journey(exe, output):
     cue, rates = fixture(output / "music", "multiple")
     register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
-    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    config.update(show_full_program=False, collection=dict(mode="tracks", subfolders=[]))
     stages = output / "stages.csv"
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     app = launch(exe, output, config)
@@ -409,7 +409,7 @@ def partial_cd(exe, output):
     rate, duration = rates[2], 30
     register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
-    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    config.update(show_full_program=False, collection=dict(mode="tracks", subfolders=[]))
     stages = output / "stages.csv"
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(stages)
     app = launch(exe, output, config)
@@ -459,7 +459,7 @@ def quit_during_save(exe, output):
     cue, _ = fixture(output / "music", "multiple")
     register_fixture(exe, output, cue.parent)
     config = settings(cue, 1)
-    config.update(full_cd=False, collection=dict(mode="tracks", subfolders=[]))
+    config.update(show_full_program=False, collection=dict(mode="tracks", subfolders=[]))
     db_path = output / "dekzer-library.sqlite3"
     app = launch(exe, output, config)
 

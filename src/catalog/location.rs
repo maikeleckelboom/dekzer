@@ -1,7 +1,7 @@
 //! Where the library is browsed: a folder on disk or a view of the library,
 //! and a page within a collection.
 use super::Catalog;
-use library_core::library::DiscId;
+use library_core::library::DiscRef;
 use library_core::store::{PlaylistId, RootId};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,13 +14,13 @@ pub enum Location {
     Library(Option<RootId>),
     Album {
         root: Option<RootId>,
-        id: library_core::store::AlbumId,
+        id: library_core::store::DiscId,
         title: String,
     },
     /// Every disc of an indexed release, identified by its first disc.
     Release {
         root: Option<RootId>,
-        id: library_core::store::AlbumId,
+        id: library_core::store::DiscId,
         title: String,
     },
     Liked,
@@ -37,7 +37,7 @@ pub enum Location {
     },
     Artwork {
         root: Option<RootId>,
-        release: Option<(library_core::store::AlbumId, String)>,
+        release: Option<(library_core::store::DiscId, String)>,
     },
     /// Every release of the library.
     Releases,
@@ -76,10 +76,10 @@ impl Location {
     }
 }
 
-/// A page within a collection: one CD, or every CD of a release.
+/// A page within a collection: one disc, or every disc of a release.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Page {
-    Disc(DiscId),
+    Disc(DiscRef),
     /// Identified by its first disc.
-    Release(DiscId),
+    Release(DiscRef),
 }

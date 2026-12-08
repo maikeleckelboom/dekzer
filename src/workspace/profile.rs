@@ -56,7 +56,7 @@ pub struct ClosedPanel {
 pub struct Profile {
     pub volume: f32,
     pub output: audio_core::OutputPolicy,
-    pub full_cd: bool,
+    pub show_full_program: bool,
     /// Whether the player shows a seek slider or the overview waveform.
     pub timeline: crate::playback::player::Timeline,
     /// The dock layout, with every panel instance's own state. A layout with
@@ -80,7 +80,7 @@ impl Default for Profile {
         Self {
             volume: 0.65,
             output: Default::default(),
-            full_cd: false,
+            show_full_program: false,
             timeline: Default::default(),
             layout: None,
             workspace: WorkspaceState::default(),
@@ -237,12 +237,12 @@ mod tests {
     fn unknown_keys_are_ignored_and_not_written() {
         let p: Profile = serde_json::from_value(serde_json::json!({
             "volume": 0.4, "detailed_levels": true, "wave_layout": "compact",
-            "show_levels": true, "full_cd": true
+            "show_levels": true, "show_full_program": true
         }))
         .unwrap();
         assert_eq!(p.volume, 0.4);
         assert_eq!(p.output, audio_core::OutputPolicy::SystemDefault);
-        assert!(p.full_cd);
+        assert!(p.show_full_program);
         let saved = serde_json::to_value(&p).unwrap();
         for key in ["detailed_levels", "wave_layout", "show_levels"] {
             assert!(saved.get(key).is_none(), "{key}");

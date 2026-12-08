@@ -130,13 +130,16 @@ pub(crate) fn submit(
         "Invalid request token"
     );
     let tx = db.transaction()?;
-    tx.execute("CREATE TEMP TABLE IF NOT EXISTS incoming(recording INTEGER PRIMARY KEY, job INTEGER NOT NULL)", [])?;
+    tx.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS incoming(track INTEGER PRIMARY KEY, job INTEGER NOT NULL)",
+        [],
+    )?;
     for member in members {
         ensure!(
             membership.admits(
                 crate::TrackKey {
                     catalog,
-                    track: member.recording
+                    track: member.track
                 },
                 &member.target,
                 None
@@ -144,7 +147,7 @@ pub(crate) fn submit(
             "The track is outside the registered Library"
         );
         let job = job(&tx, &member.target, output)?;
-        let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(recording) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.recording, job])?;
+        let changed = tx.execute("INSERT INTO incoming VALUES(?,?) ON CONFLICT(track) DO UPDATE SET job=excluded.job WHERE incoming.job=excluded.job", params![member.track, job])?;
         ensure!(
             changed == 1,
             "Track has conflicting bindings in the request"
@@ -158,8 +161,8 @@ pub(crate) fn submit(
         )
         .optional()?;
     let id = if let Some((id, product, scope)) = existing {
-        let matches: bool = tx.query_row("SELECT NOT EXISTS(SELECT recording,job FROM incoming EXCEPT SELECT recording,job FROM members WHERE request=?1)
-           AND NOT EXISTS(SELECT recording,job FROM members WHERE request=?1 EXCEPT SELECT recording,job FROM incoming)", [id], |r|r.get(0))?;
+        let matches: bool = tx.query_row("SELECT NOT EXISTS(SELECT track,job FROM incoming EXCEPT SELECT track,job FROM members WHERE request=?1)
+           AND NOT EXISTS(SELECT track,job FROM members WHERE request=?1 EXCEPT SELECT track,job FROM incoming)", [id], |r|r.get(0))?;
         ensure!(
             product == output as i64
                 && scope == serde_json::to_string(&crate::Scope::BoundMembers)?
@@ -174,7 +177,7 @@ pub(crate) fn submit(
             params![id, token, catalog, output as i64],
         )?;
         tx.execute(
-            "INSERT INTO members(request,recording,job) SELECT ?,recording,job FROM incoming",
+            "INSERT INTO members(request,track,job) SELECT ?,track,job FROM incoming",
             [id],
         )?;
         id
