@@ -13,7 +13,7 @@ CREATE TABLE roots(
     generation INTEGER NOT NULL DEFAULT 0,
     added_at INTEGER NOT NULL,
     scanned_at INTEGER
-);
+) STRICT;
 
 -- Physical files: audio sources (kind 0) and CUE sheets (kind 1). A row
 -- keeps its last known location while the file is missing. `seen` is the
@@ -39,7 +39,7 @@ CREATE TABLE files(
     verified_container BLOB CHECK(length(verified_container)=32),
     audio_scheme TEXT,
     verified_audio BLOB CHECK(length(verified_audio)=32)
-);
+) STRICT;
 CREATE INDEX files_root ON files(root_id, present);
 CREATE INDEX files_missing ON files(kind, size) WHERE present = 0;
 CREATE INDEX files_detached_move ON files(kind, size) WHERE root_id IS NULL AND present = 1;
@@ -51,7 +51,7 @@ CREATE TABLE artists(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT NOT NULL UNIQUE CHECK (key <> ''),
     name TEXT NOT NULL
-);
+) STRICT;
 
 -- Discs and albums: an authored CUE program, or tagged files sharing a
 -- folder, album and disc number. Rebuilt by scans.
@@ -65,7 +65,7 @@ CREATE TABLE albums(
     year INTEGER,
     folder TEXT NOT NULL,
     sort_key TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX albums_root ON albums(root_id);
 CREATE INDEX albums_tree_folder ON albums(root_id, substr(sort_key, 1, instr(sort_key, char(1)) - 1));
 CREATE INDEX albums_artist ON albums(album_artist_id) WHERE album_artist_id IS NOT NULL;
@@ -79,7 +79,7 @@ CREATE TABLE release_discs(
     title TEXT NOT NULL,
     number INTEGER NOT NULL,
     subtitle TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX release_discs_order ON release_discs(first_id, number);
 
 -- Logical tracks. Identity is (anchor, part): the audio file and part 0 for
@@ -112,7 +112,7 @@ CREATE TABLE tracks(
     present INTEGER NOT NULL DEFAULT 1,
     seen INTEGER NOT NULL DEFAULT 0,
     added_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE UNIQUE INDEX tracks_slice ON tracks(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1));
 CREATE INDEX tracks_root ON tracks(root_id, present);
 CREATE INDEX tracks_album ON tracks(album_id, ordinal);
@@ -126,25 +126,25 @@ CREATE INDEX tracks_performer ON tracks(artist_key, album_id) WHERE present = 1 
 CREATE TABLE likes(
     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE RESTRICT,
     liked_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE TABLE ratings(
     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE RESTRICT,
     stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
     rated_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE TABLE playlists(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     modified_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE TABLE playlist_entries(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE RESTRICT,
     position INTEGER NOT NULL,
     added_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE INDEX playlist_order ON playlist_entries(playlist_id, position);
 CREATE INDEX playlist_tracks ON playlist_entries(track_id);
 
@@ -152,7 +152,7 @@ CREATE INDEX playlist_tracks ON playlist_entries(track_id);
 CREATE TABLE catalog_identity(
     id INTEGER PRIMARY KEY CHECK(id=1),
     instance BLOB NOT NULL CHECK(length(instance)=16)
-);
+) STRICT;
 INSERT INTO catalog_identity VALUES(1, randomblob(16));
 
 -- Member and first-disc album IDs are current navigation bindings. The owner
@@ -166,12 +166,12 @@ CREATE TABLE artwork_owners(
     edit INTEGER NOT NULL DEFAULT 0,
     conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
     UNIQUE(root_id,kind,album)
-);
+) STRICT;
 CREATE TABLE artwork_witnesses(
     owner INTEGER NOT NULL REFERENCES artwork_owners ON DELETE CASCADE,
     track INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
     PRIMARY KEY(owner,track)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE INDEX artwork_track_witness ON artwork_witnesses(track,owner);
 
 -- Occurrences are relative to the recognized release. A relocated edition
@@ -184,7 +184,7 @@ CREATE TABLE artwork_edits(
     chosen INTEGER NOT NULL CHECK(chosen IN (0,1)),
     CHECK(role IS NOT NULL OR chosen=1),
     PRIMARY KEY(owner,path,digest)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX one_primary_artwork ON artwork_edits(owner) WHERE chosen=1;
 
 -- External-content indexes store tokens only. The catalog owns every identity and label.
@@ -266,7 +266,7 @@ CREATE TABLE listening_occurrences (
     credited_us INTEGER NOT NULL CHECK (credited_us > 0),
     qualified_at INTEGER,
     checkpoint INTEGER NOT NULL
-);
+) STRICT;
 CREATE INDEX listening_history_order ON listening_occurrences(started_at, id);
 CREATE INDEX listening_history_track ON listening_occurrences(track_id, qualified_at);
 CREATE INDEX listening_history_qualified ON listening_occurrences(qualified_at)
@@ -280,7 +280,7 @@ CREATE TABLE listening_minutes (
     minute INTEGER NOT NULL,
     credited_us INTEGER NOT NULL CHECK (credited_us > 0),
     PRIMARY KEY (occurrence_id, minute)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE INDEX listening_minutes_period ON listening_minutes(minute, credited_us);
 
 -- Transactional projection for music tables and smart-library predicates.
@@ -289,7 +289,7 @@ CREATE TABLE listening_totals (
     credited_us INTEGER NOT NULL,
     plays INTEGER NOT NULL,
     last_played INTEGER
-);
+) STRICT;
 CREATE INDEX recently_played ON listening_totals(last_played DESC, track_id)
     WHERE last_played IS NOT NULL;
 
@@ -302,7 +302,7 @@ CREATE TABLE listening_groups (
     plays INTEGER NOT NULL,
     credited_us INTEGER NOT NULL,
     PRIMARY KEY(kind, key, label)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 
 CREATE TRIGGER listening_group_insert AFTER INSERT ON listening_occurrences
 BEGIN
@@ -375,7 +375,7 @@ CREATE TABLE listening_release_evidence (
     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     release_id INTEGER NOT NULL,
     title TEXT NOT NULL
-);
+) STRICT;
 
 
 CREATE TRIGGER listening_release_rekey AFTER UPDATE OF release_key ON listening_occurrences
@@ -409,7 +409,7 @@ CREATE TABLE musical_markers(
     name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 128),
     color INTEGER NOT NULL CHECK(color BETWEEN 0 AND 16777215),
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0)
-);
+) STRICT;
 CREATE INDEX musical_markers_recording ON musical_markers(track_id, frame, id);
 
 -- Positions apply only to the owner's verified occurrence. Role and printed
@@ -420,35 +420,55 @@ CREATE TABLE artwork_booklet_order(
     digest BLOB NOT NULL CHECK(length(digest)=32),
     position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 4294967295),
     PRIMARY KEY(owner,path,digest)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 
 -- One cheap observation for the open application, including edits made by
 -- another process. Owner-specific optimistic concurrency remains per binding.
 CREATE TABLE artwork_publication(
     id INTEGER PRIMARY KEY CHECK(id=1),
     revision INTEGER NOT NULL
-);
+) STRICT;
 INSERT INTO artwork_publication VALUES(1,0);
+
+-- Authored images, by file name in Library/Artwork/ relative to the
+-- profile, with the digest of their content. A reclaimed image is never
+-- referred to again, and an image is reclaimed only once nothing refers
+-- to it.
+CREATE TABLE images(
+    id INTEGER PRIMARY KEY,
+    file TEXT NOT NULL UNIQUE,
+    digest TEXT NOT NULL,
+    reclaimed INTEGER NOT NULL DEFAULT 0 CHECK(reclaimed IN (0, 1))
+) STRICT;
+CREATE INDEX image_digests ON images(digest) WHERE reclaimed = 0;
 
 -- Authored identities of playlists (kind 0) and registered collections
 -- (kind 1): a symbol and tint, or an authored image. Subjects are pruned
 -- with the playlist or collection they describe.
 CREATE TABLE identities(
-    kind INTEGER NOT NULL,
+    kind INTEGER NOT NULL CHECK(kind IN (0, 1)),
     subject INTEGER NOT NULL,
-    identity TEXT NOT NULL,
-    image TEXT,
+    identity TEXT NOT NULL CHECK(json_valid(identity)),
+    image TEXT REFERENCES images(file),
     PRIMARY KEY(kind, subject)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE INDEX identity_images ON identities(image) WHERE image IS NOT NULL;
 
--- Authored images, by file name in Library/Artwork/ relative to the
--- profile, with the digest of their content. A reclaimed image is never
--- referred to again.
-CREATE TABLE images(
-    id INTEGER PRIMARY KEY,
-    file TEXT NOT NULL UNIQUE,
-    digest TEXT NOT NULL,
-    reclaimed INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX image_digests ON images(digest) WHERE reclaimed = 0;
+CREATE TRIGGER identity_image_insert BEFORE INSERT ON identities
+WHEN NEW.image IS NOT NULL
+    AND EXISTS(SELECT 1 FROM images WHERE file = NEW.image AND reclaimed = 1)
+BEGIN
+    SELECT RAISE(ABORT, 'A reclaimed image is never referred to again');
+END;
+CREATE TRIGGER identity_image_update BEFORE UPDATE OF image ON identities
+WHEN NEW.image IS NOT NULL
+    AND EXISTS(SELECT 1 FROM images WHERE file = NEW.image AND reclaimed = 1)
+BEGIN
+    SELECT RAISE(ABORT, 'A reclaimed image is never referred to again');
+END;
+CREATE TRIGGER image_reclaim BEFORE UPDATE OF reclaimed ON images
+WHEN NEW.reclaimed IS NOT OLD.reclaimed
+    AND (OLD.reclaimed = 1 OR EXISTS(SELECT 1 FROM identities WHERE image = OLD.file))
+BEGIN
+    SELECT RAISE(ABORT, 'Only an unreferenced image is reclaimed, and only once');
+END;

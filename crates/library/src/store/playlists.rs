@@ -1,5 +1,5 @@
 //! Ordered personal playlists. Each occurrence has its own entry ID.
-use super::{EntryId, Playlist, PlaylistId, Store, TrackId, now};
+use super::{EntryId, Playlist, PlaylistId, Store, TrackId, WriteTransaction, now};
 use crate::identities::{self, Identity};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
@@ -34,7 +34,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         let id = insert_playlist(&tx, name, tracks)?;
         tx.commit()?;
         Ok(id)
@@ -59,18 +59,17 @@ impl Store {
     /// Copies playlist `id`, with its identity, in one write. Returns the copy
     /// and the identity it carries.
     pub fn duplicate_playlist(&mut self, id: PlaylistId) -> Result<(PlaylistId, Identity)> {
+        let tx = WriteTransaction::begin(&self.db)?;
         let source: String =
-            self.db
-                .query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {
-                    row.get(0)
-                })?;
+            tx.query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?;
         let name = self.unique_playlist_name(&format!("{source} Copy"))?;
         let tracks: Vec<TrackId> = self
             .entries(id)?
             .into_iter()
             .map(|(_, track)| track)
             .collect();
-        let tx = self.db.savepoint()?;
         let copy = insert_playlist(&tx, &name, &tracks)?;
         let identity = identities::store::copy_playlist_identity(&tx, id, copy)?;
         tx.commit()?;
@@ -112,7 +111,7 @@ impl Store {
         tracks: &[TrackId],
         at: Option<usize>,
     ) -> Result<Vec<EntryId>> {
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         let Some(at) = at else {
             let first: i64 = tx.query_row("SELECT coalesce(max(position) + 1, 0) FROM playlist_entries WHERE playlist_id = ?1", [id], |r| r.get(0))?;
             let added = insert_entries(&tx, id, tracks, first.try_into()?)?;
@@ -129,7 +128,7 @@ impl Store {
         Ok(new)
     }
     pub fn remove_entries(&mut self, id: PlaylistId, entries: &[EntryId]) -> Result<()> {
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         {
             let mut delete = tx.prepare_cached(
                 "DELETE FROM playlist_entries WHERE playlist_id = ?1 AND id = ?2",
@@ -156,7 +155,7 @@ impl Store {
         entries: &[EntryId],
         before_entry: Option<EntryId>,
     ) -> Result<()> {
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         let order = ordered_entries(&tx, id)?;
         let entries: std::collections::HashSet<_> = entries.iter().copied().collect();
         let to = match before_entry {

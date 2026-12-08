@@ -176,7 +176,11 @@ fn verification_detects_every_lost_or_changed_datum() {
             "UPDATE artwork_booklet_order SET position = 7",
         ),
         ("authored identities", "UPDATE images SET digest = 'abe'"),
-        ("authored identities", "UPDATE images SET reclaimed = 1"),
+        // Damage the schema's own rules refuse, made by another writer.
+        (
+            "authored identities",
+            "DROP TRIGGER image_reclaim; UPDATE images SET reclaimed = 1",
+        ),
         (
             "authored identities",
             "DELETE FROM identities WHERE kind = 1",
@@ -222,7 +226,10 @@ fn artwork_verification_requires_every_referenced_image() {
     std::fs::write(artwork.join(&file), bytes).unwrap();
     verify::verify_artwork(&store.db, &artwork).unwrap();
     // A matching file does not stand in for a registration.
-    for broken in ["UPDATE images SET reclaimed = 1", "DELETE FROM images"] {
+    for broken in [
+        "DROP TRIGGER image_reclaim; UPDATE images SET reclaimed = 1",
+        "PRAGMA defer_foreign_keys = ON; DELETE FROM images",
+    ] {
         store.db.execute_batch("SAVEPOINT broken").unwrap();
         store.db.execute_batch(broken).unwrap();
         assert!(
@@ -235,6 +242,42 @@ fn artwork_verification_requires_every_referenced_image() {
             .unwrap();
     }
     verify::verify_artwork(&store.db, &artwork).unwrap();
+}
+
+#[test]
+fn the_schema_keeps_identities_on_live_images() {
+    let store = Store::memory();
+    personal_fixture(&store.db);
+    let refused = |sql: &str| {
+        store.db.execute_batch("SAVEPOINT attempt").unwrap();
+        let result = store.db.execute_batch(sql);
+        store
+            .db
+            .execute_batch("ROLLBACK TO attempt; RELEASE attempt")
+            .unwrap();
+        assert!(result.is_err(), "{sql}");
+    };
+    // A referenced image is neither reclaimed nor removed.
+    refused("UPDATE images SET reclaimed = 1 WHERE id = 1");
+    refused("DELETE FROM images WHERE id = 1");
+    // A reclaimed image is never referred to again, nor revived.
+    store
+        .db
+        .execute_batch(
+            "INSERT INTO images(id, file, digest) VALUES(2, 'abd-2.png', 'abd');
+             UPDATE images SET reclaimed = 1 WHERE id = 2;",
+        )
+        .unwrap();
+    refused("INSERT INTO identities VALUES(0, 2, '{}', 'abd-2.png')");
+    refused("UPDATE identities SET image = 'abd-2.png' WHERE kind = 0 AND subject = 1");
+    refused("UPDATE images SET reclaimed = 0 WHERE id = 2");
+    // Nor does an identity name an unregistered image, an unknown kind, or
+    // hold anything but JSON.
+    refused("INSERT INTO identities VALUES(0, 3, '{}', 'missing.png')");
+    refused("INSERT INTO identities VALUES(2, 1, '{}', NULL)");
+    refused("INSERT INTO identities VALUES(0, 4, 'not json', NULL)");
+    // Strict tables refuse a value of the wrong type.
+    refused("UPDATE ratings SET stars = 'four'");
 }
 
 #[test]

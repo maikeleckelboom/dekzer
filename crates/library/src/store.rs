@@ -363,6 +363,58 @@ pub struct Store {
     pub(crate) db: Connection,
 }
 
+/// One store write. On its own it begins `IMMEDIATE`, so it holds the write
+/// lock before its first read: a deferred transaction that read first could
+/// not wait for the lock once another connection committed, and would fail
+/// at once. Inside a caller's transaction, such as an edit capture, it is a
+/// savepoint. Dropped without [`Self::commit`], it rolls back.
+pub(crate) struct WriteTransaction<'a> {
+    db: &'a Connection,
+    nested: bool,
+    open: bool,
+}
+impl<'a> WriteTransaction<'a> {
+    pub(crate) fn begin(db: &'a Connection) -> Result<Self> {
+        let nested = !db.is_autocommit();
+        db.execute_batch(if nested {
+            "SAVEPOINT store_write"
+        } else {
+            "BEGIN IMMEDIATE"
+        })?;
+        Ok(Self {
+            db,
+            nested,
+            open: true,
+        })
+    }
+    pub(crate) fn commit(mut self) -> Result<()> {
+        self.db.execute_batch(if self.nested {
+            "RELEASE store_write"
+        } else {
+            "COMMIT"
+        })?;
+        self.open = false;
+        Ok(())
+    }
+}
+impl std::ops::Deref for WriteTransaction<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.db
+    }
+}
+impl Drop for WriteTransaction<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.db.execute_batch(if self.nested {
+                "ROLLBACK TO store_write; RELEASE store_write"
+            } else {
+                "ROLLBACK"
+            });
+        }
+    }
+}
+
 impl Store {
     pub fn catalog_instance(&self) -> Result<[u8; 16]> {
         crate::schema::catalog_instance(&self.db)
@@ -492,7 +544,7 @@ impl Store {
         self.change_likes(ids, None)
     }
     fn change_likes(&mut self, ids: &[TrackId], requested: Option<bool>) -> Result<()> {
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         let liked = match requested {
             Some(liked) => liked,
             None => {
@@ -528,7 +580,7 @@ impl Store {
     /// Sets 1 to 5 stars, or clears the rating with 0.
     pub fn set_rating(&mut self, ids: &[TrackId], stars: u8) -> Result<()> {
         ensure!(stars <= 5, "A rating has at most five stars");
-        let tx = self.db.savepoint()?;
+        let tx = WriteTransaction::begin(&self.db)?;
         {
             let mut rate = tx.prepare_cached(
                 "INSERT INTO ratings(track_id, stars, rated_at) VALUES(?1, ?2, ?3)

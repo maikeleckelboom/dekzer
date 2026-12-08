@@ -1703,3 +1703,38 @@ fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
     eprintln!("Artist query plan {operations:?}");
     Ok(())
 }
+
+#[test]
+fn a_write_holds_the_lock_before_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dekzer-library.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let other = Connection::open(&path).unwrap();
+    other.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let busy = |other: &Connection| other.execute_batch("BEGIN IMMEDIATE; COMMIT;").is_err();
+    {
+        let write = WriteTransaction::begin(&store.db).unwrap();
+        // Before any statement of its own, no other writer can commit
+        // between its reads and its writes.
+        assert!(busy(&other));
+        write.commit().unwrap();
+    }
+    assert!(!busy(&other));
+    // Inside a caller's transaction it is a savepoint that rolls back alone.
+    store.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    {
+        let write = WriteTransaction::begin(&store.db).unwrap();
+        write
+            .execute(
+                "INSERT INTO playlists(name, created_at, modified_at) VALUES('Gone', 0, 0)",
+                [],
+            )
+            .unwrap();
+    }
+    store.db.execute_batch("COMMIT").unwrap();
+    let playlists: i64 = store
+        .db
+        .query_row("SELECT count(*) FROM playlists", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(playlists, 0);
+}
