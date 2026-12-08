@@ -378,7 +378,12 @@ pub(crate) fn tabular_width(label: SharedString, size: Pixels, window: &Window) 
     )
 }
 
-fn shaped_width(label: SharedString, size: Pixels, font: Font, window: &Window) -> Pixels {
+pub(crate) fn shaped_width(
+    label: SharedString,
+    size: Pixels,
+    font: Font,
+    window: &Window,
+) -> Pixels {
     let run = TextRun {
         len: label.len(),
         font,

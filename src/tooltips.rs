@@ -2,12 +2,15 @@
 //!
 //! A tooltip adds what the pointer cannot already see. Text that fits needs
 //! none; text cut short shows itself whole where it stands, in its own face
-//! and size, so it covers its own line rather than what lies below the
-//! pointer. A control that names a command shows the command, and a bound
-//! command shows its keys as keycaps through Kit's `tooltip_with_action`. A
+//! and size, within the room its owner gives it, so it covers its own place
+//! rather than what lies below the pointer or in a neighboring panel. A
+//! control that names a command shows the command, and a bound command
+//! shows its keys as keycaps through Kit's `tooltip_with_action`. A
 //! tooltip with two kinds of content stacks them, the subject first, rather
 //! than joining them with a separator.
 use crate::theme::{materials, size};
+use std::{cell::Cell, rc::Rc};
+
 use gpui_kit::{
     IntoElement,
     component::{tooltip::Tooltip, v_flex},
@@ -35,11 +38,28 @@ pub fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) ->
 pub struct Fit {
     layout: TextLayout,
     full: SharedString,
+    /// The room the whole text may take when it is revealed, once laid out.
+    region: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Fit {
     pub fn truncated(&self) -> bool {
         self.layout.text() != self.full.as_ref()
+    }
+
+    /// Marks the room the revealed text may take: place it in a relatively
+    /// positioned container, such as the text's column or the space it has
+    /// before its neighbors. The reveal then wraps within that room rather
+    /// than crossing into what lies beside it. Without one, the text keeps
+    /// to one line within the window.
+    pub fn region(&self) -> impl IntoElement + use<> {
+        let region = self.region.clone();
+        canvas(
+            move |bounds, _, _| region.set(Some(bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 }
 
@@ -50,6 +70,7 @@ pub fn fitted(text: impl Into<SharedString>) -> (StyledText, Fit) {
     let fit = Fit {
         layout: styled.layout().clone(),
         full,
+        region: Rc::default(),
     };
     (styled, fit)
 }
@@ -71,10 +92,21 @@ pub fn when_truncated(fit: Fit) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 const REVEAL_PAD: Point<f32> = Point { x: 6., y: 2. };
 const REVEAL_MARGIN: f32 = 8.;
 
-/// Text cut short, shown whole over the place it stands. It stays on one
-/// line as long as the window allows, so it covers only its own line, and
-/// takes no pointer input, so the text beneath stays hovered and a click
-/// or a drag reaches it.
+/// The left edge and width of revealed text `natural` wide, frame
+/// included, that would start at `x`, kept between `left` and `right`: it
+/// stays where it stands while it fits there, moves back toward `left`
+/// when it does not, and takes the whole region, wrapping, when it is wider.
+fn within_region(x: f32, natural: f32, left: f32, right: f32) -> (f32, f32) {
+    let width = natural.min(right - left);
+    (x.min(right - width).max(left), width)
+}
+
+/// Text cut short, shown whole over the place it stands. Within a marked
+/// region it keeps to the region: where the rest of the line will not fit
+/// after the text, it moves back toward the region's start, and only text
+/// wider than the whole region wraps. Without one it stays on one line as
+/// far as the window allows. It takes no pointer input, so the text beneath
+/// stays hovered and a click or a drag reaches it.
 struct Reveal(Fit);
 impl Render for Reveal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -89,13 +121,36 @@ impl Render for Reveal {
             .unwrap_or_else(|| window.text_style().font());
         let font_size = shaped.map_or(px(size::text()), |line| line.font_size);
         let pad = point(px(REVEAL_PAD.x), px(REVEAL_PAD.y));
-        let origin = bounds.origin - pad - point(px(1.), px(1.));
-        let room = window.viewport_size().width - origin.x - px(REVEAL_MARGIN);
-        // Never narrower than the line it covers, which may already be
-        // wider than the cap.
-        let widest = room
-            .min(px(2. * MAX_WIDTH))
-            .max(bounds.size.width + pad.x * 2. + px(2.));
+        let mut origin = bounds.origin - pad - point(px(1.), px(1.));
+        // The padding and border stand outside the text, so the text starts
+        // where its region does; at the far end they stay inside it, clear
+        // of whatever follows.
+        let frame = pad.x * 2. + px(2.);
+        let widest = match self.0.region.get() {
+            Some(region) => {
+                let natural = crate::theme::shaped_width(
+                    self.0.full.clone(),
+                    font_size,
+                    font.clone(),
+                    window,
+                )
+                .ceil()
+                    + frame;
+                let (x, width) = within_region(
+                    f32::from(origin.x),
+                    f32::from(natural),
+                    f32::from(region.left() - frame / 2.),
+                    f32::from(region.right()),
+                );
+                origin.x = px(x);
+                px(width)
+            }
+            // Never narrower than the line it covers, which may already be
+            // wider than the cap.
+            None => (window.viewport_size().width - origin.x - px(REVEAL_MARGIN))
+                .min(px(2. * MAX_WIDTH))
+                .max(bounds.size.width + frame),
+        };
         anchored()
             .position(origin)
             .snap_to_window_with_margin(px(REVEAL_MARGIN))
@@ -173,5 +228,20 @@ struct Nothing;
 impl Render for Nothing {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within_region;
+
+    #[test]
+    fn revealed_text_keeps_to_its_region() {
+        // It fits where it stands.
+        assert_eq!(within_region(120., 200., 100., 400.), (120., 200.));
+        // It would cross the region's end, so it moves back as far as needed.
+        assert_eq!(within_region(250., 200., 100., 400.), (200., 200.));
+        // Wider than the region, it takes all of it and wraps there.
+        assert_eq!(within_region(250., 500., 100., 400.), (100., 300.));
     }
 }

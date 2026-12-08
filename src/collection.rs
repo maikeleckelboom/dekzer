@@ -912,6 +912,7 @@ impl Disc {
         match section.kind {
             crate::table::Heading::Album(totals) => {
                 let (label, fit) = crate::tooltips::fitted(self.release_title().to_owned());
+                let region = fit.region();
                 let mut credit = Facts::default();
                 if let Some(artist) = self.album_artist() {
                     credit.push(artist);
@@ -931,9 +932,11 @@ impl Disc {
                         .child(playback.on_artwork(crate::table::cover_tile(edge, art, cx), cx))
                         .child(
                             gpui_kit::component::v_flex()
+                                .relative()
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(2.))
+                                .child(region)
                                 .child(
                                     div()
                                         .min_w_0()
@@ -989,34 +992,52 @@ impl Disc {
                         .font_features(crate::theme::number_features());
                 // An authored title or description follows the CD's number in
                 // quieter type. It gives way first, and shows itself whole only
-                // while it is cut short.
-                let subtitle = self
+                // while it is cut short, over the CD's name and never past it:
+                // not over the extent, nor into a neighboring panel.
+                let mut region = None;
+                let room = self
                     .release
                     .as_ref()
                     .map(|m| m.subtitle.clone())
                     .filter(|s| !s.is_empty())
-                    .map(|subtitle| {
-                        let (text, fit) = crate::tooltips::fitted(subtitle);
-                        div()
-                            .id("disc-subtitle")
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(size::text_small()))
-                            .text_color(m.text_muted)
-                            .child(text)
-                            .tooltip(crate::tooltips::when_truncated(fit))
-                    });
-                // The number, the title and the extent share one baseline, so
-                // a titled and an untitled CD sit on the same line.
+                    .map_or_else(
+                        || div().flex_1(),
+                        |subtitle| {
+                            let (text, fit) = crate::tooltips::fitted(subtitle);
+                            region = Some(fit.region());
+                            div().flex_1().min_w_0().child(
+                                div()
+                                    .id("disc-subtitle")
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(size::text_small()))
+                                    .text_color(m.text_muted)
+                                    .child(text)
+                                    .tooltip(crate::tooltips::when_truncated(fit)),
+                            )
+                        },
+                    );
+                // The number, the title and the extent share one optical
+                // center in the band, so the smaller type neither sinks below
+                // the number nor floats above it.
                 let line = |label: Div| {
+                    let gap = px(size::GAP);
                     h_flex()
                         .flex_1()
                         .min_w_0()
-                        .items_baseline()
-                        .gap(px(size::GAP))
-                        .child(label)
-                        .children(subtitle)
-                        .child(div().flex_1().min_w(px(size::GAP)))
+                        .items_center()
+                        .gap(gap)
+                        .child(
+                            h_flex()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap(gap)
+                                .children(region)
+                                .child(label)
+                                .child(room),
+                        )
                         .child(extent)
                 };
                 block.child(if grouped {

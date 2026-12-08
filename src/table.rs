@@ -2821,9 +2821,14 @@ impl TableDelegate for MusicTable {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .relative()
                             .map(|d| {
+                                // A title cut short shows itself within its
+                                // own column, clear of the times beside it.
                                 let (text, fit) = crate::tooltips::fitted(t.title.clone());
-                                d.child(text).tooltip(crate::tooltips::when_truncated(fit))
+                                d.child(fit.region())
+                                    .child(text)
+                                    .tooltip(crate::tooltips::when_truncated(fit))
                             }),
                     )
                     .into_any_element()
