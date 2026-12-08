@@ -7,7 +7,7 @@ fn close(a: f32, b: f32) {
 
 #[test]
 fn silence_constants_sine_and_over_level_are_channel_independent() {
-    let measure = |frames: &[Frame]| {
+    let measure = |frames: &[StereoFrame]| {
         let mut meter = Measurement::new(48_000);
         let mut last = None;
         for part in frames.chunks(137) {
@@ -15,10 +15,10 @@ fn silence_constants_sine_and_over_level_are_channel_independent() {
         }
         last.unwrap()
     };
-    let silent = measure(&[Frame::ZERO; 4800]);
+    let silent = measure(&[StereoFrame::ZERO; 4800]);
     assert_eq!(dbfs(silent.rms[0]), f32::NEG_INFINITY);
     assert_eq!(dbfs(silent.peak[1]), f32::NEG_INFINITY);
-    let dc = measure(&[Frame::new(-0.5, 1.25); 4800]);
+    let dc = measure(&[StereoFrame::new(-0.5, 1.25); 4800]);
     close(dbfs(dc.rms[0]), -6.0206);
     close(dbfs(dc.peak[0]), -6.0206);
     close(dbfs(dc.rms[1]), 1.9382);
@@ -27,7 +27,7 @@ fn silence_constants_sine_and_over_level_are_channel_independent() {
     let sine: Vec<_> = (0..4800)
         .map(|i| {
             let phase = std::f64::consts::TAU * (i % 48) as f64 / 48.;
-            Frame::new(phase.sin() as f32, 0.)
+            StereoFrame::new(phase.sin() as f32, 0.)
         })
         .collect();
     let tone = measure(&sine);
@@ -41,17 +41,19 @@ fn rolling_window_and_hold_use_rendered_frames_including_startup() {
     // At 400 Hz each publication covers ten new frames.
     let mut meter = Measurement::new(400);
     let mut snapshots = vec![];
-    meter.observe(&[Frame::new(1., 0.); 7], |_| panic!("incomplete bucket"));
-    meter.observe(&[Frame::ZERO; 3], |v| snapshots.push(v));
+    meter.observe(&[StereoFrame::new(1., 0.); 7], |_| {
+        panic!("incomplete bucket")
+    });
+    meter.observe(&[StereoFrame::ZERO; 3], |v| snapshots.push(v));
     close(snapshots[0].rms[0], 0.7f32.sqrt());
-    meter.observe(&[Frame::ZERO; 400], |v| snapshots.push(v));
+    meter.observe(&[StereoFrame::ZERO; 400], |v| snapshots.push(v));
     close(snapshots[3].rms[0], (7f32 / 40.).sqrt());
     assert_eq!(snapshots[4].peak[0], 0.);
     assert_eq!(snapshots[39].held[0], 1.);
     assert_eq!(snapshots[40].held[0], 0.);
 
     let data: Vec<_> = (0..11025)
-        .map(|i| Frame::new((i % 11) as f32 * 0.1, (i % 17) as f32 * -0.03))
+        .map(|i| StereoFrame::new((i % 11) as f32 * 0.1, (i % 17) as f32 * -0.03))
         .collect();
     let run = |size| {
         let mut meter = Measurement::new(44_100);
@@ -72,16 +74,16 @@ fn output_observation_preserves_float_bits_and_resets_on_route_and_subscription_
     let reader = monitor.subscribe();
     let nan = f32::from_bits(0x7fc0_1234);
     let samples = [
-        Frame::new(nan, 0.5),
-        Frame::new(0.5, f32::NEG_INFINITY),
-        Frame::new(-0.0, f32::INFINITY),
-        Frame::new(-1.25, -0.5),
-        Frame::ZERO,
-        Frame::ZERO,
-        Frame::ZERO,
-        Frame::ZERO,
-        Frame::ZERO,
-        Frame::ZERO,
+        StereoFrame::new(nan, 0.5),
+        StereoFrame::new(0.5, f32::NEG_INFINITY),
+        StereoFrame::new(-0.0, f32::INFINITY),
+        StereoFrame::new(-1.25, -0.5),
+        StereoFrame::ZERO,
+        StereoFrame::ZERO,
+        StereoFrame::ZERO,
+        StereoFrame::ZERO,
+        StereoFrame::ZERO,
+        StereoFrame::ZERO,
     ];
     let mut input = samples.map(|f| [f.left, f.right]);
     let original = input.map(|v| v.map(f32::to_bits));

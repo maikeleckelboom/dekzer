@@ -202,7 +202,7 @@ impl AudioTrace {
         );
     }
 
-    pub fn cue_pcm(&mut self, frame: usize, sample: kira::Frame) {
+    pub fn cue_pcm(&mut self, frame: usize, sample: media_core::StereoFrame) {
         let qpc = gpui_windows_gpu::frame_statistics::qpc();
         self.push(qpc, 0, "cue_pcm", frame as u64);
         self.push(

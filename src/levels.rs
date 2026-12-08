@@ -1,7 +1,7 @@
 //! Frame-counted stereo statistics. All storage is fixed at construction.
 //! One bucket spans ~25 ms of output. Four buckets measure RMS/sample peak;
 //! forty retain a one-second sample peak even if a reader misses a publication.
-use kira::Frame;
+use media_core::StereoFrame;
 
 const RMS_BUCKETS: usize = 4;
 const HOLD_BUCKETS: usize = 40;
@@ -42,7 +42,7 @@ impl Measurement {
         }
     }
 
-    pub fn observe(&mut self, mut input: &[Frame], mut publish: impl FnMut(Levels)) {
+    pub fn observe(&mut self, mut input: &[StereoFrame], mut publish: impl FnMut(Levels)) {
         while !input.is_empty() {
             let count = input.len().min(self.bucket_frames - self.filled);
             let (chunk, rest) = input.split_at(count);

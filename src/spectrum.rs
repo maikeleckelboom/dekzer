@@ -1,6 +1,6 @@
 //! Analysis of contiguous stereo mix frames. FFT line levels use sine-peak
 //! calibration; integrated bands use window-energy normalization (mean square).
-use kira::Frame;
+use media_core::StereoFrame;
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -121,7 +121,7 @@ impl Transform {
             bins: vec![[0.; 4]; n / 2 + 1],
         }
     }
-    pub fn measure(&mut self, frames: &[Frame]) {
+    pub fn measure(&mut self, frames: &[StereoFrame]) {
         let n = self.input.len();
         assert_eq!(frames.len(), n);
         for ((x, w), f) in self.input.iter_mut().zip(&self.window).zip(frames) {

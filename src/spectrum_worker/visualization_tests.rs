@@ -1,6 +1,6 @@
 use super::*;
 use crate::{capture::Block, spectral_history as spectral, stereo_field as field};
-use kira::Frame;
+use media_core::StereoFrame;
 use std::f32::consts::TAU;
 
 #[test]
@@ -12,7 +12,7 @@ fn spectral_rows_are_frequency_and_sine_peak_calibrated_in_both_scales() {
             .map(|i| {
                 let common = 0.5 * tone(128, i);
                 let difference = 0.25 * tone(320, i);
-                Frame::new(common + difference, common - difference)
+                StereoFrame::new(common + difference, common - difference)
             })
             .collect();
         let mut fft = Transform::new(n);
@@ -44,7 +44,7 @@ fn spectral_rows_are_frequency_and_sine_peak_calibrated_in_both_scales() {
                 }
             }
         }
-        fft.measure(&vec![Frame::ZERO; n]);
+        fft.measure(&vec![StereoFrame::ZERO; n]);
         assert_eq!(
             spectral::Scale::new(Default::default(), rate, n).column(&fft),
             [0; spectral::ROWS]
@@ -93,9 +93,9 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
                     rate: u32| {
         for i in (start..start + len).step_by(BLOCK) {
             let impulse = i == 4096;
-            let mut pcm = [Frame::ZERO; BLOCK];
+            let mut pcm = [StereoFrame::ZERO; BLOCK];
             if impulse {
-                pcm[0] = Frame::new(1., -1.);
+                pcm[0] = StereoFrame::new(1., -1.);
             }
             let continuity = h.continuity;
             h.push(Block {
@@ -183,7 +183,7 @@ fn paired_geometry_and_density_match_phase_balance_and_silence() {
         (1., 0., 0.5, 0.5),
         (0., 1., -0.5, 0.5),
     ] {
-        let f = Frame::new(l, r);
+        let f = StereoFrame::new(l, r);
         assert_eq!(field::Axes::XY.coordinates(f), (l, r));
         assert_eq!(field::Axes::MidSide.coordinates(f), (x, y));
         let mut g = field::Field::new(Default::default(), 48000, 1441);
@@ -204,7 +204,7 @@ fn paired_geometry_and_density_match_phase_balance_and_silence() {
         }
         assert!(raster.intensity.iter().any(|v| *v > 0));
         for _ in 0..2000 {
-            g.push(&[Frame::ZERO; BLOCK]);
+            g.push(&[StereoFrame::ZERO; BLOCK]);
         }
         let silent = g.reading(1441);
         assert!(g.settled && silent.bands.is_empty());
@@ -212,7 +212,7 @@ fn paired_geometry_and_density_match_phase_balance_and_silence() {
     let mut g = field::Field::new(Default::default(), 48000, 1441);
     let mut fixtures = Vec::new();
     for i in 0..8192 {
-        fixtures.push(Frame::new(
+        fixtures.push(StereoFrame::new(
             (i as f32 * 0.037).sin(),
             (i as f32 * 0.113).cos(),
         ));
@@ -234,8 +234,8 @@ fn paired_geometry_and_density_match_phase_balance_and_silence() {
 
 #[test]
 fn stereo_field_resolves_sub_cell_detail_when_the_plot_grows() {
-    let first = Frame::new(0.5, 0.5);
-    let second = Frame::new(0.505, 0.505);
+    let first = StereoFrame::new(0.5, 0.5);
+    let second = StereoFrame::new(0.505, 0.505);
     let mut field = field::Field::new(Default::default(), 48000, 1441);
     field.push(&[first; BLOCK]);
     field.push(&[second; BLOCK]);

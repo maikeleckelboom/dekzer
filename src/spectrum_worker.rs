@@ -6,7 +6,7 @@ use crate::{
     spectrum::*,
 };
 use async_channel::{Receiver, Sender};
-use kira::Frame;
+use media_core::StereoFrame;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -136,7 +136,7 @@ impl Hub {
 }
 
 struct History {
-    frames: Vec<Frame>,
+    frames: Vec<StereoFrame>,
     valid: usize,
     end: u64,
     epoch: u64,
@@ -147,7 +147,7 @@ struct History {
 impl History {
     fn new() -> Self {
         Self {
-            frames: vec![Frame::ZERO; MAX_LEN * 2],
+            frames: vec![StereoFrame::ZERO; MAX_LEN * 2],
             valid: 0,
             end: 0,
             epoch: 0,
@@ -174,7 +174,7 @@ impl History {
         self.frames[MAX_LEN + i..MAX_LEN + i + BLOCK].copy_from_slice(&b.frames);
         self.valid = (self.valid + BLOCK).min(MAX_LEN);
     }
-    fn tail(&self, n: usize) -> &[Frame] {
+    fn tail(&self, n: usize) -> &[StereoFrame] {
         let i = MAX_LEN + self.end as usize % MAX_LEN;
         &self.frames[i - n..i]
     }
@@ -375,7 +375,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn feed(h: &mut History, start: u64, epoch: u64, count: usize, rate: u32, value: Frame) {
+    fn feed(h: &mut History, start: u64, epoch: u64, count: usize, rate: u32, value: StereoFrame) {
         for offset in (0..count).step_by(BLOCK) {
             h.push(Block {
                 epoch,
@@ -408,34 +408,48 @@ mod tests {
         );
         let mut plans = HashMap::new();
         let n = Resolution::Standard.len(48000);
-        feed(&mut history, 0, 1, n, 48000, Frame::new(0.5, -0.5));
+        feed(&mut history, 0, 1, n, 48000, StereoFrame::new(0.5, -0.5));
         for client in [&mut left, &mut side] {
             client.update(&history, &mut plans);
         }
         assert_eq!(plans.len(), 1);
         assert_eq!(side_rx.try_recv().unwrap().unwrap().count, BANDS.len());
         let start = history.end;
-        feed(&mut history, start, 1, n, 48000, Frame::new(0.25, 0.25));
+        feed(
+            &mut history,
+            start,
+            1,
+            n,
+            48000,
+            StereoFrame::new(0.25, 0.25),
+        );
         left.update(&history, &mut plans);
         let latest = rx.try_recv().unwrap().unwrap();
         assert_eq!((latest.epoch, latest.rate), (1, 48000));
         assert_eq!(rx.len(), 0);
         let start = history.end + BLOCK as u64; // one full producer block was lost
-        feed(&mut history, start, 1, BLOCK, 48000, Frame::new(1., 0.));
+        feed(
+            &mut history,
+            start,
+            1,
+            BLOCK,
+            48000,
+            StereoFrame::new(1., 0.),
+        );
         left.update(&history, &mut plans);
         assert!(rx.try_recv().unwrap().is_none());
         let start = history.end;
-        feed(&mut history, start, 2, n, 96000, Frame::ZERO);
+        feed(&mut history, start, 2, n, 96000, StereoFrame::ZERO);
         left.update(&history, &mut plans);
         assert!(rx.is_empty());
         let start = history.end;
-        feed(&mut history, start, 2, n, 96000, Frame::ZERO);
+        feed(&mut history, start, 2, n, 96000, StereoFrame::ZERO);
         left.update(&history, &mut plans);
         let silent = rx.try_recv().unwrap().unwrap();
         assert_eq!((silent.epoch, silent.rate), (2, 96000));
         assert_eq!(silent.levels, [FLOOR; POINTS]);
         let start = history.end;
-        feed(&mut history, start, 2, BLOCK, 96000, Frame::ZERO);
+        feed(&mut history, start, 2, BLOCK, 96000, StereoFrame::ZERO);
         left.update(&history, &mut plans);
         assert!(rx.is_empty(), "settled silence should not wake the panel");
     }

@@ -35,9 +35,9 @@ fn deposition_and_resize_conserve_dwell_including_at_full_scale() {
         321,
     );
     f.push(&[
-        Frame::new(-1., 1.),
-        Frame::new(1., -1.),
-        Frame::new(0.65, 0.15),
+        StereoFrame::new(-1., 1.),
+        StereoFrame::new(1., -1.),
+        StereoFrame::new(0.65, 0.15),
     ]);
     for side in [321, 2049, 145, 777, 3] {
         f.resize(side);
@@ -75,8 +75,8 @@ fn response_separates_octaves_and_half_life_follows_pcm_time() {
             48000,
             257,
         );
-        f.push(&[Frame::new(0.75, 0.25); 128]);
-        let silence = vec![Frame::ZERO; (48000. * persistence.half_life()).round() as usize];
+        f.push(&[StereoFrame::new(0.75, 0.25); 128]);
+        let silence = vec![StereoFrame::ZERO; (48000. * persistence.half_life()).round() as usize];
         for block in silence.chunks(128) {
             f.push(block);
         }
@@ -86,7 +86,10 @@ fn response_separates_octaves_and_half_life_follows_pcm_time() {
 
 #[test]
 fn trace_covers_fast_contiguous_segments_and_breaks_at_missing_samples() {
-    let (a, b) = (Frame::new(-0.75, 0.125), Frame::new(0.75, 0.125));
+    let (a, b) = (
+        StereoFrame::new(-0.75, 0.125),
+        StereoFrame::new(0.75, 0.125),
+    );
     let mut f = trace(513);
     let mut pulse = [a; 128];
     pulse[127] = b;
@@ -104,7 +107,11 @@ fn trace_covers_fast_contiguous_segments_and_breaks_at_missing_samples() {
         occupied.last().unwrap() - occupied.first().unwrap() + 1
     );
     assert!((mass(&f) - 128.).abs() < 0.001);
-    for gap in [Frame::ZERO, Frame::new(f32::NAN, 0.), Frame::new(1.1, 0.)] {
+    for gap in [
+        StereoFrame::ZERO,
+        StereoFrame::new(f32::NAN, 0.),
+        StereoFrame::new(1.1, 0.),
+    ] {
         let mut f = trace(513);
         f.push(&[a, gap, b]);
         assert!(columns(&f).len() <= 4);
@@ -121,7 +128,7 @@ fn separated_transients_upload_only_their_occupied_strips() {
         48000,
         MAX_SIDE,
     );
-    f.push(&[Frame::new(-0.9, 0.9), Frame::new(0.9, -0.9)]);
+    f.push(&[StereoFrame::new(-0.9, 0.9), StereoFrame::new(0.9, -0.9)]);
     let r = f.reading(MAX_SIDE);
     assert_eq!(r.bands.len(), 2);
     assert!(r.bands.iter().map(|b| b.intensity.len()).sum::<usize>() <= 8);
@@ -135,7 +142,7 @@ fn swept_mono_line_keeps_its_exposure_and_single_pixel_width_on_resize() {
         let signal: Vec<_> = (0..24000)
             .map(|i| {
                 let sample = (i % 4000) as f32 / 2500. - 0.8;
-                Frame::new(sample, sample)
+                StereoFrame::new(sample, sample)
             })
             .collect();
         for frames in signal.chunks(128) {

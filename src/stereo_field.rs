@@ -1,7 +1,7 @@
 //! Paired PCM occupancy at the largest live subscriber's physical plot size. Sample time controls phosphor
 //! decay, including during digital silence. Neither coordinate is synthesized.
 use crate::spectrum::{Speed, choices};
-use kira::Frame;
+use media_core::StereoFrame;
 use serde::{Deserialize, Serialize};
 pub const MAX_SIDE: usize = 2049;
 const BAND_HEIGHT: usize = 64;
@@ -62,7 +62,7 @@ pub struct Settings {
     pub speed: Speed,
 }
 impl Axes {
-    pub fn coordinates(self, f: Frame) -> (f32, f32) {
+    pub fn coordinates(self, f: StereoFrame) -> (f32, f32) {
         match self {
             Self::XY => (f.left, f.right),
             Self::MidSide => ((f.left - f.right) * 0.5, (f.left + f.right) * 0.5),
@@ -125,8 +125,8 @@ impl Field {
         self.add(cell + self.side, weight * (1. - fx) * fy);
         self.add(cell + self.side + 1, weight * fx * fy);
     }
-    pub fn push(&mut self, frames: &[Frame]) {
-        if self.settled && frames.iter().all(|f| *f == Frame::ZERO) {
+    pub fn push(&mut self, frames: &[StereoFrame]) {
+        if self.settled && frames.iter().all(|f| *f == StereoFrame::ZERO) {
             return;
         }
         let half = self.analysis.persistence.half_life();
@@ -155,7 +155,7 @@ impl Field {
         let mut line_budget = frames.len() * 64;
         for &f in frames {
             let (x, y) = self.analysis.axes.coordinates(f);
-            if f == Frame::ZERO {
+            if f == StereoFrame::ZERO {
                 self.silent_frames += 1;
                 self.previous = None;
                 continue;

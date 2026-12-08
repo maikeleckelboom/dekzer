@@ -1,10 +1,10 @@
 use super::*;
 
-fn tone(n: usize, bin: f64, l: f32, r: f32) -> Vec<Frame> {
+fn tone(n: usize, bin: f64, l: f32, r: f32) -> Vec<StereoFrame> {
     (0..n)
         .map(|i| {
             let sample = (i as f64 * std::f64::consts::TAU * bin / n as f64).sin() as f32;
-            Frame::new(sample * l, sample * r)
+            StereoFrame::new(sample * l, sample * r)
         })
         .collect()
 }
@@ -51,11 +51,11 @@ fn coherent_gain_frequency_and_leakage_across_windows_and_rates() {
 fn endpoints_have_no_one_sided_doubling_and_bands_integrate_power() {
     let n = 8192;
     let mut t = Transform::new(n);
-    t.measure(&vec![Frame::new(0.5, 0.); n]);
+    t.measure(&vec![StereoFrame::new(0.5, 0.); n]);
     near(t.power(0, Mode::Left), 0.25, 1e-6);
     t.measure(
         &(0..n)
-            .map(|i| Frame::new(if i % 2 == 0 { 1. } else { -1. }, 0.))
+            .map(|i| StereoFrame::new(if i % 2 == 0 { 1. } else { -1. }, 0.))
             .collect::<Vec<_>>(),
     );
     near(t.power(n / 2, Mode::Left), 1., 1e-6);

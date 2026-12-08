@@ -1,6 +1,6 @@
 //! Stereo observations cross the callback boundary in complete, sequence-stamped blocks.
 //! Only output activation and the analysis worker access the consumer mutex.
-use kira::Frame;
+use media_core::StereoFrame;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
     Arc, Mutex,
@@ -17,7 +17,7 @@ pub struct Block {
     pub epoch: u64,
     pub start: u64,
     pub rate: u32,
-    pub frames: [Frame; BLOCK],
+    pub frames: [StereoFrame; BLOCK],
 }
 
 #[derive(Default)]
@@ -52,7 +52,7 @@ impl Capture {
             producer,
             epoch: 0,
             next: 0,
-            partial: [Frame::ZERO; BLOCK],
+            partial: [StereoFrame::ZERO; BLOCK],
             filled: 0,
         }
     }
@@ -94,12 +94,12 @@ pub struct Writer {
     producer: Producer<Block>,
     epoch: u64,
     next: u64,
-    partial: [Frame; BLOCK],
+    partial: [StereoFrame; BLOCK],
     filled: usize,
 }
 
 impl Writer {
-    pub fn observe(&mut self, capture: &Capture, rate: u32, mut frames: &[Frame]) {
+    pub fn observe(&mut self, capture: &Capture, rate: u32, mut frames: &[StereoFrame]) {
         if !capture.has_demand() {
             return;
         }
@@ -146,7 +146,7 @@ mod tests {
     fn overflow_restart_and_partial_blocks_preserve_stereo_and_report_gaps() {
         let capture = Arc::new(Capture::default());
         let mut writer = capture.writer();
-        let chunk = [Frame::new(0.25, -0.75); BLOCK];
+        let chunk = [StereoFrame::new(0.25, -0.75); BLOCK];
         writer.observe(&capture, 48000, &chunk);
         assert_eq!(capture.drain(|_| panic!()), 0);
         let first = capture.subscribe();
@@ -167,12 +167,12 @@ mod tests {
         writer.observe(&capture, 48000, &chunk[..9]);
         assert_eq!(capture.epoch(), epoch);
         capture.reset();
-        writer.observe(&capture, 96000, &[Frame::ZERO; BLOCK]);
+        writer.observe(&capture, 96000, &[StereoFrame::ZERO; BLOCK]);
         let mut seen = false;
         capture.drain(|b| {
             seen = true;
             assert_eq!((b.start, b.epoch, b.rate), (end, capture.epoch(), 96000));
-            assert_eq!(b.frames, [Frame::ZERO; BLOCK]);
+            assert_eq!(b.frames, [StereoFrame::ZERO; BLOCK]);
         });
         assert!(seen);
         drop(second);
@@ -185,7 +185,7 @@ mod tests {
         let capture = Arc::new(Capture::default());
         let demand = capture.subscribe();
         let mut old = capture.writer();
-        old.observe(&capture, 48000, &[Frame::ZERO; BLOCK * 2]);
+        old.observe(&capture, 48000, &[StereoFrame::ZERO; BLOCK * 2]);
         assert_eq!(capture.position(), (BLOCK * 2) as u64);
         drop(old);
         std::thread::scope(|scope| {
@@ -207,7 +207,7 @@ mod tests {
             let mut new = capture.writer();
             capture.reset();
             assert_eq!(capture.position(), 0);
-            new.observe(&capture, 96000, &[Frame::ZERO; BLOCK]);
+            new.observe(&capture, 96000, &[StereoFrame::ZERO; BLOCK]);
             release.send(()).unwrap();
         });
         capture.drain(|b| assert_eq!((b.start, b.rate, b.epoch), (0, 96000, capture.epoch())));

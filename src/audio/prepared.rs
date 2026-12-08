@@ -487,7 +487,10 @@ impl Session {
                 #[cfg(all(windows, feature = "qualification"))]
                 if self.first {
                     if let Some(trace) = &mut self.trace {
-                        trace.cue_pcm(frame, *sample);
+                        trace.cue_pcm(
+                            frame,
+                            media_core::StereoFrame::new(sample.left, sample.right),
+                        );
                     }
                     self.first = false;
                 }

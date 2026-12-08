@@ -1,6 +1,6 @@
 //! Master program observation after Kira's gain, clamp and output channel mapping.
 use crate::levels::{Levels, Measurement};
-use kira::Frame;
+use media_core::StereoFrame;
 use std::sync::{
     Arc,
     atomic::{
@@ -144,13 +144,13 @@ impl OutputTap {
             self.meter = Measurement::new(self.rate);
             self.epoch = epoch;
         }
-        let mut frames = [Frame::ZERO; crate::capture::BLOCK];
+        let mut frames = [StereoFrame::ZERO; crate::capture::BLOCK];
         for chunk in rendered.chunks(frames.len() * channels) {
             let count = chunk.len() / channels;
             let block = &mut frames[..count];
             for (frame, pair) in block.iter_mut().zip(chunk.chunks_exact(channels)) {
                 // Mono endpoints have one rendered sample. Both monitor lanes show it.
-                *frame = Frame::new(pair[0], *pair.get(1).unwrap_or(&pair[0]));
+                *frame = StereoFrame::new(pair[0], *pair.get(1).unwrap_or(&pair[0]));
             }
             if capture {
                 self.writer.observe(&self.shared.pcm, self.rate, block);

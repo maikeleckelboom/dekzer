@@ -260,7 +260,10 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     let mut muted_blocks = 0;
     capture.drain(|block| {
         assert!(
-            block.frames.iter().all(|frame| *frame == kira::Frame::ZERO),
+            block
+                .frames
+                .iter()
+                .all(|frame| *frame == media_core::StereoFrame::ZERO),
             "a suspended pre-mute ramp reached the replacement endpoint"
         );
         muted_blocks += 1;
