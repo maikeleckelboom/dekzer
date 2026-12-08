@@ -143,17 +143,20 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
     } else if mode == "catalog" {
         let member = disc_id(args.next())?;
         let store = Store::open_inventory_reader(&path)?;
-        let snapshot = store.artwork_snapshot()?;
-        let scope = indexed_scope(&store, member)?;
-        for kind in [OwnerKind::Release, OwnerKind::Disc] {
-            let binding = store.artwork_binding(member, kind)?;
-            owners.push(OwnerEdits {
-                edits: store.artwork_edits(&binding)?,
-                binding,
-            });
-        }
-        picture_sources = store.picture_sources(member)?;
-        snapshot.commit()?;
+        let (scope, sources) = store.snapshot(|store| {
+            for kind in [OwnerKind::Release, OwnerKind::Disc] {
+                let binding = store.artwork_binding(member, kind)?;
+                owners.push(OwnerEdits {
+                    edits: store.artwork_edits(&binding)?,
+                    binding,
+                });
+            }
+            Ok((
+                indexed_scope(store, member)?,
+                store.picture_sources(member)?,
+            ))
+        })?;
+        picture_sources = sources;
         (scope, Some(path.with_file_name("artwork-conventions.json")))
     } else {
         bail!("Expected folder or catalog")

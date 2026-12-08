@@ -388,40 +388,73 @@ pub(super) fn album_plan(
     revision: u64,
     active: &dyn Fn() -> bool,
 ) -> Result<Plan> {
-    let snapshot = store.artwork_snapshot()?;
-    let member = if view == View::Release {
-        store.release_discs(member)?[0]
-    } else {
-        member
-    };
-    let representative = store.representative_track(member)?;
-    if let Some(track) = representative
-        .as_ref()
-        .filter(|track| track.album_root.is_none())
-    {
-        let row = store
-            .rows(library_core::store::Scope::Library(None), &[track.id.get()])?
-            .pop();
-        snapshot.commit()?;
-        return Ok(row.map_or_else(Plan::default, |row| {
-            detached_plan(&row.track, Some(database), view, active)
-        }));
+    /// What one read transaction found.
+    enum Found {
+        Detached(Option<library_core::store::Row>),
+        Unindexed(Option<PathBuf>),
+        Indexed {
+            member: AlbumId,
+            representative: Option<PathBuf>,
+            scope: crate::release::artwork::Scope,
+            number: u32,
+            disc: OwnerEdits,
+            release: OwnerEdits,
+        },
     }
-    let representative = if view == View::Track {
-        None
-    } else {
-        representative.map(|track| track.source)
-    };
-    let Ok(scope) = inventory::indexed_scope(store, member) else {
-        return Ok(Plan {
+    let found = store.snapshot(|store| {
+        let member = if view == View::Release {
+            store.release_discs(member)?[0]
+        } else {
+            member
+        };
+        let representative = store.representative_track(member)?;
+        if let Some(track) = representative
+            .as_ref()
+            .filter(|track| track.album_root.is_none())
+        {
+            let row = store
+                .rows(library_core::store::Scope::Library(None), &[track.id.get()])?
+                .pop();
+            return Ok(Found::Detached(row));
+        }
+        let representative = if view == View::Track {
+            None
+        } else {
+            representative.map(|track| track.source)
+        };
+        let Ok(scope) = inventory::indexed_scope(store, member) else {
+            return Ok(Found::Unindexed(representative));
+        };
+        Ok(Found::Indexed {
+            member,
             representative,
-            ..Plan::default()
-        });
+            scope,
+            number: store.artwork_disc_number(member)?,
+            disc: OwnerEdits::load(store, member, OwnerKind::Disc)?,
+            release: OwnerEdits::load(store, member, OwnerKind::Release)?,
+        })
+    })?;
+    let (member, representative, scope, number, disc, release) = match found {
+        Found::Detached(row) => {
+            return Ok(row.map_or_else(Plan::default, |row| {
+                detached_plan(&row.track, Some(database), view, active)
+            }));
+        }
+        Found::Unindexed(representative) => {
+            return Ok(Plan {
+                representative,
+                ..Plan::default()
+            });
+        }
+        Found::Indexed {
+            member,
+            representative,
+            scope,
+            number,
+            disc,
+            release,
+        } => (member, representative, scope, number, disc, release),
     };
-    let number = store.artwork_disc_number(member)?;
-    let disc = OwnerEdits::load(store, member, OwnerKind::Disc)?;
-    let release = OwnerEdits::load(store, member, OwnerKind::Release)?;
-    snapshot.commit()?;
     let contexts = IndexedCovers {
         store,
         database,

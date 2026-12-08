@@ -395,14 +395,22 @@ impl Store {
         Self { db }
     }
 
-    pub fn list_subjects(&self) -> Result<SubjectListing> {
+    /// Runs `read` in one read transaction, so every query it makes sees the
+    /// same committed state.
+    pub fn snapshot<T>(&self, read: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         let snapshot = self.db.unchecked_transaction()?;
-        let listing = SubjectListing {
-            roots: self.roots()?,
-            playlists: self.playlists()?,
-        };
+        let value = read(self)?;
         snapshot.commit()?;
-        Ok(listing)
+        Ok(value)
+    }
+
+    pub fn list_subjects(&self) -> Result<SubjectListing> {
+        self.snapshot(|store| {
+            Ok(SubjectListing {
+                roots: store.roots()?,
+                playlists: store.playlists()?,
+            })
+        })
     }
 
     pub fn require_subject(&self, subject: Subject) -> Result<()> {

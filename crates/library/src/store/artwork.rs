@@ -74,10 +74,6 @@ impl Store {
             .optional()?)
     }
 
-    pub fn artwork_snapshot(&self) -> Result<rusqlite::Transaction<'_>> {
-        Ok(self.db.unchecked_transaction()?)
-    }
-
     /// Editing requires an existing catalog on the current schema.
     pub fn open_artwork_writer(path: &std::path::Path) -> Result<Self> {
         Ok(Self {

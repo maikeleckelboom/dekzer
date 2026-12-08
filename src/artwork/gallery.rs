@@ -187,24 +187,28 @@ impl Gallery {
         active: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let store = Store::open_inventory_reader(database)?;
-        let tx = store.artwork_snapshot()?;
-        let binding = store.artwork_binding(member, kind)?;
-        let scope = indexed_scope(&store, member)?;
-        let disc = store.artwork_disc_number(member)?;
-        let discs = store
-            .release_discs(member)?
-            .into_iter()
-            .map(|member| {
-                Ok(DiscOwner {
-                    member,
-                    number: store.artwork_disc_number(member)?,
-                    owner: store.artwork_owner_id(member, OwnerKind::Disc)?,
+        let (binding, scope, disc, discs, edits, picture_sources) = store.snapshot(|store| {
+            let binding = store.artwork_binding(member, kind)?;
+            let discs = store
+                .release_discs(member)?
+                .into_iter()
+                .map(|member| {
+                    Ok(DiscOwner {
+                        member,
+                        number: store.artwork_disc_number(member)?,
+                        owner: store.artwork_owner_id(member, OwnerKind::Disc)?,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let edits = store.artwork_edits(&binding)?;
-        let picture_sources = store.owner_picture_sources(member, kind)?;
-        tx.commit()?;
+                .collect::<Result<Vec<_>>>()?;
+            Ok((
+                binding.clone(),
+                indexed_scope(store, member)?,
+                store.artwork_disc_number(member)?,
+                discs,
+                store.artwork_edits(&binding)?,
+                store.owner_picture_sources(member, kind)?,
+            ))
+        })?;
         let rules = policy(Some(&database.with_file_name("artwork-conventions.json")))?;
         let manifest = artwork::inventory(&scope, &rules, Budget::default(), active);
         ensure!(active(), "Gallery request canceled");
@@ -311,16 +315,17 @@ impl Gallery {
         }
         let (database, member, current) = self.catalog()?;
         let db = Store::open_inventory_reader(database)?;
-        let tx = db.artwork_snapshot()?;
-        let binding = db.artwork_binding(member, current.kind)?;
-        ensure!(
-            binding.catalog == current.catalog
-                && binding.owner == current.owner
-                && binding.generation == current.generation,
-            "Gallery membership changed. Reload the inventory."
-        );
-        let edits = db.artwork_edits(&binding)?;
-        tx.commit()?;
+        let (binding, edits) = db.snapshot(|db| {
+            let binding = db.artwork_binding(member, current.kind)?;
+            ensure!(
+                binding.catalog == current.catalog
+                    && binding.owner == current.owner
+                    && binding.generation == current.generation,
+                "Gallery membership changed. Reload the inventory."
+            );
+            let edits = db.artwork_edits(&binding)?;
+            Ok((binding, edits))
+        })?;
         self.binding = Some(binding);
         self.project(edits, active)?;
         Ok(self)
