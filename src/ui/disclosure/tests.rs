@@ -33,7 +33,7 @@ fn focused_item_survives_insertion_reordering_and_removal_of_its_neighbors() {
     let completed = Rc::new(Cell::new(false));
     let finished = completed.clone();
     gpui_kit::application()
-        .with_assets(crate::assets::Assets)
+        .with_assets(crate::ui::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             let active = Rc::new(Cell::new(None));

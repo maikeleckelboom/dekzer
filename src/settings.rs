@@ -118,7 +118,7 @@ impl Registry {
                     // groups by space rather than a rule.
                     .header_style(
                         &StyleRefinement::default()
-                            .text_size(px(crate::theme::size::page_title()))
+                            .text_size(px(crate::ui::theme::size::page_title()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .pt(px(28.))
                             .pb(px(6.))

@@ -260,8 +260,8 @@ impl ScanStatus {
     }
 
     /// How far along the scan is: known only while tags are read.
-    pub fn phase(self) -> crate::activity::Phase {
-        use crate::activity::Phase;
+    pub fn phase(self) -> crate::ui::activity::Phase {
+        use crate::ui::activity::Phase;
         match self {
             Self::Waiting => Phase::Queued,
             Self::Walking | Self::Indexed { .. } => Phase::Running,
@@ -270,8 +270,8 @@ impl ScanStatus {
     }
 
     /// The scan's indicator.
-    pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::activity::Activity {
-        crate::activity::Activity::new(id, self.label(), self.phase())
+    pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::ui::activity::Activity {
+        crate::ui::activity::Activity::new(id, self.label(), self.phase())
     }
 }
 

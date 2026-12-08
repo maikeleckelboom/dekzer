@@ -8,9 +8,9 @@ pub(super) fn tab_width(text: Pixels, snap: impl Fn(f32) -> Pixels) -> Pixels {
 /// Natural width includes both focus edges and the reserved close button.
 pub(super) fn label_width(group: &TabGroupContext, ix: usize, window: &Window, cx: &App) -> Pixels {
     let panel = &group.panels()[ix];
-    let text = crate::theme::label_width_weighted(
+    let text = crate::ui::theme::label_width_weighted(
         tab_label(panel, cx),
-        px(crate::theme::size::text()),
+        px(crate::ui::theme::size::text()),
         FontWeight::MEDIUM,
         window,
     );
@@ -40,7 +40,7 @@ pub(super) fn keyboard_tab(
         .tab_stop(selected)
         .focus_visible(|d| {
             d.border_color(materials(cx).focus_line())
-                .rounded(px(crate::theme::size::radius()))
+                .rounded(px(crate::ui::theme::size::radius()))
         })
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() {

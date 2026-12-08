@@ -9,7 +9,7 @@ use crate::{
         subject,
     },
     catalog::Catalog,
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use gpui_kit::{
     assets::IconName,

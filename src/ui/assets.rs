@@ -107,7 +107,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         macro_rules! embedded {
-            ($($name:literal),*)=>{match path {$($name=>Some(include_bytes!(concat!("../assets/",$name)).as_slice()),)* _=>None}}
+            ($($name:literal),*)=>{match path {$($name=>Some(include_bytes!(concat!("../../assets/",$name)).as_slice()),)* _=>None}}
         }
         let custom = embedded!(
             "icons/heart-fill.svg",

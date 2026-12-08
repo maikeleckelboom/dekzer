@@ -190,7 +190,7 @@ mod native {
                 ];
                 let numerals = if style == CueStyle::Detail {
                     let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-                    let format = [crate::theme::interface_font(), "Segoe UI"]
+                    let format = [crate::ui::theme::interface_font(), "Segoe UI"]
                         .into_iter()
                         .find_map(|family| {
                             write

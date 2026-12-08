@@ -14,7 +14,7 @@
 //! recognition steps aside with its separator. Text that has to say the same
 //! thing in one string, such as an accessible name, joins the facts with
 //! commas.
-use crate::theme::size;
+use crate::ui::theme::size;
 use gpui_kit::{component::h_flex, prelude::*, *};
 
 /// The space between adjacent facts, a little wider than a word space so a
@@ -150,7 +150,7 @@ impl Facts {
                     fact.into_any_element()
                 } else {
                     // The separator leads its fact and shares its fate.
-                    let (text, fit) = crate::tooltips::fitted(fact);
+                    let (text, fit) = crate::ui::tooltips::fitted(fact);
                     Yielding {
                         group: h_flex()
                             .min_w_0()
@@ -223,7 +223,7 @@ const YIELD_EMS: f32 = 2.;
 /// sliver of an ellipsis.
 struct Yielding {
     group: AnyElement,
-    fit: crate::tooltips::Fit,
+    fit: crate::ui::tooltips::Fit,
     least: Pixels,
 }
 

@@ -4,7 +4,7 @@ use super::{ArtworkViewer, Edition};
 use crate::{
     artwork::{CoverThumbnail, edition::caption},
     panels::header,
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use gpui_kit::{
     assets::IconName,

@@ -527,7 +527,7 @@ pub(crate) fn absent_cover(edge: f32, radius: f32, cx: &App) -> gpui_kit::Div {
     use gpui_kit::{
         ParentElement, Styled, assets::IconName, component::Icon, div, prelude::FluentBuilder, px,
     };
-    let m = crate::theme::materials(cx);
+    let m = crate::ui::theme::materials(cx);
     div()
         .size(px(edge))
         .flex_shrink_0()

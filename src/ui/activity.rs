@@ -5,7 +5,7 @@
 //! [`REVEAL`], so near-instant work never flashes. Its tooltip and
 //! accessible name say what the work is. Reduced motion stills the arc, and
 //! a surface that is not drawn animates nothing.
-use crate::theme::materials;
+use crate::ui::theme::materials;
 use gpui_kit::{
     IntoElement,
     assets::IconName,
@@ -81,7 +81,7 @@ impl Activity {
             .justify_center()
             .when(shown, |d| {
                 let tip = label.clone();
-                d.tooltip(crate::tooltips::text(tip))
+                d.tooltip(crate::ui::tooltips::text(tip))
                     .child(match self.phase {
                         Phase::Running => div()
                             .id("spinner")

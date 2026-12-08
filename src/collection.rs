@@ -1,7 +1,7 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
-use crate::facts::Facts;
 use crate::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
+use crate::ui::facts::Facts;
 use crate::{
     artwork::{
         ThumbnailSource,
@@ -11,7 +11,7 @@ use crate::{
         ARTIST_FIELDS, ColumnInteraction, ContextKind, Field, Layout, SHELF_FIELDS, TableColumns,
         Viewport, reselect,
     },
-    theme::materials,
+    ui::theme::materials,
 };
 use gpui_kit::{
     assets::IconName,
@@ -854,13 +854,13 @@ impl Disc {
         playback: AncestorPlayback,
         cx: &App,
     ) -> Div {
-        use crate::theme::size;
+        use crate::ui::theme::size;
         let m = *materials(cx);
         let edge = heading_art(row);
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
             crate::table::Heading::Album(totals) => {
-                let (label, fit) = crate::tooltips::fitted(self.release_title().to_owned());
+                let (label, fit) = crate::ui::tooltips::fitted(self.release_title().to_owned());
                 let region = fit.region();
                 let mut credit = Facts::default();
                 if let Some(artist) = self.album_artist() {
@@ -916,7 +916,7 @@ impl Disc {
                             .flex_shrink_0()
                             .text_size(px(size::text_small()))
                             .text_color(m.text_faint)
-                            .font_features(crate::theme::number_features()),
+                            .font_features(crate::ui::theme::number_features()),
                         )
                         // The whole heading reveals a title cut short.
                         .child(
@@ -924,7 +924,7 @@ impl Disc {
                                 .id("release-title-tooltip")
                                 .absolute()
                                 .inset_0()
-                                .tooltip(crate::tooltips::when_truncated(fit)),
+                                .tooltip(crate::ui::tooltips::when_truncated(fit)),
                         ),
                 )
             }
@@ -939,7 +939,7 @@ impl Disc {
                         .flex_shrink_0()
                         .text_size(px(size::text_small()))
                         .text_color(m.text_faint)
-                        .font_features(crate::theme::number_features());
+                        .font_features(crate::ui::theme::number_features());
                 // An authored title or description follows the CD's number in
                 // quieter type. It gives way first, and shows itself whole only
                 // while it is cut short, over the CD's name and never past it:
@@ -953,7 +953,7 @@ impl Disc {
                     .map_or_else(
                         || div().flex_1(),
                         |subtitle| {
-                            let (text, fit) = crate::tooltips::fitted(subtitle);
+                            let (text, fit) = crate::ui::tooltips::fitted(subtitle);
                             region = Some(fit.region());
                             div().flex_1().min_w_0().child(
                                 div()
@@ -963,7 +963,7 @@ impl Disc {
                                     .text_size(px(size::text_small()))
                                     .text_color(m.text_muted)
                                     .child(text)
-                                    .tooltip(crate::tooltips::when_truncated(fit)),
+                                    .tooltip(crate::ui::tooltips::when_truncated(fit)),
                             )
                         },
                     );
@@ -1300,7 +1300,7 @@ impl TableDelegate for Discs {
             .justify_center()
             .items_center()
             .px(px(12.))
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .text_color(materials(cx).text_muted)
             .child(self.empty.clone())
     }
@@ -1330,10 +1330,10 @@ impl TableDelegate for Discs {
             .size_full()
             .min_w_0()
             .gap(px(10.))
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .when(field.right_aligned(), |d| {
                 d.justify_end()
-                    .font_features(crate::theme::number_features())
+                    .font_features(crate::ui::theme::number_features())
             })
             .text_color(if field == Field::Title {
                 m.text
@@ -1368,7 +1368,7 @@ impl TableDelegate for Discs {
                     crate::artwork::identity::unavailable(SHELF_COVER, cx)
                 };
                 return cell
-                    .gap(px(crate::theme::size::INSET))
+                    .gap(px(crate::ui::theme::size::INSET))
                     .when(!online, |d| d.opacity(0.55))
                     .child(identity)
                     .child(
@@ -1385,11 +1385,11 @@ impl TableDelegate for Discs {
                             )
                             .child(
                                 detail
-                                    .separated(crate::theme::size::text_small())
+                                    .separated(crate::ui::theme::size::text_small())
                                     .run()
-                                    .text_size(px(crate::theme::size::text_small()))
+                                    .text_size(px(crate::ui::theme::size::text_small()))
                                     .text_color(m.text_muted)
-                                    .font_features(crate::theme::number_features()),
+                                    .font_features(crate::ui::theme::number_features()),
                             ),
                     );
             }
@@ -1410,7 +1410,7 @@ impl TableDelegate for Discs {
                             .id(("artist-name", artist.id.0 as usize))
                             .truncate()
                             .child(name)
-                            .tooltip(crate::tooltips::text(if releases == 1 {
+                            .tooltip(crate::ui::tooltips::text(if releases == 1 {
                                 "1 associated release".to_owned()
                             } else {
                                 format!("{releases} associated releases")
@@ -1449,7 +1449,7 @@ impl TableDelegate for Discs {
             second.push(format!("{discs} CDs"));
         }
         let label = row.label(Field::Title);
-        cell.gap(px(crate::theme::size::INSET))
+        cell.gap(px(crate::ui::theme::size::INSET))
             .child(playback.on_artwork(crate::table::cover_tile(SHELF_COVER, cover, cx), cx))
             .child(
                 gpui_kit::component::v_flex()
@@ -1464,16 +1464,17 @@ impl TableDelegate for Discs {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(playback.title_color(m.text, m.accent))
                             .map(|d| {
-                                let (text, fit) = crate::tooltips::fitted(label.clone());
-                                d.child(text).tooltip(crate::tooltips::when_truncated(fit))
+                                let (text, fit) = crate::ui::tooltips::fitted(label.clone());
+                                d.child(text)
+                                    .tooltip(crate::ui::tooltips::when_truncated(fit))
                             }),
                     )
                     .when(!second.is_empty(), |d| {
                         d.child(
                             second
-                                .separated(crate::theme::size::text_small())
+                                .separated(crate::ui::theme::size::text_small())
                                 .run()
-                                .text_size(px(crate::theme::size::text_small()))
+                                .text_size(px(crate::ui::theme::size::text_small()))
                                 .text_color(m.text_muted),
                         )
                     }),

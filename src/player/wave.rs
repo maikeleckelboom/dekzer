@@ -1,6 +1,6 @@
 use super::*;
 use crate::overview::{StripFrame, StripSurface, Surface};
-use crate::theme::Materials;
+use crate::ui::theme::Materials;
 use audio_core::queue::OccurrenceId;
 use audio_core::scrub::{End as ScrubEnd, Gesture};
 use audio_core::{PlaybackIdentity, Presentation, WaveSeekAnchor};
@@ -28,7 +28,7 @@ pub(super) struct StripSeek {
     preview: Option<f64>,
     camera: camera::Camera,
     #[cfg(windows)]
-    capture: crate::pointer_capture::PointerCapture,
+    capture: crate::ui::pointer_capture::PointerCapture,
     scale: f32,
 }
 
@@ -631,10 +631,12 @@ impl Player {
         };
         self.scrub = None;
         #[cfg(windows)]
-        let Some(capture) = crate::pointer_capture::PointerCapture::acquire(w, cx, |p, _, cx| {
-            p.scrub = None;
-            cx.notify();
-        }) else {
+        let Some(capture) =
+            crate::ui::pointer_capture::PointerCapture::acquire(w, cx, |p, _, cx| {
+                p.scrub = None;
+                cx.notify();
+            })
+        else {
             return false;
         };
         let camera = match self.presented_timeline() {
@@ -1218,7 +1220,7 @@ fn strip_surface(
     segment: &library_core::timeline::Segment,
     viewport: waveform::Viewport,
     zoomed: bool,
-    m: &crate::theme::Materials,
+    m: &crate::ui::theme::Materials,
 ) -> Surface {
     let deep = zoomed
         && viewport.span < f64::from(segment.source.rate) * waveform::analysis::DETAIL_SECONDS;
@@ -1231,7 +1233,7 @@ fn strip_surface(
         rate: segment.source.rate,
         playable: segment.frames.clone(),
         viewport,
-        background: crate::theme::display_code(m.transport),
+        background: crate::ui::theme::display_code(m.transport),
         light: m.light,
         intensity: 1.0,
         translucent: m.transport.a < 1.,

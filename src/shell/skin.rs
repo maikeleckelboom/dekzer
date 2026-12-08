@@ -10,7 +10,7 @@ use super::{
 use crate::{
     panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
     table::DraggedTracks,
-    theme::materials,
+    ui::theme::materials,
 };
 use gpui_kit::{
     assets::IconName,
@@ -283,7 +283,7 @@ impl SkinState {
         self.extents
             .borrow()
             .get(&node)
-            .map(|(_, w)| f32::from(*w) - crate::theme::size::INSET)
+            .map(|(_, w)| f32::from(*w) - crate::ui::theme::size::INSET)
     }
     /// An item dragged over `panel`'s tab: open the tab once it rests there.
     /// Hovering alone never changes anything but which tab is shown.
@@ -336,7 +336,7 @@ impl DockAreaRenderer for Skin {
             let content = pane.read(cx).ty.content_floor();
             size(
                 px(content.width),
-                px(content.height + crate::theme::metrics().header),
+                px(content.height + crate::ui::theme::metrics().header),
             )
         } else {
             self.inner.panel_min_size(panel, cx)
@@ -475,7 +475,7 @@ impl TabGroupRenderer for Tabs {
         }
         let m = *materials(cx);
         let node = group.node();
-        let header = px(crate::theme::metrics().header);
+        let header = px(crate::ui::theme::metrics().header);
         let caption = self.state.caption(node);
         let (lead, trail) = self.state.reserves(Corner::Pane(node), window);
         // A panel rests on the same surface wherever it is placed.
@@ -771,7 +771,7 @@ impl TabGroupRenderer for Tabs {
     ) -> Option<AnyElement> {
         let m = materials(cx);
         let to = indicator.to();
-        let inset = px(crate::theme::size::PREVIEW_INSET);
+        let inset = px(crate::ui::theme::size::PREVIEW_INSET);
         Some(
             div()
                 .absolute()
@@ -947,7 +947,7 @@ fn drag_space(
                             .bottom(px(TAB_FILL_INSET))
                             .left_0()
                             .right_0()
-                            .rounded(px(crate::theme::size::radius()))
+                            .rounded(px(crate::ui::theme::size::radius()))
                             .invisible()
                             .bg(m.hover)
                             .group_hover(grip_group(node), |d| d.visible()),
@@ -955,14 +955,14 @@ fn drag_space(
                     .child(
                         div().flex().when(!hovered, |d| d.opacity(0.)).child(
                             Icon::new(IconName::GripVertical)
-                                .size(px(crate::theme::size::ICON_SMALL))
+                                .size(px(crate::ui::theme::size::ICON_SMALL))
                                 .text_color(m.text_faint),
                         ),
                     )
                     .group(grip_group(node))
                     .tooltip({
                         let label = label.clone();
-                        crate::tooltips::text(format!("Move {label}"))
+                        crate::ui::tooltips::text(format!("Move {label}"))
                     })
             })
             .when_some(
@@ -974,7 +974,7 @@ fn drag_space(
                         .track_focus(focus)
                         .tab_index(0)
                         .tab_stop(true)
-                        .rounded(px(crate::theme::size::radius()))
+                        .rounded(px(crate::ui::theme::size::radius()))
                         .focus_visible(|d| d.bg(m.focus_line().opacity(0.18)))
                         .on_key_down(|e, w, cx| {
                             if matches!(e.keystroke.key.as_str(), "space" | "enter") {
@@ -1012,7 +1012,7 @@ fn pane_header(
 ) -> AnyElement {
     let m = *materials(cx);
     let node = group.node();
-    let header = px(crate::theme::metrics().header);
+    let header = px(crate::ui::theme::metrics().header);
     let caption = state.caption(node);
     let (lead, trail) = state.reserves(Corner::Pane(node), window);
     let surface = m.canvas;
@@ -1073,7 +1073,7 @@ fn pane_header(
         // content was laid out with the last decision, so a change shows
         // from the next frame.
         let crowded = !names_itself || lead + trail > px(0.);
-        let readable = tabs::tab_width(px(3. * crate::theme::size::text()), px);
+        let readable = tabs::tab_width(px(3. * crate::ui::theme::size::text()), px);
         let below = !names_itself && lead + trail > px(0.) && width < natural && width < readable;
         let wanted = below || (controls.is_some() && room < needed && crowded);
         let own_row = state.controls_own_row(node);
@@ -1183,7 +1183,7 @@ fn controls_row(
     let inset = if pane.read(cx).content.names_itself() {
         0.
     } else {
-        crate::theme::size::INSET
+        crate::ui::theme::size::INSET
     };
     let controls = panel_controls(pane, context, window, cx);
     if name.is_none() && controls.is_none() {
@@ -1208,7 +1208,7 @@ fn controls_row(
     Some(
         h_flex()
             .w_full()
-            .h(px(crate::theme::metrics().header))
+            .h(px(crate::ui::theme::metrics().header))
             .flex_shrink_0()
             .when(name.is_none(), |d| d.pl(px(inset)))
             .items_center()
@@ -1256,7 +1256,7 @@ fn empty_dock(
         .child(
             h_flex()
                 .w_full()
-                .h(px(crate::theme::metrics().header))
+                .h(px(crate::ui::theme::metrics().header))
                 .flex_shrink_0()
                 .window_control_area(WindowControlArea::Drag)
                 .child(div().w(lead).flex_shrink_0())
@@ -1269,11 +1269,11 @@ fn empty_dock(
                 .items_center()
                 .justify_center()
                 .gap(px(12.))
-                .px(px(crate::theme::size::INSET))
+                .px(px(crate::ui::theme::size::INSET))
                 .child(
                     div()
                         .text_center()
-                        .text_size(px(crate::theme::size::text_small()))
+                        .text_size(px(crate::ui::theme::size::text_small()))
                         .text_color(m.text_muted)
                         .child(format!("Nothing is in the {name} dock")),
                 )
@@ -1411,7 +1411,7 @@ fn tab(
     let compact = compact_width.is_some();
     // Keep at least three ems for the name when the strip compresses a tab.
     let fits_close = compact_width
-        .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::theme::size::text()), px));
+        .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::ui::theme::size::text()), px));
     let label_element = match renaming {
         Some(input) => {
             let pane = pane.clone();
@@ -1462,7 +1462,7 @@ fn tab(
         // the recess with a quieter label, and the pointer shows an inset
         // fill within it rather than lifting the whole block. As a pane's
         // identity it already rests on its panel's surface.
-        .h(px(crate::theme::metrics().header))
+        .h(px(crate::ui::theme::metrics().header))
         .w(width)
         .min_w_0()
         .pl(px(TAB_X))
@@ -1472,9 +1472,9 @@ fn tab(
         // Reserved for the keyboard focus outline.
         .border_1()
         .border_color(transparent_black())
-        .when(strip, |d| d.rounded_t(px(crate::theme::size::radius())))
+        .when(strip, |d| d.rounded_t(px(crate::ui::theme::size::radius())))
         .items_center()
-        .text_size(px(crate::theme::size::text()))
+        .text_size(px(crate::ui::theme::size::text()))
         .font_weight(FontWeight::MEDIUM)
         // Three distinct steps: the panel in use, the panel each other pane
         // shows, and the panels waiting behind them. The browser that
@@ -1496,7 +1496,7 @@ fn tab(
                     .bottom(px(TAB_FILL_INSET))
                     .left(px(TAB_FILL_INSET / 2.))
                     .right(px(TAB_FILL_INSET / 2.))
-                    .rounded(px(crate::theme::size::radius()))
+                    .rounded(px(crate::ui::theme::size::radius()))
                     .invisible()
                     .bg(m.hover)
                     .group_hover(hover_group.clone(), |d| d.visible()),
@@ -1516,7 +1516,7 @@ fn tab(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px((crate::theme::size::radius() - 2.).max(0.)))
+                    .rounded(px((crate::ui::theme::size::radius() - 2.).max(0.)))
                     .hover(|d| d.bg(m.control_hover))
                     // Shown only while the pointer is over the tab, always in
                     // the same place. Its space stays reserved, so the label
@@ -1528,7 +1528,7 @@ fn tab(
                             .size(px(12.))
                             .text_color(m.text_faint),
                     )
-                    .tooltip(crate::tooltips::text("Close"))
+                    .tooltip(crate::ui::tooltips::text("Close"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, w, cx| {
                         cx.stop_propagation();
@@ -1538,7 +1538,7 @@ fn tab(
         })
         .when(long || compact, |d| {
             let tip = label.clone();
-            d.tooltip(crate::tooltips::text(tip))
+            d.tooltip(crate::ui::tooltips::text(tip))
         })
         .on_click(move |_, w, cx| {
             select.select_tab(ix, w, cx);
@@ -1610,7 +1610,7 @@ impl Render for TabPreview {
             .bg(m.overlay)
             .border_1()
             .border_color(m.control_line)
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .text_color(m.text)
             .opacity(0.9)
             .child(div().truncate().child(self.label.clone()))

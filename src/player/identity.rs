@@ -17,9 +17,9 @@ impl Player {
                 .size(px(art_size))
                 .flex_shrink_0()
                 .overflow_hidden()
-                .rounded(px(crate::theme::size::radius()))
+                .rounded(px(crate::ui::theme::size::radius()))
                 .child(img(cover.clone()).size_full().object_fit(ObjectFit::Cover)),
-            None => crate::artwork::absent_cover(art_size, crate::theme::size::radius(), cx),
+            None => crate::artwork::absent_cover(art_size, crate::ui::theme::size::radius(), cx),
         };
 
         use crate::browser::Destination;
@@ -59,7 +59,7 @@ impl Player {
                     .key_context("PanelIconButton")
                     .focus_visible(|d| d.border_1().border_color(m.accent))
                     .cursor_pointer()
-                    .tooltip(crate::tooltips::text(label))
+                    .tooltip(crate::ui::tooltips::text(label))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(PlayerEvent::ShowArtwork { full_window: false });
                     }))
@@ -164,13 +164,13 @@ impl Player {
             .as_ref()
             .map(|n| n.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
-        let (text, fit) = crate::tooltips::fitted(title.clone());
+        let (text, fit) = crate::ui::tooltips::fitted(title.clone());
         let title = div()
             .id("now-playing-title")
             .min_w_0()
             .mr(px(4.))
             .truncate()
-            .text_size(px(crate::theme::size::title()))
+            .text_size(px(crate::ui::theme::size::title()))
             .line_height(relative(1.25))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(m.text)
@@ -183,7 +183,7 @@ impl Player {
                     .cursor_pointer()
                     .hover(|d| d.underline())
                     .focus_visible(|d| d.underline().text_color(m.accent))
-                    .tooltip(crate::tooltips::command_on(fit, "Go to Playing Track"))
+                    .tooltip(crate::ui::tooltips::command_on(fit, "Go to Playing Track"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PlayerEvent::Locate(
                             track.clone(),
@@ -213,7 +213,7 @@ impl Player {
         let subtitle = h_flex()
             .min_w_0()
             .items_center()
-            .text_size(px(crate::theme::size::text_small()))
+            .text_size(px(crate::ui::theme::size::text_small()))
             .line_height(px(geometry.clock_line))
             .text_color(if s.error.is_some() {
                 m.danger
@@ -233,21 +233,21 @@ impl Player {
             let format = (artist.is_none() && release.is_none())
                 .then(|| s.track.as_ref().map(|t| t.format()))
                 .flatten();
-            let text_size = px(crate::theme::size::text_small());
+            let text_size = px(crate::ui::theme::size::text_small());
             let credit = artist.or(format).map(|name| {
-                let width = crate::theme::label_width(name.clone().into(), text_size, window);
-                let (text, fit) = crate::tooltips::fitted(name);
+                let width = crate::ui::theme::label_width(name.clone().into(), text_size, window);
+                let (text, fit) = crate::ui::tooltips::fitted(name);
                 let credit = div()
                     .id("playing-credit")
                     .min_w_0()
                     .truncate()
                     .child(text)
-                    .tooltip(crate::tooltips::when_truncated(fit));
+                    .tooltip(crate::ui::tooltips::when_truncated(fit));
                 (credit, width)
             });
             let link = release.clone().zip(s.track.clone()).map(|(name, track)| {
-                let width = crate::theme::label_width(name.clone().into(), text_size, window);
-                let (text, fit) = crate::tooltips::fitted(name.clone());
+                let width = crate::ui::theme::label_width(name.clone().into(), text_size, window);
+                let (text, fit) = crate::ui::tooltips::fitted(name.clone());
                 let link = div()
                     .id("playing-release")
                     .role(Role::Link)
@@ -260,7 +260,7 @@ impl Player {
                     .cursor_pointer()
                     .hover(|d| d.underline().text_color(m.text_muted))
                     .focus_visible(|d| d.underline().text_color(m.accent))
-                    .tooltip(crate::tooltips::command_on(fit, "Go to Release"))
+                    .tooltip(crate::ui::tooltips::command_on(fit, "Go to Release"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PlayerEvent::Locate(
                             track.clone(),
@@ -277,8 +277,8 @@ impl Player {
             // menu's Go to Release, rather than leaving two fragments. The
             // separator leads the release and steps aside with it.
             let separated = credit.is_some();
-            let gap = px(crate::facts::separator_width(
-                crate::theme::size::text_small(),
+            let gap = px(crate::ui::facts::separator_width(
+                crate::ui::theme::size::text_small(),
             ));
             let floor = text_size * 6.;
             container_query(move |size, _, _| {
@@ -296,7 +296,9 @@ impl Player {
                     })
                     .when_some(link.filter(|_| show_link), |row, (link, _)| {
                         row.when(separated, |row| {
-                            row.child(crate::facts::separator(crate::theme::size::text_small()))
+                            row.child(crate::ui::facts::separator(
+                                crate::ui::theme::size::text_small(),
+                            ))
                         })
                         .child(link)
                     })
@@ -320,7 +322,7 @@ impl Player {
                 .size(px(IDENTITY_ACTION))
                 .icon(if liked {
                     Icon::default()
-                        .path(crate::assets::HEART_FILL)
+                        .path(crate::ui::assets::HEART_FILL)
                         .size(px(16.))
                         .text_color(m.accent)
                 } else {

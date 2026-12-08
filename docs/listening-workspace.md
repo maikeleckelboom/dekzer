@@ -91,7 +91,7 @@ Dekzer registers with the System Media Transport Controls. The Windows media ove
 
 Dekzer Dark is a neutral graphite theme: the window chrome and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
 
-The theme lives in `src/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
+The theme lives in `src/ui/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
 
 ## Playback and analysis
 

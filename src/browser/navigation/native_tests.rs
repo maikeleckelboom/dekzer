@@ -37,10 +37,10 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
     let completed = Rc::new(Cell::new(false));
     let finished = completed.clone();
     gpui_kit::application()
-        .with_assets(crate::assets::Assets)
+        .with_assets(crate::ui::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            crate::theme::install(crate::theme::Appearance::Dark, cx);
+            crate::ui::theme::install(crate::ui::theme::Appearance::Dark, cx);
             let (window, _) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| EmptyView))
                     .unwrap();

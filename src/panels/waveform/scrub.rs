@@ -15,7 +15,7 @@ pub(super) struct Press {
     at: Instant,
     gesture: Arc<Gesture>,
     #[cfg(windows)]
-    capture: crate::pointer_capture::PointerCapture,
+    capture: crate::ui::pointer_capture::PointerCapture,
 }
 
 impl Press {
@@ -119,11 +119,13 @@ impl Waveform {
             let (anchor, was_playing) = (shown.anchor.clone(), track.playing);
             let frames_per_pixel = shown.viewport.span / width;
             #[cfg(windows)]
-            let Some(capture) =
-                crate::pointer_capture::PointerCapture::acquire(window, cx, |deck, window, cx| {
+            let Some(capture) = crate::ui::pointer_capture::PointerCapture::acquire(
+                window,
+                cx,
+                |deck, window, cx| {
                     deck.cancel_press(window, cx);
-                })
-            else {
+                },
+            ) else {
                 return;
             };
             // Hold at once, anchored to the playing frame rather than the

@@ -4,7 +4,7 @@ use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     overview::{self, Surface, Texture, Viewport},
     player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
-    theme::materials,
+    ui::theme::materials,
     waveform_detail::{Coverage, View},
 };
 use audio_core::{PlaybackIdentity, WaveSeekAnchor};
@@ -415,7 +415,7 @@ struct Waveform {
     zoom_label: Option<Task<()>>,
     #[cfg(all(windows, feature = "qualification"))]
     zoom_center: Rc<Cell<Option<Point<Pixels>>>>,
-    span_control: Entity<crate::drag_value::State>,
+    span_control: Entity<crate::ui::drag_value::State>,
     /// The recording the span control's entry was opened for: an entry
     /// left open while another loads closes unapplied.
     span_subject: Option<(Arc<Source>, u64)>,
@@ -518,7 +518,7 @@ impl Waveform {
             zoom_label: None,
             #[cfg(all(windows, feature = "qualification"))]
             zoom_center: Default::default(),
-            span_control: cx.new(crate::drag_value::State::new),
+            span_control: cx.new(crate::ui::drag_value::State::new),
             span_subject: None,
             press: None,
         }
@@ -676,7 +676,7 @@ impl Waveform {
                 ..viewport
             },
             playable: reach,
-            background: crate::theme::display_code(m.canvas),
+            background: crate::ui::theme::display_code(m.canvas),
             light: m.light,
             intensity: 1.0,
             translucent: m.canvas.a < 1.,
@@ -965,10 +965,10 @@ impl Waveform {
                 // Detail work has a place of its own beside the span, so
                 // nothing in the header moves when it starts or ends.
                 .child(match working {
-                    Some(label) => crate::activity::Activity::running("waveform-detail", label)
+                    Some(label) => crate::ui::activity::Activity::running("waveform-detail", label)
                         .into_any_element(),
                     None => div()
-                        .size(px(crate::activity::SIZE))
+                        .size(px(crate::ui::activity::SIZE))
                         .flex_shrink_0()
                         .into_any_element(),
                 })

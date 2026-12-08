@@ -8,7 +8,7 @@
 //! shows its keys as keycaps through Kit's `tooltip_with_action`. A
 //! tooltip with two kinds of content stacks them, the subject first, rather
 //! than joining them with a separator.
-use crate::theme::{materials, size};
+use crate::ui::theme::{materials, size};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
@@ -128,7 +128,7 @@ impl Render for Reveal {
         let frame = pad.x * 2. + px(2.);
         let widest = match self.0.region.get() {
             Some(region) => {
-                let natural = crate::theme::shaped_width(
+                let natural = crate::ui::theme::shaped_width(
                     self.0.full.clone(),
                     font_size,
                     font.clone(),

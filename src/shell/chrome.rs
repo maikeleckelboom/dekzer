@@ -14,21 +14,21 @@ const CLUSTER_GAP: f32 = 2.;
 
 /// The leading corner: the application menu and the left dock.
 pub(super) fn leading_width() -> f32 {
-    let m = crate::theme::metrics();
+    let m = crate::ui::theme::metrics();
     2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP
 }
 
 /// The trailing corner: Library search, the right dock and the caption
 /// buttons.
 pub(super) fn trailing_width() -> f32 {
-    let m = crate::theme::metrics();
+    let m = crate::ui::theme::metrics();
     2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP + 3. * CAPTION_BUTTON
 }
 
 /// The leading corner while a destination such as Settings replaces the
 /// workspace: the application menu alone.
 pub(super) fn destination_leading_width() -> f32 {
-    2. * CLUSTER_INSET + crate::theme::metrics().icon_button
+    2. * CLUSTER_INSET + crate::ui::theme::metrics().icon_button
 }
 
 /// The trailing corner while a destination replaces the workspace: the
@@ -132,7 +132,7 @@ impl Shell {
             .absolute()
             .top_0()
             .left_0()
-            .h(px(crate::theme::metrics().header))
+            .h(px(crate::ui::theme::metrics().header))
             .px(px(CLUSTER_INSET))
             .gap(px(CLUSTER_GAP))
             .items_center()
@@ -156,7 +156,7 @@ impl Shell {
             .absolute()
             .top_0()
             .right_0()
-            .h(px(crate::theme::metrics().header))
+            .h(px(crate::ui::theme::metrics().header))
             .items_center()
             .occlude()
             .when(self.settings.is_none(), |corner| {
@@ -168,11 +168,11 @@ impl Shell {
                         .child(
                             Button::new("library-search")
                                 .ghost()
-                                .size(px(crate::theme::metrics().icon_button))
+                                .size(px(crate::ui::theme::metrics().icon_button))
                                 .toggled(searching)
                                 .icon(
                                     Icon::new(IconName::Search)
-                                        .size(px(crate::theme::size::ICON))
+                                        .size(px(crate::ui::theme::size::ICON))
                                         .text_color(if searching { m.text } else { m.text_muted }),
                                 )
                                 .accessibility_label("Search Library")
@@ -266,5 +266,5 @@ fn caption_button(
         })
         .active(|d| d.bg(pressed))
         .window_control_area(area)
-        .child(Icon::new(icon).size(px(crate::theme::size::ICON)))
+        .child(Icon::new(icon).size(px(crate::ui::theme::size::ICON)))
 }

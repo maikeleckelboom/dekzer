@@ -3,7 +3,7 @@
 //! buffers or playback commands.
 //!
 //! It reads the rendered master program after gain, clamp and output mapping.
-use crate::theme::{Materials, materials};
+use crate::ui::theme::{Materials, materials};
 use audio_core::levels::{Levels, dbfs};
 use audio_core::signal::{LevelReader, SignalMonitor};
 use gpui_kit::{component::v_flex, prelude::*, *};

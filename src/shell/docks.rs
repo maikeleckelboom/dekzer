@@ -163,10 +163,10 @@ impl Shell {
         Button::new(id)
             .ghost()
             .toggled(shown)
-            .size(px(crate::theme::metrics().icon_button))
+            .size(px(crate::ui::theme::metrics().icon_button))
             .icon(
                 Icon::new(icon)
-                    .size(px(crate::theme::size::ICON))
+                    .size(px(crate::ui::theme::size::ICON))
                     .text_color(if shown { m.text } else { m.text_muted }),
             )
             .tooltip_with_action(label.clone(), action, Some("Dekzer"))

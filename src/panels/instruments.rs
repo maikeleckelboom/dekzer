@@ -5,7 +5,7 @@ use crate::{
     instruments::spectrum_worker::{Delivery, Request, Subscription as Feed},
     instruments::stereo_field as field,
     player::{Player, PlayerEvent},
-    theme::materials,
+    ui::theme::materials,
 };
 use gpui_kit::{
     assets::IconName,

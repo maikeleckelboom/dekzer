@@ -20,7 +20,7 @@ pub struct WindowPrefs {
     pub close_to_tray: bool,
 }
 
-pub use crate::theme::AppearancePrefs;
+pub use crate::ui::theme::AppearancePrefs;
 
 /// Workspace preferences and panel placement beyond the dock geometry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

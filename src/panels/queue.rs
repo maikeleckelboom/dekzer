@@ -9,7 +9,7 @@
 use super::{Panel, PanelContent, PanelType, Services};
 use crate::{
     player::{Player, PlayerEvent, reveal_items},
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use audio_core::Command;
 use audio_core::queue::{Entry, OccurrenceId, Queue, Repeat};
@@ -290,11 +290,11 @@ impl Entries {
         // the length. A narrow one gives the title the whole line and sets the
         // artist beneath it, so neither shrinks to a sliver.
         let stacked = !self.wide.get();
-        let metrics = crate::theme::metrics();
+        let metrics = crate::ui::theme::metrics();
         let length = div()
             .flex_shrink_0()
             .text_size(px(size::text_small()))
-            .font_features(crate::theme::number_features())
+            .font_features(crate::ui::theme::number_features())
             .text_color(m.text_faint)
             .child(duration);
         let row = h_flex()
@@ -428,7 +428,7 @@ impl Render for Entries {
                 .child(Icon::new(icon).size(px(26.)).text_color(m.text_faint))
                 .child(
                     div()
-                        .text_size(px(crate::theme::size::text()))
+                        .text_size(px(crate::ui::theme::size::text()))
                         .text_color(m.text_muted)
                         .child(text),
                 )

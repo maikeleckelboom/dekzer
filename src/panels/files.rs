@@ -9,14 +9,14 @@ use super::{
     Destination, PanelContent, PanelType, Router, Services,
     nav::{DraggedFolder, INDENT},
 };
-use crate::disclosure::{Disclosure, VirtualFocus};
+use crate::ui::disclosure::{Disclosure, VirtualFocus};
 
 use crate::{
-    assets::FileIcon,
     catalog::Catalog,
     folders::{ExpansionChanged, Folders},
     places::{Known, Origin, Places, PlacesState},
-    theme::materials,
+    ui::assets::FileIcon,
+    ui::theme::materials,
 };
 use gpui_kit::{
     assets::IconName,
@@ -464,7 +464,7 @@ impl FilesPanel {
             let id = entry.item().id.clone();
             let row_id = ElementId::Name(id.clone());
             let Some((root, path)) = folders.read(cx).entry(&id) else {
-                return ListItem::new(row_id).h(px(crate::theme::metrics().row));
+                return ListItem::new(row_id).h(px(crate::ui::theme::metrics().row));
             };
             let place = (depth == 0)
                 .then(|| places.iter().position(|p| same_path(&p.path, &root)))
@@ -497,11 +497,11 @@ impl FilesPanel {
             let content = h_flex()
                 .id("location-row")
                 .w_full()
-                .h(px(crate::theme::metrics().row))
+                .h(px(crate::ui::theme::metrics().row))
                 .gap(px(4.))
                 .min_w_0()
                 .items_center()
-                .text_size(px(crate::theme::size::text()))
+                .text_size(px(crate::ui::theme::size::text()))
                 .text_color(if selected {
                     m.text
                 } else if temporary {
@@ -512,7 +512,7 @@ impl FilesPanel {
                 .pl(px(10. + depth as f32 * INDENT))
                 .pr(px(14.))
                 // As in Library, the selected folder takes a neutral fill.
-                .rounded(px(crate::theme::size::radius()))
+                .rounded(px(crate::ui::theme::size::radius()))
                 .when(selected, |d| d.bg(m.control))
                 .when(!available, |d| d.opacity(0.45))
                 .child(expander)
@@ -585,10 +585,10 @@ impl FilesPanel {
                     .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                     .on_click(open)
                     .when(!available, |d| {
-                        d.tooltip(crate::tooltips::text("Not available"))
+                        d.tooltip(crate::ui::tooltips::text("Not available"))
                     })
                     .when(temporary, |d| {
-                        d.tooltip(crate::tooltips::text("Not in Places"))
+                        d.tooltip(crate::ui::tooltips::text("Not in Places"))
                     })
                     .when(available && !temporary, |d| {
                         d.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -621,7 +621,7 @@ impl FilesPanel {
                     })
             };
             ListItem::new(row_id)
-                .h(px(crate::theme::metrics().row))
+                .h(px(crate::ui::theme::metrics().row))
                 .p_0()
                 .rounded_none()
                 .child(content)

@@ -4,7 +4,7 @@ use super::{
     Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, symbol_icon, tile,
     tint_color,
 };
-use crate::theme::{Materials, materials};
+use crate::ui::theme::{Materials, materials};
 use gpui_kit::{
     component::{
         Icon, Selectable, Sizable, WindowExt,
@@ -231,7 +231,7 @@ impl Render for Editor {
                         cx.listener(move |e, _, _, cx| choose(e, cx)),
                     ))
                     .when(importing, |row| {
-                        row.child(crate::activity::Activity::running(
+                        row.child(crate::ui::activity::Activity::running(
                             "artwork-import",
                             "Preparing image",
                         ))
@@ -240,7 +240,7 @@ impl Render for Editor {
         };
         v_flex()
             .gap(px(16.))
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .child(
                 h_flex().gap(px(16.)).items_center().child(preview).child(
                     v_flex()
@@ -256,7 +256,7 @@ impl Render for Editor {
                         )
                         .child(
                             div()
-                                .text_size(px(crate::theme::size::text_small()))
+                                .text_size(px(crate::ui::theme::size::text_small()))
                                 .text_color(m.text_muted)
                                 .child(self.describe(&identity, cx)),
                         ),

@@ -6,7 +6,7 @@ use crate::{
     instruments::spectrum::*,
     instruments::spectrum_worker,
     player::{Player, PlayerEvent},
-    theme::materials,
+    ui::theme::materials,
 };
 use gpui_kit::{
     assets::IconName,

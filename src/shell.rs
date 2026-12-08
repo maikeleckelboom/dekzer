@@ -31,7 +31,7 @@ use crate::{
     profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     system::{System, SystemEvent},
     table::Layouts,
-    theme::materials,
+    ui::theme::materials,
 };
 use audio_core::{Command, OutputPolicy, Transport};
 use gpui_kit::assets::IconName;
@@ -318,10 +318,10 @@ impl Shell {
                 Some("Workspace storage is unavailable.".into()),
             ),
         };
-        crate::theme::apply_requested(saved.appearance, cx);
-        crate::theme::sync_window(window, cx);
+        crate::ui::theme::apply_requested(saved.appearance, cx);
+        crate::ui::theme::sync_window(window, cx);
         cx.observe_window_appearance(window, |_, _, cx| {
-            crate::theme::apply_requested(crate::theme::requested(cx), cx);
+            crate::ui::theme::apply_requested(crate::ui::theme::requested(cx), cx);
         })
         .detach();
         let volume = saved.volume.clamp(0., 1.);
@@ -1511,7 +1511,7 @@ impl Shell {
                 position: p.status.position,
             }),
             window: self.prefs,
-            appearance: crate::theme::requested(cx),
+            appearance: crate::ui::theme::requested(cx),
             collection: router.template.prefs.clone(),
             expanded: files.expanded(cx),
             identities: crate::artwork::identity::authority(cx)
@@ -1654,7 +1654,7 @@ impl Shell {
         match e {
             #[cfg(windows)]
             SystemEvent::AnimationPreferenceChanged => {
-                crate::theme::apply_requested(crate::theme::requested(cx), cx)
+                crate::ui::theme::apply_requested(crate::ui::theme::requested(cx), cx)
             }
             SystemEvent::TrayUnavailable => {
                 if self.hidden_to_tray {
@@ -1840,10 +1840,10 @@ impl Shell {
         let can_reopen = !self.closed.is_empty();
         Button::new("application-menu")
             .ghost()
-            .size(px(crate::theme::metrics().icon_button))
+            .size(px(crate::ui::theme::metrics().icon_button))
             .icon(
                 Icon::new(IconName::Menu)
-                    .size(px(crate::theme::size::ICON))
+                    .size(px(crate::ui::theme::size::ICON))
                     .text_color(materials(cx).text_muted),
             )
             .accessibility_label("Dekzer menu")
@@ -2008,7 +2008,7 @@ impl Render for Shell {
                 .child("Saving changes…")
                 .into_any_element();
         }
-        crate::theme::sync_window(window, cx);
+        crate::ui::theme::sync_window(window, cx);
         let full_results = self.search_visible && self.search.read(cx).full_results();
         let covered = full_results || self.settings.is_some();
         if self.dock_covered != covered {
@@ -2048,7 +2048,7 @@ impl Render for Shell {
                 m.canvas
             })
             .text_color(m.text)
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .on_action(|_: &UndoEdit, w, cx| {
                 crate::editing::travel(library_core::store::Direction::Undo, w, cx)
             })
@@ -2266,7 +2266,7 @@ impl Render for Shell {
                                     .child(
                                         div()
                                             .w_full()
-                                            .h(px(crate::theme::metrics().header))
+                                            .h(px(crate::ui::theme::metrics().header))
                                             .flex_shrink_0()
                                             .bg(m.chrome)
                                             .window_control_area(WindowControlArea::Drag),

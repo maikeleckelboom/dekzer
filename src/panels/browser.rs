@@ -11,7 +11,7 @@ use crate::{
     location::LocationBar,
     player::Player,
     table::{Layouts, queue_targets},
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use audio_core::Command;
 use gpui_kit::{
@@ -520,11 +520,11 @@ fn browser_menu(
 
 /// What the browser is doing, when it is worth showing: a slow folder scan or
 /// a collection being indexed.
-fn activity(b: &Browser, cx: &App) -> Option<crate::activity::Activity> {
+fn activity(b: &Browser, cx: &App) -> Option<crate::ui::activity::Activity> {
     let catalog = b.catalog.read(cx);
     if b.busy && b.slow {
         let n = b.count;
-        return Some(crate::activity::Activity::running(
+        return Some(crate::ui::activity::Activity::running(
             "browser-activity",
             format!("Scanning · {n} {}", if n == 1 { "track" } else { "tracks" }),
         ));
@@ -642,7 +642,7 @@ impl ViewSelection {
         // The medium Kit button uses 1-rem icon and caret slots and two
         // half-rem gaps. Allow for the button border and layout rounding
         // on both sides of the measured label.
-        crate::theme::label_width(self.label.into(), px(size::text_small()), window)
+        crate::ui::theme::label_width(self.label.into(), px(size::text_small()), window)
             + window.rem_size() * 3.
             + px(2. * (PICKER_PADDING + 2.))
     }
@@ -762,7 +762,7 @@ impl ToolbarLayout {
     /// `picker` is the view picker's full width, when the destination
     /// offers one.
     fn new(width: Pixels, picker: Option<Pixels>) -> Self {
-        Self::fit(width, picker, crate::theme::metrics().icon_button)
+        Self::fit(width, picker, crate::ui::theme::metrics().icon_button)
     }
 
     /// The layout at a density whose icon buttons are `icon_button` wide.
@@ -778,7 +778,7 @@ impl ToolbarLayout {
 
     /// The controls to the right of the breadcrumb.
     fn controls(self) -> Pixels {
-        px(2. * crate::theme::metrics().icon_button + CONTROL_GAP)
+        px(2. * crate::ui::theme::metrics().icon_button + CONTROL_GAP)
             + self
                 .picker
                 .map_or(px(0.), |picker| picker + px(CONTROL_GAP))
@@ -846,7 +846,9 @@ impl Browser {
             .clone();
         let activity = activity(self, cx)
             .filter(|_| self.listed_rows(cx) > 0)
-            .filter(|_| free.get() - leading >= px(crate::activity::SIZE + 2. * ACTIVITY_INSET));
+            .filter(|_| {
+                free.get() - leading >= px(crate::ui::activity::SIZE + 2. * ACTIVITY_INSET)
+            });
         if let Some(address) = self.address.as_ref().and_then(WeakEntity::upgrade) {
             address.update(cx, |bar, cx| bar.set_width(layout.address, cx));
         }
@@ -1039,7 +1041,7 @@ impl Browser {
             h_flex()
                 .id("browser-filter")
                 .w_full()
-                .h(px(crate::theme::metrics().header))
+                .h(px(crate::ui::theme::metrics().header))
                 .flex_shrink_0()
                 .pl(px(size::INSET))
                 .pr(px(BAR_INSET))
@@ -1051,7 +1053,7 @@ impl Browser {
                 .when_some(scope, |d, (scope, limit)| {
                     d.tooltip(move |w, cx| {
                         gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                            crate::tooltips::stacked(scope, limit, cx)
+                            crate::ui::tooltips::stacked(scope, limit, cx)
                         })
                         .build(w, cx)
                     })
@@ -1119,7 +1121,7 @@ fn play_action(
     id: &'static str,
     label: &'static str,
     compact: bool,
-    m: &crate::theme::Materials,
+    m: &crate::ui::theme::Materials,
     on_play: Option<Play>,
 ) -> Stateful<Div> {
     let enabled = on_play.is_some();
@@ -1133,7 +1135,7 @@ fn play_action(
         .h(px(if compact {
             28.
         } else {
-            crate::theme::metrics().control + 2.
+            crate::ui::theme::metrics().control + 2.
         }))
         .pl(px(size::INSET))
         .pr(px(size::INSET + 2.))
@@ -1152,7 +1154,7 @@ fn play_action(
         })
         .child(
             Icon::default()
-                .path(crate::assets::PLAY_FILL)
+                .path(crate::ui::assets::PLAY_FILL)
                 .size(px(size::ICON_SMALL))
                 .text_color(m.text),
         )
@@ -1188,7 +1190,7 @@ impl Browser {
             PLAYLIST_ART
         };
         let holds = if playlist.entries == 0 {
-            crate::facts::Facts::new(["Empty".to_owned()])
+            crate::ui::facts::Facts::new(["Empty".to_owned()])
         } else {
             crate::collection::Disc::extent(
                 1,
@@ -1225,7 +1227,7 @@ impl Browser {
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
             .when(!compact, |d| d.shadow_md())
-            .tooltip(crate::tooltips::text("Appearance…"))
+            .tooltip(crate::ui::tooltips::text("Appearance…"))
             .on_click(move |_, w, cx| {
                 Editor::open(Subject::Playlist(id), editor_name.clone(), w, cx)
             })
@@ -1246,7 +1248,7 @@ impl Browser {
             .run()
             .text_size(px(detail_size))
             .text_color(if compact { m.text_muted } else { m.text_faint })
-            .font_features(crate::theme::number_features());
+            .font_features(crate::ui::theme::number_features());
         let header = if compact {
             h_flex()
                 .h(px(playlist_header_height(true)))
@@ -1356,7 +1358,7 @@ impl Browser {
         // A CD of a release says which one it is, and its authored title,
         // where the release counts its CDs, so the identity keeps its
         // height and the artwork its place across them.
-        let mut holds = crate::facts::Facts::default();
+        let mut holds = crate::ui::facts::Facts::default();
         if discs.len() == 1 && release.is_some() {
             holds.push(first.disc_label());
             if let Some(subtitle) = release.as_ref().map(|m| &m.subtitle) {
@@ -1446,9 +1448,9 @@ impl Browser {
                     .small()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(size::text()))
-                    .h(px(crate::theme::metrics().icon_button))
+                    .h(px(crate::ui::theme::metrics().icon_button))
                     .key_context("PanelIconButton")
-                    .icon(Icon::default().path(crate::assets::PLAY_FILL))
+                    .icon(Icon::default().path(crate::ui::assets::PLAY_FILL))
                     .label(action)
                     .on_click(play),
             )
@@ -1493,7 +1495,7 @@ impl Browser {
             .cursor_pointer()
             .on_click(open_artwork)
             .child(crate::table::cover_tile(edge, art, cx));
-        let credit = crate::facts::Facts::new(
+        let credit = crate::ui::facts::Facts::new(
             [
                 first.album_artist().map(str::to_owned),
                 year.map(|y| y.to_string()),
@@ -1523,7 +1525,7 @@ impl Browser {
             .text_size(px(size::label()))
             .line_height(px(16.))
             .text_color(m.text_faint)
-            .font_features(crate::theme::number_features());
+            .font_features(crate::ui::theme::number_features());
         // The CDs follow what the release is, so the scope stays in view
         // beside the tracks while they scroll, and leads them above.
         let navigator = navigator
@@ -1543,8 +1545,8 @@ impl Browser {
             // full width of the page, rather than crowding the title.
             let gap = size::INSET + size::GAP / 2.;
             let column = width - 2. * size::INSET - edge - gap;
-            let icon = crate::theme::metrics().icon_button;
-            let play = f32::from(crate::theme::label_width_weighted(
+            let icon = crate::ui::theme::metrics().icon_button;
+            let play = f32::from(crate::ui::theme::label_width_weighted(
                 action.into(),
                 px(size::text()),
                 FontWeight::SEMIBOLD,
@@ -1584,7 +1586,7 @@ impl Browser {
         // last choice. Above them, the space before a release's first CD
         // heading is the section break a later CD's heading brings.
         let bottom = if side {
-            crate::theme::metrics().section
+            crate::ui::theme::metrics().section
         } else if discs.len() > 1 {
             size::GAP / 2. + crate::table::LISTING_DIVIDER - crate::table::LISTING_FIRST_DIVIDER
         } else {
@@ -1616,7 +1618,7 @@ fn view_picker(
     selected: ViewSelection,
     width: Pixels,
     focus: &FocusHandle,
-    m: crate::theme::Materials,
+    m: crate::ui::theme::Materials,
 ) -> AnyElement {
     let browser = browser.clone();
     let ViewSelection {
@@ -1633,7 +1635,7 @@ fn view_picker(
     Button::new("browser-view")
         .ghost()
         .w(width)
-        .h(px(crate::theme::metrics().icon_button))
+        .h(px(crate::ui::theme::metrics().icon_button))
         .px(px(PICKER_PADDING))
         .justify_start()
         .icon(
@@ -1706,7 +1708,7 @@ impl Render for Browser {
                     .gap(px(8.))
                     .rounded(px(5.))
                     .bg(m.warning.opacity(0.08))
-                    .text_size(px(crate::theme::size::label()))
+                    .text_size(px(crate::ui::theme::size::label()))
                     .text_color(m.warning)
                     .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
                     .child(div().truncate().child(notice.clone())),
@@ -1780,7 +1782,7 @@ impl Render for Browser {
                         px(if identities {
                             0.
                         } else {
-                            crate::theme::metrics().heading
+                            crate::ui::theme::metrics().heading
                         }),
                         label,
                     ))
@@ -1852,11 +1854,11 @@ impl Render for Browser {
                 .key_context("MusicTracks")
                 .flex_1()
                 .min_h_0()
-                .text_size(px(crate::theme::size::text()))
+                .text_size(px(crate::ui::theme::size::text()))
                 .child(crate::table::browser_table(
                     &self.table,
                     row_height,
-                    px(crate::theme::metrics().heading),
+                    px(crate::ui::theme::metrics().heading),
                     "Track list",
                 ))
                 .children(focus_outline(focused, &m)),
@@ -1871,7 +1873,7 @@ fn keyboard_focus(handle: FocusHandle, window: &Window) -> bool {
 
 /// The shared keyboard-focus outline, drawn inside a table's viewport so it
 /// is never clipped and never moves the rows.
-fn focus_outline(focused: bool, m: &crate::theme::Materials) -> Option<Div> {
+fn focus_outline(focused: bool, m: &crate::ui::theme::Materials) -> Option<Div> {
     focused.then(|| {
         div()
             .absolute()
@@ -1887,7 +1889,7 @@ mod tests {
     use super::{ADDRESS_MIN, BrowserState, PICKER_MIN, ToolbarLayout, ViewMode, px};
     use crate::browser::Location;
     use crate::browser::{Route, SavedVisit};
-    use crate::theme::Density;
+    use crate::ui::theme::Density;
     use std::path::PathBuf;
 
     #[test]

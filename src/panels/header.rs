@@ -3,7 +3,7 @@
 //!
 //! The pane names the panel, so its controls never repeat that name. They
 //! summarize the panel's settings and hold the panel's own actions.
-use crate::theme::{Materials, size};
+use crate::ui::theme::{Materials, size};
 use gpui_kit::{
     component::{
         Selectable, Sizable,
@@ -116,7 +116,7 @@ impl HeaderContext {
 /// controls.
 pub fn panel_header() -> Div {
     h_flex()
-        .h(px(crate::theme::metrics().header))
+        .h(px(crate::ui::theme::metrics().header))
         .flex_shrink_0()
         .pl(px(size::INSET))
         .pr(px(size::INSET - 6.))
@@ -140,7 +140,7 @@ pub fn controls() -> Div {
 pub(super) fn icon_button(id: &'static str) -> Button {
     Button::new(id)
         .ghost()
-        .size(px(crate::theme::metrics().icon_button))
+        .size(px(crate::ui::theme::metrics().icon_button))
         .key_context("PanelIconButton")
 }
 

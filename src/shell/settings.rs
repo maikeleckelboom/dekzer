@@ -164,7 +164,7 @@ impl SettingsView {
     fn registry(&self, cx: &App) -> Registry {
         let mut registry = Registry::default();
         let shell = self.shell.clone();
-        crate::theme::preferences(&mut registry, cx, move |cx| {
+        crate::ui::theme::preferences(&mut registry, cx, move |cx| {
             let _ = shell.update(cx, |s, cx| s.schedule_save(cx));
         });
         crate::player::preferences(&self.player, &mut registry);
@@ -287,7 +287,7 @@ fn shortcut(title: &'static str, action: fn() -> Box<dyn Action>) -> SettingItem
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
-        let metrics = crate::theme::metrics();
+        let metrics = crate::ui::theme::metrics();
         let registry = self.registry(cx);
         let page = registry
             .sections()
@@ -316,7 +316,7 @@ impl Render for SettingsView {
                     .flex_shrink_0()
                     .pl(px(chrome::destination_leading_width()))
                     .pr(px(chrome::destination_trailing_width()))
-                    .gap(px(crate::theme::size::GAP))
+                    .gap(px(crate::ui::theme::size::GAP))
                     .items_center()
                     // The caption and the page list beneath it are one frame
                     // around the page; no rule divides them.
@@ -334,7 +334,7 @@ impl Render for SettingsView {
                                 .size(px(metrics.icon_button))
                                 .icon(
                                     Icon::new(IconName::ArrowLeft)
-                                        .size(px(crate::theme::size::ICON))
+                                        .size(px(crate::ui::theme::size::ICON))
                                         .text_color(m.text_muted),
                                 )
                                 .accessibility_label("Back to Workspace")
@@ -348,7 +348,7 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(crate::theme::size::title()))
+                            .text_size(px(crate::ui::theme::size::title()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     ),

@@ -1,7 +1,7 @@
 use super::Shell;
 use crate::{
     player::{Player, PlayerEvent},
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use audio_core::{Command, Endpoint, OutputPhase, OutputPolicy, TransportState};
 use gpui_kit::{
@@ -285,7 +285,7 @@ impl Render for AudioOutput {
             });
         };
         v_flex()
-            .gap(px(crate::theme::metrics().section))
+            .gap(px(crate::ui::theme::metrics().section))
             .child(
                 div()
                     .id("audio-output-list")
@@ -344,7 +344,7 @@ impl Render for AudioOutput {
                                 h_flex()
                                     .gap(px(4.))
                                     .child(
-                                        crate::disclosure::Disclosure::new(
+                                        crate::ui::disclosure::Disclosure::new(
                                             "output-details",
                                             self.details_open,
                                             "output details",

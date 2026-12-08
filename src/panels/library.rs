@@ -14,7 +14,7 @@ use crate::{
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     player::Player,
     table::{playlist_target, queue_targets},
-    theme::materials,
+    ui::theme::materials,
 };
 use audio_core::Command;
 use gpui_kit::{
@@ -527,7 +527,7 @@ impl LibraryPanel {
         let art = self.identity(subject, row, window, cx);
         Some(
             h_flex()
-                .h(px(crate::theme::metrics().art_row))
+                .h(px(crate::ui::theme::metrics().art_row))
                 .pl(px(EDGE))
                 .pr(px(EDGE - 4.))
                 .gap(px(6.))
@@ -609,7 +609,7 @@ impl LibraryPanel {
         location: Location,
         selected: bool,
         gap: f32,
-        m: &crate::theme::Materials,
+        m: &crate::ui::theme::Materials,
     ) -> AnyElement {
         let router = self.router.clone();
         let target = location.clone();
@@ -771,7 +771,7 @@ impl LibraryPanel {
                 &m,
             )
             .when(!c.online, |d| d.opacity(0.45))
-            .when_some(tip, |d, tip| d.tooltip(crate::tooltips::text(tip)));
+            .when_some(tip, |d, tip| d.tooltip(crate::ui::tooltips::text(tip)));
             let row = self.reorderable(row, Item::Collection(id), name.clone(), cx);
             let movable = self.movable(Item::Collection(id), cx);
             let row =
@@ -836,9 +836,9 @@ impl LibraryPanel {
         let browse = self.router.clone();
         let menu_action = action.clone();
         let (toggle, keys) = (cx.weak_entity(), cx.weak_entity());
-        let add = crate::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
+        let add = crate::ui::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
             .aria_description(add_label)
-            .tooltip(crate::tooltips::text(add_label))
+            .tooltip(crate::ui::tooltips::text(add_label))
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 w.dispatch_action(Box::new(action.clone()), cx);
@@ -859,7 +859,7 @@ impl LibraryPanel {
             title.to_owned(),
             cx,
         )
-        .mt(px(crate::theme::metrics().section))
+        .mt(px(crate::ui::theme::metrics().section))
         .on_click(move |e, w, cx| {
             Self::open(
                 &browse,

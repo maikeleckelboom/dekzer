@@ -11,7 +11,7 @@ use crate::{
         },
         presentation::{self, Preparation},
     },
-    theme::{Materials, materials, size},
+    ui::theme::{Materials, materials, size},
 };
 use analysis_core::{
     FocusedWorkload, ProblemTrack, RequestId, Scope, WorkloadObservation, WorkloadPage,
@@ -681,9 +681,9 @@ fn link(
 
 fn pause_icon(paused: bool) -> Icon {
     Icon::default().path(if paused {
-        crate::assets::PLAYBACK_PLAY
+        crate::ui::assets::PLAYBACK_PLAY
     } else {
-        crate::assets::PLAYBACK_PAUSE
+        crate::ui::assets::PLAYBACK_PAUSE
     })
 }
 
@@ -794,7 +794,7 @@ impl AnalysisPanel {
                 .hover(|d| d.text_color(m.accent))
             })
             .child(name.clone());
-        let mut facts = crate::facts::Facts::default();
+        let mut facts = crate::ui::facts::Facts::default();
         // Whole tracks lag the products, so a leading zero would contradict
         // the moving percentage.
         if r.sealed && p.complete > 0 {
@@ -886,7 +886,7 @@ impl AnalysisPanel {
                         .text_color(m.warning)
                         .child("The music could not be read.")
                         .id(("analysis-resolution", id))
-                        .tooltip(crate::tooltips::text(reason)),
+                        .tooltip(crate::ui::tooltips::text(reason)),
                 )
             })
     }
@@ -1234,7 +1234,7 @@ impl AnalysisPanel {
                 .id(id)
                 .role(Role::Heading)
                 .aria_label(label.to_owned())
-                .pt(px(crate::theme::metrics().section - size::GAP))
+                .pt(px(crate::ui::theme::metrics().section - size::GAP))
                 .text_size(px(size::label()))
                 .text_color(m.text_faint)
                 .child(label.to_owned())
@@ -1270,7 +1270,7 @@ impl AnalysisPanel {
                 body = body.child(self.attention(w, cx));
             }
         }
-        body.child(div().h(px(crate::theme::metrics().section)))
+        body.child(div().h(px(crate::ui::theme::metrics().section)))
             .child(self.storage(s, cx))
     }
 
@@ -1390,7 +1390,7 @@ impl AnalysisPanel {
                             .text_color(m.text_faint)
                             .child(reason)
                             .when(!detail.is_empty(), |d| {
-                                d.tooltip(crate::tooltips::text(detail))
+                                d.tooltip(crate::ui::tooltips::text(detail))
                             }),
                     ),
             );
@@ -1433,7 +1433,7 @@ impl Render for AnalysisPanel {
                         div()
                             .id("analysis-unavailable")
                             .child("Analysis is unavailable.")
-                            .tooltip(crate::tooltips::text(error)),
+                            .tooltip(crate::ui::tooltips::text(error)),
                     )
                     .child(h_flex().child(action(
                         "refresh-analysis",
@@ -1449,7 +1449,7 @@ impl Render for AnalysisPanel {
                     )))
             }
             _ => v_flex().child(
-                crate::activity::Activity::running("preparation-loading", "Reading").large(),
+                crate::ui::activity::Activity::running("preparation-loading", "Reading").large(),
             ),
         };
         v_flex()

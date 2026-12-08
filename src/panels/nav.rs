@@ -1,7 +1,7 @@
 //! Rows shared by the navigation panels, and what they drag.
 use crate::{
-    disclosure::Disclosure,
-    theme::{Materials, materials},
+    ui::disclosure::Disclosure,
+    ui::theme::{Materials, materials},
 };
 use gpui_kit::{
     component::{Icon, h_flex},
@@ -34,17 +34,17 @@ pub fn chip(label: SharedString, cx: &App) -> Div {
     div()
         .px(px(10.))
         .py(px(5.))
-        .rounded(px(crate::theme::size::radius()))
+        .rounded(px(crate::ui::theme::size::radius()))
         .bg(m.overlay)
         .border_1()
         .border_color(m.control_line)
-        .text_size(px(crate::theme::size::text()))
+        .text_size(px(crate::ui::theme::size::text()))
         .text_color(m.text)
         .child(label)
 }
 
 /// A destination's glyph.
-pub const ICON: f32 = crate::theme::size::ICON;
+pub const ICON: f32 = crate::ui::theme::size::ICON;
 /// A playlist's or collection's identity: large enough for a four-cover
 /// mosaic to read as four covers, small enough to keep the list calm. Its
 /// column keeps one width at every density, so labels share one edge.
@@ -85,17 +85,17 @@ pub fn nav_surface(
         .key_context("NavigationRow")
         .focusable()
         .tab_stop(true)
-        .h(px(crate::theme::metrics().row))
+        .h(px(crate::ui::theme::metrics().row))
         // The fill's inset and the focus border are part of the edge inset,
         // so labels keep the sidebar's text edge.
         .mx(px(ROW_INSET))
         .pl(px(EDGE - 1. - ROW_INSET))
         .pr(px(EDGE - 1. - ROW_INSET))
-        .rounded(px(crate::theme::size::radius()))
+        .rounded(px(crate::ui::theme::size::radius()))
         .gap(px(ICON_GAP))
         .flex_shrink_0()
         .items_center()
-        .text_size(px(crate::theme::size::text()))
+        .text_size(px(crate::ui::theme::size::text()))
         .text_color(if selected { m.text } else { m.text_muted })
         .when(selected, |d| d.bg(m.control))
         .when(!selected, |d| d.hover(|d| d.bg(m.hover).text_color(m.text)))
@@ -141,7 +141,7 @@ pub fn identity_row(
     m: &Materials,
 ) -> Stateful<Div> {
     nav_surface(id, label.clone(), selected, m)
-        .h(px(crate::theme::metrics().art_row))
+        .h(px(crate::ui::theme::metrics().art_row))
         .child(identity)
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
@@ -165,7 +165,7 @@ pub fn section_row(
         .pr(px(EDGE - 7.))
         .gap(px(6.))
         .aria_expanded(open)
-        .text_size(px(crate::theme::size::label()))
+        .text_size(px(crate::ui::theme::size::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .when(!selected, |d| d.text_color(m.text_faint))
         .child(

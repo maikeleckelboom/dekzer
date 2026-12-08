@@ -16,7 +16,7 @@
 //! the owner interrupts it, settles where it is. Each ending reports through
 //! the same callback as the previews, so what is shown is always what is
 //! kept. An entry that does not read as a value stays open and says so.
-use crate::theme::{materials, size};
+use crate::ui::theme::{materials, size};
 use gpui_kit::{
     IntoElement,
     assets::IconName,
@@ -272,7 +272,7 @@ struct Press {
     /// Where the gesture's previews and its outcome are reported.
     on_change: OnChange,
     #[cfg(windows)]
-    _capture: Option<crate::pointer_capture::PointerCapture>,
+    _capture: Option<crate::ui::pointer_capture::PointerCapture>,
 }
 
 /// What the control keeps between frames.
@@ -404,7 +404,7 @@ impl DragValue {
             .reserve
             .iter()
             .chain(std::iter::once(&self.label))
-            .map(|label| crate::theme::tabular_width(label.clone(), text, window))
+            .map(|label| crate::ui::theme::tabular_width(label.clone(), text, window))
             .fold(px(0.), Pixels::max);
         let icon = if self.icon.is_some() {
             px(size::ICON_SMALL + ICON_GAP)
@@ -568,7 +568,7 @@ impl RenderOnce for DragValue {
                         ),
                         on_change: this.on_change.clone(),
                         #[cfg(windows)]
-                        _capture: crate::pointer_capture::PointerCapture::acquire(
+                        _capture: crate::ui::pointer_capture::PointerCapture::acquire(
                             window,
                             cx,
                             State::capture_lost,
@@ -761,7 +761,7 @@ impl RenderOnce for DragValue {
                 div()
                     .min_w_0()
                     .whitespace_nowrap()
-                    .font_features(crate::theme::tabular_figures())
+                    .font_features(crate::ui::theme::tabular_figures())
                     .child(label),
             )
             .into_any_element()

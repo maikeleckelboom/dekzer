@@ -82,9 +82,10 @@ impl ArtworkViewer {
             return;
         }
         #[cfg(windows)]
-        let capture = crate::pointer_capture::PointerCapture::acquire(window, cx, |v, _, cx| {
-            v.cancel_gesture(cx);
-        });
+        let capture =
+            crate::ui::pointer_capture::PointerCapture::acquire(window, cx, |v, _, cx| {
+                v.cancel_gesture(cx);
+            });
         self.stage.gesture = Some(Gesture {
             down: e.position,
             last: e.position,

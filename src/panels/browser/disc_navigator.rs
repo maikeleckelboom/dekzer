@@ -18,7 +18,7 @@ use crate::{
     browser::{Browser, DiscChoice},
     collection::Disc,
     playback_indicator::{AncestorPlayback, Playback},
-    theme::{Materials, materials, size},
+    ui::theme::{Materials, materials, size},
 };
 use gpui_kit::{
     component::{h_flex, v_flex},
@@ -190,7 +190,7 @@ impl Browser {
                             true => (None, None),
                             false => {
                                 let (text, fit) =
-                                    crate::tooltips::fitted(entry.choice.subtitle.clone());
+                                    crate::ui::tooltips::fitted(entry.choice.subtitle.clone());
                                 let region = fit.region();
                                 let title = div()
                                     .id(("disc-choice-title", i))
@@ -198,7 +198,7 @@ impl Browser {
                                     .truncate()
                                     .text_color(m.text_faint)
                                     .child(text)
-                                    .tooltip(crate::tooltips::when_truncated(fit));
+                                    .tooltip(crate::ui::tooltips::when_truncated(fit));
                                 (Some(title), Some(region))
                             }
                         };
@@ -225,7 +225,7 @@ impl Browser {
                                 div()
                                     .flex_shrink_0()
                                     .text_color(m.text_faint)
-                                    .font_features(crate::theme::number_features())
+                                    .font_features(crate::ui::theme::number_features())
                                     .child(duration)
                             }))
                             .into_any_element()
@@ -285,7 +285,7 @@ fn name(
     // beside them line up.
     div()
         .flex_shrink_0()
-        .font_features(crate::theme::number_features())
+        .font_features(crate::ui::theme::number_features())
         .font_weight(if current {
             FontWeight::SEMIBOLD
         } else {

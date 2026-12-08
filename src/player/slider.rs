@@ -12,7 +12,7 @@
 //! at. The rail's geometry is its own: the interface's density never
 //! changes it.
 use super::*;
-use crate::theme::Materials;
+use crate::ui::theme::Materials;
 
 /// The height that takes pointer input; the rail itself is thinner.
 pub(super) const HIT: f32 = 24.;
@@ -157,13 +157,13 @@ pub(super) fn chapter_readout(segment: &Segment, time: Option<f64>, m: &Material
         .gap(px(READOUT_SPACE))
         .items_baseline()
         .min_w_0()
-        .text_size(px(crate::theme::size::text_small()))
+        .text_size(px(crate::ui::theme::size::text_small()))
         .when_some(number, |d, number| {
             d.child(
                 div()
                     .flex_shrink_0()
                     .text_color(m.text_faint)
-                    .font_features(crate::theme::tabular_figures())
+                    .font_features(crate::ui::theme::tabular_figures())
                     .child(number),
             )
         })
@@ -178,7 +178,7 @@ pub(super) fn chapter_readout(segment: &Segment, time: Option<f64>, m: &Material
             div()
                 .flex_shrink_0()
                 .text_color(m.text_muted)
-                .font_features(crate::theme::tabular_figures())
+                .font_features(crate::ui::theme::tabular_figures())
                 .child(detail),
         )
 }
@@ -200,11 +200,11 @@ fn readout_parts(segment: &Segment, time: Option<f64>) -> (Option<String>, Strin
 /// The width the readout's content asks for, so it can be centered over
 /// the pointer and kept within the slider before it is laid out.
 fn readout_width(segment: Option<&Segment>, time: f64, window: &Window) -> f32 {
-    let text = px(crate::theme::size::text_small());
+    let text = px(crate::ui::theme::size::text_small());
     // Measured as drawn: the title in proportional figures, the number and
     // time in tabular ones.
-    let words = |t: String| f32::from(crate::theme::label_width(t.into(), text, window));
-    let figures = |t: String| f32::from(crate::theme::tabular_width(t.into(), text, window));
+    let words = |t: String| f32::from(crate::ui::theme::label_width(t.into(), text, window));
+    let figures = |t: String| f32::from(crate::ui::theme::tabular_width(t.into(), text, window));
     let content = match segment {
         Some(segment) => {
             let (number, detail) = readout_parts(segment, Some(time));
@@ -298,9 +298,9 @@ impl Player {
             let content = match segment {
                 Some(segment) => chapter_readout(segment, Some(time), &m),
                 None => h_flex()
-                    .text_size(px(crate::theme::size::text_small()))
+                    .text_size(px(crate::ui::theme::size::text_small()))
                     .text_color(m.text)
-                    .font_features(crate::theme::tabular_figures())
+                    .font_features(crate::ui::theme::tabular_figures())
                     .child(library_core::library::clock(time)),
             };
             // Centered over the pointer and kept within the slider's ends:
@@ -322,7 +322,7 @@ impl Player {
                         + READOUT_GAP))
                     .px(px(READOUT_PAD))
                     .py(px(2.))
-                    .rounded(px(crate::theme::size::radius()))
+                    .rounded(px(crate::ui::theme::size::radius()))
                     .bg(m.overlay)
                     .border_1()
                     .border_color(m.control_line)

@@ -349,7 +349,7 @@ impl Form {
 /// fixed action row. The cues above it stay playable for auditioning.
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::theme::{materials, size};
+        use crate::ui::theme::{materials, size};
         let m = *materials(cx);
         let blocked = self.save_state != SaveState::Editing;
         let save = cx.weak_entity();
@@ -466,7 +466,7 @@ impl Render for Form {
                         .pl(px(44. + size::GAP))
                         .text_size(px(size::label()))
                         .text_color(m.text_muted)
-                        .font_features(crate::theme::number_features())
+                        .font_features(crate::ui::theme::number_features())
                         .child(text),
                 )
             })
@@ -490,7 +490,7 @@ impl Render for Form {
                 h_flex()
                     .gap_1()
                     .child(
-                        crate::disclosure::Disclosure::new(
+                        crate::ui::disclosure::Disclosure::new(
                             "cue-frame-precision",
                             self.precision,
                             "source frame",
@@ -551,7 +551,7 @@ impl Render for Form {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .h(px(crate::theme::metrics().row))
+                    .h(px(crate::ui::theme::metrics().row))
                     .px(px(size::INSET))
                     .gap(px(size::GAP))
                     .child(

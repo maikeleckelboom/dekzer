@@ -3,7 +3,7 @@ use super::{PanelContent, PanelType, Router, Services};
 use crate::{
     catalog::CatalogEvent,
     player::Player,
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use audio_core::Command;
 use gpui_kit::{
@@ -542,7 +542,7 @@ impl Render for History {
                             .accessibility_label("Listening occurrences")
                             .bordered(false)
                             .stripe(false)
-                            .header_row_height(px(crate::theme::metrics().header))
+                            .header_row_height(px(crate::ui::theme::metrics().header))
                             .with_size(gpui_kit::component::Size::Size(px(28.))),
                     ),
             )
@@ -607,8 +607,11 @@ impl TableDelegate for HistoryTable {
             .map(|d| {
                 if self.loading {
                     d.child(
-                        crate::activity::Activity::running("history-loading", self.message.clone())
-                            .large(),
+                        crate::ui::activity::Activity::running(
+                            "history-loading",
+                            self.message.clone(),
+                        )
+                        .large(),
                     )
                 } else {
                     d.child(
@@ -926,8 +929,11 @@ impl Render for Stats {
                 .px_3()
                 .py_2()
                 .child(
-                    crate::activity::Activity::running("statistics-loading", "Loading statistics")
-                        .large(),
+                    crate::ui::activity::Activity::running(
+                        "statistics-loading",
+                        "Loading statistics",
+                    )
+                    .large(),
                 )
                 .into_any_element()
         };
@@ -1109,7 +1115,7 @@ fn activity(days: &[(chrono::NaiveDate, i64)], cx: &App) -> impl IntoElement {
                         .tooltip(move |w, cx| {
                             let (label, duration) = (label.clone(), exact_duration(value));
                             Tooltip::element(move |_, cx| {
-                                crate::tooltips::stacked(label.clone(), duration.clone(), cx)
+                                crate::ui::tooltips::stacked(label.clone(), duration.clone(), cx)
                             })
                             .build(w, cx)
                         })

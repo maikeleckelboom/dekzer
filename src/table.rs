@@ -17,7 +17,7 @@ use crate::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
         RateTwo, ToggleLike,
     },
-    theme::materials,
+    ui::theme::materials,
 };
 use audio_core::Command;
 #[cfg(test)]
@@ -53,9 +53,9 @@ pub use transfer::{DraggedTracks, playlist_target};
 /// The standard row of the current density, which holds a default 24-pixel
 /// cover.
 pub(crate) fn row_height() -> f32 {
-    crate::theme::metrics().row
+    crate::ui::theme::metrics().row
 }
-const CELL_X: f32 = crate::theme::size::INSET;
+const CELL_X: f32 = crate::ui::theme::size::INSET;
 /// Cover thumbnails fill the column between its padding, from compact to
 /// large. Rows grow to keep a larger cover whole.
 pub(crate) const COVER_X: f32 = 8.;
@@ -441,7 +441,7 @@ fn listing_pitch(compilation: bool, wide: bool) -> f32 {
 pub(crate) const LISTING_NUMBER: f32 = 28.;
 const LISTING_TIME: f32 = 52.;
 /// Where a release page's titles start, past the number gutter.
-pub(crate) const LISTING_TITLE_X: f32 = CELL_X + LISTING_NUMBER + crate::theme::size::INSET;
+pub(crate) const LISTING_TITLE_X: f32 = CELL_X + LISTING_NUMBER + crate::ui::theme::size::INSET;
 
 /// What a release heading sums up: its discs shown, their tracks and time.
 #[derive(Clone, Copy, Debug, Default)]
@@ -2204,7 +2204,7 @@ impl MusicTable {
         window: &Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
-        use crate::theme::size;
+        use crate::ui::theme::size;
         let m = *materials(cx);
         let lead_in = t.disc.as_ref().is_some_and(|disc| disc.number == 0);
         let number: AnyElement = if playing {
@@ -2218,7 +2218,7 @@ impl MusicTable {
             div()
                 .text_size(px(size::text_small()))
                 .text_color(m.text_faint)
-                .font_features(crate::theme::number_features())
+                .font_features(crate::ui::theme::number_features())
                 .child(
                     t.display_number()
                         .map(|n| n.to_string())
@@ -2322,7 +2322,7 @@ impl MusicTable {
             .flex_shrink_0()
             .flex()
             .justify_end()
-            .font_features(crate::theme::number_features())
+            .font_features(crate::ui::theme::number_features())
             .text_size(px(size::text_small()))
             .text_color(m.text_faint)
             .child(t.duration.map(clock).unwrap_or_default());
@@ -2495,7 +2495,7 @@ impl MusicTable {
             .hover(|d| d.bg(m.hover))
             .child(
                 if liked {
-                    Icon::default().path(crate::assets::HEART_FILL)
+                    Icon::default().path(crate::ui::assets::HEART_FILL)
                 } else {
                     Icon::new(IconName::Heart)
                 }
@@ -2572,7 +2572,7 @@ pub(crate) fn sort_heading(
         .size_full()
         .gap_1()
         .when(right_aligned, |d| d.justify_end())
-        .text_size(px(crate::theme::size::label()))
+        .text_size(px(crate::ui::theme::size::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if sorted.is_some() {
             m.text_muted
@@ -2711,7 +2711,7 @@ impl TableDelegate for MusicTable {
                 Heading::Divider {
                     count, duration, ..
                 } => {
-                    let mut name = crate::facts::Facts::default();
+                    let mut name = crate::ui::facts::Facts::default();
                     name.push(d.disc_label());
                     if let Some((_, subtitle)) = d.member_label() {
                         name.push(subtitle);
@@ -2834,7 +2834,7 @@ impl TableDelegate for MusicTable {
                                 .size(px(13.))
                                 .text_color(m.warning),
                         )
-                        .tooltip(crate::tooltips::text(if unreadable {
+                        .tooltip(crate::ui::tooltips::text(if unreadable {
                             "This file could not be read as audio"
                         } else {
                             "This track is unavailable"
@@ -2874,10 +2874,10 @@ impl TableDelegate for MusicTable {
                             .map(|d| {
                                 // A title cut short shows itself within its
                                 // own column, clear of the times beside it.
-                                let (text, fit) = crate::tooltips::fitted(t.title.clone());
+                                let (text, fit) = crate::ui::tooltips::fitted(t.title.clone());
                                 d.child(fit.region())
                                     .child(text)
-                                    .tooltip(crate::tooltips::when_truncated(fit))
+                                    .tooltip(crate::ui::tooltips::when_truncated(fit))
                             }),
                     )
                     .into_any_element()
@@ -2898,10 +2898,10 @@ impl TableDelegate for MusicTable {
                     _ => m.text_muted,
                 })
                 .when(f.right_aligned(), |d| {
-                    d.font_features(crate::theme::number_features())
+                    d.font_features(crate::ui::theme::number_features())
                 })
                 .when(f == Field::Format, |d| {
-                    d.text_size(px(crate::theme::size::text_small()))
+                    d.text_size(px(crate::ui::theme::size::text_small()))
                 })
                 .child(
                     div()
@@ -3086,7 +3086,7 @@ impl TableDelegate for MusicTable {
         let icon = match &self.rows.data {
             _ if self.empty.as_ref() == NO_MATCHES => Icon::new(IconName::ListFilter),
             Contents::Library(p) if p.scope == Scope::Liked => {
-                Icon::default().path(crate::assets::HEART_FILL)
+                Icon::default().path(crate::ui::assets::HEART_FILL)
             }
             Contents::Library(_) => Icon::new(IconName::Music2),
             _ => Icon::new(IconName::FolderOpen),
@@ -3105,7 +3105,8 @@ impl TableDelegate for MusicTable {
             .px(px(24.))
             .when(pending, |d| {
                 d.child(
-                    crate::activity::Activity::running("table-loading", "Loading tracks").large(),
+                    crate::ui::activity::Activity::running("table-loading", "Loading tracks")
+                        .large(),
                 )
             })
             .when(!self.empty.is_empty() && !pending, |d| {
@@ -3115,7 +3116,7 @@ impl TableDelegate for MusicTable {
                         .w_full()
                         .max_w(px(320.))
                         .text_center()
-                        .text_size(px(crate::theme::size::text()))
+                        .text_size(px(crate::ui::theme::size::text()))
                         .text_color(m.text_muted)
                         .role(Role::Label)
                         .aria_value(self.empty.clone())
@@ -3351,7 +3352,7 @@ mod tests {
         // Past the number, the heart and the time, the narrowest list with
         // an artist column leaves its title at least the Title column's
         // minimum: three parts of the names, two going to the artist.
-        let inset = crate::theme::size::INSET;
+        let inset = crate::ui::theme::size::INSET;
         let names = LISTING_ARTIST_COLUMN
             - super::LISTING_TITLE_X
             - 3. * inset

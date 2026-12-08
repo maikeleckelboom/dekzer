@@ -9,7 +9,7 @@ use crate::{
         CoverThumbnail, ThumbnailSource,
         cover::{CoverQuery, Subject as CoverSubject, View},
     },
-    theme::{Materials, materials},
+    ui::theme::{Materials, materials},
 };
 use gpui_kit::{
     assets::IconName,

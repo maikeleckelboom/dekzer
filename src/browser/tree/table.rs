@@ -1,11 +1,11 @@
 use super::*;
 use crate::playback_indicator::{AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot};
-use crate::{disclosure::Disclosure, panels::nav::INDENT};
 use crate::{
     panels::Router,
     table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
-    theme::materials,
+    ui::theme::materials,
 };
+use crate::{panels::nav::INDENT, ui::disclosure::Disclosure};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -22,7 +22,7 @@ const TREE_GAP: f32 = 4.;
 /// Space between the icon and the label.
 const LABEL_GAP: f32 = 6.;
 /// A message stands where the icon of an item at its depth would.
-const MESSAGE_INSET: f32 = crate::row_icon_button::SIZE + TREE_GAP;
+const MESSAGE_INSET: f32 = crate::ui::row_icon_button::SIZE + TREE_GAP;
 
 fn playback_owner(node: &Node) -> Option<PlaybackOwner> {
     match node.item {
@@ -54,7 +54,7 @@ pub(crate) struct TreeTable {
     pub(super) workers: Arc<async_lock::Semaphore>,
     pub(crate) layout: Layout,
     columns: ColumnInteraction,
-    disclosure_focus: crate::disclosure::VirtualFocus<TreeId>,
+    disclosure_focus: crate::ui::disclosure::VirtualFocus<TreeId>,
     browser: WeakEntity<Browser>,
     pub(crate) router: Option<Entity<Router>>,
     catalog: Entity<Catalog>,
@@ -533,7 +533,7 @@ impl TableDelegate for TreeTable {
                 .text_color(m.text_faint)
                 .map(|cell| {
                     if *loading {
-                        cell.child(crate::activity::Activity::running(
+                        cell.child(crate::ui::activity::Activity::running(
                             ("tree-loading", index),
                             "Loading folder",
                         ))
@@ -619,11 +619,11 @@ impl TableDelegate for TreeTable {
                         extent
                             .run()
                             .flex_shrink_0()
-                            .pl(px(crate::theme::size::GAP))
-                            .pr(px(crate::theme::size::GAP))
-                            .text_size(px(crate::theme::size::text_small()))
+                            .pl(px(crate::ui::theme::size::GAP))
+                            .pr(px(crate::ui::theme::size::GAP))
+                            .text_size(px(crate::ui::theme::size::text_small()))
                             .text_color(m.text_faint)
-                            .font_features(crate::theme::number_features())
+                            .font_features(crate::ui::theme::number_features())
                     }))
             }
         }

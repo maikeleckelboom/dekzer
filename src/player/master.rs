@@ -135,10 +135,10 @@ impl Render for MasterFader {
                     .absolute()
                     .right_0()
                     .bottom(relative(0.88))
-                    .text_size(px(crate::theme::size::label()))
+                    .text_size(px(crate::ui::theme::size::label()))
                     .line_height(relative(1.))
                     .text_color(m.text_muted)
-                    .font_features(crate::theme::tabular_figures())
+                    .font_features(crate::ui::theme::tabular_figures())
                     .when(!engaged, |d| {
                         d.invisible().group_hover("volume", |d| d.visible())
                     })

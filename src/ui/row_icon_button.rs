@@ -1,5 +1,5 @@
 //! Compact icon buttons embedded in navigation and tree rows.
-use crate::theme::materials;
+use crate::ui::theme::materials;
 use gpui_kit::{assets::IconName, prelude::*, *};
 
 pub const SIZE: f32 = 20.;

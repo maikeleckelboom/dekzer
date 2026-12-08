@@ -234,7 +234,7 @@ struct Gesture {
     last: Point<Pixels>,
     kind: Pressing,
     #[cfg(windows)]
-    _capture: Option<crate::pointer_capture::PointerCapture>,
+    _capture: Option<crate::ui::pointer_capture::PointerCapture>,
 }
 
 enum Pressing {

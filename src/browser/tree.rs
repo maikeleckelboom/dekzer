@@ -189,16 +189,16 @@ impl Node {
     }
 
     /// A release or disc's tracks and time, or a track's length.
-    fn extent(&self) -> Option<crate::facts::Facts> {
+    fn extent(&self) -> Option<crate::ui::facts::Facts> {
         let facts = match &self.item {
             Item::Collection { .. } | Item::Folder { .. } => return None,
-            Item::Track { .. } => crate::facts::Facts::new([self.value(Field::Length)]),
-            Item::Release { release, .. } => crate::facts::Facts::new([
+            Item::Track { .. } => crate::ui::facts::Facts::new([self.value(Field::Length)]),
+            Item::Release { release, .. } => crate::ui::facts::Facts::new([
                 format!("{} CDs", release.discs.len()),
                 format!("{} tracks", release.label(Field::Count)),
                 release.label(Field::Length),
             ]),
-            Item::Disc { disc, .. } => crate::facts::Facts::new([
+            Item::Disc { disc, .. } => crate::ui::facts::Facts::new([
                 format!(
                     "{} {}",
                     disc.count,

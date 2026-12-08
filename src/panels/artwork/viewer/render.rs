@@ -10,7 +10,7 @@ use crate::{
         artwork::carousel::Axis,
         header::{self, icon_button, panel_header},
     },
-    theme::{materials, size},
+    ui::theme::{materials, size},
 };
 use gpui_kit::{
     assets::IconName,
@@ -54,7 +54,7 @@ impl Shown {
                 full_window: width >= 320.,
             };
         };
-        let icon = crate::theme::metrics().icon_button + 3.;
+        let icon = crate::ui::theme::metrics().icon_button + 3.;
         let mut left = available - icon;
         let mut take = |need: f32| {
             let fits = left >= need;
@@ -137,7 +137,7 @@ impl ArtworkViewer {
             association.map_or(0, |(label, ..)| label.len()),
         );
         if self.chrome == Chrome::Panel && shown.title {
-            let (title, fit) = crate::tooltips::fitted(self.title.clone());
+            let (title, fit) = crate::ui::tooltips::fitted(self.title.clone());
             row = row
                 .gap(px(3.))
                 .child(
@@ -148,7 +148,7 @@ impl ArtworkViewer {
                         .text_color(m.text)
                         .id("artwork-panel-title")
                         .child(title)
-                        .tooltip(crate::tooltips::when_truncated(fit)),
+                        .tooltip(crate::ui::tooltips::when_truncated(fit)),
                 )
                 .child(
                     context
@@ -227,7 +227,7 @@ impl ArtworkViewer {
             let viewer = viewer.clone();
             row = row.child(
                 header::scope_choice("artwork-zoom", label, false, &m)
-                    .font_features(crate::theme::number_features())
+                    .font_features(crate::ui::theme::number_features())
                     .tooltip(if percent.is_some() {
                         "Fit to View (0)"
                     } else {
@@ -569,7 +569,7 @@ impl ArtworkViewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .p(px(crate::theme::metrics().section))
+                        .p(px(crate::ui::theme::metrics().section))
                         .child(
                             div()
                                 .max_w(px(420.))
@@ -680,7 +680,7 @@ impl ArtworkViewer {
                     .role(Role::Button)
                     .aria_label(format!("{}, {}", item.section.label(), item.caption))
                     .aria_selected(selected)
-                    .tooltip(crate::tooltips::text(item.caption.clone()))
+                    .tooltip(crate::ui::tooltips::text(item.caption.clone()))
                     .map(|d| match thumb {
                         Some(image) => d.child(img(image).size_full().object_fit(ObjectFit::Cover)),
                         None => d.flex().items_center().justify_center().child(
@@ -916,8 +916,8 @@ impl Render for ArtworkViewer {
 }
 
 /// A scan's caption and, among several, its place in the sequence.
-fn position_facts(caption: &str, current: usize, count: usize) -> crate::facts::Facts {
-    let mut facts = crate::facts::Facts::new([caption.to_owned()]);
+fn position_facts(caption: &str, current: usize, count: usize) -> crate::ui::facts::Facts {
+    let mut facts = crate::ui::facts::Facts::new([caption.to_owned()]);
     if count > 1 {
         facts.push(format!("{} of {count}", current + 1));
     }
@@ -925,11 +925,11 @@ fn position_facts(caption: &str, current: usize, count: usize) -> crate::facts::
 }
 
 /// The caption and position as a header's detail: it gives way first.
-fn position_run(facts: crate::facts::Facts, m: &crate::theme::Materials) -> Div {
+fn position_run(facts: crate::ui::facts::Facts, m: &crate::ui::theme::Materials) -> Div {
     facts
         .run()
         .flex_1()
         .text_size(px(size::text_small()))
         .text_color(m.text_muted)
-        .font_features(crate::theme::number_features())
+        .font_features(crate::ui::theme::number_features())
 }

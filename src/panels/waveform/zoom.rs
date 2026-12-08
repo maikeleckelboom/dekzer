@@ -1,5 +1,5 @@
 use super::*;
-use crate::drag_value::{Change, DragValue, Scale};
+use crate::ui::drag_value::{Change, DragValue, Scale};
 use gpui_kit::assets::IconName;
 
 /// The span control's height, shared by its label and its editor, so

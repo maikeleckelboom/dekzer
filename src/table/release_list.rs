@@ -65,7 +65,7 @@ pub(crate) struct EdgePress {
     /// The width the pointer gives the identity, at the standard type size.
     current: f32,
     #[cfg(windows)]
-    _capture: Option<crate::pointer_capture::PointerCapture>,
+    _capture: Option<crate::ui::pointer_capture::PointerCapture>,
 }
 
 impl EdgePress {
@@ -116,8 +116,8 @@ const SIDE_ART_MIN: f32 = 96.;
 /// whose names, actions and CDs take `rest`: as wide as the column, but
 /// never pushing the CDs below the page.
 pub(crate) fn side_art(side: f32, height: f32, rest: f32) -> f32 {
-    (side - 2. * crate::theme::size::INSET)
-        .min(height - rest - crate::theme::size::INSET)
+    (side - 2. * crate::ui::theme::size::INSET)
+        .min(height - rest - crate::ui::theme::size::INSET)
         .max(SIDE_ART_MIN)
         .floor()
 }
@@ -135,7 +135,7 @@ struct Introduction {
     side: Option<Pixels>,
     font: Font,
     scale: f32,
-    density: crate::theme::Density,
+    density: crate::ui::theme::Density,
     /// The introduction leading the list, or nothing beside a column.
     height: Pixels,
     /// The identity column without its artwork and its CDs. The artwork
@@ -310,9 +310,9 @@ fn surface_at(
     window: &mut Window,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
-    let scale = crate::theme::size::type_scale();
+    let scale = crate::ui::theme::size::type_scale();
     let font = window.text_style().font();
-    let density = crate::theme::density();
+    let density = crate::ui::theme::density();
     let chosen = browser
         .identity_edge
         .as_ref()
@@ -616,7 +616,7 @@ fn identity_edge(
                         scale,
                         current: f32::from(side) / scale,
                         #[cfg(windows)]
-                        _capture: crate::pointer_capture::PointerCapture::acquire(
+                        _capture: crate::ui::pointer_capture::PointerCapture::acquire(
                             window,
                             cx,
                             |b: &mut Browser, _, cx| {

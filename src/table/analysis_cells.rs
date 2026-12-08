@@ -10,7 +10,7 @@ use crate::{
         presentation::{self, Preparation, TrackState, product},
     },
     panels::{RouterEvent, preparation::action},
-    theme::{Materials, size},
+    ui::theme::{Materials, size},
 };
 use analysis_core::{CatalogPreview, RequestId, TrackKey, TrackRequest, TrackSummary};
 use gpui_kit::{base::Popover, component::v_flex};
@@ -215,7 +215,7 @@ impl MusicTable {
         let state = self.analysis_state(row, cx);
         let label = self.analysis_label(row, cx);
         let muted = div()
-            .text_size(px(crate::theme::size::text_small()))
+            .text_size(px(crate::ui::theme::size::text_small()))
             .text_color(m.text_faint);
         let Some(key) = self.track_analysis_key(row) else {
             return state_mark(state, &label, &m, ("analysis-state", self.cell_id(row)))
@@ -298,7 +298,7 @@ impl MusicTable {
                     .justify_center()
                     .h(px(26.))
                     .px(px(4.))
-                    .text_size(px(crate::theme::size::text_small()))
+                    .text_size(px(crate::ui::theme::size::text_small()))
                     .cursor_pointer()
                     .rounded(px(3.))
                     .border_1()
@@ -332,12 +332,12 @@ fn state_mark(
     };
     let icon = |name: IconName, color: Hsla| {
         Icon::new(name)
-            .size(px(crate::theme::size::ICON_SMALL))
+            .size(px(crate::ui::theme::size::ICON_SMALL))
             .text_color(color)
     };
     match state {
         Err(text @ (READING | "Preparing waveform preview" | "Preparing playback waveform")) => {
-            line().child(crate::activity::Activity::running(
+            line().child(crate::ui::activity::Activity::running(
                 id,
                 text.trim_end_matches('…'),
             ))
@@ -500,7 +500,7 @@ impl Render for Inspector {
                     )
                     .child(match state {
                         Some(state) => div().child(state.label()),
-                        None => div().child(crate::activity::Activity::running(
+                        None => div().child(crate::ui::activity::Activity::running(
                             "inspector-reading",
                             "Reading",
                         )),
@@ -541,7 +541,7 @@ impl Render for Inspector {
             } else if status == "Not analyzed" {
                 div().text_color(m.text_faint).child("–")
             } else if status == READING {
-                div().child(crate::activity::Activity::running(
+                div().child(crate::ui::activity::Activity::running(
                     ("product-reading", output as usize),
                     "Reading",
                 ))

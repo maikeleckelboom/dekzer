@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     panels::{Instances, Panel, PanelContent, PanelRequest, PanelType, header},
-    theme::{Materials, materials, size},
+    ui::theme::{Materials, materials, size},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -88,7 +88,7 @@ struct CuePoints {
     player: Entity<Player>,
     focus: FocusHandle,
     form: Option<Entity<Form>>,
-    edit_focus: Rc<crate::disclosure::VirtualFocus<i64>>,
+    edit_focus: Rc<crate::ui::disclosure::VirtualFocus<i64>>,
     /// The panel's width, for what a pad or row has room to show.
     width: Rc<Cell<f32>>,
     /// The bank of pads in view and the scope it pages through.
@@ -250,7 +250,7 @@ fn numeral(entry: &Entry, m: &Materials) -> Div {
         )
         .text_size(px(size::text_small()))
         .font_weight(FontWeight::SEMIBOLD)
-        .font_features(crate::theme::number_features())
+        .font_features(crate::ui::theme::number_features())
         .child(text)
 }
 
@@ -262,7 +262,7 @@ fn cut_short(
     room: f32,
     w: &Window,
 ) -> bool {
-    f32::from(crate::theme::label_width_weighted(
+    f32::from(crate::ui::theme::label_width_weighted(
         text.clone(),
         px(text_size),
         weight,
@@ -599,7 +599,7 @@ impl Shown<'_> {
         let truncated = named && {
             let number = entry.number.map_or(0., |n| {
                 let n = SharedString::from(n.to_string());
-                f32::from(crate::theme::label_width_weighted(
+                f32::from(crate::ui::theme::label_width_weighted(
                     n,
                     px(size::text_small()),
                     FontWeight::SEMIBOLD,
@@ -646,7 +646,7 @@ impl Shown<'_> {
                 h_flex()
                     .w_full()
                     .text_size(px(size::label()))
-                    .font_features(crate::theme::number_features())
+                    .font_features(crate::ui::theme::number_features())
                     .child(
                         div()
                             .text_color(m.text_muted)
@@ -775,7 +775,7 @@ impl Shown<'_> {
         // column and the gaps around the name.
         let room = width
             - ROW_CHROME
-            - f32::from(crate::theme::label_width(
+            - f32::from(crate::ui::theme::label_width(
                 time.clone(),
                 px(size::text_small()),
                 self.window,
@@ -827,7 +827,7 @@ impl Shown<'_> {
                     .flex_shrink_0()
                     .text_size(px(size::text_small()))
                     .text_color(m.text_muted)
-                    .font_features(crate::theme::number_features())
+                    .font_features(crate::ui::theme::number_features())
                     .child(time),
             );
         let tooltip = if Self::exceptional(entry) {
@@ -990,7 +990,7 @@ impl Render for CuePoints {
             return match message {
                 Some(message) => root.child(note(message)),
                 None => root.child(div().p(px(size::INSET)).child(
-                    crate::activity::Activity::running("cues-loading", "Loading cue points"),
+                    crate::ui::activity::Activity::running("cues-loading", "Loading cue points"),
                 )),
             };
         };
@@ -1139,9 +1139,9 @@ impl Render for CuePoints {
             } else {
                 let panel = cx.weak_entity();
                 let height = if full {
-                    crate::theme::metrics().row + crate::theme::metrics().section
+                    crate::ui::theme::metrics().row + crate::ui::theme::metrics().section
                 } else {
-                    crate::theme::metrics().row + 6.
+                    crate::ui::theme::metrics().row + 6.
                 };
                 let rows: Vec<AnyElement> = list
                     .iter()
@@ -1329,7 +1329,7 @@ impl CuePoints {
                 });
             },
         );
-        let m = *crate::theme::materials(cx);
+        let m = *crate::ui::theme::materials(cx);
         Some(
             header::controls()
                 .child(

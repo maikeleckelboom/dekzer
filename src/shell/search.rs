@@ -83,7 +83,9 @@ impl Shell {
     pub(super) fn search_field(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
         let m = *materials(cx);
         let room = w.viewport_size().width
-            - px(chrome::leading_width() + chrome::trailing_width() + 2. * crate::theme::size::GAP);
+            - px(chrome::leading_width()
+                + chrome::trailing_width()
+                + 2. * crate::ui::theme::size::GAP);
         let width = room.clamp(px(180.), px(440.));
         let input = self.search.read(cx).input.clone();
         let focused = input.read(cx).focus_handle(cx).is_focused(w);
@@ -95,12 +97,12 @@ impl Shell {
             .relative()
             .flex_shrink_0()
             .w(width)
-            .h(px(crate::theme::metrics().control))
+            .h(px(crate::ui::theme::metrics().control))
             .pl(px(10.))
             .pr(px(6.))
             .gap(px(8.))
             .items_center()
-            .rounded(px(crate::theme::size::radius()))
+            .rounded(px(crate::ui::theme::size::radius()))
             .border_1()
             .bg(m.overlay)
             .shadow_md()
@@ -129,7 +131,7 @@ impl Shell {
                     div()
                         .flex_shrink_0()
                         .pr(px(4.))
-                        .text_size(px(crate::theme::size::label()))
+                        .text_size(px(crate::ui::theme::size::label()))
                         .text_color(m.text_faint)
                         .child("Ctrl+K"),
                 )
@@ -162,7 +164,7 @@ impl Shell {
                     deferred(
                         div()
                             .absolute()
-                            .top(px(crate::theme::metrics().control + 4.))
+                            .top(px(crate::ui::theme::metrics().control + 4.))
                             .right(px(-1.))
                             .w(px(380.))
                             .child(self.search.clone()),
@@ -186,7 +188,7 @@ impl Shell {
             .top_0()
             .left_0()
             .right_0()
-            .h(px(crate::theme::metrics().header))
+            .h(px(crate::ui::theme::metrics().header))
             .flex()
             .items_center()
             .justify_center()
@@ -440,7 +442,7 @@ impl LibrarySearch {
                         .px(px(8.))
                         .pt(px(8.))
                         .pb(px(3.))
-                        .text_size(px(crate::theme::size::label()))
+                        .text_size(px(crate::ui::theme::size::label()))
                         .text_color(m.text_faint)
                         .child(group),
                 )
@@ -474,15 +476,15 @@ impl LibrarySearch {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(crate::theme::size::text()))
+                                            .text_size(px(crate::ui::theme::size::text()))
                                             .child(hit.title.clone()),
                                     )
                                     .when(!hit.context.is_empty(), |d| {
                                         d.child(
-                                            crate::facts::Facts::new(hit.context.clone())
-                                                .separated(crate::theme::size::label())
+                                            crate::ui::facts::Facts::new(hit.context.clone())
+                                                .separated(crate::ui::theme::size::label())
                                                 .run()
-                                                .text_size(px(crate::theme::size::label()))
+                                                .text_size(px(crate::ui::theme::size::label()))
                                                 .text_color(m.text_muted),
                                         )
                                     }),
@@ -549,7 +551,7 @@ impl Render for LibrarySearch {
             .when(full, |d| {
                 d.size_full().px(px(18.)).pt(px(10.)).child(
                     h_flex()
-                        .h(px(crate::theme::metrics().header + 8.))
+                        .h(px(crate::ui::theme::metrics().header + 8.))
                         .flex_shrink_0()
                         .items_center()
                         .justify_between()
@@ -582,11 +584,11 @@ impl Render for LibrarySearch {
                     div()
                         .px(px(8.))
                         .py(px(10.))
-                        .text_size(px(crate::theme::size::label()))
+                        .text_size(px(crate::ui::theme::size::label()))
                         .text_color(m.text_muted)
                         .map(|d| {
                             if self.status == SEARCHING {
-                                d.child(crate::activity::Activity::running(
+                                d.child(crate::ui::activity::Activity::running(
                                     "search-activity",
                                     "Searching",
                                 ))

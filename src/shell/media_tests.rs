@@ -36,10 +36,10 @@ fn explicit_drop_navigation_and_restart() {
     let done = Rc::new(Cell::new(false));
     let completed = done.clone();
     gpui_kit::application()
-        .with_assets(crate::assets::Assets)
+        .with_assets(crate::ui::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            crate::theme::install(crate::theme::Appearance::Dark, cx);
+            crate::ui::theme::install(crate::ui::theme::Appearance::Dark, cx);
             let (handle, workspace) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
                     cx.new(|cx| Shell::new(None, w, cx))

@@ -12,7 +12,7 @@
 //! that own playback draw again. Motion between those changes is visual
 //! only: the player's existing status updates select a precomputed pose for
 //! one retained sprite. The waveform presenter keeps its own cadence.
-use crate::theme::materials;
+use crate::ui::theme::materials;
 use audio_core::{Status, TransportState};
 use gpui_kit::{prelude::*, *};
 use std::{sync::OnceLock, time::Instant};
@@ -172,8 +172,8 @@ impl AncestorPlayback {
     fn colored_marker(self, color: Hsla, along_title: bool) -> Option<Div> {
         let state = self.state.filter(|_| self.nearest)?;
         let path: SharedString = match state {
-            Playback::Playing => crate::assets::PLAYBACK_PLAY,
-            Playback::Paused | Playback::Waiting => crate::assets::PLAYBACK_PAUSE,
+            Playback::Playing => crate::ui::assets::PLAYBACK_PLAY,
+            Playback::Paused | Playback::Waiting => crate::ui::assets::PLAYBACK_PAUSE,
         }
         .into();
         let marker = canvas(

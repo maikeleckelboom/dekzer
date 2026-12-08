@@ -2,7 +2,7 @@
 //! Files tree and the Music Browser Tree. Each surface places it where
 //! its composition needs it; its size, chevron, materials, accessibility and
 //! event handling are the same everywhere.
-use crate::row_icon_button;
+use crate::ui::row_icon_button;
 use gpui_kit::{IntoElement, assets::IconName, prelude::*, *};
 use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 

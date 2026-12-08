@@ -3,7 +3,7 @@ use super::ActivateLocationControl;
 use crate::{
     browser::{BreadcrumbChoice, BreadcrumbChoices, Browser, Location, Route, ViewChanged},
     catalog::CatalogEvent,
-    theme::{Materials, materials},
+    ui::theme::{Materials, materials},
 };
 use gpui_kit::{
     assets::IconName,
@@ -41,7 +41,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 }
 
 fn font_size() -> f32 {
-    crate::theme::size::text()
+    crate::ui::theme::size::text()
 }
 const INSET: f32 = 3.;
 const FIELD_CHROME: f32 = 2. * INSET + 2.;
@@ -532,7 +532,7 @@ impl Breadcrumbs {
                     } else {
                         m.text_muted
                     }))
-                    .when(!opened, |d| d.tooltip(crate::tooltips::text(label)))
+                    .when(!opened, |d| d.tooltip(crate::ui::tooltips::text(label)))
                     .into_any_element()
             })
             .content(move |_, w, cx| {
@@ -602,10 +602,13 @@ impl Breadcrumbs {
                     // The trail already says where this is; its whole route
                     // appears only when the name is cut short.
                     .map(|control| {
-                        let (text, fit) = crate::tooltips::fitted(label);
+                        let (text, fit) = crate::ui::tooltips::fitted(label);
                         control
                             .child(div().min_w_0().truncate().child(text))
-                            .tooltip(crate::tooltips::describe_when_truncated(fit, description))
+                            .tooltip(crate::ui::tooltips::describe_when_truncated(
+                                fit,
+                                description,
+                            ))
                     }),
             )
             .child(self.trigger(Source::Related(route), menu_label, current, window, cx))
@@ -672,9 +675,9 @@ fn menu_row(
         .cursor_pointer()
         .text_color(m.text)
         .map(|row| {
-            let (text, fit) = crate::tooltips::fitted(label.clone());
+            let (text, fit) = crate::ui::tooltips::fitted(label.clone());
             row.child(div().min_w_0().truncate().child(text))
-                .tooltip(crate::tooltips::when_truncated(fit))
+                .tooltip(crate::ui::tooltips::when_truncated(fit))
         })
         .child(div().w(px(14.)).flex_shrink_0().when(choice.current, |d| {
             d.child(

@@ -2,7 +2,7 @@ use crate::{
     analysis::{Analysis, Shape, Update},
     artwork,
     playback_indicator::{Playback, PlaybackIndicator},
-    theme::materials,
+    ui::theme::materials,
 };
 use audio_core::queue::{Queue, Repeat};
 use audio_core::{Command, Status, Transport};
@@ -98,12 +98,12 @@ impl PlayerGeometry {
 }
 impl PlayerGeometry {
     fn new(timeline: Timeline) -> Self {
-        let metrics = crate::theme::metrics();
+        let metrics = crate::ui::theme::metrics();
         let play = metrics.control + 6.;
         let artwork = metrics.art_row + 8.;
         let bottom_inset = (metrics.section - 4.) / 2.;
         let play_clearance = (play / 3.).round();
-        let clock_line = (crate::theme::size::text_small() * 1.3).ceil();
+        let clock_line = (crate::ui::theme::size::text_small() * 1.3).ceil();
         let scope = 24.;
         let deck_height = match timeline {
             Timeline::Slider => {
@@ -115,7 +115,7 @@ impl PlayerGeometry {
             }
             Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
         };
-        let title_row = (crate::theme::size::title() * 1.25)
+        let title_row = (crate::ui::theme::size::title() * 1.25)
             .ceil()
             .max(IDENTITY_ACTION);
         let metadata = title_row + clock_line + 2. * METADATA_LINE_GAP;
@@ -887,7 +887,7 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Button {
         let m = materials(cx);
-        let size = crate::theme::metrics().icon_button;
+        let size = crate::ui::theme::metrics().icon_button;
         Button::new(id)
             .key_context("PanelIconButton")
             .ghost()
@@ -911,7 +911,7 @@ impl Player {
     ) -> Button {
         let m = materials(cx);
         let cmd = Rc::new(Cell::new(Some(cmd)));
-        let size = crate::theme::metrics().icon_button - 2.;
+        let size = crate::ui::theme::metrics().icon_button - 2.;
         Button::new(id)
             .key_context("PanelIconButton")
             .ghost()
@@ -985,9 +985,9 @@ impl Render for Player {
             .icon(
                 Icon::default()
                     .path(if play_will_pause {
-                        crate::assets::PLAYBACK_PAUSE
+                        crate::ui::assets::PLAYBACK_PAUSE
                     } else {
-                        crate::assets::PLAY_FILL
+                        crate::ui::assets::PLAY_FILL
                     })
                     .size(px((play_size * 0.42).round()))
                     .text_color(m.transport)
@@ -1025,7 +1025,7 @@ impl Render for Player {
             .child(div().w(px(if compact { 2. } else { 8. })))
             .child(self.key(
                 "previous",
-                crate::assets::SKIP_BACK_FILL,
+                crate::ui::assets::SKIP_BACK_FILL,
                 "Previous",
                 s.previous,
                 || Command::Step(-1),
@@ -1034,7 +1034,7 @@ impl Render for Player {
             .child(div().px(px(if compact { 2. } else { 8. })).child(play))
             .child(self.key(
                 "next",
-                crate::assets::SKIP_FORWARD_FILL,
+                crate::ui::assets::SKIP_FORWARD_FILL,
                 "Next",
                 s.next,
                 || Command::Step(1),
@@ -1060,9 +1060,9 @@ impl Render for Player {
 
         // Measure the longest clock in this scope with the same tabular face as
         // the labels. Both clocks retain that width as seconds roll over.
-        let clock_size = px(crate::theme::size::text_small());
+        let clock_size = px(crate::ui::theme::size::text_small());
         let mut style = window.text_style();
-        style.font_features = crate::theme::tabular_figures();
+        style.font_features = crate::ui::theme::tabular_figures();
         let sample = clock(duration.max(elapsed).max(600.));
         let run = style.to_run(sample.len());
         let clock_width = window
@@ -1084,7 +1084,7 @@ impl Render for Player {
                 .when(!active, |d| d.invisible())
                 .text_size(clock_size)
                 .line_height(px(geometry.clock_line))
-                .font_features(crate::theme::tabular_figures())
+                .font_features(crate::ui::theme::tabular_figures())
                 .text_color(m.text_faint)
                 .child(time)
         };

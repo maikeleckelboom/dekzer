@@ -1,7 +1,7 @@
 use super::{Config, field, spec};
 use crate::{
     instruments::spectrum_worker::{Payload, VisualFrame},
-    theme::materials,
+    ui::theme::materials,
 };
 use gpui_kit::{
     component::{h_flex, v_flex},

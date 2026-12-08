@@ -7,20 +7,15 @@
 extern crate gpui_kit as gpui;
 extern crate release_structure as release;
 
-mod activity;
 mod analysis;
 mod analysis_cli;
 mod app;
 mod artwork;
-mod assets;
 mod browser;
 mod catalog;
 pub mod cli;
 mod collection;
-mod disclosure;
-mod drag_value;
 mod editing;
-mod facts;
 mod folders;
 mod instruments;
 mod location;
@@ -32,18 +27,14 @@ mod panels;
 mod places;
 mod playback_indicator;
 mod player;
-#[cfg(windows)]
-mod pointer_capture;
 mod profile;
 #[cfg(all(windows, feature = "qualification"))]
 pub mod qualification;
-mod row_icon_button;
 mod settings;
 mod shell;
 mod system;
 mod table;
-mod theme;
-mod tooltips;
+mod ui;
 mod waveform_detail;
 #[cfg(all(windows, feature = "qualification"))]
 mod waveform_qualification;
