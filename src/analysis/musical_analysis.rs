@@ -33,17 +33,7 @@ impl Settings {
         let mut bytes = Vec::new();
         file.take(65537).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= 65536, "Analysis settings exceed 64 KiB");
-        let mut value: serde_json::Value =
-            serde_json::from_slice(&bytes).with_context(|| path.display().to_string())?;
-        let obsolete = value
-            .as_object_mut()
-            .and_then(|object| object.remove("visible_previews"));
-        let settings =
-            serde_json::from_value(value.clone()).with_context(|| path.display().to_string())?;
-        if obsolete.is_some() {
-            write_settings(profile, &value)?;
-        }
-        Ok(settings)
+        serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
     }
 }
 
@@ -70,13 +60,9 @@ fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
     } else {
         limits.insert("storage_bytes".into(), bytes.into());
     }
-    write_settings(profile, &value)
-}
-
-fn write_settings(profile: &Path, value: &serde_json::Value) -> Result<()> {
     let mut staged = tempfile::NamedTempFile::new_in(profile)?;
-    serde_json::to_writer_pretty(staged.as_file_mut(), value)?;
-    staged.persist(profile.join("analysis-settings.json"))?;
+    serde_json::to_writer_pretty(staged.as_file_mut(), &value)?;
+    staged.persist(path)?;
     Ok(())
 }
 
@@ -408,21 +394,13 @@ mod tests {
         let profile = tempfile::tempdir().unwrap();
         Settings::read(profile.path()).unwrap();
         let file = profile.path().join("analysis-settings.json");
-        std::fs::write(
-            &file,
-            r#"{"visible_previews":"on_demand","limits":{"chapter_window":1}}"#,
-        )
-        .unwrap();
+        std::fs::write(&file, r#"{"limits":{"chapter_window":1}}"#).unwrap();
         let settings = Settings::read(profile.path()).unwrap();
         assert_eq!(settings.limits.chapter_window, 1);
         assert_eq!(settings.limits.cache_bytes, Limits::default().cache_bytes);
         std::fs::write(&file, b"{\"unknown\":true}").unwrap();
         assert!(Settings::read(profile.path()).is_err());
-        std::fs::write(
-            &file,
-            r#"{"visible_previews":"on_demand","limits":{"chapter_window":1}}"#,
-        )
-        .unwrap();
+        std::fs::write(&file, r#"{"limits":{"chapter_window":1}}"#).unwrap();
         persist_storage_limit(profile.path(), 5 << 30).unwrap();
         let settings = Settings::read(profile.path()).unwrap();
         assert_eq!(settings.limits.storage_bytes, 5 << 30);
@@ -433,10 +411,5 @@ mod tests {
             analysis_core::UNLIMITED_STORAGE
         );
         assert_eq!(settings.limits.chapter_window, 1);
-        assert!(
-            !std::fs::read_to_string(file)
-                .unwrap()
-                .contains("visible_previews")
-        );
     }
 }
