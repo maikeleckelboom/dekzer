@@ -1,6 +1,6 @@
 //! The headless command line: analysis requests and read-only artwork
 //! reports for native journeys and benchmarks. It opens no window.
-use crate::{analysis_cli, artwork};
+use crate::{analysis::analysis_cli, artwork};
 use anyhow::{Result, bail};
 use std::{ffi::OsString, process::ExitCode};
 

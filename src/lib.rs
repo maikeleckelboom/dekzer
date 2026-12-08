@@ -8,7 +8,6 @@ extern crate gpui_kit as gpui;
 extern crate release_structure as release;
 
 mod analysis;
-mod analysis_cli;
 mod app;
 mod artwork;
 mod browser;
@@ -21,7 +20,6 @@ mod instruments;
 mod location;
 #[cfg(test)]
 mod media_bench;
-mod musical_analysis;
 mod panels;
 mod places;
 mod platform;

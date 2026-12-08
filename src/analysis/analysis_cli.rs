@@ -168,7 +168,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     let catalog = analysis_requests::catalog_instance(profile)?;
     let coordinator = analysis_requests::executor(
         profile,
-        || crate::musical_analysis::limits(profile),
+        || crate::analysis::musical_analysis::limits(profile),
         command != "run",
     )?;
     let current = |id| {

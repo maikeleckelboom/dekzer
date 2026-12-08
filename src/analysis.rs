@@ -2,8 +2,12 @@
 //! receives immutable, resolution-limited projections, never full PCM pages.
 //! It resolves the playing program for every request, and measures overview
 //! evidence only once something that draws a waveform asks for it.
+
+pub(crate) mod analysis_cli;
+pub(crate) mod musical_analysis;
+
 use crate::{
-    musical_analysis::{AnalysisHost, PinnedStream},
+    analysis::musical_analysis::{AnalysisHost, PinnedStream},
     waveform::waveform_detail::{Store, View},
 };
 use audio_core::waveform_source::{self, Evidence, Reader};

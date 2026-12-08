@@ -4,13 +4,13 @@
 //! only its observation.
 use super::{Instances, Panel, PanelContent, PanelType, Router, Services, header};
 use crate::{
-    catalog::{Catalog, CatalogEvent},
-    musical_analysis::{
+    analysis::musical_analysis::{
         observation::{
             self as observe, Observer, Query, RequestAction, Snapshot, State, WorkloadAction,
         },
         presentation::{self, Preparation},
     },
+    catalog::{Catalog, CatalogEvent},
     ui::theme::{Materials, materials, size},
 };
 use analysis_core::{

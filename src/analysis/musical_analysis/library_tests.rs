@@ -141,9 +141,13 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
     assert_eq!(jobs()?.1, 1);
     assert_eq!(c.status(eligible)?.fulfilled, 1);
     let mut pin = None;
-    let retained =
-        crate::musical_analysis::PinnedStream::retained(&mut pin, &c, &row.track.source, &|| true)?
-            .context("Detached audio should still match its retained stream")?;
+    let retained = crate::analysis::musical_analysis::PinnedStream::retained(
+        &mut pin,
+        &c,
+        &row.track.source,
+        &|| true,
+    )?
+    .context("Detached audio should still match its retained stream")?;
     assert!(c.overview(&retained.track(&row.track)?)?.is_some());
     drop(pin);
     assert!(c.playback_overview(registered_key, &target).is_err());

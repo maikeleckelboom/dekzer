@@ -328,7 +328,7 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Self {
         let host = cx
-            .try_global::<crate::musical_analysis::AnalysisHost>()
+            .try_global::<crate::analysis::musical_analysis::AnalysisHost>()
             .cloned();
         let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
