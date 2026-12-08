@@ -134,8 +134,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("custom.jpg");
         std::fs::write(&path, "image").unwrap();
-        let source =
-            crate::artwork::picture::VerifiedImage::external(VerifiedSource::open(&path).unwrap());
+        let source = crate::store::VerifiedImage::external(VerifiedSource::open(&path).unwrap());
         let req = EditRequest {
             binding: release,
             change: Change::SetCover {

@@ -1,225 +1,38 @@
-//! Encoded image revisions are independent from the containing audio revision.
-//! Only observed native FLAC descriptors can open an embedded payload.
-use crate::store::artwork_edits::hex;
+//! Embedded pictures and the thumbnails of verified artwork images.
+use crate::store::{PictureLocator, VerifiedImage, artwork_edits::hex};
 use anyhow::{Context, Result, bail, ensure};
-use media_core::{FlacPicture, VerifiedSource};
+use media_core::VerifiedSource;
 use std::path::{Path, PathBuf};
 
-const SCHEME: &str = "dekzer-flac-picture://";
-
-#[derive(Clone, Debug)]
-pub(crate) struct PictureLocator {
-    pub file: i64,
-    ordinal: u32,
-    container: String,
-    audio_scheme: String,
-    audio: String,
-}
-impl PictureLocator {
-    fn new(file: i64, source: &VerifiedSource, picture: &FlacPicture) -> Self {
-        Self {
-            file,
-            ordinal: picture.ordinal,
-            container: hex(source.revision().as_bytes()),
-            audio_scheme: source.audio_revision().scheme().into(),
-            audio: hex(source.audio_revision().as_bytes()),
+/// Decode a verified image at the requested edge, reusing the cached
+/// thumbnail when one exists.
+pub(crate) fn thumbnail(
+    source: &VerifiedImage,
+    edge: u32,
+    active: &dyn Fn() -> bool,
+    cache: Option<&mut crate::cache::Cache>,
+) -> Option<image::DynamicImage> {
+    if let Some(pixels) = cache
+        .as_ref()
+        .and_then(|c| c.thumbnail(source.digest(), edge))
+    {
+        source.revalidate_while(active).ok()?;
+        if let Some(d) = crate::diagnostics::get() {
+            d.cover_rehydrated
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        return Some(pixels.into());
     }
-    fn encode(&self) -> String {
-        format!(
-            "{SCHEME}{}/{}/{}/{}/{}",
-            self.file, self.container, self.audio_scheme, self.audio, self.ordinal
-        )
+    let (file, start, len) = source.range().ok()?;
+    super::count_thumbnail_decode();
+    let image = artwork_image::from_range_while(file, start, len, edge, active)?;
+    source.revalidate_while(active).ok()?;
+    if let Some(c) = cache {
+        let rgba = image.into_rgba8();
+        let _ = c.store_thumbnail(source.digest(), edge, &rgba);
+        return Some(rgba.into());
     }
-    pub fn parse(path: &Path) -> Result<Option<Self>> {
-        let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(SCHEME)) else {
-            return Ok(None);
-        };
-        let mut fields = rest.split('/');
-        let mut next = || fields.next().context("Incomplete FLAC picture locator");
-        let file = next()?.parse::<i64>()?;
-        let container = next()?.to_owned();
-        let audio_scheme = next()?.to_owned();
-        let audio = next()?.to_owned();
-        let ordinal = next()?.parse::<u32>()?;
-        let hash = |s: &str| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
-        ensure!(
-            file > 0
-                && fields.next().is_none()
-                && hash(&container)
-                && hash(&audio)
-                && (1..=64).contains(&audio_scheme.len())
-                && audio_scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-            "Invalid FLAC picture locator"
-        );
-        let locator = Self {
-            file,
-            ordinal,
-            container,
-            audio_scheme,
-            audio,
-        };
-        ensure!(
-            path.to_str() == Some(locator.encode().as_str()),
-            "FLAC picture locator is not canonical"
-        );
-        Ok(Some(locator))
-    }
-}
-
-pub(crate) struct VerifiedImage {
-    source: VerifiedSource,
-    picture: Option<FlacPicture>,
-    digest: [u8; 32],
-}
-impl VerifiedImage {
-    pub(crate) fn source(&self) -> &VerifiedSource {
-        &self.source
-    }
-    /// An unedited, observed ordinal is meaningful only on the exact container.
-    pub(super) fn observed_picture(
-        path: &Path,
-        locator: &PictureLocator,
-        active: &dyn Fn() -> bool,
-    ) -> Result<Self> {
-        let source = VerifiedSource::open_while(path, active)?;
-        ensure!(
-            locator.container == hex(source.revision().as_bytes()),
-            "Embedded artwork inventory changed"
-        );
-        let picture = source
-            .flac_pictures(active)?
-            .into_iter()
-            .find(|p| p.ordinal == locator.ordinal)
-            .context("Missing embedded picture ordinal")?;
-        ensure!(
-            picture.mime != "-->",
-            "A linked FLAC picture has no embedded image payload"
-        );
-        let digest = source.open_flac_picture(&picture)?.digest(active)?;
-        source.revalidate_while(active)?;
-        Ok(Self {
-            source,
-            picture: Some(picture),
-            digest,
-        })
-    }
-
-    pub(super) fn current_picture_location(&self, file: i64) -> Option<PathBuf> {
-        self.picture
-            .as_ref()
-            .map(|p| PictureLocator::new(file, &self.source, p).encode().into())
-    }
-
-    pub fn digest(&self) -> &[u8; 32] {
-        &self.digest
-    }
-    pub fn external(source: VerifiedSource) -> Self {
-        Self {
-            digest: *source.revision().as_bytes(),
-            picture: None,
-            source,
-        }
-    }
-    #[cfg(test)]
-    pub fn embedded(path: &Path, locator: &PictureLocator, wanted: &str) -> Result<Self> {
-        Self::embedded_while(path, locator, wanted, &|| true)
-    }
-    pub fn embedded_while(
-        path: &Path,
-        locator: &PictureLocator,
-        wanted: &str,
-        active: &dyn Fn() -> bool,
-    ) -> Result<Self> {
-        let source = VerifiedSource::open_while(path, active)?;
-        let exact = locator.container == hex(source.revision().as_bytes());
-        ensure!(
-            exact
-                || (locator.audio_scheme == source.audio_revision().scheme()
-                    && locator.audio == hex(source.audio_revision().as_bytes())),
-            crate::store::artwork_edits::PinState::Changed
-        );
-        let pictures = source.flac_pictures(active)?;
-        let mut found = None;
-        let mut bytes = 0u64;
-        for p in pictures {
-            if exact && p.ordinal != locator.ordinal {
-                continue;
-            }
-            bytes += u64::from(p.encoded_length());
-            ensure!(
-                bytes <= 64 << 20,
-                "Picture reassociation exceeds its byte budget"
-            );
-            let digest = source.open_flac_picture(&p)?.digest(active)?;
-            if hex(&digest) == wanted {
-                ensure!(
-                    found.is_none(),
-                    crate::store::artwork_edits::PinState::Ambiguous
-                );
-                found = Some((p, digest));
-            }
-        }
-        let (picture, digest) = found.context("Selected embedded artwork is unavailable")?;
-        ensure!(
-            picture.mime != "-->",
-            "A linked FLAC picture has no embedded image payload"
-        );
-        source.revalidate_while(active)?;
-        Ok(Self {
-            source,
-            picture: Some(picture),
-            digest,
-        })
-    }
-    pub(super) fn range(&self) -> Result<(std::fs::File, u64, u64)> {
-        if let Some(picture) = &self.picture {
-            return Ok(self.source.open_flac_picture(picture)?.into_range());
-        }
-        let file = self.source.reader()?;
-        let length = file.metadata()?.len();
-        Ok((file, 0, length))
-    }
-    pub fn thumbnail(
-        &self,
-        edge: u32,
-        active: &dyn Fn() -> bool,
-        cache: Option<&mut crate::cache::Cache>,
-    ) -> Option<image::DynamicImage> {
-        if let Some(pixels) = cache
-            .as_ref()
-            .and_then(|c| c.thumbnail(self.digest(), edge))
-        {
-            self.revalidate_while(active).ok()?;
-            if let Some(d) = crate::diagnostics::get() {
-                d.cover_rehydrated
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            return Some(pixels.into());
-        }
-        let (file, start, len) = self.range().ok()?;
-        super::count_thumbnail_decode();
-        let image = artwork_image::from_range_while(file, start, len, edge, active)?;
-        self.revalidate_while(active).ok()?;
-        if let Some(c) = cache {
-            let rgba = image.into_rgba8();
-            let _ = c.store_thumbnail(self.digest(), edge, &rgba);
-            return Some(rgba.into());
-        }
-        Some(image)
-    }
-    pub fn revalidate(&self) -> std::io::Result<()> {
-        self.source.revalidate()
-    }
-    pub(super) fn revalidate_while(&self, active: &dyn Fn() -> bool) -> std::io::Result<()> {
-        self.source.revalidate_while(active)
-    }
+    Some(image)
 }
 
 /// An edited FLAC uses its effective front roles. Unedited files stay on the
@@ -247,8 +60,7 @@ pub(super) fn corrected_thumbnail(
             return Some(None);
         }
         let picture = image
-            .picture
-            .as_ref()
+            .embedded_picture()
             .expect("verified embedded occurrence");
         corrections
             .entry((role.pin.owner_kind(), picture.ordinal))
@@ -507,7 +319,7 @@ mod tests {
                 .render(32, &|| true, None)
                 .unwrap()
                 .to_rgb8();
-            assert_eq!(thumb.get_pixel(0, 0).0, [base + locator.ordinal as u8; 3]);
+            assert_eq!(thumb.get_pixel(0, 0).0, [base + locator.ordinal() as u8; 3]);
         }
         Ok(())
     }
@@ -575,14 +387,16 @@ mod tests {
             assert!(pin.thumbnail(64, &|| true, None).is_some());
         }
         let loc = PictureLocator::parse(Path::new(location)).unwrap().unwrap();
-        let mut previous = loc.clone();
-        previous.audio_scheme = "earlier-audio-scheme".into();
+        let previous = loc.clone().with_audio_scheme("earlier-audio-scheme");
         assert!(VerifiedImage::embedded(&file, &previous, digest).is_ok());
         assert!(
-            VerifiedImage::embedded(&file, &loc, digest)
-                .unwrap()
-                .thumbnail(64, &|| true, None)
-                .is_some()
+            thumbnail(
+                &VerifiedImage::embedded(&file, &loc, digest).unwrap(),
+                64,
+                &|| true,
+                None
+            )
+            .is_some()
         );
         fs::write(&file, with_pictures(&[(3, &front), (4, &back)])).unwrap();
         {
@@ -638,10 +452,13 @@ mod tests {
         }
         assert!(VerifiedImage::embedded(&file, &previous, digest).is_err());
         assert!(
-            VerifiedImage::embedded(&file, &loc, digest)
-                .unwrap()
-                .thumbnail(64, &|| true, None)
-                .is_some()
+            thumbnail(
+                &VerifiedImage::embedded(&file, &loc, digest).unwrap(),
+                64,
+                &|| true,
+                None
+            )
+            .is_some()
         );
         // A byte-identical physical copy with its own catalog file ID remains outside this owner.
         let other = dir.path().join("other");

@@ -82,16 +82,16 @@ impl CoverPin {
         self.binding.kind
     }
 
-    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<picture::VerifiedImage> {
+    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<crate::store::VerifiedImage> {
         let store = Store::open_inventory_reader(&self.database)?;
         anyhow::ensure!(self.current(&store)?, "Cover owner changed");
-        let source = if let Some(locator) = picture::PictureLocator::parse(&self.location)? {
+        let source = if let Some(locator) = crate::store::PictureLocator::parse(&self.location)? {
             let path = self
                 .picture_source
                 .as_ref()
                 .ok_or(crate::store::artwork_edits::PinState::Unavailable)?;
             let image =
-                picture::VerifiedImage::embedded_while(path, &locator, &self.digest, active)?;
+                crate::store::VerifiedImage::embedded_while(path, &locator, &self.digest, active)?;
             store.check_picture_source(
                 self.member,
                 self.binding.kind,
@@ -100,7 +100,7 @@ impl CoverPin {
             )?;
             image
         } else {
-            picture::VerifiedImage::external(inspection::open_scoped_while(
+            crate::store::VerifiedImage::external(inspection::open_scoped_while(
                 &self.root,
                 &self.location,
                 active,
@@ -119,7 +119,7 @@ impl CoverPin {
         active: &dyn Fn() -> bool,
         cache: Option<&mut crate::cache::Cache>,
     ) -> Option<image::DynamicImage> {
-        let image = self.open(active).ok()?.thumbnail(edge, active, cache)?;
+        let image = picture::thumbnail(&self.open(active).ok()?, edge, active, cache)?;
         let store = Store::open_inventory_reader(&self.database).ok()?;
         (active() && self.current(&store).ok()?).then_some(image)
     }
@@ -271,7 +271,7 @@ struct IndexedCovers<'a> {
 
 impl IndexedCovers<'_> {
     fn pin(&self, binding: &Binding, edit: &Edit) -> Option<CoverPin> {
-        let picture_source = match picture::PictureLocator::parse(&edit.path).ok()? {
+        let picture_source = match crate::store::PictureLocator::parse(&edit.path).ok()? {
             Some(picture) => Some(
                 self.store
                     .picture_source(self.member, binding.kind, picture.file)
@@ -374,7 +374,7 @@ impl IndexedCovers<'_> {
             .iter()
             .filter_map(|edit| {
                 let role = edit.role.as_ref()?;
-                picture::PictureLocator::parse(&edit.path).ok()??;
+                crate::store::PictureLocator::parse(&edit.path).ok()??;
                 Some(PictureRole {
                     pin: self.pin(binding, edit)?,
                     front: *role == Role::FrontCover,

@@ -135,7 +135,7 @@ fn with_embedded(
     active: &dyn Fn() -> bool,
 ) -> Result<Gallery> {
     let selected =
-        selected.and_then(|path| super::picture::PictureLocator::parse(path).ok().flatten());
+        selected.and_then(|path| crate::store::PictureLocator::parse(path).ok().flatten());
     let file = selected
         .filter(|p| gallery.picture_files().any(|f| f.id == Some(p.file)))
         .map(|p| p.file)

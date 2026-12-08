@@ -4,7 +4,7 @@
 use super::{
     inspection::{disc_id, policy},
     inventory::indexed_scope,
-    picture::{self, Descriptor, PictureLocator, VerifiedImage},
+    picture::{self, Descriptor},
 };
 use crate::{
     release::artwork::{self, Budget, Issue, Owner, Role, Scope},
@@ -14,6 +14,7 @@ use crate::{
             ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex,
         },
     },
+    store::{PictureLocator, VerifiedImage},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -517,8 +518,7 @@ impl Gallery {
             );
             if matches!(request.change, Change::SetCover { .. }) {
                 let _permit = super::DECODERS.acquire_blocking();
-                image
-                    .thumbnail(128, active, None)
+                picture::thumbnail(&image, 128, active, None)
                     .context("This image cannot be rendered as a primary cover")?;
             }
             Some(image)

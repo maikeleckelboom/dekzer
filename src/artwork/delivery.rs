@@ -1,7 +1,8 @@
 //! Worker-owned gallery rasters. Each visible image slot owns one ImageView.
 //! Pan and zoom crop the returned pixels. Request another size only when the
 //! required resolution class changes.
-use super::{DECODERS, gallery::Gallery, picture::VerifiedImage};
+use super::{DECODERS, gallery::Gallery};
+use crate::store::VerifiedImage;
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use artwork_image::{Rendition, Size};
 use async_channel::{Receiver, Sender};
@@ -288,7 +289,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
     };
     ensure!(args.next().is_none(), "Unexpected rendition argument");
     let mut gallery = Gallery::open(&db, member, kind, &|| true)?;
-    if let Some(locator) = super::picture::PictureLocator::parse(&path)? {
+    if let Some(locator) = crate::store::PictureLocator::parse(&path)? {
         gallery = gallery.with_pictures(locator.file, &|| true)?;
     }
     let delivery = ImageDelivery::new()?;

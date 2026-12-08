@@ -38,6 +38,7 @@ mod index;
 pub mod listening;
 pub(crate) mod markers;
 pub(crate) mod musical_owners;
+mod picture;
 mod playlist_edits;
 mod playlists;
 pub mod query;
@@ -55,6 +56,7 @@ pub use identity::NativeFile;
 #[cfg(test)]
 pub use index::index_root;
 pub use index::{Progress, ScanMode, Summary, scan_root};
+pub(crate) use picture::{PictureLocator, VerifiedImage};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};
 

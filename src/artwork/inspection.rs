@@ -212,7 +212,7 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     }
     let mut gallery = super::gallery::Gallery::open(&db, member, request.binding.kind, &|| true)?;
     if let Some((path, _)) = request.change.location()
-        && let Some(locator) = super::picture::PictureLocator::parse(path)?
+        && let Some(locator) = crate::store::PictureLocator::parse(path)?
         && gallery
             .picture_sources
             .files
@@ -226,7 +226,7 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::picture::VerifiedImage;
+    use crate::store::VerifiedImage;
     use crate::store::{
         artwork_edits::{Change, OwnerKind},
         index_root,

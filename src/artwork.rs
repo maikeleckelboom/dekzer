@@ -193,7 +193,12 @@ impl ThumbnailSource {
                 {
                     return None;
                 }
-                picture::VerifiedImage::external(source).thumbnail(edge, active, cache)
+                picture::thumbnail(
+                    &crate::store::VerifiedImage::external(source),
+                    edge,
+                    active,
+                    cache,
+                )
             }
             Self::Pinned { pin, .. } => pin.thumbnail(edge, active, cache),
             Self::GalleryPicture {
@@ -214,12 +219,12 @@ impl ThumbnailSource {
                 if !current() {
                     return None;
                 }
-                let locator = picture::PictureLocator::parse(location).ok()??;
+                let locator = crate::store::PictureLocator::parse(location).ok()??;
                 let image =
-                    picture::VerifiedImage::observed_picture(source, &locator, active).ok()?;
+                    crate::store::VerifiedImage::observed_picture(source, &locator, active).ok()?;
                 db.check_picture_source(*member, binding.kind, locator.file, image.source())
                     .ok()?;
-                let thumb = image.thumbnail(edge, active, cache)?;
+                let thumb = picture::thumbnail(&image, edge, active, cache)?;
                 (active() && current()).then_some(thumb)
             }
             Self::Embedded { path, roles, .. } => {

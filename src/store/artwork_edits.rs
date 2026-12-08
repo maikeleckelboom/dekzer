@@ -2,8 +2,8 @@
 //! run before the short write transaction. The transaction fences both the scan
 //! generation and the editor's expected revision, including the catalog instance.
 use super::{AlbumId, Store};
-use crate::artwork::picture::VerifiedImage;
 use crate::release::artwork::Role;
+use crate::store::VerifiedImage;
 use anyhow::{Context, Result, ensure};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -307,7 +307,7 @@ impl Store {
                 .to_str()
                 .context("Unsupported artwork path encoding")?;
             ensure!(hex(image.digest()) == row.digest, "Artwork content changed");
-            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(&row.path)? {
+            if let Some(locator) = crate::store::PictureLocator::parse(&row.path)? {
                 super::artwork::check_picture_source(
                     &tx,
                     member,
@@ -355,7 +355,7 @@ impl Store {
             )?;
         }
         for (position, (path, image)) in pages.iter().enumerate() {
-            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(path)? {
+            if let Some(locator) = crate::store::PictureLocator::parse(path)? {
                 super::artwork::check_picture_source(
                     &tx,
                     member,
@@ -421,7 +421,7 @@ impl Store {
                 params![b.owner,path.to_str().context("Unsupported artwork path encoding")?,digest])?;
         }
         if let Some((path, digest)) = request.change.location() {
-            if let Some(locator) = crate::artwork::picture::PictureLocator::parse(path)? {
+            if let Some(locator) = crate::store::PictureLocator::parse(path)? {
                 super::artwork::check_picture_source(
                     &tx,
                     member,
