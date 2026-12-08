@@ -171,12 +171,19 @@ pub fn preferences(player: &Entity<Player>, registry: &mut crate::ui::settings::
         .add(Section::Playback, "Timeline", scope);
 }
 
+/// Where to show a track: where it is playing from, its release, the
+/// library, its folder in Files, or a playlist entry.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Destination {
+    Current(Option<library_core::store::PlaylistOccurrence>),
+    Release,
+    Library,
+    Files,
+    Playlist(library_core::store::PlaylistOccurrence),
+}
+
 pub enum PlayerEvent {
-    Locate(
-        Arc<library_core::library::Track>,
-        DiscContext,
-        crate::browse::browser::Destination,
-    ),
+    Locate(Arc<library_core::library::Track>, DiscContext, Destination),
     ContinueCd(audio_core::queue::Entry),
     /// Show the playing release's artwork in an Artwork panel following
     /// playback, or in the full-window view.
@@ -219,7 +226,6 @@ pub(crate) fn reveal_items(
     context: DiscContext,
     occurrence: Option<PlaylistOccurrence>,
 ) -> PopupMenu {
-    use crate::browse::browser::Destination;
     let destinations = occurrence
         .map(|occurrence| (Destination::Playlist(occurrence), "Show in Playlist"))
         .into_iter()

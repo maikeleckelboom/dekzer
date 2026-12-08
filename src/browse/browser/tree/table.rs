@@ -700,9 +700,9 @@ impl TableDelegate for TreeTable {
         for (label, destination) in [
             (
                 "Show in Library",
-                crate::browse::browser::Destination::Library,
+                crate::playback::player::Destination::Library,
             ),
-            ("Show in Files", crate::browse::browser::Destination::Files),
+            ("Show in Files", crate::playback::player::Destination::Files),
         ] {
             let (browser, track) = (browser.clone(), track.clone());
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {

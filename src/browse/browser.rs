@@ -11,7 +11,7 @@ use crate::{
         scroll_to_top, set_rows_in_place,
     },
     catalog::{Catalog, CatalogEvent, Location},
-    playback::player::{Player, PlayerEvent},
+    playback::player::{Destination, Player, PlayerEvent},
 };
 pub(crate) use breadcrumb::{BreadcrumbChoice, BreadcrumbChoices};
 use gpui_kit::{
@@ -73,15 +73,6 @@ fn presentation(location: &Location, mode: ViewMode) -> Option<ViewMode> {
 pub enum Reveal {
     Play(PathBuf, u64),
     Select(PathBuf),
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Destination {
-    Current(Option<library_core::store::PlaylistOccurrence>),
-    Release,
-    Library,
-    Files,
-    Playlist(library_core::store::PlaylistOccurrence),
 }
 
 pub struct ViewChanged;

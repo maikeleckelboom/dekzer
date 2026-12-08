@@ -120,7 +120,7 @@ fn explicit_drop_navigation_and_restart() {
                             b.locate(
                                 track,
                                 library_core::library::DiscContext::Inferred,
-                                crate::browse::browser::Destination::Files,
+                                crate::playback::player::Destination::Files,
                                 w,
                                 cx,
                             )

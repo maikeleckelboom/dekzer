@@ -3342,7 +3342,7 @@ impl TableDelegate for MusicTable {
                     b.locate(
                         track.clone(),
                         library_core::library::DiscContext::Inferred,
-                        crate::browse::browser::Destination::Files,
+                        crate::playback::player::Destination::Files,
                         window,
                         cx,
                     );
