@@ -429,13 +429,18 @@ impl Store {
         Ok(Self { db })
     }
     /// A long-running result scan must not monopolize the catalog mailbox.
-    /// Open only after the main writer has initialized the file.
+    /// Open only after the main writer has initialized the file. A reader
+    /// lives for one request, so its page cache only serves that request:
+    /// 16 MiB holds an artist shelf's revisits at 100,000 Tracks, and more
+    /// did not help (docs/engineering/database-review.md). SQLite fills the
+    /// cache on demand and frees it when the reader closes.
     pub fn reader(&self, ticket: Ticket, generation: u64) -> Result<Self> {
         let path = self
             .db
             .path()
             .ok_or_else(|| anyhow::anyhow!("Library has no backing file"))?;
         let mut db = crate::schema::open_reader(Path::new(path))?;
+        db.execute_batch(READER_CACHE)?;
         db.progress_handler(2048, Some(move || !ticket.is_current(generation)))?;
         Ok(Self { db })
     }
@@ -688,6 +693,9 @@ fn configure(db: &Connection) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// The page cache of a per-request reader; see [`Store::reader`].
+const READER_CACHE: &str = "PRAGMA cache_size = -16384;";
 
 /// Refreshes planner statistics after the library changed in bulk.
 fn optimize(db: &Connection) -> Result<()> {
