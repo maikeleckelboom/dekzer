@@ -35,7 +35,7 @@ gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.17" }
 hashlink = "0.12"
 image = { version = "0.25", default-features = false }
 kira = { version = "=0.12.6", default-features = false }
-lofty = "=0.25.5"
+lofty = "=0.26.0"
 oxideav-wavpack = "=0.0.5"
 raw-window-handle = "0.6"
 realfft = "3.5"
