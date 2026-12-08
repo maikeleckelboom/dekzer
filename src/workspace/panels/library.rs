@@ -4,7 +4,7 @@
 //! A folder dragged here from Files is added to the library as a
 //! collection: it is indexed where it is, never moved or copied. Tracks
 //! dropped on a playlist are added to it as new entries.
-use super::{PanelContent, PanelType, Services};
+use super::{Content, PanelContent, PanelSpec, Services};
 use crate::browse::router::{Destination, Router};
 use crate::ui::nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row};
 use crate::{
@@ -30,9 +30,9 @@ use gpui_kit::{
 };
 use library_core::store::{PlaylistId, RootId, Subject};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, rc::Rc};
+use std::path::PathBuf;
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.library",
     minimum_content: |_| size(168., 104.),
     title: "Library",
@@ -40,8 +40,7 @@ pub static TYPE: PanelType = PanelType {
     comfortable_width: None,
     build: |services, record, window, cx| {
         let state: LibraryState = record.state();
-        let panel = cx.new(|cx| LibraryPanel::new(services, state, window, cx));
-        Rc::new(panel)
+        Content::Library(cx.new(|cx| LibraryPanel::new(services, state, window, cx)))
     },
 };
 
@@ -1031,9 +1030,6 @@ impl Render for LibraryPanel {
 }
 
 impl PanelContent for Entity<LibraryPanel> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -1041,7 +1037,7 @@ impl PanelContent for Entity<LibraryPanel> {
         self.read(cx).focus.clone()
     }
     fn title(&self, _: &App) -> SharedString {
-        TYPE.title.into()
+        SPEC.title.into()
     }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).state()).unwrap_or_default()

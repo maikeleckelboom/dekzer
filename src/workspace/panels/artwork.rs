@@ -3,7 +3,7 @@
 //! a booklet being read stays put. Turning to an image of one's own stops
 //! following until asked to return to the playing release, and a release
 //! the listener chose is kept until they ask to follow playback again.
-use super::{Instances, PanelContent, PanelType, Services};
+use super::{Content, Instances, PanelContent, PanelSpec, Services};
 use crate::artwork::viewer::{
     ArtworkViewer, Association, Chrome, Pin, Preferences, Start, ViewerEvent,
 };
@@ -13,16 +13,15 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use serde::{Deserialize, Serialize};
-use std::rc::Rc;
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.artwork",
     title: "Artwork",
     instances: Instances::Multiple,
     minimum_content: |_| size(200., 160.),
     comfortable_width: None,
     build: |services, record, window, cx| {
-        Rc::new(cx.new(|cx| ArtworkPanel::new(services, record.state(), window, cx)))
+        Content::Artwork(cx.new(|cx| ArtworkPanel::new(services, record.state(), window, cx)))
     },
 };
 
@@ -240,9 +239,6 @@ impl Render for ArtworkPanel {
 }
 
 impl PanelContent for Entity<ArtworkPanel> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -250,7 +246,7 @@ impl PanelContent for Entity<ArtworkPanel> {
         self.read(cx).viewer.read(cx).focus_handle()
     }
     fn title(&self, _: &App) -> SharedString {
-        TYPE.title.into()
+        SPEC.title.into()
     }
     fn header(
         &self,

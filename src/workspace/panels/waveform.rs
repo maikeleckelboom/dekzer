@@ -1,6 +1,6 @@
 //! The detail deck follows a physical source at a fixed center. Each instance
 //! owns its zoom and may hold a separate position for inspection.
-use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec, Services};
 use crate::{
     markers::CueStyle,
     playback::player::{Player, PlayerEvent, WaveTrack},
@@ -42,14 +42,14 @@ mod scrub;
 mod zoom;
 use scrub::Press;
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.waveform",
     minimum_content: |_| size(256., 108.),
     title: "Waveform",
     instances: Instances::Multiple,
     comfortable_width: None,
     build: |services, record, window, cx| {
-        Rc::new(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
+        Content::Waveform(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
     },
 };
 
@@ -251,7 +251,7 @@ impl Settings {
 struct SettingsChanged;
 impl EventEmitter<SettingsChanged> for Waveform {}
 
-struct Waveform {
+pub(crate) struct Waveform {
     settings: Settings,
     player: Entity<Player>,
     detail: View,
@@ -834,9 +834,6 @@ impl Waveform {
 }
 
 impl PanelContent for Entity<Waveform> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }

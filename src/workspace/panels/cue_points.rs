@@ -11,7 +11,7 @@ use crate::playback::player::{Player, PlayerEvent};
 use crate::{
     ui::header,
     ui::theme::{Materials, materials, size},
-    workspace::panels::{Instances, Panel, PanelContent, PanelRequest, PanelType},
+    workspace::panels::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec},
 };
 pub(crate) use editor::bind_keys;
 use editor::{Form, action_button};
@@ -29,14 +29,14 @@ use library_core::store::markers::{MarkerEdit, ProgramMarkers, ProjectedMarker};
 use std::ops::Range;
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
-pub(crate) static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.cue-points",
     title: "Cue Points",
     instances: Instances::Single,
     minimum_content: |_| size(244., 156.),
     comfortable_width: None,
     build: |services, record, _, cx| {
-        Rc::new(cx.new(|cx| CuePoints::new(&services.player, record.state(), cx)))
+        Content::CuePoints(cx.new(|cx| CuePoints::new(&services.player, record.state(), cx)))
     },
 };
 
@@ -69,15 +69,11 @@ pub(crate) fn edit_in_panel(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let panel = pane
-        .read(cx)
-        .content
-        .as_any()
-        .downcast_ref::<Entity<CuePoints>>()
-        .cloned();
-    if let Some(panel) = panel {
-        panel.update(cx, |p, cx| p.edit(row, at, window, cx));
-    }
+    let panel = match pane.read(cx).content.as_ref() {
+        Content::CuePoints(panel) => panel.clone(),
+        _ => return,
+    };
+    panel.update(cx, |p, cx| p.edit(row, at, window, cx));
 }
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -91,7 +87,7 @@ struct Settings {
 struct SettingsChanged;
 impl EventEmitter<SettingsChanged> for CuePoints {}
 
-struct CuePoints {
+pub(crate) struct CuePoints {
     settings: Settings,
     player: Entity<Player>,
     focus: FocusHandle,
@@ -1353,9 +1349,6 @@ impl CuePoints {
 }
 
 impl PanelContent for Entity<CuePoints> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -1363,7 +1356,7 @@ impl PanelContent for Entity<CuePoints> {
         self.read(cx).focus.clone()
     }
     fn title(&self, _: &App) -> SharedString {
-        TYPE.title.into()
+        SPEC.title.into()
     }
     fn header(
         &self,

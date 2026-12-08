@@ -1,6 +1,6 @@
 //! One persisted dock instance. The worker only has a subscription while the
 //! tab is displayed, its native window is visible and the transport is playing.
-use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec, Services};
 use crate::instruments::spectrum::Style;
 use crate::{
     instruments::spectrum::*,
@@ -18,21 +18,20 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use std::rc::Rc;
 mod plot;
 use plot::Plot;
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.spectrum",
     minimum_content: |_| size(224., 128.),
     title: "Spectrum",
     instances: Instances::Multiple,
     comfortable_width: None,
-    build: |s, r, w, cx| Rc::new(cx.new(|cx| Spectrum::new(s, r.state(), w, cx))),
+    build: |s, r, w, cx| Content::Spectrum(cx.new(|cx| Spectrum::new(s, r.state(), w, cx))),
 };
 
 struct SettingsChanged;
-struct Spectrum {
+pub(crate) struct Spectrum {
     player: Entity<Player>,
     focus: FocusHandle,
     settings: Settings,
@@ -181,9 +180,6 @@ impl Spectrum {
     }
 }
 impl PanelContent for Entity<Spectrum> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }

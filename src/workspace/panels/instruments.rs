@@ -1,4 +1,4 @@
-use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
+use super::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec, Services};
 use crate::{
     instruments::spectral_history as spec,
     instruments::spectrum::{Mode, Range, Speed},
@@ -17,27 +17,28 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use std::rc::Rc;
 mod plot;
 use plot::Plot;
 
-pub static SPECTROGRAM: PanelType = PanelType {
+pub(super) static SPECTROGRAM: PanelSpec = PanelSpec {
     key: "dekzer.spectrogram",
     minimum_content: |_| size(208., 128.),
     title: "Spectrogram",
     instances: Instances::Multiple,
     comfortable_width: None,
     build: |s, r, w, cx| {
-        Rc::new(cx.new(|cx| Instrument::new(s, Config::Spectral(r.state()), w, cx)))
+        Content::Instrument(cx.new(|cx| Instrument::new(s, Config::Spectral(r.state()), w, cx)))
     },
 };
-pub static STEREO_FIELD: PanelType = PanelType {
+pub(super) static STEREO_FIELD: PanelSpec = PanelSpec {
     key: "dekzer.stereo-field",
     minimum_content: |_| size(176., 128.),
     title: "Stereo Field",
     instances: Instances::Multiple,
     comfortable_width: None,
-    build: |s, r, w, cx| Rc::new(cx.new(|cx| Instrument::new(s, Config::Field(r.state()), w, cx))),
+    build: |s, r, w, cx| {
+        Content::Instrument(cx.new(|cx| Instrument::new(s, Config::Field(r.state()), w, cx)))
+    },
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Config {
@@ -71,7 +72,7 @@ impl Config {
     }
 }
 struct Changed;
-struct Instrument {
+pub(crate) struct Instrument {
     player: Entity<Player>,
     plot: Entity<Plot>,
     focus: FocusHandle,
@@ -262,9 +263,6 @@ impl Instrument {
     }
 }
 impl PanelContent for Entity<Instrument> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }

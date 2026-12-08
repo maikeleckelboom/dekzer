@@ -6,7 +6,7 @@
 //! occurrence, so no queue edit can remove it. Each panel keeps its own
 //! selection and scroll position; switching, splitting or closing them
 //! never changes the sequence.
-use super::{Panel, PanelContent, PanelType, Services};
+use super::{Content, Panel, PanelContent, PanelSpec, Services};
 use crate::{
     playback::player::{Player, PlayerEvent, reveal_items},
     ui::theme::{materials, size},
@@ -49,22 +49,26 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub static QUEUE: PanelType = PanelType {
+pub(super) static QUEUE: PanelSpec = PanelSpec {
     key: "dekzer.queue",
     minimum_content: |_| size(176., 96.),
     title: "Queue",
     instances: super::Instances::Single,
     comfortable_width: None,
-    build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::Queue, services, cx))),
+    build: |services, _, _, cx| {
+        Content::Entries(cx.new(|cx| Entries::new(Mode::Queue, services, cx)))
+    },
 };
 
-pub static HISTORY: PanelType = PanelType {
+pub(super) static HISTORY: PanelSpec = PanelSpec {
     key: "dekzer.history",
     minimum_content: |_| size(176., 96.),
     title: "Queue History",
     instances: super::Instances::Single,
     comfortable_width: None,
-    build: |services, _, _, cx| Rc::new(cx.new(|cx| Entries::new(Mode::History, services, cx))),
+    build: |services, _, _, cx| {
+        Content::Entries(cx.new(|cx| Entries::new(Mode::History, services, cx)))
+    },
 };
 
 #[derive(Clone)]
@@ -522,9 +526,6 @@ impl PanelContent for Entity<Entries> {
                 cx.notify();
             }
         });
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
     }
     fn view(&self) -> AnyView {
         self.clone().into()

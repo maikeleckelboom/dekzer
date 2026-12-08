@@ -212,7 +212,8 @@ impl SkinState {
         self.extents.borrow().get(&node).is_some_and(|(_, width)| {
             *width
                 >= px(2.
-                    * crate::workspace::panels::browser::TYPE
+                    * crate::workspace::panels::PanelKind::Browser
+                        .spec()
                         .content_floor()
                         .width)
         })
@@ -338,7 +339,7 @@ impl DockAreaRenderer for Skin {
         cx: &App,
     ) -> Size<Pixels> {
         if let Some(pane) = panel.as_any().downcast_ref::<Entity<Panel>>() {
-            let content = pane.read(cx).ty.content_floor();
+            let content = pane.read(cx).kind.spec().content_floor();
             size(
                 px(content.width),
                 px(content.height + crate::ui::theme::metrics().header),
@@ -353,7 +354,7 @@ impl DockAreaRenderer for Skin {
         cx: &App,
     ) -> Pixels {
         match panel.as_any().downcast_ref::<Entity<Panel>>() {
-            Some(pane) => px(pane.read(cx).ty.comfortable_width()),
+            Some(pane) => px(pane.read(cx).kind.spec().comfortable_width()),
             None => self.panel_min_size(panel, cx).width,
         }
     }
@@ -876,20 +877,22 @@ fn add_panel(
                 .tooltip("Add Panel")
                 .accessibility_label("Add Panel")
                 .dropdown_menu(move |mut menu, _, cx| {
-                    for &ty in crate::workspace::panels::TYPES {
-                        if ty.instances == crate::workspace::panels::Instances::Single
+                    for kind in crate::workspace::panels::PanelKind::ALL {
+                        let spec = kind.spec();
+                        if spec.instances == crate::workspace::panels::Instances::Single
                             && workspace
                                 .upgrade()
-                                .is_some_and(|s| s.read(cx).is_open(ty, cx))
+                                .is_some_and(|s| s.read(cx).is_open(kind, cx))
                         {
                             continue;
                         }
                         let shell = workspace.clone();
-                        menu = menu.item(PopupMenuItem::new(ty.title).on_click(move |_, w, cx| {
-                            let _ = shell.update(cx, |s, cx| {
-                                s.open_panel(ty, Some(super::Place::Pane(node, None)), w, cx)
-                            });
-                        }));
+                        menu =
+                            menu.item(PopupMenuItem::new(spec.title).on_click(move |_, w, cx| {
+                                let _ = shell.update(cx, |s, cx| {
+                                    s.open_panel(kind, Some(super::Place::Pane(node, None)), w, cx)
+                                });
+                            }));
                     }
                     menu
                 }),
@@ -1063,7 +1066,8 @@ fn pane_header(
             available: Some(room.max(0.)),
         };
         let needed = if names_itself {
-            crate::workspace::panels::browser::TYPE
+            crate::workspace::panels::PanelKind::Browser
+                .spec()
                 .content_floor()
                 .width
                 + context.leading_room()

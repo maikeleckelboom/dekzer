@@ -1,5 +1,5 @@
 //! Native listening history and statistics panels.
-use super::{PanelContent, PanelType, Router, Services};
+use super::{Content, PanelContent, PanelSpec, Router, Services};
 use crate::{
     catalog::CatalogEvent,
     playback::player::Player,
@@ -27,7 +27,6 @@ use library_core::store::{
     listening::{HISTORY_PAGE, HistoryKey, HistoryRow, Rank, Statistics, period_range},
 };
 use serde::{Deserialize, Serialize};
-use std::rc::Rc;
 
 gpui_kit::actions!(listening_history, [PlayListen, RemoveListen]);
 
@@ -38,24 +37,26 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub static HISTORY: PanelType = PanelType {
+pub(super) static HISTORY: PanelSpec = PanelSpec {
     key: "dekzer.listening-history",
     minimum_content: |_| size(272., 240.),
     title: "Listening History",
     instances: super::Instances::Single,
     comfortable_width: None,
     build: |services, record, window, cx| {
-        Rc::new(cx.new(|cx| History::new(services, record.state(), window, cx)))
+        Content::ListeningHistory(cx.new(|cx| History::new(services, record.state(), window, cx)))
     },
 };
 
-pub static STATISTICS: PanelType = PanelType {
+pub(super) static STATISTICS: PanelSpec = PanelSpec {
     key: "dekzer.listening-statistics",
     minimum_content: |_| size(224., 164.),
     title: "Listening Statistics",
     instances: super::Instances::Single,
     comfortable_width: None,
-    build: |services, record, _, cx| Rc::new(cx.new(|cx| Stats::new(services, record.state(), cx))),
+    build: |services, record, _, cx| {
+        Content::Statistics(cx.new(|cx| Stats::new(services, record.state(), cx)))
+    },
 };
 
 fn send(player: &Entity<Player>, command: Command, cx: &mut App) {
@@ -87,7 +88,7 @@ struct HistoryPrefs {
     through: String,
 }
 
-struct History {
+pub(crate) struct History {
     prefs: HistoryPrefs,
     store: Option<Handle>,
     player: Entity<Player>,
@@ -686,9 +687,6 @@ impl TableDelegate for HistoryTable {
 }
 
 impl PanelContent for Entity<History> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -723,7 +721,7 @@ struct StatsPrefs {
     by_time: bool,
 }
 
-struct Stats {
+pub(crate) struct Stats {
     prefs: StatsPrefs,
     store: Option<Handle>,
     router: Entity<Router>,
@@ -1214,9 +1212,6 @@ fn ranking(
 }
 
 impl PanelContent for Entity<Stats> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }

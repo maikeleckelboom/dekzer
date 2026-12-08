@@ -5,7 +5,7 @@
 //! The Places, their availability and the folder tree are shared state in
 //! [`Files`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
-use super::{PanelContent, PanelType, Services};
+use super::{Content, PanelContent, PanelSpec, Services};
 use crate::browse::router::{Destination, Router, RouterEvent};
 use crate::ui::disclosure::{Disclosure, VirtualFocus};
 use crate::ui::nav::{DraggedFolder, INDENT};
@@ -33,15 +33,14 @@ use gpui_kit::{
 use library_core::store::same_path;
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.files",
     minimum_content: |_| size(160., 104.),
     title: "Files",
     instances: super::Instances::Single,
     comfortable_width: None,
     build: |services, _, window, cx| {
-        let panel = cx.new(|cx| FilesPanel::new(services, window, cx));
-        Rc::new(panel)
+        Content::Files(cx.new(|cx| FilesPanel::new(services, window, cx)))
     },
 };
 
@@ -711,9 +710,6 @@ impl Render for FilesPanel {
 }
 
 impl PanelContent for Entity<FilesPanel> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -721,7 +717,7 @@ impl PanelContent for Entity<FilesPanel> {
         self.read(cx).focus.clone()
     }
     fn title(&self, _: &App) -> SharedString {
-        TYPE.title.into()
+        SPEC.title.into()
     }
     fn focused(&self, window: &mut Window, cx: &mut App) {
         // Arrow keys move through the folders once the panel has focus.

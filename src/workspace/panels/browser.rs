@@ -4,7 +4,7 @@
 //! Every instance is its own [`Browser`] with its own location, history,
 //! search, selection, scroll position, view mode and column layouts. The
 //! catalog, the player and the Files tree are shared.
-use super::{Panel, PanelContent, PanelType, Router, Services};
+use super::{Content, Panel, PanelContent, PanelSpec, Router, Services};
 use crate::ui::header::HeaderContext;
 use crate::{
     browse::browser::{Browser, Route, SavedVisit, SequenceKind, music_home},
@@ -36,7 +36,7 @@ mod disc_navigator;
 
 gpui_kit::actions!(music_browser, [ToggleSingleColumn]);
 
-pub static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.browser",
     minimum_content: |metrics| {
         size(
@@ -51,7 +51,7 @@ pub static TYPE: PanelType = PanelType {
     comfortable_width: Some(|_| crate::browse::table::LISTING_ARTIST_COLUMN),
     build: |services, record, window, cx| {
         let state: BrowserState = record.state();
-        Rc::new(BrowserPane::new(services, state, window, cx))
+        Content::Browser(BrowserPane::new(services, state, window, cx))
     },
 };
 
@@ -542,9 +542,6 @@ fn activity(b: &Browser, cx: &App) -> Option<crate::ui::activity::Activity> {
 }
 
 impl PanelContent for BrowserPane {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.browser.clone().into()
     }
@@ -1903,7 +1900,7 @@ mod tests {
     fn panel_minimum_fits_the_leaf_ancestor_overflow_and_all_controls() {
         for &(density, _) in Density::OPTIONS {
             let metrics = density.metrics();
-            let width = px((super::TYPE.minimum_content)(metrics).width);
+            let width = px((super::SPEC.minimum_content)(metrics).width);
             let layout = ToolbarLayout::fit(width, Some(px(130.)), metrics.icon_button);
             assert_eq!(layout.address, px(ADDRESS_MIN), "{density:?}");
             assert_eq!(layout.picker, Some(px(PICKER_MIN)), "{density:?}");

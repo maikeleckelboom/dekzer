@@ -1,10 +1,10 @@
 //! The window owns the dock, the panel picker and the persistent player.
 //! The shell addresses the browser most recently activated in the dock.
 //!
-//! Every view in the dock is a [`Panel`]: an instance of a registered
-//! [`PanelType`](crate::workspace::panels::PanelType). The workspace creates, places,
-//! closes, reopens, saves and restores instances without knowing their types,
-//! and coordinates the one thing that spans them, the active Music Browser.
+//! Every view in the dock is a [`Panel`]: an instance of a
+//! [`PanelKind`]. The workspace creates, places, closes, reopens, saves and
+//! restores instances through their kind's specification, and coordinates the
+//! one thing that spans them, the active Music Browser.
 //! The player is not a dock panel: it is part of the window, so no
 //! arrangement of panels can close it or interrupt playback.
 mod chrome;
@@ -33,7 +33,8 @@ use crate::{
     playback::player::{Player, PlayerEvent},
     ui::theme::materials,
     workspace::panels::{
-        self, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType, Services,
+        self, Content, InstanceId, Instances, Panel, PanelKind, PanelRecord, PanelRequest,
+        Services,
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
@@ -283,11 +284,10 @@ fn native_handle(window: &Window) -> isize {
 
 /// The Music Browser a pane shows, if it is one.
 fn browser_of(pane: &Entity<Panel>, cx: &App) -> Option<Entity<Browser>> {
-    pane.read(cx)
-        .content
-        .as_any()
-        .downcast_ref::<BrowserPane>()
-        .map(|p| p.browser.clone())
+    match pane.read(cx).content.as_ref() {
+        Content::Browser(pane) => Some(pane.browser.clone()),
+        _ => None,
+    }
 }
 
 impl Shell {
@@ -356,13 +356,13 @@ impl Shell {
             files: files.clone(),
             router: router.clone(),
         };
-        // Every type can be rebuilt from a saved layout by its key.
-        for ty in panels::TYPES.iter().copied() {
+        // Every kind can be rebuilt from a saved layout by its key.
+        for kind in PanelKind::ALL {
             let services = services.clone();
-            register_panel(cx, ty.key, move |context, window, cx| {
+            register_panel(cx, kind.key(), move |context, window, cx| {
                 let record = PanelRecord::read(context.info());
                 let id = record.id.unwrap_or_else(|| InstanceId::fresh(|_| false));
-                let pane = cx.new(|cx| Panel::new(ty, id, &record, &services, window, cx));
+                let pane = cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx));
                 Arc::new(pane)
             });
         }
@@ -442,7 +442,7 @@ impl Shell {
                 }
                 RouterEvent::ShowArtwork(pin) => s.show_artwork(pin.clone(), w, cx),
                 RouterEvent::Analysis(request) => {
-                    let pane = s.open_panel(&panels::preparation::TYPE, None, w, cx);
+                    let pane = s.open_panel(PanelKind::Preparation, None, w, cx);
                     panels::preparation::show(&pane, *request, cx);
                 }
             }),
@@ -516,8 +516,7 @@ impl Shell {
                 PlayerEvent::GainChanged => s.schedule_save(cx),
                 PlayerEvent::EditCuePoint(edit) => {
                     let (at, row) = edit.as_ref();
-                    let pane =
-                        s.open_panel(&crate::workspace::panels::cue_points::TYPE, None, w, cx);
+                    let pane = s.open_panel(PanelKind::CuePoints, None, w, cx);
                     crate::workspace::panels::cue_points::edit_in_panel(
                         &pane,
                         at.clone(),
@@ -527,7 +526,7 @@ impl Shell {
                     );
                 }
                 PlayerEvent::ShowCuePoints => {
-                    s.open_panel(&crate::workspace::panels::cue_points::TYPE, None, w, cx);
+                    s.open_panel(PanelKind::CuePoints, None, w, cx);
                 }
                 PlayerEvent::Notice(text) => {
                     crate::editing::notify(w, text.clone(), cx);
@@ -830,11 +829,10 @@ impl Shell {
         pane: &Entity<Panel>,
         cx: &App,
     ) -> Option<Entity<panels::artwork::ArtworkPanel>> {
-        pane.read(cx)
-            .content
-            .as_any()
-            .downcast_ref::<Entity<panels::artwork::ArtworkPanel>>()
-            .cloned()
+        match pane.read(cx).content.as_ref() {
+            Content::Artwork(panel) => Some(panel.clone()),
+            _ => None,
+        }
     }
     /// Bring a chosen Artwork panel forward, or open a new one.
     fn reveal_artwork(
@@ -848,15 +846,17 @@ impl Shell {
                 self.reveal(&pane, window, cx);
                 pane
             }
-            None => self.open_panel(&panels::artwork::TYPE, None, window, cx),
+            None => self.open_panel(PanelKind::Artwork, None, window, cx),
         };
         Self::artwork_panel_of(&pane, cx)
     }
-    fn pane_of_type(&self, ty: &PanelType, cx: &App) -> Option<Entity<Panel>> {
-        self.ordered(cx).into_iter().find(|p| p.read(cx).ty == ty)
+    fn pane_of_kind(&self, kind: PanelKind, cx: &App) -> Option<Entity<Panel>> {
+        self.ordered(cx)
+            .into_iter()
+            .find(|p| p.read(cx).kind == kind)
     }
-    fn is_open(&self, ty: &PanelType, cx: &App) -> bool {
-        self.panes.values().any(|t| t.pane.read(cx).ty == ty)
+    fn is_open(&self, kind: PanelKind, cx: &App) -> bool {
+        self.panes.values().any(|t| t.pane.read(cx).kind == kind)
     }
     fn panel_id(pane: &Entity<Panel>) -> PanelId {
         PanelId::from(pane.entity_id())
@@ -988,7 +988,7 @@ impl Shell {
 
     fn new_pane(
         &mut self,
-        ty: &'static PanelType,
+        kind: PanelKind,
         mut record: PanelRecord,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1000,7 +1000,7 @@ impl Shell {
             .unwrap_or_else(|| InstanceId::fresh(|id| taken.contains(&id)));
         record.id = Some(id);
         let services = self.services.clone();
-        cx.new(|cx| Panel::new(ty, id, &record, &services, window, cx))
+        cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx))
     }
     fn central_group(&self, pane: &Entity<Panel>, cx: &App) -> Option<NodeId> {
         self.dock
@@ -1083,35 +1083,34 @@ impl Shell {
         self.layout_changed(window, cx);
         pane.read(cx).focus_handle(cx).focus(window, cx);
     }
-    /// Opens a panel of `ty`: shows the open one of a single-instance type,
+    /// Opens a panel of `kind`: shows the open one of a single-instance kind,
     /// otherwise opens the saved instance or creates one in the workspace.
     fn open_panel(
         &mut self,
-        ty: &'static PanelType,
+        kind: PanelKind,
         place: Option<Place>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Panel> {
-        if ty.instances == Instances::Single
-            && let Some(pane) = self.pane_of_type(ty, cx)
-        {
+        let single = kind.spec().instances == Instances::Single;
+        if single && let Some(pane) = self.pane_of_kind(kind, cx) {
             self.reveal(&pane, window, cx);
             return pane;
         }
         let edit = self.begin_layout(cx);
-        let closed = (ty.instances == Instances::Single)
+        let closed = single
             .then(|| {
-                let ix = self.closed.iter().position(|c| c.key == ty.key)?;
+                let ix = self.closed.iter().position(|c| c.key == kind.key())?;
                 Some(Arc::make_mut(&mut self.closed).remove(ix))
             })
             .flatten();
-        let pane = self.open_record(ty, place, closed, window, cx);
+        let pane = self.open_record(kind, place, closed, window, cx);
         self.finish_layout("Open Panel", edit, cx);
         pane
     }
     fn open_record(
         &mut self,
-        ty: &'static PanelType,
+        kind: PanelKind,
         place: Option<Place>,
         closed: Option<ClosedPanel>,
         window: &mut Window,
@@ -1121,7 +1120,7 @@ impl Shell {
             .as_ref()
             .map(|c| c.record.clone())
             .unwrap_or_default();
-        let pane = self.restore_pane(ty, record, window, cx);
+        let pane = self.restore_pane(kind, record, window, cx);
         let place = place.or_else(|| self.closed_place(closed.as_ref()?, cx));
         self.place(&pane, place, window, cx);
         if let Some(browser) = browser_of(&pane, cx) {
@@ -1133,7 +1132,7 @@ impl Shell {
     }
     fn restore_pane(
         &mut self,
-        ty: &'static PanelType,
+        kind: PanelKind,
         record: PanelRecord,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1141,7 +1140,7 @@ impl Shell {
         record
             .id
             .and_then(|id| self.closed_live.get(&id)?.upgrade())
-            .unwrap_or_else(|| self.new_pane(ty, record, window, cx))
+            .unwrap_or_else(|| self.new_pane(kind, record, window, cx))
     }
     fn closed_place(&self, closed: &ClosedPanel, cx: &App) -> Option<Place> {
         if let Some(next) = closed.before.and_then(|id| self.pane_with(id, cx)) {
@@ -1179,7 +1178,7 @@ impl Shell {
     ) -> Entity<Browser> {
         let edit = self.begin_layout(cx);
         let record = state.map(PanelRecord::with_state).unwrap_or_default();
-        let pane = self.new_pane(&panels::browser::TYPE, record, window, cx);
+        let pane = self.new_pane(PanelKind::Browser, record, window, cx);
         self.place(&pane, place, window, cx);
         let browser = browser_of(&pane, cx).expect("a Music Browser pane shows a browser");
         self.services
@@ -1214,9 +1213,9 @@ impl Shell {
             None => {
                 let edit = self.begin_layout(cx);
                 let p = pane.read(cx);
-                let (ty, mut record) = (p.ty, p.record(cx));
+                let (kind, mut record) = (p.kind, p.record(cx));
                 record.id = None;
-                let copy = self.new_pane(ty, record, window, cx);
+                let copy = self.new_pane(kind, record, window, cx);
                 self.place(&copy, node.map(|node| Place::Pane(node, None)), window, cx);
                 self.finish_layout("Duplicate Panel", edit, cx);
             }
@@ -1264,7 +1263,7 @@ impl Shell {
             .find(|pair| pair[0] == *pane)
             .map(|pair| pair[1].read(cx).id);
         let closed = ClosedPanel {
-            key: p.ty.key.to_string(),
+            key: p.kind.key().to_string(),
             record: p.record(cx),
             region: self.region_of(pane, cx),
             before,
@@ -1286,16 +1285,12 @@ impl Shell {
         let Some(closed) = self.closed.last() else {
             return;
         };
-        let Some(ty) = panels::TYPES
-            .iter()
-            .copied()
-            .find(|ty| ty.key == closed.key)
-        else {
+        let Some(kind) = PanelKind::from_key(&closed.key) else {
             return;
         };
         let edit = self.begin_layout(cx);
         let closed = Arc::make_mut(&mut self.closed).pop();
-        self.open_record(ty, None, closed, window, cx);
+        self.open_record(kind, None, closed, window, cx);
         self.finish_layout("Reopen Panel", edit, cx);
     }
     /// Closes the panel behind a tab; `false` when it is not a pane, such as
@@ -1357,48 +1352,47 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use panels::{browser, files, library, queue};
         let edit = initial.is_none().then(|| self.begin_layout(cx));
         let mut initial = initial;
-        let mut get = |s: &mut Self, ty: &'static PanelType, cx: &mut Context<Self>| {
-            let open = if ty == &browser::TYPE {
+        let mut get = |s: &mut Self, kind: PanelKind, cx: &mut Context<Self>| {
+            let open = if kind == PanelKind::Browser {
                 let active = s.browser(cx);
                 s.ordered(cx)
                     .into_iter()
                     .find(|p| active.is_some() && browser_of(p, cx) == active)
-                    .or_else(|| s.pane_of_type(ty, cx))
+                    .or_else(|| s.pane_of_kind(kind, cx))
             } else {
-                s.pane_of_type(ty, cx)
+                s.pane_of_kind(kind, cx)
             };
             open.unwrap_or_else(|| {
                 let record = s
                     .closed
                     .iter()
-                    .find(|c| c.key == ty.key)
+                    .find(|c| c.key == kind.key())
                     .map(|c| c.record.clone())
                     .or_else(|| {
-                        if ty == &browser::TYPE {
+                        if kind == PanelKind::Browser {
                             initial.take().map(PanelRecord::with_state)
                         } else {
                             None
                         }
                     })
                     .unwrap_or_default();
-                s.restore_pane(ty, record, window, cx)
+                s.restore_pane(kind, record, window, cx)
             })
         };
-        let library = get(self, &library::TYPE, cx);
-        let files = get(self, &files::TYPE, cx);
-        let browser = get(self, &browser::TYPE, cx);
-        let queue = get(self, &queue::QUEUE, cx);
-        let history = get(self, &queue::HISTORY, cx);
+        let library = get(self, PanelKind::Library, cx);
+        let files = get(self, PanelKind::Files, cx);
+        let browser = get(self, PanelKind::Browser, cx);
+        let queue = get(self, PanelKind::Queue, cx);
+        let history = get(self, PanelKind::History, cx);
         Arc::make_mut(&mut self.closed).retain(|c| {
             ![&library, &files, &browser, &queue, &history]
                 .iter()
                 .any(|p| {
                     c.record.id == Some(p.read(cx).id)
-                        || (p.read(cx).ty.instances == Instances::Single
-                            && c.key == p.read(cx).ty.key)
+                        || (p.read(cx).kind.spec().instances == Instances::Single
+                            && c.key == p.read(cx).kind.key())
                 })
         });
         self.dock.update(cx, |d, cx| {
@@ -1648,7 +1642,7 @@ impl Shell {
             SystemEvent::Next => send(self, Command::Step(1), cx),
             SystemEvent::ShowQueue => {
                 self.show_window(window, cx);
-                self.open_panel(&panels::queue::QUEUE, None, window, cx);
+                self.open_panel(PanelKind::Queue, None, window, cx);
             }
             SystemEvent::Quit => self.quit(window, cx),
         }
@@ -1918,29 +1912,29 @@ fn panel_menu(
     cx: &App,
 ) -> PopupMenu {
     // A Music Browser has its own command, New Music Browser Tab.
-    for ty in panels::TYPES
-        .iter()
-        .copied()
-        .filter(|t| t.key != panels::browser::TYPE.key)
+    for kind in PanelKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != PanelKind::Browser)
     {
-        let label = match ty.instances {
-            Instances::Multiple => format!("New {}", ty.title),
-            Instances::Single => ty.title.to_string(),
+        let spec = kind.spec();
+        let label = match spec.instances {
+            Instances::Multiple => format!("New {}", spec.title),
+            Instances::Single => spec.title.to_string(),
         };
-        let open = ty.instances == Instances::Single
+        let open = spec.instances == Instances::Single
             && workspace
                 .upgrade()
-                .is_some_and(|w| w.read(cx).is_open(ty, cx));
+                .is_some_and(|w| w.read(cx).is_open(kind, cx));
         let workspace = workspace.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
-                .when(ty == &panels::queue::QUEUE, |item| {
+                .when(kind == PanelKind::Queue, |item| {
                     item.action(Box::new(ShowQueue))
                 })
                 .checked(open)
                 .on_click(move |_, w, cx| {
                     let place = region.map(Place::Region);
-                    let _ = workspace.update(cx, |s, cx| s.open_panel(ty, place, w, cx));
+                    let _ = workspace.update(cx, |s, cx| s.open_panel(kind, place, w, cx));
                 }),
         );
     }
@@ -2157,7 +2151,7 @@ impl Render for Shell {
                     .update(cx, |p, cx| p.command(Command::Step(-1), cx))
             }))
             .on_action(cx.listener(|s, _: &ShowQueue, w, cx| {
-                s.open_panel(&panels::queue::QUEUE, None, w, cx);
+                s.open_panel(PanelKind::Queue, None, w, cx);
             }))
             .on_action(cx.listener(|s, _: &ToggleLike, _, cx| {
                 let targets = s.targets(cx);

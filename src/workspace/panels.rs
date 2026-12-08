@@ -2,23 +2,25 @@
 //!
 //! The workspace distinguishes five things:
 //!
-//! 1. A **panel type** ([`PanelType`]): what kind of view exists, its default
-//!    title and icon, and its instance policy. Types are registered once, in
-//!    [`TYPES`], and each one is installed in GPUI Kit's dock registry so a
-//!    saved layout can rebuild it by name.
+//! 1. A **panel kind** ([`PanelKind`]): what kind of view exists. The set is
+//!    closed: each kind's [`PanelSpec`] gives its persisted key, title,
+//!    instance policy and builder, and every kind is installed in GPUI Kit's
+//!    dock registry so a saved layout can rebuild it by key.
 //! 2. A **panel instance** ([`Panel`]): one independently configured
 //!    occurrence of a type, with a stable [`InstanceId`] that survives
 //!    rearranging, saving and restoring.
 //! 3. **Dock placement**: where the dock keeps the instance. The dock owns
 //!    that tree; nothing here duplicates it.
 //! 4. **Panel-local state**: navigation, scroll and view
-//!    settings, owned by the instance's [`PanelContent`] and saved with it.
+//!    settings, owned by the instance's [`Content`] and saved with it.
 //! 5. **Shared state** ([`Services`]): the catalog, playback and queue, and the
 //!    Files tree. Closing or moving a panel never touches it.
 //!
-//! Adding a panel type is a new module with a `PanelType` and a
-//! [`PanelContent`] implementation, plus one line in [`TYPES`]. The workspace
-//! creates, places, closes, saves and restores it without knowing the type.
+//! Adding a panel kind is a new module with a [`PanelSpec`] and a
+//! [`PanelContent`] implementation, a [`PanelKind`] variant and a [`Content`]
+//! variant. The compiler then names every match that must handle it. The
+//! workspace creates, places, closes, saves and restores panels through these
+//! closed types; only GPUI Kit's dock sees them as dynamic views.
 pub(crate) mod artwork;
 pub mod browser;
 pub(crate) mod cue_points;
@@ -72,8 +74,8 @@ pub enum Instances {
     Multiple,
 }
 
-/// One kind of panel.
-pub struct PanelType {
+/// What the workspace knows about one panel kind.
+pub struct PanelSpec {
     /// The name saved layouts know the type by. Never change it once shipped.
     pub key: &'static str,
     pub title: &'static str,
@@ -86,9 +88,9 @@ pub struct PanelType {
     pub comfortable_width: Option<fn(&crate::ui::theme::Metrics) -> f32>,
     /// Builds an instance from its saved record; a fresh one gets a default
     /// record.
-    pub build: fn(&Services, &PanelRecord, &mut Window, &mut App) -> Rc<dyn PanelContent>,
+    pub build: fn(&Services, &PanelRecord, &mut Window, &mut App) -> Content,
 }
-impl PanelType {
+impl PanelSpec {
     /// The width its content reads comfortably at, never less than its
     /// operating width.
     pub fn comfortable_width(&self) -> f32 {
@@ -106,29 +108,155 @@ impl PanelType {
         )
     }
 }
-impl PartialEq for PanelType {
-    fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
+/// Every panel kind this build provides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PanelKind {
+    Browser,
+    Library,
+    Files,
+    Queue,
+    History,
+    Preparation,
+    ListeningHistory,
+    Statistics,
+    Waveform,
+    CuePoints,
+    Artwork,
+    Spectrum,
+    Spectrogram,
+    StereoField,
+}
+impl PanelKind {
+    /// Every kind, in the order the panel picker lists them.
+    pub const ALL: [Self; 14] = [
+        Self::Browser,
+        Self::Library,
+        Self::Files,
+        Self::Queue,
+        Self::History,
+        Self::Preparation,
+        Self::ListeningHistory,
+        Self::Statistics,
+        Self::Waveform,
+        Self::CuePoints,
+        Self::Artwork,
+        Self::Spectrum,
+        Self::Spectrogram,
+        Self::StereoField,
+    ];
+    pub fn spec(self) -> &'static PanelSpec {
+        match self {
+            Self::Browser => &browser::SPEC,
+            Self::Library => &library::SPEC,
+            Self::Files => &files::SPEC,
+            Self::Queue => &queue::QUEUE,
+            Self::History => &queue::HISTORY,
+            Self::Preparation => &preparation::SPEC,
+            Self::ListeningHistory => &listening::HISTORY,
+            Self::Statistics => &listening::STATISTICS,
+            Self::Waveform => &waveform::SPEC,
+            Self::CuePoints => &cue_points::SPEC,
+            Self::Artwork => &artwork::SPEC,
+            Self::Spectrum => &spectrum::SPEC,
+            Self::Spectrogram => &instruments::SPECTROGRAM,
+            Self::StereoField => &instruments::STEREO_FIELD,
+        }
+    }
+    /// The name saved layouts know the kind by.
+    pub fn key(self) -> &'static str {
+        self.spec().key
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 }
 
-/// Every type this build provides, in the order the panel picker lists them.
-pub static TYPES: &[&PanelType] = &[
-    &browser::TYPE,
-    &library::TYPE,
-    &files::TYPE,
-    &queue::QUEUE,
-    &queue::HISTORY,
-    &preparation::TYPE,
-    &listening::HISTORY,
-    &listening::STATISTICS,
-    &waveform::TYPE,
-    &cue_points::TYPE,
-    &artwork::TYPE,
-    &spectrum::TYPE,
-    &instruments::SPECTROGRAM,
-    &instruments::STEREO_FIELD,
-];
+/// An instance's content. Each variant is one content type; the workspace
+/// matches on it where it coordinates a particular kind.
+pub enum Content {
+    Browser(browser::BrowserPane),
+    Library(Entity<library::LibraryPanel>),
+    Files(Entity<files::FilesPanel>),
+    /// Queue and History.
+    Entries(Entity<queue::Entries>),
+    Preparation(Entity<preparation::AnalysisPanel>),
+    ListeningHistory(Entity<listening::History>),
+    Statistics(Entity<listening::Stats>),
+    Waveform(Entity<waveform::Waveform>),
+    CuePoints(Entity<cue_points::CuePoints>),
+    Artwork(Entity<artwork::ArtworkPanel>),
+    Spectrum(Entity<spectrum::Spectrum>),
+    /// Spectrogram and Stereo Field.
+    Instrument(Entity<instruments::Instrument>),
+}
+
+/// Applies `$body` to the content whatever its variant.
+macro_rules! each {
+    ($content:expr, $c:ident => $body:expr) => {
+        match $content {
+            Content::Browser($c) => $body,
+            Content::Library($c) => $body,
+            Content::Files($c) => $body,
+            Content::Entries($c) => $body,
+            Content::Preparation($c) => $body,
+            Content::ListeningHistory($c) => $body,
+            Content::Statistics($c) => $body,
+            Content::Waveform($c) => $body,
+            Content::CuePoints($c) => $body,
+            Content::Artwork($c) => $body,
+            Content::Spectrum($c) => $body,
+            Content::Instrument($c) => $body,
+        }
+    };
+}
+
+/// Each method is the content's [`PanelContent`] method.
+impl Content {
+    pub fn view(&self) -> AnyView {
+        each!(self, c => c.view())
+    }
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        each!(self, c => c.focus_handle(cx))
+    }
+    pub fn title(&self, cx: &App) -> SharedString {
+        each!(self, c => c.title(cx))
+    }
+    pub fn short_title(&self, cx: &App) -> Option<SharedString> {
+        each!(self, c => c.short_title(cx))
+    }
+    pub fn save(&self, cx: &App) -> serde_json::Value {
+        each!(self, c => c.save(cx))
+    }
+    pub fn focused(&self, window: &mut Window, cx: &mut App) {
+        each!(self, c => c.focused(window, cx))
+    }
+    pub fn set_presented(&self, presented: bool, cx: &mut App) {
+        each!(self, c => c.set_presented(presented, cx))
+    }
+    pub fn accepts_folder(&self) -> bool {
+        each!(self, c => c.accepts_folder())
+    }
+    pub fn drop_folder(&self, path: PathBuf, cx: &mut App) {
+        each!(self, c => c.drop_folder(path, cx))
+    }
+    pub fn header(
+        &self,
+        header: crate::ui::header::HeaderContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        each!(self, c => c.header(header, window, cx))
+    }
+    pub fn tab_actions(&self, cx: &App) -> usize {
+        each!(self, c => c.tab_actions(cx))
+    }
+    pub fn names_itself(&self) -> bool {
+        each!(self, c => c.names_itself())
+    }
+    pub fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
+        each!(self, c => c.watch(cx))
+    }
+}
 
 /// What an instance saves in the layout, under its type's key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -168,8 +296,6 @@ impl PanelRecord {
 /// What every panel draws and saves. Content holds entities, so the methods
 /// take the app rather than a context of their own.
 pub trait PanelContent: 'static {
-    /// The content itself, for the workspace to recognize a type it coordinates.
-    fn as_any(&self) -> &dyn std::any::Any;
     fn view(&self) -> AnyView;
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     /// The tab label: what the instance shows now.
@@ -239,11 +365,11 @@ pub enum PanelRequest {
 
 /// One panel instance in the dock.
 pub struct Panel {
-    pub ty: &'static PanelType,
+    pub kind: PanelKind,
     pub id: InstanceId,
     pub name: Option<String>,
     presented: bool,
-    pub content: Rc<dyn PanelContent>,
+    pub content: Rc<Content>,
     reveal_scroll: Option<ScrollHandle>,
     /// The tab group holding the pane, as the dock last reported it.
     pub group: Option<WeakEntity<TabGroup>>,
@@ -261,14 +387,14 @@ impl EventEmitter<PanelRequest> for Panel {}
 
 impl Panel {
     pub fn new(
-        ty: &'static PanelType,
+        kind: PanelKind,
         id: InstanceId,
         record: &PanelRecord,
         services: &Services,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let content = (ty.build)(services, record, window, cx);
+        let content = Rc::new((kind.spec().build)(services, record, window, cx));
         let focus = cx.focus_handle();
         let mut subscriptions = content.watch(cx);
         let controls_focus = cx.focus_handle();
@@ -280,7 +406,7 @@ impl Panel {
             }));
         }
         Self {
-            ty,
+            kind,
             id,
             name: record.name.clone().filter(|n| !n.trim().is_empty()),
             presented: false,
@@ -405,10 +531,10 @@ impl Panel {
     pub fn menu(this: &Entity<Self>, menu: PopupMenu, cx: &mut App) -> PopupMenu {
         use gpui_kit::component::menu::PopupMenuItem;
         let pane = this.read(cx);
-        let (ty, named) = (pane.ty, pane.name.is_some());
+        let (spec, named) = (pane.kind.spec(), pane.name.is_some());
         // Only instances of a kind that can be opened several times need
         // names of their own. A fixed panel such as Queue keeps its title.
-        if ty.instances != Instances::Multiple {
+        if spec.instances != Instances::Multiple {
             return menu;
         }
         let (b, c, d) = (this.downgrade(), this.downgrade(), this.downgrade());
@@ -431,10 +557,10 @@ impl Panel {
     /// Closing a browser tab discards that instance. A fixed panel is only
     /// hidden: the workspace menu shows it again where it was.
     pub fn close_item(this: &Entity<Self>, cx: &App) -> gpui_kit::component::menu::PopupMenuItem {
-        let ty = this.read(cx).ty;
-        let label = match ty.instances {
+        let spec = this.read(cx).kind.spec();
+        let label = match spec.instances {
             Instances::Multiple => "Close Tab".to_string(),
-            Instances::Single => format!("Hide {}", ty.title),
+            Instances::Single => format!("Hide {}", spec.title),
         };
         let this = this.downgrade();
         gpui_kit::component::menu::PopupMenuItem::new(label)
@@ -453,7 +579,7 @@ impl Focusable for Panel {
 
 impl BasePanel for Panel {
     fn panel_name(&self) -> &'static str {
-        self.ty.key
+        self.kind.key()
     }
     fn zoomable(&self, _: &App) -> bool {
         false
@@ -466,7 +592,7 @@ impl BasePanel for Panel {
         self.set_presented(false, cx);
     }
     fn dump(&self, cx: &App) -> PanelState {
-        self.record(cx).to_state(self.ty.key)
+        self.record(cx).to_state(self.kind.key())
     }
 }
 
@@ -518,15 +644,15 @@ pub struct Services {
 
 #[cfg(test)]
 mod tests {
-    use super::{InstanceId, PanelRecord, TYPES};
+    use super::{InstanceId, PanelKind, PanelRecord};
     use gpui_kit::component::dock::PanelInfo;
 
     #[test]
-    fn every_type_has_a_distinct_persisted_key() {
-        let mut keys: Vec<_> = TYPES.iter().map(|t| t.key).collect();
-        keys.sort();
-        keys.dedup();
-        assert_eq!(keys.len(), TYPES.len());
+    fn every_kind_has_a_distinct_persisted_key() {
+        for kind in PanelKind::ALL {
+            assert_eq!(PanelKind::from_key(kind.key()), Some(kind));
+        }
+        assert_eq!(PanelKind::from_key("dekzer.unknown"), None);
     }
 
     #[test]

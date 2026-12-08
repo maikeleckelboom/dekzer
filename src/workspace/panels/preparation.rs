@@ -2,7 +2,7 @@
 //! and the one whole-library command. Finished work is history and leaves
 //! the panel; each track row keeps its own result. Closing the pane drops
 //! only its observation.
-use super::{Instances, Panel, PanelContent, PanelType, Router, Services};
+use super::{Content, Instances, Panel, PanelContent, PanelSpec, Router, Services};
 use crate::analysis::controls::{ActivateAnalysisControl, action, leading_action};
 use crate::ui::header;
 use crate::{
@@ -37,25 +37,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) static TYPE: PanelType = PanelType {
+pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.analysis",
     title: "Analysis",
     instances: Instances::Single,
     minimum_content: |_| size(252., 130.),
     comfortable_width: None,
-    build: |services, _, _, cx| Rc::new(cx.new(|cx| AnalysisPanel::new(services, cx))),
+    build: |services, _, _, cx| Content::Preparation(cx.new(|cx| AnalysisPanel::new(services, cx))),
 };
 
 pub(crate) fn show(pane: &Entity<Panel>, workload: Option<([u8; 16], RequestId)>, cx: &mut App) {
-    let panel = pane
-        .read(cx)
-        .content
-        .as_any()
-        .downcast_ref::<Entity<AnalysisPanel>>()
-        .cloned();
-    if let Some(panel) = panel {
-        panel.update(cx, |p, cx| p.focus_workload(workload, cx));
-    }
+    let panel = match pane.read(cx).content.as_ref() {
+        Content::Preparation(panel) => panel.clone(),
+        _ => return,
+    };
+    panel.update(cx, |p, cx| p.focus_workload(workload, cx));
 }
 
 /// Measured retained payload per analyzed track: a constant-size waveform
@@ -121,7 +117,7 @@ impl WorkloadGroup {
     }
 }
 
-struct AnalysisPanel {
+pub(crate) struct AnalysisPanel {
     catalog: Entity<Catalog>,
     router: Entity<Router>,
     focus: FocusHandle,
@@ -1426,9 +1422,6 @@ impl Render for AnalysisPanel {
 }
 
 impl PanelContent for Entity<AnalysisPanel> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
     fn view(&self) -> AnyView {
         self.clone().into()
     }
@@ -1436,7 +1429,7 @@ impl PanelContent for Entity<AnalysisPanel> {
         self.read(cx).focus.clone()
     }
     fn title(&self, _: &App) -> SharedString {
-        TYPE.title.into()
+        SPEC.title.into()
     }
     fn header(
         &self,
