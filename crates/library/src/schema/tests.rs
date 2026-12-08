@@ -176,6 +176,7 @@ fn verification_detects_every_lost_or_changed_datum() {
             "UPDATE artwork_booklet_order SET position = 7",
         ),
         ("authored identities", "UPDATE images SET digest = 'abe'"),
+        ("authored identities", "UPDATE images SET reclaimed = 1"),
         (
             "authored identities",
             "DELETE FROM identities WHERE kind = 1",
@@ -219,6 +220,20 @@ fn artwork_verification_requires_every_referenced_image() {
     std::fs::write(artwork.join(&file), b"other bytes").unwrap();
     assert!(verify::verify_artwork(&store.db, &artwork).is_err());
     std::fs::write(artwork.join(&file), bytes).unwrap();
+    verify::verify_artwork(&store.db, &artwork).unwrap();
+    // A matching file does not stand in for a registration.
+    for broken in ["UPDATE images SET reclaimed = 1", "DELETE FROM images"] {
+        store.db.execute_batch("SAVEPOINT broken").unwrap();
+        store.db.execute_batch(broken).unwrap();
+        assert!(
+            verify::verify_artwork(&store.db, &artwork).is_err(),
+            "{broken}"
+        );
+        store
+            .db
+            .execute_batch("ROLLBACK TO broken; RELEASE broken")
+            .unwrap();
+    }
     verify::verify_artwork(&store.db, &artwork).unwrap();
 }
 

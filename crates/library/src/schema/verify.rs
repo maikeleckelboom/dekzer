@@ -8,9 +8,6 @@
 //! collections, the Track and file identities personal data refers to,
 //! authored identities and the digests of their images, authored release
 //! artwork, cue points, booklet order and `catalog_identity`.
-//!
-//! The same statements read a historical store, because the names they use
-//! are unchanged; a historical identity store is attached beside it.
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 pub use schema_migrations::view::{Section, View};
@@ -90,7 +87,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ),
     (
         "authored identities",
-        "SELECT i.kind, i.subject, i.identity, m.digest FROM identities i
+        "SELECT i.kind, i.subject, i.identity, i.image, m.digest, m.reclaimed FROM identities i
          LEFT JOIN images m ON m.file = i.image ORDER BY i.kind, i.subject",
     ),
 ];
@@ -100,17 +97,28 @@ pub fn verify_personal(db: &Connection) -> Result<View> {
     View::read(db, SECTIONS)
 }
 
-/// Every authored image the library refers to is present in `artwork` with
-/// the content its row records.
+/// Every image an authored identity names is registered, not reclaimed, and
+/// present in `artwork` with the content its row records.
 pub fn verify_artwork(db: &Connection, artwork: &Path) -> Result<()> {
     let mut stmt = db.prepare(
-        "SELECT m.file, m.digest FROM images m
-         WHERE m.reclaimed = 0 AND EXISTS (SELECT 1 FROM identities i WHERE i.image = m.file)
-         ORDER BY m.file",
+        "SELECT DISTINCT i.image, m.digest, m.reclaimed FROM identities i
+         LEFT JOIN images m ON m.file = i.image WHERE i.image IS NOT NULL ORDER BY i.image",
     )?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<bool>>(2)?,
+        ))
+    })?;
     for row in rows {
-        let (file, recorded) = row?;
+        let (file, recorded, reclaimed) = row?;
+        let recorded =
+            recorded.with_context(|| format!("The authored image {file} has no registration"))?;
+        anyhow::ensure!(
+            reclaimed == Some(false),
+            "The authored image {file} was reclaimed while an identity names it"
+        );
         let bytes = std::fs::read(artwork.join(&file))
             .with_context(|| format!("The authored image {file} is missing"))?;
         let actual = crate::identities::store::digest(&bytes);
