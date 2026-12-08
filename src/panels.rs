@@ -184,6 +184,12 @@ pub trait PanelContent: 'static {
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     /// The tab label: what the instance shows now.
     fn title(&self, cx: &App) -> SharedString;
+    /// What a tab too narrow for its title shows instead, where the panels
+    /// beside it already say the rest, such as History beside Queue. Its
+    /// accessible name stays the whole title.
+    fn short_title(&self, cx: &App) -> Option<SharedString> {
+        None
+    }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::Value::Null
     }
@@ -319,6 +325,14 @@ impl Panel {
             Some(name) => name.clone().into(),
             None => self.content.title(cx),
         }
+    }
+    /// The label of a tab too narrow for [`Self::label`]. A name the
+    /// listener chose is never replaced.
+    pub fn short_label(&self, cx: &App) -> Option<SharedString> {
+        self.name
+            .is_none()
+            .then(|| self.content.short_title(cx))
+            .flatten()
     }
     pub fn is_active(&self) -> bool {
         self.active

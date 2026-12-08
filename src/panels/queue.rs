@@ -538,6 +538,9 @@ impl PanelContent for Entity<Entries> {
             Mode::History => HISTORY.title.into(),
         }
     }
+    fn short_title(&self, cx: &App) -> Option<SharedString> {
+        (self.read(cx).mode == Mode::History).then(|| "History".into())
+    }
     fn watch(&self, _: &mut Context<Panel>) -> Vec<Subscription> {
         Vec::new()
     }

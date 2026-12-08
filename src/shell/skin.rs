@@ -1377,12 +1377,17 @@ fn tab(
     // full strength, while another group's selected tab rests a step back.
     let active_pane = pane.as_ref().is_some_and(|p| p.read(cx).is_active());
     let selected = group.active_panel().map(|p| p.panel_id(cx)) == Some(id);
-    let (label, renaming, accepts_folder) = match &pane {
+    let (label, short, renaming, accepts_folder) = match &pane {
         Some(pane) => {
             let p = pane.read(cx);
-            (p.label(cx), p.renaming.clone(), p.content.accepts_folder())
+            (
+                p.label(cx),
+                p.short_label(cx),
+                p.renaming.clone(),
+                p.content.accepts_folder(),
+            )
         }
-        None => (tab_label(&panel, cx), None, false),
+        None => (tab_label(&panel, cx), None, None, false),
     };
     let hover_group = SharedString::from(format!("tab-{}", id.as_u64()));
     let workspace = state.workspace.clone();
@@ -1419,11 +1424,13 @@ fn tab(
                 .child(Input::new(&input).xsmall().aria_label("Tab name"))
                 .into_any_element()
         }
+        // A compressed tab shows its short label, where it has one, rather
+        // than a few letters of its title.
         None => div()
             .flex_1()
             .min_w_0()
             .truncate()
-            .child(label.clone())
+            .child(short.filter(|_| compact).unwrap_or_else(|| label.clone()))
             .into_any_element(),
     };
     let long = label.len() > 26;
