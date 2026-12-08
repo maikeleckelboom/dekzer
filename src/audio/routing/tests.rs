@@ -286,7 +286,9 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     assert_eq!(heard.len(), 2);
     let credited: i64 = heard.iter().map(|row| row.credited_us).sum();
     assert!((credited - 1_200_000).abs() < 2_000);
-    engine.command(Command::SeekTo(0.35)).unwrap();
+    engine
+        .command(Command::SeekTo(crate::audio::Seconds(0.35)))
+        .unwrap();
     engine.command(Command::Volume(0.)).unwrap();
     devices.survey(&mut engine, &["a"], "a");
     devices.survey(&mut engine, &["a", "b"], "a");

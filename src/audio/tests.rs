@@ -1304,7 +1304,7 @@ fn unavailable_alternate_rip_is_not_a_second_disc() {
 fn paused_seek_updates_the_position_without_opening_output() {
     let mut engine = Engine::default();
     engine.status.duration = 10.;
-    engine.command(Command::Seek(0.5)).unwrap();
+    engine.command(Command::Seek(Fraction(0.5))).unwrap();
     assert!((engine.status.position - 5.).abs() < 0.001);
     assert!(!engine.status.playing);
     assert!(engine.voice.is_none() && engine.device.is_none());
@@ -1460,7 +1460,7 @@ fn output_levels_follow_transport_and_contiguous_chapters() {
     e.command(Command::SetPlaying(true)).unwrap();
     until(&mut e, &reader, audible);
     for fraction in [0.7, 0.1, 0.4, 0.2] {
-        e.command(Command::Seek(fraction)).unwrap();
+        e.command(Command::Seek(Fraction(fraction))).unwrap();
     }
     until(&mut e, &reader, audible);
     assert!(e.status.position >= 0.2 * e.status.duration - 0.01);
@@ -1492,10 +1492,10 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     shared.lock().unwrap().status.entry = Some(7);
     let (tx, rx) = Commands::channel(shared, 3);
     for n in 0..1000 {
-        tx.send(Command::SeekTo(f64::from(n))).unwrap();
+        tx.send(Command::SeekTo(Seconds(f64::from(n)))).unwrap();
     }
     tx.send(Command::Stop).unwrap();
-    tx.send(Command::Seek(0.5)).unwrap();
+    tx.send(Command::Seek(Fraction(0.5))).unwrap();
     assert!(tx.send(Command::Step(1)).is_err());
     let take = || {
         rx.try_recv()
@@ -1507,22 +1507,22 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
             .unwrap()
     };
     let seek = take();
-    assert!(matches!(seek.command, Command::SeekTo(999.)));
+    assert!(matches!(seek.command, Command::SeekTo(Seconds(999.))));
     assert!(seek.applies_to(Some(7)));
     assert!(!seek.applies_to(Some(8)));
     assert!(matches!(take().command, Command::Stop));
-    assert!(matches!(take().command, Command::Seek(0.5)));
+    assert!(matches!(take().command, Command::Seek(Fraction(0.5))));
     assert!(rx.try_recv().is_err());
 
-    tx.send(Command::SeekTo(1.)).unwrap();
+    tx.send(Command::SeekTo(Seconds(1.))).unwrap();
     let running = rx.recv().unwrap();
     running.pending.lock().unwrap().take().unwrap();
-    tx.send(Command::Seek(0.2)).unwrap();
+    tx.send(Command::Seek(Fraction(0.2))).unwrap();
     assert!(running.superseded.load(Ordering::Acquire));
     let sealed = rx.recv().unwrap();
     sealed.pending.lock().unwrap().take().unwrap();
     tx.send(Command::Volume(0.4)).unwrap();
-    tx.send(Command::SeekTo(2.)).unwrap();
+    tx.send(Command::SeekTo(Seconds(2.))).unwrap();
     assert!(!sealed.superseded.load(Ordering::Acquire));
 }
 
@@ -1981,7 +1981,7 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
         duration: 1.,
     };
     // The superseding seek has a FIFO slot, but no updated status has reached the UI.
-    commands.send(Command::SeekTo(0.5))?;
+    commands.send(Command::SeekTo(Seconds(0.5)))?;
     commands.send(Command::SeekProgram(Box::new(verified.clone())))?;
     assert!(matches!(
         rx.try_recv()?
@@ -1991,7 +1991,7 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
             .take()
             .unwrap()
             .command,
-        Command::SeekTo(0.5)
+        Command::SeekTo(Seconds(0.5))
     ));
     assert!(rx.try_recv().is_err());
     // Check again on the transport if the queue/musical position changed after enqueue.
@@ -2024,7 +2024,7 @@ fn restoring_beyond_the_catalog_estimate_keeps_the_saved_position() {
         .unwrap();
     assert_eq!(engine.status.position, saved);
     assert_eq!(engine.status.playback_state(), TransportState::Paused);
-    engine.command(Command::SeekTo(saved)).unwrap();
+    engine.command(Command::SeekTo(Seconds(saved))).unwrap();
     assert_eq!(engine.status.position, saved);
 }
 

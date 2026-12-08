@@ -214,7 +214,16 @@ impl Status {
     }
 }
 
-/// Every control path â€” the window, the tray, media keys â€” sends these to
+/// A position in the current track as a fraction of its duration. Seeking
+/// clamps it to the track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fraction(pub f64);
+
+/// A position in the current track, in seconds from its start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seconds(pub f64);
+
+/// Every control path — the window, the tray, media keys — sends these to
 /// the one transport, so they can never disagree about what is playing.
 pub enum Command {
     /// Replace the queue with these tracks and play from the index.
@@ -228,9 +237,9 @@ pub enum Command {
     SetPlaying(bool),
     Stop,
     /// Seek to a fraction of the current track.
-    Seek(f64),
-    /// Seek to a time in seconds within the current track.
-    SeekTo(f64),
+    Seek(Fraction),
+    /// Seek to a time within the current track.
+    SeekTo(Seconds),
     BeginWaveScrub(Arc<scrub::Gesture>),
     SeekProgram(Box<ProgramSeek>),
     Step(i8),
@@ -2100,11 +2109,11 @@ impl Engine {
                     self.play(i, 0.)?;
                 }
             }
-            Command::Seek(fraction) => {
+            Command::Seek(Fraction(fraction)) => {
                 let position = fraction.clamp(0., 1.) * self.status.duration;
                 self.seek_to(position)?;
             }
-            Command::SeekTo(position) => self.seek_to(position)?,
+            Command::SeekTo(Seconds(position)) => self.seek_to(position)?,
             Command::SeekProgram(seek) => self.seek_program(&seek)?,
             Command::EditQueue(edit, reply) => {
                 let result = self.apply_queue_command(*edit, true);

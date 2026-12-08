@@ -422,7 +422,7 @@ mod tests {
             std::thread::yield_now();
         }
         let seek = Instant::now();
-        transport.send(Command::SeekTo(15.), playing.entry)?;
+        transport.send(Command::SeekTo(crate::audio::Seconds(15.)), playing.entry)?;
         wait_for(&|s| s.playing && s.position >= 15. && s.position < 17.)?;
         let seek_elapsed = seek.elapsed();
         let overlapped = ticket.reply.is_empty();

@@ -513,7 +513,7 @@ impl Player {
 
     fn target_in(&self, fraction: f64, disc: bool) -> Result<Command, &'static str> {
         let Some((p, active)) = self.program.as_ref().zip(self.segment) else {
-            return Ok(Command::Seek(fraction));
+            return Ok(Command::Seek(crate::audio::Fraction(fraction)));
         };
         let (i, frame) =
             Self::locate_fraction(p, active, fraction, disc).ok_or(UNAVAILABLE_POSITION)?;

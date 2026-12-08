@@ -277,10 +277,14 @@ fn preparation_responsiveness() {
             );
             std::thread::sleep(Duration::from_millis(1));
         };
-        control.send(Command::SeekTo(duration * 0.9)).unwrap();
+        control
+            .send(Command::SeekTo(crate::audio::Seconds(duration * 0.9)))
+            .unwrap();
         std::thread::sleep(Duration::from_millis(3));
         let at = Instant::now();
-        control.send(Command::SeekTo(12.)).unwrap();
+        control
+            .send(Command::SeekTo(crate::audio::Seconds(12.)))
+            .unwrap();
         loop {
             let status = player.state().0;
             if status.playing

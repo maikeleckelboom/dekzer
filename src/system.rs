@@ -345,9 +345,13 @@ mod imp {
             >::new(
                 move |_, args| {
                     let at = args.ok()?.RequestedPlaybackPosition()?.Duration as f64 / 10_000_000.;
-                    tx.send(Command::SeekTo(at)).map_err(|e| {
-                        windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
-                    })
+                    tx.send(Command::SeekTo(crate::audio::Seconds(at)))
+                        .map_err(|e| {
+                            windows::core::Error::new(
+                                windows::Win32::Foundation::E_FAIL,
+                                e.to_string(),
+                            )
+                        })
                 },
             ))?);
             smtc.SetPlaybackStatus(MediaPlaybackStatus::Closed)?;
