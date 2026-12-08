@@ -15,6 +15,8 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
+pub mod view;
+
 /// One numbered schema change.
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {
