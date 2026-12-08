@@ -1,7 +1,7 @@
 //! A subject keeps its visible choice while its latest edit is outstanding.
 //! The worker acknowledges writes in submission order. A superseded commit
 //! is the fallback if the edit following it fails.
-use super::{Choices, Identity, store};
+use super::{Choices, VisualIdentity, store};
 use library_core::store::Subject;
 use std::{
     collections::HashMap,
@@ -13,7 +13,7 @@ use std::{
 };
 
 pub(super) enum Edit {
-    Choose(Identity),
+    Choose(VisualIdentity),
     Import(PathBuf),
 }
 
@@ -25,9 +25,9 @@ pub(super) struct Publications {
 
 struct Pending {
     latest: u64,
-    requested: Option<Identity>,
+    requested: Option<VisualIdentity>,
     cancel_image: Option<Arc<AtomicBool>>,
-    committed: Option<Identity>,
+    committed: Option<VisualIdentity>,
 }
 
 impl Pending {
@@ -86,7 +86,7 @@ impl Publications {
         (self.serial, write)
     }
 
-    pub fn requested(&self, subject: Subject) -> Option<&Identity> {
+    pub fn requested(&self, subject: Subject) -> Option<&VisualIdentity> {
         self.pending.get(&subject)?.requested.as_ref()
     }
 
@@ -98,7 +98,7 @@ impl Publications {
 
     /// A library copy can acquire an ID and receive another edit before its
     /// acknowledgement reaches the foreground.
-    pub fn committed(&mut self, subject: Subject, choice: Identity, visible: &mut Choices) {
+    pub fn committed(&mut self, subject: Subject, choice: VisualIdentity, visible: &mut Choices) {
         if let Some(pending) = self.pending.get_mut(&subject) {
             pending.committed = Some(choice);
         } else {
@@ -119,7 +119,7 @@ impl Publications {
         &mut self,
         subject: Subject,
         serial: u64,
-        result: anyhow::Result<Identity>,
+        result: anyhow::Result<VisualIdentity>,
         visible: &mut Choices,
     ) -> Option<anyhow::Result<()>> {
         let pending = self.pending.get_mut(&subject)?;
@@ -193,7 +193,7 @@ mod tests {
         let mut writes = Publications::default();
         let mut visible = Choices::default();
         let subject = Subject::Collection(2);
-        let star = Identity::Symbol {
+        let star = VisualIdentity::Symbol {
             symbol: Symbol::Star,
             tint: None,
         };
@@ -238,7 +238,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(visible.get(subject), Some(&star));
-        let (bad, change) = writes.begin(subject, Edit::Choose(Identity::ReleaseCovers));
+        let (bad, change) = writes.begin(subject, Edit::Choose(VisualIdentity::ReleaseCovers));
         assert!(
             writes
                 .acknowledge(

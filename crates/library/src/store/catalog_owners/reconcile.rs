@@ -1,10 +1,10 @@
-//! Reconcile accepted musical owners against committed musical evidence.
+//! Reconcile catalog owners against the Track membership committed by a scan.
 //! A partial scan can confirm unchanged membership but cannot regroup owners.
-use super::RootId;
+use crate::store::RootId;
 use anyhow::Result;
 use rusqlite::{Transaction, params};
 
-pub(super) fn reconcile(
+pub(in crate::store) fn reconcile(
     tx: &Transaction,
     root: RootId,
     generation: i64,
@@ -13,88 +13,90 @@ pub(super) fn reconcile(
     // All candidate edges live in SQLite; memory is independent of root size.
     tx.execute_batch(
         "
-        CREATE TEMP TABLE art_candidates(kind TEXT, album INTEGER, track INTEGER,
+        CREATE TEMP TABLE owner_candidates(kind TEXT, disc INTEGER, track INTEGER,
             PRIMARY KEY(kind,track)) WITHOUT ROWID;
-        CREATE INDEX temp.art_candidate_album ON art_candidates(kind,album);
-        CREATE TEMP TABLE art_overlap(owner INTEGER, kind TEXT, album INTEGER,
-            PRIMARY KEY(owner,album)) WITHOUT ROWID;
-        CREATE INDEX temp.art_overlap_album ON art_overlap(kind,album);
-        CREATE TEMP TABLE art_matches(owner INTEGER PRIMARY KEY, kind TEXT, album INTEGER,
-            UNIQUE(kind,album));
+        CREATE INDEX temp.owner_candidate_disc ON owner_candidates(kind,disc);
+        CREATE TEMP TABLE owner_overlap(owner INTEGER, kind TEXT, disc INTEGER,
+            PRIMARY KEY(owner,disc)) WITHOUT ROWID;
+        CREATE INDEX temp.owner_overlap_disc ON owner_overlap(kind,disc);
+        CREATE TEMP TABLE owner_matches(owner INTEGER PRIMARY KEY, kind TEXT, disc INTEGER,
+            UNIQUE(kind,disc));
     ",
     )?;
     tx.execute(
-        "INSERT INTO art_candidates
+        "INSERT INTO owner_candidates
         SELECT 'disc', t.disc_id,t.id FROM tracks t JOIN discs a ON a.id=t.disc_id
         WHERE t.root_id=?1 AND t.present=1 AND a.is_release=1",
         [root],
     )?;
     tx.execute(
-        "INSERT INTO art_candidates
-        SELECT 'release',coalesce(d.first_id,c.album),c.track
-        FROM art_candidates c LEFT JOIN release_discs d ON d.disc_id=c.album
+        "INSERT INTO owner_candidates
+        SELECT 'release',coalesce(d.first_id,c.disc),c.track
+        FROM owner_candidates c LEFT JOIN release_discs d ON d.disc_id=c.disc
         WHERE c.kind='disc'",
         [],
     )?;
     tx.execute(
-        "INSERT INTO art_overlap
-        SELECT DISTINCT o.id,c.kind,c.album FROM artwork_owners o
-        JOIN artwork_witnesses w ON w.owner=o.id
-        JOIN art_candidates c ON c.track=w.track AND c.kind=o.kind
+        "INSERT INTO owner_overlap
+        SELECT DISTINCT o.id,c.kind,c.disc FROM catalog_owners o
+        JOIN catalog_owner_witnesses w ON w.owner=o.id
+        JOIN owner_candidates c ON c.track=w.track AND c.kind=o.kind
         WHERE o.root_id=?1 AND o.conflict=0",
         [root],
     )?;
-    tx.execute_batch("INSERT INTO art_matches
-        SELECT o.owner,o.kind,o.album FROM art_overlap o
-        WHERE NOT EXISTS(SELECT 1 FROM art_overlap other WHERE other.owner=o.owner AND other.album<>o.album)
-          AND NOT EXISTS(SELECT 1 FROM art_overlap other WHERE other.album=o.album AND other.kind=o.kind AND other.owner<>o.owner);")?;
+    tx.execute_batch("INSERT INTO owner_matches
+        SELECT o.owner,o.kind,o.disc FROM owner_overlap o
+        WHERE NOT EXISTS(SELECT 1 FROM owner_overlap other WHERE other.owner=o.owner AND other.disc<>o.disc)
+          AND NOT EXISTS(SELECT 1 FROM owner_overlap other WHERE other.disc=o.disc AND other.kind=o.kind AND other.owner<>o.owner);")?;
     if complete {
         replace_members(tx, root, generation)?;
     } else {
         // Both directions matter: an unknown or newly added member prevents
-        // confirmation, even when the candidate still has its original album ID.
+        // confirmation, even when the candidate still has its original disc ID.
         tx.execute(
-            "UPDATE artwork_owners AS o SET generation=?1 FROM art_matches m
-             WHERE o.id=m.owner AND o.album=m.album AND o.conflict=0
-               AND NOT EXISTS(SELECT 1 FROM artwork_witnesses w WHERE w.owner=o.id
-                   AND NOT EXISTS(SELECT 1 FROM art_candidates c
-                       WHERE c.kind=m.kind AND c.album=m.album AND c.track=w.track))
-               AND NOT EXISTS(SELECT 1 FROM art_candidates c JOIN tracks t ON t.id=c.track
-                   WHERE c.kind=m.kind AND c.album=m.album AND (t.seen<>?1 OR NOT EXISTS(
-                       SELECT 1 FROM artwork_witnesses w WHERE w.owner=o.id AND w.track=c.track)))",
+            "UPDATE catalog_owners AS o SET generation=?1 FROM owner_matches m
+             WHERE o.id=m.owner AND o.disc=m.disc AND o.conflict=0
+               AND NOT EXISTS(SELECT 1 FROM catalog_owner_witnesses w WHERE w.owner=o.id
+                   AND NOT EXISTS(SELECT 1 FROM owner_candidates c
+                       WHERE c.kind=m.kind AND c.disc=m.disc AND c.track=w.track))
+               AND NOT EXISTS(SELECT 1 FROM owner_candidates c JOIN tracks t ON t.id=c.track
+                   WHERE c.kind=m.kind AND c.disc=m.disc AND (t.seen<>?1 OR NOT EXISTS(
+                       SELECT 1 FROM catalog_owner_witnesses w WHERE w.owner=o.id AND w.track=c.track)))",
             [generation],
         )?;
     }
-    tx.execute_batch("DROP TABLE art_matches; DROP TABLE art_overlap; DROP TABLE art_candidates;")?;
+    tx.execute_batch(
+        "DROP TABLE owner_matches; DROP TABLE owner_overlap; DROP TABLE owner_candidates;",
+    )?;
     Ok(())
 }
 fn replace_members(tx: &Transaction, root: RootId, generation: i64) -> Result<()> {
     tx.execute(
-        "UPDATE artwork_owners SET album=NULL, conflict=conflict OR (
-        id IN (SELECT owner FROM art_overlap) AND id NOT IN (SELECT owner FROM art_matches))
+        "UPDATE catalog_owners SET disc=NULL, conflict=conflict OR (
+        id IN (SELECT owner FROM owner_overlap) AND id NOT IN (SELECT owner FROM owner_matches))
         WHERE root_id=?1",
         [root],
     )?;
     tx.execute(
-        "UPDATE artwork_owners SET album=m.album,generation=?1 FROM art_matches m
-        WHERE artwork_owners.id=m.owner",
+        "UPDATE catalog_owners SET disc=m.disc,generation=?1 FROM owner_matches m
+        WHERE catalog_owners.id=m.owner",
         [generation],
     )?;
     tx.execute(
-        "INSERT INTO artwork_owners(root_id,kind,album,generation)
-        SELECT DISTINCT ?1,c.kind,c.album,?2 FROM art_candidates c
-        WHERE NOT EXISTS (SELECT 1 FROM art_matches m WHERE m.kind=c.kind AND m.album=c.album)",
+        "INSERT INTO catalog_owners(root_id,kind,disc,generation)
+        SELECT DISTINCT ?1,c.kind,c.disc,?2 FROM owner_candidates c
+        WHERE NOT EXISTS (SELECT 1 FROM owner_matches m WHERE m.kind=c.kind AND m.disc=c.disc)",
         params![root, generation],
     )?;
     // Withdraw departed members on an unambiguous current owner. Dormant owners
     // retain evidence across disconnection. Never revive a conflicted association.
-    tx.execute("DELETE FROM artwork_witnesses AS w WHERE EXISTS(
-          SELECT 1 FROM artwork_owners o WHERE o.id=w.owner AND o.root_id=?1 AND o.album IS NOT NULL
-          AND NOT EXISTS(SELECT 1 FROM art_candidates c WHERE c.kind=o.kind AND c.album=o.album AND c.track=w.track))",[root])?;
+    tx.execute("DELETE FROM catalog_owner_witnesses AS w WHERE EXISTS(
+          SELECT 1 FROM catalog_owners o WHERE o.id=w.owner AND o.root_id=?1 AND o.disc IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM owner_candidates c WHERE c.kind=o.kind AND c.disc=o.disc AND c.track=w.track))",[root])?;
     tx.execute(
-        "INSERT OR IGNORE INTO artwork_witnesses(owner,track)
-        SELECT o.id,c.track FROM art_candidates c JOIN artwork_owners o
-          ON o.root_id=?1 AND o.kind=c.kind AND o.album=c.album",
+        "INSERT OR IGNORE INTO catalog_owner_witnesses(owner,track)
+        SELECT o.id,c.track FROM owner_candidates c JOIN catalog_owners o
+          ON o.root_id=?1 AND o.kind=c.kind AND o.disc=c.disc",
         [root],
     )?;
     Ok(())
@@ -184,7 +186,7 @@ mod tests {
             store
                 .db
                 .query_row(
-                    "SELECT conflict FROM artwork_owners WHERE id=?1",
+                    "SELECT conflict FROM catalog_owners WHERE id=?1",
                     [original],
                     |r| r.get::<_, bool>(0)
                 )

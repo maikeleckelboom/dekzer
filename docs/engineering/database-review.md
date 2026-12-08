@@ -55,7 +55,7 @@ cargo test --locked --release -p analysis-core --test lifecycle workload_observa
 | `likes`, `ratings`, `playlists`, `playlist_entries` | Personal | Catalog worker | Foreign keys; entry ids independent of Track ids, so repeated occurrences keep their order (`playlist_id, position, id`) |
 | `listening_occurrences`, `listening_minutes` | Personal | Listening writer | Foreign keys; `listening_totals`, `listening_groups` maintained by triggers |
 | `musical_markers` | Personal | Catalog worker | `CHECK` on frame bounds, rate, name length and revision |
-| `artwork_owners`, `artwork_witnesses`, `artwork_edits`, `artwork_booklet_order`, `artwork_publication` | Personal | Catalog worker | Cascades from owners only; digest length checks; one publication row |
+| `catalog_owners`, `catalog_owner_witnesses`, `artwork_edits`, `artwork_booklet_order`, `artwork_publication` | Personal | Catalog worker | Cascades from owners only; digest length checks; one publication row |
 | `identities`, `images` | Personal | Identity ledger | Image publication protocol; unique file names; foreign key from identities to images; triggers keep references off reclaimed images |
 | `catalog_identity` | Personal | Created once | One row, 16 bytes |
 | `*_fts` | Derived | Triggers | External content: the index stores tokens, the catalog owns every label |

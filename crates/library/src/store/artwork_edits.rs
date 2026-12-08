@@ -9,7 +9,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub use super::musical_owners::OwnerKind;
+pub use super::catalog_owners::OwnerKind;
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -138,15 +138,15 @@ impl Store {
         kind: OwnerKind,
     ) -> Result<Option<Binding>> {
         use rusqlite::OptionalExtension;
-        let Some(owner) = super::musical_owners::current_owner(&self.db, member, kind)? else {
+        let Some(owner) = super::catalog_owners::current_owner(&self.db, member, kind)? else {
             return Ok(None);
         };
         Ok(self
             .db
             .query_row(
-                "SELECT lower(hex(c.instance)),o.generation,o.edit FROM artwork_owners o
+                "SELECT lower(hex(c.instance)),o.generation,o.edit FROM catalog_owners o
              JOIN roots r ON r.id=o.root_id AND r.generation=o.generation
-             CROSS JOIN catalog_identity c WHERE o.id=?1 AND o.album IS NOT NULL AND o.conflict=0",
+             CROSS JOIN catalog_identity c WHERE o.id=?1 AND o.disc IS NOT NULL AND o.conflict=0",
                 [owner],
                 |r| {
                     Ok(Binding {
@@ -207,15 +207,15 @@ impl Store {
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure!(
-            super::musical_owners::current_disc(&tx, b.owner, b.kind)?.is_some(),
+            super::catalog_owners::current_disc(&tx, b.owner, b.kind)?.is_some(),
             "Artwork owner is unavailable"
         );
         let changed = tx.execute(
-            "UPDATE artwork_owners SET edit=edit+1
+            "UPDATE catalog_owners SET edit=edit+1
              WHERE id=?1 AND kind=?2 AND edit=?3 AND generation=?4 AND root_id=(
                SELECT root_id FROM discs WHERE id=?5) AND generation=(
-               SELECT generation FROM roots WHERE id=artwork_owners.root_id)
-             AND album=CASE WHEN ?2='release' THEN coalesce((
+               SELECT generation FROM roots WHERE id=catalog_owners.root_id)
+             AND disc=CASE WHEN ?2='release' THEN coalesce((
                  SELECT first_id FROM release_discs WHERE disc_id=?5),?5) ELSE ?5 END
              AND ?6=(SELECT lower(hex(instance)) FROM catalog_identity WHERE id=1)",
             params![

@@ -121,14 +121,14 @@ impl Store {
     }
 
     pub fn picture_sources(&self, member: super::DiscId) -> Result<PictureSources> {
-        self.owner_picture_sources(member, super::musical_owners::OwnerKind::Release)
+        self.owner_picture_sources(member, super::catalog_owners::OwnerKind::Release)
     }
     pub fn owner_picture_sources(
         &self,
         member: super::DiscId,
-        kind: super::musical_owners::OwnerKind,
+        kind: super::catalog_owners::OwnerKind,
     ) -> Result<PictureSources> {
-        use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+        use super::catalog_owners::{CURRENT_MEMBERS, current_owner};
         let owner = current_owner(&self.db, member, kind)?;
         let sql=format!("SELECT DISTINCT f.id,f.path FROM ({CURRENT_MEMBERS}) m JOIN tracks t ON t.id=m.track_id
             JOIN files f ON f.id=t.source WHERE m.owner_id=?1 AND f.present=1 ORDER BY f.id LIMIT 513");
@@ -158,9 +158,9 @@ impl Store {
     pub fn artwork_owner_id(
         &self,
         member: super::DiscId,
-        kind: super::musical_owners::OwnerKind,
+        kind: super::catalog_owners::OwnerKind,
     ) -> Result<Option<i64>> {
-        super::musical_owners::current_owner(&self.db, member, kind)
+        super::catalog_owners::current_owner(&self.db, member, kind)
     }
 
     pub fn picture_association(
@@ -173,7 +173,7 @@ impl Store {
             "SELECT min(n),max(n) FROM (SELECT coalesce(d.number,t.disc_number,1) AS n
             FROM ({}) m JOIN tracks t ON t.id=m.track_id
             LEFT JOIN release_discs d ON d.disc_id=t.disc_id WHERE m.owner_id=?1 AND t.source=?2)",
-            super::musical_owners::CURRENT_MEMBERS
+            super::catalog_owners::CURRENT_MEMBERS
         );
         let numbers: (Option<u32>, Option<u32>) = self
             .db
@@ -187,10 +187,10 @@ impl Store {
     pub fn picture_source(
         &self,
         member: super::DiscId,
-        kind: super::musical_owners::OwnerKind,
+        kind: super::catalog_owners::OwnerKind,
         file: i64,
     ) -> Result<Option<PathBuf>> {
-        use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+        use super::catalog_owners::{CURRENT_MEMBERS, current_owner};
         use rusqlite::OptionalExtension;
         let owner = current_owner(&self.db, member, kind)?;
         let sql=format!("SELECT f.path FROM files f WHERE f.id=?1 AND f.present=1 AND EXISTS(
@@ -209,7 +209,7 @@ impl Store {
     pub fn check_picture_source(
         &self,
         member: super::DiscId,
-        kind: super::musical_owners::OwnerKind,
+        kind: super::catalog_owners::OwnerKind,
         file: i64,
         source: &media_core::VerifiedSource,
     ) -> Result<()> {
@@ -335,11 +335,11 @@ impl Store {
 pub(super) fn check_picture_source(
     db: &rusqlite::Connection,
     member: super::DiscId,
-    kind: super::musical_owners::OwnerKind,
+    kind: super::catalog_owners::OwnerKind,
     file: i64,
     source: &media_core::VerifiedSource,
 ) -> Result<()> {
-    use super::musical_owners::{CURRENT_MEMBERS, current_owner};
+    use super::catalog_owners::{CURRENT_MEMBERS, current_owner};
     let owner = current_owner(db, member, kind)?;
     let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM files f WHERE f.id=?1 AND f.present=1 AND

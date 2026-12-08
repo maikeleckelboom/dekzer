@@ -1,17 +1,17 @@
-//! The identity a playlist or collection carries, and the listener's
-//! choices of it. [`store`] keeps the choices and the images the listener
-//! authored.
+//! The visual identity a playlist or collection carries (release covers, a
+//! symbol or an authored image) and the listener's choices of it. [`store`]
+//! keeps the choices and the images the listener authored.
 use crate::store::{PlaylistId, RootId, Subject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod store;
 
-/// The identity a subject has until the listener chooses another.
-pub fn default_identity(subject: Subject) -> Identity {
+/// The visual identity a subject has until the listener chooses another.
+pub fn default_identity(subject: Subject) -> VisualIdentity {
     match subject {
-        Subject::Playlist(_) => Identity::ReleaseCovers,
-        Subject::Collection(_) => Identity::Symbol {
+        Subject::Playlist(_) => VisualIdentity::ReleaseCovers,
+        Subject::Collection(_) => VisualIdentity::Symbol {
             symbol: Symbol::Folder,
             tint: None,
         },
@@ -111,7 +111,7 @@ impl Tint {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Identity {
+pub enum VisualIdentity {
     /// Covers of the subject's own releases.
     #[serde(rename = "artwork")]
     ReleaseCovers,
@@ -124,7 +124,7 @@ pub enum Identity {
     /// identity store's image folder.
     Image { file: String },
 }
-impl Identity {
+impl VisualIdentity {
     /// The authored image this identity uses, if any.
     pub fn image(&self) -> Option<&str> {
         match self {
@@ -139,12 +139,12 @@ impl Identity {
 #[serde(default)]
 pub struct Choices {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub playlists: BTreeMap<PlaylistId, Identity>,
+    pub playlists: BTreeMap<PlaylistId, VisualIdentity>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub collections: BTreeMap<RootId, Identity>,
+    pub collections: BTreeMap<RootId, VisualIdentity>,
 }
 impl Choices {
-    pub fn get(&self, subject: Subject) -> Option<&Identity> {
+    pub fn get(&self, subject: Subject) -> Option<&VisualIdentity> {
         match subject {
             Subject::Playlist(id) => self.playlists.get(&id),
             Subject::Collection(id) => self.collections.get(&id),
@@ -152,7 +152,11 @@ impl Choices {
     }
     /// Records `identity`, or forgets the subject's choice when it is the
     /// default. Returns the identity it replaces.
-    pub fn set(&mut self, subject: Subject, identity: Option<Identity>) -> Option<Identity> {
+    pub fn set(
+        &mut self,
+        subject: Subject,
+        identity: Option<VisualIdentity>,
+    ) -> Option<VisualIdentity> {
         let identity = identity.filter(|i| *i != default_identity(subject));
         match (subject, identity) {
             (Subject::Playlist(id), Some(i)) => self.playlists.insert(id, i),
@@ -161,7 +165,7 @@ impl Choices {
             (Subject::Collection(id), None) => self.collections.remove(&id),
         }
     }
-    pub fn iter(&self) -> impl Iterator<Item = (Subject, &Identity)> {
+    pub fn iter(&self) -> impl Iterator<Item = (Subject, &VisualIdentity)> {
         self.playlists
             .iter()
             .map(|(id, i)| (Subject::Playlist(*id), i))
@@ -183,12 +187,12 @@ impl Choices {
 
 #[cfg(test)]
 mod tests {
-    use super::{Choices, Identity, Subject, Symbol, Tint};
+    use super::{Choices, Subject, Symbol, Tint, VisualIdentity};
 
     #[test]
     fn only_chosen_identities_are_recorded_and_defaults_are_forgotten() {
         let mut choices = Choices::default();
-        let red_star = Identity::Symbol {
+        let red_star = VisualIdentity::Symbol {
             symbol: Symbol::Star,
             tint: Some(Tint::Red),
         };
@@ -198,21 +202,21 @@ mod tests {
                 .is_none()
         );
         // Choosing the default removes the entry.
-        choices.set(Subject::Playlist(5), Some(Identity::ReleaseCovers));
+        choices.set(Subject::Playlist(5), Some(VisualIdentity::ReleaseCovers));
         choices.set(
             Subject::Collection(2),
-            Some(Identity::Symbol {
+            Some(VisualIdentity::Symbol {
                 symbol: Symbol::Folder,
                 tint: None,
             }),
         );
         choices.set(
             Subject::Collection(3),
-            Some(Identity::Image {
+            Some(VisualIdentity::Image {
                 file: "0123456789abcdef.png".into(),
             }),
         );
-        choices.set(Subject::Collection(5), Some(Identity::ReleaseCovers));
+        choices.set(Subject::Collection(5), Some(VisualIdentity::ReleaseCovers));
         let json = serde_json::to_value(&choices).unwrap();
         let expected: serde_json::Value = serde_json::from_str(
             r#"{

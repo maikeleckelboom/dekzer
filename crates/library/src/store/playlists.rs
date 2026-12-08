@@ -1,6 +1,6 @@
 //! Ordered personal playlists. Each occurrence has its own entry ID.
 use super::{EntryId, Playlist, PlaylistId, Store, TrackId, WriteTransaction, now};
-use crate::identities::{self, Identity};
+use crate::identities::{self, VisualIdentity};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 
@@ -58,7 +58,7 @@ impl Store {
     }
     /// Copies playlist `id`, with its identity, in one write. Returns the copy
     /// and the identity it carries.
-    pub fn duplicate_playlist(&mut self, id: PlaylistId) -> Result<(PlaylistId, Identity)> {
+    pub fn duplicate_playlist(&mut self, id: PlaylistId) -> Result<(PlaylistId, VisualIdentity)> {
         let tx = WriteTransaction::begin(&self.db)?;
         let source: String =
             tx.query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {

@@ -306,7 +306,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use library_core::store::{Store, index_root, musical_owners::OwnerKind};
+    use library_core::store::{Store, catalog_owners::OwnerKind, index_root};
     use std::{fs, path::Path};
 
     fn catalog(db: &Path, folder: &Path) -> Result<Arc<Gallery>> {

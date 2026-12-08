@@ -3,7 +3,7 @@
 //! touching media. Consecutive members reuse one verified stream and CUE sheet.
 pub(super) mod bindings;
 
-use super::musical_owners::{self, OwnerKind};
+use super::catalog_owners::{self, OwnerKind};
 use analysis_core::{Control, Coordinator, Limits, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
@@ -142,7 +142,7 @@ pub fn owner_in_catalog(
 ) -> Result<i64> {
     let (db, id) = catalog(profile)?;
     ensure!(id == expected, "The Library changed");
-    musical_owners::current_owner(
+    catalog_owners::current_owner(
         &db,
         album,
         if release {
@@ -270,10 +270,10 @@ fn seed(db: &Connection, membership: Membership<'_>, alive: &dyn Fn() -> bool) -
                 OwnerKind::Disc
             };
             ensure!(
-                musical_owners::current_disc(db, *id, kind)?.is_some(),
+                catalog_owners::current_disc(db, *id, kind)?.is_some(),
                 "The release or disc owner is no longer current"
             );
-            let members = musical_owners::CURRENT_MEMBERS;
+            let members = catalog_owners::CURRENT_MEMBERS;
             db.execute(
                 &format!("INSERT INTO temp.selected SELECT track_id FROM ({members}) WHERE owner_id=?1 AND kind=?2"),
                 params![id, kind.sql()],

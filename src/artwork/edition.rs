@@ -44,6 +44,8 @@ pub(crate) struct Item {
     pub dims: Option<(u32, u32)>,
 }
 
+/// The reader and gallery order of one release's artwork. It is a
+/// presentation of the physical edition, not a catalog identity.
 pub(crate) struct Edition {
     pub gallery: Arc<Gallery>,
     pub items: Vec<Item>,

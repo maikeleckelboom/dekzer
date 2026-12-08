@@ -1,7 +1,7 @@
 //! The dialog that changes a playlist's or collection's identity. Each
 //! choice applies as it is made.
 use super::{
-    Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, symbol_icon, tile,
+    Identities, Symbol, Tint, VisualIdentity, default_identity, fallback_symbol, symbol_icon, tile,
     tint_color,
 };
 use crate::ui::theme::{Materials, materials};
@@ -47,11 +47,11 @@ enum Kind {
     Image,
 }
 impl Kind {
-    fn of(identity: &Identity) -> Self {
+    fn of(identity: &VisualIdentity) -> Self {
         match identity {
-            Identity::ReleaseCovers => Self::ReleaseCovers,
-            Identity::Symbol { .. } => Self::Symbol,
-            Identity::Image { .. } => Self::Image,
+            VisualIdentity::ReleaseCovers => Self::ReleaseCovers,
+            VisualIdentity::Symbol { .. } => Self::Symbol,
+            VisualIdentity::Image { .. } => Self::Image,
         }
     }
 }
@@ -115,7 +115,7 @@ impl Editor {
                 )
         });
     }
-    fn set(&mut self, identity: Identity, cx: &mut Context<Self>) {
+    fn set(&mut self, identity: VisualIdentity, cx: &mut Context<Self>) {
         self.kind = Kind::of(&identity);
         let subject = self.subject;
         self.identities
@@ -131,9 +131,9 @@ impl Editor {
         let current = self.identities.read(cx).identity(subject);
         self.kind = kind;
         match kind {
-            Kind::ReleaseCovers => self.set(Identity::ReleaseCovers, cx),
+            Kind::ReleaseCovers => self.set(VisualIdentity::ReleaseCovers, cx),
             Kind::Symbol if Kind::of(&current) != Kind::Symbol => self.set(
-                Identity::Symbol {
+                VisualIdentity::Symbol {
                     symbol: fallback_symbol(subject),
                     tint: None,
                 },
@@ -142,10 +142,10 @@ impl Editor {
             _ => cx.notify(),
         }
     }
-    fn describe(&self, identity: &Identity, cx: &App) -> String {
+    fn describe(&self, identity: &VisualIdentity, cx: &App) -> String {
         let noun = self.subject.noun();
         match identity {
-            Identity::ReleaseCovers => {
+            VisualIdentity::ReleaseCovers => {
                 let found = self
                     .identities
                     .read(cx)
@@ -166,11 +166,11 @@ impl Editor {
                     }
                 }
             }
-            Identity::Symbol { symbol, tint } => match tint {
+            VisualIdentity::Symbol { symbol, tint } => match tint {
                 Some(tint) => format!("{} symbol in {}.", symbol.label(), tint.label()),
                 None => format!("{} symbol.", symbol.label()),
             },
-            Identity::Image { .. } => format!("An image chosen for this {noun}."),
+            VisualIdentity::Image { .. } => format!("An image chosen for this {noun}."),
         }
     }
 }
@@ -202,7 +202,7 @@ impl Render for Editor {
             Kind::ReleaseCovers => div(),
             Kind::Symbol => {
                 let (current, tint) = match identity {
-                    Identity::Symbol { symbol, tint } => (Some(symbol), tint),
+                    VisualIdentity::Symbol { symbol, tint } => (Some(symbol), tint),
                     _ => (None, None),
                 };
                 v_flex()
@@ -222,7 +222,7 @@ impl Render for Editor {
                     .child(on_enter(
                         Button::new("identity-choose-image")
                             .small()
-                            .label(if matches!(identity, Identity::Image { .. }) {
+                            .label(if matches!(identity, VisualIdentity::Image { .. }) {
                                 "Choose Another Image…"
                             } else {
                                 "Choose Image…"
@@ -270,7 +270,7 @@ impl Render for Editor {
 impl Editor {
     fn requested_symbol(&self, cx: &App) -> (Symbol, Option<Tint>) {
         match self.identities.read(cx).requested(self.subject) {
-            Identity::Symbol { symbol, tint } => (symbol, tint),
+            VisualIdentity::Symbol { symbol, tint } => (symbol, tint),
             _ => (fallback_symbol(self.subject), None),
         }
     }
@@ -288,7 +288,7 @@ impl Editor {
             let selected = current == Some(symbol);
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
                 let (_, tint) = e.requested_symbol(cx);
-                e.set(Identity::Symbol { symbol, tint }, cx)
+                e.set(VisualIdentity::Symbol { symbol, tint }, cx)
             };
             grid = grid.child(on_enter(
                 Button::new(("identity-symbol", ix))
@@ -316,7 +316,7 @@ impl Editor {
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
                 let (symbol, _) = e.requested_symbol(cx);
                 e.set(
-                    Identity::Symbol {
+                    VisualIdentity::Symbol {
                         symbol,
                         tint: color,
                     },

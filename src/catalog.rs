@@ -12,7 +12,7 @@ pub use location::{Location, Page};
 use audio_core::queue::Selection;
 use gpui_kit::{prelude::*, *};
 use library_core::cache::Cache;
-use library_core::identities::{Identity, store::Fence};
+use library_core::identities::{VisualIdentity, store::Fence};
 use library_core::library::{DiscContext, Track, TrackList};
 use library_core::store::Subject;
 use library_core::store::{
@@ -1152,7 +1152,7 @@ impl Catalog {
         &mut self,
         id: PlaylistId,
         fence: Fence,
-        published: impl FnOnce(PlaylistId, Identity, &mut App) + 'static,
+        published: impl FnOnce(PlaylistId, VisualIdentity, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         let intent = crate::editing::begin(cx);

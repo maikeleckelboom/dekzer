@@ -1,6 +1,6 @@
 use super::{Fault, Ledger, Prepared, copy_playlist_identity, image_path};
 use crate::{
-    identities::{Choices, Identity, Symbol},
+    identities::{Choices, Symbol, VisualIdentity},
     store::Subject,
 };
 use std::path::{Path, PathBuf};
@@ -33,10 +33,10 @@ fn files(dir: &Path) -> Vec<String> {
 fn choices(ledger: &mut Ledger) -> Choices {
     ledger.load().unwrap()
 }
-fn image(file: &str) -> Identity {
-    Identity::Image { file: file.into() }
+fn image(file: &str) -> VisualIdentity {
+    VisualIdentity::Image { file: file.into() }
 }
-const STAR: Identity = Identity::Symbol {
+const STAR: VisualIdentity = VisualIdentity::Symbol {
     symbol: Symbol::Star,
     tint: None,
 };
@@ -138,7 +138,7 @@ fn duplicate_in_order(
     catalog: &crate::store::Handle,
     ledger: &super::Handle,
     source: crate::store::PlaylistId,
-) -> impl Future<Output = anyhow::Result<(crate::store::PlaylistId, Identity)>> + use<> {
+) -> impl Future<Output = anyhow::Result<(crate::store::PlaylistId, VisualIdentity)>> + use<> {
     let fence = ledger.fence();
     catalog.call(move |s| {
         fence.wait();

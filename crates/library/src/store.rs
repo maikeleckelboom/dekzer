@@ -31,15 +31,15 @@ pub mod artists;
 pub mod artwork;
 pub use artwork::{PictureSource, PictureSources};
 pub mod artwork_edits;
-mod artwork_owners;
+
 pub mod edits;
 pub use edits::{Direction, MAX_EDIT_BYTES};
+pub mod catalog_owners;
 mod folder_matches;
 mod identity;
 mod index;
 pub mod listening;
 pub mod markers;
-pub mod musical_owners;
 mod picture;
 mod playlist_edits;
 mod playlists;

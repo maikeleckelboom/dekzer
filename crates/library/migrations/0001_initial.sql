@@ -152,36 +152,38 @@ CREATE TABLE playlist_entries(
 CREATE INDEX playlist_order ON playlist_entries(playlist_id, position);
 CREATE INDEX playlist_tracks ON playlist_entries(track_id);
 
--- Logical recording IDs are local to one catalog instance.
+-- Track and catalog owner IDs are local to one catalog instance.
 CREATE TABLE catalog_identity(
     id INTEGER PRIMARY KEY CHECK(id=1),
     instance BLOB NOT NULL CHECK(length(instance)=16)
 ) STRICT;
 INSERT INTO catalog_identity VALUES(1, randomblob(16));
 
--- Member and first-disc album IDs are current navigation bindings. The owner
--- ID persists across a unique two-way match of logical recording membership.
-CREATE TABLE artwork_owners(
+-- A catalog owner is the durable subject of a disc or complete release, used by
+-- artwork choices and musical analysis. `disc` is its current binding: the
+-- disc itself, or the first disc of the release. The owner ID persists across
+-- a unique two-way match of its Track membership (catalog_owner_witnesses).
+CREATE TABLE catalog_owners(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
     kind TEXT NOT NULL CHECK(kind IN ('release','disc')),
-    album INTEGER REFERENCES discs(id) ON DELETE SET NULL,
+    disc INTEGER REFERENCES discs(id) ON DELETE SET NULL,
     generation INTEGER NOT NULL,
     edit INTEGER NOT NULL DEFAULT 0,
     conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
-    UNIQUE(root_id,kind,album)
+    UNIQUE(root_id,kind,disc)
 ) STRICT;
-CREATE TABLE artwork_witnesses(
-    owner INTEGER NOT NULL REFERENCES artwork_owners ON DELETE CASCADE,
+CREATE TABLE catalog_owner_witnesses(
+    owner INTEGER NOT NULL REFERENCES catalog_owners ON DELETE CASCADE,
     track INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
     PRIMARY KEY(owner,track)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX artwork_track_witness ON artwork_witnesses(track,owner);
+CREATE INDEX catalog_owner_track_witness ON catalog_owner_witnesses(track,owner);
 
 -- Occurrences are relative to the recognized release. A relocated edition
 -- can resolve a pinned image only after its complete bytes match again.
 CREATE TABLE artwork_edits(
-    owner INTEGER NOT NULL REFERENCES artwork_owners ON DELETE CASCADE,
+    owner INTEGER NOT NULL REFERENCES catalog_owners ON DELETE CASCADE,
     path TEXT NOT NULL,
     digest BLOB NOT NULL CHECK(length(digest)=32),
     role TEXT,
@@ -207,13 +209,13 @@ WHEN old.title IS NOT new.title OR old.artist IS NOT new.artist OR old.album IS 
 END;
 
 CREATE VIRTUAL TABLE discs_fts USING fts5(title, folder, content='discs', content_rowid='id');
-CREATE TRIGGER albums_fts_insert AFTER INSERT ON discs BEGIN
+CREATE TRIGGER discs_fts_insert AFTER INSERT ON discs BEGIN
     INSERT INTO discs_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
 END;
-CREATE TRIGGER albums_fts_delete AFTER DELETE ON discs BEGIN
+CREATE TRIGGER discs_fts_delete AFTER DELETE ON discs BEGIN
     INSERT INTO discs_fts(discs_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
 END;
-CREATE TRIGGER albums_fts_update AFTER UPDATE OF title, folder ON discs
+CREATE TRIGGER discs_fts_update AFTER UPDATE OF title, folder ON discs
 WHEN old.title IS NOT new.title OR old.folder IS NOT new.folder BEGIN
     INSERT INTO discs_fts(discs_fts, rowid, title, folder) VALUES('delete', old.id, old.title, old.folder);
     INSERT INTO discs_fts(rowid, title, folder) VALUES(new.id, new.title, new.folder);
@@ -251,7 +253,7 @@ WHEN old.name IS NOT new.name BEGIN
 END;
 
 -- Personal activity survives catalog detachment and source relocation. The
--- snapshot describes the recording as it was at the time of playback.
+-- snapshot describes the Track as it was at the time of playback.
 CREATE TABLE listening_occurrences (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     token TEXT NOT NULL UNIQUE,
@@ -398,7 +400,7 @@ BEGIN
 END;
 
 -- Positions are absolute sample frames on the selected, trimmed source stream.
--- The recording is authoritative even when another recording uses identical audio.
+-- The Track is authoritative even when another Track uses identical audio.
 CREATE TABLE musical_markers(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE RESTRICT,
@@ -414,12 +416,12 @@ CREATE TABLE musical_markers(
     color INTEGER NOT NULL CHECK(color BETWEEN 0 AND 16777215),
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0)
 ) STRICT;
-CREATE INDEX musical_markers_recording ON musical_markers(track_id, frame, id);
+CREATE INDEX musical_markers_track ON musical_markers(track_id, frame, id);
 
 -- Positions apply only to the owner's verified occurrence. Role and printed
 -- page association remain in artwork_edits and can be changed independently.
 CREATE TABLE artwork_booklet_order(
-    owner INTEGER NOT NULL REFERENCES artwork_owners ON DELETE CASCADE,
+    owner INTEGER NOT NULL REFERENCES catalog_owners ON DELETE CASCADE,
     path TEXT NOT NULL,
     digest BLOB NOT NULL CHECK(length(digest)=32),
     position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 4294967295),

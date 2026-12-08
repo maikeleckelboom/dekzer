@@ -140,13 +140,13 @@ pub(crate) fn inspect(
         let source = db
             .picture_source(
                 member,
-                library_core::store::musical_owners::OwnerKind::Release,
+                library_core::store::catalog_owners::OwnerKind::Release,
                 id,
             )?
             .context("Audio file is outside this release")?;
         let binding = db.artwork_binding(
             member,
-            library_core::store::musical_owners::OwnerKind::Release,
+            library_core::store::catalog_owners::OwnerKind::Release,
         )?;
         (source, Some((db, member, binding, id)))
     } else {
@@ -237,7 +237,7 @@ pub(super) fn enumerate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use library_core::store::{Store, index_root, musical_owners::OwnerKind};
+    use library_core::store::{Store, catalog_owners::OwnerKind, index_root};
     use std::{ffi::OsString, fs, io::Cursor};
 
     fn image(color: u8) -> Vec<u8> {

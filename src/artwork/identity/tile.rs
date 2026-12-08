@@ -18,7 +18,7 @@ use gpui_kit::{
     *,
 };
 use library_core::{
-    identities::{Identity, Symbol, Tint, fallback_symbol},
+    identities::{Symbol, Tint, VisualIdentity, fallback_symbol},
     store::Subject,
 };
 use std::sync::Arc;
@@ -90,8 +90,8 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
         return frame.bg(m.control);
     }
     match this.identity(subject) {
-        Identity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
-        Identity::Image { file } => match this.image(&file) {
+        VisualIdentity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
+        VisualIdentity::Image { file } => match this.image(&file) {
             None if this.state == super::StoreState::Unavailable => {
                 symbol_tile(frame, fallback_symbol(subject), None, size, &m)
             }
@@ -103,7 +103,9 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
                 Some(Some(image)) => frame.child(cover(image)),
             },
         },
-        Identity::ReleaseCovers => release_covers(&identities, subject, frame, size, window, cx),
+        VisualIdentity::ReleaseCovers => {
+            release_covers(&identities, subject, frame, size, window, cx)
+        }
     }
 }
 

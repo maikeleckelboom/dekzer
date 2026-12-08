@@ -59,7 +59,7 @@ fn insert(tx: &Transaction, path: &Path, saved: Option<&Registration>) -> Result
             )?;
         }
         tx.execute(
-            "UPDATE artwork_owners SET root_id=?1,album=NULL WHERE root_id IS NULL AND id IN
+            "UPDATE catalog_owners SET root_id=?1,disc=NULL WHERE root_id IS NULL AND id IN
                 (SELECT owner FROM temp.retired_owners WHERE root=?1)",
             [id],
         )?;
@@ -132,7 +132,7 @@ impl Store {
             "INSERT OR REPLACE INTO retired_roots SELECT id,path_key FROM roots WHERE id=?1",
             [id],
         )?;
-        tx.execute("INSERT OR REPLACE INTO retired_owners SELECT id,root_id FROM artwork_owners WHERE root_id=?1",[id])?;
+        tx.execute("INSERT OR REPLACE INTO retired_owners SELECT id,root_id FROM catalog_owners WHERE root_id=?1",[id])?;
         for table in ["tracks", "files", "discs"] {
             tx.execute(&format!("INSERT OR REPLACE INTO temp.retired_{table} SELECT id,root_id FROM {table} WHERE root_id=?1"),[id])?;
         }
@@ -184,7 +184,7 @@ impl Store {
                 UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM musical_markers
                 UNION SELECT track_id FROM listening_occurrences WHERE track_id IS NOT NULL
                 UNION SELECT track_id FROM listening_release_evidence
-                UNION SELECT track FROM artwork_witnesses WHERE owner IN
+                UNION SELECT track FROM catalog_owner_witnesses WHERE owner IN
                    (SELECT owner FROM artwork_edits UNION SELECT owner FROM artwork_booklet_order));
              DELETE FROM files WHERE root_id IS NULL AND id IN (SELECT id FROM retired_files)
                 AND id NOT IN (SELECT anchor FROM tracks UNION SELECT source FROM tracks);

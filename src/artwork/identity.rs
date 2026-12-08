@@ -21,7 +21,7 @@ mod tile;
 
 pub use editor::{Editor, bind_keys};
 use library_core::identities::{
-    Choices, Identity, Symbol, Tint, default_identity, fallback_symbol, store,
+    Choices, Symbol, Tint, VisualIdentity, default_identity, fallback_symbol, store,
 };
 pub use tile::{browsing_tile, placeholder, radius, symbol_icon, tile, tint_color, unavailable};
 
@@ -181,7 +181,7 @@ impl Identities {
         this
     }
 
-    pub fn identity(&self, subject: Subject) -> Identity {
+    pub fn identity(&self, subject: Subject) -> VisualIdentity {
         self.choices
             .get(subject)
             .cloned()
@@ -302,21 +302,31 @@ impl Identities {
     }
 
     /// The editor composes successive symbol and tint clicks from user intent.
-    fn requested(&self, subject: Subject) -> Identity {
+    fn requested(&self, subject: Subject) -> VisualIdentity {
         self.publications
             .requested(subject)
             .cloned()
             .unwrap_or_else(|| self.identity(subject))
     }
 
-    pub fn set(&mut self, subject: Subject, identity: Option<Identity>, cx: &mut Context<Self>) {
+    pub fn set(
+        &mut self,
+        subject: Subject,
+        identity: Option<VisualIdentity>,
+        cx: &mut Context<Self>,
+    ) {
         if self.available(subject, cx) {
             let choice = identity.unwrap_or_else(|| default_identity(subject));
             self.publish(subject, Edit::Choose(choice), cx);
         }
     }
 
-    pub fn publish_copy(&mut self, subject: Subject, choice: Identity, cx: &mut Context<Self>) {
+    pub fn publish_copy(
+        &mut self,
+        subject: Subject,
+        choice: VisualIdentity,
+        cx: &mut Context<Self>,
+    ) {
         self.publications
             .committed(subject, choice, &mut self.choices);
         self.locate_images();

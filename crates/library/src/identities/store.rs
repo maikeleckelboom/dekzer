@@ -27,7 +27,7 @@
 //!   finished when the store next opens.
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
-use super::{Choices, Identity, default_identity};
+use super::{Choices, VisualIdentity, default_identity};
 use crate::store::{PlaylistId, Subject};
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -148,11 +148,11 @@ fn commit(tx: Transaction, faults: &Faults) -> Result<()> {
 
 #[derive(Clone)]
 pub struct ChoiceChange {
-    pub before: Identity,
-    pub after: Identity,
+    pub before: VisualIdentity,
+    pub after: VisualIdentity,
 }
 
-fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
+fn current_choice(tx: &Transaction, subject: Subject) -> Result<VisualIdentity> {
     let (kind, id) = kind(subject);
     let json: Option<String> = tx
         .query_row(
@@ -237,7 +237,7 @@ impl Ledger {
 
     /// An explicit default is a durable choice that prevents stale adoption.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set(&mut self, subject: Subject, identity: Option<&Identity>) -> Result<()> {
+    pub fn set(&mut self, subject: Subject, identity: Option<&VisualIdentity>) -> Result<()> {
         self.choose(
             subject,
             identity
@@ -252,8 +252,8 @@ impl Ledger {
     pub fn choose(
         &mut self,
         subject: Subject,
-        choice: Identity,
-        expected: Option<&Identity>,
+        choice: VisualIdentity,
+        expected: Option<&VisualIdentity>,
         hold: bool,
     ) -> Result<ChoiceChange> {
         let tx = self
@@ -375,7 +375,7 @@ impl Ledger {
                 file
             }
         };
-        let identity = Identity::Image { file: file.clone() };
+        let identity = VisualIdentity::Image { file: file.clone() };
         let released = write(&tx, subject, Some(&identity))?;
         crate::cache::Revision::read(&self.dir.join(&file)).context("Read the stored image")?;
         let change = ChoiceChange {
@@ -542,7 +542,7 @@ impl Ledger {
 fn write(
     tx: &Transaction,
     subject: Subject,
-    identity: Option<&Identity>,
+    identity: Option<&VisualIdentity>,
 ) -> Result<Option<String>> {
     let (k, id) = kind(subject);
     let old: Option<Option<String>> = tx
@@ -574,7 +574,7 @@ fn write(
             )?;
         }
     }
-    let new = identity.and_then(Identity::image);
+    let new = identity.and_then(VisualIdentity::image);
     Ok(old.flatten().filter(|old| Some(old.as_str()) != new))
 }
 
@@ -586,7 +586,7 @@ pub(crate) fn copy_playlist_identity(
     db: &Connection,
     from: PlaylistId,
     to: PlaylistId,
-) -> Result<Identity> {
+) -> Result<VisualIdentity> {
     let identity: Option<String> = db
         .query_row(
             "INSERT INTO identities(kind, subject, identity, image)

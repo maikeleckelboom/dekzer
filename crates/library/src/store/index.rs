@@ -635,7 +635,7 @@ fn index_from_walk(
         return Err(super::worker::Canceled.into());
     }
     Store::refresh_release_index(&tx, root)?;
-    super::artwork_owners::reconcile(&tx, root, generation, complete)?;
+    super::catalog_owners::reconcile(&tx, root, generation, complete)?;
     store.remember_listening_releases(&tx, root)?;
     tx.commit()?;
     super::optimize(&store.db)?;
