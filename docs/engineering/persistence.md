@@ -253,8 +253,13 @@ future in-app upgrades use it.
 - **Exists:** `media_core::DECODE_REVISION` in every producer after
   revision 1, changed deliberately when decoded samples could change, and a
   golden product test (`crates/analysis/tests/lifecycle/golden_products.rs`)
-  that fails when an output digest changes while its producer does not. A
-  dependency version bump alone does not outdate analysis.
+  that fails when an output digest changes while its producer does not.
+  `decoded_samples_change_only_with_the_decode_revision` in
+  `crates/media_core/tests/revision.rs` pins the fully decoded samples of
+  every compressed fixture (AAC, MP3, FLAC, Opus, WavPack) to
+  `DECODE_REVISION`, and `revision_schemes_keep_their_recorded_digests` pins
+  each content revision scheme, `pcm-wave-sha256-v1` included. A dependency
+  version bump alone does not outdate analysis.
 - **Caches** are never migrated. A schema change gets a new file name, and
   opening the cache reclaims only recognized previous files.
 
