@@ -80,9 +80,7 @@ impl Publications {
                     })?
                 };
                 anyhow::ensure!(!canceled(), "Image choice superseded");
-                ledger
-                    .import(subject, &prepared, true)
-                    .map(|(change, _)| change)
+                ledger.import(subject, &prepared, true)
             }
         };
         (self.serial, write)

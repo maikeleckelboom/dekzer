@@ -1,6 +1,9 @@
 //! The dialog that changes a playlist's or collection's identity. Each
 //! choice applies as it is made.
-use super::{Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, tile};
+use super::{
+    Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, symbol_icon, tile,
+    tint_color,
+};
 use crate::theme::{Materials, materials};
 use gpui_kit::{
     component::{
@@ -279,7 +282,7 @@ impl Editor {
         m: &Materials,
         cx: &mut Context<Self>,
     ) -> Div {
-        let ink = tint.map_or(m.text_muted, Tint::color);
+        let ink = tint.map_or(m.text_muted, tint_color);
         let mut grid = div().flex().flex_wrap().gap(px(4.));
         for (ix, &symbol) in Symbol::ALL.iter().enumerate() {
             let selected = current == Some(symbol);
@@ -292,7 +295,7 @@ impl Editor {
                     .ghost()
                     .size(px(40.))
                     .icon(
-                        Icon::new(symbol.icon())
+                        Icon::new(symbol_icon(symbol))
                             .size(px(18.))
                             .text_color(if selected { ink } else { m.text_muted }),
                     )
@@ -333,7 +336,7 @@ impl Editor {
                         .size(px(16.))
                         .flex_shrink_0()
                         .rounded(px(4.))
-                        .bg(color.map_or(m.text_faint, Tint::color)),
+                        .bg(color.map_or(m.text_faint, tint_color)),
                 )
                 .on_click(cx.listener(move |e, _, _, cx| choose(e, cx)));
             on_enter(button, cx.listener(move |e, _, _, cx| choose(e, cx)))

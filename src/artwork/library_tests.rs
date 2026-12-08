@@ -6,7 +6,7 @@ use std::fs;
 
 #[test]
 fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::Result<()> {
-    use crate::artwork::identity::{
+    use library_core::identities::{
         Choices,
         store::{self as identity, Ledger, prepare},
     };
@@ -26,7 +26,7 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
     image::RgbImage::new(8, 8).save(&source)?;
     let picture = prepare(&source).unwrap();
     let mut authored = ledger()?;
-    let (file, _) = authored.adopt(subjects[0], &picture)?;
+    let file = authored.adopt(subjects[0], &picture)?;
     authored.adopt(subjects[1], &picture)?;
     authored.adopt(Subject::Playlist(orphan), &picture)?;
     let bytes = fs::read(path.join("Artwork").join(&file))?;

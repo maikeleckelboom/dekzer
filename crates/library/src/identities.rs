@@ -1,9 +1,11 @@
 //! The identity a playlist or collection carries, and the listener's
-//! choices of it.
-use gpui_kit::{Hsla, assets::IconName, rgb};
-use library_core::store::{PlaylistId, RootId, Subject};
+//! choices of it. [`store`] keeps the choices and the images the listener
+//! authored.
+use crate::store::{PlaylistId, RootId, Subject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub mod store;
 
 /// The identity a subject has until the listener chooses another.
 pub fn default_identity(subject: Subject) -> Identity {
@@ -25,16 +27,13 @@ pub fn fallback_symbol(subject: Subject) -> Symbol {
 }
 
 macro_rules! symbols {
-    ($($variant:ident: $icon:ident, $label:literal;)*) => {
+    ($($variant:ident: $label:literal;)*) => {
         /// A drawn identity. Saved by name, so the order may change freely.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum Symbol { $($variant),* }
         impl Symbol {
             pub const ALL: &[Self] = &[$(Self::$variant),*];
-            pub fn icon(self) -> IconName {
-                match self { $(Self::$variant => IconName::$icon),* }
-            }
             pub fn label(self) -> &'static str {
                 match self { $(Self::$variant => $label),* }
             }
@@ -42,34 +41,34 @@ macro_rules! symbols {
     };
 }
 symbols! {
-    ListMusic: ListMusic, "Music List";
-    Music: Music, "Notes";
-    AudioLines: AudioLines, "Sound";
-    Disc: Disc3, "Disc";
-    Headphones: Headphones, "Headphones";
-    Radio: Radio, "Radio";
-    Mic: Mic, "Microphone";
-    Guitar: Guitar, "Guitar";
-    Piano: Piano, "Piano";
-    Drum: Drum, "Drum";
-    Heart: Heart, "Heart";
-    Star: Star, "Star";
-    Flame: Flame, "Flame";
-    Zap: Zap, "Lightning";
-    Sparkles: Sparkles, "Sparkles";
-    Moon: Moon, "Moon";
-    Sun: Sun, "Sun";
-    Coffee: Coffee, "Coffee";
-    Car: Car, "Car";
-    Dumbbell: Dumbbell, "Workout";
-    Party: PartyPopper, "Party";
-    Leaf: Leaf, "Leaf";
-    Snowflake: Snowflake, "Snowflake";
-    Mountain: Mountain, "Mountain";
-    Rocket: Rocket, "Rocket";
-    Gem: Gem, "Gem";
-    Skull: Skull, "Skull";
-    Folder: Folder, "Folder";
+    ListMusic: "Music List";
+    Music: "Notes";
+    AudioLines: "Sound";
+    Disc: "Disc";
+    Headphones: "Headphones";
+    Radio: "Radio";
+    Mic: "Microphone";
+    Guitar: "Guitar";
+    Piano: "Piano";
+    Drum: "Drum";
+    Heart: "Heart";
+    Star: "Star";
+    Flame: "Flame";
+    Zap: "Lightning";
+    Sparkles: "Sparkles";
+    Moon: "Moon";
+    Sun: "Sun";
+    Coffee: "Coffee";
+    Car: "Car";
+    Dumbbell: "Workout";
+    Party: "Party";
+    Leaf: "Leaf";
+    Snowflake: "Snowflake";
+    Mountain: "Mountain";
+    Rocket: "Rocket";
+    Gem: "Gem";
+    Skull: "Skull";
+    Folder: "Folder";
 }
 
 /// A symbol's color. Muted to sit on graphite next to real artwork.
@@ -96,19 +95,6 @@ impl Tint {
         Self::Violet,
         Self::Pink,
     ];
-    pub fn color(self) -> Hsla {
-        rgb(match self {
-            Self::Red => 0xe07a70,
-            Self::Orange => 0xe0955e,
-            Self::Amber => 0xd8b25a,
-            Self::Green => 0x83bd8c,
-            Self::Teal => 0x65b8b0,
-            Self::Blue => 0x7fa8db,
-            Self::Violet => 0xa894dc,
-            Self::Pink => 0xd888b4,
-        })
-        .into()
-    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Red => "Red",

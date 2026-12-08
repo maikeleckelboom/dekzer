@@ -3985,6 +3985,7 @@ version = "0.1.0"
 dependencies = [
  "analysis-core",
  "anyhow",
+ "artwork-image",
  "async-channel",
  "chrono",
  "diagnostics",
@@ -3998,6 +3999,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "windows 0.62.2",
 ]

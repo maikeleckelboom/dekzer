@@ -1,6 +1,8 @@
 use super::{Fault, Ledger, STORED_EDGE, image_path, prepare};
-use crate::artwork::identity::model::{Choices, Identity, Symbol, Tint, default_identity};
-use library_core::store::Subject;
+use crate::{
+    identities::{Choices, Identity, Symbol, Tint, default_identity},
+    store::Subject,
+};
 use std::path::{Path, PathBuf};
 
 fn picture(dir: &Path, name: &str, w: u32, h: u32, shade: u8) -> PathBuf {
@@ -44,14 +46,15 @@ fn prepared_images_are_bounded_named_by_content_and_never_outside_the_folder() {
     assert_eq!(first.digest, prepare(&source).unwrap().digest);
     assert_eq!(first.digest.len(), 32);
     let mut ledger = open(dir.path());
-    let (name, file) = ledger.adopt(Subject::Playlist(1), &first).unwrap();
+    let name = ledger.adopt(Subject::Playlist(1), &first).unwrap();
     assert!(name.starts_with(&first.digest));
-    let copy = image::open(file.path()).unwrap();
+    let file = dir.path().join("Artwork").join(&name);
+    let copy = image::open(&file).unwrap();
     assert_eq!((copy.width(), copy.height()), (STORED_EDGE, 288));
     // The original is only read.
     assert_eq!(std::fs::read(&source).unwrap(), original);
     let store = dir.path().join("Artwork");
-    assert_eq!(image_path(&store, &name), Some(file.path().to_owned()));
+    assert_eq!(image_path(&store, &name), Some(file));
     for bad in [
         "..\\..\\evil.png",
         "0123456789ABCDEF.png",
@@ -71,7 +74,7 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
     let dir = tempfile::tempdir().unwrap();
     let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 200)).unwrap();
     let mut ledger = open(dir.path());
-    let (name, _) = ledger.adopt(Subject::Playlist(1), &picture).unwrap();
+    let name = ledger.adopt(Subject::Playlist(1), &picture).unwrap();
     // A duplicated playlist shares the picture; choosing it again reuses it.
     assert_eq!(
         ledger
@@ -80,7 +83,7 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
         Some(image(&name))
     );
     assert_eq!(
-        ledger.adopt(Subject::Collection(3), &picture).unwrap().0,
+        ledger.adopt(Subject::Collection(3), &picture).unwrap(),
         name
     );
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
@@ -108,10 +111,10 @@ fn replacing_an_image_keeps_the_new_one_and_reclaims_the_old() {
     let b = prepare(&picture(dir.path(), "b.png", 64, 64, 250)).unwrap();
     let mut ledger = open(dir.path());
     ledger.adopt(Subject::Playlist(1), &a).unwrap();
-    let (b_name, _) = ledger.adopt(Subject::Playlist(1), &b).unwrap();
+    let b_name = ledger.adopt(Subject::Playlist(1), &b).unwrap();
     assert_eq!(files(dir.path()), std::slice::from_ref(&b_name));
     // Choosing the same picture again changes nothing.
-    assert_eq!(ledger.adopt(Subject::Playlist(1), &b).unwrap().0, b_name);
+    assert_eq!(ledger.adopt(Subject::Playlist(1), &b).unwrap(), b_name);
     assert_eq!(files(dir.path()), std::slice::from_ref(&b_name));
     assert_eq!(
         choices(&mut open(dir.path())).get(Subject::Playlist(1)),
@@ -125,7 +128,7 @@ fn a_replacement_or_reset_that_never_commits_keeps_the_image_it_would_release() 
     let a = prepare(&picture(dir.path(), "a.png", 64, 64, 10)).unwrap();
     let b = prepare(&picture(dir.path(), "b.png", 64, 64, 250)).unwrap();
     let mut ledger = open(dir.path());
-    let (a_name, _) = ledger.adopt(Subject::Playlist(1), &a).unwrap();
+    let a_name = ledger.adopt(Subject::Playlist(1), &a).unwrap();
     ledger.faults.at = Some(Fault::BeforeCommit);
     // Each fails before its commit, as a crash or a failed commit would.
     assert!(ledger.adopt(Subject::Playlist(1), &b).is_err());
@@ -181,7 +184,8 @@ fn sqlite_commit_failure_preserves_the_published_reference_and_file() {
     let mut ledger = open(dir.path());
     let a = prepare(&picture(dir.path(), "a.png", 16, 16, 1)).unwrap();
     let b = prepare(&picture(dir.path(), "b.png", 16, 16, 2)).unwrap();
-    let (name, original) = ledger.adopt(subject, &a).unwrap();
+    let name = ledger.adopt(subject, &a).unwrap();
+    let original = dir.path().join("Artwork").join(&name);
     ledger
         .db
         .execute_batch(
@@ -199,7 +203,7 @@ fn sqlite_commit_failure_preserves_the_published_reference_and_file() {
         choices(&mut open(dir.path())).get(subject),
         Some(&image(&name))
     );
-    assert_eq!(std::fs::read(original.path()).unwrap(), a.png);
+    assert_eq!(std::fs::read(&original).unwrap(), a.png);
 }
 
 #[test]
@@ -208,7 +212,7 @@ fn delayed_reclaimer_cannot_unlink_a_republished_filename() {
     let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
     let subject = Subject::Playlist(1);
     let mut delayed = open(dir.path());
-    let (old, _) = delayed.adopt(subject, &picture).unwrap();
+    let old = delayed.adopt(subject, &picture).unwrap();
     let mut other = open(dir.path());
     let (listed, snapshot) = std::sync::mpsc::channel();
     let (resume, paused) = std::sync::mpsc::channel();
@@ -223,7 +227,7 @@ fn delayed_reclaimer_cannot_unlink_a_republished_filename() {
         snapshot.recv().unwrap();
         assert!(choices(&mut other).is_empty());
         assert!(files(dir.path()).is_empty());
-        let (new, _) = other.adopt(subject, &picture).unwrap();
+        let new = other.adopt(subject, &picture).unwrap();
         assert_eq!(new, old, "exercise actual SQLite row and filename reuse");
         resume.send(()).unwrap();
     });
@@ -237,14 +241,14 @@ fn an_image_being_reclaimed_is_never_adopted_again_by_any_session() {
     let dir = tempfile::tempdir().unwrap();
     let a = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
     let mut primary = open(dir.path());
-    let (old, _) = primary.adopt(Subject::Playlist(1), &a).unwrap();
+    let old = primary.adopt(Subject::Playlist(1), &a).unwrap();
     primary.faults.at = Some(Fault::AfterMark);
     let _ = primary.set(Subject::Playlist(1), None);
     // While the primary session has marked the image and not yet deleted
     // it, a recovery session chooses the same picture: it gets a file of
     // its own.
     let mut recovery = open(dir.path());
-    let (new, _) = recovery.adopt(Subject::Playlist(2), &a).unwrap();
+    let new = recovery.adopt(Subject::Playlist(2), &a).unwrap();
     assert_ne!(new, old);
     primary.faults.at = None;
     choices(&mut primary);
@@ -261,9 +265,9 @@ fn two_sessions_share_one_store_and_neither_deletes_the_others_image() {
     let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
     let mut primary = open(dir.path());
     let mut recovery = open(dir.path());
-    let (name, _) = primary.adopt(Subject::Playlist(1), &picture).unwrap();
+    let name = primary.adopt(Subject::Playlist(1), &picture).unwrap();
     assert_eq!(
-        recovery.adopt(Subject::Playlist(2), &picture).unwrap().0,
+        recovery.adopt(Subject::Playlist(2), &picture).unwrap(),
         name
     );
     primary.set(Subject::Playlist(1), None).unwrap();
@@ -278,18 +282,19 @@ fn a_stored_file_is_reused_only_while_it_holds_the_expected_picture() {
     let dir = tempfile::tempdir().unwrap();
     let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 99)).unwrap();
     let mut ledger = open(dir.path());
-    let (name, _) = ledger.adopt(Subject::Playlist(1), &picture).unwrap();
+    let name = ledger.adopt(Subject::Playlist(1), &picture).unwrap();
     let path = image_path(&dir.path().join("Artwork"), &name).unwrap();
     std::fs::write(&path, b"damaged").unwrap();
-    let (again, file) = ledger.adopt(Subject::Playlist(2), &picture).unwrap();
+    let again = ledger.adopt(Subject::Playlist(2), &picture).unwrap();
     assert_ne!(again, name);
-    assert!(image::open(file.path()).is_ok());
+    let file = dir.path().join("Artwork").join(&again);
+    assert!(image::open(&file).is_ok());
     // The damaged file still belongs to playlist 1 and is kept.
     assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
-    std::fs::remove_file(file.path()).unwrap();
-    let (fresh, restored) = ledger.adopt(Subject::Playlist(3), &picture).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let fresh = ledger.adopt(Subject::Playlist(3), &picture).unwrap();
     assert_ne!(again, fresh);
-    assert!(image::open(restored.path()).is_ok());
+    assert!(image::open(dir.path().join("Artwork").join(&fresh)).is_ok());
 }
 
 #[test]
@@ -411,13 +416,13 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
     let path = dir.path().join("identities.sqlite3");
     let file = picture(dir.path(), "cover.png", 9, 9, 40);
     let mut ledger = open(dir.path());
-    ledger.session = Some(library_core::store::session::Session::open(&path)?);
+    ledger.session = Some(crate::store::session::Session::open(&path)?);
     let subject = Subject::Playlist(3);
-    let (change, _) = ledger.import(subject, &prepare(&file).unwrap(), true)?;
+    let change = ledger.import(subject, &prepare(&file).unwrap(), true)?;
     let name = change.after.image().unwrap().to_owned();
     let next = ledger.choose(subject, STAR, Some((&change.after, &change)), true)?;
     let mut peer = open(dir.path());
-    peer.session = Some(library_core::store::session::Session::open(&path)?);
+    peer.session = Some(crate::store::session::Session::open(&path)?);
     choices(&mut peer);
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
     ledger.choose(
@@ -448,7 +453,7 @@ fn startup_keeps_a_peer_image_pin_until_its_writer_exits() -> anyhow::Result<()>
     let mut first = Ledger::open_session(&path, artwork.clone())?;
     let subject = Subject::Playlist(1);
     let source = picture(dir.path(), "chosen.png", 16, 16, 40);
-    let (change, _) = first.import(subject, &prepare(&source).unwrap(), true)?;
+    let change = first.import(subject, &prepare(&source).unwrap(), true)?;
     let file = artwork.join(change.after.image().unwrap());
     first.choose(subject, STAR, None, true)?;
     let mut peer = Ledger::open_session(&path, artwork)?;

@@ -16,17 +16,21 @@ workspace = true
 [dependencies]
 analysis-core.workspace = true
 anyhow.workspace = true
+artwork-image.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 diagnostics.workspace = true
 encoding_rs.workspace = true
 fastrand.workspace = true
+futures-lite.workspace = true
+image = { workspace = true, features = ["png", "jpeg"] }
 lofty.workspace = true
 media-core.workspace = true
 release-structure.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "hooks"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -40,7 +44,5 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 analysis-core = { workspace = true, features = ["test-fixtures"] }
-futures-lite.workspace = true
-image = { workspace = true, features = ["png", "jpeg"] }
 media-core = { workspace = true, features = ["test-fixtures"] }
 tempfile.workspace = true

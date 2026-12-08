@@ -336,7 +336,7 @@ not merge them into one shared abstraction.
 
 ## Image publication protocol
 
-[`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs)
+[`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs)
 
 - A file is written, flushed and renamed into place before the transaction
   that refers to it commits. A crash leaves at most an unreferenced file.
@@ -351,13 +351,13 @@ Use this protocol for every file a database row refers to.
 **Evidence:** `sqlite_commit_failure_preserves_the_published_reference_and_file`,
 `delayed_reclaimer_cannot_unlink_a_republished_filename` and
 `past_image_choices_survive_peer_maintenance_and_release_after_eviction`
-([`src/artwork/identity/store/tests.rs`](../../src/artwork/identity/store/tests.rs)).
+([`crates/library/src/identities/store/tests.rs`](../../crates/library/src/identities/store/tests.rs)).
 **Limit:** fault injection, not power-loss testing.
 
 ## Schema refusal
 
 [`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs),
-[`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs)
+[`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs)
 
 A store at another schema is refused without writing to it. An empty store
 receives its schema inside one `BEGIN IMMEDIATE` transaction, so concurrent

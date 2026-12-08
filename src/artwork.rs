@@ -105,14 +105,6 @@ impl ThumbnailSource {
         }
     }
 
-    #[cfg(test)]
-    fn path(&self) -> &Path {
-        let Self::File { path, .. } = self else {
-            panic!("Expected an identity image file")
-        };
-        path
-    }
-
     pub(crate) fn scoped(root: &Path, location: &Path) -> Option<Self> {
         Self::scoped_file(root, location).map(|(source, _)| source)
     }

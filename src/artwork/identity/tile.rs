@@ -3,7 +3,6 @@
 use super::{
     Identities,
     compose::{Composition, compose},
-    model::{Identity, Symbol, Tint, fallback_symbol},
 };
 use crate::{
     artwork::{
@@ -18,7 +17,10 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use library_core::store::Subject;
+use library_core::{
+    identities::{Identity, Symbol, Tint, fallback_symbol},
+    store::Subject,
+};
 use std::sync::Arc;
 
 /// The corner radius of an identity of `size` logical pixels: square enough
@@ -184,10 +186,10 @@ pub(super) fn symbol_tile(
     m: &Materials,
 ) -> Div {
     let (fill, ink) = match tint {
-        Some(tint) => (tint.color().opacity(0.2), tint.color()),
+        Some(tint) => (tint_color(tint).opacity(0.2), tint_color(tint)),
         None => (m.control, m.text_muted),
     };
-    symbol_glyph(frame.bg(fill), symbol.icon(), size, ink)
+    symbol_glyph(frame.bg(fill), symbol_icon(symbol), size, ink)
 }
 
 fn symbol_glyph(frame: Div, icon: IconName, size: f32, ink: Hsla) -> Div {
@@ -198,4 +200,53 @@ fn symbol_glyph(frame: Div, icon: IconName, size: f32, ink: Hsla) -> Div {
         .items_center()
         .justify_center()
         .child(Icon::new(icon).size(px(glyph)).text_color(ink))
+}
+
+/// The glyph that draws `symbol`.
+pub fn symbol_icon(symbol: Symbol) -> IconName {
+    match symbol {
+        Symbol::ListMusic => IconName::ListMusic,
+        Symbol::Music => IconName::Music,
+        Symbol::AudioLines => IconName::AudioLines,
+        Symbol::Disc => IconName::Disc3,
+        Symbol::Headphones => IconName::Headphones,
+        Symbol::Radio => IconName::Radio,
+        Symbol::Mic => IconName::Mic,
+        Symbol::Guitar => IconName::Guitar,
+        Symbol::Piano => IconName::Piano,
+        Symbol::Drum => IconName::Drum,
+        Symbol::Heart => IconName::Heart,
+        Symbol::Star => IconName::Star,
+        Symbol::Flame => IconName::Flame,
+        Symbol::Zap => IconName::Zap,
+        Symbol::Sparkles => IconName::Sparkles,
+        Symbol::Moon => IconName::Moon,
+        Symbol::Sun => IconName::Sun,
+        Symbol::Coffee => IconName::Coffee,
+        Symbol::Car => IconName::Car,
+        Symbol::Dumbbell => IconName::Dumbbell,
+        Symbol::Party => IconName::PartyPopper,
+        Symbol::Leaf => IconName::Leaf,
+        Symbol::Snowflake => IconName::Snowflake,
+        Symbol::Mountain => IconName::Mountain,
+        Symbol::Rocket => IconName::Rocket,
+        Symbol::Gem => IconName::Gem,
+        Symbol::Skull => IconName::Skull,
+        Symbol::Folder => IconName::Folder,
+    }
+}
+
+/// A tint's color. Muted to sit on graphite next to real artwork.
+pub fn tint_color(tint: Tint) -> Hsla {
+    rgb(match tint {
+        Tint::Red => 0xe07a70,
+        Tint::Orange => 0xe0955e,
+        Tint::Amber => 0xd8b25a,
+        Tint::Green => 0x83bd8c,
+        Tint::Teal => 0x65b8b0,
+        Tint::Blue => 0x7fa8db,
+        Tint::Violet => 0xa894dc,
+        Tint::Pink => 0xd888b4,
+    })
+    .into()
 }

@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod cue;
 pub mod discovery;
+pub mod identities;
 pub mod library;
 pub mod listening;
 pub mod ordered_result;

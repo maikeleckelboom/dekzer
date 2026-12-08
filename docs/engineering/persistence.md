@@ -12,7 +12,7 @@ relative to the repository root.
 | File in the profile directory | Owner | Data | Version check |
 | --- | --- | --- | --- |
 | `library.sqlite3` | [`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs) | Personal data and the index | `user_version` must be 9; no `application_id` |
-| `identities.sqlite3`, `Artwork/` | [`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs) | Authored playlist and collection identities and their images | `user_version` must be 2; no `application_id` |
+| `identities.sqlite3`, `Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection identities and their images | `user_version` must be 2; no `application_id` |
 | `analysis.sqlite3` | [`crates/analysis/src/store.rs`](../../crates/analysis/src/store.rs) | Analysis requests, scheduling, retention and products | `application_id` `DKAN`; `user_version` 3 or 4, upgraded in place to 4 |
 | `Cache/music-cache-v2.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; `CREATE TABLE IF NOT EXISTS` and one in-place `ALTER TABLE` |
 | `workspace-v1.json` | [`src/profile.rs`](../../src/profile.rs) | Workspace layout and preferences | Version in the file name; missing fields default |

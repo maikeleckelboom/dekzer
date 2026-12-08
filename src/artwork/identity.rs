@@ -6,8 +6,8 @@
 //! to the default at any time. Collections are folders on disk, so they keep
 //! a folder symbol until the listener chooses otherwise.
 //!
-//! - [`model`]: subjects, identities and the listener's choices.
-//! - [`store`]: the durable store of choices and authored images.
+//! - [`library_core::identities`]: identities, the listener's choices, and
+//!   the durable store of choices and authored images.
 //! - [`compose`]: which covers automatic artwork shows.
 //! - [`tile`]: drawing an identity at any size.
 //! - [`editor`]: the dialog that changes one.
@@ -16,14 +16,14 @@
 //! confirmed choice after the store has reconciled outstanding edits.
 mod compose;
 mod editor;
-mod model;
 mod publication;
-pub mod store;
 mod tile;
 
 pub use editor::{Editor, bind_keys};
-pub use model::{Choices, Identity, Symbol, Tint, default_identity, fallback_symbol};
-pub use tile::{browsing_tile, placeholder, radius, tile, unavailable};
+pub use library_core::identities::{
+    Choices, Identity, Symbol, Tint, default_identity, fallback_symbol, store,
+};
+pub use tile::{browsing_tile, placeholder, radius, symbol_icon, tile, tint_color, unavailable};
 
 use crate::{artwork::ThumbnailSource, catalog::Catalog};
 use gpui_kit::{prelude::*, *};
@@ -364,7 +364,13 @@ impl Identities {
             return;
         }
         self.record(
-            move |ledger| Ok(ledger.locate(names)),
+            move |ledger| {
+                Ok(ledger
+                    .locate(names)
+                    .into_iter()
+                    .map(|(name, path)| (name, path.and_then(ThumbnailSource::new)))
+                    .collect::<Vec<_>>())
+            },
             |s, found, cx| {
                 match found {
                     Ok(found) => {
