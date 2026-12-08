@@ -1,6 +1,6 @@
 //! The table owns visible demand and presentation state. Analysis Core owns preview evidence.
 use super::*;
-use crate::analysis::musical_analysis::{
+use crate::analysis::host::{
     AnalysisHost,
     previews::{self, Demand, Preview},
 };

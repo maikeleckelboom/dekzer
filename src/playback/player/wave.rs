@@ -160,8 +160,8 @@ impl Player {
         }
     }
 
-    pub(crate) fn wave_view(&self) -> crate::waveform::waveform_detail::View {
-        self.analysis.view()
+    pub(crate) fn wave_view(&self) -> crate::waveform::detail::View {
+        self.preparer.view()
     }
 
     pub(crate) fn wave_track(&self) -> Option<WaveTrack> {
@@ -311,13 +311,13 @@ impl Player {
             .set(diagnostics::get().map(|_| std::time::Instant::now()));
         self.view_trace.first_paint.set(None);
         if let Some(entry) = self.playing_entry() {
-            self.generation = self.analysis.request(
+            self.generation = self.preparer.request(
                 entry.track.clone(),
                 entry.disc_context,
                 self.wants_evidence(),
             );
         } else {
-            self.analysis.cancel();
+            self.preparer.cancel();
         }
     }
     pub(super) fn wave_update(&mut self, generation: u64, event: Update, cx: &mut Context<Self>) {
@@ -346,13 +346,13 @@ impl Player {
                     {
                         self.segment = None;
                         self.generation = 0;
-                        self.analysis.cancel();
+                        self.preparer.cancel();
                         self.unavailable = Some("Media source changed since playback began".into());
                         cx.emit(PlayerEvent::WaveChanged);
                         cx.notify();
                         return;
                     }
-                    self.analysis.focus(i);
+                    self.preparer.focus(i);
                 }
                 self.shapes = vec![Shape::default(); p.segments.len()];
                 self.program = Some(p);

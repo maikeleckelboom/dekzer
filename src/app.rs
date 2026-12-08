@@ -7,7 +7,7 @@ pub mod cli;
 pub mod qualification;
 
 use crate::{
-    analysis::musical_analysis, artwork, browse::location, ui::assets, ui::disclosure, ui::theme,
+    analysis::host, artwork, browse::location, ui::assets, ui::disclosure, ui::theme,
     workspace::panels, workspace::shell,
 };
 use gpui_kit::{component::TitleBar, prelude::*, *};
@@ -22,8 +22,8 @@ pub fn launch(source: Option<OsString>) {
     diagnostics::start();
     #[cfg(all(windows, feature = "qualification"))]
     {
-        crate::waveform::waveform_qualification::start_presentation_trace();
-        crate::waveform::waveform_qualification::arm_target_failure();
+        crate::waveform::qualification::start_presentation_trace();
+        crate::waveform::qualification::arm_target_failure();
     }
     let source = source
         .map(PathBuf::from)
@@ -33,7 +33,7 @@ pub fn launch(source: Option<OsString>) {
         .run(move |cx| {
             cx.set_app_identity(APP_ID, APP_NAME);
             gpui_kit::init(cx);
-            musical_analysis::AnalysisHost::install(cx);
+            host::AnalysisHost::install(cx);
             #[cfg(windows)]
             cx.set_reduce_motion(crate::platform::system::reduce_motion());
             observe_waveform_surfaces(cx);
@@ -60,7 +60,7 @@ pub fn launch(source: Option<OsString>) {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title(APP_NAME);
                 #[cfg(all(windows, feature = "qualification"))]
-                crate::waveform::waveform_qualification::exercise_device_recreation(window, cx);
+                crate::waveform::qualification::exercise_device_recreation(window, cx);
                 cx.new(|cx| shell::Shell::new(source, window, cx))
             })
             .expect("Could not open Dekzer");

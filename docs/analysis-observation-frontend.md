@@ -20,7 +20,7 @@ An explicit command wakes the readers of presented surfaces. `Observer::replace`
 | An empty track page | Show that there are no observed requests for this track. A separate consumer may hold cached output or temporary demand. |
 | Unsealed request, `member: None` | Use request control and `resolution_error` to distinguish resolving, paused, canceled and a resolution failure. A new snapshot can show the member once it is bound or its binding attempt is recorded. |
 | `MemberObservation.activity` | Use the member outcome and separate work state. Preserve queued, running, resolving, paused, fulfilled, unavailable, outdated, failed and canceled. Use `detail` for the diagnostic and `needs_reconciliation` to explain recovery at request scope. |
-| `MemberObservation.artifact` | Show absent, partial regional metadata or committed metadata for the exact bound product. Partial coverage is still incomplete. A canceled or outdated member can have committed output history. |
+| `MemberObservation.artifact` | Show absent, partial center/residual metadata or committed metadata for the exact bound product. Partial coverage is still incomplete. A canceled or outdated member can have committed output history. |
 
 `TrackRequest.output.engine()` describes the registered product and engine. When work is bound, `WorkIdentity` supplies the stored engine, producer, shared job ID and progress unit for that producer when known. Use `Activity.attempt`, `completed` and `total` together with that unit. An absent total means indeterminate progress. Progress can describe processed windows while only some chunks are committed. Treat a job ID as a shared recipe identity inside the live executor. Separate recipes can share one physical CUE pass.
 

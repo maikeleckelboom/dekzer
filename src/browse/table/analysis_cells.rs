@@ -6,7 +6,7 @@ use super::*;
 const READING: &str = "Reading…";
 use crate::{
     analysis::controls::action,
-    analysis::musical_analysis::{
+    analysis::host::{
         observation::{Observer, Query, RequestAction, Snapshot, State},
         presentation::{self, Preparation, TrackState, product},
     },
@@ -407,7 +407,7 @@ impl Inspector {
     }
 
     fn retry(&mut self, id: RequestId, cx: &mut Context<Self>) {
-        let task = crate::analysis::musical_analysis::observation::control_request(
+        let task = crate::analysis::host::observation::control_request(
             self.key.catalog,
             id,
             RequestAction::Retry,

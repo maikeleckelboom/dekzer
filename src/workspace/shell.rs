@@ -320,8 +320,8 @@ impl Shell {
         let transport = Rc::new(Transport::with_output(
             volume,
             listening.clone(),
-            cx.try_global::<crate::analysis::musical_analysis::AnalysisHost>()
-                .map(crate::analysis::musical_analysis::AnalysisHost::pressure),
+            cx.try_global::<crate::analysis::host::AnalysisHost>()
+                .map(crate::analysis::host::AnalysisHost::pressure),
             saved.output.clone(),
         ));
         let player = cx.new(|cx| {

@@ -1,11 +1,11 @@
+#[path = "lifecycle/center_residual_retention.rs"]
+mod center_residual_retention;
 #[path = "lifecycle/dependencies.rs"]
 mod dependencies;
 #[path = "lifecycle/golden_products.rs"]
 mod golden_products;
 #[path = "lifecycle/preservation.rs"]
 mod preservation;
-#[path = "lifecycle/regional_retention.rs"]
-mod regional_retention;
 
 use analysis_core::{
     ArtifactState, BoundSource, CatalogPreview, Control, Coordinator, CueSpan, Limits, Member,
@@ -559,7 +559,7 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
 }
 
 #[test]
-fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
+fn center_residual_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
 {
     let d = tempfile::tempdir()?;
     let path = d.path().join("stems.au");
@@ -574,7 +574,7 @@ fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_fai
             ..Limits::default()
         },
     )?;
-    let id = submit(&c, "region", 3, &target, Output::RegionalStems)?;
+    let id = submit(&c, "region", 3, &target, Output::CenterResidual)?;
     wait(&c, id, |s| s.failed == 1)?;
     let observed = c.observe_request(CATALOG, id, None)?;
     assert_eq!(observed.data.members[0].artifact, ArtifactState::Partial);
@@ -784,7 +784,8 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
 }
 
 #[test]
-fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -> Result<()> {
+fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_center_residual_resume() -> Result<()>
+{
     use media_core::{MediaSource, StereoMix};
     use waveform_core::{
         Analyzer, FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
@@ -838,7 +839,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         wait(&one, r, |s| s.fulfilled == 1)?;
         assert_eq!(one.overview(target)?.unwrap(), c.overview(target)?.unwrap());
     }
-    let regional = source.frames(16000, 35000)?;
+    let region = source.frames(16000, 35000)?;
     let profile = dir.path().join("stem region");
     let limited = Coordinator::open(
         &profile,
@@ -848,14 +849,14 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
             ..Default::default()
         },
     )?;
-    let id = submit(&limited, "stem", 1, &regional, Output::RegionalStems)?;
+    let id = submit(&limited, "stem", 1, &region, Output::CenterResidual)?;
     wait(&limited, id, |s| s.failed == 1)?;
     drop(limited);
     let resumed = Coordinator::open(&profile, Limits::default())?;
     resumed.control(id, Control::Retry)?;
     wait(&resumed, id, |s| s.fulfilled == 1)?;
-    let mut pos = regional.interval().start;
-    while let Some(chunk) = resumed.stem_chunk(&regional, pos)? {
+    let mut pos = region.interval().start;
+    while let Some(chunk) = resumed.stem_chunk(&region, pos)? {
         for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
             let expected = pcm[frame as usize];
             assert!(
@@ -864,7 +865,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         }
         pos = chunk.frames.end;
     }
-    assert_eq!(pos, regional.interval().end);
+    assert_eq!(pos, region.interval().end);
     Ok(())
 }
 
@@ -876,7 +877,7 @@ fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Resu
     let target = BoundSource::open(&path, None)?.frames(16000, 34000)?;
     let profile = dir.path().join("profile");
     let c = Coordinator::open(&profile, Default::default())?;
-    let id = submit(&c, "stems", 1, &target, Output::RegionalStems)?;
+    let id = submit(&c, "stems", 1, &target, Output::CenterResidual)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     drop(c);
     for fault in [

@@ -11,7 +11,7 @@ use anyhow::{Result, ensure};
 pub enum Output {
     SpectralPreview = 1,
     WaveformOverview = 2,
-    RegionalStems = 3,
+    CenterResidual = 3,
     SpectralSummary = 4,
 }
 
@@ -19,7 +19,7 @@ pub enum Output {
 #[serde(rename_all = "snake_case")]
 pub enum EngineId {
     WaveformNative,
-    RegionalSeparator,
+    CenterResidual,
     SpectralSummary,
 }
 

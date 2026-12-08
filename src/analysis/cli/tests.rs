@@ -17,13 +17,16 @@ fn headless_commands_submit_drain_and_observe_the_active_profile() -> Result<()>
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let mut bytes = Vec::new();
-        crate::analysis::analysis_cli::execute(&f.profile, &args, &mut bytes)?;
+        crate::analysis::cli::execute(&f.profile, &args, &mut bytes)?;
         String::from_utf8(bytes)?
             .lines()
             .map(|line| Ok(serde_json::from_str(line)?))
             .collect()
     };
-    let command = format!("submit inspect stems region {} 10 100", f.tracks[0]);
+    let command = format!(
+        "submit inspect center-residual region {} 10 100",
+        f.tracks[0]
+    );
     let submitted = invoke(&command)?;
     assert_eq!(submitted.len(), 2);
     let id = submitted[0]["id"].as_i64().unwrap();
@@ -43,7 +46,7 @@ fn headless_commands_submit_drain_and_observe_the_active_profile() -> Result<()>
     drop(executor);
     let drained = invoke(&format!("run {id}"))?;
     assert_eq!(drained[0]["fulfilled"], 1, "{drained:?}");
-    assert!(invoke("submit invalid stems region 1 4 4").is_err());
+    assert!(invoke("submit invalid center-residual region 1 4 4").is_err());
     Ok(())
 }
 
@@ -56,7 +59,7 @@ fn incompatible_catalog_preserves_profile_on_headless_submit() -> Result<()> {
     drop(db);
     let before = fs::read(&path)?;
     let args = ["submit", "guard", "preview", "library"].map(str::to_owned);
-    assert!(crate::analysis::analysis_cli::execute(dir.path(), &args, &mut Vec::new()).is_err());
+    assert!(crate::analysis::cli::execute(dir.path(), &args, &mut Vec::new()).is_err());
     assert_eq!(fs::read(&path)?, before);
     assert!(!dir.path().join(analysis_core::schema::FILE_NAME).exists());
     Ok(())
@@ -68,7 +71,7 @@ fn repeated_catalog_preparation_pins_verified_payloads_and_repairs_only_damage()
     let invoke = |args: &[&str]| -> Result<serde_json::Value> {
         let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut bytes = Vec::new();
-        crate::analysis::analysis_cli::execute(&f.profile, &args, &mut bytes)?;
+        crate::analysis::cli::execute(&f.profile, &args, &mut bytes)?;
         Ok(serde_json::from_str(
             std::str::from_utf8(&bytes)?.lines().next().unwrap(),
         )?)

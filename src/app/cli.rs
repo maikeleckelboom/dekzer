@@ -1,6 +1,6 @@
 //! The headless command line: analysis requests and read-only artwork
 //! reports for native journeys and benchmarks. It opens no window.
-use crate::{analysis::analysis_cli, artwork};
+use crate::{analysis, artwork};
 use anyhow::{Result, bail};
 use std::{ffi::OsString, process::ExitCode};
 
@@ -21,7 +21,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
 
 fn dispatch(command: Option<&str>, args: impl Iterator<Item = OsString>) -> Result<()> {
     match command {
-        Some("analysis") => analysis_cli::run(args),
+        Some("analysis") => analysis::cli::run(args),
         Some("artwork-inventory") => print_json(&artwork::inspect(args)?),
         Some("artwork-pictures") => print_json(&artwork::picture::inspect(args)?),
         Some("artwork-gallery") => print_json(&artwork::gallery::inspect(args)?),

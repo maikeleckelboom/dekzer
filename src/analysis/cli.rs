@@ -81,7 +81,7 @@ fn output(label: &str) -> Result<Output> {
     Ok(match label {
         "preview" => Output::SpectralPreview,
         "overview" => Output::WaveformOverview,
-        "stems" => Output::RegionalStems,
+        "center-residual" => Output::CenterResidual,
         "summary" => Output::SpectralSummary,
         _ => bail!("Unknown analysis output {label}"),
     })
@@ -168,7 +168,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     let catalog = analysis_requests::catalog_instance(profile)?;
     let coordinator = analysis_requests::executor(
         profile,
-        || crate::analysis::musical_analysis::limits(profile),
+        || crate::analysis::host::limits(profile),
         command != "run",
     )?;
     let current = |id| {

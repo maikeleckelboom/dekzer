@@ -1,6 +1,6 @@
 use crate::platform::system::NowPlaying;
 use crate::{
-    analysis::{Analysis, Shape, Update},
+    analysis::{ProgramPreparer, Shape, Update},
     artwork,
     playback::playback_indicator::{Playback, PlaybackIndicator},
     ui::theme::materials,
@@ -287,7 +287,7 @@ pub struct Player {
     timeline: Timeline,
     /// The Waveform panels on screen, which draw the overview evidence too.
     waveform_panels: HashSet<EntityId>,
-    analysis: Analysis,
+    preparer: ProgramPreparer,
     generation: u64,
     view_trace: Rc<diagnostics::ViewTrace>,
     pub(crate) program: Option<Arc<Program>>,
@@ -327,7 +327,7 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Self {
         let host = cx
-            .try_global::<crate::analysis::musical_analysis::AnalysisHost>()
+            .try_global::<crate::analysis::host::AnalysisHost>()
             .cloned();
         let output_meter = cx.new(|_| LevelMeter::new(transport.signal.clone()));
         let player = cx.entity();
@@ -356,7 +356,7 @@ impl Player {
             }
         })
         .detach();
-        let (analysis, updates) = Analysis::new(host);
+        let (preparer, updates) = ProgramPreparer::new(host);
         let markers = markers::Markers::new(catalog, cx);
         cx.spawn(async move |this, cx| {
             while let Ok((generation, event)) = updates.recv().await {
@@ -394,7 +394,7 @@ impl Player {
             full_program,
             timeline,
             waveform_panels: HashSet::new(),
-            analysis,
+            preparer,
             generation: 0,
             view_trace: Default::default(),
             program: None,
@@ -641,7 +641,7 @@ impl Player {
         self.visible && (self.timeline == Timeline::Waveform || !self.waveform_panels.is_empty())
     }
     fn sync_evidence_demand(&self) {
-        self.analysis.set_evidence_wanted(self.wants_evidence());
+        self.preparer.set_evidence_wanted(self.wants_evidence());
     }
 
     /// A Waveform panel came on screen or left it.
@@ -843,7 +843,7 @@ impl Player {
                 if !self.disc_view() && previous_segment != Some(i) {
                     self.rebase_camera();
                 }
-                self.analysis.focus(i);
+                self.preparer.focus(i);
                 if let Some((program, track)) =
                     self.program.as_mut().zip(self.status.track.as_deref())
                     && library_core::timeline::Program::bind_queue_recording(program, i, track)

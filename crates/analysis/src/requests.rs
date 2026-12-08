@@ -550,7 +550,7 @@ impl Coordinator {
         let request = info(&tx, submission.id)?;
         ensure!(
             !matches!(request.scope, Scope::Region { .. } | Scope::BoundMembers)
-                && request.output != Output::RegionalStems,
+                && request.output != Output::CenterResidual,
             "Expected whole-track products"
         );
         let products = group(&tx, submission.id)?

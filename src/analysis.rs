@@ -3,13 +3,13 @@
 //! It resolves the playing program for every request, and measures overview
 //! evidence only once something that draws a waveform asks for it.
 
-pub(crate) mod analysis_cli;
+pub(crate) mod cli;
 pub(crate) mod controls;
-pub(crate) mod musical_analysis;
+pub(crate) mod host;
 
 use crate::{
-    analysis::musical_analysis::{AnalysisHost, PinnedStream},
-    waveform::waveform_detail::{Store, View},
+    analysis::host::{AnalysisHost, PinnedStream},
+    waveform::detail::{Store, View},
 };
 use audio_core::waveform_source::{self, Evidence, Reader};
 use library_core::cache::Cache;
@@ -83,7 +83,9 @@ impl PlaybackCatalog {
         ))
     }
 }
-pub struct Analysis {
+/// Resolves the playing program and prepares its waveform evidence on one
+/// cancellable worker for a player.
+pub struct ProgramPreparer {
     next: Arc<Mutex<Option<Request>>>,
     wake: mpsc::SyncSender<()>,
     revision: Arc<AtomicU64>,
@@ -93,7 +95,7 @@ pub struct Analysis {
     detail: Arc<Mutex<Store>>,
     next_view: AtomicU64,
 }
-impl Analysis {
+impl ProgramPreparer {
     pub fn new(host: Option<AnalysisHost>) -> (Self, async_channel::Receiver<(u64, Update)>) {
         let (wake, rx) = mpsc::sync_channel(1);
         let (tx, updates) = async_channel::bounded(4);
@@ -308,7 +310,7 @@ fn load_detail(
             start,
             "wave_evidence_started",
             work.serial(),
-            crate::waveform::waveform_detail::trace_key(&work.key()),
+            crate::waveform::detail::trace_key(&work.key()),
         );
     }
     let canceled = Cell::new(false);
@@ -352,7 +354,7 @@ fn load_detail(
     }
     true
 }
-impl Drop for Analysis {
+impl Drop for ProgramPreparer {
     fn drop(&mut self) {
         self.cancel();
     }
@@ -645,7 +647,7 @@ mod evidence_tests {
         .unwrap();
         let root = store.add_root(dir.path()).unwrap();
         library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let (analysis, updates) = Analysis::new(Some(host));
+        let (analysis, updates) = ProgramPreparer::new(Some(host));
         analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, false);
         // The program resolves for scope, cues and seeking; nothing measures
         // the overview while only a slider shows the timeline.

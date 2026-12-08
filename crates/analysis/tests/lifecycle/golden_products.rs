@@ -20,7 +20,7 @@ fn product_bytes_change_only_with_their_producer() -> Result<()> {
     let region = BoundSource::open(&path, None)?.frames(8000, 40000)?;
     for engine in ENGINES {
         for &output in engine.outputs {
-            let target = if output == Output::RegionalStems {
+            let target = if output == Output::CenterResidual {
                 &region
             } else {
                 &whole

@@ -16,13 +16,13 @@ composite it on GPUI's device.
 
 | Module | Responsibility |
 | --- | --- |
-| `waveform_source.rs` | Symphonia/Kira decoding through `Recording`, file identity and revision checks, the SQLite table `wave_evidence` and its pruning |
-| `waveform_detail.rs` | Maps validated sources to engine source keys exactly, and fences in-flight work by playback generation |
+| `waveform_source.rs` | Bounded source reads through `PlaybackReader`, verified source and audio revision checks, evidence pages for the engine |
+| `detail.rs` | Maps validated sources to engine source keys exactly, and fences in-flight work by playback generation |
 | `analysis.rs` | Program resolution, active-chapter focus, overview passes and detail between chunks, updates to the player |
 | `overview.rs` | Dekzer's paint helper over the engine surface |
-| `player/wave.rs`, `panels/waveform.rs`, `panels/waveform/scrub.rs` | Track and Full CD perspectives, queue-scoped seeks, the dock panel, coordinated motion and its diagnostics, the audible scrub gesture |
+| `player/wave.rs`, `panels/waveform.rs`, `panels/waveform/scrub.rs` | Track and full-program perspectives, queue-scoped seeks, the dock panel, coordinated motion and its diagnostics, the audible scrub gesture |
 | `audio/clock.rs`, `audio/scrub.rs`, listening | Renderer clock, audition, Listening Intelligence |
-| `waveform_qualification.rs` | `--render-waveform-cases` commands over the engine, presentation traces, device recreation, target-failure injection |
+| `qualification.rs` | `--render-waveform-cases` commands over the engine, presentation traces, device recreation, target-failure injection |
 
 ## Building
 

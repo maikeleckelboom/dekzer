@@ -95,7 +95,7 @@ fn timeline_waveform_baseline() {
             translucent: false,
         };
         let detail = if measure_detail {
-            crate::waveform::waveform_detail::Key::geometry(
+            crate::waveform::detail::Key::geometry(
                 &segment.source,
                 surface.playable.clone(),
                 surface.view(1920, 1).required_range(),

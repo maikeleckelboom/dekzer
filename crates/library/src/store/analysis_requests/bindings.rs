@@ -345,7 +345,7 @@ pub(super) fn resolve(
             if row.registered
                 && row.available
                 && !matches!(scope, Scope::Region { .. })
-                && output != Output::RegionalStems
+                && output != Output::CenterResidual
                 && let (Some(scheme), Some(audio)) = (&row.scheme, row.audio)
             {
                 observed.push((

@@ -1,3 +1,6 @@
+//! Windowed center/residual decomposition of a source region: a center role
+//! and a residual stereo role on a half-overlapping grid, checkpointed at safe
+//! window boundaries. A deterministic signal split, not a learned separator.
 use crate::pcm::Cursor;
 use crate::{
     Engine, EngineId, Inner, Output, Target, store,
@@ -14,10 +17,10 @@ use std::{
 
 const COMPLETE: &[u8] = b"source-rate-center-residual-v1";
 pub(crate) const ENGINE: Engine = Engine {
-    id: EngineId::RegionalSeparator,
-    name: "regional-stems",
-    outputs: &[Output::RegionalStems],
-    progress_unit: "model windows",
+    id: EngineId::CenterResidual,
+    name: "center-residual",
+    outputs: &[Output::CenterResidual],
+    progress_unit: "analysis windows",
     interruption: "window or decoder block",
     checkpointed: true,
     inputs: "source-rate stereo windows on the global overlap grid",
@@ -29,13 +32,16 @@ pub(crate) const ENGINE: Engine = Engine {
     version: || "mid-residual-overlap1-mix1-timeline2".into(),
     validate_target: |target| {
         ensure!(
-            target.spec.end - target.spec.first <= MAX_REGIONAL_FRAMES,
-            "Stem request exceeds the regional frame limit"
+            target.spec.end - target.spec.first <= MAX_REGION_FRAMES,
+            "Center/residual request exceeds the region frame limit"
         );
         Ok(())
     },
     validate_payload: |_, _, bytes| {
-        ensure!(bytes == COMPLETE, "Invalid regional completion marker");
+        ensure!(
+            bytes == COMPLETE,
+            "Invalid center/residual completion marker"
+        );
         Ok(())
     },
     run,
@@ -43,7 +49,7 @@ pub(crate) const ENGINE: Engine = Engine {
 
 fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
     let [job] = jobs else {
-        anyhow::bail!("Expected one regional job")
+        anyhow::bail!("Expected one center/residual job")
     };
     let resume = prefix(ctx.inner, job.id, &job.spec)?;
     let first_window = (resume / HOP).saturating_sub(1) * HOP;
@@ -76,7 +82,7 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
     ctx.publish_from_source(
         job,
         &source,
-        vec![(Output::RegionalStems, COMPLETE.to_vec())],
+        vec![(Output::CenterResidual, COMPLETE.to_vec())],
     )
 }
 
@@ -84,7 +90,7 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
 // depends on both overlapping windows. At file edges only real contributors count.
 pub(crate) const HOP: u64 = 4096;
 const WINDOW: u64 = HOP * 2;
-pub const MAX_REGIONAL_FRAMES: u64 = 1_048_576;
+pub const MAX_REGION_FRAMES: u64 = 1_048_576;
 
 pub struct StemChunk {
     pub frames: Range<u64>,
@@ -93,8 +99,10 @@ pub struct StemChunk {
 }
 
 fn window(stereo: &[[f32; 2]]) -> Vec<[f32; 3]> {
-    // A window-dependent center extractor exercises the same overlap boundary as
-    // a regional model. The two roles add back to the original stereo frames.
+    // Center/residual decomposition: one center gain per analysis window from
+    // the mid energy share, so overlapping windows meet at their boundaries.
+    // No learned model or instrument classification is involved. The two roles
+    // add back to the original stereo frames.
     let (mut center_energy, mut total_energy) = (0f64, 0f64);
     for &[l, r] in stereo {
         center_energy += f64::from(l + r).powi(2) * 0.5;
@@ -124,12 +132,12 @@ pub(crate) fn separate(
     mut publish: impl FnMut(Range<u64>, Vec<u8>) -> Result<()>,
 ) -> Result<()> {
     ensure!(
-        spec.end - spec.first <= MAX_REGIONAL_FRAMES,
-        "Stem request exceeds the regional frame limit"
+        spec.end - spec.first <= MAX_REGION_FRAMES,
+        "Center/residual request exceeds the region frame limit"
     );
     ensure!(
         (spec.first..=spec.end).contains(&resume),
-        "Invalid regional checkpoint"
+        "Invalid center/residual checkpoint"
     );
     if resume == spec.end {
         return Ok(());
@@ -243,7 +251,7 @@ pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
             "DELETE FROM stem_chunks WHERE job=? AND first>=?",
             params![job, cursor as i64],
         )?;
-        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Regional coverage failed validation' WHERE id=?",[job])?;
+        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Center/residual coverage failed validation' WHERE id=?",[job])?;
         tx.commit()?;
         inner.notify();
     }
@@ -251,7 +259,7 @@ pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
 }
 
 pub(crate) fn stem_chunk(inner: &Inner, target: &Target, at: u64) -> Result<Option<StemChunk>> {
-    let key = store::recipe_key(&target.spec, Output::RegionalStems)?;
+    let key = store::recipe_key(&target.spec, Output::CenterResidual)?;
     let mut db = inner.db();
     let row=db.query_row("SELECT c.job,c.first,c.end,c.data,c.digest FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?1 AND c.first<=?2 AND c.end>?2 ORDER BY c.first DESC LIMIT 1",params![key,i64::try_from(at)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,[u8;32]>(4)?))).optional()?;
     let Some((job, first, end, data, digest)) = row else {
@@ -261,7 +269,7 @@ pub(crate) fn stem_chunk(inner: &Inner, target: &Target, at: u64) -> Result<Opti
         let tx = db.transaction()?;
         tx.execute(
             "DELETE FROM artifacts WHERE job=? AND product=? ",
-            params![job, Output::RegionalStems as i64],
+            params![job, Output::CenterResidual as i64],
         )?;
         tx.execute(
             "DELETE FROM stem_chunks WHERE job=? AND first>=?",

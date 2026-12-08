@@ -4,7 +4,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 use std::path::Path;
 
-const STEMS: Output = Output::RegionalStems;
+const STEMS: Output = Output::CenterResidual;
 const CHUNK_BYTES: u64 = 4096 * 12;
 
 fn limits(storage_bytes: u64) -> Limits {

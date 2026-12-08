@@ -1033,7 +1033,7 @@ fn program_actions(
     let table = b.table.downgrade();
     let source = b.playlist_source(&page);
     let catalog = b.catalog.clone();
-    let prepare = crate::analysis::musical_analysis::presentation::Preparation::program(
+    let prepare = crate::analysis::host::presentation::Preparation::program(
         catalog.read(cx).instance,
         &page,
         name.clone(),

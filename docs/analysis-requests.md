@@ -29,7 +29,7 @@ Use `owner disc ALBUM` or `owner release ALBUM` to translate a current catalog a
 
 Use `all` with any whole-track scope to submit the production track products together. The receipt identifies the first product request. Each entry in `list` includes its batch ID. Run, pause, resume, prioritize, retry, cancel and release operate on the stored batch from any of its product request IDs. Status and activity describe the specified product. A paused workload defers new binding until execution resumes.
 
-Individual outputs are `preview`, `overview`, `stems` and `summary`. A summary computes the mean power per spectral band from the committed preview and schedules that prerequisite when needed. A regional separator request such as `submit audition stems region 17 48000 96000` analyzes source frames 48,000 through 95,999 of track 17. On a CUE chapter the clock starts at its own first frame. Unsupported regional lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
+Individual outputs are `preview`, `overview`, `center-residual` and `summary`. A summary computes the mean power per spectral band from the committed preview and schedules that prerequisite when needed. A center/residual request such as `submit audition center-residual region 17 48000 96000` analyzes source frames 48,000 through 95,999 of track 17. On a CUE chapter the clock starts at its own first frame. Unsupported region lengths fail the affected member. `engines` prints each engine's input, output, resource and progress contract.
 
 ## Observing and controlling work
 

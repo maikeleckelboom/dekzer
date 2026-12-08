@@ -241,7 +241,7 @@ pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
     db.execute("DELETE FROM artifacts WHERE id IN (SELECT artifact FROM (
         SELECT artifact,sum(bytes) OVER (ORDER BY artifact DESC) AS total FROM reclaimable) WHERE total>?)",
         [i64::try_from(cache_bytes)?])?;
-    // A completed regional cache entry owns its marker and all of its audio.
+    // A completed center/residual cache entry owns its marker and all of its audio.
     // Partial checkpoints live only while a consumer can resume them. Finish an
     // in-flight writer before discarding its prefix: a fast retry may rejoin it.
     db.execute(
@@ -251,7 +251,7 @@ pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
               AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.id=d.job AND j.state='running')
               AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=d.job AND a.product=?1)
               AND NOT EXISTS(SELECT 1 FROM pinned p WHERE p.job=d.job AND p.product=?1))",
-        [Output::RegionalStems as i64],
+        [Output::CenterResidual as i64],
     )?;
     // Releasing a dependent may leave its last prerequisite job unreferenced.
     // The dependency deletion trigger marks that job dirty in this transaction.

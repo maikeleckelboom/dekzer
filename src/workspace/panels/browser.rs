@@ -303,7 +303,7 @@ fn browser_menu(
         .collections
         .iter()
         .any(|c| b.path.starts_with(&c.root.path));
-    use crate::analysis::musical_analysis::presentation::Preparation;
+    use crate::analysis::host::presentation::Preparation;
     let instance = catalog.read(cx).instance;
     let name = b.title(cx);
     let prepare = b

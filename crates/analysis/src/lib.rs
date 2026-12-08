@@ -50,7 +50,7 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-pub use stems::{MAX_REGIONAL_FRAMES, StemChunk};
+pub use stems::{MAX_REGION_FRAMES, StemChunk};
 pub use target::{BoundSource, CueSpan, Target};
 use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 
@@ -698,7 +698,7 @@ impl Coordinator {
     }
     /// This source-rate adapter publishes a contiguous prefix of the requested region.
     pub fn stem_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
-        let key = store::recipe_key(&target.spec, Output::RegionalStems)?;
+        let key = store::recipe_key(&target.spec, Output::CenterResidual)?;
         let job: Option<i64> = self
             .inner()
             .db()

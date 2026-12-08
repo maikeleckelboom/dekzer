@@ -5,9 +5,9 @@ use crate::{
     markers::CueStyle,
     playback::player::{Player, PlayerEvent, WaveTrack},
     ui::theme::materials,
+    waveform::detail::View,
     waveform::motion::{Animate, Motion, frame_time},
     waveform::overview::Surface,
-    waveform::waveform_detail::View,
 };
 use ::waveform::{
     Viewport,

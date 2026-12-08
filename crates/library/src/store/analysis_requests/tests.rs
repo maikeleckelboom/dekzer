@@ -203,7 +203,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
     resolve(
         &db,
         &scope,
-        Output::RegionalStems,
+        Output::CenterResidual,
         &|| true,
         |_| Ok(Vec::new()),
         |members| {
@@ -227,16 +227,12 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
         &c,
         "outside",
         outside,
-        Output::RegionalStems,
+        Output::CenterResidual,
         &|| true,
     )?;
     assert_eq!(c.status(id)?.failed, 1);
     let path = f.media.join("long.wav");
-    media_core::fixtures::stereo_wav(
-        &path,
-        32000,
-        analysis_core::MAX_REGIONAL_FRAMES as usize + 8,
-    );
+    media_core::fixtures::stereo_wav(&path, 32000, analysis_core::MAX_REGION_FRAMES as usize + 8);
     index_root(&mut f.store, f.root, None, &|| true, &mut |_| {})?;
     let long = f.store.db.query_row(
         "SELECT t.id FROM tracks t JOIN files f ON f.id=t.source WHERE f.path_key=?",
@@ -248,7 +244,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
         &c,
         "mixed-regions",
         Scope::Selection(vec![long, chapter]),
-        Output::RegionalStems,
+        Output::CenterResidual,
         &|| true,
     )?;
     let status = c.status(mixed)?;
@@ -263,7 +259,7 @@ fn regions_use_chapter_local_frames_and_reject_engine_limits_per_member() -> Res
         &c,
         "window",
         short,
-        Output::RegionalStems,
+        Output::CenterResidual,
         &|| true,
     )?;
     assert_eq!(c.status(id)?.queued, 1);

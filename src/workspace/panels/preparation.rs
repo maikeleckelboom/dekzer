@@ -6,7 +6,7 @@ use super::{Content, Instances, Panel, PanelContent, PanelSpec, Router, Services
 use crate::analysis::controls::{ActivateAnalysisControl, action, leading_action};
 use crate::ui::header;
 use crate::{
-    analysis::musical_analysis::{
+    analysis::host::{
         observation::{
             self as observe, Observer, Query, RequestAction, Snapshot, State, WorkloadAction,
         },

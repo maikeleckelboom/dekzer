@@ -18,7 +18,7 @@ pub(crate) fn product(output: Output) -> &'static str {
         Output::SpectralPreview => "Waveform preview",
         Output::WaveformOverview => "Waveform overview",
         Output::SpectralSummary => "Spectral summary",
-        Output::RegionalStems => "Regional center / residual",
+        Output::CenterResidual => "Center / residual",
     }
 }
 
