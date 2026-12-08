@@ -5,7 +5,7 @@ entry here is **Exists**: preserve it, reuse it, and do not replace it with
 a more uniform abstraction. The architecture review proposed several such
 replacements; each would have removed a guarantee listed here.
 
-Paths are relative to the repository root at revision `e92e128`. Each entry
+Paths are relative to the repository root. Each entry
 names its implementation, the existing tests that prove it, and the limits
 of that evidence. Native qualification scripts live in `tools/`; a script's
 existence does not prove that its latest run passed. Before a mission

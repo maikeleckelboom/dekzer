@@ -4,14 +4,23 @@ How Dekzer's crates and modules are organized, which way dependencies
 point, and how that is enforced. The order of the work is in the
 [roadmap](roadmap.md).
 
-## Current state at `e92e128`
+## Current state
 
-- One binary crate of about 100,000 lines with about 60 flat top-level
-  modules, next to four library crates: `media-core`, `analysis-core`,
-  `artwork-image` and `release-structure`.
-- `store/` and `audio/` are free of GPUI outside their tests, so the most
-  valuable boundaries exist in practice but are not enforced.
-- The module graph has cycles:
+- One application crate of about 100,000 lines with about 60 flat
+  top-level modules, next to four engine crates: `media-core`,
+  `analysis-core`, `artwork-image` and `release-structure`.
+- The application is a library with three executables: the player
+  (`src/main.rs`), the qualification player (`src/bin/qualification.rs`,
+  only with the `qualification` feature) and the headless command line
+  (`src/bin/cli.rs`). The production build contains no qualification
+  dispatch.
+- Every dependency is declared once in `[workspace.dependencies]`, and
+  every crate uses `[workspace.lints]`.
+- `store/` and `audio/` are free of GPUI outside their tests, but import
+  interface modules, so the most valuable boundaries exist in practice but
+  are not enforced. [`tools/architecture.toml`](../../tools/architecture.toml)
+  records the feature graph: nearly every feature belongs to one cycle.
+  The main tangles:
   - `audio` imports `editing::Direction`, `queue_edits`,
     `profile::SavedQueue` and `musical_analysis::AnalysisHost`.
   - `store::query` returns `table::RowKey`.
@@ -25,9 +34,6 @@ point, and how that is enforced. The order of the work is in the
   `panels/waveform`, `waveform_qualification`) and the output signal
   (`capture`, `signal`, `levels`, `level_meter`, `spectrum`,
   `spectrum_worker`, `spectral_history`, `stereo_field`).
-- `main.rs` dispatches eight command-line flags, and qualification hooks
-  ship in the production binary.
-- Dependency versions are repeated across manifests.
 - Specialized dependencies are contained unevenly. Symphonia is private to
   Media Core and CPAL to `audio/output`, but `kira::Frame` and Kira's
   streaming `Decoder` trait reach waveform, timeline, cue point storage,
@@ -53,7 +59,7 @@ dekzer/
 ├─ Cargo.toml                package `dekzer` at the root; [workspace.dependencies],
 │                            [workspace.lints], [patch]
 ├─ src/                      one cohesive GPUI application
-│  ├─ main.rs                production entry only
+│  ├─ lib.rs                 the application; main.rs is the player entry
 │  ├─ bin/                   qualification entry (feature-gated) and headless CLI
 │  ├─ app/                   composition root: construction order, saved workspace,
 │  │                         undo history, keymap, window lifecycle, shutdown
@@ -162,13 +168,15 @@ downcasting. A test can then iterate every kind.
 | Engine crates do not depend on GPUI | Cargo dependencies | Exists for the four engine crates |
 | A specialized dependency stays with its owner | The application manifest does not list it | Exists for Symphonia; Planned for Kira, CPAL and SQLite |
 | Only facades are reachable | Private submodules | Planned with the regrouping |
-| No new cycles between features; no surface → surface | A small architecture test over `crate::feature` paths, starting from today's graph | Planned |
+| No new edges between features | [`tools/check_architecture.py`](../../tools/check_architecture.py) against [`tools/architecture.toml`](../../tools/architecture.toml) | Exists |
+| One Waveform Native revision; each dependency declared once | The same check over `Cargo.lock` and the manifests | Exists |
 
-The architecture test is a lexical scan: it sees `use` paths and qualified
-paths, including `super`, but not dependencies reached through values,
-macros generating `$crate` paths, or procedural macros. It starts with
-today's graph, cycles included, and tightens as cycles are removed. Crate
-boundaries remain the stronger guarantee.
+The architecture check is a lexical scan of non-test code: it sees `use`
+paths and qualified paths, including `super`, but not dependencies reached
+through values, macros generating `$crate` paths, or procedural macros. The
+declaration records today's graph, cycles included. A new edge fails, and
+so does a declared edge that no longer exists, so the declaration tightens
+as cycles are removed. Crate boundaries remain the stronger guarantee.
 
 ## Naming and files
 
@@ -176,7 +184,7 @@ boundaries remain the stronger guarantee.
   `types`, `helpers`, `manager`, `service`, `misc` and `shared` are not
   module names. Do not use `bridge` or `sidecar` in new native names.
 - Use `foo.rs` with a `foo/` directory, not `mod.rs`
-  (`src/store/mod.rs` is the current exception).
+  (`clippy::mod_module_files`).
 - Larger test suites live in `foo/tests.rs`; small ones may stay inline.
 - About 1,000 lines per file is a prompt to look for separate
   responsibilities, not a limit.

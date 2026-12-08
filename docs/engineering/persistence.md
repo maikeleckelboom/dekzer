@@ -5,9 +5,9 @@ The organizing idea: **classify persisted data by what its loss would cost,
 and give each class one evolution policy.**
 
 Status labels follow the [README](README.md#status-labels). Paths are
-relative to the repository root at revision `e92e128`.
+relative to the repository root.
 
-## Current state at `e92e128`
+## Current state
 
 | File in the profile directory | Owner | Data | Version check |
 | --- | --- | --- | --- |
@@ -289,8 +289,9 @@ upgrade tests and future in-app upgrades all use it.
   (`rusqlite` with its bundled SQLite, Symphonia and codecs, `sha2`,
   `lofty`, image decoders, Waveform Native) and the GPUI stack that the
   Windows presentation patch depends on.
-- **Planned:** declare each pin once in `[workspace.dependencies]`, with a
-  test that `Cargo.lock` has one Waveform Native revision.
+- Each dependency is declared once in `[workspace.dependencies]`;
+  `tools/check_architecture.py` requires one Waveform Native revision in
+  `Cargo.lock`.
 - Upgrade dependencies in dedicated changes that state which data classes
   they can affect.
 

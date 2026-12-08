@@ -1,144 +1,40 @@
 # Roadmap
 
-What changes, in what order, and what was decided against. Status labels
-follow the [README](README.md#status-labels). Nothing here authorizes
-implementation: each step is a focused mission with its own evidence and
-review, and merge requires explicit authorization.
+The order of the architectural refactor, the seams it leaves open, and what
+was decided against. Delivery checklists, evidence and handoffs live in the
+[Architectural Refactor milestone](https://github.com/maikeleckelboom/dekzer/milestone/1);
+this document keeps only the decisions. Status labels follow the
+[README](README.md#status-labels). Merge requires explicit authorization.
 
 ## Approach
 
-The code is ahead of most proposals. The work is structural and mostly
-mechanical: untangle dependencies, introduce strong types, draw two headless
-boundaries, and make persistence conventional. No new patterns are needed.
+The work is structural and mostly mechanical: untangle dependencies,
+introduce strong types, draw two headless boundaries and make persistence
+conventional. No new patterns are needed.
 
 - Where the implementation enforces a stronger contract than a proposal,
-  keep the implementation.
+  keep the implementation and correct the document.
 - Move files in their own commits, separate from behavior, dependency or
   schema changes.
-- Remove a superseded path in the same change that replaces it. Leave no
-  second authority and no broad re-export to finish later.
-- Reuse the existing tests and `tools/qualify_*` journeys named in
-  [mechanisms](mechanisms.md). Add a test only for a contract that a change
-  creates or that has a named gap.
-- Sequence each step around open draft branches that touch the same files.
+- Remove a superseded path in the change that replaces it. Leave no second
+  authority and no broad re-export to finish later.
+- Reuse the tests and `tools/qualify_*` journeys named in
+  [mechanisms](mechanisms.md). Add a test only for a contract a change
+  creates or a named gap.
 
 ## Missions
 
-### 1. Engineering foundations and preservation contracts
+| Mission | Outcome | Done when |
+| --- | --- | --- |
+| 1. Engineering foundations | Preservation baseline, current toolchain, workspace pins and lints, separate executables, architecture check, test conventions, development-loop baseline | The production executable builds without qualification code; baselines are recorded; the architecture check passes |
+| 2a. Engine dependency cuts | `store/` and `audio/` import no interface module; `TrackId`, entry and occurrence identities, typed seeks; the Track interval reader in Media Core; SQL and image decoding with their owners | No engine module imports an interface module |
+| 2b. Feature regrouping | Features moved toward the [target tree](codebase-structure.md#target-tree), one per commit | The declared feature graph is acyclic |
+| 3. Headless engines | `crates/library` and `crates/audio`, moved with their tests; SQLite, Kira and CPAL private to them | Both build and test without GPUI; the application manifest lists none of them |
+| 4. Persistence | Database review against measured workloads; `schema_migrations`; clean `0001_initial.sql` per store; `verify_personal`; the historical converter ([persistence](persistence.md#the-clean-baseline)) | Fresh profiles come from the chains; historical stores are refused unchanged; the converter passes engineering qualification; the application manifest no longer lists `rusqlite` |
+| 5. Qualification | The integration gate at the final revision, compared with mission 1; superseded code and documents removed | All engineering acceptance criteria hold |
 
-- At the chosen base, run the tests named in [mechanisms](mechanisms.md) and
-  record the results with the revision. This is the preservation baseline.
-- `[workspace.dependencies]` with each pin declared once, and a test that
-  `Cargo.lock` has one Waveform Native revision.
-- `[workspace.lints]`, warnings first. Exceptions as
-  `#[expect(…, reason = "…")]`.
-- Separate binaries: production entry, feature-gated qualification entry
-  and the headless CLI, without changing qualification hooks.
-- The architecture test with today's module graph, cycles included.
-
-**Done when** the production executable builds without qualification code,
-the baseline results are recorded, and the architecture test passes.
-
-### 2. Structural refactoring and dependency cleanup
-
-In two parts, because the first unblocks mission 3.
-
-**2a. Cut engine dependencies on interface code.** An engine-local undo
-direction; `SavedQueue` owned by the queue; `RowKey` computed in the table;
-`Track` moved down; the profile directory passed as a value. Newtypes where
-values are confused today: `TrackId`, playlist entry and queue occurrence
-IDs, and seek units (`Command::Seek(f64)` is a fraction,
-`Command::SeekTo(f64)` seconds).
-
-Contain specialized dependencies with their owners, following the
-[dependency convention](coding-conventions.md#third-party-dependencies):
-
-- The Track interval reader (`PlaybackReader`) serves playback, waveform,
-  cue points, the timeline and benchmarks through Kira's streaming
-  `Decoder` trait and `kira::Frame`. Move its interval cursor into Media
-  Core beside `AudioReader` and `StereoMix`, with inherent methods and a
-  Media Core stereo frame. Opening by Track stays with the caller. The
-  signal, spectrum, levels, stereo field, capture and diagnostics modules
-  use the same frame. Only the audio engine's private Kira adapter sees
-  `kira::Frame` and `Decoder`. The adapter converts each frame in a single
-  pass into the block that Kira's `decode` returns, with no intermediate
-  buffer and no allocation beyond what Kira's API requires today. Qualify the
-  changed decoding path with the existing playback, waveform and cue point
-  tests and journeys.
-- The timeline writes `disc_sources` through a cache method instead of SQL.
-- The cache's thumbnail API takes RGBA bytes and dimensions, so the library
-  crate does not depend on `image`.
-
-**2b. Regroup features.** One feature per commit, files moved without
-behavior changes, toward the [target tree](codebase-structure.md#target-tree).
-Analysis, waveform and the output signal are the most scattered today.
-Tighten the architecture test after each removed cycle.
-
-**Done when** `store/` and `audio/` import nothing from interface modules
-(2a), and the declared feature graph has no cycles (2b).
-
-### 3. Headless Library and Audio boundaries
-
-After 2a. Move only; no schema or behavior change in the same mission.
-
-- `crates/library`: store, schema, index, cache, worker and their tests,
-  plus the SQLite mechanics of the browser's disk-backed result ranks
-  (`ordered_result`, `browser/tree/descendants`), so SQLite stays private
-  to the crate. Browser-specific presentation types stay in the browser.
-- `crates/audio`: transport engine, output backend and callback, routing,
-  clock, scrub and capture, with their tests. Keep the
-  [command queue](mechanisms.md#transport-command-queue),
-  [`PlaybackIdentity`](mechanisms.md#playbackidentity),
-  [presentation clock](mechanisms.md#presentation-clock) and
-  [renderer handoff](mechanisms.md#output-callback-and-renderer-handoff)
-  exactly.
-
-**Done when** both crates build and test without GPUI, the application
-manifest no longer lists Kira or CPAL, and playback qualification passes
-natively on silent output.
-
-### 4. Clean persistence baselines and conventional migrations
-
-As specified in [persistence](persistence.md#the-clean-baseline). The
-analysis baseline can start after mission 1, because its crate exists. The
-library baseline starts once `crates/library` exists.
-
-1. The `schema_migrations` crate (runner and `inspect`), used by both
-   stores, with refusal tests per store.
-2. `0001_initial.sql` for `dekzer-analysis.sqlite3`, with the additive DDL
-   folded in, a `DECODE_REVISION` in producers, and golden product tests.
-3. `0001_initial.sql` for `dekzer-library.sqlite3`, with identities merged
-   in and artwork under `Library/Artwork/`.
-4. `verify_personal`, with mutation fixtures that prove it catches loss.
-5. The historical converter, qualified on synthetic and fixture profiles.
-6. Remove the runtime compatibility paths the baselines make unnecessary.
-
-**Separate owner gate:** converting the owner's profile, and then
-activating the result, each need explicit authorization. Neither blocks the
-engineering work.
-
-**Done when** fresh profiles are created through the chains, historical
-stores are refused unchanged, the converter passes its engineering
-qualification, and the application manifest no longer lists `rusqlite`.
-
-### 5. Qualification and removal of superseded code
-
-Every mission ends with its own relevant tests and native checks. This
-mission closes the refactor:
-
-- The integration gate from `AGENTS.md` at the final revision: the locked
-  suite, formatting, warnings-denied Clippy, naming and American English
-  checks, a production build and the relevant native journeys, compared
-  with the mission 1 baseline.
-- Remove what the refactor superseded: the Python conversion tool, the
-  historical procedure in `docs/persistent-library.md` and any remaining
-  compatibility code. Update the design specification and handoff where
-  implementation status changed.
-- After the owner's conversion, archive the converter with its revision,
-  locked dependencies, fixtures, instructions and evidence in a
-  reproducible bundle outside the checkout.
-
-### Order
+Converting the owner's profile, and activating the result, each need
+explicit owner authorization. Neither blocks the engineering work.
 
 ```
 1 ─► 2a ─┬─► 3 library ─► 4 library baseline ─┐
@@ -179,15 +75,11 @@ Adopt only when the trigger occurs or a measurement shows the need.
 | Automatic backups and rotation | In-app upgrades |
 | Build provenance; network-share detection | Public distribution |
 
-## Research outside the current scope
-
-The December 2026 research also studied diagnostics infrastructure,
-performance automation, production process isolation, installers and
-automatic updates, interoperability frameworks, malformed-media hardening
-and speculative engine abstractions. None is a requirement of this
-refactor, and the structure above leaves room for each. Revisit them from
-the external archive when the product needs them, verifying against the
-source at that time.
+Diagnostics infrastructure, performance automation, process isolation,
+installers, automatic updates, interoperability frameworks and
+malformed-media hardening were studied in December 2026 and are outside this
+refactor. Revisit them from the external research archive when the product
+needs them, verifying against the source at that time.
 
 ## Rejected
 
@@ -215,3 +107,4 @@ source at that time.
 | Banning `Task::detach` | About 120 exceptions for listener loops that already exit correctly |
 | One residency abstraction for waveform and artwork | Different owners and units |
 | A generic `Load<T>` state | Domain enums carry what each state needs |
+| A custom test framework or mandatory Nextest | `cargo test` with selectable layers suffices; see [tests](coding-conventions.md#tests) |

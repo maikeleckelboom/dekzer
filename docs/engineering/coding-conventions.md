@@ -221,6 +221,47 @@ and revisions.
 - Using a specialized crate only to write test fixtures is a
   dev-dependency, as Lofty already is.
 
+## Tests
+
+**Accepted.** A test belongs to the subsystem that owns the invariant it
+proves, at the lowest layer that can prove it: a pure function before an
+entity, an engine crate before the application, a unit test before a
+native journey.
+
+- Small tests stay inline in `#[cfg(test)] mod tests`. A larger set lives in
+  `foo/tests.rs` beside `foo.rs`. A test that splits a mixed invariant goes
+  to each owner. Engine crates keep public-API tests in `tests/`.
+- Name a test for the behavior it proves
+  (`stale_playlist_keys_cannot_target_another_occurrence`), not the
+  function it calls.
+- Fixtures are deterministic and isolated: a `tempfile` directory per test,
+  synthetic media from `crates/media_core/tests/fixtures`, no personal
+  profiles. Use a file-backed SQLite database when WAL, locking or
+  durability is the contract.
+- Find fixtures at run time with `std::env::var_os("CARGO_MANIFEST_DIR")`,
+  never `env!`: a test binary reused from another checkout through a shared
+  build directory would otherwise read that checkout's paths.
+- Synchronize explicitly and bound every wait. Never sleep for an outcome.
+  Tests run in parallel; serialize only a genuinely exclusive resource,
+  such as the output device.
+- Every `#[ignore = "…"]` says what it needs. Opt-in measurements and
+  hardware checks run explicitly, by name, with `--ignored`.
+- Extend meaningful existing coverage before adding a scenario. Add a test
+  for a contract a change creates or a named gap in
+  [mechanisms](mechanisms.md); consolidate tests that prove the same thing.
+
+| Layer | Command | Contains |
+| --- | --- | --- |
+| Focused | `cargo test --locked -p <crate> <filter>` | One owner's unit and integration tests |
+| Workspace | `cargo test --workspace --locked` | Every non-ignored test; the merge gate |
+| Opt-in | `cargo test --locked <name> -- --ignored --exact` | Hardware, NTFS, private-desktop and scale checks |
+| Native journeys | `python -B tools/qualify_<journey>.py …` with `dekzer-qualification.exe` | Silent, isolated-profile interaction on a private desktop |
+| Static checks | `cargo fmt --check`, `cargo clippy … -D warnings`, `tools/check_names.py`, `tools/check_architecture.py`, `typos` | Format, lints, naming, feature graph and pins, spelling |
+| Development loop | `python tools/measure_dev_loop.py <output.json>` | Fixed edits timed against compile, link and execution |
+
+The commands, build directories and the recorded development-loop baseline
+are in [Windows development builds](../development-builds.md).
+
 ## Shared capabilities
 
 A module shared across features without being one (`ui`, the undo history,
@@ -241,8 +282,8 @@ function.
 | An entity is never updated re-entrantly | GPUI's runtime check | Exists |
 | Engines do not depend on GPUI | Crate dependencies | Exists for the engine crates |
 | Only facades are reachable | Private submodules | Planned |
-| No new cycles between features | Architecture test | Planned |
-| Exceptions are documented and expire | `#[expect(…, reason = "…")]` under `[workspace.lints]` | Planned |
+| No new cycles between features | `tools/check_architecture.py` | Exists |
+| Exceptions are documented and expire | `#[expect(…, reason = "…")]` under `[workspace.lints]` | Exists |
 | Names | `tools/check_names.py` | Exists |
 | Panels release everything | Open and close each panel kind, assert its weak handle is dead | On demand |
 | No feedback loops between models | A debug counter of notifications per entity and frame | On demand |

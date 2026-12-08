@@ -1,16 +1,12 @@
 # Dekzer engineering
 
 How Dekzer's code is organized, how it evolves, and which guarantees it
-keeps. These six documents are the engineering specification.
+keeps. These documents are the engineering specification;
 [`AGENTS.md`](../../AGENTS.md) remains authoritative for project rules.
-
-They come from an architecture review in December 2026 at revision
-`e92e128`. Every proposal was checked against the implementation. Where the
-code was stronger, the code won. The research behind the review (independent
-proposals, adversarial reviews and topic studies dated December 7 and 8,
-2026) is kept outside the repository as reference material. It is neither a
-second specification nor a backlog. Where these documents and the source
-disagree, verify the source and correct the document.
+They describe the implemented state. Where they and the source disagree,
+verify the source and correct the document. The December 2026 research
+behind them is kept outside the repository as reference material, neither a
+second specification nor a backlog.
 
 ## Documents
 
