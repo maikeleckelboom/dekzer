@@ -138,9 +138,6 @@ pub struct PanelRecord {
     /// A name the listener gave the tab. `None` shows the content's title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Legacy toolbar preference retained when round-tripping older layouts.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub toolbar_hidden: bool,
     /// The content's own state.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub state: serde_json::Value,
@@ -245,7 +242,6 @@ pub struct Panel {
     pub ty: &'static PanelType,
     pub id: InstanceId,
     pub name: Option<String>,
-    pub toolbar_hidden: bool,
     presented: bool,
     pub content: Rc<dyn PanelContent>,
     reveal_scroll: Option<ScrollHandle>,
@@ -289,7 +285,6 @@ impl Panel {
             name: record.name.clone().filter(|n| !n.trim().is_empty()),
             presented: false,
             reveal_scroll: None,
-            toolbar_hidden: record.toolbar_hidden,
             content,
             group: None,
             renaming: None,
@@ -308,7 +303,6 @@ impl Panel {
         PanelRecord {
             id: Some(self.id),
             name: self.name.clone(),
-            toolbar_hidden: self.toolbar_hidden,
             state: self.content.save(cx),
         }
     }
@@ -540,7 +534,6 @@ mod tests {
         let record = PanelRecord {
             id: Some(InstanceId(42)),
             name: Some("Bass".into()),
-            toolbar_hidden: true,
             state: serde_json::json!({"zoom": 4}),
         };
         let state = record.to_state("dekzer.browser");
