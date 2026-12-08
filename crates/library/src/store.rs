@@ -50,6 +50,8 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 mod worker;
+#[cfg(test)]
+mod workloads;
 
 pub use artists::{ArtistId, ArtistRow};
 pub use artwork::ReleaseCoverCandidate;
@@ -615,11 +617,25 @@ fn read_mark(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackMark> {
     ))
 }
 
+/// Connection settings measured by the workloads in `store::workloads`
+/// (docs/engineering/database-review.md). Without planner statistics,
+/// SQLite picks sort indexes over selective joins: artist summaries take
+/// minutes at 100,000 tracks. The page cache holds the Track rows that
+/// history and playlist projections visit out of order.
 fn configure(db: &Connection) -> Result<()> {
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = FULL;
-         PRAGMA foreign_keys = ON;",
+         PRAGMA foreign_keys = ON;
+         PRAGMA cache_size = -65536;
+         PRAGMA analysis_limit = 1000;
+         PRAGMA optimize = 0x10002;",
     )?;
+    Ok(())
+}
+
+/// Refreshes planner statistics after the library changed in bulk.
+fn optimize(db: &Connection) -> Result<()> {
+    db.execute_batch("PRAGMA optimize;")?;
     Ok(())
 }

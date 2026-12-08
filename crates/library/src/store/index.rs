@@ -638,6 +638,7 @@ fn index_from_walk(
     super::artwork_owners::reconcile(&tx, root, generation, complete)?;
     store.remember_listening_releases(&tx, root)?;
     tx.commit()?;
+    super::optimize(&store.db)?;
     Ok(summary)
 }
 
