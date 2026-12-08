@@ -182,7 +182,12 @@ impl Waveform {
         press.previous = offset;
         press.at = now;
         diagnostics::stage(start, "wave_scrub_input", target.to_bits(), gesture);
-        self.motion.follow_scrub(cx.entity_id(), window, cx);
+        self.motion.follow(
+            cx.entity_id(),
+            |deck: &Waveform| deck.position.inspecting.is_none(),
+            window,
+            cx,
+        );
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {

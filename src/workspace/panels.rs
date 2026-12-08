@@ -642,7 +642,7 @@ impl Router {
 pub struct Services {
     /// Presented Stereo Field instances providing the workspace's stereo readouts.
     pub player: Entity<Player>,
-    pub(crate) wave_motion: waveform::Motion,
+    pub(crate) wave_motion: crate::waveform::motion::Motion,
     pub catalog: Entity<Catalog>,
     pub files: Entity<files::Files>,
     pub router: Entity<Router>,

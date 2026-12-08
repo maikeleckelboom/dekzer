@@ -4,6 +4,7 @@ use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
     playback::player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
     ui::theme::materials,
+    waveform::motion::{Animate, Motion, frame_time},
     waveform::overview::{self, Surface, Texture, Viewport},
     waveform::waveform_detail::{Coverage, View},
 };
@@ -45,157 +46,6 @@ pub static TYPE: PanelType = PanelType {
         Rc::new(cx.new(|cx| Waveform::new(services, record.state(), window, cx)))
     },
 };
-
-/// Use the timing of this window's current native request. The scheduled
-/// refresh slot removes immediate-mode wake jitter from the audio sample.
-pub(crate) fn frame_time(now: Instant) -> Instant {
-    #[cfg(windows)]
-    if let Some(tick) = gpui_windows_gpu::frame_tick() {
-        return tick.sample_at;
-    }
-    now
-}
-
-#[cfg(windows)]
-fn signed_ns(a: Instant, b: Instant) -> i64 {
-    a.saturating_duration_since(b).as_nanos() as i64
-        - b.saturating_duration_since(a).as_nanos() as i64
-}
-
-/// All decks in the workspace, and the compact waveform's playhead, use one
-/// native frame request. Motion updates textures the scene already
-/// references. Layout owns bounds and hit testing.
-#[derive(Clone, Default)]
-pub(crate) struct Motion(Rc<RefCell<MotionState>>);
-
-#[derive(Default)]
-struct MotionState {
-    panels: Vec<WeakEntity<Waveform>>,
-    presented: Vec<WeakEntity<Waveform>>,
-    spare: Vec<WeakEntity<Waveform>>,
-    /// The compact waveform waiting for the next frame.
-    strip: Option<WeakEntity<crate::playback::player::WaveStrip>>,
-    armed: bool,
-}
-
-impl Motion {
-    fn set_presented(&self, panel: WeakEntity<Waveform>, presented: bool) {
-        let mut state = self.0.borrow_mut();
-        if presented {
-            state.presented.push(panel);
-        } else {
-            state
-                .presented
-                .retain(|view| view.entity_id() != panel.entity_id());
-            state
-                .panels
-                .retain(|view| view.entity_id() != panel.entity_id());
-        }
-    }
-
-    fn follow_scrub(&self, owner: EntityId, window: &mut Window, cx: &App) {
-        let presented = self.0.borrow().presented.clone();
-        for panel in presented {
-            if panel.entity_id() == owner
-                || panel
-                    .upgrade()
-                    .is_some_and(|view| view.read(cx).position.inspecting.is_none())
-            {
-                self.request(panel, window);
-            }
-        }
-    }
-
-    fn request(&self, panel: WeakEntity<Waveform>, window: &mut Window) {
-        let mut state = self.0.borrow_mut();
-        if !state
-            .panels
-            .iter()
-            .any(|held| held.entity_id() == panel.entity_id())
-        {
-            state.panels.push(panel);
-        }
-        drop(state);
-        self.request_frame(window);
-    }
-
-    /// Moves the compact waveform's playhead on the next frame, together
-    /// with every deck that moves.
-    pub(crate) fn request_strip(
-        &self,
-        strip: WeakEntity<crate::playback::player::WaveStrip>,
-        window: &mut Window,
-    ) {
-        self.0.borrow_mut().strip = Some(strip);
-        self.request_frame(window);
-    }
-
-    /// Requests a retained presentation unless one is already pending.
-    pub(crate) fn request_frame(&self, window: &mut Window) -> bool {
-        let mut state = self.0.borrow_mut();
-        if state.armed {
-            return false;
-        }
-        state.armed = true;
-        drop(state);
-        let requested = diagnostics::begin_stage();
-        #[cfg(windows)]
-        gpui_windows_gpu::present_retained_next_frame(window);
-        let motion = self.clone();
-        diagnostics::stage(requested, "wave_request", 0, 0);
-        window.on_next_frame(move |window, cx| {
-            let (panels, strip) = {
-                let mut state = motion.0.borrow_mut();
-                state.armed = false;
-                let spare = std::mem::take(&mut state.spare);
-                (
-                    std::mem::replace(&mut state.panels, spare),
-                    state.strip.take(),
-                )
-            };
-            let mut panels = panels;
-            let woke = Instant::now();
-            let now = frame_time(woke);
-            let start = diagnostics::begin_stage();
-            let count = panels.len() as u64;
-            diagnostics::stage(requested, "wave_request_to_dispatch", count, 0);
-            #[cfg(windows)]
-            if let Some(tick) = gpui_windows_gpu::frame_tick() {
-                diagnostics::stage(
-                    start,
-                    "wave_frame_target",
-                    signed_ns(tick.intended_at, woke) as u64,
-                    tick.period.as_nanos() as u64,
-                );
-                diagnostics::stage(
-                    start,
-                    "wave_frame_signal",
-                    woke.saturating_duration_since(tick.at).as_nanos() as u64,
-                    signed_ns(tick.sample_at, tick.at) as u64,
-                );
-            }
-            for panel in panels.drain(..) {
-                let _ = panel.update(cx, |deck, cx| {
-                    let panel = cx.entity_id().as_u64();
-                    if with_panel(panel, || deck.animate(now, window, cx)) {
-                        motion.request(cx.weak_entity(), window);
-                    }
-                });
-            }
-            motion.0.borrow_mut().spare = panels;
-            if let Some(strip) = strip {
-                let _ = strip.update(cx, |strip, cx| {
-                    if strip.animate(now, window, cx) {
-                        motion.request_strip(cx.weak_entity(), window);
-                    }
-                });
-            }
-            let lag = woke.saturating_duration_since(now).as_micros() as u64;
-            diagnostics::stage(start, "wave_frame", count, lag);
-        });
-        true
-    }
-}
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -1325,6 +1175,12 @@ impl Render for Waveform {
                     menu
                 }),
         )
+    }
+}
+
+impl Animate for Waveform {
+    fn advance(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        with_panel(cx.entity_id().as_u64(), || self.animate(now, window, cx))
     }
 }
 

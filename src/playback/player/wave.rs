@@ -1250,7 +1250,7 @@ pub(crate) struct WaveStrip {
     images: BTreeMap<usize, StripSurface>,
     generation: u64,
     cue_hover: markers::CueHover,
-    motion: crate::workspace::panels::waveform::Motion,
+    motion: crate::waveform::motion::Motion,
     cursor: Rc<RefCell<cursor::Cursor>>,
     /// Where the playhead is by the last transport snapshot, for when the
     /// clock cannot place it.
@@ -1267,7 +1267,7 @@ impl WaveStrip {
     }
     pub(super) fn new(
         player: Entity<Player>,
-        motion: crate::workspace::panels::waveform::Motion,
+        motion: crate::waveform::motion::Motion,
         retained: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1441,7 +1441,7 @@ impl WaveStrip {
                         player.scrub_fraction().map(|f| player.camera.screen(f)),
                     )
                 };
-                let at = crate::workspace::panels::waveform::frame_time(Instant::now());
+                let at = crate::waveform::motion::frame_time(Instant::now());
                 let mut cursor = cursor.borrow_mut();
                 let place = cursor.place(track.as_ref(), at);
                 let fraction = camera.screen(place.as_ref().map_or(progress.get(), |p| p.fraction));
@@ -1493,6 +1493,12 @@ impl WaveStrip {
     }
 }
 
+impl crate::waveform::motion::Animate for WaveStrip {
+    fn advance(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.animate(now, window, cx)
+    }
+}
+
 impl Render for WaveStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         diagnostics::stage(diagnostics::begin_stage(), "wave_strip_render", 0, 0);
@@ -1532,7 +1538,7 @@ impl Render for WaveStrip {
                     cursor.mapping = mapping;
                 }
                 if p.camera.following && p.scrub.is_none() && p.pending_seek.is_none() {
-                    let now = crate::workspace::panels::waveform::frame_time(Instant::now());
+                    let now = crate::waveform::motion::frame_time(Instant::now());
                     let fraction = self
                         .cursor
                         .borrow_mut()

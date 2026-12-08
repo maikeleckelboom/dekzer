@@ -331,7 +331,7 @@ impl Shell {
             catalog.update(cx, |c, cx| c.watch_listening(updates, cx));
             writer
         });
-        let wave_motion = crate::workspace::panels::waveform::Motion::default();
+        let wave_motion = crate::waveform::motion::Motion::default();
         let transport = Rc::new(Transport::with_output(
             volume,
             listening.clone(),

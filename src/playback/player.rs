@@ -39,7 +39,6 @@ mod master;
 mod slider;
 mod wave;
 use crate::instruments::level_meter::LevelMeter;
-pub(crate) use wave::WaveStrip;
 pub(crate) use wave::WaveTrack;
 
 /// The player's inset from the window edges, shared by the artwork and the
@@ -315,7 +314,7 @@ impl Player {
         full_cd: bool,
         timeline: Timeline,
         transport: Rc<Transport>,
-        motion: crate::workspace::panels::waveform::Motion,
+        motion: crate::waveform::motion::Motion,
         catalog: &Entity<crate::catalog::Catalog>,
         cx: &mut Context<Self>,
     ) -> Self {

@@ -395,13 +395,13 @@ pub(crate) struct PlaybackIndicator {
     #[cfg(windows)]
     window: Option<AnyWindowHandle>,
     #[cfg(windows)]
-    frames: crate::workspace::panels::waveform::Motion,
+    frames: crate::waveform::motion::Motion,
     #[cfg(windows)]
     settle: Option<Task<()>>,
 }
 
 impl PlaybackIndicator {
-    pub(crate) fn new(frames: crate::workspace::panels::waveform::Motion) -> Self {
+    pub(crate) fn new(frames: crate::waveform::motion::Motion) -> Self {
         Self {
             animation: Animation::default(),
             #[cfg(windows)]
@@ -586,7 +586,7 @@ impl PlaybackIndicator {
         sprite: &sprite::Sprite,
         pose: sprite::Pose,
         window: &mut Window,
-        frames: &crate::workspace::panels::waveform::Motion,
+        frames: &crate::waveform::motion::Motion,
     ) {
         if sprite.select(pose, window) {
             let requested = frames.request_frame(window);
