@@ -15,8 +15,6 @@ mod catalog;
 mod editing;
 mod instruments;
 mod markers;
-#[cfg(test)]
-mod media_bench;
 mod platform;
 mod playback;
 mod ui;
