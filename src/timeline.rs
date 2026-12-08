@@ -1,13 +1,12 @@
 //! Authored listening time. Frame zero is the decoder's trimmed source origin.
 mod file_change;
 use crate::{
-    cache::{Cache, Revision, Stamp},
+    cache::{Cache, DiscSource, Revision, Stamp},
     library::{DiscContext, Track, TrackList},
     playback_reader::{PlaybackReader, disc_frame},
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) use file_change::FileChange;
-use rusqlite::params;
 use std::{
     collections::HashMap,
     ops::Range,
@@ -369,7 +368,6 @@ pub(crate) fn describe(
     cache: Option<&Cache>,
     current: &dyn Fn() -> bool,
 ) -> Result<Source> {
-    let key = path.as_os_str().as_encoded_bytes();
     let source = if let Some(revision) = Revision::read(path) {
         let stamp = revision.stamp.clone();
         let reader = PlaybackReader::open_while(&Track::file(path.into()), None, current)?;
@@ -383,20 +381,13 @@ pub(crate) fn describe(
         );
         // Keep a verified length tied to the authored sheet revision for offline files.
         if let (Some(c), Some((p, s))) = (cache, sheet) {
-            let _ = c.0.execute(
-                "INSERT OR REPLACE INTO disc_sources(sheet,sheet_bytes,sheet_modified,path,bytes,modified,rate,frames,stream) VALUES(?,?,?,?,?,?,?,?,?)",
-                params![
-                    p.as_os_str().as_encoded_bytes(),
-                    s.stamp.bytes,
-                    s.stamp.modified,
-                    key,
-                    stamp.bytes,
-                    stamp.modified,
-                    rate,
-                    frames as i64,
-                    reader.stream_key
-                ],
-            );
+            let known = DiscSource {
+                stamp: stamp.clone(),
+                rate,
+                frames,
+                stream_key: reader.stream_key,
+            };
+            let _ = c.remember_disc_source(p, &s.stamp, path, &known);
         }
         Source {
             path: path.into(),
@@ -408,9 +399,18 @@ pub(crate) fn describe(
             available: true,
         }
     } else {
-        let known=cache.zip(sheet).and_then(|(c,(p,s))|c.0.query_row(
-            "SELECT bytes,modified,rate,frames,stream FROM disc_sources WHERE sheet=? AND sheet_bytes=? AND sheet_modified=? AND path=?",
-            params![p.as_os_str().as_encoded_bytes(),s.stamp.bytes,s.stamp.modified,key],|r|Ok(Source{path:path.into(),stamp:Stamp{bytes:r.get(0)?,modified:r.get(1)?},object:None,stream_key:r.get(4)?,rate:r.get(2)?,frames:r.get::<_,i64>(3)? as usize,available:false})).ok());
+        let known = cache
+            .zip(sheet)
+            .and_then(|(c, (p, s))| c.disc_source(p, &s.stamp, path))
+            .map(|known| Source {
+                path: path.into(),
+                stamp: known.stamp,
+                object: None,
+                stream_key: known.stream_key,
+                rate: known.rate,
+                frames: known.frames,
+                available: false,
+            });
         known.with_context(|| {
             format!(
                 "Unknown duration for {}",

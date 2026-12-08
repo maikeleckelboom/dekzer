@@ -21,6 +21,7 @@ pub(crate) fn thumbnail(
             d.cover_rehydrated
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        let pixels = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba)?;
         return Some(pixels.into());
     }
     let (file, start, len) = source.range().ok()?;
@@ -29,7 +30,14 @@ pub(crate) fn thumbnail(
     source.revalidate_while(active).ok()?;
     if let Some(c) = cache {
         let rgba = image.into_rgba8();
-        let _ = c.store_thumbnail(source.digest(), edge, &rgba);
+        let (width, height) = rgba.dimensions();
+        let pixels = crate::cache::RgbaPixels {
+            width,
+            height,
+            rgba: rgba.into_raw(),
+        };
+        let _ = c.store_thumbnail(source.digest(), edge, &pixels);
+        let rgba = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba)?;
         return Some(rgba.into());
     }
     Some(image)

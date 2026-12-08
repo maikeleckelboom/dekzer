@@ -1,9 +1,12 @@
 //! Rebuildable data only. The versioned database can be removed independently
 //! of the workspace and queue. Paths use the OS encoding without lossy conversion.
+mod disc_sources;
 mod thumbnails;
 use crate::library::Track;
+pub use disc_sources::DiscSource;
 use rusqlite::{Connection, params};
 use std::{fs, path::Path, time::UNIX_EPOCH};
+pub use thumbnails::RgbaPixels;
 
 pub struct Cache(pub(crate) Connection);
 
