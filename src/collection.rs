@@ -949,6 +949,7 @@ impl Disc {
                                 .when(!credit.is_empty(), |d| {
                                     d.child(
                                         credit
+                                            .separated(size::text_small())
                                             .run()
                                             .text_size(px(size::text_small()))
                                             .text_color(m.text_muted),
@@ -1435,6 +1436,7 @@ impl TableDelegate for Discs {
                             )
                             .child(
                                 detail
+                                    .separated(crate::theme::size::text_small())
                                     .run()
                                     .text_size(px(crate::theme::size::text_small()))
                                     .text_color(m.text_muted)
@@ -1520,6 +1522,7 @@ impl TableDelegate for Discs {
                     .when(!second.is_empty(), |d| {
                         d.child(
                             second
+                                .separated(crate::theme::size::text_small())
                                 .run()
                                 .text_size(px(crate::theme::size::text_small()))
                                 .text_color(m.text_muted),

@@ -480,6 +480,7 @@ impl LibrarySearch {
                                         d.child(
                                             hit.context
                                                 .clone()
+                                                .separated(crate::theme::size::label())
                                                 .run()
                                                 .text_size(px(crate::theme::size::label()))
                                                 .text_color(m.text_muted),

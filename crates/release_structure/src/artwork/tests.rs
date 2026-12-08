@@ -257,6 +257,19 @@ fn a_single_cd_names_its_label_and_reverse_without_a_number() {
         found(&manifest, "Covers/cd back.jpg"),
         (Owner::Disc(1), Role::DiscReverse)
     );
+    // Cover lookups keep the label beside the fronts, and only the label.
+    let covers = cover_inventory(
+        &single,
+        &Conventions::default(),
+        Budget::default(),
+        || true,
+        &Default::default(),
+    );
+    assert_eq!(
+        covers.disc_label(&Owner::Disc(1)).map(|a| a.path.as_path()),
+        Some(Path::new("Covers/cd.jpg"))
+    );
+    assert!(!covers.assets.iter().any(|a| a.role == Role::DiscReverse));
     // Beside several CDs the same names do not say which one they show.
     fs::create_dir_all(root.join("CD2")).unwrap();
     let both = Scope::from_discs([(1, root.join("CD")), (2, root.join("CD2"))]).unwrap();
