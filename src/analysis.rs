@@ -4,7 +4,7 @@
 //! evidence only once something that draws a waveform asks for it.
 use crate::{
     musical_analysis::{AnalysisHost, PinnedStream},
-    waveform_detail::{Store, View},
+    waveform::waveform_detail::{Store, View},
 };
 use audio_core::waveform_source::{self, Evidence, Reader};
 use library_core::cache::Cache;
@@ -303,7 +303,7 @@ fn load_detail(
             start,
             "wave_evidence_started",
             work.serial(),
-            crate::waveform_detail::trace_key(&work.key()),
+            crate::waveform::waveform_detail::trace_key(&work.key()),
         );
     }
     let canceled = Cell::new(false);

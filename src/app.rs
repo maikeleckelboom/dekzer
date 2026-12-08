@@ -16,8 +16,8 @@ pub fn launch(source: Option<OsString>) {
     diagnostics::start();
     #[cfg(all(windows, feature = "qualification"))]
     {
-        crate::waveform_qualification::start_presentation_trace();
-        crate::waveform_qualification::arm_target_failure();
+        crate::waveform::waveform_qualification::start_presentation_trace();
+        crate::waveform::waveform_qualification::arm_target_failure();
     }
     let source = source
         .map(PathBuf::from)
@@ -54,7 +54,7 @@ pub fn launch(source: Option<OsString>) {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title(APP_NAME);
                 #[cfg(all(windows, feature = "qualification"))]
-                crate::waveform_qualification::exercise_device_recreation(window, cx);
+                crate::waveform::waveform_qualification::exercise_device_recreation(window, cx);
                 cx.new(|cx| shell::Shell::new(source, window, cx))
             })
             .expect("Could not open Dekzer");

@@ -6,7 +6,7 @@
 //! dekzer-qualification --render-waveform-cases <arguments>
 //! dekzer-qualification [<source>]
 //! ```
-use crate::{app, waveform_qualification};
+use crate::{app, waveform::waveform_qualification};
 use std::{ffi::OsString, process::ExitCode};
 
 /// Exit status for a refused invocation, which journeys treat as a setup error.

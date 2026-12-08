@@ -2,10 +2,10 @@
 //! owns its zoom and may hold a separate position for inspection.
 use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
-    overview::{self, Surface, Texture, Viewport},
     player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
     ui::theme::materials,
-    waveform_detail::{Coverage, View},
+    waveform::overview::{self, Surface, Texture, Viewport},
+    waveform::waveform_detail::{Coverage, View},
 };
 use audio_core::{PlaybackIdentity, WaveSeekAnchor};
 use gpui_kit::{

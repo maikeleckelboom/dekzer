@@ -78,11 +78,11 @@ fn timeline_waveform_baseline() {
         let detail_time = std::cell::Cell::new(None);
         let measure_detail = env::var_os("DEKZER_WAVE_BASELINE_DETAIL").is_some();
         let segment = &program.segments[active];
-        let surface = crate::overview::Surface {
+        let surface = crate::waveform::overview::Surface {
             role: waveform::Role::Detail,
             rate: segment.source.rate,
             playable: 0..segment.source.frames,
-            viewport: crate::overview::Viewport::centered(
+            viewport: crate::waveform::overview::Viewport::centered(
                 (segment.frames.start + segment.frames.len() / 2) as f64,
                 f64::from(segment.source.rate) * 8.,
             ),
@@ -92,7 +92,7 @@ fn timeline_waveform_baseline() {
             translucent: false,
         };
         let detail = if measure_detail {
-            crate::waveform_detail::Key::geometry(
+            crate::waveform::waveform_detail::Key::geometry(
                 &segment.source,
                 surface.playable.clone(),
                 surface.view(1920, 1).required_range(),

@@ -22,7 +22,6 @@ mod location;
 #[cfg(test)]
 mod media_bench;
 mod musical_analysis;
-mod overview;
 mod panels;
 mod places;
 mod platform;
@@ -35,8 +34,6 @@ mod settings;
 mod shell;
 mod table;
 mod ui;
-mod waveform_detail;
-#[cfg(all(windows, feature = "qualification"))]
-mod waveform_qualification;
+mod waveform;
 
 pub use app::launch;

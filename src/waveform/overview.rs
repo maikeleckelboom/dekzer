@@ -70,13 +70,13 @@ impl Surface {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct StripSurface {
+pub(crate) struct StripSurface {
     texture: Texture,
     pub cues: crate::player::markers::CueLayer,
-    pub detail: Option<Rc<crate::waveform_detail::View>>,
+    pub detail: Option<Rc<crate::waveform::waveform_detail::View>>,
 }
 
-pub(super) struct StripFrame {
+pub(crate) struct StripFrame {
     pub surface: Surface,
     pub page: Arc<waveform::EvidencePage>,
     pub source: Arc<library_core::timeline::Source>,

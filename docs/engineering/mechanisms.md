@@ -311,7 +311,7 @@ and `stale_playlist_keys_cannot_target_another_occurrence`
 
 ## Waveform evidence store
 
-[`src/waveform_detail.rs`](../../src/waveform_detail.rs)
+[`src/waveform/waveform_detail.rs`](../../src/waveform/waveform_detail.rs)
 
 Waveform Native's `EvidenceStore` owns a byte `Budget`, `Reservation`s and
 visible residency per evidence class. A generation change retires old
@@ -319,7 +319,7 @@ evidence and fences in-flight reads. Verified audio revisions guard detail.
 
 **Evidence:** `normal_replacement_retires_residency_and_rejects_late_work_without_disturbing_another_source`
 and `identities_follow_active_and_idle_evidence_and_are_never_reused`
-([`src/waveform_detail.rs`](../../src/waveform_detail.rs)).
+([`src/waveform/waveform_detail.rs`](../../src/waveform/waveform_detail.rs)).
 
 ## Artwork residency
 

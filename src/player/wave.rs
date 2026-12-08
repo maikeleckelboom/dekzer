@@ -1,6 +1,6 @@
 use super::*;
-use crate::overview::{StripFrame, StripSurface, Surface};
 use crate::ui::theme::Materials;
+use crate::waveform::overview::{StripFrame, StripSurface, Surface};
 use audio_core::queue::OccurrenceId;
 use audio_core::scrub::{End as ScrubEnd, Gesture};
 use audio_core::{PlaybackIdentity, Presentation, WaveSeekAnchor};
@@ -160,7 +160,7 @@ impl Player {
         }
     }
 
-    pub(crate) fn wave_view(&self) -> crate::waveform_detail::View {
+    pub(crate) fn wave_view(&self) -> crate::waveform::waveform_detail::View {
         self.analysis.view()
     }
 
