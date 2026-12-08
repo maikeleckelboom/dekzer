@@ -1,6 +1,6 @@
 # Dekzer engineering
 
-- Use American English. Keep domain names, types, documentation, interface wording, and runtime behavior in agreement. Use Track for the logical playable entity and reserve recording for the music or audio.
+- Use American English. Keep domain names, types, documentation, interface wording, and runtime behavior in agreement. Use Track for the logical playable entity and reserve recording for the music or audio. The [glossary](docs/glossary.md) defines the domain vocabulary; consult the section for the area you change.
 - Dekzer is unreleased. Remove superseded APIs, configuration, behavior, tests and documentation. Migrate valuable settings or retained products deliberately when needed.
 - Give each concern one authoritative domain definition, state owner, and policy. Remove superseded implementations and trace every affected consumer and test.
 - Register a track and its backing audio in the library before admitting persistent musical analysis. Files browsing only reads retained evidence. Verify new work and reuse compatible committed products.

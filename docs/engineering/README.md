@@ -13,6 +13,7 @@ second specification nor a backlog.
 | Document | Contents |
 | --- | --- |
 | [Existing mechanisms](mechanisms.md) | What Dekzer already guarantees, where, and which tests prove it. Read before writing asynchronous, persistent or playback code. |
+| [Glossary](../glossary.md) | The domain vocabulary: what each term means and where its boundary lies. |
 | [Codebase structure](codebase-structure.md) | Crates, modules, dependency direction and naming. |
 | [Coding conventions](coding-conventions.md) | How a feature is built inside: state, requests, events, rendering, resources, errors and real-time audio. |
 | [Persistence](persistence.md) | Data classes, stores, the clean baseline, migrations and backups. |

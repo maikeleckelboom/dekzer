@@ -194,6 +194,10 @@ so an edge that closes a cycle cannot be added by declaring it. Crate boundaries
 
 ## Naming and files
 
+- Domain terms follow the [glossary](../glossary.md). A rename that reaches
+  SQL, serialized data, a command line or a hashed producer field is a
+  contract change: classify it and follow the [persistence](persistence.md)
+  rules. A correction is not a rename for neatness.
 - Module names name what they own. `util`, `utils`, `common`, `core`,
   `types`, `helpers`, `manager`, `service`, `misc` and `shared` are not
   module names. Do not use `bridge` or `sidecar` in new native names.
