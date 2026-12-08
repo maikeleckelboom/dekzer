@@ -1,3 +1,7 @@
+-- The analysis store: durable intent (requests, their members, labels,
+-- scheduling and retention choices) and the products computed for it.
+-- Products are never migrated; a producer change outdates and recomputes them.
+
 CREATE TABLE jobs (
     id INTEGER PRIMARY KEY,
     key BLOB NOT NULL UNIQUE,
@@ -34,7 +38,9 @@ CREATE TABLE locations (
 ) STRICT;
 CREATE INDEX locations_by_path ON locations(path,source);
 CREATE TABLE requests (
-    id INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT: an ID a live executor has shown is never reassigned,
+    -- even after the newest request is released and the store reopened.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     token TEXT NOT NULL,
     catalog BLOB NOT NULL CHECK(length(catalog)=16),
     product INTEGER NOT NULL,
@@ -46,6 +52,8 @@ CREATE TABLE requests (
     control TEXT NOT NULL DEFAULT 'active',
     UNIQUE(catalog,token)
 ) STRICT;
+CREATE INDEX requests_by_scope ON requests(catalog,scope,product,id);
+
 CREATE TABLE members (
     request INTEGER NOT NULL REFERENCES requests ON DELETE CASCADE,
     recording INTEGER NOT NULL,
@@ -82,3 +90,38 @@ WHEN EXISTS(SELECT 1 FROM job_dependencies d WHERE d.prerequisite=new.job
 BEGIN
     SELECT RAISE(ABORT,'Rebuilt prerequisite differs from the bound artifact');
 END;
+
+-- Manifests are found by their selected audio stream. Explicit selections
+-- name the same computation and are excluded.
+CREATE INDEX manifest_by_audio ON jobs(
+    json_extract(spec,'$.stream.scheme'),json_extract(spec,'$.stream.audio')
+) WHERE obsolete=0 AND json_valid(spec) AND json_extract(spec,'$.explicit_stream') IS NULL;
+
+-- Execution preferences. A released request relinquishes its priority.
+CREATE TABLE execution_policy(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    paused INTEGER NOT NULL,
+    parallel INTEGER NOT NULL,
+    next_request INTEGER REFERENCES requests(id) ON DELETE SET NULL
+) STRICT;
+INSERT INTO execution_policy VALUES(1,0,0,NULL);
+
+-- Workloads that request several products at once share a batch.
+CREATE TABLE request_batches(
+    request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE,
+    batch INTEGER NOT NULL
+) STRICT;
+CREATE INDEX batch_requests ON request_batches(batch,request);
+CREATE TABLE request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
+CREATE TABLE request_labels(
+    request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
+    label TEXT NOT NULL
+) STRICT;
+CREATE TABLE request_reuse(
+    request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
+    tracks INTEGER NOT NULL
+) STRICT;
+CREATE TABLE storage_denials(
+    job INTEGER PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
+    bytes INTEGER NOT NULL CHECK(bytes>0)
+) STRICT;

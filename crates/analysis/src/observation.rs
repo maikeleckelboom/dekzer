@@ -1164,12 +1164,8 @@ mod tests {
 
     #[test]
     fn track_page_cost_is_bounded_by_its_page_even_with_other_catalog_history() -> Result<()> {
-        let db = Connection::open_in_memory()?;
-        db.execute_batch(include_str!("schema.sql"))?;
-        db.execute_batch(
-            "CREATE TABLE request_retries(request INTEGER PRIMARY KEY);
-            CREATE TABLE request_batches(request INTEGER PRIMARY KEY, batch INTEGER NOT NULL);",
-        )?;
+        let mut db = Connection::open_in_memory()?;
+        crate::schema::SCHEMA.open(&mut db, "test")?;
         db.execute_batch(store::MEMBER_STATUS)?;
         install(&db)?;
         let catalog = [1_u8; 16];

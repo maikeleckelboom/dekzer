@@ -1,5 +1,7 @@
 #[path = "lifecycle/dependencies.rs"]
 mod dependencies;
+#[path = "lifecycle/golden_products.rs"]
+mod golden_products;
 #[path = "lifecycle/regional_retention.rs"]
 mod regional_retention;
 
@@ -164,7 +166,7 @@ fn promoted_request_admits_its_missing_input_before_ordinary_backlog() -> Result
     for id in ids {
         wait(&c, id, |s| s.fulfilled == 1)?;
     }
-    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     let first: i64 = db.query_row("SELECT job FROM artifacts ORDER BY id LIMIT 1", [], |r| {
         r.get(0)
     })?;
@@ -531,7 +533,7 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
     c.control(id, Control::Retry)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     drop(c);
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     db.execute("UPDATE artifacts SET data=zeroblob(length(data))", [])?;
     drop(db);
     let c = Coordinator::open(&profile, Default::default())?;
@@ -650,7 +652,7 @@ fn active_shared_pass_releases_revoked_interval_and_finishes_its_sibling() -> Re
         &source.frames(u64::from(end) - 8000, u64::from(end))?,
         Output::WaveformOverview,
     )?;
-    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     let first_job: i64 =
         db.query_row("SELECT job FROM members WHERE request=?", [long.0], |r| {
             r.get(0)
@@ -701,7 +703,7 @@ fn short_visible_work_finishes_while_a_longer_decode_keeps_its_attempt() -> Resu
     // Publication order is durable even if the long job finishes before the
     // observer wakes. Only the short lease and the requested long job exist.
     fn short_first(profile: &Path, long: RequestId) -> Result<bool> {
-        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
         Ok(db.query_row(
             "SELECT job <> (SELECT job FROM members WHERE request=?) FROM artifacts ORDER BY id LIMIT 1",
             [long.0], |row| row.get(0),
@@ -754,7 +756,7 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
     let full = submit(&c, "full", 1, &target, Output::WaveformOverview)?;
     drop(c);
     // Simulate process death after claiming and a fault in the second insert.
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     db.execute(
         "UPDATE jobs SET state='running',attempt=4,completed=177",
         [],
@@ -770,7 +772,7 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
     assert_eq!(c.status(compact)?.failed, 1);
     assert!(c.preview(&target)?.is_none() && c.overview(&target)?.is_none());
     drop(c);
-    Connection::open(profile.join("analysis.sqlite3"))?
+    Connection::open(profile.join(analysis_core::schema::FILE_NAME))?
         .execute_batch("DROP TRIGGER fail_second")?;
     let c = Coordinator::open(&profile, Default::default())?;
     c.control(full, Control::Retry)?;
@@ -879,7 +881,7 @@ fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Resu
         "DELETE FROM stem_chunks WHERE first=20480",
         "UPDATE stem_chunks SET data=zeroblob(length(data)) WHERE first=20480",
     ] {
-        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
         db.execute(fault, [])?;
         drop(db);
         let c = Coordinator::open(&profile, Default::default())?;
@@ -1281,7 +1283,7 @@ fn workload_pages_keep_totals_and_follow_the_inspected_request() -> Result<()> {
 fn parallel_preference_replay_checks_the_committed_value() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let c = Coordinator::open(dir.path(), Limits::default())?;
-    let db = rusqlite::Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = rusqlite::Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     db.execute("UPDATE execution_policy SET parallel=1", [])?;
     assert!(c.change_parallel(Some(false), false).is_err());
     assert!(c.change_parallel(Some(true), false)?);
@@ -1421,8 +1423,26 @@ fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Resu
     let problems = c.observe_problems(library.id, None)?.data.0;
     let problem_page = start.elapsed();
     assert_eq!(problems.len(), analysis_core::REQUEST_OBSERVATION_PAGE);
+    drop(c);
+    // Reopening recovers interrupted work and installs the observation
+    // objects before the first request can be shown. The fastest of three
+    // reopens is the least disturbed by other work on the machine.
+    let mut reopen = Duration::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let reopened = Coordinator::open(&d.path().join("profile"), Default::default())?;
+        reopen = reopen.min(start.elapsed());
+        drop(reopened);
+    }
+    let bytes = std::fs::metadata(
+        d.path()
+            .join("profile")
+            .join(analysis_core::schema::FILE_NAME),
+    )?
+    .len();
     eprintln!(
-        "binding {tracks} tracks: {binding:?}; slowest workload observation: {slowest:?}; problem page: {problem_page:?}"
+        "binding {tracks} tracks: {binding:?}; slowest workload observation: {slowest:?}; problem page: {problem_page:?}; reopen: {reopen:?}; store {:.1} MiB",
+        bytes as f64 / 1048576.
     );
     ensure!(slowest < Duration::from_millis(50), "{slowest:?}");
     Ok(())

@@ -80,24 +80,16 @@ impl AnalysisReader {
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
-        profile.join("analysis.sqlite3"),
+        crate::schema::database(profile),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .context("Could not open this profile's analysis store for reading")?;
-    let app: u32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let state = crate::schema::SCHEMA.inspect(&db)?;
     ensure!(
-        app == store::APP_ID && matches!(version, store::VERSION | store::SINGLE_PRODUCT_VERSION),
-        "Unsupported analysis database"
+        state == schema_migrations::State::Current,
+        "{}",
+        crate::schema::SCHEMA.refusal(state)
     );
-    // A read-only client can inspect a v3 store before the executor has
-    // installed the additive workload metadata.
-    if version == store::SINGLE_PRODUCT_VERSION {
-        db.execute_batch(
-            "CREATE TEMP TABLE request_batches(request INTEGER PRIMARY KEY,batch INTEGER);
-            CREATE TEMP TABLE request_retries(request INTEGER PRIMARY KEY)",
-        )?;
-    }
     db.execute_batch(store::MEMBER_STATUS)?;
     Ok(db)
 }

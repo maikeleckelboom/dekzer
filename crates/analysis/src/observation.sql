@@ -44,4 +44,6 @@ CREATE TEMP VIEW track_ranks AS
 UPDATE track_requests AS t SET rank=(SELECT v.rank FROM track_ranks v WHERE v.request=t.request AND v.recording=t.recording);
 
 CREATE TEMP TABLE request_ids(last INTEGER NOT NULL) STRICT;
-INSERT INTO request_ids SELECT coalesce(max(id),0) FROM requests;
+INSERT INTO request_ids SELECT max(
+    coalesce((SELECT seq FROM sqlite_sequence WHERE name='requests'),0),
+    coalesce((SELECT max(id) FROM requests),0));

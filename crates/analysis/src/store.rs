@@ -6,52 +6,29 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub(crate) const APP_ID: u32 = 0x444b414e; // DKAN
-pub(crate) const SINGLE_PRODUCT_VERSION: u32 = 3;
-pub(crate) const VERSION: u32 = 4;
 pub(crate) const MEMBER_STATUS: &str = include_str!("member_status.sql");
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
-    let mut db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let mut db = Connection::open(crate::schema::database(profile))?;
     // Binding repeats a few statements per track. Preparing one compiles the
     // observation triggers it fires, so keep them prepared.
     db.set_prepared_statement_cache_capacity(64);
+    crate::schema::SCHEMA.open(&mut db, env!("CARGO_PKG_VERSION"))?;
+    // Only an accepted store is configured. Exact aggregate reads use a
+    // second connection without blocking executor writes.
+    let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+    ensure!(
+        journal == "wal",
+        "Analysis observation requires a writable WAL store"
+    );
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "recursive_triggers", true)?;
+    // Recovery: interrupted work, not migration.
     let tx = db.transaction()?;
-    let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    let app: u32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    if version == 0 && app == 0 {
-        let empty: bool =
-            tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
-                r.get(0)
-            })?;
-        ensure!(empty, "Unrecognized analysis database");
-        tx.execute_batch(include_str!("schema.sql"))?;
-        tx.pragma_update(None, "application_id", APP_ID)?;
-    } else {
-        ensure!(
-            app == APP_ID && matches!(version, SINGLE_PRODUCT_VERSION | VERSION),
-            "Unsupported analysis database"
-        );
-    }
-    // Additive execution preferences for existing analysis stores. This singleton
-    // also makes a released request relinquish its scheduling preference.
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS execution_policy(
-        singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL,
-        parallel INTEGER NOT NULL, next_request INTEGER REFERENCES requests(id) ON DELETE SET NULL
-    ) STRICT;
-    INSERT OR IGNORE INTO execution_policy VALUES(1,0,0,NULL);
-    CREATE TABLE IF NOT EXISTS request_batches(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE, batch INTEGER NOT NULL) STRICT;
-    CREATE INDEX IF NOT EXISTS batch_requests ON request_batches(batch,request);
-    CREATE TABLE IF NOT EXISTS request_retries(request INTEGER PRIMARY KEY REFERENCES requests ON DELETE CASCADE) STRICT;
-    CREATE TABLE IF NOT EXISTS request_labels(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, label TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS request_reuse(request INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE, tracks INTEGER NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS storage_denials(job INTEGER PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
-        bytes INTEGER NOT NULL CHECK(bytes>0)) STRICT;
-    CREATE TEMP TRIGGER storage_job_reactivated AFTER UPDATE OF state ON jobs
-        WHEN old.state='failed' AND new.state<>'failed' BEGIN DELETE FROM storage_denials WHERE job=new.id; END;
-    CREATE INDEX IF NOT EXISTS requests_by_scope ON requests(catalog,scope,product,id);")?;
+    tx.execute_batch(
+        "CREATE TEMP TRIGGER storage_job_reactivated AFTER UPDATE OF state ON jobs
+            WHEN old.state='failed' AND new.state<>'failed' BEGIN DELETE FROM storage_denials WHERE job=new.id; END;",
+    )?;
     tx.execute_batch(
         "DELETE FROM request_reuse WHERE request IN (SELECT id FROM requests WHERE sealed=0);
         DELETE FROM members WHERE request IN (SELECT id FROM requests WHERE sealed=0);
@@ -75,28 +52,10 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
     tx.execute_batch("WITH RECURSIVE retired(id) AS (
         SELECT id FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM current_engines e WHERE e.name=j.engine AND e.producer=j.producer)
         UNION SELECT d.job FROM job_dependencies d JOIN retired ON retired.id=d.prerequisite
-    ) UPDATE jobs SET obsolete=(id IN retired);
-    UPDATE jobs SET state='outdated',detail='Engine revision changed' WHERE obsolete")?;
-    tx.execute_batch(
-        "DROP INDEX IF EXISTS spectral_by_audio;
-         CREATE INDEX IF NOT EXISTS manifest_by_audio ON jobs(
-            json_extract(spec,'$.stream.scheme'),json_extract(spec,'$.stream.audio')
-         ) WHERE obsolete=0 AND json_valid(spec)
-           AND json_extract(spec,'$.explicit_stream') IS NULL",
-    )?;
-    // Older executors must refuse the store: they cannot honor linked controls
-    // or a pending sealed retry. All v3 payloads and owners keep their keys.
-    if version != VERSION {
-        tx.pragma_update(None, "user_version", VERSION)?;
-    }
+    ) UPDATE jobs SET obsolete=(id IN retired) WHERE obsolete IS NOT (id IN retired);
+    UPDATE jobs SET state='outdated',detail='Engine revision changed'
+        WHERE obsolete AND (state IS NOT 'outdated' OR detail IS NOT 'Engine revision changed')")?;
     tx.commit()?;
-    // Exact aggregate reads use a second connection without blocking executor
-    // writes. Only accepted analysis stores reach this journal-mode change.
-    let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-    ensure!(
-        journal == "wal",
-        "Analysis observation requires a writable WAL store"
-    );
     db.execute_batch(include_str!("interests.sql"))?;
     db.execute_batch(include_str!("session.sql"))?;
     db.execute_batch(MEMBER_STATUS)?;
@@ -106,7 +65,8 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
 }
 
 // Request IDs shown by the live executor must never be reassigned to another
-// request after Release. Older profiles retain their existing IDs.
+// request after Release. The session counter starts after every ID the
+// store has issued, which `requests` records through AUTOINCREMENT.
 pub(crate) fn next_request_id(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         "UPDATE request_ids SET last=last+1 RETURNING last",

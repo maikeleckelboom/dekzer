@@ -16,7 +16,7 @@ fn limits(storage_bytes: u64) -> Limits {
 }
 
 fn payload_bytes(profile: &Path) -> Result<u64> {
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     let bytes: i64 = db.query_row(
         "SELECT coalesce((SELECT sum(length(data)) FROM stem_chunks),0)
               + coalesce((SELECT sum(length(data)) FROM artifacts),0)",
