@@ -5,9 +5,9 @@ use crate::theme::Materials;
 use crate::{
     overview::{StripFrame, StripSurface, Surface},
     queue::OccurrenceId,
-    timeline::{Overview, Source},
 };
 use gpui_kit::component::menu::ContextMenuExt;
+use library_core::timeline::{Overview, Source};
 use std::time::Instant;
 use std::{cell::RefCell, collections::BTreeMap};
 use waveform::{EvidencePage as Page, Role as WaveRole};
@@ -240,7 +240,7 @@ impl Player {
         frames
     }
 
-    fn program_tracks(&self) -> Option<crate::library::TrackList> {
+    fn program_tracks(&self) -> Option<library_core::library::TrackList> {
         let p = self.program.as_ref().filter(|_| self.disc_view())?;
         Some(p.segments.iter().map(|s| s.track.clone()).collect())
     }
@@ -1217,7 +1217,7 @@ impl Player {
 /// What the overview draws of `segment`, composed on the transport's
 /// surface so the timeline is part of the bar rather than a plate in it.
 fn strip_surface(
-    segment: &crate::timeline::Segment,
+    segment: &library_core::timeline::Segment,
     viewport: waveform::Viewport,
     zoomed: bool,
     m: &crate::theme::Materials,

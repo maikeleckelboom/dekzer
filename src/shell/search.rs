@@ -2,11 +2,11 @@
 //! come from an explicit open or play action.
 use super::*;
 use crate::browser::Location;
-use crate::store::{
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use library_core::store::{
     Ticket,
     search::{Hit, Matches, Target},
 };
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 const PREVIEW: usize = 5;
 /// The status while a search runs, shown as an indicator.
@@ -395,7 +395,8 @@ impl LibrarySearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use crate::{artwork::identity, store::Subject};
+        use crate::artwork::identity;
+        use library_core::store::Subject;
         let m = *materials(cx);
         let group = hit.target.group();
         let header = self.full_results()

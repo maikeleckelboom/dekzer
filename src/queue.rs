@@ -4,27 +4,27 @@
 //! The queue holds its own copies of the tracks. Browsing, sorting a table or
 //! editing a folder never changes it, and changing the queue never changes an
 //! album or a playlist. A CUE chapter is an entry like any other file.
-use crate::library::{DiscContext, Track};
-use crate::store::{EntryId, PlaylistId, PlaylistOccurrence};
+use library_core::library::{DiscContext, Track};
+use library_core::store::{EntryId, PlaylistId, PlaylistOccurrence};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// An ordered activation or selection. Playlist keys travel alongside the
 /// tracks so library recordings keep their own identity.
 pub struct Selection {
-    pub tracks: crate::library::TrackList,
+    pub tracks: library_core::library::TrackList,
     pub source: Option<String>,
     playlist: Option<(PlaylistId, Vec<EntryId>)>,
 }
 
 impl Selection {
     pub fn from_rows(
-        scope: crate::store::Scope,
-        rows: impl IntoIterator<Item = crate::store::Row>,
+        scope: library_core::store::Scope,
+        rows: impl IntoIterator<Item = library_core::store::Row>,
     ) -> Self {
         let mut tracks = Vec::new();
         let mut playlist = match scope {
-            crate::store::Scope::Playlist(id) => Some((id, Vec::new())),
+            library_core::store::Scope::Playlist(id) => Some((id, Vec::new())),
             _ => None,
         };
         for row in rows {
@@ -37,7 +37,7 @@ impl Selection {
     }
 
     pub fn from_indexed(
-        tracks: crate::library::TrackList,
+        tracks: library_core::library::TrackList,
         playlist: Option<(PlaylistId, Vec<EntryId>)>,
     ) -> Self {
         assert!(
@@ -72,8 +72,8 @@ impl Selection {
     }
 }
 
-impl From<crate::library::TrackList> for Selection {
-    fn from(tracks: crate::library::TrackList) -> Self {
+impl From<library_core::library::TrackList> for Selection {
+    fn from(tracks: library_core::library::TrackList) -> Self {
         Self {
             tracks,
             source: None,
@@ -85,7 +85,7 @@ impl From<crate::library::TrackList> for Selection {
 #[cfg(test)]
 impl<T: Into<Arc<Track>>> FromIterator<T> for Selection {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        crate::library::TrackList::from_iter(iter.into_iter().map(Into::into)).into()
+        library_core::library::TrackList::from_iter(iter.into_iter().map(Into::into)).into()
     }
 }
 
@@ -568,9 +568,11 @@ impl Queue {
 }
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::DiscTrack;
+    use library_core::library::DiscTrack;
     use std::path::PathBuf;
 
     fn file(name: &str) -> Track {
@@ -614,9 +616,10 @@ mod tests {
     #[test]
     fn a_verified_destination_keeps_the_retired_occurrence_separate() {
         let mut program = disc(2);
-        Arc::make_mut(&mut program[1]).library_id = Some(crate::store::TrackId::from_key(22));
+        Arc::make_mut(&mut program[1]).library_id =
+            Some(library_core::store::TrackId::from_key(22));
         let mut retired = (*program[1]).clone();
-        retired.library_id = Some(crate::store::TrackId::from_key(17));
+        retired.library_id = Some(library_core::store::TrackId::from_key(17));
         let mut queue = Queue::default();
         queue.replace(
             [program[0].clone(), Arc::new(retired)]
@@ -628,7 +631,7 @@ mod tests {
         let at = queue.program_destination(&program, 1).unwrap();
         assert_eq!(
             queue.entries[at].track.library_id,
-            Some(crate::store::TrackId::from_key(22))
+            Some(library_core::store::TrackId::from_key(22))
         );
         assert_eq!(queue.entries[2], previous);
     }
@@ -736,10 +739,8 @@ mod tests {
 
     #[test]
     fn queue_edit_preserves_progression_and_refuses_a_consumed_occurrence() {
-        use crate::{
-            queue_edits::QueueChange,
-            store::Direction::{Redo, Undo},
-        };
+        use crate::queue_edits::QueueChange;
+        use library_core::store::Direction::{Redo, Undo};
         let mut q = Queue::default();
         q.replace(
             [file("one"), file("two"), file("three")]

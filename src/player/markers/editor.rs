@@ -86,7 +86,8 @@ fn time_frame(text: &str, frames: &Range<usize>, rate: u32) -> Option<usize> {
     let offset = (u128::from(time) * u128::from(rate) + 500) / 1000;
     let length = frames.len();
     // A final sub-millisecond interval can display the rounded duration.
-    if time > (crate::timeline::frame_time(length, rate).saturating_add(500_000) / 1_000_000) {
+    if time > (library_core::timeline::frame_time(length, rate).saturating_add(500_000) / 1_000_000)
+    {
         return None;
     }
     Some(frames.start + usize::try_from(offset).ok()?.min(length.checked_sub(1)?))
@@ -105,7 +106,7 @@ enum SaveState {
 }
 
 pub(super) struct Form {
-    segment: crate::timeline::Segment,
+    segment: library_core::timeline::Segment,
     program_label: Option<&'static str>,
     time: Entity<InputState>,
     position: Option<usize>,
@@ -358,7 +359,7 @@ impl Render for Form {
         let can_sample = self.playhead(cx).is_some();
         let selected = self.color.read(cx).value();
         let mut swatches = h_flex().gap(px(2.));
-        for &(name, color) in crate::store::markers::CUE_COLORS {
+        for &(name, color) in library_core::store::markers::CUE_COLORS {
             let input = self.color.clone();
             let hex = format!("#{color:06X}");
             let chosen = selected.eq_ignore_ascii_case(&hex);
@@ -656,7 +657,7 @@ mod tests {
             assert_eq!(time_frame(text, &range, 44_100), None);
         }
         assert_eq!(
-            timestamp(crate::timeline::frame_time(544_415, 44_100)),
+            timestamp(library_core::timeline::frame_time(544_415, 44_100)),
             "0:12.345"
         );
     }

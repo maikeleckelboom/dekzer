@@ -3,10 +3,8 @@
 //! Each active program source receives an engine `SourceKey`. Verified audio
 //! revisions guard detail across worker bursts. Generation changes retire old
 //! evidence and fence in-flight reads.
-use crate::{
-    timeline::Source,
-    waveform_source::{self, Evidence as RequestEvidence, Reader},
-};
+use crate::waveform_source::{self, Evidence as RequestEvidence, Reader};
+use library_core::timeline::Source;
 #[cfg(test)]
 use std::ops::Range;
 use std::{
@@ -545,7 +543,7 @@ impl Drop for View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::Revision;
+    use library_core::cache::Revision;
 
     fn source(path: PathBuf, contents: &[u8]) -> Arc<Source> {
         std::fs::write(&path, contents).unwrap();
@@ -592,7 +590,8 @@ mod tests {
                 .set_modified(modified)
                 .unwrap();
         };
-        let describe = || Arc::new(crate::timeline::describe(&path, None, None, &|| true).unwrap());
+        let describe =
+            || Arc::new(library_core::timeline::describe(&path, None, None, &|| true).unwrap());
         let original = describe();
         let shared = Arc::new(Mutex::new(Store::default()));
         let (wake, _) = mpsc::sync_channel(1);

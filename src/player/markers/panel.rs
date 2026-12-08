@@ -6,7 +6,6 @@ use super::{
     editor::{Form, action_button, timestamp},
     *,
 };
-use crate::store::markers::automatic_name;
 use crate::{
     panels::{Instances, Panel, PanelContent, PanelRequest, PanelType, header},
     theme::{Materials, materials, size},
@@ -19,6 +18,7 @@ use gpui_kit::component::{
     menu::ContextMenuExt,
     v_flex,
 };
+use library_core::store::markers::automatic_name;
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 pub(crate) static TYPE: PanelType = PanelType {
@@ -521,7 +521,7 @@ struct Shown<'a> {
     m: &'a Materials,
     window: &'a Window,
     full: bool,
-    program: &'a crate::timeline::Program,
+    program: &'a library_core::timeline::Program,
     lit: Option<u64>,
     editing: Option<i64>,
     at: &'a Option<MarkerContext>,
@@ -1382,7 +1382,7 @@ mod tests {
         PendingChange, ProgramMarkers, ProjectedMarker, Settings, Status, automatic_name,
         bank_count, bank_label, entries, pad_time,
     };
-    use crate::store::markers::SavedMarker;
+    use library_core::store::markers::SavedMarker;
 
     fn row(segment: usize, id: i64, frame: usize, number: usize) -> ProjectedMarker {
         ProjectedMarker {

@@ -168,7 +168,8 @@ impl Preparation {
         page: &crate::collection::Page,
         name: String,
     ) -> Option<Self> {
-        use crate::{collection::Page, library::DiscId};
+        use crate::collection::Page;
+        use library_core::library::DiscId;
         let (album, release, noun) = match page {
             Page::Disc(DiscId::Library(id)) => (*id, false, "CD"),
             Page::Release(DiscId::Library(id)) => (*id, true, "Release"),

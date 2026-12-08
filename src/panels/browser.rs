@@ -394,7 +394,7 @@ fn browser_menu(
         None => "Play All",
     };
     let menu = menu.when_some(playing, |menu, mut entry| {
-        entry.disc_context = crate::library::DiscContext::Selected;
+        entry.disc_context = library_core::library::DiscContext::Selected;
         let player = player.clone();
         menu.item(
             PopupMenuItem::new("Continue This CD").on_click(move |_, _, cx| {
@@ -1173,14 +1173,12 @@ impl Browser {
     /// row, as the table shows it. The identity opens its editor.
     fn playlist_header(
         &self,
-        id: crate::store::PlaylistId,
+        id: library_core::store::PlaylistId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::{
-            artwork::identity::{self, Editor},
-            store::Subject,
-        };
+        use crate::artwork::identity::{self, Editor};
+        use library_core::store::Subject;
         let playlist = self.catalog.read(cx).playlist(id)?.clone();
         let m = *materials(cx);
         let compact = self.compact_playlist_header;
@@ -1340,7 +1338,7 @@ impl Browser {
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
             && (matches!(delegate.folder_page, Some(crate::collection::Page::Disc(_)))
-                || matches!(self.scope(), Some(crate::store::Scope::Album(_))))
+                || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
         {
             crate::artwork::cover::View::Disc
         } else {
@@ -1381,7 +1379,7 @@ impl Browser {
             };
         holds.push(format);
         if let Some(bytes) = bytes {
-            holds.push(crate::library::byte_size(bytes));
+            holds.push(library_core::library::byte_size(bytes));
         }
         let page = self.program_page()?;
         let is_release = matches!(page, crate::collection::Page::Release(_));

@@ -33,7 +33,7 @@ pub(crate) struct Route {
 #[derive(Clone, Debug, Hash, Serialize, Deserialize)]
 pub(crate) enum ShelfOrigin {
     Releases,
-    Artist(crate::store::ArtistId, String),
+    Artist(library_core::store::ArtistId, String),
 }
 
 impl ShelfOrigin {
@@ -127,7 +127,7 @@ impl Route {
                 _ => false,
             }
             && match (&self.location, &other.location) {
-                (Location::Folder(a), Location::Folder(b)) => crate::store::same_path(a, b),
+                (Location::Folder(a), Location::Folder(b)) => library_core::store::same_path(a, b),
                 (
                     Location::Album {
                         root: ar, id: a, ..
@@ -164,7 +164,7 @@ impl Route {
         let mut hash = DefaultHasher::new();
         std::mem::discriminant(&self.location).hash(&mut hash);
         match &self.location {
-            Location::Folder(path) => crate::store::path_key(path).hash(&mut hash),
+            Location::Folder(path) => library_core::store::path_key(path).hash(&mut hash),
             Location::Library(root) => root.hash(&mut hash),
             Location::Artwork { root, release } => {
                 root.hash(&mut hash);
@@ -183,9 +183,9 @@ impl Route {
             let (Page::Disc(id) | Page::Release(id)) = page;
             std::mem::discriminant(id).hash(&mut hash);
             match id {
-                DiscId::Cue(path) => crate::store::path_key(path).hash(&mut hash),
+                DiscId::Cue(path) => library_core::store::path_key(path).hash(&mut hash),
                 DiscId::Album(path, title, number) => {
-                    crate::store::path_key(path).hash(&mut hash);
+                    library_core::store::path_key(path).hash(&mut hash);
                     title.hash(&mut hash);
                     number.hash(&mut hash);
                 }
@@ -588,7 +588,7 @@ pub(super) enum Arrival {
 struct TrackSite {
     row: Option<Arc<Track>>,
     unavailable: bool,
-    registration: Option<crate::store::query::RegisteredDisc>,
+    registration: Option<library_core::store::query::RegisteredDisc>,
     in_scope: Option<i64>,
     in_playlist: Option<i64>,
 }
@@ -784,7 +784,7 @@ impl Browser {
                 let mut visit = SavedVisit::new(route.clone(), self.prefs.mode);
                 visit.root = place;
                 if matches!(&route.location, Location::Folder(path)
-                    if self.location.is_folder() && crate::store::same_path(path, &self.path))
+                    if self.location.is_folder() && library_core::store::same_path(path, &self.path))
                 {
                     visit.subfolders = Some(self.subfolders);
                 }
@@ -818,7 +818,7 @@ impl Browser {
             Arrival::Row(key) => {
                 if self.subfolders
                     && self.page.is_some()
-                    && matches!(&visit.route.location, Location::Folder(path) if crate::store::same_path(path, &self.path))
+                    && matches!(&visit.route.location, Location::Folder(path) if library_core::store::same_path(path, &self.path))
                     && matches!(key, RowKey::Disc(_) | RowKey::Release(_))
                 {
                     visit.subfolders = Some(true);
@@ -985,7 +985,7 @@ impl Browser {
                 .unwrap_or_else(|| self.prefs.includes_subfolders(&path));
             if (self.folder_ready || self.busy)
                 && self.location.is_folder()
-                && crate::store::same_path(&self.path, &path)
+                && library_core::store::same_path(&self.path, &path)
                 && self.subfolders == recursive
                 && file.is_none()
                 && !admission_changed
@@ -1336,18 +1336,18 @@ impl Browser {
                         let sheet = self.alternate_sheet(&disc.sheet).unwrap_or(&disc.sheet);
                         (0..table.len()).find(|&i| {
                             table.track(i).is_some_and(|t| {
-                                crate::store::same_path(source, &t.source)
+                                library_core::store::same_path(source, &t.source)
                                     && t.disc.as_ref().is_some_and(|d| {
                                         (disc.number, disc.start, disc.end)
                                             == (d.number, d.start, d.end)
-                                            && crate::store::same_path(sheet, &d.sheet)
+                                            && library_core::store::same_path(sheet, &d.sheet)
                                     })
                             })
                         })
                     }
                     RowKey::Track(source, None) => (0..table.len()).find(|&i| {
                         table.track(i).is_some_and(|t| {
-                            t.disc.is_none() && crate::store::same_path(source, &t.source)
+                            t.disc.is_none() && library_core::store::same_path(source, &t.source)
                         })
                     }),
                     RowKey::Disc(id) | RowKey::Release(id) => table.child_position(key, id),
@@ -1454,7 +1454,7 @@ impl Browser {
 
     pub fn show_search_track(
         &mut self,
-        id: crate::store::TrackId,
+        id: library_core::store::TrackId,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1487,7 +1487,7 @@ impl Browser {
 
     pub(crate) fn reveal_recording(
         &mut self,
-        id: crate::store::TrackId,
+        id: library_core::store::TrackId,
         router: &Entity<Router>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -1497,7 +1497,7 @@ impl Browser {
 
     pub(crate) fn reveal_track(
         &mut self,
-        id: crate::store::TrackId,
+        id: library_core::store::TrackId,
         expected_catalog: Option<[u8; 16]>,
         router: &Entity<Router>,
         w: &mut Window,
@@ -1515,7 +1515,7 @@ impl Browser {
                     "The track belongs to a different Library"
                 );
             }
-            let mut files = crate::store::DetachedFiles::default();
+            let mut files = library_core::store::DetachedFiles::default();
             Ok(s.rows(Scope::Library(None), &[id.get()])?
                 .pop()
                 .filter(|row| {
@@ -1586,11 +1586,10 @@ impl Browser {
             && self.location.is_folder()
             && !on_shelf
             && !self.listing_tree()
-            && let Some(key) = self
-                .table
-                .read(cx)
-                .delegate()
-                .track_key(&track, track.library_id.map(crate::store::TrackId::get))
+            && let Some(key) = self.table.read(cx).delegate().track_key(
+                &track,
+                track.library_id.map(library_core::store::TrackId::get),
+            )
         {
             self.reveal_row(self.route(), key, ViewMode::Tracks, w, cx);
             return;
@@ -1605,7 +1604,7 @@ impl Browser {
             store.query(&self.intent, request, move |s| {
                 let id = match track.library_id {
                     Some(id) => Some(id),
-                    None => s.find(&crate::store::Locator::of(&track))?,
+                    None => s.find(&library_core::store::Locator::of(&track))?,
                 };
                 let Some(id) = id else {
                     return Ok(TrackSite::default());
@@ -1642,7 +1641,7 @@ impl Browser {
             };
             let result = match result {
                 Err(error)
-                    if !crate::store::is_canceled(&error)
+                    if !library_core::store::is_canceled(&error)
                         && matches!(dest, Destination::Current(_) | Destination::Files) =>
                 {
                     Ok(TrackSite::default())
@@ -1718,7 +1717,7 @@ impl Browser {
                         w.push_notification("The track’s media source is unavailable.", cx)
                     }
                     Ok(site) => b.arrive_recording(track, context, dest, site, w, cx),
-                    Err(err) if !crate::store::is_canceled(&err) => {
+                    Err(err) if !library_core::store::is_canceled(&err) => {
                         w.push_notification(err.to_string(), cx)
                     }
                     Err(_) => {}
@@ -1781,7 +1780,7 @@ impl Browser {
                                 .is_some_and(|release| release.key.same(shown))
                     }),
                     None => {
-                        crate::store::same_path(folder, &self.path)
+                        library_core::store::same_path(folder, &self.path)
                             || (self.subfolders || mode == ViewMode::Tree)
                                 && library::within(folder, &self.path)
                     }
@@ -2003,7 +2002,7 @@ mod tests {
         Route, RowKey, SavedVisit, ShelfLink,
     };
     use crate::collection::ViewMode;
-    use crate::library::DiscTrack;
+    use library_core::library::DiscTrack;
 
     #[test]
     fn playing_release_uses_only_verified_disc_groups() {
@@ -2017,7 +2016,7 @@ mod tests {
                 "TITLE \"Volume (CD{n})\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n"
             )).unwrap();
         }
-        let playing = crate::library::browse(&root.join("CD2"))
+        let playing = library_core::library::browse(&root.join("CD2"))
             .unwrap()
             .tracks
             .remove(0);

@@ -234,7 +234,7 @@ impl SettingsView {
                         }
                         let owner = cx.weak_entity();
                         crate::editing::record(cx, "Change Close to Tray", move |dir, _, cx| {
-                            let value = if dir == crate::store::Direction::Redo {
+                            let value = if dir == library_core::store::Direction::Redo {
                                 close_to_tray
                             } else {
                                 !close_to_tray

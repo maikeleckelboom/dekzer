@@ -9,7 +9,6 @@ use crate::{
         subject,
     },
     catalog::Catalog,
-    store::{AlbumId, RootId, Ticket},
     theme::{materials, size},
 };
 use gpui_kit::{
@@ -25,6 +24,7 @@ use gpui_kit::{
     *,
 };
 use hashlink::LinkedHashMap;
+use library_core::store::{AlbumId, RootId, Ticket};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
@@ -186,7 +186,10 @@ impl ArtworkLibrary {
                     cx.background_spawn(async move {
                         let mut releases = Vec::new();
                         reader.visit_releases(&query, |disc| {
-                            anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
+                            anyhow::ensure!(
+                                ticket.is_current(generation),
+                                library_core::store::Canceled
+                            );
                             if root.is_some() && disc.root != root {
                                 return Ok(());
                             }

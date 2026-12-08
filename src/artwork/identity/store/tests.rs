@@ -1,6 +1,6 @@
 use super::{Fault, Ledger, STORED_EDGE, image_path, prepare};
 use crate::artwork::identity::model::{Choices, Identity, Symbol, Tint, default_identity};
-use crate::store::Subject;
+use library_core::store::Subject;
 use std::path::{Path, PathBuf};
 
 fn picture(dir: &Path, name: &str, w: u32, h: u32, shade: u8) -> PathBuf {
@@ -411,13 +411,13 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
     let path = dir.path().join("identities.sqlite3");
     let file = picture(dir.path(), "cover.png", 9, 9, 40);
     let mut ledger = open(dir.path());
-    ledger.session = Some(crate::store::session::Session::open(&path)?);
+    ledger.session = Some(library_core::store::session::Session::open(&path)?);
     let subject = Subject::Playlist(3);
     let (change, _) = ledger.import(subject, &prepare(&file).unwrap(), true)?;
     let name = change.after.image().unwrap().to_owned();
     let next = ledger.choose(subject, STAR, Some((&change.after, &change)), true)?;
     let mut peer = open(dir.path());
-    peer.session = Some(crate::store::session::Session::open(&path)?);
+    peer.session = Some(library_core::store::session::Session::open(&path)?);
     choices(&mut peer);
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
     ledger.choose(

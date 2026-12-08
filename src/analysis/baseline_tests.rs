@@ -46,7 +46,7 @@ fn timeline_waveform_baseline() {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
     {
-        let mut tracks = crate::cue::read(&source).unwrap();
+        let mut tracks = library_core::cue::read(&source).unwrap();
         let count = tracks.len();
         (tracks.remove(count / 2), count)
     } else {
@@ -55,9 +55,9 @@ fn timeline_waveform_baseline() {
     let track = Arc::new(track);
     let temp = tempfile::tempdir().unwrap();
     let host = AnalysisHost::new(temp.path().to_owned());
-    let mut store = crate::store::Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store = library_core::store::Store::open(&temp.path().join("library.sqlite3")).unwrap();
     let root = store.add_root(track.source.parent().unwrap()).unwrap();
-    crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+    library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
     let coordinator = host.coordinator().unwrap();
     let artifacts = rusqlite::Connection::open(temp.path().join("analysis.sqlite3")).unwrap();
     let mut cold_geometry = None;
@@ -170,7 +170,7 @@ fn timeline_waveform_baseline() {
         println!(
             "{kind},{},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{:016x}",
             shapes.len(),
-            program.duration as f64 / crate::timeline::SECOND as f64,
+            program.duration as f64 / library_core::timeline::SECOND as f64,
             ms(first.unwrap()),
             ms(full_overview.unwrap()),
             detail_time

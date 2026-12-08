@@ -72,7 +72,8 @@ impl Entry {
     }
     fn duration(&self) -> Option<String> {
         let disc = self.disc.as_ref()?;
-        (disc.is_complete() && disc.duration() > 0.).then(|| crate::library::clock(disc.duration()))
+        (disc.is_complete() && disc.duration() > 0.)
+            .then(|| library_core::library::clock(disc.duration()))
     }
 }
 

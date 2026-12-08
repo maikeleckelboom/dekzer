@@ -1,7 +1,7 @@
 //! Headless analysis controls. This path runs before GPUI or the audio device starts.
-use crate::store::analysis_requests;
 use analysis_core::{AnalysisReader, Control, ENGINES, Output, RequestId, Scope};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::analysis_requests;
 use serde::Serialize;
 use std::{
     ffi::OsString,
@@ -266,3 +266,6 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         _ => bail!("Invalid analysis command\n{USAGE}"),
     }
 }
+
+#[cfg(test)]
+mod tests;

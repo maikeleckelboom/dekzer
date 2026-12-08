@@ -6,12 +6,10 @@ use super::{
     edition::Edition,
     gallery::{DeliveryKind, Gallery},
 };
-use crate::{
-    library::Track,
-    release::artwork::Scope,
-    store::{AlbumId, Store, artwork_edits::OwnerKind},
-};
+use crate::release::artwork::Scope;
 use anyhow::{Context, Result, bail, ensure};
+use library_core::library::Track;
+use library_core::store::{AlbumId, Store, artwork_edits::OwnerKind};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -134,8 +132,11 @@ fn with_embedded(
     selected: Option<&Path>,
     active: &dyn Fn() -> bool,
 ) -> Result<Gallery> {
-    let selected =
-        selected.and_then(|path| crate::store::PictureLocator::parse(path).ok().flatten());
+    let selected = selected.and_then(|path| {
+        library_core::store::PictureLocator::parse(path)
+            .ok()
+            .flatten()
+    });
     let file = selected
         .filter(|p| gallery.picture_files().any(|f| f.id == Some(p.file)))
         .map(|p| p.file)

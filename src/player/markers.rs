@@ -3,11 +3,6 @@ use super::{Player, PlayerEvent};
 use crate::{
     audio::{Commands, PlaybackIdentity},
     catalog::{Catalog, CatalogEvent},
-    store::{
-        Canceled, Handle, Ticket,
-        markers::{MarkerEdit, ProgramMarkers, ProjectedMarker},
-    },
-    timeline::Program,
 };
 use gpui_kit::{
     component::{
@@ -17,6 +12,11 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::{
+    Canceled, Handle, Ticket,
+    markers::{MarkerEdit, ProgramMarkers, ProjectedMarker},
+};
+use library_core::timeline::Program;
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 mod editor;
@@ -78,7 +78,7 @@ struct PendingCue {
 }
 
 struct PreparedCue {
-    row: crate::store::markers::SavedMarker,
+    row: library_core::store::markers::SavedMarker,
     seek: Box<crate::audio::ProgramSeek>,
     region: Arc<crate::audio::prepared::Region>,
 }
@@ -154,7 +154,7 @@ impl Drop for Markers {
 }
 
 enum EditOutcome {
-    Saved(Option<Arc<crate::store::markers::MarkerChange>>),
+    Saved(Option<Arc<library_core::store::markers::MarkerChange>>),
     Canceled,
 }
 
@@ -352,7 +352,7 @@ impl Player {
             let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
             move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 let mut menu = menu;
-                for &(name, color) in crate::store::markers::CUE_COLORS {
+                for &(name, color) in library_core::store::markers::CUE_COLORS {
                     let (weak, at, row) = (weak.clone(), at.clone(), row.clone());
                     menu = menu.item(
                         PopupMenuItem::element(move |_, _| {

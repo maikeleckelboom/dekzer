@@ -16,7 +16,6 @@ use crate::{
     catalog::Catalog,
     folders::{ExpansionChanged, Folders},
     places::{Known, Origin, Places, PlacesState},
-    store::same_path,
     theme::materials,
 };
 use gpui_kit::{
@@ -32,6 +31,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::same_path;
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub static TYPE: PanelType = PanelType {
@@ -473,7 +473,7 @@ impl FilesPanel {
             let available = place.is_none_or(|i| places[i].available);
             let label: SharedString = match place {
                 Some(i) => places[i].name.clone(),
-                None if temporary => crate::library::display_name(&root).into(),
+                None if temporary => library_core::library::display_name(&root).into(),
                 None => entry.item().label.clone(),
             };
             let icon = match place {

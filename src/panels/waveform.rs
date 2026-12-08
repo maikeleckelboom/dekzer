@@ -6,7 +6,6 @@ use crate::{
     overview::{self, Surface, Texture, Viewport},
     player::{Player, PlayerEvent, WaveTrack, markers::CueStyle},
     theme::materials,
-    timeline::Source,
     waveform_detail::{Coverage, View},
 };
 use gpui_kit::{
@@ -19,6 +18,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::timeline::Source;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -551,7 +551,7 @@ impl Waveform {
         &self,
         pointer: Point<Pixels>,
         cx: &App,
-    ) -> Option<crate::store::markers::ProjectedMarker> {
+    ) -> Option<library_core::store::markers::ProjectedMarker> {
         let displayed = self.displayed.borrow();
         let shown = displayed.as_ref()?;
         let p = self.player.read(cx);

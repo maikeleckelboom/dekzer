@@ -6,11 +6,8 @@ mod tree;
 use crate::{
     catalog::{Catalog, CatalogEvent},
     collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
-    discovery::Scanner,
     folders::{Folders, TreeReveal},
-    library::{self, DiscId, Track, TrackList},
     player::{Player, PlayerEvent},
-    store::{PlaylistId, RootId, Scope, Term, Ticket},
     table::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,
@@ -26,6 +23,9 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::discovery::Scanner;
+use library_core::library::{self, DiscId, Track, TrackList};
+use library_core::store::{PlaylistId, RootId, Scope, Term, Ticket};
 pub use navigation::continue_cd;
 use navigation::{Arrival, History, Pending};
 pub(crate) use navigation::{Route, SavedVisit};
@@ -54,13 +54,13 @@ pub enum Location {
     Library(Option<RootId>),
     Album {
         root: Option<RootId>,
-        id: crate::store::AlbumId,
+        id: library_core::store::AlbumId,
         title: String,
     },
     /// Every disc of an indexed release, identified by its first disc.
     Release {
         root: Option<RootId>,
-        id: crate::store::AlbumId,
+        id: library_core::store::AlbumId,
         title: String,
     },
     Liked,
@@ -72,12 +72,12 @@ pub enum Location {
     Artists,
     /// One artist: the tracks it performs and the releases it appears on.
     Artist {
-        id: crate::store::ArtistId,
+        id: library_core::store::ArtistId,
         name: String,
     },
     Artwork {
         root: Option<RootId>,
-        release: Option<(crate::store::AlbumId, String)>,
+        release: Option<(library_core::store::AlbumId, String)>,
     },
     /// Every release of the library.
     Releases,
@@ -146,11 +146,11 @@ pub enum Reveal {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Destination {
-    Current(Option<crate::store::PlaylistOccurrence>),
+    Current(Option<library_core::store::PlaylistOccurrence>),
     Release,
     Library,
     Files,
-    Playlist(crate::store::PlaylistOccurrence),
+    Playlist(library_core::store::PlaylistOccurrence),
 }
 
 pub struct ViewChanged;
@@ -487,8 +487,9 @@ impl Browser {
                 CatalogEvent::SourcesMoved(folders) => {
                     if b.location.is_folder()
                         && folders.iter().any(|folder| {
-                            crate::store::path_key(folder) == crate::store::path_key(&b.path)
-                                || b.subfolders && crate::library::within(folder, &b.path)
+                            library_core::store::path_key(folder)
+                                == library_core::store::path_key(&b.path)
+                                || b.subfolders && library_core::library::within(folder, &b.path)
                         })
                     {
                         b.reload(window, cx);
@@ -1400,7 +1401,7 @@ impl Browser {
                             cx.notify();
                         });
                     }
-                    Err(err) if crate::store::is_canceled(&err) => return,
+                    Err(err) if library_core::store::is_canceled(&err) => return,
                     Err(err) => {
                         b.notice = Some(format!("{err:#}"));
                         b.set_shelf(Vec::new(), label, cx);
@@ -1543,7 +1544,7 @@ impl Browser {
                         let mut duration = Some(0.);
                         for album in albums {
                             if !ticket.is_current(generation) {
-                                return Err(crate::store::Canceled.into());
+                                return Err(library_core::store::Canceled.into());
                             }
                             count += album.count;
                             duration = duration
@@ -1565,7 +1566,7 @@ impl Browser {
                 b.shelf_loading = false;
                 let (rows, count, duration) = match result {
                     Ok(shelf) => shelf,
-                    Err(e) if crate::store::is_canceled(&e) => return,
+                    Err(e) if library_core::store::is_canceled(&e) => return,
                     Err(e) => {
                         b.notice = Some(format!("{e:#}"));
                         (Vec::new(), 0, None)
@@ -1926,7 +1927,7 @@ impl Browser {
                 self.equivalent_sheets
                     .iter()
                     .find_map(|(alias, canonical)| {
-                        crate::store::same_path(alias, sheet).then_some(canonical)
+                        library_core::store::same_path(alias, sheet).then_some(canonical)
                     })
             })
             .map(PathBuf::as_path)
@@ -1938,10 +1939,10 @@ impl Browser {
             .find(|t| match request {
                 Reveal::Select(path) | Reveal::Play(path, _) => {
                     let path = self.alternate_sheet(path).unwrap_or(path);
-                    crate::store::same_path(&t.source, path)
+                    library_core::store::same_path(&t.source, path)
                         || t.disc
                             .as_ref()
-                            .is_some_and(|d| crate::store::same_path(&d.sheet, path))
+                            .is_some_and(|d| library_core::store::same_path(&d.sheet, path))
                 }
             })
             .cloned();

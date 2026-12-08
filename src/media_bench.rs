@@ -1,5 +1,6 @@
 //! Worker timings on an explicitly supplied, generated local fixture.
-use crate::{library::Track, playback_reader::PlaybackReader};
+use library_core::library::Track;
+use library_core::playback_reader::PlaybackReader;
 use std::{hint::black_box, path::PathBuf, time::Instant};
 
 #[derive(Default, Debug)]
@@ -117,7 +118,7 @@ fn mixed_file_metadata() {
         let mut track = Track::file(path.clone());
         assert!(matches!(
             track.read_tags_while(&|| true).unwrap(),
-            crate::library::TagRead::Complete
+            library_core::library::TagRead::Complete
         ));
         assert!(track.duration.unwrap() > 1.);
         black_box(track);
@@ -127,12 +128,12 @@ fn mixed_file_metadata() {
         files.len(),
         headers.elapsed().as_micros()
     );
-    let cache = crate::cache::Cache::open(temp.path()).unwrap();
+    let cache = library_core::cache::Cache::open(temp.path()).unwrap();
     for warm in [false, true] {
         let start = Instant::now();
         let mut hits = 0;
         for path in &files {
-            let revision = crate::cache::Revision::read(path).unwrap();
+            let revision = library_core::cache::Revision::read(path).unwrap();
             let track = if let Some(track) = cache.tags(path, &revision.stamp) {
                 hits += 1;
                 track
@@ -141,7 +142,7 @@ fn mixed_file_metadata() {
                 assert!(
                     matches!(
                         track.read_tags_while(&|| true).unwrap(),
-                        crate::library::TagRead::Complete
+                        library_core::library::TagRead::Complete
                     ),
                     "{}",
                     path.display()

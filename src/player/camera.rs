@@ -79,7 +79,7 @@ impl Camera {
 
     pub fn chapter(
         self,
-        segment: &crate::timeline::Segment,
+        segment: &library_core::timeline::Segment,
         disc_duration: Option<u64>,
     ) -> Option<(f64, f64, Viewport)> {
         let (first, span) = disc_duration.map_or((0., 1.), |duration| {

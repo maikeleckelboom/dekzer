@@ -119,7 +119,7 @@ fn explicit_drop_navigation_and_restart() {
                         browser.update(cx, |b, cx| {
                             b.locate(
                                 track,
-                                crate::library::DiscContext::Inferred,
+                                library_core::library::DiscContext::Inferred,
                                 crate::browser::Destination::Files,
                                 w,
                                 cx,

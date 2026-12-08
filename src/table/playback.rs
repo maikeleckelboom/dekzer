@@ -269,8 +269,8 @@ impl MusicTable {
             let command = cx
                 .background_spawn(async move {
                     let cache = crate::profile::directory()
-                        .and_then(|p| crate::cache::Cache::open(&p.join("Cache")).ok());
-                    let raw = crate::discovery::folder_tracks(
+                        .and_then(|p| library_core::cache::Cache::open(&p.join("Cache")).ok());
+                    let raw = library_core::discovery::folder_tracks(
                         &path,
                         recursive,
                         explicit.as_deref(),

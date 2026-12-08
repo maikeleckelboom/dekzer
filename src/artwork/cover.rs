@@ -2,16 +2,14 @@
 //! visible group and listing. Embedded pictures use the same plan, with their
 //! own bounded thumbnail request only if the owner choices do not resolve.
 use super::{DECODERS, ThumbnailSource, inspection, inventory, picture};
-use crate::{
-    library::Track,
-    release::artwork::{self, Budget, Owner, Role, Scope},
-    store::{
-        AlbumId, Store, TrackLookup,
-        artwork_edits::{Binding, Edit, OwnerKind, hex},
-    },
-};
+use crate::release::artwork::{self, Budget, Owner, Role, Scope};
 use anyhow::Result;
 use gpui_kit::Asset;
+use library_core::library::Track;
+use library_core::store::{
+    AlbumId, Store, TrackLookup,
+    artwork_edits::{Binding, Edit, OwnerKind, hex},
+};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -82,30 +80,35 @@ impl CoverPin {
         self.binding.kind
     }
 
-    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<crate::store::VerifiedImage> {
+    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<library_core::store::VerifiedImage> {
         let store = Store::open_inventory_reader(&self.database)?;
         anyhow::ensure!(self.current(&store)?, "Cover owner changed");
-        let source = if let Some(locator) = crate::store::PictureLocator::parse(&self.location)? {
-            let path = self
-                .picture_source
-                .as_ref()
-                .ok_or(crate::store::artwork_edits::PinState::Unavailable)?;
-            let image =
-                crate::store::VerifiedImage::embedded_while(path, &locator, &self.digest, active)?;
-            store.check_picture_source(
-                self.member,
-                self.binding.kind,
-                locator.file,
-                image.source(),
-            )?;
-            image
-        } else {
-            crate::store::VerifiedImage::external(inspection::open_scoped_while(
-                &self.root,
-                &self.location,
-                active,
-            )?)
-        };
+        let source =
+            if let Some(locator) = library_core::store::PictureLocator::parse(&self.location)? {
+                let path = self
+                    .picture_source
+                    .as_ref()
+                    .ok_or(library_core::store::artwork_edits::PinState::Unavailable)?;
+                let image = library_core::store::VerifiedImage::embedded_while(
+                    path,
+                    &locator,
+                    &self.digest,
+                    active,
+                )?;
+                store.check_picture_source(
+                    self.member,
+                    self.binding.kind,
+                    locator.file,
+                    image.source(),
+                )?;
+                image
+            } else {
+                library_core::store::VerifiedImage::external(inspection::open_scoped_while(
+                    &self.root,
+                    &self.location,
+                    active,
+                )?)
+            };
         anyhow::ensure!(
             hex(source.digest()) == self.digest && active(),
             "Cover content changed"
@@ -117,7 +120,7 @@ impl CoverPin {
         &self,
         edge: u32,
         active: &dyn Fn() -> bool,
-        cache: Option<&mut crate::cache::Cache>,
+        cache: Option<&mut library_core::cache::Cache>,
     ) -> Option<image::DynamicImage> {
         let image = picture::thumbnail(&self.open(active).ok()?, edge, active, cache)?;
         let store = Store::open_inventory_reader(&self.database).ok()?;
@@ -222,16 +225,16 @@ impl Plan {
     }
 
     pub fn embedded(&self, path: &Path, revision: u64) -> ThumbnailSource {
-        let roles =
-            self.picture_roles
-                .iter()
-                .filter(|role| {
-                    role.pin.picture_source.as_deref().is_some_and(|source| {
-                        source == path || crate::store::same_path(source, path)
-                    })
+        let roles = self
+            .picture_roles
+            .iter()
+            .filter(|role| {
+                role.pin.picture_source.as_deref().is_some_and(|source| {
+                    source == path || library_core::store::same_path(source, path)
                 })
-                .cloned()
-                .collect();
+            })
+            .cloned()
+            .collect();
         ThumbnailSource::embedded(path.to_owned(), revision, roles)
     }
 }
@@ -271,7 +274,7 @@ struct IndexedCovers<'a> {
 
 impl IndexedCovers<'_> {
     fn pin(&self, binding: &Binding, edit: &Edit) -> Option<CoverPin> {
-        let picture_source = match crate::store::PictureLocator::parse(&edit.path).ok()? {
+        let picture_source = match library_core::store::PictureLocator::parse(&edit.path).ok()? {
             Some(picture) => Some(
                 self.store
                     .picture_source(self.member, binding.kind, picture.file)
@@ -374,7 +377,7 @@ impl IndexedCovers<'_> {
             .iter()
             .filter_map(|edit| {
                 let role = edit.role.as_ref()?;
-                crate::store::PictureLocator::parse(&edit.path).ok()??;
+                library_core::store::PictureLocator::parse(&edit.path).ok()??;
                 Some(PictureRole {
                     pin: self.pin(binding, edit)?,
                     front: *role == Role::FrontCover,
@@ -404,7 +407,7 @@ pub(super) fn album_plan(
         .filter(|track| track.album_root.is_none())
     {
         let row = store
-            .rows(crate::store::Scope::Library(None), &[track.id.get()])?
+            .rows(library_core::store::Scope::Library(None), &[track.id.get()])?
             .pop();
         snapshot.commit()?;
         return Ok(row.map_or_else(Plan::default, |row| {
@@ -547,7 +550,7 @@ pub(super) fn playing_plan(
         Some(id) => {
             let row = store
                 .as_ref()?
-                .rows(crate::store::Scope::Library(None), &[id.get()])
+                .rows(library_core::store::Scope::Library(None), &[id.get()])
                 .ok()?
                 .pop()?;
             if !row.available {

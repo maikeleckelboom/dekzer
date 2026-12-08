@@ -2,12 +2,9 @@ use crate::{
     analysis::{Analysis, Shape, Update},
     artwork,
     audio::{Command, Status, Transport},
-    library::{DiscContext, clock},
     playback_indicator::{Playback, PlaybackIndicator},
     queue::{Queue, Repeat},
-    store::PlaylistOccurrence,
     theme::materials,
-    timeline::{Program, SECOND, Segment},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -22,6 +19,9 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::library::{DiscContext, clock};
+use library_core::store::PlaylistOccurrence;
+use library_core::timeline::{Program, SECOND, Segment};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
@@ -171,7 +171,7 @@ pub fn preferences(player: &Entity<Player>, registry: &mut crate::settings::Regi
 
 pub enum PlayerEvent {
     Locate(
-        Arc<crate::library::Track>,
+        Arc<library_core::library::Track>,
         DiscContext,
         crate::browser::Destination,
     ),
@@ -182,7 +182,7 @@ pub enum PlayerEvent {
         full_window: bool,
     },
     /// Add the playing recording to Favorites, or remove it.
-    ToggleFavorite(Arc<crate::library::Track>),
+    ToggleFavorite(Arc<library_core::library::Track>),
     TrackChanged,
     Notice(String),
     PlaySelection,
@@ -200,7 +200,7 @@ pub enum PlayerEvent {
     EditCuePoint(
         Box<(
             markers::MarkerContext,
-            crate::store::markers::ProjectedMarker,
+            library_core::store::markers::ProjectedMarker,
         )>,
     ),
     /// Play state, position jumps or availability of Previous and Next.
@@ -213,7 +213,7 @@ impl EventEmitter<PlayerEvent> for Player {}
 pub(crate) fn reveal_items(
     mut menu: PopupMenu,
     player: &Entity<Player>,
-    track: &Arc<crate::library::Track>,
+    track: &Arc<library_core::library::Track>,
     context: DiscContext,
     occurrence: Option<PlaylistOccurrence>,
 ) -> PopupMenu {
@@ -263,7 +263,7 @@ pub struct Player {
     queue_submission: u64,
     pub spectra: crate::spectrum_worker::Hub,
     pub can_start: bool,
-    pub play_request: crate::store::Ticket,
+    pub play_request: library_core::store::Ticket,
     transport: Rc<Transport>,
     /// The master output meter in the player's master section.
     output_meter: Entity<LevelMeter>,
@@ -280,7 +280,7 @@ pub struct Player {
     seek_hover: Option<f32>,
     catalog: WeakEntity<crate::catalog::Catalog>,
     source_info: artwork::MediaInfo,
-    cover_ticket: crate::store::Ticket,
+    cover_ticket: library_core::store::Ticket,
     cover_job: Option<Task<()>>,
     cover: Option<Arc<Image>>,
     cover_bytes: Option<Arc<Vec<u8>>>,
@@ -679,7 +679,11 @@ impl Player {
         self.load_cover(self.status.track.clone(), cx);
     }
 
-    fn load_cover(&mut self, track: Option<Arc<crate::library::Track>>, cx: &mut Context<Self>) {
+    fn load_cover(
+        &mut self,
+        track: Option<Arc<library_core::library::Track>>,
+        cx: &mut Context<Self>,
+    ) {
         let generation = self.cover_ticket.next();
         self.cover_job = None;
         self.cover = None;
@@ -752,7 +756,7 @@ impl Player {
             cx.emit(PlayerEvent::QueueChanged);
         }
         let path = status.track.as_ref().map(|t| &t.source);
-        fn sheet(track: &crate::library::Track) -> Option<&std::path::Path> {
+        fn sheet(track: &library_core::library::Track) -> Option<&std::path::Path> {
             track.disc.as_ref().map(|d| d.sheet.as_path())
         }
         let owner_changed = path != self.status.track.as_ref().map(|t| &t.source)
@@ -840,7 +844,7 @@ impl Player {
                 self.analysis.focus(i);
                 if let Some((program, track)) =
                     self.program.as_mut().zip(self.status.track.as_deref())
-                    && crate::timeline::Program::bind_queue_recording(program, i, track)
+                    && library_core::timeline::Program::bind_queue_recording(program, i, track)
                 {
                     self.refresh_markers(cx);
                 }

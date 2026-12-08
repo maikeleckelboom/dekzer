@@ -3,11 +3,9 @@ use super::{
     Node, PAGE, RESIDENT_PAGES, Request, Source, Tree, TreeId, TreeRow, Want, indexed_branch,
     physical_branch,
 };
-use crate::library::Track;
-use crate::{
-    store::{Mark, Scope, Store, Ticket, index_root},
-    table::Field,
-};
+use crate::table::Field;
+use library_core::library::Track;
+use library_core::store::{Mark, Scope, Store, Ticket, index_root};
 use std::{
     collections::HashMap,
     fs,
@@ -566,12 +564,13 @@ fn folder_listing_pages_keep_their_order_and_bounded_reads() {
     let mut pages = 0;
     let files = loop {
         let page =
-            crate::library::list_page(root, after.as_ref(), 3, Some(4), None, || true).unwrap();
+            library_core::library::list_page(root, after.as_ref(), 3, Some(4), None, || true)
+                .unwrap();
         pages += 1;
         assert!(page.dirs.len() <= 3);
         dirs.extend(page.dirs);
         match (page.next_dir, page.files) {
-            (Some(next), None) => after = Some(crate::library::ListingCursor::Dirs(next)),
+            (Some(next), None) => after = Some(library_core::library::ListingCursor::Dirs(next)),
             (None, Some(files)) => break files,
             _ => panic!("A page lists subfolders or, once they end, files"),
         }
@@ -580,16 +579,16 @@ fn folder_listing_pages_keep_their_order_and_bounded_reads() {
     // Explorer order: `Folder 2` precedes `Folder 10`.
     let names: Vec<_> = dirs
         .iter()
-        .map(|d| crate::library::folder_name(d))
+        .map(|d| library_core::library::folder_name(d))
         .collect();
     assert_eq!(names.len(), 13);
     assert_eq!(names[..3], ["Folder 0", "Folder 1", "Folder 2"]);
     assert_eq!(names[12], "Folder 12");
-    let crate::library::ListedFiles::All { audio, sheets } = files else {
+    let library_core::library::ListedFiles::All { audio, sheets } = files else {
         panic!("A small folder groups all of its files");
     };
     assert_eq!((audio.len(), sheets.len()), (3, 0));
-    let canceled = crate::library::list_page(root, None, 3, Some(4), None, || false);
+    let canceled = library_core::library::list_page(root, None, 3, Some(4), None, || false);
     assert!(canceled.is_err());
 }
 
@@ -604,7 +603,7 @@ fn indexed_contents_continue_inside_a_large_loose_album() {
     let mut store = Store::open(&temp.path().join("library.sqlite3")).unwrap();
     let id = store.add_root(&root).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
-    let mut at = crate::store::query::ContentsCursor::default();
+    let mut at = library_core::store::query::ContentsCursor::default();
     let mut titles = Vec::new();
     loop {
         let page = store.tree_folder(id, &root, at, 3).unwrap();
@@ -628,7 +627,7 @@ pub(in crate::browser) fn finish_filtered_arrival(
 ) {
     use super::{Location, TreeTable, ViewMode};
     let mut track = Track::file("fixture/Needle.wav".into());
-    track.library_id = Some(crate::store::TrackId::from_key(7));
+    track.library_id = Some(library_core::store::TrackId::from_key(7));
     let target = Node::track(std::sync::Arc::new(track), None);
     let page = || Branch::page(vec![target.clone()], None);
     browser.location = Location::Library(None);
@@ -810,7 +809,7 @@ fn seed_music_browser_qualification() {
         .disc_keys(Scope::Library(Some(id)))
         .unwrap()
         .into_iter()
-        .map(crate::store::TrackId::from_key)
+        .map(library_core::store::TrackId::from_key)
         .collect();
     store.set_liked(&keys[..2], true).unwrap();
     store.set_rating(&keys[..1], 4).unwrap();
@@ -849,7 +848,7 @@ fn every_sheet_of_a_paged_folder_owns_its_recordings() {
             match &node.item {
                 Item::Disc { disc, .. } => programs.push(disc.title.clone()),
                 Item::Track { track, disc: None } => {
-                    loose.push(crate::library::name(&track.source))
+                    loose.push(library_core::library::name(&track.source))
                 }
                 _ => {}
             }
@@ -867,7 +866,7 @@ fn every_sheet_of_a_paged_folder_owns_its_recordings() {
         loose.iter().all(|name| !name.starts_with("Z Source")),
         "a recording a sheet plays was listed on its own"
     );
-    let claimed = crate::library::claimed_sources(
+    let claimed = library_core::library::claimed_sources(
         root,
         &[root.join("Z Source 002.wav"), root.join("M Take 0001.wav")],
         || true,
@@ -1037,7 +1036,7 @@ fn expansion_survives_a_restart_and_stale_results_never_reopen() {
 
 #[test]
 fn saved_exceptions_keep_unloaded_indexed_ancestors_across_subtree_commands() {
-    use crate::library::DiscId;
+    use library_core::library::DiscId;
     let collection = TreeId::Collection(7);
     let release = TreeId::Release(DiscId::Library(18));
     let disc = TreeId::Disc(DiscId::Library(19));
@@ -1135,10 +1134,8 @@ fn expanded_pages_release_empty_and_nested_branches_and_reload_backward() {
 #[test]
 #[ignore = "measures residency of 36,864 authored releases"]
 fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
-    use crate::{
-        collection::{Disc, Discs, Shelf},
-        store::{AlbumRow, query::AlbumRelease},
-    };
+    use crate::collection::{Disc, Discs, Shelf};
+    use library_core::store::{AlbumRow, query::AlbumRelease};
     use std::sync::Arc;
     fn release(i: usize) -> Node {
         let first = 2 * i as i64 + 1;
@@ -1448,7 +1445,7 @@ fn seed_music_presentation() {
         .disc_keys(Scope::Library(Some(id)))
         .unwrap()
         .into_iter()
-        .map(crate::store::TrackId::from_key)
+        .map(library_core::store::TrackId::from_key)
         .collect();
     store.set_liked(&keys[1..3], true).unwrap();
     store.set_rating(&keys[..2], 4).unwrap();

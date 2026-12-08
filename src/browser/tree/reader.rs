@@ -1,6 +1,6 @@
 //! Background reads for both browsing and identity-based reveal.
 use super::*;
-use crate::store::Handle;
+use library_core::store::Handle;
 
 pub(super) struct Reader {
     pub(super) explicit: Option<PathBuf>,
@@ -23,7 +23,7 @@ impl Reader {
         let ticket = &self.ticket;
         let generation = self.generation;
         let workers = self.workers.clone();
-        anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
+        anyhow::ensure!(ticket.is_current(generation), library_core::store::Canceled);
         match (source, self.handle.clone()) {
             (Source::Loaded(nodes), _) => Ok(Branch::slice(
                 &nodes,
@@ -58,7 +58,7 @@ impl Reader {
                         cx.background_spawn(async move {
                             let _slot = workers.acquire().await;
                             let current = || work.is_current(generation);
-                            anyhow::ensure!(current(), crate::store::Canceled);
+                            anyhow::ensure!(current(), library_core::store::Canceled);
                             // An unreadable folder still lists its
                             // indexed recordings.
                             Ok(indexed_dirs(root, &path, after.as_deref(), &current)
@@ -113,15 +113,15 @@ impl Reader {
                 };
                 cx.background_spawn(async move {
                     let _slot = workers.acquire().await;
-                    anyhow::ensure!(work.is_current(generation), crate::store::Canceled);
+                    anyhow::ensure!(work.is_current(generation), library_core::store::Canceled);
                     let cache = cache_dir
                         .as_deref()
-                        .and_then(|dir| crate::cache::Cache::open(dir).ok());
+                        .and_then(|dir| library_core::cache::Cache::open(dir).ok());
                     physical_page(
                         &path,
                         after.as_ref(),
                         PAGE,
-                        crate::library::GROUPED_FILES,
+                        library_core::library::GROUPED_FILES,
                         explicit.as_deref(),
                         cache.as_ref(),
                         &|| work.is_current(generation),

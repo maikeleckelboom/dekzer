@@ -79,7 +79,7 @@ pub(super) struct StripSurface {
 pub(super) struct StripFrame {
     pub surface: Surface,
     pub page: Arc<waveform::EvidencePage>,
-    pub source: Arc<crate::timeline::Source>,
+    pub source: Arc<library_core::timeline::Source>,
     pub generation: u64,
 }
 

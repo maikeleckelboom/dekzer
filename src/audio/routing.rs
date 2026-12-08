@@ -74,7 +74,7 @@ pub(super) struct Routing {
     jobs: Option<mpsc::SyncSender<(u64, Job)>>,
     results: mpsc::Receiver<(u64, Reply)>,
     worker: Option<std::thread::JoinHandle<()>>,
-    generation: crate::store::Ticket,
+    generation: library_core::store::Ticket,
     busy: bool,
     next_survey: Instant,
     next_attempt: Instant,
@@ -90,7 +90,7 @@ impl Routing {
     pub(super) fn spawn() -> Self {
         let (jobs, work) = mpsc::sync_channel(1);
         let (send, results) = mpsc::sync_channel(1);
-        let generation = crate::store::Ticket::default();
+        let generation = library_core::store::Ticket::default();
         let latest = generation.clone();
         let worker = std::thread::Builder::new()
             .name("dekzer-output-devices".into())
@@ -132,7 +132,7 @@ impl Routing {
     fn new(
         jobs: mpsc::SyncSender<(u64, Job)>,
         results: mpsc::Receiver<(u64, Reply)>,
-        generation: crate::store::Ticket,
+        generation: library_core::store::Ticket,
         worker: Option<std::thread::JoinHandle<()>>,
     ) -> Self {
         let now = Instant::now();

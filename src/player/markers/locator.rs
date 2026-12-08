@@ -352,7 +352,7 @@ mod tests {
         ProjectedMarker {
             segment: 0,
             time: frame as u64,
-            marker: crate::store::markers::SavedMarker::fixture(id, frame),
+            marker: library_core::store::markers::SavedMarker::fixture(id, frame),
             number: id as usize,
         }
     }

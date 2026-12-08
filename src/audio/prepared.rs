@@ -4,12 +4,7 @@
 use super::{
     CLOSED, OutputState, OutputVoice, PAUSE, RENDERING, RESUME, RenderProgress, clock, position_us,
 };
-use crate::{
-    listening,
-    store::{Ticket, markers::MarkerLease},
-    timeline::Source,
-    waveform_source::Reader,
-};
+use crate::waveform_source::Reader;
 use anyhow::{Result, ensure};
 use kira::{
     AudioManager, Frame,
@@ -17,6 +12,9 @@ use kira::{
     info::Info,
     sound::{PlaybackState, Sound, SoundData},
 };
+use library_core::listening;
+use library_core::store::{Ticket, markers::MarkerLease};
+use library_core::timeline::Source;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     convert::Infallible,
@@ -95,7 +93,7 @@ impl Region {
         source: Arc<Source>,
         frame: usize,
         lease: MarkerLease,
-        decoder: crate::playback_reader::PlaybackReader,
+        decoder: library_core::playback_reader::PlaybackReader,
         ticket: Ticket,
         generation: u64,
         pending: &dyn Fn() -> bool,

@@ -71,12 +71,12 @@ pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
 pub enum ThumbnailSource {
     File {
         path: PathBuf,
-        revision: crate::cache::Revision,
+        revision: library_core::cache::Revision,
     },
     External {
         root: PathBuf,
         location: PathBuf,
-        revision: crate::cache::Revision,
+        revision: library_core::cache::Revision,
     },
     Pinned {
         pin: Box<CoverPin>,
@@ -84,8 +84,8 @@ pub enum ThumbnailSource {
     },
     GalleryPicture {
         database: PathBuf,
-        member: crate::store::AlbumId,
-        binding: crate::store::artwork_edits::Binding,
+        member: library_core::store::AlbumId,
+        binding: library_core::store::artwork_edits::Binding,
         source: PathBuf,
         location: PathBuf,
     },
@@ -98,7 +98,7 @@ pub enum ThumbnailSource {
 
 impl ThumbnailSource {
     pub fn new(path: PathBuf) -> Option<Self> {
-        let revision = crate::cache::Revision::read(&path)?;
+        let revision = library_core::cache::Revision::read(&path)?;
         Some(Self::File { path, revision })
     }
 
@@ -131,7 +131,7 @@ impl ThumbnailSource {
     fn scoped_file(root: &Path, location: &Path) -> Option<(Self, fs::File)> {
         let path = inspection::scoped_path(root, location).ok()?;
         let file = fs::File::open(path).ok()?;
-        let revision = crate::cache::Revision::from_file(&file)?;
+        let revision = library_core::cache::Revision::from_file(&file)?;
         Some((
             Self::External {
                 root: root.into(),
@@ -161,7 +161,7 @@ impl ThumbnailSource {
         &self,
         edge: u32,
         active: &dyn Fn() -> bool,
-        cache: Option<&mut crate::cache::Cache>,
+        cache: Option<&mut library_core::cache::Cache>,
     ) -> Option<image::DynamicImage> {
         if !active() {
             return None;
@@ -169,7 +169,7 @@ impl ThumbnailSource {
         match self {
             Self::File { path, revision } => {
                 let file = fs::File::open(path).ok()?;
-                if crate::cache::Revision::from_file(&file).as_ref() != Some(revision) {
+                if library_core::cache::Revision::from_file(&file).as_ref() != Some(revision) {
                     return None;
                 }
                 count_thumbnail_decode();
@@ -180,7 +180,8 @@ impl ThumbnailSource {
                     edge,
                     active,
                 )?;
-                (crate::cache::Revision::read(path).as_ref() == Some(revision)).then_some(image)
+                (library_core::cache::Revision::read(path).as_ref() == Some(revision))
+                    .then_some(image)
             }
             Self::External {
                 root,
@@ -189,12 +190,13 @@ impl ThumbnailSource {
             } => {
                 let source = inspection::open_scoped_while(root, location, active).ok()?;
                 if source.object() != revision.object
-                    || crate::cache::Revision::read(&root.join(location)).as_ref() != Some(revision)
+                    || library_core::cache::Revision::read(&root.join(location)).as_ref()
+                        != Some(revision)
                 {
                     return None;
                 }
                 picture::thumbnail(
-                    &crate::store::VerifiedImage::external(source),
+                    &library_core::store::VerifiedImage::external(source),
                     edge,
                     active,
                     cache,
@@ -208,7 +210,7 @@ impl ThumbnailSource {
                 source,
                 location,
             } => {
-                let db = crate::store::Store::open_inventory_reader(database).ok()?;
+                let db = library_core::store::Store::open_inventory_reader(database).ok()?;
                 let current = || {
                     db.observed_artwork_binding(*member, binding.kind)
                         .ok()
@@ -219,9 +221,10 @@ impl ThumbnailSource {
                 if !current() {
                     return None;
                 }
-                let locator = crate::store::PictureLocator::parse(location).ok()??;
+                let locator = library_core::store::PictureLocator::parse(location).ok()??;
                 let image =
-                    crate::store::VerifiedImage::observed_picture(source, &locator, active).ok()?;
+                    library_core::store::VerifiedImage::observed_picture(source, &locator, active)
+                        .ok()?;
                 db.check_picture_source(*member, binding.kind, locator.file, image.source())
                     .ok()?;
                 let thumb = picture::thumbnail(&image, edge, active, cache)?;
@@ -484,7 +487,7 @@ impl Thumbnail {
             ThumbnailSource::External { .. }
             | ThumbnailSource::Pinned { .. }
             | ThumbnailSource::GalleryPicture { .. } => crate::profile::directory()
-                .and_then(|p| crate::cache::Cache::open(&p.join("Cache")).ok()),
+                .and_then(|p| library_core::cache::Cache::open(&p.join("Cache")).ok()),
             _ => None,
         };
         let image = file.render(edge, &active, cache.as_mut())?;
@@ -511,7 +514,10 @@ pub struct MediaInfo {
     pub cover: Option<Vec<u8>>,
 }
 
-pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool) -> MediaInfo {
+pub async fn for_track(
+    track: &library_core::library::Track,
+    active: impl Fn() -> bool,
+) -> MediaInfo {
     let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
     if !active() {
@@ -561,6 +567,8 @@ pub(crate) fn absent_cover(edge: f32, radius: f32, cx: &App) -> gpui_kit::Div {
         })
 }
 
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

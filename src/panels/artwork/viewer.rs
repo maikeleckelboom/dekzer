@@ -24,9 +24,9 @@ use crate::{
         subject::{self, Opened, Request, Subject},
     },
     catalog::{Catalog, CatalogEvent},
-    store::Ticket,
 };
 use gpui_kit::{component::WindowExt, prelude::*, *};
+use library_core::store::Ticket;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
@@ -373,8 +373,8 @@ impl ArtworkViewer {
 
     pub fn shows_track(
         &self,
-        track: &crate::library::Track,
-        member: Option<crate::store::AlbumId>,
+        track: &library_core::library::Track,
+        member: Option<library_core::store::AlbumId>,
     ) -> bool {
         if let Some(member) = member {
             return self.subject() == Some(&Subject::Catalog(member))
@@ -384,7 +384,7 @@ impl ArtworkViewer {
                     .is_some_and(|e| e.gallery.discs.iter().any(|d| d.member == member));
         }
         matches!(&self.request, Some(Request::Track { track: previous, .. })
-            if crate::library::DiscId::of(previous).contains(track))
+            if library_core::library::DiscId::of(previous).contains(track))
     }
 
     /// The release and image shown, to show again.
@@ -419,11 +419,15 @@ impl ArtworkViewer {
 
     /// Show the release of a playing recording. Another recording of the
     /// release shown keeps the image and every pixel on the stage.
-    pub fn follow_track(&mut self, track: Arc<crate::library::Track>, cx: &mut Context<Self>) {
+    pub fn follow_track(
+        &mut self,
+        track: Arc<library_core::library::Track>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && crate::library::DiscId::of(previous).contains(&track)
+            && library_core::library::DiscId::of(previous).contains(&track)
         {
             return;
         }
@@ -441,11 +445,15 @@ impl ArtworkViewer {
     /// Show the playing release from its first image, as following it
     /// began. The release shown travels back there with its pixels kept;
     /// another one is replaced by the playing release.
-    pub fn return_to_playing(&mut self, track: Arc<crate::library::Track>, cx: &mut Context<Self>) {
+    pub fn return_to_playing(
+        &mut self,
+        track: Arc<library_core::library::Track>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(Request::Track {
             track: previous, ..
         }) = &self.request
-            && crate::library::DiscId::of(previous).contains(&track)
+            && library_core::library::DiscId::of(previous).contains(&track)
             && self.edition.is_some()
         {
             self.travel_to_front(cx);

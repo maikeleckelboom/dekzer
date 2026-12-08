@@ -3,9 +3,9 @@
 use super::*;
 use crate::{
     ordered_result::{Snapshot, Writer},
-    store::{Store, Ticket},
     table::RowKey,
 };
+use library_core::store::{Store, Ticket};
 
 const PAGE: usize = 256;
 
@@ -28,7 +28,7 @@ impl ShelfIndex {
         let mut count = 0;
         let mut duration = (!artists).then_some(0.);
         let append = |row: Shelf| -> anyhow::Result<()> {
-            anyhow::ensure!(ticket.is_current(generation), crate::store::Canceled);
+            anyhow::ensure!(ticket.is_current(generation), library_core::store::Canceled);
             let order = sort.map_or_else(Default::default, |(field, _)| shelf_order(&row, field));
             writer.append(&row.key(), &row, order)
         };

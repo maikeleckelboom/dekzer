@@ -11,12 +11,12 @@
 //! Places reach has two entries, each opened and closed on its own.
 //! Explicit navigation opens only the ancestors needed to see a row.
 //! History, browser activation and restart retain the listener's expansion.
-use crate::library::{self, within};
 use gpui_kit::{
     component::tree::{TreeEvent, TreeItem, TreeState},
     prelude::*,
     *,
 };
+use library_core::library::{self, within};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},

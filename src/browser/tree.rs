@@ -3,15 +3,15 @@ use crate::{
     audio::Command,
     catalog::{Catalog, ListeningList},
     collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
-    library::{DiscId, Track, TrackList},
     panels::Destination,
-    store::{RootId, Scope, Ticket},
     table::{Field, RowKey, Viewport, play_library, reselect},
 };
 use gpui_kit::{
     component::table::{ColumnSort, TableState},
     *,
 };
+use library_core::library::{DiscId, Track, TrackList};
+use library_core::store::{RootId, Scope, Ticket};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -43,8 +43,8 @@ const PARALLEL_BRANCHES: usize = 4;
 const LOADED_NODE_LIMIT: usize = 32_768;
 /// What a filter keeps of a branch.
 struct Lens<'a> {
-    terms: Vec<crate::store::Term>,
-    marks: &'a dyn Fn(&Track) -> crate::store::Mark,
+    terms: Vec<library_core::store::Term>,
+    marks: &'a dyn Fn(&Track) -> library_core::store::Mark,
     descendants: Option<&'a Descendants>,
 }
 
@@ -53,10 +53,10 @@ impl<'a> Lens<'a> {
     fn new(
         query: &'a str,
         descendants: Option<&'a Descendants>,
-        marks: &'a dyn Fn(&Track) -> crate::store::Mark,
+        marks: &'a dyn Fn(&Track) -> library_core::store::Mark,
     ) -> Option<Self> {
         (!query.trim().is_empty()).then(|| Self {
-            terms: crate::store::Term::parse(query),
+            terms: library_core::store::Term::parse(query),
             marks,
             descendants: descendants.filter(|d| d.query == query),
         })
@@ -90,11 +90,11 @@ impl TreeId {
         match track.library_id {
             Some(id) => Self::IndexedTrack(id.get()),
             None => Self::File {
-                source: crate::store::path_key(&track.source),
+                source: library_core::store::path_key(&track.source),
                 chapter: track
                     .disc
                     .as_ref()
-                    .map(|d| (crate::store::path_key(&d.sheet), d.number, d.start)),
+                    .map(|d| (library_core::store::path_key(&d.sheet), d.number, d.start)),
             },
         }
     }
@@ -137,7 +137,7 @@ impl Node {
     fn folder(root: Option<RootId>, path: PathBuf) -> Self {
         Self {
             has_matching_descendant: false,
-            id: TreeId::Folder(root, crate::store::path_key(&path)),
+            id: TreeId::Folder(root, library_core::store::path_key(&path)),
             item: Item::Folder { root, path },
         }
     }
@@ -178,13 +178,13 @@ impl Node {
                 _ => String::new(),
             },
             Item::Folder { path, .. } => match field {
-                Field::Title => crate::library::folder_name(path),
+                Field::Title => library_core::library::folder_name(path),
                 Field::Path => path.display().to_string(),
                 _ => String::new(),
             },
             Item::Release { release, .. } => release.label(field),
             Item::Disc { disc, .. } => disc.label(field),
-            Item::Track { track, .. } => field.value(track, crate::store::Mark::default()),
+            Item::Track { track, .. } => field.value(track, library_core::store::Mark::default()),
         }
     }
 
@@ -212,15 +212,15 @@ impl Node {
 
     fn matches(
         &self,
-        terms: &[crate::store::Term],
-        marks: &dyn Fn(&Track) -> crate::store::Mark,
+        terms: &[library_core::store::Term],
+        marks: &dyn Fn(&Track) -> library_core::store::Mark,
     ) -> bool {
         match &self.item {
             Item::Track { track, .. } => crate::collection::matches(track, terms, || marks(track)),
             _ => {
                 let title = self.value(Field::Title).to_lowercase();
                 terms.iter().all(
-                    |term| matches!(term, crate::store::Term::Any(word) if title.contains(word)),
+                    |term| matches!(term, library_core::store::Term::Any(word) if title.contains(word)),
                 )
             }
         }
@@ -380,7 +380,7 @@ impl Node {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Cursor {
     /// A folder read from disk.
-    Listing(crate::library::ListingCursor),
+    Listing(library_core::library::ListingCursor),
     /// A collection folder: its subfolders on disk, then its catalog contents.
     Indexed(IndexedCursor),
     /// An index into a list known in full, such as a disc's tracks.
@@ -390,7 +390,7 @@ enum Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum IndexedCursor {
     Dirs(String),
-    Contents(crate::store::query::ContentsCursor),
+    Contents(library_core::store::query::ContentsCursor),
 }
 
 /// One page of a branch. A released page keeps its length and start, so
@@ -1143,7 +1143,7 @@ impl Tree {
     fn visible(
         &mut self,
         filter: &str,
-        marks: &dyn Fn(&Track) -> crate::store::Mark,
+        marks: &dyn Fn(&Track) -> library_core::store::Mark,
     ) -> Vec<TreeRow> {
         self.set_query(filter);
         self.project(Lens::new(filter, None, marks).as_ref()).rows
@@ -1346,14 +1346,14 @@ impl<'a> Projection<'a> {
 #[cfg(test)]
 fn physical_branch(
     path: &Path,
-    after: Option<&crate::library::ListingCursor>,
+    after: Option<&library_core::library::ListingCursor>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Branch> {
     physical_page(
         path,
         after,
         PAGE,
-        crate::library::GROUPED_FILES,
+        library_core::library::GROUPED_FILES,
         None,
         None,
         alive,
@@ -1362,21 +1362,29 @@ fn physical_branch(
 
 fn physical_page(
     path: &Path,
-    after: Option<&crate::library::ListingCursor>,
+    after: Option<&library_core::library::ListingCursor>,
     limit: usize,
     group_limit: usize,
     explicit: Option<&Path>,
-    cache: Option<&crate::cache::Cache>,
+    cache: Option<&library_core::cache::Cache>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Branch> {
-    let crate::discovery::FolderPage {
+    let library_core::discovery::FolderPage {
         dirs,
         tracks,
         unreadable,
         next,
         paged,
         notice,
-    } = crate::discovery::folder_page(path, after, limit, group_limit, explicit, cache, alive)?;
+    } = library_core::discovery::folder_page(
+        path,
+        after,
+        limit,
+        group_limit,
+        explicit,
+        cache,
+        alive,
+    )?;
     let programs = Discs::group(tracks.iter(), path);
     let mut nodes = dirs
         .into_iter()
@@ -1421,8 +1429,8 @@ fn indexed_dirs(
     after: Option<&str>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<(Vec<Node>, Option<Cursor>)> {
-    let after = after.map(|name| crate::library::ListingCursor::Dirs(name.to_owned()));
-    let listing = crate::library::list_page(path, after.as_ref(), PAGE, None, None, alive)?;
+    let after = after.map(|name| library_core::library::ListingCursor::Dirs(name.to_owned()));
+    let listing = library_core::library::list_page(path, after.as_ref(), PAGE, None, None, alive)?;
     Ok((
         listing
             .dirs
@@ -1439,12 +1447,12 @@ fn indexed_dirs(
 /// Returns the disc folders its releases include, which are not listed as
 /// folders.
 fn indexed_contents(
-    store: &crate::store::Store,
+    store: &library_core::store::Store,
     root: RootId,
     path: &Path,
-    at: crate::store::query::ContentsCursor,
+    at: library_core::store::query::ContentsCursor,
 ) -> anyhow::Result<(Vec<Node>, HashSet<String>, Option<Cursor>)> {
-    let crate::store::query::IndexedBranch {
+    let library_core::store::query::IndexedBranch {
         programs,
         loose,
         next,
@@ -1463,11 +1471,11 @@ fn indexed_contents(
                     release
                         .discs
                         .iter()
-                        .map(|d| crate::store::path_key(&d.folder)),
+                        .map(|d| library_core::store::path_key(&d.folder)),
                 );
                 contents.push(Node::release(release, path.to_owned()));
             }
-            Shelf::Disc(disc) if crate::store::same_path(&disc.folder, path) => {
+            Shelf::Disc(disc) if library_core::store::same_path(&disc.folder, path) => {
                 contents.push(Node::disc(disc, path.to_owned()));
             }
             _ => {}
@@ -1494,7 +1502,7 @@ fn indexed_page(
     let mut nodes: Vec<_> = dirs
         .into_iter()
         .filter(|node| match &node.item {
-            Item::Folder { path, .. } => !taken.contains(&crate::store::path_key(path)),
+            Item::Folder { path, .. } => !taken.contains(&library_core::store::path_key(path)),
             _ => true,
         })
         .collect();
@@ -1504,7 +1512,7 @@ fn indexed_page(
 
 #[cfg(test)]
 fn indexed_branch(
-    store: &crate::store::Store,
+    store: &library_core::store::Store,
     root: RootId,
     path: &Path,
 ) -> anyhow::Result<Branch> {
@@ -1868,7 +1876,7 @@ impl Browser {
         };
         let player = self.table.read(cx).delegate().player.clone();
         let program = disc.filter(|_| !single);
-        if let Some(key) = track.library_id.map(crate::store::TrackId::get) {
+        if let Some(key) = track.library_id.map(library_core::store::TrackId::get) {
             if let Some(id) = program.as_ref().and_then(|disc| disc.id.album()) {
                 play_library(
                     &self.catalog,
@@ -1887,7 +1895,7 @@ impl Browser {
                 } else {
                     self.loose_tree_tracks(&node.id, cx)
                         .iter()
-                        .filter_map(|t| t.library_id.map(crate::store::TrackId::get))
+                        .filter_map(|t| t.library_id.map(library_core::store::TrackId::get))
                         .collect()
                 };
                 let keys = if visible.is_empty() {

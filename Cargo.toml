@@ -3,6 +3,7 @@ members = [
     "crates/analysis",
     "crates/artwork_image",
     "crates/diagnostics",
+    "crates/library",
     "crates/media_core",
     "crates/release_structure",
 ]
@@ -20,6 +21,7 @@ publish = false
 analysis-core = { path = "crates/analysis" }
 artwork-image = { path = "crates/artwork_image" }
 diagnostics = { path = "crates/diagnostics" }
+library-core = { path = "crates/library" }
 media-core = { path = "crates/media_core" }
 release-structure = { path = "crates/release_structure" }
 
@@ -37,6 +39,7 @@ chrono = "=0.4.45"
 embed-resource = "3"
 encoding_rs = "0.8"
 fastrand = "2"
+futures-lite = "2.7"
 # The GPUI stack, the windows crates and the Windows presentation patch move
 # together with GPUI modernization (#116); windows 0.62 is shared with GPUI,
 # Waveform Native and CPAL, so a newer one here would compile twice.
@@ -87,6 +90,7 @@ description = "Native local music player for Windows"
 qualification = [
     "analysis-core/qualification",
     "diagnostics/qualification",
+    "library-core/qualification",
     "gpui-windows-gpu/frame-statistics",
     "gpui-kit/profiler",
     "waveform-native/qualification",
@@ -130,6 +134,7 @@ encoding_rs.workspace = true
 fastrand.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast"] }
 hashlink.workspace = true
+library-core.workspace = true
 image = { workspace = true, features = ["png", "jpeg"] }
 kira = { workspace = true, features = ["cpal"] }
 diagnostics.workspace = true
@@ -147,6 +152,7 @@ waveform-native = { workspace = true, features = ["gpui"] }
 
 [dev-dependencies]
 analysis-core = { workspace = true, features = ["test-fixtures"] }
+library-core = { workspace = true, features = ["test-support"] }
 media-core = { workspace = true, features = ["test-fixtures"] }
 lofty.workspace = true
 

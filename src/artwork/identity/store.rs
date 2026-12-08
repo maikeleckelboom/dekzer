@@ -31,8 +31,8 @@
 //! The connection lives on its own thread. Jobs run in the order sent.
 use super::model::{Choices, Identity, default_identity};
 use crate::artwork::ThumbnailSource;
-use crate::store::Subject;
 use anyhow::{Context as _, Result, ensure};
+use library_core::store::Subject;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -215,7 +215,7 @@ fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
 }
 
 pub struct Ledger {
-    session: Option<crate::store::session::Session>,
+    session: Option<library_core::store::session::Session>,
     pins: std::collections::HashMap<String, usize>,
     catalog: Option<PathBuf>,
     db: Connection,
@@ -270,7 +270,7 @@ impl Ledger {
 
     fn open_session(path: &Path, dir: PathBuf) -> Result<Self> {
         let mut ledger = Self::open(path, dir)?;
-        ledger.session = Some(crate::store::session::Session::open(path)?);
+        ledger.session = Some(library_core::store::session::Session::open(path)?);
         Ok(ledger)
     }
 
@@ -381,7 +381,7 @@ impl Ledger {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(catalog) = &self.catalog {
-            crate::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
+            library_core::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
         }
         let before = current_choice(&tx, subject)?;
         ensure!(
@@ -472,7 +472,7 @@ impl Ledger {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(catalog) = &self.catalog {
-            crate::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
+            library_core::store::Store::open_inventory_reader(catalog)?.require_subject(subject)?;
         }
         let before = current_choice(&tx, subject)?;
         let stored: Vec<String> = tx
@@ -560,7 +560,7 @@ impl Ledger {
     /// Called only from the startup job on the catalog writer, before this
     /// workspace can own an inverse. Hold both session leases and the catalog
     /// write transaction through removal of the identity references.
-    fn prune_unlisted(&mut self, catalog: &crate::store::Store) -> Result<()> {
+    fn prune_unlisted(&mut self, catalog: &library_core::store::Store) -> Result<()> {
         self.when_alone(|ledger| {
             catalog.with_subject_ids(|live, bounds| {
                 ledger.prune(
@@ -755,7 +755,7 @@ type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 pub struct Handle(async_channel::Sender<Job>);
 
 impl Handle {
-    pub fn spawn(catalog: &crate::store::Handle, source: String, legacy: Choices) -> Self {
+    pub fn spawn(catalog: &library_core::store::Handle, source: String, legacy: Choices) -> Self {
         let library = catalog.path().to_owned();
         let path = library.with_file_name("identities.sqlite3");
         let dir = path.with_file_name("Artwork");

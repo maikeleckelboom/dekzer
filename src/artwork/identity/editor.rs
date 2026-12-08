@@ -1,7 +1,6 @@
 //! The dialog that changes a playlist's or collection's identity. Each
 //! choice applies as it is made.
 use super::{Identities, Identity, Symbol, Tint, default_identity, fallback_symbol, tile};
-use crate::store::Subject;
 use crate::theme::{Materials, materials};
 use gpui_kit::{
     component::{
@@ -12,6 +11,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::Subject;
 
 gpui_kit::actions!(identity, [ChooseFocused]);
 

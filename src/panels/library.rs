@@ -14,7 +14,6 @@ use crate::{
     browser::{Location, ViewChanged},
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     player::Player,
-    store::{PlaylistId, RootId, Scope, Subject},
     table::{playlist_target, queue_targets},
     theme::materials,
 };
@@ -29,6 +28,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::{PlaylistId, RootId, Scope, Subject};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
@@ -1233,7 +1233,8 @@ impl PanelContent for Entity<LibraryPanel> {
 #[cfg(test)]
 mod tests {
     use super::LibraryState;
-    use crate::{catalog::Targets, store::Scope};
+    use crate::catalog::Targets;
+    use library_core::store::Scope;
 
     #[test]
     fn sections_restore_their_disclosure_independently_with_the_scroll_position() {

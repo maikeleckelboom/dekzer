@@ -1,6 +1,6 @@
 //! Disk-backed ranks for large browser result sets. A writer belongs to one
 //! request. Readers use immutable, indexed ranges after publication.
-use crate::store::Ticket;
+use library_core::store::Ticket;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 use std::sync::Arc;

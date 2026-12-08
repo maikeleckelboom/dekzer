@@ -38,7 +38,7 @@ the named tests.
 
 ## Library worker and `Ticket`
 
-[`src/store/worker.rs`](../../src/store/worker.rs)
+[`crates/library/src/store/worker.rs`](../../crates/library/src/store/worker.rs)
 
 - One connection per worker thread. Jobs run in the order sent, so a query
   issued after a like sees the like.
@@ -64,7 +64,7 @@ says nothing about whether the data is current.
 
 **Evidence:** `replacing_pending_queries_keeps_the_new_read_after_an_intervening_edit`
 and `a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan`
-([`src/store/tests.rs`](../../src/store/tests.rs)). **Gap:** no test of
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs)). **Gap:** no test of
 `drain` against a saturated mailbox.
 
 ## Catalog publication chaining
@@ -80,8 +80,8 @@ the editing history and shown as a notice.
 
 ## Edit capture and replay
 
-[`src/store/edits.rs`](../../src/store/edits.rs),
-[`src/store/playlist_edits.rs`](../../src/store/playlist_edits.rs)
+[`crates/library/src/store/edits.rs`](../../crates/library/src/store/edits.rs),
+[`crates/library/src/store/playlist_edits.rs`](../../crates/library/src/store/playlist_edits.rs)
 
 - `Store::capture` opens `BEGIN IMMEDIATE` and installs temporary triggers
   that record the before and after image of every changed row of the
@@ -100,7 +100,7 @@ inverse operations would miss.
 
 **Evidence:** `catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict`
 and `playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes`
-([`src/store/tests.rs`](../../src/store/tests.rs)). **Limit:** undo lasts
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs)). **Limit:** undo lasts
 for the session; it is not persisted across restarts.
 
 ## History and intents
@@ -182,7 +182,7 @@ prediction are distinct coordinates.
 and `prediction_is_limited_by_decoded_source_and_ends_on_starvation`
 ([`src/audio/clock.rs`](../../src/audio/clock.rs));
 `mixed_rate_program_round_trips_every_decoded_frame_and_excludes_eof`
-([`src/timeline/tests.rs`](../../src/timeline/tests.rs)).
+([`crates/library/src/timeline/tests.rs`](../../crates/library/src/timeline/tests.rs)).
 
 ## Out-of-band scrub control
 
@@ -285,7 +285,7 @@ tests. Keep both layers.
 
 **Evidence:** `detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe`
 and `revoked_playback_lease_cannot_run_a_globally_paused_durable_owner`
-([`src/store/analysis_requests/tests.rs`](../../src/store/analysis_requests/tests.rs));
+([`crates/library/src/store/analysis_requests/tests.rs`](../../crates/library/src/store/analysis_requests/tests.rs));
 `shared_requests_leases_and_catalog_generations_survive_restart` and
 `interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product`
 ([`crates/analysis/tests/lifecycle.rs`](../../crates/analysis/tests/lifecycle.rs));
@@ -294,7 +294,7 @@ and `revoked_playback_lease_cannot_run_a_globally_paused_durable_owner`
 
 ## Stable Track identity
 
-[`src/store/index.rs`](../../src/store/index.rs),
+[`crates/library/src/store/index.rs`](../../crates/library/src/store/index.rs),
 [`docs/library-identities.md`](../library-identities.md)
 
 Track and file identities survive rescans, sheet edits, tag corrections and
@@ -305,9 +305,9 @@ distinct. `ON DELETE RESTRICT` keeps referenced rows.
 **Evidence:** `identities_survive_rescans_sheet_edits_and_verified_moves`,
 `tag_corrections_moves_and_same_path_replacement_keep_personal_ownership`
 and `stale_playlist_keys_cannot_target_another_occurrence`
-([`src/store/tests.rs`](../../src/store/tests.rs));
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs));
 `rows_with_user_data_cannot_be_deleted`
-([`src/store/schema.rs`](../../src/store/schema.rs)).
+([`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs)).
 
 ## Waveform evidence store
 
@@ -356,7 +356,7 @@ Use this protocol for every file a database row refers to.
 
 ## Schema refusal
 
-[`src/store/schema.rs`](../../src/store/schema.rs),
+[`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs),
 [`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs)
 
 A store at another schema is refused without writing to it. An empty store
@@ -369,7 +369,7 @@ first opens create it once.
 
 ## Session locks
 
-[`src/store/session.rs`](../../src/store/session.rs)
+[`crates/library/src/store/session.rs`](../../crates/library/src/store/session.rs)
 
 Every process opening a library holds a shared lock on `sessions.lock`.
 `when_alone` upgrades to an exclusive lock through `sessions-gate.lock` and
@@ -402,7 +402,7 @@ cannot by itself exclude peers from a schema upgrade (see
 
 ## Discovery cancellation
 
-[`src/discovery.rs`](../../src/discovery.rs)
+[`crates/library/src/discovery.rs`](../../crates/library/src/discovery.rs)
 
 A scan owns its directory stack and publishes batches. Replacing its
 receiver cancels the walk, including a producer waiting on a slow
@@ -411,7 +411,7 @@ single large folder can exceed them, and a blocked operating-system call is
 not interrupted.
 
 **Evidence:** `closing_receiver_releases_backpressured_walk`
-([`src/discovery/tests.rs`](../../src/discovery/tests.rs)).
+([`crates/library/src/discovery/tests.rs`](../../crates/library/src/discovery/tests.rs)).
 
 ## Shutdown order
 

@@ -2,11 +2,11 @@
 //! Pan and zoom crop the returned pixels. Request another size only when the
 //! required resolution class changes.
 use super::{DECODERS, gallery::Gallery};
-use crate::store::VerifiedImage;
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use artwork_image::{Rendition, Size};
 use async_channel::{Receiver, Sender};
 use hashlink::LinkedHashMap;
+use library_core::store::VerifiedImage;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -270,7 +270,7 @@ impl Cache {
 
 /// Headless reader for the same verified pixels that a gallery view receives.
 pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_json::Value> {
-    use crate::store::artwork_edits::OwnerKind;
+    use library_core::store::artwork_edits::OwnerKind;
     let mut args = args.into_iter();
     let db = PathBuf::from(args.next().context("Expected a catalog database")?);
     let member = super::inspection::disc_id(args.next())?;
@@ -289,7 +289,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
     };
     ensure!(args.next().is_none(), "Unexpected rendition argument");
     let mut gallery = Gallery::open(&db, member, kind, &|| true)?;
-    if let Some(locator) = crate::store::PictureLocator::parse(&path)? {
+    if let Some(locator) = library_core::store::PictureLocator::parse(&path)? {
         gallery = gallery.with_pictures(locator.file, &|| true)?;
     }
     let delivery = ImageDelivery::new()?;
@@ -306,7 +306,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{Store, index_root, musical_owners::OwnerKind};
+    use library_core::store::{Store, index_root, musical_owners::OwnerKind};
     use std::{fs, path::Path};
 
     fn catalog(db: &Path, folder: &Path) -> Result<Arc<Gallery>> {
@@ -365,9 +365,9 @@ mod tests {
         assert!(receipt.publish().is_err());
         let stale_binding = request()?;
         gallery.commit(
-            &crate::store::artwork_edits::EditRequest {
+            &library_core::store::artwork_edits::EditRequest {
                 binding: gallery.binding.clone().unwrap(),
-                change: crate::store::artwork_edits::Change::SetCover {
+                change: library_core::store::artwork_edits::Change::SetCover {
                     path: "front.png".into(),
                     digest: gallery.edit_digest(Path::new("front.png"), &|| true)?,
                 },
@@ -394,7 +394,9 @@ mod tests {
         let wav = temp.path().join("playing.wav");
         media_core::fixtures::stereo_wav(&wav, 32000, 32000 * 30);
         let transport = Transport::new(0., None, None);
-        let tracks = [crate::library::Track::file(wav)].into_iter().collect();
+        let tracks = [library_core::library::Track::file(wav)]
+            .into_iter()
+            .collect();
         transport.send(Command::Play(tracks, 0), None)?;
         let wait_for = |ready: &dyn Fn(&Status) -> bool| -> Result<Status> {
             let deadline = Instant::now() + Duration::from_secs(8);

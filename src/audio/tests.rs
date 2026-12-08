@@ -1,8 +1,8 @@
 use super::*;
-use crate::library::DiscTrack;
-use crate::playback_reader::disc_frame;
 use kira::Frame;
 use kira::backend::{Backend, Renderer};
+use library_core::library::DiscTrack;
+use library_core::playback_reader::disc_frame;
 use std::time::Instant;
 
 struct Capture(Option<Renderer>);
@@ -56,7 +56,7 @@ fn read_all(dec: &mut PlaybackReader) -> Vec<media_core::StereoFrame> {
 #[test]
 fn prepared_cues_switch_on_the_next_mix_block_and_continue_from_exact_source_frames() -> Result<()>
 {
-    use crate::store::{Store, Ticket, markers::MarkerEdit};
+    use library_core::store::{Store, Ticket, markers::MarkerEdit};
     let temp = tempfile::tempdir()?;
     let mut store = Store::memory();
     let ticket = Ticket::default();
@@ -65,7 +65,7 @@ fn prepared_cues_switch_on_the_next_mix_block_and_continue_from_exact_source_fra
         let path = temp.path().join(format!("{rate}.wav"));
         fixture(&path, rate, 100_000);
         let track = Arc::new(Track::file(path));
-        let p = crate::timeline::Program::resolve(&track, DiscContext::default(), None)?;
+        let p = library_core::timeline::Program::resolve(&track, DiscContext::default(), None)?;
         let segment = &p.segments[0];
         let snapshot = store.program_markers(&p, &|| true)?;
         store.edit_marker(
@@ -174,7 +174,8 @@ fn scrub_renders_decoded_pcm_in_both_directions_and_reaches_silence() {
     let source = dir.path().join("scrub.wav");
     fixture(&source, 48_000, 48_000);
     let track = Arc::new(Track::file(source));
-    let program = crate::timeline::Program::resolve(&track, DiscContext::default(), None).unwrap();
+    let program =
+        library_core::timeline::Program::resolve(&track, DiscContext::default(), None).unwrap();
     let segment = &program.segments[0];
     let output_source = segment.source.clone();
     let control: Arc<scrub::Control> = Arc::default();
@@ -267,13 +268,13 @@ fn scrub_keeps_queue_occurrences_and_listening_separate_until_release() {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
     )
     .unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let program =
-        crate::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
+        library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
     let database = dir.path().join("library.sqlite3");
     let (writer, _) = listening::Writer::spawn(database.clone());
     let mut engine = Engine {
@@ -432,7 +433,7 @@ fn scrub_keeps_queue_occurrences_and_listening_separate_until_release() {
     assert!(!engine.status.playing);
 
     writer.barrier().unwrap();
-    let history = crate::store::Store::open(&database)
+    let history = library_core::store::Store::open(&database)
         .unwrap()
         .history_page((i64::MIN, i64::MAX), "", true, None)
         .unwrap();
@@ -450,13 +451,13 @@ fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
     )
     .unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let program =
-        crate::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
+        library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
     let database = dir.path().join("library.sqlite3");
     let (writer, _) = listening::Writer::spawn(database.clone());
     let mut engine = Engine {
@@ -549,7 +550,7 @@ fn full_cd_scrub_reaches_unqueued_chapters_and_reconciles_only_on_release() {
     assert!(!engine.status.playing && engine.voice.is_none());
 
     writer.barrier().unwrap();
-    let history = crate::store::Store::open(&database)
+    let history = library_core::store::Store::open(&database)
         .unwrap()
         .history_page((i64::MIN, i64::MAX), "", true, None)
         .unwrap();
@@ -654,7 +655,7 @@ fn check_chapter_render(silent: bool) {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:08",
     )
     .unwrap();
-    let tracks = crate::cue::read(&sheet).unwrap();
+    let tracks = library_core::cue::read(&sheet).unwrap();
     let decoder = PlaybackReader::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
     let monitor = crate::signal::SignalMonitor::default();
     let reader = monitor.subscribe();
@@ -791,7 +792,7 @@ fn delayed_transport_fixture(
     fixture(&source, 8000, 8000);
     let recording = listening::Recording {
         track: Arc::new(Track::file(source.clone())),
-        source: crate::cache::Stamp::read(&source),
+        source: library_core::cache::Stamp::read(&source),
         sheet: None,
         source_object: None,
         sheet_object: None,
@@ -1037,7 +1038,7 @@ fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
     std::fs::write(&sheet,
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:02:00\nTRACK 03 AUDIO\nTITLE Third\nINDEX 01 00:04:00"
     ).unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
@@ -1061,8 +1062,8 @@ fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
             start: position_us(chapter.offset),
             recording: listening::Recording {
                 track: entry.track.clone(),
-                source: crate::cache::Stamp::read(&source),
-                sheet: crate::cache::Stamp::read(&sheet),
+                source: library_core::cache::Stamp::read(&source),
+                sheet: library_core::cache::Stamp::read(&sheet),
                 source_object: None,
                 sheet_object: None,
             },
@@ -1119,7 +1120,7 @@ fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
     state.cursor.store(32_800, Ordering::Release);
     engine.end_voice(End::Stopped);
     writer.barrier().unwrap();
-    let rows = crate::store::Store::open(&db)
+    let rows = library_core::store::Store::open(&db)
         .unwrap()
         .history_page((i64::MIN, i64::MAX), "", true, None)
         .unwrap();
@@ -1133,7 +1134,8 @@ fn cue_queue_edit_uses_the_same_completed_block_for_the_playhead_and_credit() {
 
 #[test]
 fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
-    use crate::{cache::Stamp, store::listening::HistoryRow};
+    use library_core::cache::Stamp;
+    use library_core::store::listening::HistoryRow;
     const SECOND: i64 = 1_000_000;
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("library.sqlite3");
@@ -1142,7 +1144,7 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
     fixture(&path, 8000, 8000 * 45);
     let sheet = dir.path().join("disc.cue");
     std::fs::write(&sheet,"FILE disc.wav WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:35:00").unwrap();
-    let tracks: Vec<_> = crate::cue::read(&sheet)
+    let tracks: Vec<_> = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
@@ -1179,7 +1181,7 @@ fn listening_voice_lifecycle_uses_output_cursor_and_splits_cue_boundaries() {
     let at = 1_800_000_000 * SECOND;
     let rows = || {
         writer.barrier().unwrap();
-        crate::store::Store::open(&database)
+        library_core::store::Store::open(&database)
             .unwrap()
             .history_page((i64::MIN, i64::MAX), "", true, None)
             .unwrap()
@@ -1266,7 +1268,7 @@ fn unavailable_alternate_rip_is_not_a_second_disc() {
     for (name, source) in [("present", "disc.wav"), ("alternative", "disc.flac")] {
         std::fs::write(dir.path().join(format!("{name}.cue")),format!("FILE \"{source}\" WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:00:25")).unwrap();
     }
-    let f = crate::library::browse(dir.path()).unwrap();
+    let f = library_core::library::browse(dir.path()).unwrap();
     assert_eq!(f.tracks.len(), 2);
     assert!(f.notices.is_empty());
     assert_eq!(f.tracks[1].title, "Second");
@@ -1394,7 +1396,7 @@ fn output_levels_follow_transport_and_contiguous_chapters() {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:45",
     )
     .unwrap();
-    let chapters: crate::library::TrackList = crate::cue::read(&sheet)
+    let chapters: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
@@ -1506,11 +1508,11 @@ fn sustained_output_observation() {
     let source = std::path::PathBuf::from(
         std::env::var_os("DEKZER_SOAK_SOURCE").expect("set DEKZER_SOAK_SOURCE"),
     );
-    let tracks: crate::library::TrackList = if source
+    let tracks: library_core::library::TrackList = if source
         .extension()
         .is_some_and(|v| v.eq_ignore_ascii_case("cue"))
     {
-        crate::cue::read(&source)
+        library_core::cue::read(&source)
             .unwrap()
             .into_iter()
             .map(Arc::new)
@@ -1597,7 +1599,7 @@ fn shutdown_receipt_includes_pending_queue_edits() {
 #[test]
 fn continuing_cd_reuses_active_decoder_range_and_entry_after_queue_edits() {
     let mut e = Engine::default();
-    let program: crate::library::TrackList = (0..4)
+    let program: library_core::library::TrackList = (0..4)
         .map(|n| {
             let mut t = Track::file("disc.flac".into());
             t.disc = Some(DiscTrack {
@@ -1661,7 +1663,7 @@ fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
     let (writer, _) = listening::Writer::spawn(database.clone());
     let track = |name: &str| Arc::new(Track::file(dir.path().join(name)));
     let same = track("same.wav");
-    let tracks: crate::library::TrackList =
+    let tracks: library_core::library::TrackList =
         [track("played.wav"), same.clone(), track("next.wav"), same].into();
     for playing in [true, false] {
         let mut engine = Engine {
@@ -1738,7 +1740,7 @@ fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
         assert_eq!(engine.queue.repeat, Repeat::One);
     }
     writer.barrier().unwrap();
-    let history = crate::store::Store::open(&database)
+    let history = library_core::store::Store::open(&database)
         .unwrap()
         .history_page((i64::MIN, i64::MAX), "", true, None)
         .unwrap();
@@ -1761,7 +1763,7 @@ fn a_release_sequence_opens_each_disc_and_ends_with_the_release() {
         Arc::new(t)
     };
     // CD 1 ends where its image ends; CD 2 has a recorded lead-in.
-    let release: crate::library::TrackList = [
+    let release: library_core::library::TrackList = [
         chapter("cd1", 1, 0, Some(75)),
         chapter("cd1", 2, 75, None),
         chapter("cd2", 0, 0, Some(33)),
@@ -1794,7 +1796,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     fixture(&path, 32000, 32000);
     let sheet = dir.path().join("set.cue");
     std::fs::write(&sheet,"FILE source.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:01").unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
@@ -1804,7 +1806,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     e.select(Some(0), 0.);
     let origin = e.status.entry.unwrap();
     let target = e.queue.entries[1].id;
-    let stamp = crate::cache::Stamp::read(&path).unwrap();
+    let stamp = library_core::cache::Stamp::read(&path).unwrap();
     let seek = |origin, seconds| {
         Command::SeekProgram(Box::new(ProgramSeek {
             overview_series: None,
@@ -1813,7 +1815,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
             program: tracks.clone(),
             chapter: 1,
             source_revision: stamp.clone(),
-            sheet_revision: crate::cache::Stamp::read(&sheet),
+            sheet_revision: library_core::cache::Stamp::read(&sheet),
             seconds,
             duration: (32000 - 427) as f64 / 32000.,
         }))
@@ -1881,7 +1883,7 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
     fixture(&path, 32000, 32001);
     e.command(seek(origin, 0.125)).unwrap();
     assert_eq!((e.status.entry, e.queue.revision), (Some(origin), revision));
-    let stamp = crate::cache::Stamp::read(&path).unwrap();
+    let stamp = library_core::cache::Stamp::read(&path).unwrap();
     let mut fresh = seek(origin, 0.125);
     if let Command::SeekProgram(seek) = &mut fresh {
         seek.source_revision = stamp;
@@ -1898,12 +1900,12 @@ fn program_seek_is_atomic_and_rejects_changed_entries_or_sources() {
 
 #[test]
 fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> anyhow::Result<()> {
-    use crate::store::{Store, markers::MarkerEdit};
+    use library_core::store::{Store, markers::MarkerEdit};
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("cue.wav");
     fixture(&path, 32000, 32000);
     let track = Arc::new(Track::file(path));
-    let program = crate::timeline::Program::resolve(&track, DiscContext::default(), None)?;
+    let program = library_core::timeline::Program::resolve(&track, DiscContext::default(), None)?;
     let segment = &program.segments[0];
     let mut store = Store::memory();
     let snapshot = store.program_markers(&program, &|| true)?;
@@ -2042,19 +2044,19 @@ fn waveform_seek_rejects_rapid_obsolete_gestures_and_file_replacements() {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:01",
     )
     .unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let program =
-        crate::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
+        library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
     let mut engine = Engine::default();
     engine.queue.replace(tracks.clone().into(), 0);
     engine.select(Some(0), 0.);
     engine.refresh_flags();
     let anchor = |engine: &Engine, index| {
-        let segment: &crate::timeline::Segment = &program.segments[index];
+        let segment: &library_core::timeline::Segment = &program.segments[index];
         WaveSeekAnchor {
             identity: engine.status.playback_identity().unwrap(),
             source: segment.source.clone(),
@@ -2093,7 +2095,7 @@ fn waveform_seek_rejects_rapid_obsolete_gestures_and_file_replacements() {
         .unwrap();
     assert!(!engine.accepts_wave_seek(&next, start));
     let mut replaced = next;
-    replaced.sheet = crate::cache::Revision::read(&sheet).map(|revision| (sheet, revision));
+    replaced.sheet = library_core::cache::Revision::read(&sheet).map(|revision| (sheet, revision));
     assert!(engine.accepts_wave_seek(&replaced, start));
     fixture(&path, 48_000, 96_003);
     release_hold(&mut engine, replaced, start + 4_800);
@@ -2127,12 +2129,14 @@ fn pointer_displacement_before_the_hold_uses_the_actual_held_frame() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("hold.wav");
     fixture(&file, 48_000, 48_000);
-    let track = Arc::new(crate::library::Track::file(file));
-    let program = crate::timeline::Program::resolve(&track, DiscContext::Inferred, None).unwrap();
+    let track = Arc::new(library_core::library::Track::file(file));
+    let program =
+        library_core::timeline::Program::resolve(&track, DiscContext::Inferred, None).unwrap();
     let mut engine = Engine::default();
-    engine
-        .queue
-        .replace(crate::library::TrackList::from(vec![track]).into(), 0);
+    engine.queue.replace(
+        library_core::library::TrackList::from(vec![track]).into(),
+        0,
+    );
     engine.select(Some(0), 0.);
     let segment = &program.segments[0];
     let gesture = scrub::Gesture::new(
@@ -2165,13 +2169,13 @@ fn a_stationary_hold_resumes_the_voice_it_paused_without_a_seek() {
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
     )
     .unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let program =
-        crate::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
+        library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
     let mut engine = Engine::default();
     engine.queue.replace(tracks.into(), 0);
     engine.select(Some(0), 0.);
@@ -2272,13 +2276,13 @@ fn guarded_seek_checks_the_rendered_cue_boundary_before_the_next_transport_tick(
         "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
     )
     .unwrap();
-    let tracks: crate::library::TrackList = crate::cue::read(&sheet)
+    let tracks: library_core::library::TrackList = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let program =
-        crate::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
+        library_core::timeline::Program::resolve(&tracks[0], DiscContext::Selected, None).unwrap();
     let mut engine = Engine::default();
     engine.queue.replace(tracks.into(), 0);
     engine.select(Some(0), 0.);
@@ -2341,7 +2345,7 @@ fn queue_heading_tracks_pause_finish_stop_and_restoration() {
     );
     assert_eq!(s.playback_state(), TransportState::Playing);
     s.playing = false;
-    s.source_revision = Some(crate::cache::Stamp {
+    s.source_revision = Some(library_core::cache::Stamp {
         bytes: 20,
         modified: 1,
     });
@@ -2364,7 +2368,7 @@ fn stale_context_cannot_replace_a_later_play_pause_or_media_stop() {
         })),
         4,
     );
-    let play = || Command::Play(crate::library::TrackList::default().into(), 0);
+    let play = || Command::Play(library_core::library::TrackList::default().into(), 0);
     let first = commands.play_request.next();
     let second = commands.play_request.next();
     assert!(!commands.play_if_current(play(), first).unwrap());
@@ -2418,7 +2422,7 @@ fn source_failure_recovery_is_bounded_and_interruptible() {
 fn separate_files_continue_past_source_and_decoder_failures() {
     use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
-    let files: crate::library::TrackList = [
+    let files: library_core::library::TrackList = [
         "first.wav",
         "absent.wav",
         "invalid.wav",
@@ -2483,7 +2487,7 @@ fn separate_files_continue_past_source_and_decoder_failures() {
 #[ignore = "measures separate WAV joins on the silent Windows endpoint"]
 fn separate_file_transition_observation() {
     let dir = tempfile::tempdir().unwrap();
-    let tracks: crate::library::TrackList = (0..4)
+    let tracks: library_core::library::TrackList = (0..4)
         .map(|i| {
             let path = dir.path().join(format!("{i}.wav"));
             fixture(&path, 48000, 24000);

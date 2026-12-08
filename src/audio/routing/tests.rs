@@ -1,7 +1,8 @@
 //! The transport is real; only the inventory, driver-open results and device
 //! callbacks are supplied by the test. No test changes Windows audio policy.
 use super::*;
-use crate::{audio::Command, library::Track};
+use crate::audio::Command;
+use library_core::library::Track;
 
 struct Devices {
     jobs: mpsc::Receiver<(u64, Job)>,
@@ -180,13 +181,13 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     media_core::fixtures::stereo_wav(&path, 8_000, 16_000);
     let sheet = dir.path().join("disc.cue");
     std::fs::write(&sheet, "FILE disc.wav WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:01:00").unwrap();
-    let tracks: Vec<Arc<Track>> = crate::cue::read(&sheet)
+    let tracks: Vec<Arc<Track>> = library_core::cue::read(&sheet)
         .unwrap()
         .into_iter()
         .map(Arc::new)
         .collect();
     let database = dir.path().join("library.sqlite3");
-    let (writer, _) = crate::listening::Writer::spawn(database.clone());
+    let (writer, _) = library_core::listening::Writer::spawn(database.clone());
     let mut engine = Engine {
         volume: 0.4,
         listening: Some(writer.clone()),
@@ -225,7 +226,7 @@ fn cue_voice_cursor_history_and_paused_seek_survive_stream_replacement() {
     assert_eq!(engine.status.playback_identity(), identity);
     let rows = || {
         writer.barrier().unwrap();
-        crate::store::Store::open(&database)
+        library_core::store::Store::open(&database)
             .unwrap()
             .history_page((i64::MIN, i64::MAX), "", true, None)
             .unwrap()

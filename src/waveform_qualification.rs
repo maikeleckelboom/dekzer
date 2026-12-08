@@ -23,22 +23,22 @@ pub(crate) fn index_fixture(mut args: impl Iterator<Item = OsString>) -> Result<
         path.is_absolute() && path.is_dir() && args.next().is_none(),
         "Expected an absolute fixture directory"
     );
-    let mut store = crate::store::Store::open(
+    let mut store = library_core::store::Store::open(
         &crate::profile::library_database().context("Missing fixture profile")?,
     )?;
     let existing = store
         .roots()?
         .into_iter()
-        .find(|r| crate::store::path_key(&r.path) == crate::store::path_key(&path));
+        .find(|r| library_core::store::path_key(&r.path) == library_core::store::path_key(&path));
     let root = match existing {
         Some(root) => root.id,
         None => store.add_root(&path)?,
     };
-    crate::store::scan_root(
+    library_core::store::scan_root(
         &mut store,
         root,
         None,
-        crate::store::ScanMode::Verify,
+        library_core::store::ScanMode::Verify,
         &|| true,
         &mut |_| {},
     )?;

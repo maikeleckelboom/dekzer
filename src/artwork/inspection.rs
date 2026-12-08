@@ -1,14 +1,12 @@
 //! Worker-facing inspection and edit entry points. Enumerating an edition reads
 //! names. Verifying one occurrence opens that file and returns its exact digest.
 use super::inventory::{direct_release, indexed_scope};
-use crate::{
-    release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope},
-    store::{
-        AlbumId, Store,
-        artwork_edits::{Binding, Edit, EditRequest, OwnerKind, hex},
-    },
-};
+use crate::release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::{
+    AlbumId, Store,
+    artwork_edits::{Binding, Edit, EditRequest, OwnerKind, hex},
+};
 use media_core::VerifiedSource;
 use serde::Serialize;
 use std::{
@@ -121,7 +119,7 @@ pub(crate) struct Report {
     pub discovery_notices: Vec<String>,
     pub manifest: Manifest,
     pub owners: Vec<OwnerEdits>,
-    pub picture_sources: crate::store::PictureSources,
+    pub picture_sources: library_core::store::PictureSources,
     pub verified_sha256: Option<String>,
 }
 pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report> {
@@ -212,7 +210,7 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     }
     let mut gallery = super::gallery::Gallery::open(&db, member, request.binding.kind, &|| true)?;
     if let Some((path, _)) = request.change.location()
-        && let Some(locator) = crate::store::PictureLocator::parse(path)?
+        && let Some(locator) = library_core::store::PictureLocator::parse(path)?
         && gallery
             .picture_sources
             .files
@@ -226,8 +224,8 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::VerifiedImage;
-    use crate::store::{
+    use library_core::store::VerifiedImage;
+    use library_core::store::{
         artwork_edits::{Change, OwnerKind},
         index_root,
     };

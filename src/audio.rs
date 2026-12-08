@@ -1,8 +1,4 @@
-use crate::{
-    library::{DiscContext, Track},
-    listening::{self, End},
-    queue::{OccurrenceId, Queue, Repeat, Selection},
-};
+use crate::queue::{OccurrenceId, Queue, Repeat, Selection};
 use anyhow::{Context, Result};
 use kira::{
     AudioManager, AudioManagerSettings, Decibels, Tween,
@@ -11,6 +7,8 @@ use kira::{
         streaming::{Decoder as StreamDecoder, StreamingSoundData, StreamingSoundHandle},
     },
 };
+use library_core::library::{DiscContext, Track};
+use library_core::listening::{self, End};
 
 use std::{
     io,
@@ -31,8 +29,8 @@ mod routing;
 pub(crate) use output::{ActiveOutput, Endpoint};
 pub(crate) use routing::{OutputPhase, OutputPolicy, OutputStatus};
 
-pub use crate::playback_reader::PlaybackReader;
 pub(crate) use clock::Position as RendererPosition;
+pub use library_core::playback_reader::PlaybackReader;
 
 pub(crate) mod scrub;
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,8 +38,8 @@ pub struct Status {
     pub track: Option<Arc<Track>>,
     /// The queue entry that is playing, which tells two copies of a track apart.
     pub entry: Option<OccurrenceId>,
-    pub source_revision: Option<crate::cache::Stamp>,
-    pub source_object: Option<crate::store::NativeFile>,
+    pub source_revision: Option<library_core::cache::Stamp>,
+    pub source_object: Option<library_core::store::NativeFile>,
     pub position: f64,
     pub duration: f64,
     /// Catalog time is suitable for display before the reader resolves the selected interval.
@@ -130,9 +128,9 @@ impl Presentation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WaveSeekAnchor {
     pub identity: PlaybackIdentity,
-    pub source: Arc<crate::timeline::Source>,
+    pub source: Arc<library_core::timeline::Source>,
     pub playable: Range<usize>,
-    pub sheet: Option<(std::path::PathBuf, crate::cache::Revision)>,
+    pub sheet: Option<(std::path::PathBuf, library_core::cache::Revision)>,
 }
 
 /// An explicit seek within the active recording's authored program. The
@@ -146,11 +144,11 @@ pub(crate) struct ProgramSeek {
     /// The queue entry that was active when the seek was requested.
     pub origin: OccurrenceId,
     /// Every chapter of the program in authored order.
-    pub program: crate::library::TrackList,
+    pub program: library_core::library::TrackList,
     /// The destination's index in `program`.
     pub chapter: usize,
-    pub source_revision: crate::cache::Stamp,
-    pub sheet_revision: Option<crate::cache::Stamp>,
+    pub source_revision: library_core::cache::Stamp,
+    pub sheet_revision: Option<library_core::cache::Stamp>,
     /// Destination position from the chapter's start, and its length.
     pub seconds: f64,
     pub duration: f64,
@@ -167,7 +165,7 @@ pub(crate) struct MarkerSeek {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CueAudio {
-    Verified(crate::store::markers::MarkerLease),
+    Verified(library_core::store::markers::MarkerLease),
     Prepared(Arc<prepared::Region>),
 }
 
@@ -229,7 +227,7 @@ pub enum Command {
     /// Replace the queue with these tracks and play from the index.
     Play(Selection, usize),
     PlayDisc {
-        tracks: crate::library::TrackList,
+        tracks: library_core::library::TrackList,
         from_chapter: Option<usize>,
     },
     PlayList(Selection, bool),
@@ -252,7 +250,7 @@ pub enum Command {
     Remove(Vec<OccurrenceId>),
     MoveUpcoming(OccurrenceId, Option<OccurrenceId>),
     ScheduleNext(OccurrenceId),
-    ContinueDisc(OccurrenceId, crate::library::TrackList, DiscContext),
+    ContinueDisc(OccurrenceId, library_core::library::TrackList, DiscContext),
     ClearUpcoming,
     ClearHistory,
     Shuffle(bool),
@@ -263,7 +261,7 @@ pub enum Command {
     ),
     ReplayQueue(
         Arc<crate::queue_edits::QueueChange>,
-        crate::store::Direction,
+        library_core::store::Direction,
         async_channel::Sender<Result<()>>,
     ),
     /// Bring back a saved queue, paused at the saved position.
@@ -335,7 +333,7 @@ enum Coalescing {
     Program(
         Option<OccurrenceId>,
         OccurrenceId,
-        crate::library::TrackList,
+        library_core::library::TrackList,
     ),
 }
 
@@ -388,8 +386,8 @@ impl Pending {
 
 #[derive(Clone)]
 pub struct Commands {
-    preparation: crate::store::Ticket,
-    pub play_request: crate::store::Ticket,
+    preparation: library_core::store::Ticket,
+    pub play_request: library_core::store::Ticket,
     shutdown: Arc<Shutdown>,
     pub(crate) scrub_control: Arc<scrub::Control>,
     tx: mpsc::SyncSender<Slot>,
@@ -774,14 +772,14 @@ impl std::fmt::Display for SourceFailure {
 struct OverviewCommit {
     series: u64,
     identity: PlaybackIdentity,
-    program: crate::library::TrackList,
+    program: library_core::library::TrackList,
 }
 
 #[derive(Default)]
 struct Engine {
     last_overview: Option<OverviewCommit>,
     analysis_pressure: Option<analysis_core::Pressure>,
-    preparation: crate::store::Ticket,
+    preparation: library_core::store::Ticket,
     preparation_generation: u64,
     seeking: Option<Slot>,
     signal: crate::signal::SignalMonitor,
@@ -1202,7 +1200,7 @@ fn contiguous(a: &Track, b: &Track) -> bool {
 
 pub(crate) fn scrub_run(
     queue: &Queue,
-    source: &crate::timeline::Source,
+    source: &library_core::timeline::Source,
 ) -> Option<(Range<usize>, Range<usize>)> {
     let current = queue.current?;
     let entries = &queue.entries;
@@ -1233,7 +1231,7 @@ pub(crate) fn scrub_run(
 /// `program` and the source frames they cover.
 pub(crate) fn program_run(
     program: &[Arc<Track>],
-    source: &crate::timeline::Source,
+    source: &library_core::timeline::Source,
     playable: &Range<usize>,
 ) -> Option<(Range<usize>, Range<usize>)> {
     let ranges: Vec<_> = program.iter().map(|track| source.playable(track)).collect();
@@ -1489,8 +1487,10 @@ impl Engine {
             while let Some(next) = self.queue.entries.get(last + 1) {
                 if !contiguous(&self.queue.entries[last].track, &next.track)
                     || ready.is_some_and(|(r, _)| {
-                        crate::playback_reader::disc_frame(disc_start(&next.track), r.source.rate)
-                            >= r.source.frames
+                        library_core::playback_reader::disc_frame(
+                            disc_start(&next.track),
+                            r.source.rate,
+                        ) >= r.source.frames
                     })
                 {
                     break;
@@ -1521,11 +1521,11 @@ impl Engine {
             let decoder_at = diagnostics::begin_stage();
             let grouped = open(end).and_then(|reader| {
                 let rate = reader.sample_rate();
-                let offset = crate::playback_reader::disc_frame(
+                let offset = library_core::playback_reader::disc_frame(
                     disc_start(&self.queue.entries[last].track),
                     rate,
                 )
-                .saturating_sub(crate::playback_reader::disc_frame(
+                .saturating_sub(library_core::playback_reader::disc_frame(
                     disc_start(&entry.track),
                     rate,
                 ));
@@ -1553,8 +1553,8 @@ impl Engine {
                         .as_ref()
                         .and_then(|d| {
                             d.end.map(|end| {
-                                crate::playback_reader::disc_frame(end, rate).saturating_sub(
-                                    crate::playback_reader::disc_frame(d.start, rate),
+                                library_core::playback_reader::disc_frame(end, rate).saturating_sub(
+                                    library_core::playback_reader::disc_frame(d.start, rate),
                                 )
                             })
                         })
@@ -1593,9 +1593,10 @@ impl Engine {
         let reader = cold.transpose()?;
         let (stamp, object, rate, frame_count, start) = if let Some((region, _)) = ready {
             let source = &region.source;
-            let first = crate::playback_reader::disc_frame(disc_start(&entry.track), source.rate);
+            let first =
+                library_core::playback_reader::disc_frame(disc_start(&entry.track), source.rate);
             let stop = end.map_or(source.frames, |tick| {
-                crate::playback_reader::disc_frame(tick, source.rate).min(source.frames)
+                library_core::playback_reader::disc_frame(tick, source.rate).min(source.frames)
             });
             anyhow::ensure!(
                 first <= region.frame && region.frame < stop && stop <= source.frames,
@@ -1625,9 +1626,9 @@ impl Engine {
             d.opens.fetch_add(1, Ordering::Relaxed);
             reader.playback_probe = Some(std::time::Instant::now());
         }
-        let first = crate::playback_reader::disc_frame(disc_start(&entry.track), rate);
+        let first = library_core::playback_reader::disc_frame(disc_start(&entry.track), rate);
         for (chapter, queued) in group.iter_mut().zip(&self.queue.entries[index..]) {
-            let frame = crate::playback_reader::disc_frame(disc_start(&queued.track), rate);
+            let frame = library_core::playback_reader::disc_frame(disc_start(&queued.track), rate);
             chapter.offset = (frame - first) as f64 / f64::from(rate);
         }
         let (credit, progress) = if self.listening.is_some() {
@@ -1645,8 +1646,10 @@ impl Engine {
                 let sheet = sheet_file
                     .as_ref()
                     .and_then(|f| f.metadata().ok())
-                    .and_then(|m| crate::cache::Stamp::from_metadata(&m));
-                let sheet_object = sheet_file.as_ref().and_then(crate::store::NativeFile::of);
+                    .and_then(|m| library_core::cache::Stamp::from_metadata(&m));
+                let sheet_object = sheet_file
+                    .as_ref()
+                    .and_then(library_core::store::NativeFile::of);
                 (sheet, sheet_object)
             };
             let credit = VoiceCredit {
@@ -1780,7 +1783,7 @@ impl Engine {
         let active = &self.queue.entries[ix].track;
         let Some(segment) = &active.disc else { return };
         let offset = |tick: u64| {
-            let frame = |tick| crate::playback_reader::disc_frame(tick, self.rate);
+            let frame = |tick| library_core::playback_reader::disc_frame(tick, self.rate);
             current.offset
                 + frame(tick).saturating_sub(frame(segment.start)) as f64 / f64::from(self.rate)
         };
@@ -2242,14 +2245,14 @@ impl Engine {
         let sheet_unchanged = pinned
             || match (&target.disc, &seek.sheet_revision) {
                 (Some(disc), Some(stamp)) => {
-                    crate::cache::Stamp::read(&disc.sheet).as_ref() == Some(stamp)
+                    library_core::cache::Stamp::read(&disc.sheet).as_ref() == Some(stamp)
                 }
                 (None, None) => true,
                 _ => false,
             };
         if self.queue.current_entry().map(|e| e.id) != Some(seek.origin)
             || (!pinned
-                && crate::cache::Stamp::read(&target.source).as_ref()
+                && library_core::cache::Stamp::read(&target.source).as_ref()
                     != Some(&seek.source_revision))
             || !sheet_unchanged
             || !(0. ..seek.duration).contains(&seek.seconds)
@@ -2327,7 +2330,7 @@ impl Engine {
                 (None, None) => true,
                 (Some(disc), Some((path, revision))) => {
                     disc.sheet == *path
-                        && crate::cache::Revision::read(path).as_ref() == Some(revision)
+                        && library_core::cache::Revision::read(path).as_ref() == Some(revision)
                 }
                 _ => false,
             }

@@ -149,7 +149,7 @@ pub fn location() -> Option<PathBuf> {
 
 /// The library database of this profile.
 pub fn library_database() -> Option<PathBuf> {
-    directory().map(|p| crate::store::Store::in_profile(&p))
+    directory().map(|p| library_core::store::Store::in_profile(&p))
 }
 
 /// The profile directory: `DEKZER_PROFILE_DIR`, or Dekzer's folder in local
@@ -268,6 +268,8 @@ impl ProfileFile {
     }
 }
 
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,8 +6,8 @@
 //! clock and the same rules as the detailed waveform's playhead.
 use super::wave::WaveTrack;
 use crate::audio::PlaybackIdentity;
-use crate::timeline::Program;
 use gpui_kit::*;
+use library_core::timeline::Program;
 use std::{sync::Arc, time::Instant};
 
 /// The cursor's width in logical pixels.
@@ -459,7 +459,8 @@ impl Locator {
 #[cfg(test)]
 mod tests {
     use super::{Mapping, columns};
-    use crate::{library::DiscContext, timeline::Program};
+    use library_core::library::DiscContext;
+    use library_core::timeline::Program;
     use media_core::fixtures::stereo_wav as fixture;
     use std::{fs, sync::Arc};
 
@@ -484,7 +485,7 @@ mod tests {
         }
         let sheet = dir.path().join("mix.cue");
         fs::write(&sheet, cue).unwrap();
-        let track = Arc::new(crate::cue::read(&sheet).unwrap().remove(1));
+        let track = Arc::new(library_core::cue::read(&sheet).unwrap().remove(1));
         let program = Arc::new(Program::resolve(&track, DiscContext::Inferred, None).unwrap());
         let duration = program.duration as f64;
         for (index, segment) in program.segments.iter().enumerate() {

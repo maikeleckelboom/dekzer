@@ -9,7 +9,6 @@
 use super::{Panel, PanelContent, PanelType, Services};
 use crate::{
     audio::Command,
-    library::clock,
     player::{Player, PlayerEvent, reveal_items},
     queue::{Entry, OccurrenceId, Queue, Repeat},
     theme::{materials, size},
@@ -24,6 +23,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::library::clock;
 use std::{rc::Rc, sync::Arc};
 
 gpui_kit::actions!(
@@ -555,7 +555,8 @@ mod tests {
             .map(|i| row_index(mode, &indices, i))
             .collect()
     }
-    use crate::{library::Track, queue::Queue};
+    use crate::queue::Queue;
+    use library_core::library::Track;
 
     fn queue(n: usize, current: Option<usize>) -> Queue {
         let tracks: Vec<Track> = (0..n)

@@ -5,7 +5,7 @@
 //! Known Folders and the drives present on this machine; the user may remove
 //! them, and "Restore Missing Default Places" brings them back without
 //! touching anything the user added.
-use crate::store::same_path;
+use library_core::store::same_path;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -67,7 +67,7 @@ impl Place {
                 .system_label
                 .clone()
                 .unwrap_or_else(|| drive_name(&self.path)),
-            Origin::Custom => crate::library::folder_name(&self.path),
+            Origin::Custom => library_core::library::folder_name(&self.path),
         }
     }
     fn default_key(&self) -> Option<DefaultKey> {

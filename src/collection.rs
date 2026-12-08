@@ -7,8 +7,6 @@ use crate::{
         ThumbnailSource,
         cover::{CoverQuery, FolderCover, Subject, View},
     },
-    library::{self, DiscId, Track},
-    store::{AlbumRow, Mark, PlaylistId, RootId, Term},
     table::{
         ARTIST_FIELDS, ColumnInteraction, ContextKind, Field, Layout, SHELF_FIELDS, TableColumns,
         Viewport, reselect,
@@ -24,6 +22,8 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::library::{self, DiscId, Track};
+use library_core::store::{AlbumRow, Mark, PlaylistId, RootId, Term};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -189,7 +189,7 @@ pub enum Shelf {
     Release(Arc<Release>),
     Link(ShelfLink, String),
     /// An artist in the Artists list.
-    Artist(Arc<crate::store::ArtistRow>),
+    Artist(Arc<library_core::store::ArtistRow>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -205,8 +205,8 @@ impl ShelfLink {
             Self::Playlist(id) => Location::Playlist(id),
         }
     }
-    pub fn subject(self) -> crate::store::Subject {
-        use crate::store::Subject;
+    pub fn subject(self) -> library_core::store::Subject {
+        use library_core::store::Subject;
         match self {
             Self::Collection(id) => Subject::Collection(id),
             Self::Playlist(id) => Subject::Playlist(id),
@@ -473,7 +473,7 @@ impl Discs {
         let entries = Cell::new(0);
         let exhausted = Cell::new(false);
         let alive = || active() && !exhausted.get();
-        crate::discovery::scan_with(
+        library_core::discovery::scan_with(
             &root,
             recursive,
             None,
@@ -1542,7 +1542,7 @@ impl TableDelegate for Discs {
                         gpui_kit::component::menu::PopupMenuItem::new("Appearance…").on_click(
                             move |_, w, cx| {
                                 crate::artwork::identity::Editor::open(
-                                    crate::store::Subject::Collection(id),
+                                    library_core::store::Subject::Collection(id),
                                     name.clone().into(),
                                     w,
                                     cx,
@@ -1586,6 +1586,8 @@ pub fn matches(t: &Track, terms: &[Term], mark: impl Fn() -> Mark) -> bool {
     terms.iter().all(|term| term.matches(t, &mark))
 }
 
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::ViewPrefs;
@@ -1651,7 +1653,7 @@ mod tests {
 #[cfg(test)]
 mod release_tests {
     use super::{Discs, Shelf};
-    use crate::library::Track;
+    use library_core::library::Track;
     use std::{path::Path, sync::Arc};
 
     fn track(path: &str, album: &str) -> Arc<Track> {

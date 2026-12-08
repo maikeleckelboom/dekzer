@@ -3,12 +3,7 @@ use super::{PanelContent, PanelType, Router, Services};
 use crate::{
     audio::Command,
     catalog::CatalogEvent,
-    listening::{Period, duration, local_date, midnight},
     player::Player,
-    store::{
-        Handle, Ticket, TrackId,
-        listening::{HISTORY_PAGE, HistoryKey, HistoryRow, Rank, Statistics, period_range},
-    },
     theme::{materials, size},
 };
 use gpui_kit::{
@@ -25,6 +20,11 @@ use gpui_kit::{
     },
     prelude::*,
     *,
+};
+use library_core::listening::{Period, duration, local_date, midnight};
+use library_core::store::{
+    Handle, Ticket, TrackId,
+    listening::{HISTORY_PAGE, HistoryKey, HistoryRow, Rank, Statistics, period_range},
 };
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -134,7 +134,7 @@ impl History {
                 if let Some(track) = track {
                     send(
                         &player,
-                        Command::Play(crate::library::TrackList::from([track]).into(), 0),
+                        Command::Play(library_core::library::TrackList::from([track]).into(), 0),
                         cx,
                     );
                 }
@@ -315,7 +315,7 @@ impl History {
                             cx.notify();
                         });
                     }
-                    Err(error) if !crate::store::is_canceled(&error) => {
+                    Err(error) if !library_core::store::is_canceled(&error) => {
                         s.error = Some(format!("{error:#}"))
                     }
                     Err(_) => {}
@@ -519,7 +519,10 @@ impl Render for History {
                         if let Some(track) = track {
                             send(
                                 &s.player,
-                                Command::Play(crate::library::TrackList::from([track]).into(), 0),
+                                Command::Play(
+                                    library_core::library::TrackList::from([track]).into(),
+                                    0,
+                                ),
                                 cx,
                             );
                         }
@@ -660,7 +663,7 @@ impl TableDelegate for HistoryTable {
                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                     send(
                         &player,
-                        command(crate::library::TrackList::from([track.clone()]).into()),
+                        command(library_core::library::TrackList::from([track.clone()]).into()),
                         cx,
                     );
                 }));

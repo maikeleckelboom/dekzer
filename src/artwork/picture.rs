@@ -1,6 +1,6 @@
 //! Embedded pictures and the thumbnails of verified artwork images.
-use crate::store::{PictureLocator, VerifiedImage, artwork_edits::hex};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::{PictureLocator, VerifiedImage, artwork_edits::hex};
 use media_core::VerifiedSource;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ pub(crate) fn thumbnail(
     source: &VerifiedImage,
     edge: u32,
     active: &dyn Fn() -> bool,
-    cache: Option<&mut crate::cache::Cache>,
+    cache: Option<&mut library_core::cache::Cache>,
 ) -> Option<image::DynamicImage> {
     if let Some(pixels) = cache
         .as_ref()
@@ -31,7 +31,7 @@ pub(crate) fn thumbnail(
     if let Some(c) = cache {
         let rgba = image.into_rgba8();
         let (width, height) = rgba.dimensions();
-        let pixels = crate::cache::RgbaPixels {
+        let pixels = library_core::cache::RgbaPixels {
             width,
             height,
             rgba: rgba.into_raw(),
@@ -50,7 +50,7 @@ pub(super) fn corrected_thumbnail(
     edge: u32,
     active: &dyn Fn() -> bool,
 ) -> Option<Option<image::DynamicImage>> {
-    use crate::store::artwork_edits::OwnerKind;
+    use library_core::store::artwork_edits::OwnerKind;
     if roles.len() > 32 {
         return Some(None);
     }
@@ -136,12 +136,18 @@ pub(crate) fn inspect(
     } else if mode == "catalog" {
         let member = super::inspection::disc_id(args.next())?;
         let id = super::inspection::disc_id(args.next())?;
-        let db = crate::store::Store::open_inventory_reader(&path)?;
+        let db = library_core::store::Store::open_inventory_reader(&path)?;
         let source = db
-            .picture_source(member, crate::store::musical_owners::OwnerKind::Release, id)?
+            .picture_source(
+                member,
+                library_core::store::musical_owners::OwnerKind::Release,
+                id,
+            )?
             .context("Audio file is outside this release")?;
-        let binding =
-            db.artwork_binding(member, crate::store::musical_owners::OwnerKind::Release)?;
+        let binding = db.artwork_binding(
+            member,
+            library_core::store::musical_owners::OwnerKind::Release,
+        )?;
         (source, Some((db, member, binding, id)))
     } else {
         bail!("Expected file or catalog")
@@ -231,7 +237,7 @@ pub(super) fn enumerate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{Store, index_root, musical_owners::OwnerKind};
+    use library_core::store::{Store, index_root, musical_owners::OwnerKind};
     use std::{ffi::OsString, fs, io::Cursor};
 
     fn image(color: u8) -> Vec<u8> {
@@ -409,7 +415,7 @@ mod tests {
         fs::write(&file, with_pictures(&[(3, &front), (4, &back)])).unwrap();
         {
             use super::super::gallery::Gallery;
-            use crate::store::artwork_edits::{Change, EditRequest};
+            use library_core::store::artwork_edits::{Change, EditRequest};
             let gallery = Gallery::open(&db, album, OwnerKind::Release, &|| true)
                 .unwrap()
                 .with_pictures(id, &|| true)

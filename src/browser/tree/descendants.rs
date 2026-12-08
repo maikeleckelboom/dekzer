@@ -1,7 +1,7 @@
 //! Immutable membership of indexed folders under the active filter. Both the
 //! catalog scan and page lookups run on a worker. Resident nodes carry one bit.
 use super::{Branch, Item, RootId};
-use crate::store::{Store, path_key};
+use library_core::store::{Store, path_key};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 use tempfile::TempPath;

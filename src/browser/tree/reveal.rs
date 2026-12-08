@@ -1,6 +1,6 @@
 use super::*;
-use crate::store::{Store, TrackId};
 use gpui_kit::component::WindowExt;
+use library_core::store::{Store, TrackId};
 
 const REVEAL_DEPTH: usize = 96;
 
@@ -18,12 +18,12 @@ fn real_directory(path: &Path) -> bool {
 }
 
 fn folder_lineage(base: &Path, folder: &Path, root: Option<RootId>) -> Option<Vec<Node>> {
-    if !crate::library::within(folder, base) {
+    if !library_core::library::within(folder, base) {
         return None;
     }
     let mut lineage = Vec::new();
     for ancestor in folder.ancestors() {
-        if crate::store::same_path(base, ancestor) {
+        if library_core::store::same_path(base, ancestor) {
             lineage.reverse();
             return Some(lineage);
         }
@@ -75,7 +75,10 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
     // the parent's branch. Use the ordinary branch projection to confirm it.
     if reg.release.is_some() {
         let mut candidates = vec![home.as_path()];
-        if let Some(parent) = home.parent().filter(|p| crate::library::within(p, &path)) {
+        if let Some(parent) = home
+            .parent()
+            .filter(|p| library_core::library::within(p, &path))
+        {
             candidates.push(parent);
         }
         'candidates: for folder in candidates {
@@ -111,7 +114,7 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
         };
         lineage.extend(folders);
         if album.authored
-            || crate::release::disc_folder(&crate::library::folder_name(&home)).is_some()
+            || crate::release::disc_folder(&library_core::library::folder_name(&home)).is_some()
         {
             album.release = None;
             program = Some(Arc::new(Disc::from_album(album)));
@@ -127,9 +130,9 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
 fn physical_path(
     base: &Path,
     target: &TreeId,
-    extent: Option<&crate::library::DiscTrack>,
+    extent: Option<&library_core::library::DiscTrack>,
     group_limit: usize,
-    cache: Option<&crate::cache::Cache>,
+    cache: Option<&library_core::cache::Cache>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<Vec<Node>> {
     let TreeId::File { source, chapter } = target else {
@@ -145,7 +148,7 @@ fn physical_path(
     let Some(name) = anchor.file_name() else {
         return Ok(Vec::new());
     };
-    let cursor = crate::library::ListingCursor::AtFile(name.to_string_lossy().into_owned());
+    let cursor = library_core::library::ListingCursor::AtFile(name.to_string_lossy().into_owned());
     let page = physical_page(
         home,
         Some(&cursor),
@@ -192,10 +195,10 @@ pub(in crate::browser) fn recording_identity(key: &RowKey) -> Option<TreeId> {
     match key {
         RowKey::Key(id) => Some(TreeId::IndexedTrack(*id)),
         RowKey::Track(source, disc) => Some(TreeId::File {
-            source: crate::store::path_key(source),
+            source: library_core::store::path_key(source),
             chapter: disc
                 .as_ref()
-                .map(|d| (crate::store::path_key(&d.sheet), d.number, d.start)),
+                .map(|d| (library_core::store::path_key(&d.sheet), d.number, d.start)),
         }),
         RowKey::Tree(id @ (TreeId::IndexedTrack(_) | TreeId::File { .. })) => Some(id.clone()),
         _ => None,
@@ -450,7 +453,7 @@ impl Browser {
                         let _worker = workers.acquire().await;
                         let alive = || ticket.is_current(generation);
                         if !alive() {
-                            return Err(crate::store::Canceled.into());
+                            return Err(library_core::store::Canceled.into());
                         }
                         let extent = match &key {
                             RowKey::Track(_, extent) => extent.as_ref(),
@@ -458,12 +461,12 @@ impl Browser {
                         };
                         let cache = cache_dir
                             .as_deref()
-                            .and_then(|dir| crate::cache::Cache::open(dir).ok());
+                            .and_then(|dir| library_core::cache::Cache::open(dir).ok());
                         physical_path(
                             &base,
                             &id,
                             extent,
-                            crate::library::GROUPED_FILES,
+                            library_core::library::GROUPED_FILES,
                             cache.as_ref(),
                             &alive,
                         )
@@ -552,7 +555,7 @@ mod tests {
         std::fs::write(home.join("Last CUE.wav"), []).unwrap();
         std::fs::write(home.join("Other.wav"), []).unwrap();
         std::fs::write(&sheet, "FILE \"Last CUE.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE Other.wav WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00").unwrap();
-        let targets = crate::cue::read(&sheet).unwrap();
+        let targets = library_core::cue::read(&sheet).unwrap();
         let track = &targets[1];
         let id = TreeId::track(track);
         let path = physical_path(dir.path(), &id, track.disc.as_ref(), 2, None, &|| true).unwrap();
@@ -574,7 +577,7 @@ mod tests {
         }
         let mut store = Store::memory();
         let root = store.add_root(dir.path()).unwrap();
-        crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
         let scope = Scope::Library(Some(root));
         let rows = store.rows(scope, &store.disc_keys(scope).unwrap()).unwrap();
         let target = rows

@@ -3,13 +3,13 @@
 mod tests;
 
 use super::AnalysisHost;
-use crate::store::{Ticket, analysis_requests};
 use analysis_core::{
     Control, Coordinator, Observation, Output, ProblemTrack, RequestId, Scope, TrackObservation,
     WorkloadsObservation,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Task};
+use library_core::store::{Ticket, analysis_requests};
 use std::{sync::Arc, sync::atomic::Ordering, time::Duration};
 
 #[derive(Clone, PartialEq, Eq)]

@@ -5,17 +5,15 @@
 //! shortcuts, the rating and like cells, the sidebar) calls these commands,
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
-use crate::{
-    cache::Cache,
-    library::{DiscContext, Track, TrackList},
-    queue::Selection,
-    store::Subject,
-    store::{
-        self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row,
-        Scope, Store, TrackId,
-    },
-};
+use crate::queue::Selection;
 use gpui_kit::{prelude::*, *};
+use library_core::cache::Cache;
+use library_core::library::{DiscContext, Track, TrackList};
+use library_core::store::Subject;
+use library_core::store::{
+    self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row, Scope,
+    Store, TrackId,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -350,7 +348,7 @@ pub enum CatalogEvent {
     Changed,
     /// Library rows changed; open views should query again.
     Content,
-    Listening(Vec<crate::listening::Change>),
+    Listening(Vec<library_core::listening::Change>),
     ListeningRemoved,
     SourcesMoved(Vec<PathBuf>),
     /// A registered collection's navigation structure or availability changed.
@@ -369,7 +367,7 @@ pub struct Catalog {
     availability: Option<Task<()>>,
     listening_reads: Option<Handle>,
     statistics_reads: Option<Handle>,
-    listening_changes: Option<crate::listening::Changes>,
+    listening_changes: Option<library_core::listening::Changes>,
     cache_dir: Option<PathBuf>,
     pub collections: Vec<Collection>,
     pub playlists: Vec<store::Playlist>,
@@ -383,7 +381,7 @@ pub struct Catalog {
     artwork_reads: store::Ticket,
     marks: Arc<HashMap<TrackId, Mark>>,
     located: Arc<HashMap<Locator, TrackId>>,
-    listening: Arc<HashMap<TrackId, crate::listening::Totals>>,
+    listening: Arc<HashMap<TrackId, library_core::listening::Totals>>,
     listening_locations: Arc<HashMap<Locator, TrackId>>,
     listening_keys: HashMap<TrackId, Locator>,
     scanning: Option<(RootId, store::ScanMode, Arc<AtomicBool>)>,
@@ -438,7 +436,11 @@ impl Catalog {
         this
     }
 
-    pub fn watch_listening(&mut self, updates: crate::listening::Updates, cx: &mut Context<Self>) {
+    pub fn watch_listening(
+        &mut self,
+        updates: library_core::listening::Updates,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = self.listening_handle() else {
             return;
         };
@@ -543,7 +545,7 @@ impl Catalog {
     }
     fn refresh_listening_locations(&self) {
         if let Some(changes) = &self.listening_changes {
-            changes.publish(crate::listening::Change {
+            changes.publish(library_core::listening::Change {
                 track: None,
                 order: true,
                 removed: false,
@@ -551,14 +553,16 @@ impl Catalog {
         }
     }
 
-    pub fn listening_of(&self, track: &Track) -> crate::listening::Totals {
+    pub fn listening_of(&self, track: &Track) -> library_core::listening::Totals {
         track
             .library_id
             .or_else(|| self.listening_locations.get(&Locator::of(track)).copied())
             .and_then(|id| self.listening.get(&id).copied())
             .unwrap_or_default()
     }
-    pub fn listening_snapshot(&self) -> impl Fn(&Track) -> crate::listening::Totals + Send + use<> {
+    pub fn listening_snapshot(
+        &self,
+    ) -> impl Fn(&Track) -> library_core::listening::Totals + Send + use<> {
         let totals = self.listening.clone();
         let located = self.listening_locations.clone();
         move |track| {
@@ -1366,7 +1370,7 @@ impl Catalog {
         catalog: Entity<Self>,
         track: Arc<Track>,
         context: DiscContext,
-        ticket: crate::store::Ticket,
+        ticket: library_core::store::Ticket,
         generation: u64,
         cx: &AsyncApp,
     ) -> anyhow::Result<TrackList> {
@@ -1395,9 +1399,13 @@ impl Catalog {
         let cache_dir = catalog.read_with(cx, |c, _| c.cache_dir.clone());
         cx.background_spawn(async move {
             let cache = cache_dir.and_then(|dir| Cache::open(&dir).ok());
-            crate::discovery::local_program(&folder, &track, context, cache.as_ref(), &|| {
-                ticket.is_current(generation)
-            })
+            library_core::discovery::local_program(
+                &folder,
+                &track,
+                context,
+                cache.as_ref(),
+                &|| ticket.is_current(generation),
+            )
             .map(|program| program.tracks)
         })
         .await
@@ -1462,7 +1470,7 @@ impl Catalog {
             },
             512,
             move |dir, w, cx, replay| {
-                let register = (dir == crate::store::Direction::Redo) == added;
+                let register = (dir == library_core::store::Direction::Redo) == added;
                 let registration = registration.clone();
                 let id = registration.id;
                 let result = catalog.update(cx, |c, cx| {
@@ -1714,9 +1722,11 @@ impl Drop for Catalog {
 }
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 mod tests {
     use super::{Mark, MarkChanges};
-    use crate::store::Term;
+    use library_core::store::Term;
 
     #[test]
     #[ignore = "requires a private Windows desktop"]

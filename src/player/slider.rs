@@ -189,9 +189,9 @@ fn readout_parts(segment: &Segment, time: Option<f64>) -> (Option<String>, Strin
     let detail = if !segment.source.available {
         "Source file unavailable".to_owned()
     } else if let Some(time) = time {
-        crate::library::clock(time)
+        library_core::library::clock(time)
     } else {
-        let at = |t: u64| crate::library::clock(t as f64 / SECOND as f64);
+        let at = |t: u64| library_core::library::clock(t as f64 / SECOND as f64);
         format!("{}\u{2013}{}", at(segment.time.start), at(segment.time.end))
     };
     (number, detail)
@@ -214,7 +214,7 @@ fn readout_width(segment: Option<&Segment>, time: f64, window: &Window) -> f32 {
                 + figures(detail)
                 + READOUT_SPACE * (present - 1.)
         }
-        None => figures(crate::library::clock(time)),
+        None => figures(library_core::library::clock(time)),
     };
     // Padding and the border on both sides.
     content + 2. * READOUT_PAD + 2.
@@ -250,9 +250,10 @@ impl Player {
         } else {
             self.seek_hover.filter(|_| active)
         };
-        let fraction_of =
-            |time: u64, p: &crate::timeline::Program| (time as f64 / p.duration as f64) as f32;
-        let chapter_at = |p: &crate::timeline::Program, fraction: f32| {
+        let fraction_of = |time: u64, p: &library_core::timeline::Program| {
+            (time as f64 / p.duration as f64) as f32
+        };
+        let chapter_at = |p: &library_core::timeline::Program, fraction: f32| {
             let time = (f64::from(fraction) * p.duration as f64) as u64;
             p.segments
                 .iter()
@@ -300,7 +301,7 @@ impl Player {
                     .text_size(px(crate::theme::size::text_small()))
                     .text_color(m.text)
                     .font_features(crate::theme::tabular_figures())
-                    .child(crate::library::clock(time)),
+                    .child(library_core::library::clock(time)),
             };
             // Centered over the pointer and kept within the slider's ends:
             // as wide as it needs, never wider than the slider, and a long

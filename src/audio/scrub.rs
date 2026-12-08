@@ -1,9 +1,10 @@
 //! Pointer-driven audition on the existing Kira mixer. A decoder worker
 //! exchanges preallocated PCM pages with the sound in both directions.
 use super::WaveSeekAnchor;
-use crate::{timeline::Source, waveform_source::Reader};
+use crate::waveform_source::Reader;
 use anyhow::Result;
 use kira::{AudioManager, Frame, backend::Backend, info::Info, sound::Sound, sound::SoundData};
+use library_core::timeline::Source;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     convert::Infallible,
@@ -118,7 +119,7 @@ pub(crate) struct Gesture {
     pub bounds: Range<usize>,
     /// The authored program the gesture navigates in Full CD, or `None` for
     /// the queue-scoped Track perspective.
-    pub program: Option<crate::library::TrackList>,
+    pub program: Option<library_core::library::TrackList>,
     control: Arc<Control>,
     end: AtomicU8,
     closed: AtomicU8,
@@ -167,7 +168,7 @@ impl Gesture {
     }
 
     /// Navigates the program's chapters regardless of the queue sequence.
-    pub(crate) fn within_program(mut self, program: crate::library::TrackList) -> Self {
+    pub(crate) fn within_program(mut self, program: library_core::library::TrackList) -> Self {
         self.program = Some(program);
         self
     }

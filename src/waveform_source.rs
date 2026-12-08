@@ -3,8 +3,11 @@
 //!
 //! Waveform Native owns the measurements, their encoding and projection.
 //! Dekzer owns decoding and checks the active presentation source.
-use crate::{cache::Stamp, library::Track, playback_reader::PlaybackReader, timeline::Source};
 use anyhow::{Result, ensure};
+use library_core::cache::Stamp;
+use library_core::library::Track;
+use library_core::playback_reader::PlaybackReader;
+use library_core::timeline::Source;
 use media_core::StereoFrame;
 use media_core::{AudioRevision, VerifiedSource};
 
@@ -21,7 +24,7 @@ pub struct Reader {
     pin: Option<VerifiedSource>,
     path: PathBuf,
     stamp: Stamp,
-    object: Option<crate::store::NativeFile>,
+    object: Option<library_core::store::NativeFile>,
     decoder: PlaybackReader,
     cursor: usize,
     buffer: Vec<StereoFrame>,
@@ -286,3 +289,6 @@ pub fn load(
     }
     Ok(page)
 }
+
+#[cfg(test)]
+mod tests;

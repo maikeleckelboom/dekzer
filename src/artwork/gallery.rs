@@ -6,17 +6,13 @@ use super::{
     inventory::indexed_scope,
     picture::{self, Descriptor},
 };
-use crate::{
-    release::artwork::{self, Budget, Issue, Owner, Role, Scope},
-    store::{
-        AlbumId, PictureSources, Store,
-        artwork_edits::{
-            ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex,
-        },
-    },
-    store::{PictureLocator, VerifiedImage},
-};
+use crate::release::artwork::{self, Budget, Issue, Owner, Role, Scope};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::{
+    AlbumId, PictureSources, Store,
+    artwork_edits::{ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex},
+};
+use library_core::store::{PictureLocator, VerifiedImage};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -151,7 +147,7 @@ impl ArtworkHistory {
             delta,
         }
     }
-    pub fn apply(&self, dir: crate::store::Direction) -> Result<()> {
+    pub fn apply(&self, dir: library_core::store::Direction) -> Result<()> {
         let mut gallery = Gallery::open(&self.database, self.member, self.binding.kind, &|| true)?;
         let binding = gallery
             .binding
@@ -372,7 +368,7 @@ impl Gallery {
         self.refresh_edits(active)
     }
 
-    pub fn picture_files(&self) -> impl Iterator<Item = &crate::store::PictureSource> {
+    pub fn picture_files(&self) -> impl Iterator<Item = &library_core::store::PictureSource> {
         self.picture_sources.files.iter().filter(|source| {
             source
                 .path

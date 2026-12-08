@@ -2,7 +2,7 @@
 //! The worker acknowledges writes in submission order. A superseded commit
 //! is the fallback if the edit following it fails.
 use super::{Choices, Identity, store};
-use crate::store::Subject;
+use library_core::store::Subject;
 use std::{
     collections::HashMap,
     path::PathBuf,

@@ -704,7 +704,7 @@ impl TableDelegate for TreeTable {
                 let _ = browser.update(cx, |b, cx| {
                     b.locate(
                         track.clone(),
-                        crate::library::DiscContext::Inferred,
+                        library_core::library::DiscContext::Inferred,
                         destination,
                         w,
                         cx,

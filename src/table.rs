@@ -13,13 +13,11 @@ use crate::{
     audio::Command,
     catalog::{Catalog, Targets},
     collection::{Disc, Page},
-    library::{DiscId, DiscTrack, Track, TrackList, clock},
     player::Player,
     shell::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
         RateTwo, ToggleLike,
     },
-    store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket},
     theme::materials,
 };
 #[cfg(test)]
@@ -40,6 +38,8 @@ use gpui_kit::{
 };
 pub(crate) use layout::{ARTIST_FIELDS, Layout, SHELF_FIELDS};
 pub use layout::{ContextKind, Layouts};
+use library_core::library::{DiscId, DiscTrack, Track, TrackList, clock};
+use library_core::store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket};
 pub(crate) use playback::{ScanningFolder, play_library};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -280,7 +280,7 @@ impl Field {
         matches!(self, Self::Plays | Self::LastPlayed | Self::ListeningTime)
     }
     fn display(self, t: &Track, mark: Mark, catalog: &Catalog) -> String {
-        use crate::listening::{duration, local_date};
+        use library_core::listening::{duration, local_date};
         match self {
             Self::Plays => catalog.listening_of(t).plays.to_string(),
             Self::LastPlayed => catalog
@@ -339,7 +339,7 @@ pub(crate) enum RowKey {
     /// A release heading or shelf entry, identified by its first disc.
     Release(DiscId),
     Link(crate::collection::ShelfLink),
-    Artist(crate::store::ArtistId),
+    Artist(library_core::store::ArtistId),
     Track(PathBuf, Option<DiscTrack>),
     Tree(crate::browser::TreeId),
     Key(i64),
@@ -347,7 +347,7 @@ pub(crate) enum RowKey {
 impl RowKey {
     /// A registered disc's row on the shelf: its release heading when it
     /// belongs to one, otherwise the disc itself.
-    pub(crate) fn shelf(disc: &crate::store::query::RegisteredDisc) -> Self {
+    pub(crate) fn shelf(disc: &library_core::store::query::RegisteredDisc) -> Self {
         match &disc.release {
             Some(release) => Self::Release(DiscId::Library(release.first)),
             None => Self::Disc(DiscId::Library(disc.album)),
@@ -681,7 +681,7 @@ impl Rows {
             }
             Contents::Library(p) => {
                 let id = library_id
-                    .or(track.library_id.map(crate::store::TrackId::get))
+                    .or(track.library_id.map(library_core::store::TrackId::get))
                     .or_else(|| {
                         p.cache
                             .values()
@@ -702,7 +702,7 @@ impl Rows {
     fn playlist_row_matches(
         &self,
         row: usize,
-        occurrence: crate::store::PlaylistOccurrence,
+        occurrence: library_core::store::PlaylistOccurrence,
     ) -> Option<bool> {
         let Contents::Library(p) = &self.data else {
             return None;
@@ -1072,7 +1072,7 @@ pub fn release_items(
     menu: PopupMenu,
     key: DiscId,
     title: String,
-    root: Option<crate::store::RootId>,
+    root: Option<library_core::store::RootId>,
     browser: WeakEntity<crate::browser::Browser>,
     window: &mut Window,
     cx: &mut App,
@@ -1126,7 +1126,7 @@ fn sort_folder(
     sorted: &mut TrackList,
     sort: Option<(Field, ColumnSort)>,
     marks: impl Fn(&Track) -> Mark,
-    listening: impl Fn(&Track) -> crate::listening::Totals,
+    listening: impl Fn(&Track) -> library_core::listening::Totals,
 ) {
     if let Some((f, order)) = sort {
         let rows = Arc::make_mut(sorted);
@@ -1612,7 +1612,7 @@ impl MusicTable {
                     p.playlist_tracks = listing
                         .playlist_tracks
                         .into_iter()
-                        .map(crate::store::TrackId::get)
+                        .map(library_core::store::TrackId::get)
                         .collect();
                     p.child_row = listing.child_row;
                     p.requested_child = None;
@@ -1750,9 +1750,11 @@ impl MusicTable {
                         &p.keys[..]
                     };
                     !p.loaded
-                        || tracks
-                            .iter()
-                            .any(|&id| changes.ids.contains(&crate::store::TrackId::from_key(id)))
+                        || tracks.iter().any(|&id| {
+                            changes
+                                .ids
+                                .contains(&library_core::store::TrackId::from_key(id))
+                        })
                 } =>
             {
                 t.delegate_mut().query_listing(false, cx)
@@ -3323,7 +3325,7 @@ impl TableDelegate for MusicTable {
                 let _ = browser.update(cx, |b, cx| {
                     b.locate(
                         track.clone(),
-                        crate::library::DiscContext::Inferred,
+                        library_core::library::DiscContext::Inferred,
                         crate::browser::Destination::Files,
                         window,
                         cx,
@@ -3334,6 +3336,8 @@ impl TableDelegate for MusicTable {
     }
 }
 
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::{Arc, Contents, Grouping, RowKey, Rows, Sections, Selection, Track, Viewport, key};
@@ -3551,7 +3555,7 @@ mod tests {
     #[test]
     fn filtering_preserves_chapter_keys_and_indents_only_visible_children() {
         use crate::collection::{Discs, matches};
-        use crate::store::Term;
+        use library_core::store::Term;
         use std::{fs, path::Path};
         let dir = tempfile::tempdir().unwrap();
         let sheet = dir.path().join("Set.cue");
@@ -3560,7 +3564,7 @@ mod tests {
             "FILE image.wav WAVE\nTRACK 01 AUDIO\nTITLE One\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Two\nINDEX 01 00:01:00",
         )
         .unwrap();
-        let chapters: Vec<_> = crate::cue::read(&sheet)
+        let chapters: Vec<_> = library_core::cue::read(&sheet)
             .unwrap()
             .into_iter()
             .map(Arc::new)
@@ -3614,7 +3618,7 @@ mod tests {
     }
     #[test]
     fn indexed_tagged_album_projects_the_same_track_keys_with_or_without_a_header() {
-        use crate::store::{Order, Query, Scope, Store, index_root};
+        use library_core::store::{Order, Query, Scope, Store, index_root};
         use lofty::{
             config::WriteOptions,
             prelude::*,
@@ -3667,7 +3671,7 @@ mod tests {
                     playlist_tracks: listing
                         .playlist_tracks
                         .into_iter()
-                        .map(crate::store::TrackId::get)
+                        .map(library_core::store::TrackId::get)
                         .collect(),
                     requested_child: None,
                     child_row: listing.child_row,
@@ -3697,7 +3701,7 @@ mod tests {
         let rows = Rows {
             sections: Sections::default(),
             data: Contents::Library(Box::new(super::Paged {
-                scope: crate::store::Scope::Playlist(3),
+                scope: library_core::store::Scope::Playlist(3),
                 search: String::new(),
                 keys: [11, 12, 13].into(),
                 catalog: None,
@@ -3715,13 +3719,13 @@ mod tests {
         assert_eq!(rows.track_key(&track, Some(41)), Some(RowKey::Key(12)));
         assert_eq!(rows.track_key(&track, Some(12)), Some(RowKey::Key(11)));
         assert_eq!(rows.track_key(&track, Some(13)), None);
-        let occurrence = crate::store::PlaylistOccurrence {
+        let occurrence = library_core::store::PlaylistOccurrence {
             playlist: 3,
-            entry: crate::store::EntryId::from_key(13),
+            entry: library_core::store::EntryId::from_key(13),
         };
         assert_eq!(rows.playlist_row_matches(1, occurrence), Some(false));
         assert_eq!(rows.playlist_row_matches(2, occurrence), Some(true));
-        let from_another_playlist = crate::store::PlaylistOccurrence {
+        let from_another_playlist = library_core::store::PlaylistOccurrence {
             playlist: 4,
             ..occurrence
         };

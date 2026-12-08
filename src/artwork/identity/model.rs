@@ -1,7 +1,7 @@
 //! The identity a playlist or collection carries, and the listener's
 //! choices of it.
-use crate::store::{PlaylistId, RootId, Subject};
 use gpui_kit::{Hsla, assets::IconName, rgb};
+use library_core::store::{PlaylistId, RootId, Subject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

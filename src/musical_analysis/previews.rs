@@ -1,8 +1,9 @@
 //! Bounded presentation demand. Committed catalog products are delivered before media work.
 use super::{AnalysisHost, PinnedStream};
-use crate::{library::Track, store::Row};
 use analysis_core::Output;
 use gpui::BackgroundExecutor;
+use library_core::library::Track;
+use library_core::store::Row;
 use std::{sync::Arc, time::Duration};
 use waveform::thumbnail::Thumbnail;
 

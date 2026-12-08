@@ -5,7 +5,6 @@ use super::{
     compose::{Composition, compose},
     model::{Identity, Symbol, Tint, fallback_symbol},
 };
-use crate::store::Subject;
 use crate::{
     artwork::{
         CoverThumbnail, ThumbnailSource,
@@ -19,6 +18,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::Subject;
 use std::sync::Arc;
 
 /// The corner radius of an identity of `size` logical pixels: square enough

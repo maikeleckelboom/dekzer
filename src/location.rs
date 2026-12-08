@@ -34,7 +34,7 @@ pub struct LocationBar {
     input: Entity<InputState>,
     editing: Option<(Location, Option<crate::collection::Page>)>,
     pending: bool,
-    request: crate::store::Ticket,
+    request: library_core::store::Ticket,
     error: Option<SharedString>,
     trail: Entity<Breadcrumbs>,
     _view: Subscription,
@@ -97,10 +97,10 @@ fn classify(path: &Path, alive: &dyn Fn() -> bool) -> Target {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Target::Folder,
         Ok(m) if m.is_file() => {
-            if crate::library::is_sheet(path) || media_core::is_music_path(path) {
+            if library_core::library::is_sheet(path) || media_core::is_music_path(path) {
                 return Target::Playable;
             }
-            match crate::library::probe_explicit(path, alive) {
+            match library_core::library::probe_explicit(path, alive) {
                 Ok(_) => Target::Playable,
                 Err(e) => Target::Unavailable(e.to_string()),
             }
@@ -377,7 +377,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     #[test]
     fn only_physical_folder_views_offer_an_address() {
-        use crate::{browser::Location, collection::Page, library::DiscId};
+        use crate::{browser::Location, collection::Page};
+        use library_core::library::DiscId;
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
         let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));
         assert_eq!(

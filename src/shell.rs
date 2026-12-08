@@ -30,7 +30,6 @@ use crate::{
     },
     player::{Player, PlayerEvent},
     profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
-    store::Scope,
     system::{System, SystemEvent},
     table::Layouts,
     theme::materials,
@@ -47,6 +46,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::Scope;
 use skin::{Skin, SkinState, panel_of};
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
@@ -275,7 +275,7 @@ pub struct Shell {
     profile: Option<Arc<profile::ProfileFile>>,
     save_revision: u64,
     quitting: bool,
-    listening: Option<crate::listening::Writer>,
+    listening: Option<library_core::listening::Writer>,
     save_dirty: bool,
     window: AnyWindowHandle,
     prefs: WindowPrefs,
@@ -327,7 +327,7 @@ impl Shell {
         let volume = saved.volume.clamp(0., 1.);
         let catalog = cx.new(Catalog::new);
         let listening = crate::profile::library_database().map(|path| {
-            let (writer, updates) = crate::listening::Writer::spawn(path);
+            let (writer, updates) = library_core::listening::Writer::spawn(path);
             catalog.update(cx, |c, cx| c.watch_listening(updates, cx));
             writer
         });
@@ -514,7 +514,7 @@ impl Shell {
                 PlayerEvent::ToggleFavorite(track) => {
                     let targets = match track.library_id {
                         Some(id) => {
-                            Targets::Keys(crate::store::Scope::Library(None), vec![id.get()])
+                            Targets::Keys(library_core::store::Scope::Library(None), vec![id.get()])
                         }
                         None => Targets::Tracks(vec![track.clone()]),
                     };
@@ -1778,7 +1778,9 @@ impl Shell {
                 }
             }
             if let Some(store) = store
-                && let Err(error) = store.when_alone(crate::store::Store::release_retired).await
+                && let Err(error) = store
+                    .when_alone(library_core::store::Store::release_retired)
+                    .await
             {
                 eprintln!("Deferred library cleanup: {error:#}");
             }
@@ -1833,7 +1835,8 @@ impl Shell {
     fn application_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let tray = self.tray_available();
-        use crate::{editing, store::Direction};
+        use crate::editing;
+        use library_core::store::Direction;
         let can_reopen = !self.closed.is_empty();
         Button::new("application-menu")
             .ghost()
@@ -2047,10 +2050,10 @@ impl Render for Shell {
             .text_color(m.text)
             .text_size(px(crate::theme::size::text()))
             .on_action(|_: &UndoEdit, w, cx| {
-                crate::editing::travel(crate::store::Direction::Undo, w, cx)
+                crate::editing::travel(library_core::store::Direction::Undo, w, cx)
             })
             .on_action(|_: &RedoEdit, w, cx| {
-                crate::editing::travel(crate::store::Direction::Redo, w, cx)
+                crate::editing::travel(library_core::store::Direction::Redo, w, cx)
             })
             .on_action(cx.listener(|s, _: &OpenFolder, w, cx| {
                 let browser = s.ensure_browser(w, cx);
@@ -2190,7 +2193,7 @@ impl Render for Shell {
                     && !entries.is_empty()
                 {
                     s.services.catalog.update(cx, |c, cx| {
-                        c.remove_entries(p, crate::store::EntryId::from_keys(&entries), cx)
+                        c.remove_entries(p, library_core::store::EntryId::from_keys(&entries), cx)
                     });
                 }
             }))

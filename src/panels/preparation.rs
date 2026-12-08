@@ -479,7 +479,7 @@ impl AnalysisPanel {
         if let Some(browser) = router.read(cx).active() {
             browser.update(cx, |b, cx| {
                 b.reveal_track(
-                    crate::store::TrackId::from_key(track),
+                    library_core::store::TrackId::from_key(track),
                     Some(catalog),
                     &router,
                     w,

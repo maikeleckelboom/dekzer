@@ -2,11 +2,11 @@
 //! browsing never starts an inventory or hashes a collection.
 use crate::{
     collection::{Discs, Shelf},
-    library,
     release::artwork::Scope,
-    store::{AlbumId, Store},
 };
 use anyhow::{Context, Result, ensure};
+use library_core::library;
+use library_core::store::{AlbumId, Store};
 use std::path::Path;
 
 /// Use the same enriched tracks, program deduplication and release grouping as
@@ -14,7 +14,7 @@ use std::path::Path;
 pub(crate) struct DirectRelease {
     pub scope: Scope,
     pub notices: Vec<String>,
-    pub picture_sources: crate::store::PictureSources,
+    pub picture_sources: library_core::store::PictureSources,
 }
 
 pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<DirectRelease> {
@@ -98,13 +98,13 @@ fn observe_release(
     let files = source_paths
         .into_iter()
         .take(512)
-        .map(|path| crate::store::PictureSource { id: None, path })
+        .map(|path| library_core::store::PictureSource { id: None, path })
         .collect();
     Ok((
         DirectRelease {
             scope,
             notices,
-            picture_sources: crate::store::PictureSources { files, more },
+            picture_sources: library_core::store::PictureSources { files, more },
         },
         members,
     ))
@@ -124,10 +124,8 @@ pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        release::artwork::{self, Budget, Conventions, Role},
-        store::index_root,
-    };
+    use crate::release::artwork::{self, Budget, Conventions, Role};
+    use library_core::store::index_root;
     use std::fs;
 
     #[test]

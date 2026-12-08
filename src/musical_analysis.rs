@@ -176,10 +176,10 @@ impl AnalysisHost {
     }
 
     fn resolve_pending(&self, lane: usize) -> Result<()> {
-        use crate::store::analysis_requests;
+        use library_core::store::analysis_requests;
         let c = self.coordinator()?;
         // A newly created profile need not have opened its library yet.
-        if !crate::store::Store::in_profile(&self.0.profile).is_file() {
+        if !library_core::store::Store::in_profile(&self.0.profile).is_file() {
             return Ok(());
         }
         let catalog = analysis_requests::catalog_instance(&self.0.profile)?;
@@ -200,7 +200,7 @@ impl AnalysisHost {
     }
 
     fn resolve_one(&self, c: &Coordinator, info: analysis_core::RequestInfo) -> Result<()> {
-        use crate::store::analysis_requests;
+        use library_core::store::analysis_requests;
         let submission = match c.restart_resolution(&info) {
             Ok(submission) => submission,
             Err(_)
@@ -274,9 +274,9 @@ impl AnalysisHost {
 
     pub fn playback_rows(
         &self,
-        program: &crate::timeline::Program,
-    ) -> anyhow::Result<([u8; 16], Vec<Option<crate::store::Row>>)> {
-        crate::store::analysis_requests::playback_rows(&self.0.profile, program)
+        program: &library_core::timeline::Program,
+    ) -> anyhow::Result<([u8; 16], Vec<Option<library_core::store::Row>>)> {
+        library_core::store::analysis_requests::playback_rows(&self.0.profile, program)
     }
 
     pub(crate) fn preview_binding(&self) -> &async_lock::Semaphore {
@@ -293,7 +293,7 @@ impl AnalysisHost {
         }
         let profile = &self.0.profile;
         let coordinator =
-            crate::store::analysis_requests::executor(profile, || limits(profile), true)?;
+            library_core::store::analysis_requests::executor(profile, || limits(profile), true)?;
         self.0.pressure.attach(&coordinator);
         Ok(self.0.runtime.get_or_init(|| coordinator))
     }
@@ -327,7 +327,7 @@ impl PinnedStream {
         }
         Ok(slot.as_ref())
     }
-    pub fn track(&self, track: &crate::library::Track) -> Result<Target> {
+    pub fn track(&self, track: &library_core::library::Track) -> Result<Target> {
         ensure!(
             self.source.path() == track.source,
             "Audio source location changed"
@@ -337,6 +337,8 @@ impl PinnedStream {
 }
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -345,7 +347,7 @@ mod tests {
         use analysis_core::{Control, ResolvedMember, Scope};
         use std::{sync::mpsc, time::Duration};
         let profile = tempfile::tempdir()?;
-        let store = crate::store::Store::open(&profile.path().join("library.sqlite3"))?;
+        let store = library_core::store::Store::open(&profile.path().join("library.sqlite3"))?;
         let catalog = store.catalog_instance()?;
         let host = AnalysisHost::new(profile.path().to_owned());
         let c = host.coordinator()?;

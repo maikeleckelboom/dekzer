@@ -7,7 +7,7 @@
 //! one picture, the composition shows fewer covers rather than looking
 //! further into a large playlist.
 //!
-//! [`CANDIDATES`]: crate::store::artwork::CANDIDATES
+//! [`CANDIDATES`]: library_core::store::artwork::CANDIDATES
 
 /// The covers a composition shows, at most four.
 pub const SHOWN: usize = 4;

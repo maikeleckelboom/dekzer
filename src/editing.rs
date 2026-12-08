@@ -1,11 +1,11 @@
 //! Session editing history. Owners supply guarded forward and reverse operations.
 //! Reserve at user intent so slow worker replies cannot reorder unrelated edits.
-use crate::store::Direction;
 use gpui_kit::{App, Global, Window, component::WindowExt as _};
+use library_core::store::Direction;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const MAX_ENTRIES: usize = 64;
-const MAX_BYTES: usize = crate::store::MAX_EDIT_BYTES;
+const MAX_BYTES: usize = library_core::store::MAX_EDIT_BYTES;
 
 type Apply = dyn Fn(Direction, &mut Window, &mut App, Replay);
 struct Entry {

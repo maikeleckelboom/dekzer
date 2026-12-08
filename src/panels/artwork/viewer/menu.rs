@@ -2,10 +2,8 @@
 //! of presentation, slideshow and where the release is shown.
 use super::{ArtworkViewer, Chrome, INTERVALS, ViewerEvent};
 use crate::{
-    artwork::edition::Edition,
-    panels::artwork::carousel::Orientation,
+    artwork::edition::Edition, panels::artwork::carousel::Orientation,
     release::artwork::Role as ArtworkRole,
-    store::artwork_edits::{Change, EditRequest},
 };
 use anyhow::Context as _;
 use gpui_kit::{
@@ -13,6 +11,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::artwork_edits::{Change, EditRequest};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Default)]

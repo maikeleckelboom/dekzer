@@ -25,8 +25,9 @@ pub use editor::{Editor, bind_keys};
 pub use model::{Choices, Identity, Symbol, Tint, default_identity, fallback_symbol};
 pub use tile::{browsing_tile, placeholder, radius, tile, unavailable};
 
-use crate::{artwork::ThumbnailSource, catalog::Catalog, store::Subject};
+use crate::{artwork::ThumbnailSource, catalog::Catalog};
 use gpui_kit::{prelude::*, *};
+use library_core::store::Subject;
 use std::{collections::HashMap, sync::Arc};
 
 use publication::Edit;
