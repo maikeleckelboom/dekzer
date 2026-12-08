@@ -611,53 +611,6 @@ pub(crate) fn copy_playlist_identity(
     })
 }
 
-/// Adopts cover choices an earlier build kept in its workspace file, for
-/// subjects that have no choice yet, into the identity tables `tx` writes.
-/// An image a choice names must be in `artwork`; its row records the digest
-/// of its content. Only the historical profile conversion calls this.
-pub fn adopt_workspace_choices(
-    tx: &Transaction,
-    choices: &Choices,
-    artwork: &Path,
-) -> Result<usize> {
-    let mut adopted = 0;
-    for (subject, identity) in choices.iter() {
-        let (k, id) = kind(subject);
-        if tx
-            .prepare_cached("SELECT 1 FROM identities WHERE kind = ?1 AND subject = ?2")?
-            .exists(params![k, id])?
-        {
-            continue;
-        }
-        if let Some(name) = identity.image() {
-            let path = image_path(artwork, name)
-                .with_context(|| format!("The workspace names an invalid cover file {name}"))?;
-            let bytes = std::fs::read(&path)
-                .with_context(|| format!("The workspace's cover {name} is missing"))?;
-            let reclaimed: Option<bool> = tx
-                .query_row(
-                    "SELECT reclaimed FROM images WHERE file = ?1",
-                    [name],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            match reclaimed {
-                Some(true) => anyhow::bail!("The workspace's cover {name} was reclaimed"),
-                Some(false) => {}
-                None => {
-                    tx.execute(
-                        "INSERT INTO images(file, digest) VALUES(?1, ?2)",
-                        params![name, digest(&bytes)],
-                    )?;
-                }
-            }
-        }
-        write(tx, subject, Some(identity))?;
-        adopted += 1;
-    }
-    Ok(adopted)
-}
-
 type Job = Box<dyn FnOnce(Result<&mut Ledger>) + Send>;
 
 /// The store's thread. Dropping the last handle lets it finish the jobs
