@@ -30,8 +30,8 @@ pub fn launch(source: Option<OsString>) {
             musical_analysis::AnalysisHost::install(cx);
             #[cfg(windows)]
             cx.set_reduce_motion(crate::system::reduce_motion());
-            diagnostics::observe_waveform_surfaces(cx);
-            diagnostics::watch_foreground(cx);
+            observe_waveform_surfaces(cx);
+            watch_foreground(cx);
             theme::install(theme::Appearance::Dark, cx);
             shell::bind_keys(cx);
             disclosure::bind_keys(cx);
@@ -66,4 +66,61 @@ pub fn launch(source: Option<OsString>) {
             .detach();
             cx.activate(true);
         });
+}
+
+/// Measures how late the main thread runs a short recurring timer, which
+/// is how long it was blocked. Lateness within the system timer resolution,
+/// usually up to 16 ms, is not a stall.
+fn watch_foreground(cx: &mut App) {
+    const PERIOD: std::time::Duration = std::time::Duration::from_millis(8);
+    if diagnostics::get().is_none() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            let at = std::time::Instant::now();
+            cx.background_executor().timer(PERIOD).await;
+            if let Some(d) = diagnostics::get() {
+                let late = at.elapsed().saturating_sub(PERIOD);
+                d.foreground_lag_us.fetch_max(
+                    late.as_micros() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        }
+    })
+    .detach();
+}
+
+/// Counts Waveform Native surface draws, uploads and failures in the trace.
+fn observe_waveform_surfaces(cx: &mut App) {
+    #[cfg(windows)]
+    waveform::gpui::observe_surfaces(cx, |event| match event {
+        waveform::gpui::SurfaceEvent::Drawn(stats) => {
+            if let Some(d) = diagnostics::get() {
+                d.wave_gpu_draws
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                d.wave_upload_bytes.fetch_add(
+                    stats.source_uploaded_bytes,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                d.wave_total_upload_bytes
+                    .fetch_add(stats.uploaded_bytes, std::sync::atomic::Ordering::Relaxed);
+            }
+            diagnostics::stage(
+                diagnostics::begin_stage(),
+                "shared_device_update",
+                stats.uploaded_bytes,
+                stats.source_uploaded_bytes,
+            );
+        }
+        waveform::gpui::SurfaceEvent::Failed => {
+            if let Some(d) = diagnostics::get() {
+                d.wave_gpu_errors
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = cx;
 }

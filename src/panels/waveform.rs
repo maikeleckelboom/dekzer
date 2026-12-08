@@ -177,7 +177,7 @@ impl Motion {
             for panel in panels.drain(..) {
                 let _ = panel.update(cx, |deck, cx| {
                     let panel = cx.entity_id().as_u64();
-                    if crate::diagnostics::with_panel(panel, || deck.animate(now, window, cx)) {
+                    if with_panel(panel, || deck.animate(now, window, cx)) {
                         motion.request(cx.weak_entity(), window);
                     }
                 });
@@ -1063,7 +1063,7 @@ impl Render for Waveform {
             .filter(|_| active)
             .and_then(|layout| surface.target_on(layout.bounds, layout.scale, axis));
         let panel_id = cx.entity_id().as_u64();
-        let (evidence, coverage) = crate::diagnostics::with_panel(panel_id, || {
+        let (evidence, coverage) = with_panel(panel_id, || {
             let start = crate::diagnostics::begin_stage();
             let (evidence, coverage) =
                 self.prepare(&track, &surface, target.as_ref().map(|(_, p)| &p.view));
@@ -1157,7 +1157,7 @@ impl Render for Waveform {
                                 bounds: target,
                                 scale,
                             };
-                            let ready = crate::diagnostics::with_panel(panel_id, || {
+                            let ready = with_panel(panel_id, || {
                                 #[cfg(windows)]
                                 let ready = texture.paint(
                                     window,
@@ -1326,6 +1326,17 @@ impl Render for Waveform {
                     menu
                 }),
         )
+    }
+}
+
+/// Attributes the stages recorded by `run` to the waveform panel `panel`.
+pub(super) fn with_panel<T>(panel: u64, run: impl FnOnce() -> T) -> T {
+    #[cfg(all(windows, feature = "qualification"))]
+    return gpui_windows_gpu::frame_statistics::with_panel(panel, run);
+    #[cfg(not(all(windows, feature = "qualification")))]
+    {
+        let _ = panel;
+        run()
     }
 }
 

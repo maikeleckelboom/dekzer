@@ -13,6 +13,16 @@ use std::{ffi::OsString, process::ExitCode};
 const REFUSED: u8 = 2;
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    #[cfg(windows)]
+    {
+        use gpui_windows_gpu::frame_statistics as statistics;
+        crate::diagnostics::record_stages(crate::diagnostics::StageRecorder {
+            start: statistics::start,
+            now: statistics::qpc,
+            stage: statistics::stage,
+            sample: statistics::record_sample,
+        });
+    }
     let mut source = args.next();
     if source.as_deref() == Some("--render-waveform-cases".as_ref()) {
         return waveform_qualification::run(args);

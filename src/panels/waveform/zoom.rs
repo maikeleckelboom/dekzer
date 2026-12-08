@@ -182,7 +182,7 @@ impl Waveform {
                 let p = bounds.center();
                 center.set(Some(p));
                 let physical = |value: Pixels| (f32::from(value) * w.scale_factor()).round() as u32;
-                crate::diagnostics::with_panel(id, || {
+                super::with_panel(id, || {
                     crate::diagnostics::stage(
                         crate::diagnostics::begin_stage(),
                         "wave_deck_layout",

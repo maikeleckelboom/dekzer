@@ -1,5 +1,9 @@
 //! Optional one-second observations from non-realtime threads. The transport polls
 //! bounded render-time and stream-error queues from its active output.
+//!
+//! Stage timings go to a `StageRecorder`. Only the qualification player
+//! installs one, which places them on the renderer's frame statistics
+//! timeline; without it, nothing is recorded.
 use std::{
     fs::OpenOptions,
     io::Write,
@@ -103,27 +107,42 @@ pub fn get() -> Option<&'static Counters> {
     COUNTERS.get()
 }
 
+/// Where stage timings are recorded, on one tick timeline.
+#[cfg(feature = "qualification")]
+#[derive(Clone, Copy)]
+pub struct StageRecorder {
+    /// The current tick, or `None` while nothing listens for stages.
+    pub start: fn() -> Option<i64>,
+    /// The current tick.
+    pub now: fn() -> i64,
+    /// Records a stage that began at `start`, in the calling thread's frame.
+    pub stage: fn(Option<i64>, &'static str, u64, u64),
+    /// Records a sample measured on another thread, outside any frame.
+    pub sample: fn(i64, i64, &'static str, u64, u64),
+}
+#[cfg(feature = "qualification")]
+static RECORDER: OnceLock<StageRecorder> = OnceLock::new();
+
+/// Installs the process's stage recorder. Later installations are ignored.
+#[cfg(feature = "qualification")]
+pub fn record_stages(recorder: StageRecorder) {
+    let _ = RECORDER.set(recorder);
+}
+
 pub fn begin_stage() -> Option<i64> {
-    #[cfg(all(windows, feature = "qualification"))]
-    return gpui_windows_gpu::frame_statistics::start();
-    #[cfg(not(all(windows, feature = "qualification")))]
+    #[cfg(feature = "qualification")]
+    return (RECORDER.get()?.start)();
+    #[cfg(not(feature = "qualification"))]
     None
 }
 
 pub fn stage(start: Option<i64>, label: &'static str, value: u64, detail: u64) {
-    #[cfg(all(windows, feature = "qualification"))]
-    gpui_windows_gpu::frame_statistics::stage(start, label, value, detail);
-    #[cfg(not(all(windows, feature = "qualification")))]
-    let _ = (start, label, value, detail);
-}
-pub fn with_panel<T>(panel: u64, run: impl FnOnce() -> T) -> T {
-    #[cfg(all(windows, feature = "qualification"))]
-    return gpui_windows_gpu::frame_statistics::with_panel(panel, run);
-    #[cfg(not(all(windows, feature = "qualification")))]
-    {
-        let _ = panel;
-        run()
+    #[cfg(feature = "qualification")]
+    if let (Some(recorder), Some(_)) = (RECORDER.get(), start) {
+        (recorder.stage)(start, label, value, detail);
     }
+    #[cfg(not(feature = "qualification"))]
+    let _ = (start, label, value, detail);
 }
 
 #[cfg(all(windows, feature = "qualification"))]
@@ -139,6 +158,7 @@ pub struct AudioStage {
 pub struct AudioTrace {
     voice: u64,
     started: i64,
+    now: fn() -> i64,
     producer: rtrb::Producer<AudioStage>,
 }
 
@@ -149,13 +169,15 @@ static AUDIO_TRACE_DROPS: AtomicU64 = AtomicU64::new(0);
 impl AudioTrace {
     pub fn channel() -> Option<(Self, rtrb::Consumer<AudioStage>)> {
         static NEXT_VOICE: AtomicU64 = AtomicU64::new(1);
-        begin_stage()?;
+        let recorder = RECORDER.get()?;
+        (recorder.start)()?;
         let (producer, consumer) = rtrb::RingBuffer::new(2_048);
         let voice = NEXT_VOICE.fetch_add(1, Relaxed);
         Some((
             Self {
                 voice,
                 started: 0,
+                now: recorder.now,
                 producer,
             },
             consumer,
@@ -179,31 +201,21 @@ impl AudioTrace {
     }
 
     pub fn callback(&mut self, frame: f64) {
-        let now = gpui_windows_gpu::frame_statistics::qpc();
+        let now = (self.now)();
         self.started = now;
         self.push(now, 0, "audio_callback", frame.to_bits());
     }
 
     pub fn underrun(&mut self, frame: usize) {
-        self.push(
-            gpui_windows_gpu::frame_statistics::qpc(),
-            0,
-            "cue_underrun",
-            frame as u64,
-        );
+        self.push((self.now)(), 0, "cue_underrun", frame as u64);
     }
 
     pub fn cue_execute(&mut self, frame: usize) {
-        self.push(
-            gpui_windows_gpu::frame_statistics::qpc(),
-            0,
-            "cue_execute",
-            frame as u64,
-        );
+        self.push((self.now)(), 0, "cue_execute", frame as u64);
     }
 
     pub fn cue_pcm(&mut self, frame: usize, sample: media_core::StereoFrame) {
-        let qpc = gpui_windows_gpu::frame_statistics::qpc();
+        let qpc = (self.now)();
         self.push(qpc, 0, "cue_pcm", frame as u64);
         self.push(
             qpc,
@@ -214,7 +226,7 @@ impl AudioTrace {
     }
 
     pub fn commit(&mut self, frame: usize) {
-        let now = gpui_windows_gpu::frame_statistics::qpc();
+        let now = (self.now)();
         self.push(
             now,
             now.saturating_sub(self.started),
@@ -224,9 +236,11 @@ impl AudioTrace {
     }
 
     pub fn drain(consumer: &mut rtrb::Consumer<AudioStage>) {
-        use gpui_windows_gpu::frame_statistics::{qpc, record_sample};
+        let Some(recorder) = RECORDER.get() else {
+            return;
+        };
         while let Ok(sample) = consumer.pop() {
-            record_sample(
+            (recorder.sample)(
                 sample.qpc,
                 sample.ticks,
                 sample.label,
@@ -236,7 +250,7 @@ impl AudioTrace {
         }
         let dropped = AUDIO_TRACE_DROPS.swap(0, Relaxed);
         if dropped > 0 {
-            record_sample(qpc(), 0, "audio_trace_dropped", dropped, 0);
+            (recorder.sample)((recorder.now)(), 0, "audio_trace_dropped", dropped, 0);
         }
     }
 }
@@ -390,28 +404,6 @@ impl NavigationTrace {
     }
 }
 
-/// Measures how late the main thread runs a short recurring timer, which
-/// is how long it was blocked. Lateness within the system timer resolution,
-/// usually up to 16 ms, is not a stall.
-pub fn watch_foreground(cx: &mut gpui_kit::App) {
-    const PERIOD: Duration = Duration::from_millis(8);
-    if get().is_none() {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        loop {
-            let at = Instant::now();
-            cx.background_executor().timer(PERIOD).await;
-            if let Some(d) = get() {
-                let late = at.elapsed().saturating_sub(PERIOD);
-                d.foreground_lag_us
-                    .fetch_max(late.as_micros() as u64, Relaxed);
-            }
-        }
-    })
-    .detach();
-}
-
 #[derive(Default)]
 pub struct ViewTrace {
     pub request: std::cell::Cell<Option<Instant>>,
@@ -431,33 +423,4 @@ impl ViewTrace {
             }
         }
     }
-}
-
-/// Counts Waveform Native surface draws, uploads and failures in the trace.
-pub fn observe_waveform_surfaces(cx: &mut gpui_kit::App) {
-    #[cfg(windows)]
-    waveform::gpui::observe_surfaces(cx, |event| match event {
-        waveform::gpui::SurfaceEvent::Drawn(stats) => {
-            if let Some(d) = get() {
-                d.wave_gpu_draws.fetch_add(1, Relaxed);
-                d.wave_upload_bytes
-                    .fetch_add(stats.source_uploaded_bytes, Relaxed);
-                d.wave_total_upload_bytes
-                    .fetch_add(stats.uploaded_bytes, Relaxed);
-            }
-            stage(
-                begin_stage(),
-                "shared_device_update",
-                stats.uploaded_bytes,
-                stats.source_uploaded_bytes,
-            );
-        }
-        waveform::gpui::SurfaceEvent::Failed => {
-            if let Some(d) = get() {
-                d.wave_gpu_errors.fetch_add(1, Relaxed);
-            }
-        }
-    });
-    #[cfg(not(windows))]
-    let _ = cx;
 }
