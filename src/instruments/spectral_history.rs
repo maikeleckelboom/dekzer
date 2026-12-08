@@ -41,9 +41,12 @@ impl Ceiling {
         }
     }
 }
+/// The settings that shape the computed spectral history. Panels with equal
+/// configurations share one computed stream; the remaining [`Settings`] only
+/// change how it is drawn and paced.
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Analysis {
+pub struct AnalysisConfig {
     pub mode: Mode,
     pub range: Range,
     pub mapping: Mapping,
@@ -77,7 +80,7 @@ impl Mapping {
 #[serde(default)]
 pub struct Settings {
     #[serde(flatten)]
-    pub analysis: Analysis,
+    pub analysis: AnalysisConfig,
     pub view: View,
     pub span: Span,
     pub palette: Palette,
@@ -104,7 +107,7 @@ pub struct Scale {
     mode: Mode,
 }
 impl Scale {
-    pub fn new(a: Analysis, rate: u32, n: usize) -> Self {
+    pub fn new(a: AnalysisConfig, rate: u32, n: usize) -> Self {
         let high = a.range.high(rate);
         let bin = |i: f32| {
             (a.mapping.frequency(i / ROWS as f32, high) * n as f32 / rate as f32)

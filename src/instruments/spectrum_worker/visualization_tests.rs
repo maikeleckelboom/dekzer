@@ -26,7 +26,7 @@ fn spectral_rows_are_frequency_and_sine_peak_calibrated_in_both_scales() {
                 (Mode::Mid, -6., -120.),
                 (Mode::Side, -120., -12.),
             ] {
-                let a = spectral::Analysis {
+                let a = spectral::AnalysisConfig {
                     mapping,
                     mode,
                     ..Default::default()

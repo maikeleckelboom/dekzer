@@ -46,9 +46,12 @@ impl Persistence {
         }
     }
 }
+/// The settings that shape the accumulated stereo field. Panels with equal
+/// configurations share one computed stream; the refresh rate only paces
+/// publication.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Analysis {
+pub struct AnalysisConfig {
     pub axes: Axes,
     pub ink: Ink,
     pub persistence: Persistence,
@@ -58,7 +61,7 @@ pub struct Analysis {
 #[serde(default)]
 pub struct Settings {
     #[serde(flatten)]
-    pub analysis: Analysis,
+    pub analysis: AnalysisConfig,
     pub refresh_rate: RefreshRate,
 }
 impl Axes {
@@ -82,7 +85,7 @@ pub struct Raster {
 }
 
 pub struct Field {
-    analysis: Analysis,
+    analysis: AnalysisConfig,
     rate: u32,
     side: usize,
     cells: Vec<f32>,
@@ -93,7 +96,7 @@ pub struct Field {
     silent_frames: usize,
 }
 impl Field {
-    pub fn new(analysis: Analysis, rate: u32, side: usize) -> Self {
+    pub fn new(analysis: AnalysisConfig, rate: u32, side: usize) -> Self {
         let side = side.clamp(3, MAX_SIDE);
         Self {
             analysis,

@@ -14,7 +14,7 @@ fn mass(field: &Field) -> f32 {
 
 fn trace(side: usize) -> Field {
     Field::new(
-        Analysis {
+        AnalysisConfig {
             ink: Ink::Trace,
             axes: Axes::XY,
             ..Default::default()
@@ -27,7 +27,7 @@ fn trace(side: usize) -> Field {
 #[test]
 fn deposition_and_resize_conserve_dwell_including_at_full_scale() {
     let mut f = Field::new(
-        Analysis {
+        AnalysisConfig {
             axes: Axes::XY,
             ..Default::default()
         },
@@ -68,7 +68,7 @@ fn response_separates_octaves_and_half_life_follows_pcm_time() {
     assert!(codes.windows(2).all(|pair| pair[0] < pair[1]));
     for persistence in [Persistence::Short, Persistence::Normal, Persistence::Long] {
         let mut f = Field::new(
-            Analysis {
+            AnalysisConfig {
                 persistence,
                 ..Default::default()
             },
@@ -121,7 +121,7 @@ fn trace_covers_fast_contiguous_segments_and_breaks_at_missing_samples() {
 #[test]
 fn separated_transients_upload_only_their_occupied_strips() {
     let mut f = Field::new(
-        Analysis {
+        AnalysisConfig {
             axes: Axes::XY,
             ..Default::default()
         },
@@ -138,7 +138,7 @@ fn separated_transients_upload_only_their_occupied_strips() {
 fn swept_mono_line_keeps_its_exposure_and_single_pixel_width_on_resize() {
     let mut levels = vec![];
     for side in [513, 769, 1537] {
-        let mut f = Field::new(Analysis::default(), 48000, side);
+        let mut f = Field::new(AnalysisConfig::default(), 48000, side);
         let signal: Vec<_> = (0..24000)
             .map(|i| {
                 let sample = (i % 4000) as f32 / 2500. - 0.8;

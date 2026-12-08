@@ -12,8 +12,8 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Request {
-    Spectral(spectral::Analysis),
-    Field(field::Analysis),
+    Spectral(spectral::AnalysisConfig),
+    Field(field::AnalysisConfig),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Delivery {
