@@ -254,18 +254,10 @@ impl Identities {
                         }
                         let (expected, to) = dir.values(&hold.change.before, &hold.change.after);
                         let (expected, to) = (expected.clone(), to.clone());
-                        let choice = hold.clone();
                         entity.update(cx, |s, _| {
                             s.replay = Some(replay);
                             s.record(
-                                move |ledger| {
-                                    ledger.choose(
-                                        subject,
-                                        to,
-                                        Some((&expected, &choice.change)),
-                                        false,
-                                    )
-                                },
+                                move |ledger| ledger.choose(subject, to, Some(&expected), false),
                                 move |s, result, cx| {
                                     let replay =
                                         s.replay.take().expect("one active history reversal");

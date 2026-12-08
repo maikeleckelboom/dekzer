@@ -372,7 +372,7 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
     let subject = Subject::Playlist(3);
     let change = ledger.import(subject, &prepare(&file).unwrap(), true)?;
     let name = change.after.image().unwrap().to_owned();
-    let next = ledger.choose(subject, STAR, Some((&change.after, &change)), true)?;
+    let next = ledger.choose(subject, STAR, Some(&change.after), true)?;
     let mut peer = open(dir.path());
     peer.session = Some(crate::store::session::Session::open(
         &path,
@@ -380,19 +380,9 @@ fn past_image_choices_survive_peer_maintenance_and_release_after_eviction() -> a
     )?);
     choices(&mut peer);
     assert_eq!(files(dir.path()), std::slice::from_ref(&name));
-    ledger.choose(
-        subject,
-        next.before.clone(),
-        Some((&next.after, &next)),
-        false,
-    )?;
+    ledger.choose(subject, next.before.clone(), Some(&next.after), false)?;
     assert_eq!(choices(&mut peer).get(subject), Some(&image(&name)));
-    ledger.choose(
-        subject,
-        next.after.clone(),
-        Some((&next.before, &next)),
-        false,
-    )?;
+    ledger.choose(subject, next.after.clone(), Some(&next.before), false)?;
     drop(peer);
     ledger.release(&change);
     ledger.release(&next);

@@ -150,37 +150,6 @@ fn commit(tx: Transaction, faults: &Faults) -> Result<()> {
 pub struct ChoiceChange {
     pub before: Identity,
     pub after: Identity,
-    // Legacy images can still belong to unopened workspaces. Keep their
-    // content witness with the inverse, independently of file ownership.
-    pub legacy: Vec<(String, String)>,
-}
-
-impl ChoiceChange {
-    fn capture(
-        tx: &Transaction,
-        dir: &Path,
-        before: Identity,
-        after: Identity,
-        hold: bool,
-    ) -> Result<Self> {
-        let mut legacy = Vec::new();
-        if hold && before != after {
-            for file in [before.image(), after.image()].into_iter().flatten() {
-                if tx
-                    .prepare_cached("SELECT 1 FROM images WHERE file=?1 AND digest=''")?
-                    .exists([file])?
-                    && let Some(bytes) = image_path(dir, file).and_then(|path| read_image(&path))
-                {
-                    legacy.push((file.to_owned(), digest(&bytes)));
-                }
-            }
-        }
-        Ok(Self {
-            before,
-            after,
-            legacy,
-        })
-    }
 }
 
 fn current_choice(tx: &Transaction, subject: Subject) -> Result<Identity> {
@@ -293,7 +262,7 @@ impl Ledger {
         &mut self,
         subject: Subject,
         choice: Identity,
-        expected: Option<(&Identity, &ChoiceChange)>,
+        expected: Option<&Identity>,
         hold: bool,
     ) -> Result<ChoiceChange> {
         let tx = self
@@ -304,10 +273,10 @@ impl Ledger {
         }
         let before = current_choice(&tx, subject)?;
         ensure!(
-            expected.is_none_or(|(e, _)| e == &before),
+            expected.is_none_or(|e| e == &before),
             "This artwork choice has changed."
         );
-        if let Some((_, change)) = expected
+        if expected.is_some()
             && let Some(file) = choice.image()
         {
             let hash: String = tx.query_row(
@@ -317,22 +286,13 @@ impl Ledger {
             )?;
             let path = image_path(&self.dir, file).context("The saved artwork is unavailable")?;
             let bytes = read_image(&path).context("The saved artwork is unavailable")?;
-            let expected_digest = if hash.is_empty() {
-                change
-                    .legacy
-                    .iter()
-                    .find(|(name, _)| name == file)
-                    .map(|(_, digest)| digest.as_str())
-            } else {
-                Some(hash.as_str())
-            };
-            ensure!(
-                expected_digest == Some(digest(&bytes).as_str()),
-                "The saved artwork has changed."
-            );
+            ensure!(hash == digest(&bytes), "The saved artwork has changed.");
         }
         let released = write(&tx, subject, Some(&choice))?;
-        let change = ChoiceChange::capture(&tx, &self.dir, before, choice, hold)?;
+        let change = ChoiceChange {
+            before,
+            after: choice,
+        };
         commit(tx, &self.faults)?;
         if hold {
             self.hold(&change);
@@ -427,7 +387,10 @@ impl Ledger {
         let identity = Identity::Image { file: file.clone() };
         let released = write(&tx, subject, Some(&identity))?;
         crate::cache::Revision::read(&self.dir.join(&file)).context("Read the stored image")?;
-        let change = ChoiceChange::capture(&tx, &self.dir, before, identity, hold)?;
+        let change = ChoiceChange {
+            before,
+            after: identity,
+        };
         commit(tx, &self.faults)?;
         if hold {
             self.hold(&change);
@@ -535,25 +498,21 @@ impl Ledger {
         }
         for file in marked {
             // The snapshot is a work list, never permission to unlink.
-            // Publication, legacy adoption and other reclaimers use this
-            // same SQLite writer lock. Hold it from the check through unlink.
+            // Publication and other reclaimers use this same SQLite
+            // writer lock. Hold it from the check through unlink.
             let tx = self
                 .db
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let owned: Option<bool> = tx
-                .query_row(
-                    "SELECT digest <> '' FROM images WHERE file = ?1 AND reclaimed = 1
-                 AND NOT EXISTS (SELECT 1 FROM identities WHERE image = ?1)",
-                    [&file],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(owned) = owned else {
+            let unreferenced = tx
+                .prepare_cached(
+                    "SELECT 1 FROM images WHERE file = ?1 AND reclaimed = 1
+                     AND NOT EXISTS (SELECT 1 FROM identities WHERE image = ?1)",
+                )?
+                .exists([&file])?;
+            if !unreferenced {
                 continue;
-            };
-            // A legacy workspace can still be the only other reference to
-            // its original image. Retire our registration but keep its file.
-            let removed = match image_path(&self.dir, &file).filter(|_| owned) {
+            }
+            let removed = match image_path(&self.dir, &file) {
                 Some(_) if self.faults.check(Fault::Remove).is_err() => false,
                 Some(path) => match std::fs::remove_file(path) {
                     Ok(()) => true,
