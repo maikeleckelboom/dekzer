@@ -1,7 +1,7 @@
 use crate::{
     panels::{InstanceId, PanelRecord},
     places::PlacesState,
-    queue::Queue,
+    queue::SavedQueue,
     table::Layouts,
 };
 use gpui_kit::component::dock::{DockAreaState, DockPlacement};
@@ -21,12 +21,6 @@ pub struct WindowPrefs {
 }
 
 pub use crate::theme::AppearancePrefs;
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct SavedQueue {
-    pub queue: Queue,
-    pub position: f64,
-}
 
 /// Workspace preferences and panel placement beyond the dock geometry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

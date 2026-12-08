@@ -29,7 +29,7 @@ use crate::{
         files::{Files, FilesChanged},
     },
     player::{Player, PlayerEvent},
-    profile::{self, ClosedPanel, Profile, SavedQueue, WindowPrefs, WorkspaceState},
+    profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     store::Scope,
     system::{System, SystemEvent},
     table::Layouts,
@@ -1504,7 +1504,7 @@ impl Shell {
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(files.places.state()),
-            queue: (!queue.entries.is_empty()).then(|| SavedQueue {
+            queue: (!queue.entries.is_empty()).then(|| crate::queue::SavedQueue {
                 queue: (**queue).clone(),
                 position: p.status.position,
             }),

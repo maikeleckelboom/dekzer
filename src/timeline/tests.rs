@@ -283,8 +283,9 @@ fn detail_coordinates_cross_chapters_and_changed_sources_are_rejected() {
 fn waveform_cache_transition_rebuilds_only_measurements_and_reuses_valid_records() {
     use crate::{
         listening::{Occurrence, Recording},
-        profile::{Profile, SavedQueue},
+        profile::Profile,
         queue::Queue,
+        queue::SavedQueue,
         store::{Locator, Store},
     };
     let profile = tempfile::tempdir().unwrap();

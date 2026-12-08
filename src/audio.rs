@@ -259,7 +259,7 @@ pub enum Command {
     ),
     /// Bring back a saved queue, paused at the saved position.
     Restore(Box<Queue>, f64),
-    Snapshot(mpsc::SyncSender<Option<crate::profile::SavedQueue>>),
+    Snapshot(mpsc::SyncSender<Option<crate::queue::SavedQueue>>),
     FinishListening(mpsc::SyncSender<()>),
     EraseListening(Option<i64>, async_channel::Sender<Result<()>>),
 }
@@ -439,7 +439,7 @@ impl Commands {
     }
     // Called on the shutdown worker. FIFO puts the receipt after all commands
     // accepted before Quit, even if the UI has not received their notifications.
-    pub fn snapshot(&self) -> Result<Option<crate::profile::SavedQueue>> {
+    pub fn snapshot(&self) -> Result<Option<crate::queue::SavedQueue>> {
         let (tx, rx) = mpsc::sync_channel(1);
         {
             let mut tail = self.tail.lock().unwrap();
@@ -2124,11 +2124,10 @@ impl Engine {
                 self.apply_queue_command(edit, false)?;
             }
             Command::Snapshot(reply) => {
-                let snapshot =
-                    (!self.queue.entries.is_empty()).then(|| crate::profile::SavedQueue {
-                        queue: self.queue.clone(),
-                        position: self.status.position,
-                    });
+                let snapshot = (!self.queue.entries.is_empty()).then(|| crate::queue::SavedQueue {
+                    queue: self.queue.clone(),
+                    position: self.status.position,
+                });
                 let _ = reply.send(snapshot);
             }
             Command::Restore(queue, position) => {

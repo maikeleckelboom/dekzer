@@ -122,6 +122,13 @@ impl Repeat {
     }
 }
 
+/// The queue and the playback position saved with the workspace.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SavedQueue {
+    pub queue: Queue,
+    pub position: f64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Queue {
