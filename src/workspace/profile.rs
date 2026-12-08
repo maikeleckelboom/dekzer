@@ -26,12 +26,6 @@ use crate::ui::theme::AppearancePrefs;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceState {
-    /// Which sidebars a version 3 layout kept hidden. The layout itself
-    /// records whether each sidebar is shown since version 4.
-    #[serde(skip_serializing)]
-    pub left_hidden: bool,
-    #[serde(skip_serializing)]
-    pub right_hidden: bool,
     /// The destination for navigation from Library and Files.
     pub active: Option<InstanceId>,
     /// The most recently closed instance of each type, in closing order.
@@ -228,7 +222,6 @@ mod tests {
                 active: Some(InstanceId(2)),
                 closed: vec![closed.clone()],
                 overview_height: Some(120.),
-                ..Default::default()
             },
             expanded: vec!["c:/music".into()],
             ..Default::default()

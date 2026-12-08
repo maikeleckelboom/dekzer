@@ -188,8 +188,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Layouts written with another version are replaced by the default layout;
-/// the rest of the profile is kept. Version 4 keeps the sidebars in docks of
-/// their own; a version 3 layout is converted.
+/// the rest of the profile is kept.
 const LAYOUT_VERSION: usize = 4;
 /// The height of the player's overview waveform, which the listener can
 /// change. The player adds its controls; with the seek slider it is as tall
@@ -216,14 +215,8 @@ enum Place {
 
 /// A saved layout this build lays out, or `None` for one written with another
 /// version, which the default layout replaces.
-/// `hidden` is which sidebars a version 3 profile kept hidden.
-fn current_layout(layout: Option<DockAreaState>, hidden: (bool, bool)) -> Option<DockAreaState> {
-    let layout = layout?;
-    match layout.version {
-        Some(LAYOUT_VERSION) => Some(layout),
-        Some(3) => Some(docks::docks_from_columns(layout, hidden.0, hidden.1)),
-        _ => None,
-    }
+fn current_layout(layout: Option<DockAreaState>) -> Option<DockAreaState> {
+    layout.filter(|layout| layout.version == Some(LAYOUT_VERSION))
 }
 
 /// The player's top edge being dragged.
@@ -561,7 +554,6 @@ impl Shell {
             }),
         ];
         let workspace = std::mem::take(&mut saved.workspace);
-        let hidden = (workspace.left_hidden, workspace.right_hidden);
         let owner = cx.weak_entity();
         let search = cx.new(|cx| search::LibrarySearch::new(owner, catalog.clone(), window, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
@@ -604,7 +596,7 @@ impl Shell {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        let loaded = current_layout(saved.layout.take(), hidden).is_some_and(|layout| {
+        let loaded = current_layout(saved.layout.take()).is_some_and(|layout| {
             app.dock
                 .update(cx, |d, cx| d.load(layout, window, cx))
                 .is_ok()
@@ -1494,7 +1486,6 @@ impl Shell {
                 active,
                 closed: self.closed.as_ref().clone(),
                 overview_height: Some(self.overview_height),
-                ..Default::default()
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(files.places.state()),
@@ -2355,15 +2346,9 @@ mod tests {
             version,
             ..Default::default()
         };
-        let shown = (false, false);
-        assert!(current_layout(Some(layout(Some(LAYOUT_VERSION))), shown).is_some());
-        // Version 3 kept its sidebars as center columns; they become docks.
-        let converted = current_layout(Some(layout(Some(3))), shown);
-        assert_eq!(converted.and_then(|l| l.version), Some(LAYOUT_VERSION));
-        // Layouts of the fixed Sidebar, Recordings, Queue and Now Playing
-        // panels were version 2; they give way to the default layout.
-        assert!(current_layout(Some(layout(Some(2))), shown).is_none());
-        assert!(current_layout(Some(layout(None)), shown).is_none());
-        assert!(current_layout(None, shown).is_none());
+        assert!(current_layout(Some(layout(Some(LAYOUT_VERSION)))).is_some());
+        assert!(current_layout(Some(layout(Some(LAYOUT_VERSION - 1)))).is_none());
+        assert!(current_layout(Some(layout(None))).is_none());
+        assert!(current_layout(None).is_none());
     }
 }
