@@ -3,7 +3,6 @@
 //! state and the shutdown order live in [`crate::workspace::shell`].
 
 pub mod cli;
-pub(crate) mod profile;
 #[cfg(all(windows, feature = "qualification"))]
 pub mod qualification;
 

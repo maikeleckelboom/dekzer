@@ -383,7 +383,7 @@ cannot by itself exclude peers from a schema upgrade (see
 
 ## Workspace profile
 
-[`src/app/profile.rs`](../../src/app/profile.rs)
+[`src/workspace/profile.rs`](../../src/workspace/profile.rs)
 
 - Saves write a temporary file, `sync_all`, then rename it over
   `workspace-v1.json`. A late snapshot cannot overwrite the shutdown save.
@@ -397,7 +397,7 @@ cannot by itself exclude peers from a schema upgrade (see
 **Evidence:** `late_snapshot_cannot_overwrite_shutdown`,
 `corrupt_bytes_survive_recovery_and_subsequent_saves` and
 `concurrent_sessions_cannot_replace_each_others_workspace`
-([`src/app/profile.rs`](../../src/app/profile.rs));
+([`src/workspace/profile.rs`](../../src/workspace/profile.rs));
 `only_a_layout_of_this_version_is_restored` ([`src/workspace/shell.rs`](../../src/workspace/shell.rs)).
 
 ## Discovery cancellation

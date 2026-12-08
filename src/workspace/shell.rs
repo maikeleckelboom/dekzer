@@ -18,7 +18,6 @@ mod settings;
 pub(crate) mod skin;
 
 use crate::{
-    app::profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
     artwork::identity::{Identities, IdentityEvent},
     browse::browser::{Browser, Reveal},
     browse::table::Layouts,
@@ -32,6 +31,7 @@ use crate::{
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
+    workspace::profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
 };
 use audio_core::{Command, OutputPolicy, Transport};
 use gpui_kit::assets::IconName;
