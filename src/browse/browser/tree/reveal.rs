@@ -130,7 +130,7 @@ fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Res
 fn physical_path(
     base: &Path,
     target: &TreeId,
-    extent: Option<&library_core::library::DiscTrack>,
+    extent: Option<&library_core::library::CueSlice>,
     group_limit: usize,
     cache: Option<&library_core::cache::Cache>,
     alive: &dyn Fn() -> bool,
@@ -160,7 +160,11 @@ fn physical_path(
     )?;
     let matches = |t: &Track| {
         TreeId::track(t) == *target
-            && extent.is_none_or(|d| t.disc.as_ref().is_some_and(|chapter| chapter.end == d.end))
+            && extent.is_none_or(|d| {
+                t.cue
+                    .as_ref()
+                    .is_some_and(|chapter| chapter.end_tick == d.end_tick)
+            })
     };
     for node in page.nodes() {
         match &node.item {
@@ -196,9 +200,13 @@ pub(in crate::browse::browser) fn recording_identity(key: &RowKey) -> Option<Tre
         RowKey::Key(id) => Some(TreeId::IndexedTrack(*id)),
         RowKey::Track(source, disc) => Some(TreeId::File {
             source: library_core::store::path_key(source),
-            chapter: disc
-                .as_ref()
-                .map(|d| (library_core::store::path_key(&d.sheet), d.number, d.start)),
+            chapter: disc.as_ref().map(|d| {
+                (
+                    library_core::store::path_key(&d.sheet),
+                    d.number,
+                    d.start_tick,
+                )
+            }),
         }),
         RowKey::Tree(id @ (TreeId::IndexedTrack(_) | TreeId::File { .. })) => Some(id.clone()),
         _ => None,
@@ -558,7 +566,7 @@ mod tests {
         let targets = library_core::cue::read(&sheet).unwrap();
         let track = &targets[1];
         let id = TreeId::track(track);
-        let path = physical_path(dir.path(), &id, track.disc.as_ref(), 2, None, &|| true).unwrap();
+        let path = physical_path(dir.path(), &id, track.cue.as_ref(), 2, None, &|| true).unwrap();
         assert_eq!(path.len(), 3);
         assert_eq!(path.last().unwrap().id, id);
         assert!(path[0].expandable());

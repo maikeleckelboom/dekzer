@@ -93,10 +93,13 @@ impl TreeId {
             Some(id) => Self::IndexedTrack(id.get()),
             None => Self::File {
                 source: library_core::store::path_key(&track.source),
-                chapter: track
-                    .disc
-                    .as_ref()
-                    .map(|d| (library_core::store::path_key(&d.sheet), d.number, d.start)),
+                chapter: track.cue.as_ref().map(|d| {
+                    (
+                        library_core::store::path_key(&d.sheet),
+                        d.number,
+                        d.start_tick,
+                    )
+                }),
             },
         }
     }
@@ -1406,7 +1409,7 @@ fn physical_page(
             // album by tags could continue on another page.
             Shelf::Disc(disc)
                 if disc.tracks.iter().any(|t| t.has_disc_context())
-                    && (!paged || disc.tracks.iter().all(|t| t.disc.is_some())) =>
+                    && (!paged || disc.tracks.iter().all(|t| t.cue.is_some())) =>
             {
                 nodes.push(Node::disc(disc, path.to_owned()));
             }

@@ -216,7 +216,7 @@ fn fits_timeline(file: fs::File, tracks: &[Track], alive: &dyn Fn() -> bool) -> 
     let mut previous = None;
     Ok(tracks.iter().all(|track| {
         let start = crate::playback_reader::disc_frame(
-            track.disc.as_ref().unwrap().start,
+            track.cue.as_ref().unwrap().start_tick,
             reader.sample_rate(),
         ) as u64;
         let ordered = previous.is_none_or(|last| last < start);

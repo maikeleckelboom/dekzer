@@ -73,7 +73,7 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
         (ids(&tracks), start, skipped),
         (vec![single, three, one], 1, 0)
     );
-    assert!(tracks[1].disc.is_some() && tracks[2].disc.is_some());
+    assert!(tracks[1].cue.is_some() && tracks[2].cue.is_some());
     let chosen = occurrences[1];
     let (tracks, start, _) = resolve(
         ListeningList::for_row(

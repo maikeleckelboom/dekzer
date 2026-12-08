@@ -50,20 +50,26 @@ pub struct Track {
     /// The tagged track number of a file. A CUE chapter uses its sheet number.
     #[serde(default)]
     pub number: Option<u32>,
+    /// The CUE interval this Track exposes, when a sheet authored it.
     #[serde(default)]
-    pub disc: Option<DiscTrack>,
+    pub cue: Option<CueSlice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub year: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disc_number: Option<u32>,
 }
 
+/// The part of an audio source a CUE sheet exposes as one Track: an
+/// authored TRACK, or the pre-track audio before a source's first INDEX 01
+/// (`number` 0). Bounds are CUE ticks of 1/75 second on the source's
+/// timeline; `end_tick` is `None` when the slice runs to the end of the
+/// source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct DiscTrack {
+pub struct CueSlice {
     pub sheet: PathBuf,
     pub number: u8,
-    pub start: u64,
-    pub end: Option<u64>,
+    pub start_tick: u64,
+    pub end_tick: Option<u64>,
 }
 
 /// Only a deliberately selected disc can supply the context missing from a recording.
@@ -92,7 +98,7 @@ pub enum DiscRef {
 }
 impl DiscRef {
     pub fn of(t: &Track) -> Self {
-        match &t.disc {
+        match &t.cue {
             Some(d) => Self::Cue(d.sheet.clone()),
             None => Self::Album(
                 t.source.parent().unwrap_or(Path::new("")).into(),
@@ -102,7 +108,7 @@ impl DiscRef {
         }
     }
     pub fn contains(&self, t: &Track) -> bool {
-        match (self, &t.disc) {
+        match (self, &t.cue) {
             (Self::Cue(p), Some(d)) => p == &d.sheet,
             (Self::Album(p, album, n), None) => {
                 t.source.parent() == Some(p) && album == &t.album && *n == t.disc_number
@@ -142,11 +148,11 @@ pub enum TagRead {
 
 impl Track {
     pub fn analysis_span(&self) -> analysis_core::CueSpan {
-        self.disc
+        self.cue
             .as_ref()
             .map_or_else(Default::default, |d| analysis_core::CueSpan {
-                start: d.start,
-                end: d.end,
+                start: d.start_tick,
+                end: d.end_tick,
             })
     }
 
@@ -161,20 +167,20 @@ impl Track {
             album: String::new(),
             duration: None,
             number: None,
-            disc: None,
+            cue: None,
             year: None,
             disc_number: None,
         }
     }
     /// The number shown in a track list: the CUE track, or the tagged number.
     pub fn display_number(&self) -> Option<u32> {
-        match &self.disc {
+        match &self.cue {
             Some(d) => (d.number > 0).then_some(u32::from(d.number)),
             None => self.number,
         }
     }
     pub fn has_disc_context(&self) -> bool {
-        self.disc.is_some()
+        self.cue.is_some()
             || !self.album.trim().is_empty()
             || self.disc_number.is_some_and(|n| n > 0)
             || folder_disc_number(&self.source).is_some()
@@ -192,7 +198,7 @@ impl Track {
     pub fn same_item(&self, other: &Self) -> bool {
         match (self.library_id, other.library_id) {
             (Some(a), Some(b)) => a == b,
-            _ => self.source == other.source && self.disc == other.disc,
+            _ => self.source == other.source && self.cue == other.cue,
         }
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -454,8 +460,8 @@ pub(crate) fn browse_files(
                     && a.album == b.album
                     && a.artist == b.artist
                     && a.source.file_stem() == b.source.file_stem()
-                    && a.disc.as_ref().zip(b.disc.as_ref()).is_some_and(|(a, b)| {
-                        (a.number, a.start, a.end) == (b.number, b.start, b.end)
+                    && a.cue.as_ref().zip(b.cue.as_ref()).is_some_and(|(a, b)| {
+                        (a.number, a.start_tick, a.end_tick) == (b.number, b.start_tick, b.end_tick)
                     })
             })
         });

@@ -126,13 +126,13 @@ def review_navigation(app, hwnd, art, output):
     # Cross the boundary in both directions. Shift selection skips the disc divider.
     select("1, Second Wind")
     press(hwnd, 0x26)
-    expect_selection(hwnd, "Disc lead-in")
+    expect_selection(hwnd, "Pre-track audio")
     press(hwnd, 0x26)
     expect_selection(hwnd, "Disc 2")
     press(hwnd, 0x26)
     expect_selection(hwnd, "12, Static Bloom")
     modified_key(hwnd, 0x10, 0x28)
-    expect_selection(hwnd, "12, Static Bloom", "Disc lead-in")
+    expect_selection(hwnd, "12, Static Bloom", "Pre-track audio")
     press(hwnd, 0x28)
     expect_selection(hwnd, "1, Second Wind")
     press(hwnd, 0x0D)
@@ -357,7 +357,7 @@ def journey(exe, test_exe, output):
     saved = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
     assert saved["anchor"] and saved["scroll"] > 0, saved
     queue = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]["entries"]
-    assert len(queue) == 21 and queue[0]["track"]["title"] == "Disc lead-in", queue
+    assert len(queue) == 21 and queue[0]["track"]["title"] == "Pre-track audio", queue
     app = launch(exe, profile)
     try:
         # Playback status in a CD divider can change across a restart.

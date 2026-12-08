@@ -1,7 +1,7 @@
 use super::*;
 use kira::Frame;
 use kira::backend::{Backend, Renderer};
-use library_core::library::DiscTrack;
+use library_core::library::CueSlice;
 use library_core::playback_reader::disc_frame;
 use library_core::testing::rusqlite;
 use std::time::Instant;
@@ -657,7 +657,8 @@ fn check_chapter_render(silent: bool) {
     )
     .unwrap();
     let tracks = library_core::cue::read(&sheet).unwrap();
-    let decoder = PlaybackReader::open(&tracks[0], tracks[1].disc.as_ref().unwrap().end).unwrap();
+    let decoder =
+        PlaybackReader::open(&tracks[0], tracks[1].cue.as_ref().unwrap().end_tick).unwrap();
     let monitor = crate::signal::SignalMonitor::default();
     let reader = monitor.subscribe();
     let mut tap = monitor.output_tap(48_000);
@@ -706,7 +707,7 @@ fn check_chapter_render(silent: bool) {
         return;
     }
     let start = frames.iter().position(|s| s[0] != 0.).unwrap();
-    let boundary = disc_frame(tracks[1].disc.as_ref().unwrap().start, 48000);
+    let boundary = disc_frame(tracks[1].cue.as_ref().unwrap().start_tick, 48000);
     assert_eq!(boundary, 5120);
     for i in 0..9600 {
         assert_eq!(
@@ -1240,11 +1241,11 @@ fn cue_seek_and_both_channels_match_original_samples() {
         let path = dir.path().join("disc.wav");
         fixture(&path, rate, rate as usize);
         let mut t = Track::file(path);
-        t.disc = Some(DiscTrack {
+        t.cue = Some(CueSlice {
             sheet: "disc.cue".into(),
             number: 2,
-            start: 11,
-            end: Some(47),
+            start_tick: 11,
+            end_tick: Some(47),
         });
         let mut d = PlaybackReader::open(&t, Some(47)).unwrap();
         let start = disc_frame(11, rate);
@@ -1517,11 +1518,11 @@ fn continuing_cd_reuses_active_decoder_range_and_entry_after_queue_edits() {
     let program: library_core::library::TrackList = (0..4)
         .map(|n| {
             let mut t = Track::file("disc.flac".into());
-            t.disc = Some(DiscTrack {
+            t.cue = Some(CueSlice {
                 sheet: "disc.cue".into(),
                 number: n + 1,
-                start: u64::from(n) * 75,
-                end: Some(u64::from(n + 1) * 75),
+                start_tick: u64::from(n) * 75,
+                end_tick: Some(u64::from(n + 1) * 75),
             });
             Arc::new(t)
         })
@@ -1669,15 +1670,15 @@ fn queue_edits_never_restart_replace_or_eject_the_active_recording() {
 fn a_release_sequence_opens_each_disc_and_ends_with_the_release() {
     let chapter = |disc: &str, n: u8, start: u64, end: Option<u64>| {
         let mut t = Track::file(format!("{disc}.flac").into());
-        t.disc = Some(DiscTrack {
+        t.cue = Some(CueSlice {
             sheet: format!("{disc}.cue").into(),
             number: n,
-            start,
-            end,
+            start_tick: start,
+            end_tick: end,
         });
         Arc::new(t)
     };
-    // CD 1 ends where its image ends; CD 2 has a recorded lead-in.
+    // Disc 1 ends where its image ends; disc 2 has pre-track audio.
     let release: library_core::library::TrackList = [
         chapter("cd1", 1, 0, Some(75)),
         chapter("cd1", 2, 75, None),

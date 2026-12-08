@@ -6,7 +6,7 @@
 //! The table then fetches only the pages it shows, selection follows keys
 //! rather than positions, and counts are free.
 use super::{DiscId, Mark, PlaylistId, RootId, Row, Store, TrackId, TrackLookup};
-use crate::library::{DiscTrack, Track};
+use crate::library::{CueSlice, Track};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
 use std::{
@@ -813,11 +813,11 @@ impl Store {
                 let mut track = Track::file(source);
                 let part: i64 = r.get(5)?;
                 if r.get::<_, i64>(4)? == 1 {
-                    track.disc = Some(DiscTrack {
+                    track.cue = Some(CueSlice {
                         sheet: PathBuf::from(r.get::<_, String>(3)?),
                         number: part.max(0) as u8,
-                        start: r.get::<_, Option<i64>>(6)?.unwrap_or(0) as u64,
-                        end: r.get::<_, Option<i64>>(7)?.map(|v| v as u64),
+                        start_tick: r.get::<_, Option<i64>>(6)?.unwrap_or(0) as u64,
+                        end_tick: r.get::<_, Option<i64>>(7)?.map(|v| v as u64),
                     });
                 } else {
                     track.number = r.get(11)?;

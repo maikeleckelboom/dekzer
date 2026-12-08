@@ -189,9 +189,9 @@ impl Queue {
             self.entries.iter().all(
                 |e| e.track.duration.is_none_or(|s| s.is_finite() && s >= 0.)
                     && e.track
-                        .disc
+                        .cue
                         .as_ref()
-                        .is_none_or(|d| d.end.is_none_or(|v| v > d.start))
+                        .is_none_or(|d| d.end_tick.is_none_or(|v| v > d.start_tick))
             ),
             "Invalid saved track boundaries"
         );
@@ -360,8 +360,7 @@ impl Queue {
     pub fn program_destination(&mut self, program: &[Arc<Track>], chapter: usize) -> Option<usize> {
         let current = self.current?;
         let target = program.get(chapter)?;
-        let same =
-            |a: &Track, b: &Track| a.source == b.source && a.disc == b.disc && a.same_item(b);
+        let same = |a: &Track, b: &Track| a.source == b.source && a.cue == b.cue && a.same_item(b);
         let at = program
             .iter()
             .position(|t| same(t, &self.entries[current].track))?;
@@ -572,7 +571,7 @@ mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use library_core::library::DiscTrack;
+    use library_core::library::CueSlice;
     use std::path::PathBuf;
 
     fn file(name: &str) -> Track {
@@ -581,11 +580,11 @@ mod tests {
     fn chapter(sheet: &str, n: u8) -> Track {
         let mut t = Track::file(PathBuf::from(format!("C:\\Discs\\{sheet}.flac")));
         t.title = format!("{sheet} {n}");
-        t.disc = Some(DiscTrack {
+        t.cue = Some(CueSlice {
             sheet: PathBuf::from(format!("C:\\Discs\\{sheet}.cue")),
             number: n,
-            start: u64::from(n) * 75 * 60,
-            end: Some(u64::from(n + 1) * 75 * 60),
+            start_tick: u64::from(n) * 75 * 60,
+            end_tick: Some(u64::from(n + 1) * 75 * 60),
         });
         t
     }
@@ -717,7 +716,7 @@ mod tests {
         assert_eq!(q.next_index(false), Some(0));
         q.set_current(Some(0));
         assert_eq!(q.next_index(false), Some(1));
-        let disc = q.entries[2].track.disc.as_ref().unwrap();
+        let disc = q.entries[2].track.cue.as_ref().unwrap();
         assert_eq!(
             (disc.number, disc.sheet.file_name().unwrap()),
             (11, "B.cue".as_ref())

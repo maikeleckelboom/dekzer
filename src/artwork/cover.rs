@@ -549,7 +549,7 @@ fn detached_plan(
     active: &dyn Fn() -> bool,
 ) -> Plan {
     let anchor = track
-        .disc
+        .cue
         .as_ref()
         .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
     if track.has_disc_context()

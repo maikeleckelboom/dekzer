@@ -37,7 +37,7 @@ use gpui_kit::{
 };
 pub(crate) use layout::{ARTIST_FIELDS, Layout, SHELF_FIELDS};
 pub use layout::{ContextKind, Layouts};
-use library_core::library::{DiscRef, DiscTrack, Track, TrackList, clock};
+use library_core::library::{CueSlice, DiscRef, Track, TrackList, clock};
 use library_core::store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket};
 pub(crate) use playback::{ScanningFolder, play_library};
 use serde::{Deserialize, Serialize};
@@ -356,7 +356,7 @@ pub(crate) enum RowKey {
     Release(DiscRef),
     Link(crate::catalog::discs::ShelfLink),
     Artist(library_core::store::ArtistId),
-    Track(PathBuf, Option<DiscTrack>),
+    Track(PathBuf, Option<CueSlice>),
     Tree(crate::browse::browser::TreeId),
     Key(i64),
 }
@@ -371,7 +371,7 @@ impl RowKey {
     }
 }
 pub(crate) fn key(t: &Track) -> RowKey {
-    RowKey::Track(t.source.clone(), t.disc.clone())
+    RowKey::Track(t.source.clone(), t.cue.clone())
 }
 
 /// The rows of a library view: every key, and the rows near the visible
@@ -686,7 +686,7 @@ impl Rows {
         let ix = match (&self.data, k) {
             (Contents::Folder { sorted, .. }, RowKey::Track(source, disc)) => sorted
                 .iter()
-                .position(|t| &t.source == source && &t.disc == disc),
+                .position(|t| &t.source == source && &t.cue == disc),
             (Contents::Library(p), RowKey::Key(k)) => p.keys.iter().position(|x| x == k),
             _ => None,
         }?;
@@ -1451,7 +1451,7 @@ impl MusicTable {
                     let track = &row.track;
                     adopted.contains(&store::path_key(&track.source))
                         || track
-                            .disc
+                            .cue
                             .as_ref()
                             .is_some_and(|d| adopted.contains(&store::path_key(&d.sheet)))
                 })
@@ -2223,7 +2223,7 @@ impl MusicTable {
     ) -> AnyElement {
         use crate::ui::theme::size;
         let m = *materials(cx);
-        let lead_in = t.disc.as_ref().is_some_and(|disc| disc.number == 0);
+        let lead_in = t.cue.as_ref().is_some_and(|disc| disc.number == 0);
         let number: AnyElement = if playing {
             self.glyph(cx).into_any_element()
         } else if !available {
@@ -3610,7 +3610,7 @@ mod tests {
         let all = project(chapters.clone());
         assert_eq!(all.track_key(&chapters[1], None), Some(key(&chapters[1])));
         let mut shifted = (*chapters[1]).clone();
-        shifted.disc.as_mut().unwrap().start += 1;
+        shifted.cue.as_mut().unwrap().start_tick += 1;
         assert_eq!(all.track_key(&shifted, None), None);
         assert_eq!(all.key(1), all.key(0));
         assert_eq!(all.sections.parent(3).unwrap().id, disc.id);

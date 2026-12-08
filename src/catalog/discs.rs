@@ -417,14 +417,14 @@ pub fn group<'a>(rows: impl IntoIterator<Item = &'a Arc<Track>>, root: &Path) ->
         let id = DiscRef::of(t);
         let i = *positions.entry(id.clone()).or_insert_with(|| {
             let folder = t
-                .disc
+                .cue
                 .as_ref()
                 .map_or(&t.source, |d| &d.sheet)
                 .parent()
                 .unwrap_or(Path::new(""));
             let title = if !t.album.is_empty() {
                 t.album.clone()
-            } else if let Some(d) = &t.disc {
+            } else if let Some(d) = &t.cue {
                 library::name(&d.sheet)
             } else {
                 library::folder_name(folder)

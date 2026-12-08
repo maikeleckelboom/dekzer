@@ -272,7 +272,7 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 
 **Open items.**
 
-- **Sub-second lead-ins.** EAC rips carry a 32-frame `INDEX 00`, listed as `Disc lead-in 0:00` on every CD. Hiding lead-ins shorter than a second from listings, while Play CD still plays them, needs a decision because it changes what rows a CD lists.
+- **Sub-second pre-track audio.** EAC rips carry a 32-frame `INDEX 00`, listed as `Pre-track audio 0:00` on every disc. Hiding pre-track audio shorter than a second from listings, while Play Disc still plays it, needs a decision because it changes what rows a disc lists.
 - **Reveal position.** **All CDs** from a CD selects its divider at the nearest edge of the view; the top would read better.
 - **Playlist pages** lead with their own header. Whether they adopt the identity column needs a decision.
 - Physical 96 and 120 DPI displays remain unverified; the divider and dock journeys were not rerun.

@@ -81,7 +81,10 @@ impl PlaybackReader {
         let mut reader = source.select_with_cache(id, cache, current)?;
         let rate = reader.sample_rate();
         let total = usize::try_from(reader.require_length_while(current)?)?;
-        let start = track.disc.as_ref().map_or(0, |d| disc_frame(d.start, rate));
+        let start = track
+            .cue
+            .as_ref()
+            .map_or(0, |d| disc_frame(d.start_tick, rate));
         let end = end.map_or(total, |tick| disc_frame(tick, rate));
         ensure!(
             start < end && end <= total,

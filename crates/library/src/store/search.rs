@@ -87,12 +87,12 @@ impl Store {
             &ids.iter().map(|id| id.get()).collect::<Vec<_>>(),
         )? {
             let t = row.track;
-            let source = t.disc.as_ref().map_or_else(
+            let source = t.cue.as_ref().map_or_else(
                 || t.source.display().to_string(),
                 |d| format!("Chapter {} · {}", d.number, d.sheet.display()),
             );
             let chapter = t
-                .disc
+                .cue
                 .as_ref()
                 .map(|disc| format!("Ch. {}", disc.number))
                 .unwrap_or_default();

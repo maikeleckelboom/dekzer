@@ -204,7 +204,7 @@ fn groups(tracks: Vec<Arc<Track>>) -> Vec<Group> {
     let mut at = HashMap::new();
     let mut out: Vec<Group> = vec![];
     for t in tracks {
-        let (anchor, sheet) = match &t.disc {
+        let (anchor, sheet) = match &t.cue {
             Some(d) => (d.sheet.clone(), true),
             None => (t.source.clone(), false),
         };
@@ -222,16 +222,16 @@ fn groups(tracks: Vec<Arc<Track>>) -> Vec<Group> {
 }
 
 /// The part code of each track in a program: 0 for a whole file, the
-/// chapter number, or minus the number of the chapter a lead-in precedes.
+/// chapter number, or minus the number of the chapter its pre-track audio precedes.
 fn parts(group: &Group) -> Vec<i64> {
     let t = &group.tracks;
     (0..t.len())
-        .map(|i| match &t[i].disc {
+        .map(|i| match &t[i].cue {
             None => 0,
             Some(d) if d.number > 0 => i64::from(d.number),
             Some(_) => -t[i + 1..]
                 .iter()
-                .find_map(|n| n.disc.as_ref().map(|d| i64::from(d.number)))
+                .find_map(|n| n.cue.as_ref().map(|d| i64::from(d.number)))
                 .unwrap_or(100),
         })
         .collect()
@@ -708,7 +708,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
     let Some(source) = source else {
         return Ok(t.clone());
     };
-    if t.disc.is_some() {
+    if t.cue.is_some() {
         return Ok(t.clone());
     }
     let recorded = db
@@ -878,11 +878,11 @@ fn upsert_track(
     root: Option<RootId>,
     generation: i64,
 ) -> Result<()> {
-    let (first, last) = t.disc.as_ref().map_or((None, None), |d| {
-        (Some(d.start as i64), d.end.map(|e| e as i64))
+    let (first, last) = t.cue.as_ref().map_or((None, None), |d| {
+        (Some(d.start_tick as i64), d.end_tick.map(|e| e as i64))
     });
     let credit = super::artists::record_credits(tx, t)?;
-    if t.disc.is_some() {
+    if t.cue.is_some() {
         tx.prepare_cached(
             "UPDATE tracks SET present = 0 WHERE anchor = ?1 AND part = ?2 AND present = 1
              AND (source != ?3 OR first_tick IS NOT ?4 OR last_tick IS NOT ?5)",
@@ -1099,7 +1099,7 @@ pub(super) fn adopt(
     alive: &dyn Fn() -> bool,
 ) -> Result<()> {
     let mut sources = HashMap::new();
-    let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.disc {
+    let (program, anchor): (Vec<Arc<Track>>, FileInfo) = match &t.cue {
         None => (
             vec![Arc::new(t.clone())],
             FileInfo::audio(&t.source, None, alive)

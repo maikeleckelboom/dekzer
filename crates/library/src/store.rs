@@ -4,7 +4,7 @@
 //!
 //! - **Identities.** Physical files (audio sources and CUE sheets) and the
 //!   logical tracks anchored on them. A whole file is one track; a CUE sheet
-//!   anchors one track per authored chapter and per recorded lead-in. A track
+//!   anchors one track per authored chapter and per pre-track audio item. A track
 //!   is identified by its anchor, part and source-frame slice, independently of title or
 //!   sort order, and keeps its identity when its file is missing.
 //! - **Index metadata.** Titles, albums, durations, search keys and
@@ -160,7 +160,7 @@ pub(crate) fn now() -> i64 {
 }
 
 /// Finds a track met while browsing a folder, by the files it plays from.
-/// `chapter` is the CUE track number, or 0 for a whole file or a lead-in.
+/// `chapter` is the CUE track number, or 0 for a whole file or pre-track audio.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Locator {
     anchor: String,
@@ -171,13 +171,13 @@ pub struct Locator {
 }
 impl Locator {
     pub fn of(t: &Track) -> Self {
-        match &t.disc {
+        match &t.cue {
             Some(d) => Self {
                 anchor: path_key(&d.sheet),
                 source: path_key(&t.source),
                 chapter: d.number,
-                start: Some(d.start as i64),
-                end: d.end.map(|tick| tick as i64),
+                start: Some(d.start_tick as i64),
+                end: d.end_tick.map(|tick| tick as i64),
             },
             None => {
                 let key = path_key(&t.source);
@@ -300,7 +300,7 @@ impl DetachedFiles {
             }
         }
         if row.root.is_none()
-            && let Some(d) = &row.track.disc
+            && let Some(d) = &row.track.cue
         {
             if self.sheets.len() >= Self::PAGE && !self.sheets.contains_key(&d.sheet) {
                 self.sheets.clear();

@@ -25,21 +25,21 @@ enum ProgramKind {
 }
 impl ProgramKind {
     fn of(track: &Track, has_sibling_disc: bool) -> Self {
-        let anchor = track.disc.as_ref().map_or(&track.source, |d| &d.sheet);
+        let anchor = track.cue.as_ref().map_or(&track.source, |d| &d.sheet);
         let folder = anchor
             .parent()
             .and_then(Path::file_name)
             .and_then(|n| n.to_str());
         if folder.is_some_and(|name| {
             release_structure::disc_folder(name).is_some() && release_structure::names_cd(name)
-        }) || (track.disc.is_some()
+        }) || (track.cue.is_some()
             && anchor
                 .file_stem()
                 .and_then(|n| n.to_str())
                 .is_some_and(release_structure::names_cd))
         {
             Self::Cd
-        } else if track.disc.is_some() {
+        } else if track.cue.is_some() {
             Self::Recording
         } else if folder.is_some_and(|name| release_structure::disc_folder(name).is_some())
             || has_sibling_disc
@@ -74,7 +74,7 @@ pub struct Overview {
 impl Overview {
     pub fn for_track(track: &Track, program: Option<&Program>) -> Option<Self> {
         let kind = program.map_or_else(|| ProgramKind::of(track, false), |p| p.kind);
-        let authored = track.disc.is_some();
+        let authored = track.cue.is_some();
         let enabled =
             program.is_some_and(|p| p.resolved_program && (authored || p.segments.len() > 1));
         let single = program.is_some_and(|p| p.resolved_program && p.segments.len() == 1);
@@ -109,10 +109,10 @@ pub struct Source {
 
 impl Source {
     pub fn playable(&self, track: &Track) -> Option<Range<usize>> {
-        let disc = track.disc.as_ref();
-        let first = disc.map_or(0, |d| disc_frame(d.start, self.rate));
+        let disc = track.cue.as_ref();
+        let first = disc.map_or(0, |d| disc_frame(d.start_tick, self.rate));
         let end = disc
-            .and_then(|d| d.end)
+            .and_then(|d| d.end_tick)
             .map_or(self.frames, |e| disc_frame(e, self.rate));
         (self.path == track.source && first < end && end <= self.frames).then_some(first..end)
     }
@@ -199,7 +199,7 @@ impl Program {
     pub fn index(&self, t: &Track) -> Option<usize> {
         self.segments
             .iter()
-            .position(|s| s.track.source == t.source && s.track.disc == t.disc)
+            .position(|s| s.track.source == t.source && s.track.cue == t.cue)
     }
     pub fn locate(&self, time: u64) -> Option<(usize, usize)> {
         let i = self.segments.partition_point(|s| s.time.end <= time);
@@ -225,7 +225,7 @@ impl Program {
         let mut kind = ProgramKind::of(track, false);
         let program = (|| -> Result<Self> {
             ensure!(context.allows(track), "No program context");
-            let (tracks, sheet): (TrackList, _) = if let Some(d) = &track.disc {
+            let (tracks, sheet): (TrackList, _) = if let Some(d) = &track.cue {
                 let revision = Revision::read(&d.sheet);
                 watch.push((d.sheet.clone(), revision.as_ref().map(|r| r.stamp.clone())));
                 let revision = revision.context("CUE sheet unavailable")?;
@@ -261,7 +261,7 @@ impl Program {
             }
             ensure!(
                 !tracks.is_empty()
-                    && (track.disc.is_some() || track.has_disc_context() || tracks.len() > 1),
+                    && (track.cue.is_some() || track.has_disc_context() || tracks.len() > 1),
                 "No larger sequence was found"
             );
             ensure!(tracks.len() <= 256, "Program exceeds the overview limit");

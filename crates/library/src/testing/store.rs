@@ -24,7 +24,7 @@ pub fn all(s: &Store, scope: Scope) -> Vec<Row> {
 pub fn chapter<'a>(rows: &'a [Row], sheet: &str, n: u8) -> &'a Row {
     rows.iter()
         .find(|r| {
-            r.track.disc.as_ref().is_some_and(|d| {
+            r.track.cue.as_ref().is_some_and(|d| {
                 d.number == n && d.sheet.file_name().unwrap().to_str() == Some(sheet)
             })
         })
@@ -35,7 +35,7 @@ pub fn titled<'a>(rows: &'a [Row], title: &str) -> &'a Row {
     rows.iter().find(|r| r.track.title == title).unwrap()
 }
 
-/// A single-image CUE disc with a recorded lead-in, a multi-file CUE disc
+/// A single-image CUE disc with pre-track audio, a multi-file CUE disc
 /// and two standalone files: 8 logical tracks.
 pub fn collection(root: &Path) {
     let a = root.join("Album A");

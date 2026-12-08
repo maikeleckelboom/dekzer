@@ -56,7 +56,7 @@ impl QueueChange {
                 + t.title.capacity()
                 + t.album.capacity()
                 + t.artist.capacity()
-                + t.disc.as_ref().map_or(0, |d| d.sheet.capacity())
+                + t.cue.as_ref().map_or(0, |d| d.sheet.capacity())
                 + t.detected_format.as_ref().map_or(0, String::capacity)
                 + t.album_artist.as_ref().map_or(0, String::capacity)
         };

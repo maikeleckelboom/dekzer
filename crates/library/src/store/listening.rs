@@ -153,7 +153,7 @@ impl Store {
         let same_paths = source.is_some()
             && source == evidence.source
             && same_object(&track.source, evidence.source_object)
-            && track.disc.as_ref().is_none_or(|d| {
+            && track.cue.as_ref().is_none_or(|d| {
                 evidence.sheet.is_some()
                     && Stamp::read(&d.sheet) == evidence.sheet
                     && same_object(&d.sheet, evidence.sheet_object)
@@ -208,7 +208,7 @@ impl Store {
         // A tagged album or authored sheet is meaningful release evidence.
         let release = self.listening_release(
             id,
-            disc.filter(|_| !track.album.trim().is_empty() || track.disc.is_some()),
+            disc.filter(|_| !track.album.trim().is_empty() || track.cue.is_some()),
         )?;
         let (key, name) = release.map_or((None, track.album.clone()), |(id, label)| {
             (Some(format!("release:{id}")), label)
@@ -227,7 +227,7 @@ impl Store {
         let Some((source, stamp)) = evidence.source_object.zip(evidence.source.as_ref()) else {
             return Ok(None);
         };
-        let anchor = if evidence.track.disc.is_some() {
+        let anchor = if evidence.track.cue.is_some() {
             evidence.sheet_object.zip(evidence.sheet.as_ref())
         } else {
             Some((source, stamp))

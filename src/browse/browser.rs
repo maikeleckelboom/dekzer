@@ -1869,7 +1869,7 @@ impl Browser {
                 Reveal::Select(path) | Reveal::Play(path, _) => {
                     let path = self.alternate_sheet(path).unwrap_or(path);
                     library_core::store::same_path(&t.source, path)
-                        || t.disc
+                        || t.cue
                             .as_ref()
                             .is_some_and(|d| library_core::store::same_path(&d.sheet, path))
                 }

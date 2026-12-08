@@ -1204,10 +1204,10 @@ fn db(volume: f32) -> Decibels {
 /// Whether `b` continues `a` in the same source file without a gap.
 fn contiguous(a: &Track, b: &Track) -> bool {
     a.source == b.source
-        && a.disc
+        && a.cue
             .as_ref()
-            .zip(b.disc.as_ref())
-            .is_some_and(|(a, b)| a.sheet == b.sheet && a.end == Some(b.start))
+            .zip(b.cue.as_ref())
+            .is_some_and(|(a, b)| a.sheet == b.sheet && a.end_tick == Some(b.start_tick))
 }
 
 pub fn scrub_run(
@@ -1270,7 +1270,7 @@ pub fn program_run(
 }
 
 fn disc_start(t: &Track) -> u64 {
-    t.disc.as_ref().map_or(0, |d| d.start)
+    t.cue.as_ref().map_or(0, |d| d.start_tick)
 }
 impl Engine {
     fn stop_voice(&mut self) {
@@ -1516,9 +1516,9 @@ impl Engine {
         }
         let mut end = self.queue.entries[last]
             .track
-            .disc
+            .cue
             .as_ref()
-            .and_then(|d| d.end);
+            .and_then(|d| d.end_tick);
         let ticket = self.preparation.clone();
         let generation = self.preparation_generation;
         let seeking = self.seeking.clone();
@@ -1551,7 +1551,7 @@ impl Engine {
             let reader = match grouped {
                 Err(_) if last != index && current() => {
                     group.truncate(1);
-                    end = entry.track.disc.as_ref().and_then(|d| d.end);
+                    end = entry.track.cue.as_ref().and_then(|d| d.end_tick);
                     open(end)
                 }
                 result => result,
@@ -1561,12 +1561,12 @@ impl Engine {
                     let rate = reader.sample_rate();
                     let chapter_frames = entry
                         .track
-                        .disc
+                        .cue
                         .as_ref()
                         .and_then(|d| {
-                            d.end.map(|end| {
+                            d.end_tick.map(|end| {
                                 library_core::playback_reader::disc_frame(end, rate).saturating_sub(
-                                    library_core::playback_reader::disc_frame(d.start, rate),
+                                    library_core::playback_reader::disc_frame(d.start_tick, rate),
                                 )
                             })
                         })
@@ -1652,7 +1652,7 @@ impl Engine {
             } else {
                 let sheet_file = entry
                     .track
-                    .disc
+                    .cue
                     .as_ref()
                     .and_then(|disc| std::fs::File::open(&disc.sheet).ok());
                 let sheet = sheet_file
@@ -1793,11 +1793,12 @@ impl Engine {
             return;
         };
         let active = &self.queue.entries[ix].track;
-        let Some(segment) = &active.disc else { return };
+        let Some(segment) = &active.cue else { return };
         let offset = |tick: u64| {
             let frame = |tick| library_core::playback_reader::disc_frame(tick, self.rate);
             current.offset
-                + frame(tick).saturating_sub(frame(segment.start)) as f64 / f64::from(self.rate)
+                + frame(tick).saturating_sub(frame(segment.start_tick)) as f64
+                    / f64::from(self.rate)
         };
         self.group.truncate(self.chapter + 1);
         let mut last = active;
@@ -1806,7 +1807,7 @@ impl Engine {
                 if !contiguous(last, &next.track) {
                     break;
                 }
-                let next_end = next.track.disc.as_ref().and_then(|d| d.end);
+                let next_end = next.track.cue.as_ref().and_then(|d| d.end_tick);
                 if self
                     .decoder_end
                     .is_some_and(|end| next_end.is_none_or(|next| next > end))
@@ -1822,9 +1823,9 @@ impl Engine {
             }
         }
         self.limit = last
-            .disc
+            .cue
             .as_ref()
-            .and_then(|d| d.end)
+            .and_then(|d| d.end_tick)
             .map_or(self.length, |end| offset(end).min(self.length));
         if let Some(clock) = &mut self.status.presentation {
             clock.limit = clock.origin + (self.limit * f64::from(self.rate)).round() as usize;
@@ -2255,7 +2256,7 @@ impl Engine {
         }
         let pinned = cfg!(windows) && ready.is_some();
         let sheet_unchanged = pinned
-            || match (&target.disc, &seek.sheet_revision) {
+            || match (&target.cue, &seek.sheet_revision) {
                 (Some(disc), Some(stamp)) => {
                     library_core::cache::Stamp::read(&disc.sheet).as_ref() == Some(stamp)
                 }
@@ -2338,7 +2339,7 @@ impl Engine {
                 .status
                 .source_object
                 .is_none_or(|object| Some(object) == anchor.source.object)
-            && match (&entry.track.disc, &anchor.sheet) {
+            && match (&entry.track.cue, &anchor.sheet) {
                 (None, None) => true,
                 (Some(disc), Some((path, revision))) => {
                     disc.sheet == *path

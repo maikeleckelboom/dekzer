@@ -170,7 +170,7 @@ impl Player {
         let segment = program.segments.get(index)?;
         let identity = self.status.playback_identity()?;
         let seek =
-            (segment.track.disc.is_none() || program.sheet.is_some()).then(|| WaveSeekAnchor {
+            (segment.track.cue.is_none() || program.sheet.is_some()).then(|| WaveSeekAnchor {
                 identity,
                 source: segment.source.clone(),
                 playable: segment.frames.clone(),

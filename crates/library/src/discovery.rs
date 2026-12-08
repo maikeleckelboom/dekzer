@@ -126,7 +126,7 @@ impl Sources {
         };
         let mut iter = tracks.into_iter().peekable();
         while let Some(first) = iter.next() {
-            let Some(disc) = &first.disc else {
+            let Some(disc) = &first.cue else {
                 let path = key(&first.source);
                 if !self.covered.contains(&path) && !self.files.contains_key(&path) {
                     self.files.insert(path, self.next);
@@ -138,19 +138,19 @@ impl Sources {
             let mut program = vec![first];
             while iter
                 .peek()
-                .is_some_and(|t| t.disc.as_ref().is_some_and(|d| d.sheet == sheet))
+                .is_some_and(|t| t.cue.as_ref().is_some_and(|d| d.sheet == sheet))
             {
                 program.push(iter.next().unwrap());
             }
             let segments = program
                 .iter()
                 .map(|track| {
-                    let d = track.disc.as_ref().unwrap();
+                    let d = track.cue.as_ref().unwrap();
                     Segment {
                         source: key(&track.source),
                         number: d.number,
-                        start: d.start,
-                        end: d.end,
+                        start: d.start_tick,
+                        end: d.end_tick,
                         title: track.title.clone(),
                         album: track.album.clone(),
                         artist: track.artist.clone(),
@@ -327,7 +327,7 @@ pub fn scan_with(
         if !alive() {
             return;
         }
-        if track.disc.is_none() && !remaining_files.contains(&index) {
+        if track.cue.is_none() && !remaining_files.contains(&index) {
             continue;
         }
         if unreadable.contains(&track.source) {
@@ -364,13 +364,13 @@ pub fn scan_with(
                 }
             }
         };
-        let enriched = if let Some(d) = &track.disc {
+        let enriched = if let Some(d) = &track.cue {
             let mut t = (*track).clone();
             t.detected_format.clone_from(&tags.detected_format);
-            if d.end.is_none() {
+            if d.end_tick.is_none() {
                 t.duration = tags
                     .duration
-                    .map(|seconds| (seconds - d.start as f64 / 75.).max(0.));
+                    .map(|seconds| (seconds - d.start_tick as f64 / 75.).max(0.));
             }
             last_chapter = Some(tags);
             t
@@ -527,7 +527,7 @@ pub fn local_program(
     cache: Option<&Cache>,
     alive: &dyn Fn() -> bool,
 ) -> anyhow::Result<LocalProgram> {
-    let explicit = target.disc.is_none().then_some(target.source.as_path());
+    let explicit = target.cue.is_none().then_some(target.source.as_path());
     let rows = folder_tracks(folder, false, explicit, cache, alive);
     let Some(actual) = rows
         .iter()
@@ -544,7 +544,7 @@ pub fn local_program(
     // disc of this album in the same listing without adding it to the program.
     let has_sibling_disc = !actual.album.trim().is_empty()
         && rows.iter().flatten().any(|t| {
-            t.disc.is_none()
+            t.cue.is_none()
                 && t.source.parent() == actual.source.parent()
                 && t.album == actual.album
                 && t.disc_number != actual.disc_number

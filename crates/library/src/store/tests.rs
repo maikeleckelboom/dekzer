@@ -15,11 +15,11 @@ fn identities_survive_rescans_sheet_edits_and_verified_moves() {
     assert_eq!((first.tracks, first.added, first.missing), (8, 8, 0));
     let rows = all(&s, Scope::Library(Some(r)));
     assert_eq!(rows.len(), 8);
-    let lead_in = chapter(&rows, "a.cue", 0);
-    assert_eq!(lead_in.track.disc.as_ref().unwrap().end, Some(150));
+    let pre_track = chapter(&rows, "a.cue", 0);
+    assert_eq!(pre_track.track.cue.as_ref().unwrap().end_tick, Some(150));
     let two = chapter(&rows, "a.cue", 2).id;
     let x = titled(&rows, "x").id;
-    assert_ne!(lead_in.id, chapter(&rows, "a.cue", 1).id);
+    assert_ne!(pre_track.id, chapter(&rows, "a.cue", 1).id);
 
     // Each CUE track carries its own marks and playlist entries.
     s.set_liked(&[two], true).unwrap();

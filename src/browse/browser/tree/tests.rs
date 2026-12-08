@@ -1375,7 +1375,7 @@ fn seed_music_presentation() {
         &library.join("Meridian Collective - Long Form/cover.jpg"),
         4,
     );
-    // A two-disc compilation of image-backed sheets, each with a lead-in
+    // A two-disc compilation of image-backed sheets, each with pre-track audio
     // before its first chapter, as mixed disc compilations are authored.
     let live = library.join("Live Set");
     let performers = [

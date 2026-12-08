@@ -28,7 +28,7 @@ fn nested_programs_deduplicate_sources_and_keep_distinct_editions() {
     assert_eq!(collect(root, false, None).0.len(), 1);
     let (first, notices) = collect(root, true, None);
     assert_eq!(first.len(), 4);
-    assert!(first.iter().all(|t| t.disc.is_some()));
+    assert!(first.iter().all(|t| t.cue.is_some()));
     assert!(!notices.is_empty());
     fs::remove_file(&image).unwrap();
     assert_eq!(collect(root, true, None).0.len(), 2);

@@ -170,7 +170,7 @@ impl MarkerLease {
         );
         let sheet = segment
             .track
-            .disc
+            .cue
             .as_ref()
             .map(|disc| -> Result<_> {
                 let sheet = Sheet::open(&disc.sheet, &audio.pin, alive)?;
@@ -243,7 +243,7 @@ impl ProgramMedia {
                 .is_none_or(|old| FileChange::read(&segment.source.path) == Some(old)),
             "Playback source changed"
         );
-        if let Some(disc) = &segment.track.disc {
+        if let Some(disc) = &segment.track.cue {
             let sheet = reuse(&mut self.sheet, &disc.sheet, || {
                 Sheet::open(&disc.sheet, &audio.pin, alive)
             })?;

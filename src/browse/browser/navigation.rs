@@ -71,7 +71,7 @@ impl Route {
     fn playing_release(track: &Track, active: &dyn Fn() -> bool) -> Option<(Self, Arrival)> {
         if !active()
             || !track.source.is_file()
-            || track.disc.as_ref().is_some_and(|d| !d.sheet.is_file())
+            || track.cue.as_ref().is_some_and(|d| !d.sheet.is_file())
         {
             return None;
         }
@@ -1337,9 +1337,9 @@ impl Browser {
                         (0..table.len()).find(|&i| {
                             table.track(i).is_some_and(|t| {
                                 library_core::store::same_path(source, &t.source)
-                                    && t.disc.as_ref().is_some_and(|d| {
-                                        (disc.number, disc.start, disc.end)
-                                            == (d.number, d.start, d.end)
+                                    && t.cue.as_ref().is_some_and(|d| {
+                                        (disc.number, disc.start_tick, disc.end_tick)
+                                            == (d.number, d.start_tick, d.end_tick)
                                             && library_core::store::same_path(sheet, &d.sheet)
                                     })
                             })
@@ -1347,7 +1347,7 @@ impl Browser {
                     }
                     RowKey::Track(source, None) => (0..table.len()).find(|&i| {
                         table.track(i).is_some_and(|t| {
-                            t.disc.is_none() && library_core::store::same_path(source, &t.source)
+                            t.cue.is_none() && library_core::store::same_path(source, &t.source)
                         })
                     }),
                     RowKey::Disc(id) | RowKey::Release(id) => table.child_position(key, id),
@@ -1521,7 +1521,7 @@ impl Browser {
                 .filter(|row| {
                     row.available
                         && row.track.source.is_file()
-                        && row.track.disc.as_ref().is_none_or(|d| d.sheet.is_file())
+                        && row.track.cue.as_ref().is_none_or(|d| d.sheet.is_file())
                         && files.available(row)
                 })
                 .map(|row| row.track))
@@ -1702,7 +1702,7 @@ impl Browser {
                         intent.is_current(request)
                             && source.source.is_file()
                             && intent.is_current(request)
-                            && source.disc.as_ref().is_none_or(|d| d.sheet.is_file())
+                            && source.cue.as_ref().is_none_or(|d| d.sheet.is_file())
                     })
                     .await
                 }
@@ -1756,7 +1756,7 @@ impl Browser {
                 | Location::Artist { .. }
                 | Location::Releases
         );
-        let physical_key = || RowKey::Track(track.source.clone(), track.disc.clone());
+        let physical_key = || RowKey::Track(track.source.clone(), track.cue.clone());
         if matches!(dest, Destination::Current(_)) || dest == Destination::Library && library_view {
             if let Some(key) = in_scope {
                 let key = if self.listing_discs() {
@@ -1792,7 +1792,7 @@ impl Browser {
                         physical_key()
                     };
                     let mut route = current;
-                    if track.disc.is_none() {
+                    if track.cue.is_none() {
                         route.admit(&track.source);
                     }
                     self.reveal_row(route, key, mode, w, cx);
@@ -1859,7 +1859,7 @@ impl Browser {
             physical_key()
         };
         let mut route = Route::new(Location::Folder(folder.to_owned()), page);
-        if track.disc.is_none() {
+        if track.cue.is_none() {
             route.admit(&track.source);
         }
         self.reveal_row(route, key, mode, w, cx);
@@ -2004,7 +2004,7 @@ mod tests {
         RowKey, SavedVisit, ShelfLink,
     };
     use crate::browse::collection::ViewMode;
-    use library_core::library::DiscTrack;
+    use library_core::library::CueSlice;
     use library_core::store::PlaylistId;
 
     #[test]
@@ -2173,11 +2173,11 @@ mod tests {
         let key = |number, start| {
             RowKey::Track(
                 source.clone(),
-                Some(DiscTrack {
+                Some(CueSlice {
                     sheet: sheet.clone(),
                     number,
-                    start,
-                    end: Some(start + 60),
+                    start_tick: start,
+                    end_tick: Some(start + 60),
                 }),
             )
         };

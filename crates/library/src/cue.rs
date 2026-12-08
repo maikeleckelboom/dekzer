@@ -3,7 +3,7 @@ pub(crate) use source::{SheetProgram, SheetReader};
 
 pub(crate) const MAX_SHEET_BYTES: u64 = 1 << 20;
 
-use crate::library::{DiscTrack, Track};
+use crate::library::{CueSlice, Track};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::Read,
@@ -103,7 +103,7 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
                     (1..=99).contains(&n)
                         && tracks
                             .last()
-                            .and_then(|t| t.disc.as_ref())
+                            .and_then(|t| t.cue.as_ref())
                             .is_none_or(|d| d.number < n),
                     "Invalid track order"
                 );
@@ -114,11 +114,11 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
                 t.album = album.clone();
                 t.artist = artist.clone();
                 t.album_artist = (!artist.is_empty()).then(|| artist.clone());
-                t.disc = Some(DiscTrack {
+                t.cue = Some(CueSlice {
                     sheet: sheet.into(),
                     number: n,
-                    start: u64::MAX,
-                    end: None,
+                    start_tick: u64::MAX,
+                    end_tick: None,
                 });
                 tracks.push(t);
                 in_track = true;
@@ -134,9 +134,9 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
                 let stamp = time(val.trim())?;
                 ensure!(in_track, "INDEX outside TRACK");
                 if ix == "01" {
-                    let d = tracks.last_mut().unwrap().disc.as_mut().unwrap();
-                    ensure!(d.start == u64::MAX, "Duplicate INDEX 01");
-                    d.start = stamp;
+                    let d = tracks.last_mut().unwrap().cue.as_mut().unwrap();
+                    ensure!(d.start_tick == u64::MAX, "Duplicate INDEX 01");
+                    d.start_tick = stamp;
                 }
             }
             "PREGAP" | "POSTGAP" if time(args)? != 0 => {
@@ -150,31 +150,31 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
         let end = tracks
             .get(i + 1)
             .filter(|next| next.source == tracks[i].source)
-            .and_then(|next| next.disc.as_ref().map(|d| d.start));
-        let d = tracks[i].disc.as_mut().unwrap();
+            .and_then(|next| next.cue.as_ref().map(|d| d.start_tick));
+        let d = tracks[i].cue.as_mut().unwrap();
         ensure!(
-            d.start != u64::MAX && end.is_none_or(|end| end > d.start),
+            d.start_tick != u64::MAX && end.is_none_or(|end| end > d.start_tick),
             "Missing or unordered INDEX 01"
         );
-        d.end = end;
-        tracks[i].duration = end.map(|end| (end - d.start) as f64 / 75.);
+        d.end_tick = end;
+        tracks[i].duration = end.map(|end| (end - d.start_tick) as f64 / 75.);
     }
     // Keep recorded audio before the first INDEX 01 reachable as a separate item.
     let mut result = Vec::new();
     let mut previous = None;
     for t in tracks {
-        let d = t.disc.as_ref().unwrap();
-        if previous.as_ref() != Some(&t.source) && d.start > 0 {
+        let d = t.cue.as_ref().unwrap();
+        if previous.as_ref() != Some(&t.source) && d.start_tick > 0 {
             let mut pre = t.clone();
-            pre.title = "Disc lead-in".into();
+            pre.title = "Pre-track audio".into();
             pre.artist.clear();
-            pre.disc = Some(DiscTrack {
+            pre.cue = Some(CueSlice {
                 number: 0,
-                start: 0,
-                end: Some(d.start),
+                start_tick: 0,
+                end_tick: Some(d.start_tick),
                 sheet: sheet.into(),
             });
-            pre.duration = Some(d.start as f64 / 75.);
+            pre.duration = Some(d.start_tick as f64 / 75.);
             result.push(pre);
         }
         previous = Some(t.source.clone());
@@ -193,9 +193,9 @@ mod tests {
         let text = "TITLE Set\nFILE a.flac WAVE\nTRACK 01 AUDIO\nINDEX 01 00:01:00\nTRACK 02 AUDIO\nINDEX 00 00:02:00\nINDEX 01 00:02:01\nFILE b.wav WAVE\nTRACK 03 AUDIO\nINDEX 01 00:00:00";
         let p = parse(Path::new("album.cue"), text).unwrap().tracks;
         assert_eq!(p.len(), 4);
-        assert_eq!(p[0].disc.as_ref().unwrap().end, Some(75));
-        assert_eq!(p[1].disc.as_ref().unwrap().end, Some(151));
-        assert_eq!(p[2].disc.as_ref().unwrap().end, None);
+        assert_eq!(p[0].cue.as_ref().unwrap().end_tick, Some(75));
+        assert_eq!(p[1].cue.as_ref().unwrap().end_tick, Some(151));
+        assert_eq!(p[2].cue.as_ref().unwrap().end_tick, None);
         assert_eq!(p[3].source, Path::new("b.wav"));
     }
     #[test]

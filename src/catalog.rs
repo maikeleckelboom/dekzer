@@ -1391,7 +1391,7 @@ impl Catalog {
                 return Ok(Arc::default());
             }
         }
-        let anchor = track.disc.as_ref().map_or(&track.source, |d| &d.sheet);
+        let anchor = track.cue.as_ref().map_or(&track.source, |d| &d.sheet);
         let folder = anchor
             .parent()
             .ok_or_else(|| anyhow::anyhow!("The disc folder is unavailable."))?

@@ -131,7 +131,7 @@ fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, prof
         assert_eq!(member.number as usize, i + 1);
         assert_eq!(disc.tracks.len(), chapter_count);
         for (j, row) in disc.tracks.iter().enumerate() {
-            assert_eq!(usize::from(row.disc.as_ref().unwrap().number), j + 1);
+            assert_eq!(usize::from(row.cue.as_ref().unwrap().number), j + 1);
             assert!(row.source.is_file());
         }
         let target = &disc.tracks[chapter_count / 2];

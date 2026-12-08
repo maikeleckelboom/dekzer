@@ -662,7 +662,7 @@ impl Player {
     }
     pub fn now_playing(&self) -> Option<NowPlaying> {
         let t = self.status.track.as_deref()?;
-        let info = (t.disc.is_none()).then_some(&self.source_info);
+        let info = (t.cue.is_none()).then_some(&self.source_info);
         Some(NowPlaying {
             title: info
                 .and_then(|i| i.title.clone())
@@ -759,7 +759,7 @@ impl Player {
         }
         let path = status.track.as_ref().map(|t| &t.source);
         fn sheet(track: &library_core::library::Track) -> Option<&std::path::Path> {
-            track.disc.as_ref().map(|d| d.sheet.as_path())
+            track.cue.as_ref().map(|d| d.sheet.as_path())
         }
         let owner_changed = path != self.status.track.as_ref().map(|t| &t.source)
             || self.status.track.as_deref().and_then(sheet)

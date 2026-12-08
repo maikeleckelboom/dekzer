@@ -48,7 +48,7 @@ pub(crate) struct Opened {
 /// The folder a recording's disc lives in: its sheet's, or its own.
 pub(crate) fn anchor(track: &Track) -> Option<&Path> {
     track
-        .disc
+        .cue
         .as_ref()
         .map_or(track.source.as_path(), |disc| disc.sheet.as_path())
         .parent()

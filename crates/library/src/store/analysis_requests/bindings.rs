@@ -162,14 +162,19 @@ impl Locator {
         let mut next = 0;
         let mut chapters = HashSet::new();
         for row in program.tracks.into_iter().rev() {
-            let d = row.disc.expect("parsed CUE track");
+            let d = row.cue.expect("parsed CUE track");
             let part = if d.number == 0 {
                 -next
             } else {
                 next = i64::from(d.number);
                 next
             };
-            chapters.insert((crate::store::path_key(&row.source), part, d.start, d.end));
+            chapters.insert((
+                crate::store::path_key(&row.source),
+                part,
+                d.start_tick,
+                d.end_tick,
+            ));
         }
         verified
             .revalidate_while(alive)
@@ -191,7 +196,7 @@ impl Bindings {
         row: &crate::store::Row,
         alive: &dyn Fn() -> bool,
     ) -> Result<(analysis_core::Target, &VerifiedSource, &BoundSource)> {
-        let disc = row.track.disc.as_ref();
+        let disc = row.track.cue.as_ref();
         let locator = Locator {
             track: row.id.get(),
             source: Some(row.source_id),
@@ -202,8 +207,8 @@ impl Bindings {
             sheet: disc.and_then(|disc| disc.sheet.to_str()).map(str::to_owned),
             sheet_revision: row.sheet_revision,
             part: Some(row.part),
-            start: disc.map(|disc| disc.start),
-            end: disc.and_then(|disc| disc.end),
+            start: disc.map(|disc| disc.start_tick),
+            end: disc.and_then(|disc| disc.end_tick),
             available: row.available,
             registered: row.registered_id().is_some(),
             container: row.container,
