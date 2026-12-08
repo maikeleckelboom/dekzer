@@ -1,11 +1,11 @@
 //! One persisted dock instance. The worker only has a subscription while the
 //! tab is displayed, its native window is visible and the transport is playing.
 use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
-use crate::spectrum::Style;
+use crate::instruments::spectrum::Style;
 use crate::{
+    instruments::spectrum::*,
+    instruments::spectrum_worker,
     player::{Player, PlayerEvent},
-    spectrum::*,
-    spectrum_worker,
     theme::materials,
 };
 use gpui_kit::{

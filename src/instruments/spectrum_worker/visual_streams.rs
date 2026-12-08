@@ -1,5 +1,8 @@
 use super::{History, Transforms, measured};
-use crate::{spectral_history as spectral, spectrum::Speed, stereo_field as field};
+use crate::{
+    instruments::spectral_history as spectral, instruments::spectrum::Speed,
+    instruments::stereo_field as field,
+};
 use async_channel::Sender;
 use audio_core::capture::BLOCK;
 use std::{

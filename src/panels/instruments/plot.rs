@@ -1,6 +1,6 @@
 use super::{Config, field, spec};
 use crate::{
-    spectrum_worker::{Payload, VisualFrame},
+    instruments::spectrum_worker::{Payload, VisualFrame},
     theme::materials,
 };
 use gpui_kit::{

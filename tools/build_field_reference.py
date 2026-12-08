@@ -23,7 +23,7 @@ def build(repo, scratch, target):
         shutil.copytree(repo / name, scratch / name)
     with (scratch / "Cargo.toml").open("a", encoding="utf-8") as manifest:
         manifest.write('\n[[bin]]\nname = "field-reference"\npath = "src/main.rs"\n')
-    streams = scratch / "src/spectrum_worker/visual_streams.rs"
+    streams = scratch / "src/instruments/spectrum_worker/visual_streams.rs"
     replace_once(streams, "struct Group {", "struct Group {\n    reference: Vec<kira::Frame>,\n    held: bool,")
     replace_once(streams, "field.push(h.tail(BLOCK));", """
                     assert!(crate::audio::silent_qualification());

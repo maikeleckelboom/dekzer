@@ -37,7 +37,7 @@ pub(crate) mod markers;
 mod master;
 mod slider;
 mod wave;
-use crate::level_meter::LevelMeter;
+use crate::instruments::level_meter::LevelMeter;
 pub(crate) use wave::WaveStrip;
 pub(crate) use wave::WaveTrack;
 
@@ -261,7 +261,7 @@ pub struct NowPlaying {
 
 pub struct Player {
     queue_submission: u64,
-    pub spectra: crate::spectrum_worker::Hub,
+    pub spectra: crate::instruments::spectrum_worker::Hub,
     pub can_start: bool,
     pub play_request: library_core::store::Ticket,
     transport: Rc<Transport>,
@@ -372,7 +372,7 @@ impl Player {
         .detach();
         Self {
             can_start: false,
-            spectra: crate::spectrum_worker::Hub::new(transport.signal.pcm()),
+            spectra: crate::instruments::spectrum_worker::Hub::new(transport.signal.pcm()),
             play_request: transport.sender().play_request,
             transport,
             output_meter,

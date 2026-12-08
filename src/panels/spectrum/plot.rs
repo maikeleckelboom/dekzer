@@ -1,7 +1,7 @@
-use crate::spectrum::Style;
+use crate::instruments::spectrum::Style;
 use crate::{
-    spectrum::*,
-    spectrum_worker::Reading,
+    instruments::spectrum::*,
+    instruments::spectrum_worker::Reading,
     theme::{Materials, materials},
 };
 use gpui_kit::{component::v_flex, prelude::*, *};

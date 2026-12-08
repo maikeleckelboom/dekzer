@@ -1,10 +1,10 @@
 use super::{Instances, Panel, PanelContent, PanelRequest, PanelType, Services};
 use crate::{
+    instruments::spectral_history as spec,
+    instruments::spectrum::{Mode, Range, Speed},
+    instruments::spectrum_worker::{Delivery, Request, Subscription as Feed},
+    instruments::stereo_field as field,
     player::{Player, PlayerEvent},
-    spectral_history as spec,
-    spectrum::{Mode, Range, Speed},
-    spectrum_worker::{Delivery, Request, Subscription as Feed},
-    stereo_field as field,
     theme::materials,
 };
 use gpui_kit::{

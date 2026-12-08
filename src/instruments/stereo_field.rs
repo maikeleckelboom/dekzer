@@ -1,6 +1,6 @@
 //! Paired PCM occupancy at the largest live subscriber's physical plot size. Sample time controls phosphor
 //! decay, including during digital silence. Neither coordinate is synthesized.
-use crate::spectrum::{Speed, choices};
+use crate::instruments::spectrum::{Speed, choices};
 use media_core::StereoFrame;
 use serde::{Deserialize, Serialize};
 pub const MAX_SIDE: usize = 2049;

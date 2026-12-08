@@ -1,6 +1,6 @@
 //! Time is counted in captured mix frames. A column is the calibrated peak
 //! line power in each frequency cell, sampled at a quarter-window hop.
-use crate::spectrum::{Mode, Range, Speed, Transform, choices};
+use crate::instruments::spectrum::{Mode, Range, Speed, Transform, choices};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 

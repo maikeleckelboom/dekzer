@@ -1,7 +1,7 @@
 //! The spectrum of the engine's real output over a long recording.
 
 use super::Hub;
-use crate::spectrum::FLOOR;
+use crate::instruments::spectrum::FLOOR;
 use audio_core::{Command, Transport};
 use library_core::library::{Track, TrackList};
 use std::{
