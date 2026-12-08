@@ -181,17 +181,26 @@ impl Browser {
                         // here would only repeat the CD's name.
                         .into_any_element(),
                     Presentation::List => {
-                        let title = (!entry.choice.subtitle.is_empty()).then(|| {
-                            let (text, fit) =
-                                crate::tooltips::fitted(entry.choice.subtitle.clone());
-                            div()
-                                .id(("disc-choice-title", i))
-                                .min_w_0()
-                                .truncate()
-                                .text_color(m.text_faint)
-                                .child(text)
-                                .tooltip(crate::tooltips::when_truncated(fit))
-                        });
+                        // A title cut short shows itself whole within the
+                        // CD's name and title, moving back over the name
+                        // and wrapping only when wider, never over the
+                        // duration or out of the column.
+                        let (title, region) = match entry.choice.subtitle.is_empty() {
+                            true => (None, None),
+                            false => {
+                                let (text, fit) =
+                                    crate::tooltips::fitted(entry.choice.subtitle.clone());
+                                let region = fit.region();
+                                let title = div()
+                                    .id(("disc-choice-title", i))
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(m.text_faint)
+                                    .child(text)
+                                    .tooltip(crate::tooltips::when_truncated(fit));
+                                (Some(title), Some(region))
+                            }
+                        };
                         item.flex()
                             .flex_row()
                             .items_center()
@@ -201,10 +210,12 @@ impl Browser {
                             .child(disc)
                             .child(
                                 h_flex()
+                                    .relative()
                                     .flex_1()
                                     .min_w_0()
                                     .items_center()
                                     .gap(px(size::GAP))
+                                    .children(region)
                                     .child(label)
                                     .children(playback.marker(cx))
                                     .children(title),
