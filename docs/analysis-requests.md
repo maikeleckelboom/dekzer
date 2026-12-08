@@ -1,6 +1,6 @@
 # Catalog analysis requests
 
-`dekzer --analysis` runs without a window or an audio device. Choose an existing profile with `DEKZER_PROFILE_DIR`. The catalog must use the current schema. To experiment, register and index music in a disposable profile.
+`dekzer-cli analysis` runs without a window or an audio device. Choose an existing profile with `DEKZER_PROFILE_DIR`. The catalog must use the current schema. To experiment, register and index music in a disposable profile.
 
 ```powershell
 $env:DEKZER_PROFILE_DIR = 'C:\dev\profiles\analysis-test'

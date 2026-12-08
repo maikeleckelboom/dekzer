@@ -5,8 +5,8 @@ mod tests;
 use super::AnalysisHost;
 use crate::store::{Ticket, TrackId, analysis_requests};
 use analysis_core::{
-    Control, Coordinator, Observation, Output, ProblemTrack, RequestId, Scope, TrackKey,
-    TrackObservation, WorkloadsObservation,
+    Control, Coordinator, Observation, Output, ProblemTrack, RequestId, Scope, TrackObservation,
+    WorkloadsObservation,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Task};
@@ -82,6 +82,7 @@ impl Observer {
         &self.state
     }
 
+    #[cfg(test)]
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.ticket.next();
         self.task.take();
@@ -239,10 +240,11 @@ pub enum RequestAction {
     Prioritize,
 }
 
-/// An explicit submission from a track surface has exactly one track owner.
-/// The caller supplies its operation token for idempotent retry.
+/// An explicit submission for one track owner. The caller supplies its
+/// operation token for idempotent retry.
+#[cfg(test)]
 pub fn submit_track(
-    key: TrackKey,
+    key: analysis_core::TrackKey,
     token: String,
     output: Output,
     cx: &App,

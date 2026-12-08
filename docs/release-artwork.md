@@ -2,11 +2,11 @@
 
 The release inventory describes external artwork for one recognized local edition. A folder inspection uses the same enriched tracks, CUE programs and grouping rules as direct browsing. A catalog inspection resolves the complete release through any of its current disc album IDs. The requested scope comes from sheet and tagged-disc directories. A CUE reference to audio in another directory grants no artwork access there.
 
-Run these commands from PowerShell against a release folder or a disposable current-schema profile. Each inventory returns JSON on standard output. Pipe a Windows GUI executable to an output consumer to wait for completion.
+Run these commands from PowerShell against a release folder or a disposable current-schema profile. `$cli` is `dekzer-cli.exe`, a console program. Each inventory returns JSON on standard output.
 
 ~~~powershell
-& $player --artwork-inventory folder $release | Out-String
-& $player --artwork-inventory catalog $database $albumId | Out-String
+& $cli artwork-inventory folder $release | Out-String
+& $cli artwork-inventory catalog $database $albumId | Out-String
 ~~~
 
 Both modes call the same bounded observer. It reads names and file types in the established owner directories and recognized artwork folders. The manifest contains release-relative paths, suggested roles, release or disc associations, printed page spans and coverage issues. Equal encoded content at different paths retains every occurrence. A scanned spread occupies one booklet entry. TIFFs and PDFs can be inventoried as attachments. The thumbnail renderer accepts JPEG and PNG.
@@ -37,7 +37,7 @@ A complete successful index scan reconciles disc and release owners with the tra
 A catalog report supplies a `binding` and saved `edits` for the release and the requested disc. An owner binding includes the catalog instance, owner ID and kind, scan generation and edit revision. Supply a relative path as the final inspection argument to verify one occurrence and obtain its SHA-256 digest. Inventory reads directory entries and available encoded file lengths. During a partial artwork inventory an explicitly named, observed occurrence can still be verified. Automatic front selection requires complete coverage.
 
 ~~~powershell
-$report = & $player --artwork-inventory catalog $database $albumId $relativePath | ConvertFrom-Json
+$report = & $cli artwork-inventory catalog $database $albumId $relativePath | ConvertFrom-Json
 $owner = $report.owners | Where-Object { $_.binding.kind -eq 'release' }
 $request = @{
     binding = $owner.binding
@@ -47,7 +47,7 @@ $request = @{
         digest = $report.verified_sha256
     }
 } | ConvertTo-Json -Depth 8 -Compress
-& $player --artwork-edit $database $albumId $request | Out-String
+& $cli artwork-edit $database $albumId $request | Out-String
 ~~~
 
 The **Set as cover** and **Reset cover** actions use the existing `select` and `clear_primary` operations. Setting a cover or correcting an artwork role takes an inventory location and verified digest. A role edit also supplies a role value. The `front` role means **Front cover**. Resetting the cover takes the binding and change `{"operation":"clear_primary"}`. The remaining operations are `set_role`, `clear_role`, `set_booklet_order` and `clear_booklet_order`. Fetch a fresh binding after each successful edit. A competing edit, rescan, changed file or invalid binding rejects the transaction.
@@ -77,8 +77,8 @@ Visible covers use a bounded, cached name lookup per group and listing. The look
 The report lists distinct backing audio files once for the current edition. Open a file explicitly to enumerate its native FLAC PICTURE descriptors. Catalog inspection takes an album ID and one of the returned file IDs. Pass an ordinal to calculate the SHA-256 digest of that picture's encoded bytes.
 
 ~~~powershell
-& $player --artwork-pictures file $audioPath | Out-String
-$pictures = & $player --artwork-pictures catalog $database $albumId $fileId $ordinal | ConvertFrom-Json
+& $cli artwork-pictures file $audioPath | Out-String
+$pictures = & $cli artwork-pictures catalog $database $albumId $fileId $ordinal | ConvertFrom-Json
 ~~~
 
 Each descriptor retains its original picture type, MIME, description, declared dimensions, length and ordinal. For catalog edits use its returned `location` and `verified_sha256` in the same edit request as an external image. Front, back and disc-label tags supply role suggestions. Linked pictures remain descriptors only. No URL fetch occurs.
@@ -90,10 +90,10 @@ The locator binds the catalog file, container revision, qualified audio revision
 Open a gallery from a catalog member on a worker. The release view includes shared packaging and every disc. A disc view includes its own images, shared packaging, unresolved suggestions and other occurrences explicitly edited for that disc. Each view applies the edits of its selected owner. The returned disc list maps disc numbers to catalog navigation IDs and durable owners. A saved occurrence that fails verification remains observable in `detached_edits`.
 
 ~~~powershell
-$gallery = & $player --artwork-gallery $database $albumId release | ConvertFrom-Json
+$gallery = & $cli artwork-gallery $database $albumId release | ConvertFrom-Json
 $gallery.booklet | ForEach-Object { $gallery.assets[$_].path }
-$disc = & $player --artwork-gallery $database $albumId disc | ConvertFrom-Json
-$verified = & $player --artwork-gallery $database $albumId release --verify $relativePath | ConvertFrom-Json
+$disc = & $cli artwork-gallery $database $albumId disc | ConvertFrom-Json
+$verified = & $cli artwork-gallery $database $albumId release --verify $relativePath | ConvertFrom-Json
 ~~~
 
 `set_role` with `{"booklet_page":{"first":7,"last":8}}` associates one scan with both printed pages. Use equal positive endpoints for a single page. `set_booklet_order` takes the same occurrence and digest plus an unsigned `position`. Explicitly ranked entries form an ordered prefix, followed by entries in inferred printed order. Clearing an order leaves the role and page association intact. Equal ranks use the printed sequence and stable occurrence order. Reopening retains verified corrections. The originals stay on their medium.

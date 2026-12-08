@@ -12,7 +12,7 @@ Use the player's captured marker actions for add, edit, move, remove and navigat
 
 On a worker, call `artwork::gallery::Gallery::open(database, member_album_id, OwnerKind, active)`. Keep the resulting snapshot with the selected gallery. The owner binding contains the catalog instance, durable owner ID, disc or release kind, scan generation and edit revision. Each asset has an occurrence path or native FLAC locator, inferred association and role, delivery kind, encoded-length observation and optional verified edit. Use `asset.role()` for the effective role. A SHA-256 digest can identify the same bytes across several distinct occurrences. Use the owner and locator for selection and focus.
 
-Use `with_pictures(file_id, active)` on a worker to expand a listed backing file on demand. A native FLAC descriptor retains its ordinal, declared dimensions, picture type and MIME. An unopened file, an empty picture list and an incomplete source inventory are distinct states. Direct folder inspection remains available through `--artwork-inventory folder`. Durable gallery edits require a catalog owner.
+Use `with_pictures(file_id, active)` on a worker to expand a listed backing file on demand. A native FLAC descriptor retains its ordinal, declared dimensions, picture type and MIME. An unopened file, an empty picture list and an incomplete source inventory are distinct states. Direct folder inspection remains available through `dekzer-cli artwork-inventory folder`. Durable gallery edits require a catalog owner.
 
 Subscribe to `CatalogEvent::ArtworkChanged` and relevant catalog content or membership changes. On a worker call `observe()`. For `EditsChanged`, use `refresh_edits` on the existing inventory. For `MembershipChanged`, reopen the owner. For `Unavailable`, suspend delivery and retain the saved selection. An explicit media refresh reruns name discovery for changed external files. The catalog observes a committed revision shared with the headless editor.
 
@@ -43,7 +43,7 @@ A new request for the same slot supersedes its predecessor. Cancel the slot imme
 
 The worker opens and verifies the occurrence even on a cache hit, then rechecks the digest and owner binding when a consumer claims the result. A short-lived receipt holds the verified source through handoff and checks the view generation at publication. Release the service when the profile closes. Surface load or over-budget errors in the reader, and leave the visible inventory available. JPEG and PNG have raster delivery. TIFF and PDF are discoverable attachments. Linked FLAC pictures remain descriptors. The pipeline returns decoded samples in their stored orientation and does not apply a display ICC transform.
 
-For headless integration on a disposable catalog, use `--artwork-gallery DATABASE ALBUM release|disc [FILE_ID]` and `--artwork-rendition DATABASE ALBUM release|disc LOCATION thumbnail|preview|fullscreen|original`. The latter runs the same worker and prints the delivered dimensions and raster byte count.
+For headless integration on a disposable catalog, use `dekzer-cli artwork-gallery DATABASE ALBUM release|disc [FILE_ID]` and `dekzer-cli artwork-rendition DATABASE ALBUM release|disc LOCATION thumbnail|preview|fullscreen|original`. The latter runs the same worker and prints the delivered dimensions and raster byte count.
 
 ## Representative media
 

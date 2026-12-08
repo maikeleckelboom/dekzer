@@ -71,7 +71,7 @@ def thumbnail_layout():
 def prepare(exe, profile, *scope, product="all"):
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_ANALYSIS_TIMINGS="1")
     def command(*args):
-        return subprocess.run([exe, "--analysis", *args], env=env, check=True, capture_output=True, text=True)
+        return subprocess.run([exe.with_name("dekzer-cli.exe"), "analysis", *args], env=env, check=True, capture_output=True, text=True)
     receipt = command("submit", "fixture-" + product + "-" + "-".join(map(str, scope)), product, *map(str, scope))
     request = str(json.loads(receipt.stdout.splitlines()[0])["id"])
     status = json.loads(command("run", request).stdout)

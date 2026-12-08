@@ -1160,6 +1160,7 @@ pub fn silent_qualification() -> bool {
     SILENT_QUALIFICATION.get().is_some()
 }
 
+#[cfg(any(test, feature = "qualification"))]
 pub fn qualify_silently() {
     SILENT_QUALIFICATION.get_or_init(|| ());
 }

@@ -82,6 +82,30 @@ qualification = [
 [lints]
 workspace = true
 
+# The library holds the application. Each executable is a thin entry point
+# whose tests live in the library.
+[lib]
+doctest = false
+
+[[bin]]
+name = "dekzer"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "dekzer-qualification"
+path = "src/bin/qualification.rs"
+required-features = ["qualification"]
+test = false
+bench = false
+
+[[bin]]
+name = "dekzer-cli"
+path = "src/bin/cli.rs"
+test = false
+bench = false
+
 [dependencies]
 analysis-core.workspace = true
 anyhow.workspace = true

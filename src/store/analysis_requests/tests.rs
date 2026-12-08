@@ -3,7 +3,7 @@ use crate::{
     audio,
     store::{Store, index_root},
 };
-use analysis_core::ResolvedMember;
+use analysis_core::{Output, ResolvedMember};
 use std::{fs, path::PathBuf};
 
 struct Fixture {

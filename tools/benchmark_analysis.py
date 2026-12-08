@@ -24,7 +24,7 @@ def invoke(exe, profile, *args, sample=False):
     samples = []
     receipt_ms = None
     receipt = b""
-    with subprocess.Popen([exe, "--analysis", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen([exe, "analysis", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile))) as proc:
         if args[0] == "submit":
             receipt = proc.stdout.readline()
@@ -97,7 +97,7 @@ def load_sample(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("exe", type=Path)
+    parser.add_argument("exe", type=Path, help="dekzer-cli.exe, built with the qualification feature")
     parser.add_argument("catalog", type=Path, help="Existing isolated library.sqlite3")
     parser.add_argument("profile", type=Path, help="A new, dedicated output directory")
     parser.add_argument("ids", nargs="+", type=int)

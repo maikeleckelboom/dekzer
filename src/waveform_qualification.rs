@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io::{BufReader, BufWriter},
     path::Path,
+    process::ExitCode,
     sync::Arc,
 };
 use waveform::{
@@ -137,17 +138,19 @@ impl StoredPage {
     }
 }
 
-pub fn run(mut args: impl Iterator<Item = OsString>) -> i32 {
-    let Some(log) = args.next() else { return 2 };
+pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    let Some(log) = args.next() else {
+        return ExitCode::from(2);
+    };
     let paths: Vec<_> = args.collect();
     let [cases, facts, output] = paths.as_slice() else {
-        return 2;
+        return ExitCode::from(2);
     };
     match replay(Path::new(cases), Path::new(facts), Path::new(output)) {
-        Ok(()) => 0,
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let _ = std::fs::write(log, format!("{error:#}\n"));
-            1
+            ExitCode::FAILURE
         }
     }
 }

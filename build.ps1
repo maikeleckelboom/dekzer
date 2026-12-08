@@ -13,7 +13,7 @@ try {
             if ($cmake) { $env:CMAKE = $cmake }
         }
     }
-    $arguments = @('build', '--locked')
+    $arguments = @('build', '--locked', '--bin', 'dekzer')
     if ($Release) { $arguments += '--release' }
     if ($Optimized) { $arguments += @('--config', 'profile.dev.package.dekzer.opt-level=1') }
     & cargo @arguments

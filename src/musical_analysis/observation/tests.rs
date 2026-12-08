@@ -1,5 +1,5 @@
 use super::*;
-use analysis_core::ResolvedMember;
+use analysis_core::{ResolvedMember, TrackKey};
 use gpui::AsyncApp;
 use std::{cell::Cell, rc::Rc, time::Instant};
 

@@ -103,7 +103,7 @@ def journey(exe, test_exe, output):
         result["dpi"] = resize(hwnd, 1320, 760)
 
         def scanned():
-            report = subprocess.run([exe, "--artwork-gallery", profile / "library.sqlite3",
+            report = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", profile / "library.sqlite3",
                                      member, "release"], text=True, capture_output=True)
             return report.returncode == 0
 

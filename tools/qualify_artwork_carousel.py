@@ -214,7 +214,7 @@ def journey(exe, test_exe, output):
         member = str(albums["Live Set (CD1)"])
 
         def scanned():
-            report = subprocess.run([exe, "--artwork-gallery", profile / "library.sqlite3",
+            report = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", profile / "library.sqlite3",
                                      member, "release"], text=True, capture_output=True)
             return report.returncode == 0
 

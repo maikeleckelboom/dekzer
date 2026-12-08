@@ -7,7 +7,7 @@ use super::{
     musical_owners::{self, OwnerKind},
     schema,
 };
-use analysis_core::{Control, Coordinator, Output, RequestId, Scope, Submission};
+use analysis_core::{Control, Coordinator, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
 use rusqlite::{Connection, OpenFlags, params};
@@ -365,7 +365,7 @@ pub(crate) fn submit(
     coordinator: &Coordinator,
     token: &str,
     scope: Scope,
-    output: Output,
+    output: analysis_core::Output,
     alive: &dyn Fn() -> bool,
 ) -> Result<RequestId> {
     let catalog_id = catalog_instance(profile)?;
@@ -379,12 +379,13 @@ pub(crate) fn submit(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn submit_in_catalog(
     profile: &Path,
     coordinator: &Coordinator,
     (catalog_id, token): ([u8; 16], &str),
     scope: Scope,
-    output: Output,
+    output: analysis_core::Output,
     alive: &dyn Fn() -> bool,
 ) -> Result<RequestId> {
     ensure!(

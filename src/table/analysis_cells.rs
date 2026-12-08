@@ -5,8 +5,10 @@ use super::*;
 /// The analysis state is still being read.
 const READING: &str = "Reading…";
 use crate::{
-    analysis_observation::{Observer, Query, RequestAction, Snapshot, State},
-    musical_analysis::presentation::{self, Preparation, TrackState, product},
+    musical_analysis::{
+        observation::{Observer, Query, RequestAction, Snapshot, State},
+        presentation::{self, Preparation, TrackState, product},
+    },
     panels::{RouterEvent, preparation::action},
     theme::{Materials, size},
 };
@@ -401,7 +403,7 @@ impl Inspector {
     }
 
     fn retry(&mut self, id: RequestId, cx: &mut Context<Self>) {
-        let task = crate::analysis_observation::control_request(
+        let task = crate::musical_analysis::observation::control_request(
             self.key.catalog,
             id,
             RequestAction::Retry,
