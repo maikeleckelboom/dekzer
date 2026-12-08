@@ -53,7 +53,7 @@ impl Writer {
     }
 
     pub(crate) fn finish(
-        self,
+        mut self,
         descending: bool,
         ticket: Ticket,
         generation: u64,

@@ -316,7 +316,7 @@ impl Store {
             .db
             .path()
             .ok_or_else(|| anyhow::anyhow!("Library has no backing file"))?;
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.progress_handler(2048, Some(move || !ticket.is_current(generation)))?;
         Ok(Self { db })
     }
