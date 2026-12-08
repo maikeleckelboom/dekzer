@@ -46,7 +46,6 @@ pub enum ViewMode {
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseLayout {
     #[default]
-    #[serde(alias = "two")]
     Automatic,
     Single,
 }
@@ -1091,11 +1090,10 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn saved_release_layouts_keep_single_and_migrate_two_to_automatic() {
+    fn saved_release_layouts_round_trip() {
         for (saved, expected) in [
             (None, "automatic"),
             (Some("automatic"), "automatic"),
-            (Some("two"), "automatic"),
             (Some("single"), "single"),
         ] {
             let mut input = serde_json::json!({"grouped": true});
