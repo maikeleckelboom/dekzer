@@ -1,5 +1,6 @@
 //! Ordered personal playlists. Each occurrence has its own entry ID.
 use super::{EntryId, Playlist, PlaylistId, Store, TrackId, now};
+use crate::identities::{self, Identity};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 
@@ -33,23 +34,8 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub fn create_playlist(&mut self, name: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
-        self.create_playlist_with_id(None, name, tracks)
-    }
-    fn create_playlist_with_id(
-        &mut self,
-        id: Option<PlaylistId>,
-        name: &str,
-        tracks: &[TrackId],
-    ) -> Result<PlaylistId> {
-        let name = clean_name(name)?;
         let tx = self.db.savepoint()?;
-        let at = now();
-        tx.execute(
-            "INSERT INTO playlists(id,name, created_at, modified_at) VALUES(?3,?1, ?2, ?2)",
-            params![name, at, id],
-        )?;
-        let id = tx.last_insert_rowid();
-        insert_entries(&tx, id, tracks, 0)?;
+        let id = insert_playlist(&tx, None, name, tracks)?;
         tx.commit()?;
         Ok(id)
     }
@@ -80,7 +66,9 @@ impl Store {
         Ok(self.db.query_row("UPDATE sqlite_sequence SET seq=seq+1 WHERE name='playlists' AND seq<9223372036854775807
              AND EXISTS (SELECT 1 FROM playlists WHERE id=?1) RETURNING seq",[source],|r|r.get(0))?)
     }
-    pub fn duplicate_playlist(&mut self, id: PlaylistId, copy: PlaylistId) -> Result<PlaylistId> {
+    /// Copies playlist `id` as `copy`, with its identity, in one write.
+    /// Returns the identity the copy carries.
+    pub fn duplicate_playlist(&mut self, id: PlaylistId, copy: PlaylistId) -> Result<Identity> {
         let source: String =
             self.db
                 .query_row("SELECT name FROM playlists WHERE id=?1", [id], |row| {
@@ -92,7 +80,11 @@ impl Store {
             .into_iter()
             .map(|(_, track)| track)
             .collect();
-        self.create_playlist_with_id(Some(copy), &name, &tracks)
+        let tx = self.db.savepoint()?;
+        insert_playlist(&tx, Some(copy), &name, &tracks)?;
+        let identity = identities::store::copy_playlist_identity(&tx, id, copy)?;
+        tx.commit()?;
+        Ok(identity)
     }
     /// Entry ids and their tracks, in playlist order.
     pub fn entries(&self, id: PlaylistId) -> Result<Vec<(EntryId, TrackId)>> {
@@ -274,4 +266,20 @@ fn renumber(tx: &Connection, id: PlaylistId, order: &[EntryId]) -> Result<()> {
         params![id, now()],
     )?;
     Ok(())
+}
+
+fn insert_playlist(
+    db: &Connection,
+    id: Option<PlaylistId>,
+    name: &str,
+    tracks: &[TrackId],
+) -> Result<PlaylistId> {
+    let at = now();
+    db.execute(
+        "INSERT INTO playlists(id,name, created_at, modified_at) VALUES(?3,?1, ?2, ?2)",
+        params![clean_name(name)?, at, id],
+    )?;
+    let id = db.last_insert_rowid();
+    insert_entries(db, id, tracks, 0)?;
+    Ok(id)
 }

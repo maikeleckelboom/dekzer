@@ -28,7 +28,7 @@
 //!
 //! The connection lives on its own thread. Jobs run in the order sent.
 use super::{Choices, Identity, default_identity};
-use crate::store::Subject;
+use crate::store::{PlaylistId, Subject};
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -436,33 +436,6 @@ impl Ledger {
         Ok(change)
     }
 
-    /// Gives `to` the identity `from` has, sharing any authored image, and
-    /// returns it.
-    pub fn copy(&mut self, from: Subject, to: Subject) -> Result<Option<Identity>> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (k, id) = kind(from);
-        let identity: Option<String> = tx
-            .query_row(
-                "SELECT identity FROM identities WHERE kind = ?1 AND subject = ?2",
-                params![k, id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let identity = identity
-            .map(|json| serde_json::from_str::<Identity>(&json))
-            .transpose()?;
-        let released = write(
-            &tx,
-            to,
-            Some(identity.as_ref().unwrap_or(&default_identity(to))),
-        )?;
-        commit(tx, &self.faults)?;
-        self.cleanup(released);
-        Ok(identity)
-    }
-
     fn when_alone<T>(&mut self, job: impl FnOnce(&mut Ledger) -> Result<T>) -> Result<Option<T>> {
         let Some(session) = self.session.take() else {
             return job(self).map(Some);
@@ -653,6 +626,30 @@ fn write(
     }
     let new = identity.and_then(Identity::image);
     Ok(old.flatten().filter(|old| Some(old.as_str()) != new))
+}
+
+/// Gives the playlist `to` the identity playlist `from` carries, in the
+/// caller's transaction, so the copy commits or rolls back with the playlist
+/// it belongs to. Both then share any image, which stays until its last
+/// reference goes.
+pub(crate) fn copy_playlist_identity(
+    db: &Connection,
+    from: PlaylistId,
+    to: PlaylistId,
+) -> Result<Identity> {
+    let identity: Option<String> = db
+        .query_row(
+            "INSERT INTO identities(kind, subject, identity, image)
+             SELECT kind, ?2, identity, image FROM identities WHERE kind = 0 AND subject = ?1
+             RETURNING identity",
+            params![from, to],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match identity {
+        Some(json) => serde_json::from_str(&json)?,
+        None => default_identity(Subject::Playlist(to)),
+    })
 }
 
 /// Adopts cover choices an earlier build kept in its workspace file, for

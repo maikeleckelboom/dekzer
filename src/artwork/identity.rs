@@ -64,7 +64,6 @@ enum StoreState {
 struct Authority(Entity<Identities>);
 impl Global for Authority {}
 
-/// The identity authority, once the workspace has created it.
 /// Duplicates a playlist together with its artwork identity, in one write
 /// and one undoable edit.
 pub fn duplicate_playlist(catalog: &Entity<Catalog>, id: PlaylistId, cx: &mut App) {
@@ -74,14 +73,9 @@ pub fn duplicate_playlist(catalog: &Entity<Catalog>, id: PlaylistId, cx: &mut Ap
     let Some(identities) = authority(cx) else {
         return notice("The artwork store is unavailable.".into(), cx);
     };
-    let copy_identity = match identities.read(cx).reserve_copy(Subject::Playlist(id)) {
-        Ok(copy) => copy,
-        Err(error) => return notice(error.to_string(), cx),
-    };
     catalog.update(cx, |c, cx| {
         c.duplicate_playlist(
             id,
-            move |copy| copy_identity(Subject::Playlist(copy)),
             move |copy, choice, cx| {
                 identities.update(cx, |i, cx| {
                     i.publish_copy(Subject::Playlist(copy), choice, cx)
@@ -92,6 +86,7 @@ pub fn duplicate_playlist(catalog: &Entity<Catalog>, id: PlaylistId, cx: &mut Ap
     });
 }
 
+/// The identity authority, once the workspace has created it.
 pub fn authority(cx: &App) -> Option<Entity<Identities>> {
     cx.try_global::<Authority>().map(|a| a.0.clone())
 }
@@ -323,33 +318,6 @@ impl Identities {
             let choice = identity.unwrap_or_else(|| default_identity(subject));
             self.publish(subject, Edit::Choose(choice), cx);
         }
-    }
-
-    /// Queue the identity copy at user intent. Only the catalog worker waits
-    /// for the second writer, and only for a destination ID it already owns.
-    pub fn reserve_copy(
-        &self,
-        from: Subject,
-    ) -> anyhow::Result<impl FnOnce(Subject) -> anyhow::Result<Identity> + Send + use<>> {
-        let store = self
-            .store
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("The artwork store is unavailable."))?;
-        let (created, destination) = std::sync::mpsc::channel();
-        let (saved, receipt) = std::sync::mpsc::channel();
-        store.submit(move |ledger| {
-            let result = ledger.and_then(|ledger| {
-                let to = destination.recv()?;
-                Ok(ledger
-                    .copy(from, to)?
-                    .unwrap_or_else(|| default_identity(to)))
-            });
-            let _ = saved.send(result);
-        });
-        Ok(move |to| {
-            created.send(to)?;
-            receipt.recv()?
-        })
     }
 
     pub fn publish_copy(&mut self, subject: Subject, choice: Identity, cx: &mut Context<Self>) {

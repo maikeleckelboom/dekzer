@@ -253,7 +253,8 @@ mod tests {
         assert_eq!(visible, ledger.load()?);
         assert_eq!(visible.get(subject), Some(&star));
         let to = Subject::Playlist(8);
-        let committed = ledger.copy(subject, to)?.unwrap();
+        let committed = star.clone();
+        ledger.set(to, Some(&committed))?;
         let (pending, prepare) = writes.begin(to, Edit::Import(dir.path().join("missing.png")));
         writes.committed(to, committed, &mut visible);
         assert_eq!(visible.get(to), None);

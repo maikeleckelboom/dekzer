@@ -12,6 +12,7 @@ pub use location::{Location, Page};
 use audio_core::queue::Selection;
 use gpui_kit::{prelude::*, *};
 use library_core::cache::Cache;
+use library_core::identities::Identity;
 use library_core::library::{DiscContext, Track, TrackList};
 use library_core::store::Subject;
 use library_core::store::{
@@ -1143,15 +1144,12 @@ impl Catalog {
             move |s, _| s.delete_playlist(id).map(|()| id),
         );
     }
-    /// Duplicates a playlist as one undoable edit. `copy` runs in the same
-    /// write once the copy's identity is known, so what it records commits
-    /// or rolls back with the playlist; `published` receives its result
-    /// after the catalog shows the copy.
-    pub fn duplicate_playlist<T: Send + 'static>(
+    /// Duplicates a playlist with its identity as one undoable edit;
+    /// `published` receives the copy's identity after the catalog shows it.
+    pub fn duplicate_playlist(
         &mut self,
         id: PlaylistId,
-        copy: impl FnOnce(PlaylistId) -> anyhow::Result<T> + Send + 'static,
-        published: impl FnOnce(PlaylistId, T, &mut App) + 'static,
+        published: impl FnOnce(PlaylistId, Identity, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         let intent = crate::editing::begin(cx);
@@ -1161,10 +1159,8 @@ impl Catalog {
             move |s| {
                 let duplicate = s.reserve_playlist_copy(id)?;
                 let ((playlists, copied), delta) = s.capture_playlist(None, |s| {
-                    s.duplicate_playlist(id, duplicate)?;
-                    let playlists = s.playlists()?;
-                    let copied = copy(duplicate)?;
-                    Ok((duplicate, (playlists, copied)))
+                    let copied = s.duplicate_playlist(id, duplicate)?;
+                    Ok((duplicate, (s.playlists()?, copied)))
                 })?;
                 Ok((duplicate, playlists, copied, delta))
             },

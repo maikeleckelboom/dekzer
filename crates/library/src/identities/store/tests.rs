@@ -1,4 +1,4 @@
-use super::{Fault, Ledger, Prepared, image_path};
+use super::{Fault, Ledger, Prepared, copy_playlist_identity, image_path};
 use crate::{
     identities::{Choices, Identity, Symbol},
     store::Subject,
@@ -74,10 +74,8 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
     let name = ledger.adopt(Subject::Playlist(1), &picture).unwrap();
     // A duplicated playlist shares the picture; choosing it again reuses it.
     assert_eq!(
-        ledger
-            .copy(Subject::Playlist(1), Subject::Playlist(2))
-            .unwrap(),
-        Some(image(&name))
+        copy_playlist_identity(&ledger.db, 1, 2).unwrap(),
+        image(&name)
     );
     assert_eq!(
         ledger.adopt(Subject::Collection(3), &picture).unwrap(),
@@ -96,6 +94,40 @@ fn a_shared_image_is_kept_until_its_last_reference_goes() {
     let restored = choices(&mut ledger);
     assert!(restored.playlists.is_empty());
     assert_eq!(restored.collections.len(), 1);
+}
+
+/// The catalog duplicates a playlist while the ledger holds its own
+/// connection to the same file: the copy's identity is written by the
+/// catalog's transaction, never by a second writer it would wait on.
+#[test]
+fn a_duplicated_playlist_takes_its_identity_in_the_catalog_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = prepare(&picture(dir.path(), "a.png", 64, 64, 90)).unwrap();
+    let mut catalog = crate::store::Store::open(&crate::schema::database(dir.path())).unwrap();
+    let source = catalog.create_playlist("Evening", &[]).unwrap();
+    let plain = catalog.create_playlist("Morning", &[]).unwrap();
+    let mut ledger = open(dir.path());
+    let name = ledger.adopt(Subject::Playlist(source), &picture).unwrap();
+    let duplicate = |catalog: &mut crate::store::Store, id| {
+        let copy = catalog.reserve_playlist_copy(id).unwrap();
+        let (identity, _) = catalog
+            .capture_playlist(None, |s| Ok((copy, s.duplicate_playlist(id, copy)?)))
+            .unwrap();
+        (copy, identity)
+    };
+    let (copy, identity) = duplicate(&mut catalog, source);
+    assert_eq!(identity, image(&name));
+    let (plain_copy, identity) = duplicate(&mut catalog, plain);
+    assert_eq!(
+        identity,
+        crate::identities::default_identity(Subject::Playlist(plain_copy))
+    );
+    let restored = choices(&mut ledger);
+    assert_eq!(restored.get(Subject::Playlist(copy)), Some(&image(&name)));
+    assert_eq!(restored.get(Subject::Playlist(plain_copy)), None);
+    // The original's choice changes alone; the copy keeps the shared image.
+    ledger.set(Subject::Playlist(source), Some(&STAR)).unwrap();
+    assert_eq!(files(dir.path()), std::slice::from_ref(&name));
 }
 
 #[test]
@@ -128,11 +160,6 @@ fn a_replacement_or_reset_that_never_commits_keeps_the_image_it_would_release() 
     assert!(ledger.adopt(Subject::Playlist(1), &b).is_err());
     assert!(ledger.set(Subject::Playlist(1), None).is_err());
     assert!(ledger.set(Subject::Playlist(1), Some(&STAR)).is_err());
-    assert!(
-        ledger
-            .copy(Subject::Playlist(2), Subject::Playlist(1))
-            .is_err()
-    );
     assert!(ledger.prune(&[Subject::Playlist(1)]).is_err());
     drop(ledger);
     let mut ledger = open(dir.path());

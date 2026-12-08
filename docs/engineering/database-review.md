@@ -157,8 +157,10 @@ of three in `analysis-reopen-ab.txt`):
   a measured session shows lasting growth.
 - **Keep** 5 s busy timeouts on the permanent stores and 200 ms on the
   cache, which only skips a cache entry when it waits. The identity ledger
-  now shares the library file; its startup maintenance runs while the catalog connection is idle,
-  so the two writers never wait on each other inside one transaction.
+  now shares the library file. Its startup maintenance runs while the
+  catalog connection is idle, and a duplicated playlist's identity is
+  written by the catalog's own transaction, so the two writers never wait
+  on each other inside one transaction.
 - **Change:** the analysis store's open path recomputed the `obsolete` flag
   of every job and rewrote every row, firing observation triggers. It now
   writes only rows whose flag changes (`analysis-reopen-ab.txt`).
