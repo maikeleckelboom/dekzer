@@ -1241,7 +1241,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_inspection_preferences_do_not_change_player_presentation() {
+    fn unknown_settings_do_not_change_player_presentation() {
         let saved = serde_json::json!({
             "vertical": true, "reverseTimeAxis": true,
             "showSamplePoints": true, "showSampleRuler": true

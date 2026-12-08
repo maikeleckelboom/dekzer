@@ -234,9 +234,7 @@ mod tests {
         assert_eq!(back.output, p.output);
     }
     #[test]
-    fn retired_player_presentation_keys_are_ignored() {
-        // Earlier builds saved a detailed level readout and a compact
-        // waveform layout. Both are gone; the rest of the workspace loads.
+    fn unknown_keys_are_ignored_and_not_written() {
         let p: Profile = serde_json::from_value(serde_json::json!({
             "volume": 0.4, "detailed_levels": true, "wave_layout": "compact",
             "show_levels": true, "full_cd": true

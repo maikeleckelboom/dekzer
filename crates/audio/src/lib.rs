@@ -42,7 +42,7 @@ pub use output::{ActiveOutput, Endpoint};
 pub use routing::{OutputPhase, OutputPolicy, OutputStatus};
 
 pub use clock::Position as RendererPosition;
-pub use library_core::playback_reader::PlaybackReader;
+use library_core::playback_reader::PlaybackReader;
 
 pub mod scrub;
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -3543,8 +3543,8 @@ mod tests {
         assert_eq!(selection.len(), 3);
         assert!(!selection.marked.contains(&release));
         assert!(!selection.marked.contains(&cd2));
-        // Legacy bookmarks serialized the disc identity even for the first
-        // member. Restore that disc's own divider with the current row map.
+        // A disc key names that disc's own divider, also for a release's
+        // first member.
         let saved: RowKey =
             serde_json::from_value(serde_json::json!({"Disc": discs[0].id})).unwrap();
         assert_eq!(rows.position(&saved), Some(2));

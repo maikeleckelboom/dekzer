@@ -323,8 +323,6 @@ impl LayoutColumn {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Layouts {
-    #[serde(default)]
-    version: u32,
     disc: Layout,
     /// A release page's one full-width column. It is never edited or saved.
     #[serde(skip, default = "release_layout")]
@@ -352,7 +350,6 @@ fn artists_layout() -> Layout {
 impl Default for Layouts {
     fn default() -> Self {
         Self {
-            version: 3,
             disc: Layout::new(ContextKind::Disc),
             release: release_layout(),
             mixed: Layout::new(ContextKind::Mixed),
@@ -453,7 +450,6 @@ impl Layouts {
             }
             layout.normalize();
         }
-        self.version = 3;
         self
     }
 }

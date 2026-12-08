@@ -1995,7 +1995,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_folder_scope_survives_only_on_physical_folder_visits() {
+    fn folder_scope_is_kept_only_on_physical_folder_visits() {
         let collection =
             serde_json::json!({"location":{"Library":11},"subfolders":false,"query":"mix"});
         let folder = serde_json::json!({"location":{"Folder":"C:/Music"},"subfolders":true});
