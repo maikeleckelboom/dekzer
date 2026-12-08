@@ -161,4 +161,4 @@ The load traces describe one Windows machine. Callback timing, cursor progressio
 
 On this host, `wpr -profiles` included `Audio`. Starting it failed with Windows system performance policy error `0xc5585011`.
 
-The isolated profile's `library.sqlite3` is available for read-only inspection. Query `listening_occurrences` for `started_at`, `activity_at`, `ended_at`, `reason`, and `credited_us`. The timestamp and duration fields are in microseconds.
+The isolated profile's `dekzer-library.sqlite3` is available for read-only inspection. Query `listening_occurrences` for `started_at`, `activity_at`, `ended_at`, `reason`, and `credited_us`. The timestamp and duration fields are in microseconds.

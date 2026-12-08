@@ -9,12 +9,14 @@ relative to the repository root.
 
 ## Current state
 
+**Exists.** The clean generation described below.
+
 | File in the profile directory | Owner | Data | Version check |
 | --- | --- | --- | --- |
-| `library.sqlite3` | [`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs) | Personal data and the index | `user_version` must be 9; no `application_id` |
-| `identities.sqlite3`, `Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection identities and their images | `user_version` must be 2; no `application_id` |
-| `analysis.sqlite3` | [`crates/analysis/src/store.rs`](../../crates/analysis/src/store.rs) | Analysis requests, scheduling, retention and products | `application_id` `DKAN`; `user_version` 3 or 4, upgraded in place to 4 |
-| `Cache/music-cache-v2.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; `CREATE TABLE IF NOT EXISTS` and one in-place `ALTER TABLE` |
+| `dekzer-library.sqlite3` | [`crates/library/src/schema.rs`](../../crates/library/src/schema.rs) | Personal data, the index and authored identities | `application_id` `DZLB`; `user_version` through the migration chain |
+| `Library/Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection images | Rows in `images` name and digest each file |
+| `dekzer-analysis.sqlite3` | [`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs) | Analysis requests, scheduling, retention and products | `application_id` `DZAN`; `user_version` through the migration chain |
+| `Cache/music-cache-v3.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; earlier recognized files are reclaimed |
 | `workspace-v1.json` | [`src/workspace/profile.rs`](../../src/workspace/profile.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
 | `*.lock` | Several | Process coordination | Not versioned |
 
@@ -25,25 +27,24 @@ The profile directory is `%LOCALAPPDATA%\Dekzer` unless
 [session locks](mechanisms.md#session-locks), the
 [workspace profile](mechanisms.md#workspace-profile), analysis recovery
 and invalidation, and `catalog_identity`, the library's random instance
-identity that namespaces analysis rows and fences undo.
+identity that namespaces analysis rows and fences undo. The
+[database review](database-review.md) records the measured workloads and
+the connection configuration.
 
-### Weaknesses
+### Weaknesses the clean generation removed
 
-1. **Three evolution policies coexist without a rule.** The library and
-   identity stores refuse, the analysis store and cache upgrade in place on
-   their open paths, and the workspace rewrites a panel key
-   (`dekzer.locations`) and adopts identity choices from older files while
-   loading.
-2. **Personal data is split across two files.** The identity store exists
-   because the library had no migration path. Two WAL databases cannot
-   commit atomically together.
-3. **Schema knowledge has two implementations.** The Python conversion tool
-   reads the SQL files of whatever checkout runs it.
-4. **The library and identity stores set no `application_id`.**
-5. **Compatibility code on open paths has no expiry.**
-6. **Analysis producers omit the decoder.** A decoder change that alters
-   decoded samples would not outdate stored products.
-7. **Superseded cache files stay forever** (`music-cache-v1.sqlite3`).
+1. Three evolution policies coexisted without a rule. The library and
+   identity stores refused, the analysis store and cache upgraded in place
+   on their open paths, and the workspace renamed a panel key
+   (`dekzer.locations`) and adopted identity choices while loading.
+2. Personal data was split across two files that could not commit
+   together.
+3. Schema knowledge had two implementations: a Python conversion tool read
+   the SQL files of whatever checkout ran it.
+4. The library and identity stores set no `application_id`.
+5. Compatibility code on open paths had no expiry.
+6. Analysis producers omitted the decoder.
+7. Superseded cache files stayed forever.
 
 ## Data classes
 
@@ -129,8 +130,10 @@ discovery, not the whole profile. Therefore:
 
 ### The historical conversion
 
-**Planned.** A one-time tool, outside the permanent runtime and the
-production CLI.
+**Exists**:
+[`crates/profile_conversion`](../../crates/profile_conversion/src/lib.rs),
+the `dekzer-convert-profile` executable. A one-time tool, outside the
+permanent runtime and the production CLI.
 
 - It reads a closed, stable copy of a historical profile. A copy is stable
   only if no process had the stores open and every `-wal` file was copied
@@ -143,7 +146,19 @@ production CLI.
   layout.
 - It is written in Rust, in a workspace member the application does not
   depend on, and accepts only the schemas actually found in retained
-  profiles.
+  profiles: library 8 or 9, identity store 2, analysis `DKAN` 3 or 4.
+- It stages each store with SQLite's backup API and checks integrity and
+  foreign keys, normalizes the staging copies by the recorded rules (the
+  digest of an image that had none, workspace cover choices not yet
+  adopted, the `dekzer.locations` panel key), creates the new stores
+  through their chains, copies rows by shared columns, lets the new
+  triggers rebuild derived projections and requires them to equal the
+  historical ones, and compares the canonical views before and after.
+  Its report lists every view digest, rule and copied file.
+
+```powershell
+cargo run --locked --release -p profile-conversion -- <closed historical profile> <new profile> --report <report.json>
+```
 
 Two separate gates:
 
@@ -155,12 +170,13 @@ Two separate gates:
 
 Afterward the converter, its revision, locked dependencies, fixtures,
 instructions and qualification evidence are archived in a reproducible
-bundle outside the checkout. The Python tool and the historical procedure
-in [`persistent-library.md`](../persistent-library.md) are then removed.
+bundle outside the checkout, and the crate is removed. The Python tool and
+the historical procedure it served are already gone; they remain at the
+mission's base revision.
 
 ## Schema evolution
 
-**Planned** for both new stores.
+**Exists** for both new stores.
 
 ```
 crates/schema_migrations/ the runner and inspect, shared by both stores
@@ -219,8 +235,10 @@ resumes at a valid version.
 5. **Long work never runs inside a migration.** The migration records it;
    background jobs do it with visible progress.
 6. **Upgrades are exclusive.** No other process may open the store while it
-   migrates. Today the library store opens before its session lock, so the
-   runner must take exclusive admission before any mutating open or
+   migrates. **On demand:** until public distribution an older store is
+   refused, and [`Schema::upgrade`](../../crates/schema_migrations/src/lib.rs)
+   runs only on a copy, so no participant upgrades in place. The first
+   in-app upgrade takes exclusive admission before any mutating open or
    recovery, for every participant.
 7. **No down migrations.** A build never writes to a newer store; the
    backup is the downgrade.
@@ -229,7 +247,10 @@ resumes at a valid version.
 
 ### `verify_personal`
 
-**Planned.** A canonical, ordered, hashed view of every personal and
+**Exists**:
+[`crates/library/src/schema/verify.rs`](../../crates/library/src/schema/verify.rs)
+for the library and `verify_intent` and `verify_products` in
+[`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs). A canonical, ordered, hashed view of every personal and
 durable-intent datum: Favorites, ratings, playlists with entries in
 `playlist_id, position, id` order, listening occurrences, registered roots,
 referenced Track and file identities, authored identities and artwork
@@ -267,10 +288,11 @@ upgrade tests and future in-app upgrades all use it.
 ## Analysis products and caches
 
 - **Products are never migrated**, only re-keyed and recomputed.
-- **Planned:** a `DECODE_REVISION` in every producer, changed deliberately
-  when decoded samples could change, and golden product tests that fail
-  when an output digest changes while its producer does not. A dependency
-  version bump alone does not outdate analysis.
+- **Exists:** `media_core::DECODE_REVISION` in every producer after
+  revision 1, changed deliberately when decoded samples could change, and a
+  golden product test (`crates/analysis/tests/lifecycle/golden_products.rs`)
+  that fails when an output digest changes while its producer does not. A
+  dependency version bump alone does not outdate analysis.
 - **Caches** are never migrated. A schema change gets a new file name, and
   opening the cache reclaims only recognized previous files.
 
@@ -308,8 +330,9 @@ upgrade tests and future in-app upgrades all use it.
 
 ## Open question
 
-Which historical schemas the retained profiles contain. Decide by a
-read-only inspection, with the owner's approval to read the profile.
+Which historical schemas the retained profiles contain. The converter
+refuses any other schema without writing; a read-only inspection, with the
+owner's approval to read the profile, confirms it before the conversion.
 
 ## Mistakes to avoid
 

@@ -356,14 +356,19 @@ Use this protocol for every file a database row refers to.
 
 ## Schema refusal
 
-[`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs),
-[`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs)
+[`crates/schema_migrations/src/lib.rs`](../../crates/schema_migrations/src/lib.rs),
+[`crates/library/src/schema.rs`](../../crates/library/src/schema.rs),
+[`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs)
 
-A store at another schema is refused without writing to it. An empty store
-receives its schema inside one `BEGIN IMMEDIATE` transaction, so concurrent
-first opens create it once.
+A store this build cannot open, whether older, newer, foreign or from
+before the clean baseline, is refused without writing to it. An empty store
+runs its migration chain, each migration inside one `BEGIN IMMEDIATE`
+transaction that rechecks the version, so concurrent first opens create it
+once. The catalog, listening and identity connections all open the library
+store through the same chain.
 
-**Evidence:** `refuses_other_schemas_without_changing_the_database`,
+**Evidence:** `refusals_leave_the_file_unchanged`,
+`other_stores_are_refused_without_changing_them`,
 `other_schemas_are_refused_unchanged` and
 `concurrent_catalog_and_history_startup_creates_the_current_schema_once`.
 
@@ -371,13 +376,17 @@ first opens create it once.
 
 [`crates/library/src/store/session.rs`](../../crates/library/src/store/session.rs)
 
-Every process opening a library holds a shared lock on `sessions.lock`.
-`when_alone` upgrades to an exclusive lock through `sessions-gate.lock` and
-runs its job only if no peer is present. A crash releases both locks.
+Every process opening a library holds a shared lock on
+`dekzer-library.sessions.lock`. `when_alone` upgrades to an exclusive lock
+through `dekzer-library.sessions-gate.lock` and runs its job only if no peer
+is present. A crash releases both locks. The identity ledger holds its own
+lease, `identity-sessions`: file locks belong to handles, so one process
+holding two leases of one name could never be alone.
 
 The library store opens before its session lock is taken, so `when_alone`
 cannot by itself exclude peers from a schema upgrade (see
-[persistence](persistence.md#the-runner)).
+[persistence](persistence.md#the-runner)). Until in-app upgrades exist an
+older store is refused, so no participant upgrades in place.
 
 **Evidence:** `maintenance_waits_until_no_peer_can_replay`.
 
@@ -419,7 +428,7 @@ not interrupted.
 
 1. The editing history settles every accepted intent.
 2. The workspace snapshot is captured.
-3. Cue point edits, the library worker's drain and the identity store's
+3. Cue point edits, the library worker's drain and the identity ledger's
    drain are awaited.
 4. The transport queue snapshot is taken behind every accepted command.
 5. The workspace file is committed with that snapshot.
