@@ -15,6 +15,8 @@ pub use observation::{
     WorkloadsObservation,
 };
 mod pcm;
+mod pressure;
+pub use pressure::{Pressure, PressureHold};
 mod previews;
 pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;

@@ -89,7 +89,7 @@ struct State {
     runtime: OnceLock<Coordinator>,
     startup_error: OnceLock<String>,
     opening: Mutex<()>,
-    foreground: Mutex<usize>,
+    pressure: analysis_core::Pressure,
     active: AtomicBool,
     observers: Mutex<Vec<async_channel::WeakSender<()>>>,
     resolvers: [(async_channel::Sender<()>, async_channel::Receiver<()>); 2],
@@ -108,7 +108,7 @@ impl AnalysisHost {
             runtime: OnceLock::new(),
             startup_error: OnceLock::new(),
             opening: Mutex::new(()),
-            foreground: Mutex::new(0),
+            pressure: Default::default(),
             active: AtomicBool::new(true),
             observers: Mutex::default(),
             resolvers: std::array::from_fn(|_| async_channel::bounded(1)),
@@ -294,34 +294,14 @@ impl AnalysisHost {
         let profile = &self.0.profile;
         let coordinator =
             crate::store::analysis_requests::executor(profile, || limits(profile), true)?;
-        let foreground = self.0.foreground.lock().unwrap();
-        coordinator.set_pressure(*foreground != 0);
+        self.0.pressure.attach(&coordinator);
         Ok(self.0.runtime.get_or_init(|| coordinator))
     }
 
-    /// Called only on control workers, outside the audio render callback.
-    pub fn foreground(&self) -> Foreground {
-        let mut count = self.0.foreground.lock().unwrap();
-        *count += 1;
-        if *count == 1
-            && let Some(coordinator) = self.0.runtime.get()
-        {
-            coordinator.set_pressure(true);
-        }
-        Foreground(self.clone())
-    }
-}
-pub(crate) struct Foreground(AnalysisHost);
-impl Drop for Foreground {
-    fn drop(&mut self) {
-        let host = &self.0;
-        let mut count = host.0.foreground.lock().unwrap();
-        *count -= 1;
-        if *count == 0
-            && let Some(coordinator) = host.0.runtime.get()
-        {
-            coordinator.set_pressure(false);
-        }
+    /// The foreground pressure playback holds while it prepares a voice.
+    /// Hold it only on control workers, outside the audio render callback.
+    pub fn pressure(&self) -> analysis_core::Pressure {
+        self.0.pressure.clone()
     }
 }
 
@@ -369,7 +349,7 @@ mod tests {
         let catalog = store.catalog_instance()?;
         let host = AnalysisHost::new(profile.path().to_owned());
         let c = host.coordinator()?;
-        let held = host.foreground();
+        let held = host.pressure().hold();
         let s = c.begin_all("batch", catalog, Scope::Track(17))?;
         c.append_page(
             s,

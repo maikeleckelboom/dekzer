@@ -570,12 +570,12 @@ impl Transport {
     pub fn new(
         volume: f32,
         listening: Option<listening::Writer>,
-        analysis_host: Option<crate::musical_analysis::AnalysisHost>,
+        analysis_pressure: Option<analysis_core::Pressure>,
     ) -> Self {
         Self::with_output(
             volume,
             listening,
-            analysis_host,
+            analysis_pressure,
             OutputPolicy::SystemDefault,
         )
     }
@@ -583,7 +583,7 @@ impl Transport {
     pub fn with_output(
         volume: f32,
         listening: Option<listening::Writer>,
-        analysis_host: Option<crate::musical_analysis::AnalysisHost>,
+        analysis_pressure: Option<analysis_core::Pressure>,
         policy: OutputPolicy,
     ) -> Self {
         let initial = Status {
@@ -611,7 +611,7 @@ impl Transport {
             .name("dekzer-transport".into())
             .spawn(move || {
                 let mut engine = Engine {
-                    analysis_host,
+                    analysis_pressure,
                     status: initial,
                     routes: Some(routing::Routing::spawn()),
                     volume,
@@ -767,7 +767,7 @@ struct OverviewCommit {
 #[derive(Default)]
 struct Engine {
     last_overview: Option<OverviewCommit>,
-    analysis_host: Option<crate::musical_analysis::AnalysisHost>,
+    analysis_pressure: Option<analysis_core::Pressure>,
     preparation: crate::store::Ticket,
     preparation_generation: u64,
     seeking: Option<Slot>,
@@ -1439,10 +1439,10 @@ impl Engine {
         ready: Option<(&Arc<prepared::Region>, bool)>,
     ) -> Result<()> {
         let _priority = self
-            .analysis_host
+            .analysis_pressure
             .as_ref()
             .filter(|_| ready.is_none())
-            .map(|host| host.foreground());
+            .map(analysis_core::Pressure::hold);
         self.deferred_voice = None;
         let entry = self
             .queue

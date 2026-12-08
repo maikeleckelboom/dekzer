@@ -336,7 +336,7 @@ impl Shell {
             volume,
             listening.clone(),
             cx.try_global::<crate::musical_analysis::AnalysisHost>()
-                .cloned(),
+                .map(crate::musical_analysis::AnalysisHost::pressure),
             saved.output.clone(),
         ));
         let player = cx.new(|cx| {
