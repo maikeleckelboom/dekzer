@@ -114,6 +114,13 @@ pub type RootId = i64;
 pub type PlaylistId = i64;
 pub type AlbumId = i64;
 
+/// One entry of one playlist, as a queue or a reveal refers to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistOccurrence {
+    pub playlist: PlaylistId,
+    pub entry: EntryId,
+}
+
 /// Files are compared the way the file system compares them: lexically
 /// normalized and, on Windows, without regard to case.
 pub fn path_key(path: &Path) -> String {

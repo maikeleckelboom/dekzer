@@ -5,15 +5,9 @@
 //! editing a folder never changes it, and changing the queue never changes an
 //! album or a playlist. A CUE chapter is an entry like any other file.
 use crate::library::{DiscContext, Track};
-use crate::store::{EntryId, PlaylistId};
+use crate::store::{EntryId, PlaylistId, PlaylistOccurrence};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlaylistOccurrence {
-    pub playlist: PlaylistId,
-    pub entry: EntryId,
-}
 
 /// An ordered activation or selection. Playlist keys travel alongside the
 /// tracks so library recordings keep their own identity.

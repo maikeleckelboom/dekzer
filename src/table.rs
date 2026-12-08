@@ -702,7 +702,7 @@ impl Rows {
     fn playlist_row_matches(
         &self,
         row: usize,
-        occurrence: crate::queue::PlaylistOccurrence,
+        occurrence: crate::store::PlaylistOccurrence,
     ) -> Option<bool> {
         let Contents::Library(p) = &self.data else {
             return None;
@@ -3623,7 +3623,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (name, title, number) in [("a.wav", "Second", 2), ("b.wav", "First", 1)] {
             let path = dir.path().join(name);
-            crate::audio::tests::fixture(&path, 44100, 441);
+            media_core::fixtures::stereo_wav(&path, 44100, 441);
             let mut tag = Tag::new(TagType::Id3v2);
             tag.set_album("Scratch Beats".into());
             tag.set_title(title.into());
@@ -3715,13 +3715,13 @@ mod tests {
         assert_eq!(rows.track_key(&track, Some(41)), Some(RowKey::Key(12)));
         assert_eq!(rows.track_key(&track, Some(12)), Some(RowKey::Key(11)));
         assert_eq!(rows.track_key(&track, Some(13)), None);
-        let occurrence = crate::queue::PlaylistOccurrence {
+        let occurrence = crate::store::PlaylistOccurrence {
             playlist: 3,
             entry: crate::store::EntryId::from_key(13),
         };
         assert_eq!(rows.playlist_row_matches(1, occurrence), Some(false));
         assert_eq!(rows.playlist_row_matches(2, occurrence), Some(true));
-        let from_another_playlist = crate::queue::PlaylistOccurrence {
+        let from_another_playlist = crate::store::PlaylistOccurrence {
             playlist: 4,
             ..occurrence
         };

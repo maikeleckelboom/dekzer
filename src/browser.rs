@@ -146,11 +146,11 @@ pub enum Reveal {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Destination {
-    Current(Option<crate::queue::PlaylistOccurrence>),
+    Current(Option<crate::store::PlaylistOccurrence>),
     Release,
     Library,
     Files,
-    Playlist(crate::queue::PlaylistOccurrence),
+    Playlist(crate::store::PlaylistOccurrence),
 }
 
 pub struct ViewChanged;

@@ -697,7 +697,7 @@ impl Store {
         &self,
         scope: Scope,
         track: TrackId,
-        occurrence: Option<crate::queue::PlaylistOccurrence>,
+        occurrence: Option<crate::store::PlaylistOccurrence>,
     ) -> Result<Option<i64>> {
         if let Scope::Playlist(playlist) = scope {
             let exact = occurrence

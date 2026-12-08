@@ -4,7 +4,8 @@ use crate::{
     audio::{Command, Status, Transport},
     library::{DiscContext, clock},
     playback_indicator::{Playback, PlaybackIndicator},
-    queue::{PlaylistOccurrence, Queue, Repeat},
+    queue::{Queue, Repeat},
+    store::PlaylistOccurrence,
     theme::materials,
     timeline::{Program, SECOND, Segment},
 };

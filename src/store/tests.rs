@@ -1400,7 +1400,7 @@ fn catalog_search_follows_cue_identity_and_catalog_edits() {
 
 #[test]
 fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
-    use crate::queue::PlaylistOccurrence;
+    use crate::store::PlaylistOccurrence;
     let dir = tempfile::tempdir().unwrap();
     collection(dir.path());
     let mut s = Store::memory();
