@@ -10,7 +10,8 @@
 //! When a run is too wide, its facts give way with an ellipsis in proportion
 //! to their length, so a long name yields before a short count or year. A
 //! separator belongs to the fact after it, so a fact that steps aside, or
-//! starts a new line, never leaves one behind. Text that has to say the same
+//! starts a new line, never leaves one behind; a fact compressed past
+//! recognition steps aside with its separator. Text that has to say the same
 //! thing in one string, such as an accessible name, joins the facts with
 //! commas.
 use crate::theme::size;
@@ -144,16 +145,23 @@ impl Facts {
             .min_w_0()
             .overflow_hidden()
             .children(self.facts.into_iter().enumerate().map(move |(i, fact)| {
-                let fact = div().min_w_0().truncate().child(fact);
                 if i == 0 {
-                    fact
+                    let fact = div().min_w_0().truncate().child(fact);
+                    fact.into_any_element()
                 } else {
                     // The separator leads its fact and shares its fate.
-                    h_flex()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(separator(text_size))
-                        .child(fact)
+                    let (text, fit) = crate::tooltips::fitted(fact);
+                    Yielding {
+                        group: h_flex()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(separator(text_size))
+                            .child(div().min_w_0().truncate().child(text))
+                            .into_any_element(),
+                        fit,
+                        least: px(separator_width(text_size) + YIELD_EMS * text_size),
+                    }
+                    .into_any_element()
                 }
             }))
     }
@@ -204,6 +212,81 @@ impl Facts {
     }
 }
 
+/// The least of a cut-short fact, in ems, worth showing beside its
+/// separator: a letter or two and the ellipsis.
+const YIELD_EMS: f32 = 2.;
+
+/// A separator and its fact in a compressed run. It keeps its place in the
+/// layout, but is drawn only while the fact is whole or still shows a
+/// recognizable part beside the separator; narrower than that, the pair
+/// steps aside together, so a separator never stands alone or before a
+/// sliver of an ellipsis.
+struct Yielding {
+    group: AnyElement,
+    fit: crate::tooltips::Fit,
+    least: Pixels,
+}
+
+impl Element for Yielding {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.group.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let shown = shown(self.fit.truncated(), bounds.size.width, self.least);
+        if shown {
+            self.group.prepaint(window, cx);
+        }
+        shown
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        shown: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *shown {
+            self.group.paint(window, cx);
+        }
+    }
+}
+
+/// Whether a separated fact `width` wide is drawn: whole, or cut short with
+/// at least `least` for its separator and what remains of it.
+fn shown(truncated: bool, width: Pixels, least: Pixels) -> bool {
+    !truncated || width >= least
+}
+
 #[cfg(test)]
 mod tests {
     use super::Facts;
@@ -215,6 +298,20 @@ mod tests {
         facts.push("0:51");
         assert_eq!(facts.spoken(), "2 CDs, 23 tracks, 0:51");
         assert!(Facts::new([String::new()]).is_empty());
+    }
+
+    #[test]
+    fn a_separator_steps_aside_with_a_fact_too_cut_short_to_read() {
+        use gpui_kit::px;
+        let least = px(super::separator_width(13.) + super::YIELD_EMS * 13.);
+        // A whole fact is drawn however short it is.
+        assert!(super::shown(false, px(12.), least));
+        // A cut-short fact keeps its separator while a part of it reads.
+        assert!(super::shown(true, least, least));
+        assert!(super::shown(true, least + px(40.), least));
+        // Below that the pair steps aside, down to nothing at all.
+        assert!(!super::shown(true, least - px(1.), least));
+        assert!(!super::shown(true, px(0.), least));
     }
 
     #[test]
