@@ -36,7 +36,7 @@ impl Selection {
         for row in rows {
             tracks.push(row.track);
             if let Some((_, keys)) = &mut playlist {
-                keys.push(row.key);
+                keys.push(EntryId::from_key(row.key));
             }
         }
         Self::from_indexed(tracks.into(), playlist)
@@ -679,7 +679,7 @@ mod tests {
                 program[3].clone(),
             ]
             .into(),
-            Some((9, vec![70, 71, 72])),
+            Some((9, EntryId::from_keys(&[70, 71, 72]))),
         );
         q.replace(playlist, 0);
         let later = q.entries[2].clone();
@@ -688,7 +688,10 @@ mod tests {
         assert_ne!(q.entries[1].id, later.id);
         assert_eq!(q.entries[1].playlist_occurrence, None);
         assert_eq!(q.entries[3], later, "the playlist occurrence is untouched");
-        assert_eq!(q.entries[0].playlist_occurrence.map(|o| o.entry), Some(70));
+        assert_eq!(
+            q.entries[0].playlist_occurrence.map(|o| o.entry),
+            Some(EntryId::from_key(70))
+        );
     }
 
     #[test]
@@ -869,7 +872,7 @@ mod tests {
         let recording = Arc::new(file("repeat"));
         let selection = Selection::from_indexed(
             [recording.clone(), Arc::new(file("current")), recording].into(),
-            Some((7, vec![40, 41, 42])),
+            Some((7, EntryId::from_keys(&[40, 41, 42]))),
         )
         .named(Some("Repeats".into()));
         let mut q = Queue::default();
@@ -894,7 +897,7 @@ mod tests {
         assert_eq!(restored.source.as_deref(), Some("Repeats"));
         assert_eq!(
             restored.upcoming()[0].playlist_occurrence.unwrap().entry,
-            42
+            EntryId::from_key(42)
         );
     }
 

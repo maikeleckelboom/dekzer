@@ -984,7 +984,7 @@ pub(crate) fn playlist_playback(
         let keys = store.call(move |s| {
             Ok(s.entries(id)?
                 .into_iter()
-                .map(|(e, _)| e)
+                .map(|(e, _)| e.get())
                 .collect::<Vec<_>>())
         });
         cx.spawn(async move |cx| {

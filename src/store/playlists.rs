@@ -266,7 +266,7 @@ fn insert_entries(
     let mut ids = Vec::with_capacity(tracks.len());
     for (i, track) in tracks.iter().enumerate() {
         insert.execute(params![id, track, (first + i) as i64, at])?;
-        ids.push(tx.last_insert_rowid());
+        ids.push(EntryId::from_key(tx.last_insert_rowid()));
     }
     if !tracks.is_empty() {
         tx.execute(

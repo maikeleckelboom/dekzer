@@ -63,7 +63,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     let playlist = store.create_playlist("Set", &ids)?;
     let entry = store.entries(playlist)?[0].0;
     let row = store
-        .rows(crate::store::Scope::Playlist(playlist), &[entry])?
+        .rows(crate::store::Scope::Playlist(playlist), &[entry.get()])?
         .remove(0);
     assert_eq!(row.track.library_id, Some(ids[0]));
     assert!(row.root.is_none());

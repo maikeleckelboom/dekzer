@@ -88,8 +88,8 @@ impl PlaylistSource {
     pub(crate) fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
         let ids = match self {
             Self::Selection(targets) => return targets.resolve(store),
-            Self::Album(id) => track_ids(store.disc_keys(Scope::Album(id))?),
-            Self::Release(id) => track_ids(store.disc_keys(Scope::Release(id))?),
+            Self::Album(id) => TrackId::from_keys(&store.disc_keys(Scope::Album(id))?),
+            Self::Release(id) => TrackId::from_keys(&store.disc_keys(Scope::Release(id))?),
             Self::Playlist(id) => store
                 .entries(id)?
                 .into_iter()
@@ -102,10 +102,6 @@ impl PlaylistSource {
 }
 
 /// Library listing keys of a Track scope name Tracks.
-fn track_ids(keys: Vec<i64>) -> Vec<TrackId> {
-    keys.into_iter().map(TrackId::from_key).collect()
-}
-
 /// Source of the ordered occurrence keys for a playback request.
 pub enum ListeningList {
     Displayed(Scope, Arc<[i64]>),
@@ -158,7 +154,7 @@ impl ListeningList {
                         start = Some(tracks.len());
                     }
                     if let Some((_, entries)) = &mut playlist {
-                        entries.push(row.key);
+                        entries.push(store::EntryId::from_key(row.key));
                     }
                     tracks.push(row.track);
                 }
@@ -218,7 +214,7 @@ impl ListeningList {
                 store
                     .entries(id)?
                     .into_iter()
-                    .map(|(entry, _)| entry)
+                    .map(|(entry, _)| entry.get())
                     .collect(),
             ),
             Self::Search(text) => (
@@ -1186,7 +1182,12 @@ impl Catalog {
             },
         );
     }
-    pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
+    pub fn remove_entries(
+        &mut self,
+        id: PlaylistId,
+        entries: Vec<store::EntryId>,
+        cx: &mut Context<Self>,
+    ) {
         self.edit_playlist(
             "Remove from Playlist",
             None,
@@ -1198,7 +1199,7 @@ impl Catalog {
     pub fn move_entries(
         &mut self,
         id: PlaylistId,
-        entries: Vec<i64>,
+        entries: Vec<store::EntryId>,
         before: Option<store::EntryId>,
         cx: &mut Context<Self>,
     ) {

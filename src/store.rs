@@ -61,38 +61,57 @@ pub(crate) use picture::{PictureLocator, VerifiedImage};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};
 
-/// A Track in the library. Created only from a library row; stable across
-/// rescans, edits and verified moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct TrackId(i64);
+/// Declares the identity of a library row. A value is created only from that
+/// row, or from a listing key that carries the row value.
+macro_rules! row_identity {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(i64);
 
-impl TrackId {
-    /// The row value, for element identities, diagnostics and analysis keys.
-    pub fn get(self) -> i64 {
-        self.0
-    }
-    /// A Track named by a library listing key or an analysis recording key,
-    /// both of which carry the row value.
-    pub const fn from_key(key: i64) -> Self {
-        Self(key)
-    }
+        impl $name {
+            /// The row value, for listing keys, element identities and diagnostics.
+            pub fn get(self) -> i64 {
+                self.0
+            }
+            /// The row named by a listing key.
+            pub const fn from_key(key: i64) -> Self {
+                Self(key)
+            }
+            /// The rows named by listing keys, in order.
+            pub fn from_keys(keys: &[i64]) -> Vec<Self> {
+                keys.iter().copied().map(Self::from_key).collect()
+            }
+        }
+
+        impl rusqlite::ToSql for $name {
+            fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+                self.0.to_sql()
+            }
+        }
+
+        impl rusqlite::types::FromSql for $name {
+            fn column_result(
+                value: rusqlite::types::ValueRef<'_>,
+            ) -> rusqlite::types::FromSqlResult<Self> {
+                i64::column_result(value).map(Self)
+            }
+        }
+    };
 }
 
-impl rusqlite::ToSql for TrackId {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        self.0.to_sql()
-    }
-}
-
-impl rusqlite::types::FromSql for TrackId {
-    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        i64::column_result(value).map(Self)
-    }
-}
+row_identity!(
+    /// A Track in the library: stable across rescans, edits and verified moves.
+    TrackId
+);
+row_identity!(
+    /// One occurrence of a Track in a playlist. A playlist may list a Track
+    /// more than once; each occurrence keeps its own entry.
+    EntryId
+);
 pub type RootId = i64;
 pub type PlaylistId = i64;
-pub type EntryId = i64;
 pub type AlbumId = i64;
 
 /// Files are compared the way the file system compares them: lexically

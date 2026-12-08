@@ -151,7 +151,7 @@ impl Delta {
         };
         rows.iter().map(|r| TrackId::from_key(r.key)).collect()
     }
-    pub fn removed_entries(&self, dir: Direction) -> Vec<i64> {
+    pub fn removed_entries(&self, dir: Direction) -> Vec<super::EntryId> {
         let Changes::Playlist(playlist) = &self.changes else {
             unreachable!()
         };

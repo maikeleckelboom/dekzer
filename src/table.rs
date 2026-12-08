@@ -19,7 +19,7 @@ use crate::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
         RateTwo, ToggleLike,
     },
-    store::{self, Mark, PlaylistId, Row, Scope, Ticket},
+    store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket},
     theme::materials,
 };
 #[cfg(test)]
@@ -713,7 +713,7 @@ impl Rows {
         Some(
             playlist == occurrence.playlist
                 && self.sections.data_index(row).and_then(|i| p.keys.get(i))
-                    == Some(&occurrence.entry),
+                    == Some(&occurrence.entry.get()),
         )
     }
 
@@ -1387,7 +1387,12 @@ impl MusicTable {
             .get_or_insert_with(HashSet::new)
             .extend(change.adopted_files.iter().cloned());
         if !change.removed.is_empty() {
-            let removed: HashSet<_> = change.removed.iter().copied().map(RowKey::Key).collect();
+            let removed: HashSet<_> = change
+                .removed
+                .iter()
+                .copied()
+                .map(|entry| RowKey::Key(entry.get()))
+                .collect();
             Arc::make_mut(&mut self.selection.marked).retain(|key| !removed.contains(key));
             self.selection.ordered.take();
             self.selection.anchor.take_if(|key| removed.contains(key));
@@ -1983,8 +1988,14 @@ impl MusicTable {
             .keys
             .get(if down { index + 2 } else { index - 1 })
             .copied();
-        self.catalog
-            .update(cx, |c, cx| c.move_entries(playlist, entries, before, cx));
+        self.catalog.update(cx, |c, cx| {
+            c.move_entries(
+                playlist,
+                EntryId::from_keys(&entries),
+                before.map(EntryId::from_key),
+                cx,
+            )
+        });
     }
     pub fn marked_selection(&self) -> Option<Selection> {
         self.has_selection_cursor().then(|| Selection {
@@ -3028,7 +3039,8 @@ impl TableDelegate for MusicTable {
                     if let Targets::Keys(Scope::Playlist(p), entries) = d.targets.as_ref()
                         && *p == playlist
                     {
-                        let entries = entries.clone();
+                        let entries = EntryId::from_keys(entries);
+                        let before = EntryId::from_key(before);
                         t.delegate()
                             .catalog
                             .clone()
@@ -3298,7 +3310,9 @@ impl TableDelegate for MusicTable {
                 ))
                 .action(Box::new(crate::shell::RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
-                    catalog.update(cx, |c, cx| c.remove_entries(playlist, entries.clone(), cx))
+                    catalog.update(cx, |c, cx| {
+                        c.remove_entries(playlist, EntryId::from_keys(&entries), cx)
+                    })
                 }),
             )
         })
@@ -3703,7 +3717,7 @@ mod tests {
         assert_eq!(rows.track_key(&track, Some(13)), None);
         let occurrence = crate::queue::PlaylistOccurrence {
             playlist: 3,
-            entry: 13,
+            entry: crate::store::EntryId::from_key(13),
         };
         assert_eq!(rows.playlist_row_matches(1, occurrence), Some(false));
         assert_eq!(rows.playlist_row_matches(2, occurrence), Some(true));

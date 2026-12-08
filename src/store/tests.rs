@@ -141,19 +141,22 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
             .iter()
             .map(|entry| entry.playlist_occurrence.unwrap().entry)
             .collect::<Vec<_>>(),
-        occurrences
+        EntryId::from_keys(&occurrences)
     );
     let restored: crate::queue::Queue =
         serde_json::from_str(&serde_json::to_string(&queue).unwrap()).unwrap();
     let current = restored.current_entry().unwrap();
     let occurrence = current.playlist_occurrence.unwrap();
-    let saved = block_on(
-        handle.call(move |s| s.rows(Scope::Playlist(occurrence.playlist), &[occurrence.entry])),
-    )
+    let saved = block_on(handle.call(move |s| {
+        s.rows(
+            Scope::Playlist(occurrence.playlist),
+            &[occurrence.entry.get()],
+        )
+    }))
     .unwrap();
     assert!(current.track.library_id.is_none());
     assert!(saved[0].track.same_item(&current.track));
-    assert_eq!(occurrence.entry, chosen);
+    assert_eq!(occurrence.entry.get(), chosen);
     let (tracks, start, _) = resolve(
         ListeningList::Displayed(Scope::Library(None), filtered.clone().into()),
         three.get(),
@@ -503,7 +506,7 @@ fn copying_playlist_occurrences_keeps_chapters_order_and_missing_sources() {
     index(&mut store, collection);
     let selection = [occurrences[1].0, occurrences[0].0, occurrences[2].0];
     let ids = store
-        .track_ids(Scope::Playlist(source), &selection)
+        .track_ids(Scope::Playlist(source), &selection.map(EntryId::get))
         .unwrap();
     let added = store.add_entries(destination, &ids, None).unwrap();
     assert_eq!(store.entries(source).unwrap(), occurrences);
@@ -646,17 +649,21 @@ fn stale_playlist_keys_cannot_target_another_occurrence() {
     let p = s.create_playlist("First", &ids).unwrap();
     let old = s.entries(p).unwrap()[0].0;
     let q = s.create_playlist("Second", &ids).unwrap();
-    assert!(s.rows(Scope::Playlist(q), &[old]).unwrap().is_empty());
-    assert!(s.track_ids(Scope::Playlist(q), &[old]).is_err());
+    assert!(s.rows(Scope::Playlist(q), &[old.get()]).unwrap().is_empty());
+    assert!(s.track_ids(Scope::Playlist(q), &[old.get()]).is_err());
     s.remove_entries(p, &[old]).unwrap();
-    assert!(s.rows(Scope::Playlist(p), &[old]).unwrap().is_empty());
+    assert!(s.rows(Scope::Playlist(p), &[old.get()]).unwrap().is_empty());
     assert_eq!(s.find(&Locator::of(&recording)).unwrap(), Some(ids[0]));
     let current = s.add_entries(p, &ids, None).unwrap()[0];
     assert_ne!(current, old);
     assert!(s.move_entries(p, &[current], Some(old)).is_err());
     assert_eq!(s.entries(p).unwrap(), [(current, ids[0])]);
     s.delete_playlist(p).unwrap();
-    assert!(s.rows(Scope::Playlist(p), &[current]).unwrap().is_empty());
+    assert!(
+        s.rows(Scope::Playlist(p), &[current.get()])
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(s.find(&Locator::of(&recording)).unwrap(), Some(ids[0]));
 }
 
@@ -1421,7 +1428,7 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
     assert_eq!(
         s.reveal_key(Scope::Playlist(playlist), first.id, Some(exact))
             .unwrap(),
-        Some(exact.entry)
+        Some(exact.entry.get())
     );
     assert_eq!(
         s.reveal_key(Scope::Playlist(playlist), second.id, Some(exact))

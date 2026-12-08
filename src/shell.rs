@@ -2189,9 +2189,9 @@ impl Render for Shell {
                     t.delegate().targets(None, t.selected_row())
                     && !entries.is_empty()
                 {
-                    s.services
-                        .catalog
-                        .update(cx, |c, cx| c.remove_entries(p, entries, cx));
+                    s.services.catalog.update(cx, |c, cx| {
+                        c.remove_entries(p, crate::store::EntryId::from_keys(&entries), cx)
+                    });
                 }
             }))
             .on_action(cx.listener(|s, _: &NewPlaylist, _, cx| {
