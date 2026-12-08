@@ -307,7 +307,7 @@ distinct. `ON DELETE RESTRICT` keeps referenced rows.
 and `stale_playlist_keys_cannot_target_another_occurrence`
 ([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs));
 `rows_with_user_data_cannot_be_deleted`
-([`crates/library/src/store/schema.rs`](../../crates/library/src/store/schema.rs)).
+([`crates/library/src/schema/tests.rs`](../../crates/library/src/schema/tests.rs)).
 
 ## Waveform evidence store
 

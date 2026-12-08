@@ -73,7 +73,8 @@ dekzer/
 │  └─ platform/              Windows integration and where the profile lives
 ├─ crates/
 │  ├─ media_core/            Exists
-│  ├─ release_structure/     Exists; CUE parsing moves here
+│  ├─ release_structure/     Exists: release and disc structure; CUE sheets are
+│  │                         read by the library, which builds Tracks from them
 │  ├─ analysis/              Exists: requests, executor, engines, products;
 │  │                         schema and migrations/
 │  ├─ artwork_image/         Exists
