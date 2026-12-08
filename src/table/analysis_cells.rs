@@ -86,7 +86,10 @@ impl MusicTable {
                     p.playlist_tracks.get(i).copied()
                 }
                 Contents::Library(p) => p.keys.get(i).copied(),
-                Contents::Folder { .. } => self.folder_row(i).and_then(store::Row::registered_id),
+                Contents::Folder { .. } => self
+                    .folder_row(i)
+                    .and_then(store::Row::registered_id)
+                    .map(store::TrackId::get),
             })
             .collect::<Option<_>>()?;
         ids.sort_unstable();
@@ -115,7 +118,7 @@ impl MusicTable {
     fn track_analysis_key(&self, row: usize) -> Option<TrackKey> {
         Some(TrackKey {
             catalog: self.analysis_catalog()?,
-            track: self.catalog_row(row)?.registered_id()?,
+            track: self.catalog_row(row)?.registered_id()?.get(),
         })
     }
 
@@ -136,7 +139,7 @@ impl MusicTable {
             {
                 if let Some(row) = self.catalog_row(i).filter(|r| r.registered_id().is_some()) {
                     if seen.insert(row.id) {
-                        tracks.push((row.id, row.catalog_preview()));
+                        tracks.push((row.id.get(), row.catalog_preview()));
                     }
                     if let Some((key, inspector)) = &self.analysis.inspector {
                         anchored |= self.rows.key(i).as_ref() == Some(key)

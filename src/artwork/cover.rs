@@ -404,7 +404,7 @@ pub(super) fn album_plan(
         .filter(|track| track.album_root.is_none())
     {
         let row = store
-            .rows(crate::store::Scope::Library(None), &[track.id])?
+            .rows(crate::store::Scope::Library(None), &[track.id.get()])?
             .pop();
         snapshot.commit()?;
         return Ok(row.map_or_else(Plan::default, |row| {
@@ -547,7 +547,7 @@ pub(super) fn playing_plan(
         Some(id) => {
             let row = store
                 .as_ref()?
-                .rows(crate::store::Scope::Library(None), &[id])
+                .rows(crate::store::Scope::Library(None), &[id.get()])
                 .ok()?
                 .pop()?;
             if !row.available {

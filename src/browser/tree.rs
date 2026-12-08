@@ -88,7 +88,7 @@ pub(crate) enum TreeId {
 impl TreeId {
     fn track(track: &Track) -> Self {
         match track.library_id {
-            Some(id) => Self::IndexedTrack(id),
+            Some(id) => Self::IndexedTrack(id.get()),
             None => Self::File {
                 source: crate::store::path_key(&track.source),
                 chapter: track
@@ -1863,7 +1863,7 @@ impl Browser {
         };
         let player = self.table.read(cx).delegate().player.clone();
         let program = disc.filter(|_| !single);
-        if let Some(key) = track.library_id {
+        if let Some(key) = track.library_id.map(crate::store::TrackId::get) {
             if let Some(id) = program.as_ref().and_then(|disc| disc.id.album()) {
                 play_library(
                     &self.catalog,
@@ -1882,7 +1882,7 @@ impl Browser {
                 } else {
                     self.loose_tree_tracks(&node.id, cx)
                         .iter()
-                        .filter_map(|t| t.library_id)
+                        .filter_map(|t| t.library_id.map(crate::store::TrackId::get))
                         .collect()
                 };
                 let keys = if visible.is_empty() {

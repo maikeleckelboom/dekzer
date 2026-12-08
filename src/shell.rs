@@ -513,7 +513,9 @@ impl Shell {
                 },
                 PlayerEvent::ToggleFavorite(track) => {
                     let targets = match track.library_id {
-                        Some(id) => Targets::Keys(crate::store::Scope::Library(None), vec![id]),
+                        Some(id) => {
+                            Targets::Keys(crate::store::Scope::Library(None), vec![id.get()])
+                        }
                         None => Targets::Tracks(vec![track.clone()]),
                     };
                     s.services

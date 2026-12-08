@@ -680,12 +680,14 @@ impl Rows {
                 sorted.iter().find(|t| t.same_item(track)).map(|t| key(t))
             }
             Contents::Library(p) => {
-                let id = library_id.or(track.library_id).or_else(|| {
-                    p.cache
-                        .values()
-                        .find(|r| r.track.same_item(track))
-                        .map(|r| r.id)
-                })?;
+                let id = library_id
+                    .or(track.library_id.map(crate::store::TrackId::get))
+                    .or_else(|| {
+                        p.cache
+                            .values()
+                            .find(|r| r.track.same_item(track))
+                            .map(|r| r.id.get())
+                    })?;
                 let identities = if p.scope.keys_are_entries() {
                     &p.playlist_tracks[..]
                 } else {
@@ -1602,7 +1604,11 @@ impl MusicTable {
                         }
                     }
                     p.keys = listing.keys.into();
-                    p.playlist_tracks = listing.playlist_tracks;
+                    p.playlist_tracks = listing
+                        .playlist_tracks
+                        .into_iter()
+                        .map(crate::store::TrackId::get)
+                        .collect();
                     p.child_row = listing.child_row;
                     p.requested_child = None;
                     p.loaded = true;
@@ -1738,7 +1744,10 @@ impl MusicTable {
                     } else {
                         &p.keys[..]
                     };
-                    !p.loaded || tracks.iter().any(|id| changes.ids.contains(id))
+                    !p.loaded
+                        || tracks
+                            .iter()
+                            .any(|&id| changes.ids.contains(&crate::store::TrackId::from_key(id)))
                 } =>
             {
                 t.delegate_mut().query_listing(false, cx)
@@ -3641,7 +3650,11 @@ mod tests {
                     scope,
                     search: query.search,
                     keys: listing.keys.into(),
-                    playlist_tracks: listing.playlist_tracks,
+                    playlist_tracks: listing
+                        .playlist_tracks
+                        .into_iter()
+                        .map(crate::store::TrackId::get)
+                        .collect(),
                     requested_child: None,
                     child_row: listing.child_row,
                     cache,

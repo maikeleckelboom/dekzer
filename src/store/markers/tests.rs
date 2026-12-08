@@ -290,9 +290,11 @@ fn retained_indexed_queue_track_cannot_read_or_edit_the_replacement_owners_marke
         let locator = Locator::of(&track);
         let current = |s: &Store| -> Result<_> {
             let id = s.find(&locator)?.context("missing catalog recording")?;
-            Ok(s.rows(crate::store::Scope::Library(Some(root)), &[id])?
-                .remove(0)
-                .track)
+            Ok(
+                s.rows(crate::store::Scope::Library(Some(root)), &[id.get()])?
+                    .remove(0)
+                    .track,
+            )
         };
         let a = current(&store)?;
         let mut bytes = fs::read(&audio)?;

@@ -69,7 +69,7 @@ impl PlaybackCatalog {
         Some((
             analysis_core::TrackKey {
                 catalog: self.instance,
-                track: row.registered_id()?,
+                track: row.registered_id()?.get(),
             },
             row,
         ))

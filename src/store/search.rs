@@ -82,7 +82,10 @@ impl Store {
         let mut ids = self.ranked_tracks(&expression, count, offset)?;
         result.more = ids.len() > limit;
         ids.truncate(limit);
-        for row in self.rows(Scope::Library(None), &ids)? {
+        for row in self.rows(
+            Scope::Library(None),
+            &ids.iter().map(|id| id.get()).collect::<Vec<_>>(),
+        )? {
             let t = row.track;
             let source = t.disc.as_ref().map_or_else(
                 || t.source.display().to_string(),

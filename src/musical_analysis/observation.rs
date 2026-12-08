@@ -3,7 +3,7 @@
 mod tests;
 
 use super::AnalysisHost;
-use crate::store::{Ticket, TrackId, analysis_requests};
+use crate::store::{Ticket, analysis_requests};
 use analysis_core::{
     Control, Coordinator, Observation, Output, ProblemTrack, RequestId, Scope, TrackObservation,
     WorkloadsObservation,
@@ -16,11 +16,11 @@ use std::{sync::Arc, sync::atomic::Ordering, time::Duration};
 pub enum Query {
     Summary {
         catalog: [u8; 16],
-        tracks: Vec<(TrackId, Option<analysis_core::CatalogPreview>)>,
+        tracks: Vec<(i64, Option<analysis_core::CatalogPreview>)>,
     },
     Tracks {
         catalog: [u8; 16],
-        tracks: Vec<TrackId>,
+        tracks: Vec<i64>,
         before: Option<RequestId>,
         page_size: usize,
     },
@@ -29,7 +29,7 @@ pub enum Query {
     /// One page of tracks in a workload that need attention.
     Problems {
         workload: RequestId,
-        after: Option<TrackId>,
+        after: Option<i64>,
     },
 }
 
@@ -37,7 +37,7 @@ pub enum Snapshot {
     Summary(Vec<analysis_core::TrackSummary>),
     Tracks(Vec<TrackObservation>),
     Workloads(Box<WorkloadsObservation>),
-    Problems(Vec<ProblemTrack>, Option<TrackId>),
+    Problems(Vec<ProblemTrack>, Option<i64>),
 }
 
 pub enum State {

@@ -620,9 +620,9 @@ mod tests {
     #[test]
     fn a_verified_destination_keeps_the_retired_occurrence_separate() {
         let mut program = disc(2);
-        Arc::make_mut(&mut program[1]).library_id = Some(22);
+        Arc::make_mut(&mut program[1]).library_id = Some(crate::store::TrackId::from_key(22));
         let mut retired = (*program[1]).clone();
-        retired.library_id = Some(17);
+        retired.library_id = Some(crate::store::TrackId::from_key(17));
         let mut queue = Queue::default();
         queue.replace(
             [program[0].clone(), Arc::new(retired)]
@@ -632,7 +632,10 @@ mod tests {
         );
         let previous = queue.entries[1].clone();
         let at = queue.program_destination(&program, 1).unwrap();
-        assert_eq!(queue.entries[at].track.library_id, Some(22));
+        assert_eq!(
+            queue.entries[at].track.library_id,
+            Some(crate::store::TrackId::from_key(22))
+        );
         assert_eq!(queue.entries[2], previous);
     }
 

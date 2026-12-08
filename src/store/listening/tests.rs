@@ -70,13 +70,16 @@ fn credit(s: &mut Store, o: &mut Occurrence, duration: Option<f64>, at: i64, sec
     }
 }
 
-fn recent(s: &Store) -> Vec<i64> {
+fn recent(s: &Store) -> Vec<TrackId> {
     s.keys(&Query {
         scope: Scope::RecentlyPlayed,
         search: String::new(),
         order: None,
     })
     .unwrap()
+    .into_iter()
+    .map(TrackId::from_key)
+    .collect()
 }
 
 #[test]

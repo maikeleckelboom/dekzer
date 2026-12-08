@@ -76,7 +76,9 @@ fn all_catalog_scopes_seal_distinct_recordings_and_durable_owners() -> Result<()
     assert_eq!(release, owner(profile, f.albums[0], true)?);
     let one = f.tracks[0];
     let last = *f.tracks.last().unwrap();
-    let mix = f.store.create_playlist("Order", &[one, last, one])?;
+    let mix = f
+        .store
+        .create_playlist("Order", &track_ids(&[one, last, one]))?;
     for (name, scope, count) in [
         ("track", Scope::Track(one), 1),
         ("select", Scope::Selection(vec![one, last, one]), 2),
@@ -140,7 +142,9 @@ fn retry_uses_sealed_membership_and_rejects_replaced_media_and_sheets() -> Resul
         [media_key],
         |r| r.get(0),
     )?;
-    let mix = f.store.create_playlist("Working set", &[one, one])?;
+    let mix = f
+        .store
+        .create_playlist("Working set", &track_ids(&[one, one]))?;
     let c = Coordinator::open(&f.profile, Default::default())?;
     c.set_pressure(true);
     fs::rename(&source, &hidden)?;
@@ -199,7 +203,9 @@ fn retry_uses_sealed_membership_and_rejects_replaced_media_and_sheets() -> Resul
 fn membership_snapshot_releases_catalog_before_opening_sources() -> Result<()> {
     let mut f = fixture(2)?;
     let one = f.tracks[0];
-    let mix = f.store.create_playlist("Working", &[one, one])?;
+    let mix = f
+        .store
+        .create_playlist("Working", &track_ids(&[one, one]))?;
     let (mut db, _) = catalog(&f.profile)?;
     snapshot(&mut db, Membership::Scope(&Scope::Playlist(mix)), &|| true)?;
     f.store
@@ -379,7 +385,7 @@ fn interrupted_resolution_recovers_other_scopes_after_a_playlist_is_deleted() ->
     recover_pending(empty.path(), &idle, &|| true)?;
     assert!(!empty.path().join("library.sqlite3").exists());
     let mut f = fixture(2)?;
-    let mix = f.store.create_playlist("Working", &f.tracks)?;
+    let mix = f.store.create_playlist("Working", &track_ids(&f.tracks))?;
     let catalog = catalog_instance(&f.profile)?;
     let c = Coordinator::open(&f.profile, Default::default())?;
     let deleted = c.begin_scope(
@@ -557,7 +563,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
     let external = f._temp.path().join("outside.wav");
     fs::copy(f.media.join("CD1/image.wav"), &external)?;
     let loose = std::sync::Arc::new(crate::library::Track::file(external.clone()));
-    let detached = f.store.resolve(&[loose])?[0];
+    let detached = f.store.resolve(&[loose])?[0].get();
     let catalog = f.store.catalog_instance()?;
     let track = f.tracks[0];
     let row = f
@@ -610,7 +616,9 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
         .is_err()
     );
     let playback = c.playback_overview(registered_key, &target)?;
-    let mix = f.store.create_playlist("Mixed", &[detached, track])?;
+    let mix = f
+        .store
+        .create_playlist("Mixed", &track_ids(&[detached, track]))?;
     for (name, scope) in [
         ("single", Scope::Track(detached)),
         ("selection", Scope::Selection(vec![track, detached])),
@@ -695,7 +703,7 @@ fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recip
     let mut f = fixture(2)?;
     let old_track = f.tracks[0];
     f.store
-        .create_playlist("Keep historical chapter", &[old_track])?;
+        .create_playlist("Keep historical chapter", &track_ids(&[old_track]))?;
     let c = executor(&f.profile, || Ok(Default::default()), true)?;
     let old = submit(
         &f.profile,
@@ -851,4 +859,12 @@ fn repeated_catalog_preparation_pins_verified_payloads_and_repairs_only_damage()
     assert_eq!(attempts()?, original + 1);
     assert_eq!(manifest()?, evidence);
     Ok(())
+}
+
+/// Analysis recording keys of library Tracks, as the library names them.
+fn track_ids(keys: &[i64]) -> Vec<crate::store::TrackId> {
+    keys.iter()
+        .copied()
+        .map(crate::store::TrackId::from_key)
+        .collect()
 }

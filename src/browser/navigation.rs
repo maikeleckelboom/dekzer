@@ -1463,7 +1463,7 @@ impl Browser {
             return;
         };
         let lookup = store.query(&self.intent, request, move |s| {
-            s.rows(Scope::Library(None), &[id])
+            s.rows(Scope::Library(None), &[id.get()])
         });
         cx.spawn_in(w, async move |browser, cx| {
             let result = lookup.await;
@@ -1516,7 +1516,7 @@ impl Browser {
                 );
             }
             let mut files = crate::store::DetachedFiles::default();
-            Ok(s.rows(Scope::Library(None), &[id])?
+            Ok(s.rows(Scope::Library(None), &[id.get()])?
                 .pop()
                 .filter(|row| {
                     row.available
@@ -1590,7 +1590,7 @@ impl Browser {
                 .table
                 .read(cx)
                 .delegate()
-                .track_key(&track, track.library_id)
+                .track_key(&track, track.library_id.map(crate::store::TrackId::get))
         {
             self.reveal_row(self.route(), key, ViewMode::Tracks, w, cx);
             return;
@@ -1610,7 +1610,7 @@ impl Browser {
                 let Some(id) = id else {
                     return Ok(TrackSite::default());
                 };
-                let row = s.rows(Scope::Library(None), &[id])?.pop();
+                let row = s.rows(Scope::Library(None), &[id.get()])?.pop();
                 let unavailable = row.as_ref().is_none_or(|r| !r.available);
                 let registration = match &row {
                     Some(row) if row.available => s.registered_disc(&row.track)?,
@@ -1823,7 +1823,10 @@ impl Browser {
         if dest != Destination::Files {
             if let Some(reg) = registration {
                 let (location, key) = match mode {
-                    ViewMode::Tree => (Location::Library(Some(reg.root)), RowKey::Key(reg.track)),
+                    ViewMode::Tree => (
+                        Location::Library(Some(reg.root)),
+                        RowKey::Key(reg.track.get()),
+                    ),
                     ViewMode::Albums => (Location::Library(Some(reg.root)), RowKey::shelf(&reg)),
                     ViewMode::Tracks => (
                         Location::Album {
@@ -1831,7 +1834,7 @@ impl Browser {
                             id: reg.album,
                             title: reg.title,
                         },
-                        RowKey::Key(reg.track),
+                        RowKey::Key(reg.track.get()),
                     ),
                 };
                 self.reveal_row(Route::new(location, None), key, mode, w, cx);

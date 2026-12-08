@@ -198,7 +198,7 @@ impl Bindings {
     ) -> Result<(analysis_core::Target, &VerifiedSource, &BoundSource)> {
         let disc = row.track.disc.as_ref();
         let locator = Locator {
-            recording: row.id,
+            recording: row.id.get(),
             source: Some(row.source_id),
             path: row.track.source.to_str().map(str::to_owned),
             audio: row.audio,
@@ -219,7 +219,7 @@ impl Bindings {
         );
         let target = self.target(
             &locator,
-            &Scope::Track(row.id),
+            &Scope::Track(row.id.get()),
             Output::WaveformOverview,
             alive,
         )?;

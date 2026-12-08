@@ -628,7 +628,7 @@ pub(in crate::browser) fn finish_filtered_arrival(
 ) {
     use super::{Location, TreeTable, ViewMode};
     let mut track = Track::file("fixture/Needle.wav".into());
-    track.library_id = Some(7);
+    track.library_id = Some(crate::store::TrackId::from_key(7));
     let target = Node::track(std::sync::Arc::new(track), None);
     let page = || Branch::page(vec![target.clone()], None);
     browser.location = Location::Library(None);
@@ -806,7 +806,12 @@ fn seed_music_browser_qualification() {
     for root in [id, imported_id] {
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
     }
-    let keys = store.disc_keys(Scope::Library(Some(id))).unwrap();
+    let keys: Vec<_> = store
+        .disc_keys(Scope::Library(Some(id)))
+        .unwrap()
+        .into_iter()
+        .map(crate::store::TrackId::from_key)
+        .collect();
     store.set_liked(&keys[..2], true).unwrap();
     store.set_rating(&keys[..1], 4).unwrap();
     store
@@ -1439,7 +1444,12 @@ fn seed_music_presentation() {
     let mut store = Store::open(&profile.join("library.sqlite3")).unwrap();
     let id = store.add_root(&library).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
-    let keys = store.disc_keys(Scope::Library(Some(id))).unwrap();
+    let keys: Vec<_> = store
+        .disc_keys(Scope::Library(Some(id)))
+        .unwrap()
+        .into_iter()
+        .map(crate::store::TrackId::from_key)
+        .collect();
     store.set_liked(&keys[1..3], true).unwrap();
     store.set_rating(&keys[..2], 4).unwrap();
     store

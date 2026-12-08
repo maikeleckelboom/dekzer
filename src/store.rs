@@ -19,6 +19,7 @@ use crate::library::Track;
 use anyhow::{Context, Result, ensure};
 use media_core::{AudioRevision, ContainerRevision, VerifiedSource};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -60,7 +61,35 @@ pub(crate) use picture::{PictureLocator, VerifiedImage};
 pub use query::{AlbumRow, AlbumStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};
 
-pub type TrackId = i64;
+/// A Track in the library. Created only from a library row; stable across
+/// rescans, edits and verified moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TrackId(i64);
+
+impl TrackId {
+    /// The row value, for element identities, diagnostics and analysis keys.
+    pub fn get(self) -> i64 {
+        self.0
+    }
+    /// A Track named by a library listing key or an analysis recording key,
+    /// both of which carry the row value.
+    pub const fn from_key(key: i64) -> Self {
+        Self(key)
+    }
+}
+
+impl rusqlite::ToSql for TrackId {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        self.0.to_sql()
+    }
+}
+
+impl rusqlite::types::FromSql for TrackId {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        i64::column_result(value).map(Self)
+    }
+}
 pub type RootId = i64;
 pub type PlaylistId = i64;
 pub type EntryId = i64;

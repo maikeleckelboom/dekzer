@@ -153,16 +153,16 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         .clone();
     assert_eq!(
         store.find(&crate::store::Locator::of(&stale))?,
-        Some(second_track)
+        Some(crate::store::TrackId::from_key(second_track))
     );
     // The physical locator has another valid track. It cannot redirect an
     // already assigned ID or supply embedded art for a missing ID.
-    stale.library_id = Some(first_track);
+    stale.library_id = Some(crate::store::TrackId::from_key(first_track));
     let (plan, source) =
         playing_plan(&stale, Some(&db), &|| true).context("Current track by ID")?;
     assert_eq!(source, edition.join("CD1/disc.wav"));
     assert_eq!(color(plan), Some(90));
-    stale.library_id = Some(i64::MAX);
+    stale.library_id = Some(crate::store::TrackId::from_key(i64::MAX));
     assert!(playing_plan(&stale, Some(&db), &|| true).is_none());
     fs::write(edition.join(&disc_label), png(180))?;
     assert_eq!(cover(first, View::Disc), Some(120));

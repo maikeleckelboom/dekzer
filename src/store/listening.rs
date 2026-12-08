@@ -443,7 +443,7 @@ impl Store {
         let mut files = DetachedFiles::default();
         for (row, id) in page.iter_mut().zip(ids) {
             row.track = id
-                .and_then(|id| tracks.get(&id))
+                .and_then(|id| tracks.get(&TrackId::from_key(id)))
                 .filter(|track| {
                     track.available && track.track.source.is_file() && files.available(track)
                 })
@@ -537,7 +537,10 @@ impl Store {
         };
         let ids: Vec<_> = stats.tracks.iter().filter_map(|rank| rank.track).collect();
         let available: std::collections::HashSet<_> = self
-            .rows(super::Scope::Library(None), &ids)?
+            .rows(
+                super::Scope::Library(None),
+                &ids.iter().map(|id| id.get()).collect::<Vec<_>>(),
+            )?
             .into_iter()
             .filter(|row| row.available)
             .map(|row| row.id)

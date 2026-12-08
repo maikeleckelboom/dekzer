@@ -478,7 +478,13 @@ impl AnalysisPanel {
         let router = self.router.clone();
         if let Some(browser) = router.read(cx).active() {
             browser.update(cx, |b, cx| {
-                b.reveal_track(track, Some(catalog), &router, w, cx)
+                b.reveal_track(
+                    crate::store::TrackId::from_key(track),
+                    Some(catalog),
+                    &router,
+                    w,
+                    cx,
+                )
             });
         } else {
             w.push_notification("Open a Music Browser to show this track.", cx);

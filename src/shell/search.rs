@@ -509,7 +509,7 @@ impl LibrarySearch {
                                                 crate::catalog::ListeningList::Search(
                                                     s.input.read(cx).value().to_string(),
                                                 ),
-                                                Some(id),
+                                                Some(id.get()),
                                                 Command::Play,
                                                 cx,
                                             );

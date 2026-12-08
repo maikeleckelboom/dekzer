@@ -104,8 +104,8 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
     // a row after activation. The captured occurrence keys still own order.
     block_on(handle.call(move |s| s.set_liked(&[one], false))).unwrap();
     let (tracks, start, skipped) = resolve(
-        ListeningList::for_row(Scope::Liked, &liked.clone().into(), three, false),
-        three,
+        ListeningList::for_row(Scope::Liked, &liked.clone().into(), three.get(), false),
+        three.get(),
     );
     let tracks = tracks.tracks;
     let ids = |tracks: &crate::library::TrackList| {
@@ -156,13 +156,19 @@ fn listening_list_keeps_the_displayed_occurrences_after_navigation() {
     assert_eq!(occurrence.entry, chosen);
     let (tracks, start, _) = resolve(
         ListeningList::Displayed(Scope::Library(None), filtered.clone().into()),
-        three,
+        three.get(),
     );
-    assert_eq!(ids(&tracks.tracks), filtered);
+    assert_eq!(
+        ids(&tracks.tracks),
+        filtered
+            .into_iter()
+            .map(TrackId::from_key)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(tracks.tracks[start].library_id, Some(three));
     let (tracks, start, _) = resolve(
-        ListeningList::for_row(Scope::Liked, &liked.into(), three, true),
-        three,
+        ListeningList::for_row(Scope::Liked, &liked.into(), three.get(), true),
+        three.get(),
     );
     assert_eq!((ids(&tracks.tracks), start), (vec![three], 0));
 }
@@ -453,7 +459,7 @@ fn playlists_order_duplicates_and_queries() {
         search: search.into(),
         order,
     };
-    assert_eq!(s.keys(&query("rating:4", None)).unwrap(), [x]);
+    assert_eq!(s.keys(&query("rating:4", None)).unwrap(), [x.get()]);
     assert_eq!(s.keys(&query("rating:3", None)).unwrap().len(), 2);
     assert_eq!(s.keys(&query("rating:0", None)).unwrap().len(), 6);
     assert_eq!(s.keys(&query("format:wav", None)).unwrap().len(), 2);
@@ -555,10 +561,14 @@ fn search_and_disc_playback_share_exact_chapter_identity_across_relocation() {
     );
     let cd = s.disc_keys(Scope::Album(disc.album)).unwrap();
     assert_eq!(cd.len(), 2);
-    assert_eq!(cd[1], selected.id);
+    assert_eq!(cd[1], selected.id.get());
     fs::rename(root.join("Album B"), root.join("Moved B")).unwrap();
     index(&mut s, r);
-    let moved = s.rows(query.scope, &[selected.id]).unwrap().pop().unwrap();
+    let moved = s
+        .rows(query.scope, &[selected.id.get()])
+        .unwrap()
+        .pop()
+        .unwrap();
     assert_ne!(moved.track.source, selected.track.source);
     assert!(selected.track.same_item(&moved.track));
     assert_eq!(
@@ -739,7 +749,7 @@ fn tagged_compilation_rescans_preserve_recording_and_album_identity() {
     assert!(updated.album_artist.is_none());
     assert_eq!(updated.id, album.id);
     let keys = s.disc_keys(Scope::Album(album.id)).unwrap();
-    assert_eq!(keys, original);
+    assert_eq!(keys, original.iter().map(|id| id.get()).collect::<Vec<_>>());
     assert_eq!(all(&s, Scope::Liked).len(), 2);
 }
 
@@ -1178,15 +1188,20 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
         [(one.id, 2), (two.id, 2)]
     );
     use crate::catalog::PlaylistSource;
+    let ids = keys
+        .iter()
+        .copied()
+        .map(TrackId::from_key)
+        .collect::<Vec<_>>();
     assert_eq!(
         PlaylistSource::Release(one.id).resolve(&mut s).unwrap(),
-        keys
+        ids
     );
     assert_eq!(
         PlaylistSource::Album(two.id).resolve(&mut s).unwrap(),
-        keys[2..]
+        ids[2..]
     );
-    let repeated = [keys[2], keys[0], keys[2]];
+    let repeated = [ids[2], ids[0], ids[2]];
     let source = s.create_playlist("Source", &repeated).unwrap();
     assert!(!PlaylistSource::Playlist(source).can_append_to(source));
     assert_eq!(
@@ -1233,10 +1248,10 @@ fn indexed_releases_group_discs_of_one_folder_and_list_them_in_order() {
 
     // Grouping is derived on every read: personal marks keep their tracks.
     let liked = keys[2];
-    s.set_liked(&[liked], true).unwrap();
+    s.set_liked(&[TrackId::from_key(liked)], true).unwrap();
     index(&mut s, r);
     assert_eq!(s.disc_keys(Scope::Release(one.id)).unwrap()[2], liked);
-    assert_eq!(all(&s, Scope::Liked)[0].id, liked);
+    assert_eq!(all(&s, Scope::Liked)[0].id.get(), liked);
 }
 
 #[test]
@@ -1417,12 +1432,12 @@ fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
     assert_eq!(
         s.reveal_key(Scope::Album(disc.album), second.id, None)
             .unwrap(),
-        Some(second.id)
+        Some(second.id.get())
     );
     assert_eq!(
         s.reveal_key(Scope::Library(Some(root)), first.id, None)
             .unwrap(),
-        Some(first.id)
+        Some(first.id.get())
     );
 }
 
@@ -1458,7 +1473,7 @@ fn six_figure_listening_snapshot() {
         let tracks = s.keys(&Query {scope:Scope::Artist(chosen),search:String::new(),order:None})?;
         assert_eq!(tracks.len(), 100);
         assert_eq!(s.collection_albums(Scope::ArtistReleases(chosen), "")?.len(), 1);
-        assert_eq!(s.reveal_key(Scope::Artist(chosen), tracks[50], None)?, Some(tracks[50]));
+        assert_eq!(s.reveal_key(Scope::Artist(chosen), TrackId::from_key(tracks[50]), None)?, Some(tracks[50]));
         eprintln!("Scoped tracks, releases and exact reveal in {:?}", start.elapsed());
         let mut plan = s.db.prepare(&format!("EXPLAIN QUERY PLAN SELECT id FROM tracks t WHERE {}", super::artists::tracks_of(1)))?;
         let operations = plan.query_map([chosen.0], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1480,7 +1495,7 @@ fn six_figure_listening_snapshot() {
     )
     .unwrap();
     assert_eq!((tracks.tracks.len(), i, skipped), (100001, 60000, 0));
-    assert_eq!(tracks.tracks[i].library_id, Some(chosen));
+    assert_eq!(tracks.tracks[i].library_id, Some(TrackId::from_key(chosen)));
     eprintln!(
         "100,001 sorted recordings resolved in {:?}",
         start.elapsed()

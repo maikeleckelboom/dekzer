@@ -339,7 +339,10 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         let wanted = ids.iter().flatten().copied().collect::<Vec<_>>();
         let rows: HashMap<_, _> = self
-            .rows(Scope::Library(None), &wanted)?
+            .rows(
+                Scope::Library(None),
+                &wanted.iter().map(|id| id.get()).collect::<Vec<_>>(),
+            )?
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
@@ -858,7 +861,7 @@ impl Store {
     /// The track ids behind view keys, in order.
     pub fn track_ids(&self, scope: Scope, keys: &[i64]) -> Result<Vec<TrackId>> {
         let Scope::Playlist(playlist) = scope else {
-            return Ok(keys.to_vec());
+            return Ok(keys.iter().copied().map(TrackId::from_key).collect());
         };
         let mut lookup = self.db.prepare_cached(
             "SELECT track_id FROM playlist_entries WHERE playlist_id = ?1 AND id = ?2",

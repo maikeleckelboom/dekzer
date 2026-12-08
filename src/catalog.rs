@@ -88,8 +88,8 @@ impl PlaylistSource {
     pub(crate) fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
         let ids = match self {
             Self::Selection(targets) => return targets.resolve(store),
-            Self::Album(id) => store.disc_keys(Scope::Album(id))?,
-            Self::Release(id) => store.disc_keys(Scope::Release(id))?,
+            Self::Album(id) => track_ids(store.disc_keys(Scope::Album(id))?),
+            Self::Release(id) => track_ids(store.disc_keys(Scope::Release(id))?),
             Self::Playlist(id) => store
                 .entries(id)?
                 .into_iter()
@@ -99,6 +99,11 @@ impl PlaylistSource {
         anyhow::ensure!(!ids.is_empty(), "This item has no tracks to add.");
         Ok(ids)
     }
+}
+
+/// Library listing keys of a Track scope name Tracks.
+fn track_ids(keys: Vec<i64>) -> Vec<TrackId> {
+    keys.into_iter().map(TrackId::from_key).collect()
 }
 
 /// Source of the ordered occurrence keys for a playback request.
@@ -216,7 +221,14 @@ impl ListeningList {
                     .map(|(entry, _)| entry)
                     .collect(),
             ),
-            Self::Search(text) => (Scope::Library(None), store.search_track_keys(&text)?.into()),
+            Self::Search(text) => (
+                Scope::Library(None),
+                store
+                    .search_track_keys(&text)?
+                    .into_iter()
+                    .map(TrackId::get)
+                    .collect(),
+            ),
         })
     }
 }
@@ -1039,7 +1051,7 @@ impl Catalog {
         match targets {
             Targets::Tracks(t) => !t.is_empty() && t.iter().all(|t| self.mark_of(t).liked),
             Targets::Keys(scope, k) if !scope.keys_are_entries() => {
-                !k.is_empty() && k.iter().all(|id| self.mark(*id).liked)
+                !k.is_empty() && k.iter().all(|&id| self.mark(TrackId::from_key(id)).liked)
             }
             Targets::Keys(..) => false,
         }

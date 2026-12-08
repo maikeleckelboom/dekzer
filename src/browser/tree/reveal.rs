@@ -37,7 +37,7 @@ fn folder_lineage(base: &Path, folder: &Path, root: Option<RootId>) -> Option<Ve
 
 fn indexed_path(store: &Store, root: Option<RootId>, id: TrackId) -> anyhow::Result<Vec<Node>> {
     let Some(row) = store
-        .rows(Scope::Library(None), &[id])?
+        .rows(Scope::Library(None), &[id.get()])?
         .pop()
         .filter(|row| row.available)
     else {
@@ -428,7 +428,9 @@ impl Browser {
             let result = match (location, target.clone(), store) {
                 (Location::Library(root), TreeId::IndexedTrack(id), Some(store)) => {
                     store
-                        .query(&ticket, generation, move |s| indexed_path(s, root, id))
+                        .query(&ticket, generation, move |s| {
+                            indexed_path(s, root, TrackId::from_key(id))
+                        })
                         .await
                 }
                 (Location::Folder(base), id @ TreeId::File { .. }, _) => {
@@ -562,7 +564,7 @@ mod tests {
         assert!(matches!(&path[0].item, Item::Folder { path, .. } if path.ends_with("Set")));
         assert!(matches!(path[1].item, Item::Release { .. }));
         assert!(matches!(path[2].item, Item::Disc { .. }));
-        assert_eq!(path[3].id, TreeId::IndexedTrack(target.id));
+        assert_eq!(path[3].id, TreeId::IndexedTrack(target.id.get()));
     }
     #[::core::prelude::v1::test]
     fn deep_selection_survives_ancestor_pressure_and_sibling_reloads() {

@@ -1,7 +1,7 @@
 //! Connection-local capture of the authored columns participating in a catalog command.
 //! Triggers share the writer transaction, including cascades and bulk renumbering.
 use super::{
-    PlaylistId, Store,
+    PlaylistId, Store, TrackId,
     playlist_edits::{PlaylistDelta, Snapshot},
 };
 use anyhow::{Result, ensure};
@@ -145,11 +145,11 @@ pub(crate) struct Delta {
 }
 
 impl Delta {
-    pub fn mark_ids(&self) -> Vec<i64> {
+    pub fn mark_ids(&self) -> Vec<TrackId> {
         let Changes::Rows(rows) = &self.changes else {
             unreachable!()
         };
-        rows.iter().map(|r| r.key).collect()
+        rows.iter().map(|r| TrackId::from_key(r.key)).collect()
     }
     pub fn removed_entries(&self, dir: Direction) -> Vec<i64> {
         let Changes::Playlist(playlist) = &self.changes else {

@@ -70,7 +70,7 @@ impl SavedMarker {
     pub(crate) fn fixture(id: i64, frame: usize) -> Self {
         Self {
             catalog: [0; 16],
-            track_id: 1,
+            track_id: TrackId::from_key(1),
             id,
             revision: 1,
             frame,
