@@ -362,7 +362,10 @@ impl ArtworkViewer {
     /// One image at its place on the stage: its delivered pixels, its
     /// thumbnail until they arrive, or a card. Every stand-in fills the
     /// place the image will, so detail arrives without moving anything.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one paint pass over the viewer's measured layer geometry"
+    )]
     fn layer(
         &self,
         index: isize,

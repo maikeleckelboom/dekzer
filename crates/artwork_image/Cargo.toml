@@ -1,15 +1,18 @@
 [package]
 name = "artwork-image"
 version = "0.1.0"
-edition = "2024"
-publish = false
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { workspace = true, features = ["png", "jpeg"] }
 # The image JPEG wrapper buffers the entire encoded file. Drive its existing
 # locked codec directly when decoding external scans.
-zune-core = "=0.5.3"
-zune-jpeg = "=0.5.15"
+zune-core.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true

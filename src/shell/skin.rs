@@ -1354,7 +1354,10 @@ fn empty_center(workspace: WeakEntity<Shell>, cx: &mut App) -> AnyElement {
 /// selects on click, closes on middle-click, drags to another group or edge,
 /// takes tabs dropped on it, and opens when a track or folder rests over it
 /// while being dragged. `surface` is the panel's own surface.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a tab element drawn from its group, shared skin state and measured widths"
+)]
 fn tab(
     group: &TabGroupContext,
     ix: usize,

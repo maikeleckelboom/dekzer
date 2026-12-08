@@ -352,7 +352,6 @@ impl FilesPanel {
             }),
         )
     }
-    #[allow(clippy::too_many_arguments)]
     fn place_menu(
         this: WeakEntity<Self>,
         router: Entity<Router>,
@@ -395,7 +394,6 @@ impl FilesPanel {
             }),
         )
     }
-    #[allow(clippy::too_many_arguments)]
     fn folder_menu(
         model: Entity<Files>,
         router: Entity<Router>,

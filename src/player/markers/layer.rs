@@ -21,7 +21,10 @@ impl CueLayer {
         *self.0.borrow_mut() = State::default();
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one paint pass over the cue overlay and its oriented view"
+    )]
     pub fn paint(
         &self,
         marks: Option<&Overlay>,

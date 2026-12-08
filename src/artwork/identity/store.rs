@@ -124,7 +124,6 @@ pub fn prepare(path: &Path) -> Option<Prepared> {
 }
 
 /// Points where tests interrupt the store, as a crash or failure would.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// Before a transaction that changes references commits.

@@ -52,7 +52,10 @@ fn stable_id(device: &Device) -> Result<String> {
                 Ok(cpal::DeviceId::new(cpal::HostId::Wasapi, id?).to_string())
             }
         }
-        #[allow(unreachable_patterns)]
+        #[expect(
+            unreachable_patterns,
+            reason = "CPAL's Windows build enables only the WASAPI host"
+        )]
         _ => Ok(device.id()?.to_string()),
     }
     #[cfg(not(windows))]

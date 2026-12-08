@@ -300,7 +300,10 @@ pub struct Player {
     /// Whether the player waveform moves its playhead by itself.
     cursor_retained: Rc<Cell<bool>>,
     /// The reachable frames of the shown chapter, by what they depend on.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "a cache keyed by every input the navigable range depends on"
+    )]
     navigable: std::cell::RefCell<
         Option<(
             (usize, usize, bool, u64, Option<usize>),

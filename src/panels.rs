@@ -176,7 +176,6 @@ impl PanelRecord {
 
 /// What every panel draws and saves. Content holds entities, so the methods
 /// take the app rather than a context of their own.
-#[allow(unused_variables)]
 pub trait PanelContent: 'static {
     /// The content itself, for the workspace to recognize a type it coordinates.
     fn as_any(&self) -> &dyn std::any::Any;
@@ -187,23 +186,23 @@ pub trait PanelContent: 'static {
     /// What a tab too narrow for its title shows instead, where the panels
     /// beside it already say the rest, such as History beside Queue. Its
     /// accessible name stays the whole title.
-    fn short_title(&self, cx: &App) -> Option<SharedString> {
+    fn short_title(&self, _cx: &App) -> Option<SharedString> {
         None
     }
-    fn save(&self, cx: &App) -> serde_json::Value {
+    fn save(&self, _cx: &App) -> serde_json::Value {
         serde_json::Value::Null
     }
     /// The listener brought the panel forward: clicked inside it or chose
     /// its tab.
-    fn focused(&self, window: &mut Window, cx: &mut App) {}
+    fn focused(&self, _window: &mut Window, _cx: &mut App) {}
     /// A displayed tab in a visible window can run its presentation work.
     /// Analysis and animations can pause between these edges.
-    fn set_presented(&self, presented: bool, cx: &mut App) {}
+    fn set_presented(&self, _presented: bool, _cx: &mut App) {}
     /// A folder dragged from Files onto this panel's tab.
     fn accepts_folder(&self) -> bool {
         false
     }
-    fn drop_folder(&self, path: PathBuf, cx: &mut App) {}
+    fn drop_folder(&self, _path: PathBuf, _cx: &mut App) {}
     /// The panel's contextual controls: what it shows and how. Its pane
     /// draws them in its header beside the panel's identity, or in a row
     /// below the tab strip while the pane holds several panels.
@@ -213,9 +212,9 @@ pub trait PanelContent: 'static {
     /// header is in the window's top row.
     fn header(
         &self,
-        header: header::HeaderContext,
-        window: &mut Window,
-        cx: &mut App,
+        _header: header::HeaderContext,
+        _window: &mut Window,
+        _cx: &mut App,
     ) -> Option<AnyElement> {
         None
     }
@@ -231,7 +230,7 @@ pub trait PanelContent: 'static {
     }
     /// Subscriptions that notify the pane when its title or content changes,
     /// so its tab follows even while another tab is displayed.
-    fn watch(&self, cx: &mut Context<Panel>) -> Vec<Subscription> {
+    fn watch(&self, _cx: &mut Context<Panel>) -> Vec<Subscription> {
         Vec::new()
     }
 }

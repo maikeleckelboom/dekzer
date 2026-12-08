@@ -862,7 +862,10 @@ fn album_for(
         )?)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row written from its parsed track and the scan's resolved keys"
+)]
 fn upsert_track(
     tx: &Connection,
     anchor: i64,
