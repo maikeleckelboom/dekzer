@@ -2002,8 +2002,10 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
 }
 
 fn headerless_mp3() -> Arc<Track> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/media_core/tests/fixtures/headerless.mp3");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"),
+    )
+    .join("crates/media_core/tests/fixtures/headerless.mp3");
     let mut track = Track::file(path);
     assert!(track.read_tags());
     Arc::new(track)

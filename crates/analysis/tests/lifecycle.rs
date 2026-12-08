@@ -12,7 +12,7 @@ use rusqlite::Connection;
 use std::{
     fs::{self, File},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -788,7 +788,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         thumbnail::{Appearance, ThumbnailKey},
     };
     let dir = tempfile::tempdir()?;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"))
         .join("../media_core/tests/fixtures/edit.m4a")
         .canonicalize()?;
     let source = BoundSource::open(&path, None)?;
