@@ -63,7 +63,7 @@ def location(output):
 
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     results = {}

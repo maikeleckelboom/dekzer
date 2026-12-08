@@ -33,16 +33,16 @@ SCENARIOS = {
         [["cargo", "build", "--locked", "--bin", "dekzer"]],
     ),
     "library_edit_focused_test": (
-        "src/store/worker.rs", '"The library is busy. Try the action again."',
-        [["cargo", "test", "--locked", "-p", "dekzer", "--lib", "--no-run"],
-         ["cargo", "test", "--locked", "-p", "dekzer", "--lib",
+        "crates/library/src/store/worker.rs", '"The library is busy. Try the action again."',
+        [["cargo", "test", "--locked", "-p", "library-core", "--lib", "--no-run"],
+         ["cargo", "test", "--locked", "-p", "library-core", "--lib",
           "store::tests::identities_survive_rescans_sheet_edits_and_verified_moves"]],
     ),
     "audio_edit_focused_test": (
-        "src/audio.rs", 'let busy = || anyhow::anyhow!("Playback controls are busy. Try the action again.")',
-        [["cargo", "test", "--locked", "-p", "dekzer", "--lib", "--no-run"],
-         ["cargo", "test", "--locked", "-p", "dekzer", "--lib",
-          "audio::tests::seek_bursts_coalesce_without_crossing_transport_actions"]],
+        "crates/audio/src/lib.rs", 'let busy = || anyhow::anyhow!("Playback controls are busy. Try the action again.")',
+        [["cargo", "test", "--locked", "-p", "audio-core", "--lib", "--no-run"],
+         ["cargo", "test", "--locked", "-p", "audio-core", "--lib",
+          "tests::seek_bursts_coalesce_without_crossing_transport_actions"]],
     ),
     "ui_edit_release": (
         "src/workspace/panels/preparation.rs", '"Reading…"',

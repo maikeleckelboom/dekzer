@@ -55,7 +55,7 @@ def detached_catalog(profile):
 
 
 def journey(exe, test_exe, output):
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     detached_catalog(output)
     folders = output / "Tree fixture"

@@ -305,7 +305,7 @@ def capture_destinations(exe, output, scale, root):
 
 def journey(exe, test_exe, output, scale):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
                    stdout=subprocess.DEVNULL)
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))

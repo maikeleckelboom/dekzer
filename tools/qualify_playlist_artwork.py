@@ -21,7 +21,7 @@ from qualify_spectrum import Memory, screenshot
 
 
 def fixture(test_exe, output):
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--exact", "--ignored", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     with sqlite3.connect(output / "library.sqlite3") as db:
         tracks = [r[0] for r in db.execute("SELECT id FROM tracks ORDER BY id")]

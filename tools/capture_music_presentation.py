@@ -35,7 +35,7 @@ def seed(test_exe, profile, opening_recording=None, *, prepare_library=None):
         shutil.copyfile(opening_recording, library / "Opening Notes.wav")
     if prepare_library is not None:
         prepare_library(profile / "Presentation Library")
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_presentation"],
+    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_presentation"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
                    stdout=subprocess.DEVNULL)
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))

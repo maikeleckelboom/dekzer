@@ -149,7 +149,7 @@ def seed(test_exe, output, recording_seconds=45):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         image = Path(temp) / "reference.wav"
         write_mix(image, recording_seconds)
-        subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+        subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
                        env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)),
                        check=True, stdout=subprocess.DEVNULL)
     library = output / "Reference Library"

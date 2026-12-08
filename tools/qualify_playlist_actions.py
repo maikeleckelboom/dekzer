@@ -32,7 +32,7 @@ def view(root, location, query="", width=1000):
 def journey(exe, test_exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--exact", "--ignored", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
     root = int((output / "reference-root.txt").read_text())
     database = output / "library.sqlite3"

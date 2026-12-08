@@ -102,7 +102,7 @@ def journey(exe, test_exe, output):
 
     # An indexed collection keeps collapsed folders whose recordings match.
     indexed = output / "indexed"
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
+    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
                    env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(indexed)), check=True)
     root = int((indexed / "reference-root.txt").read_text(encoding="ascii"))
     process = launch(exe, indexed, profile(None, query="Chapter 02", location=dict(Library=root)))
