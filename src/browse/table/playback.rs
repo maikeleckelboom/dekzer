@@ -78,7 +78,7 @@ impl FolderAction {
                 displayed.iter().position(|t| t.same_item(chosen))?,
             )),
             Self::Program(page, chosen) => {
-                let discs = crate::collection::folder_discs(programs, Some(page), true);
+                let discs = crate::browse::collection::folder_discs(programs, Some(page), true);
                 let tracks: TrackList = discs
                     .iter()
                     .flat_map(|d| d.tracks.iter().cloned())
@@ -280,13 +280,17 @@ impl MusicTable {
                     if !work.is_current(generation) {
                         return None;
                     }
-                    let programs = crate::collection::Discs::group(raw.iter().flatten(), &path);
+                    let programs =
+                        crate::browse::collection::Discs::group(raw.iter().flatten(), &path);
                     if matches!(action, FolderAction::Program(..)) {
                         return action.command(&Arc::default(), &programs);
                     }
-                    let discs = crate::collection::folder_discs(&programs, page.as_ref(), grouped);
+                    let discs =
+                        crate::browse::collection::folder_discs(&programs, page.as_ref(), grouped);
                     let terms = store::Term::parse(&search);
-                    let keep = |t: &&Arc<Track>| crate::collection::matches(t, &terms, || marks(t));
+                    let keep = |t: &&Arc<Track>| {
+                        crate::browse::collection::matches(t, &terms, || marks(t))
+                    };
                     let mut tracks: TrackList = if discs.is_empty() && page.is_none() {
                         raw.iter().flatten().filter(keep).cloned().collect()
                     } else {
@@ -341,7 +345,7 @@ impl MusicTable {
 #[cfg(test)]
 mod tests {
     use super::{Command, FolderAction, Page, Track, TrackList};
-    use crate::collection::Discs;
+    use crate::browse::collection::Discs;
     use std::{path::Path, sync::Arc};
 
     #[test]

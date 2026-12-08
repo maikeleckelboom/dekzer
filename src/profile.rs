@@ -1,7 +1,7 @@
 use crate::{
+    browse::places::PlacesState,
+    browse::table::Layouts,
     panels::{InstanceId, PanelRecord},
-    places::PlacesState,
-    table::Layouts,
 };
 use audio_core::queue::SavedQueue;
 use gpui_kit::component::dock::{DockAreaState, DockPlacement};
@@ -77,7 +77,7 @@ pub struct Profile {
     pub appearance: AppearancePrefs,
     /// The view settings a new Music Browser starts with, and the folders
     /// shown with their subfolders.
-    pub collection: crate::collection::ViewPrefs,
+    pub collection: crate::browse::collection::ViewPrefs,
     /// Folders open in Files.
     pub expanded: Vec<String>,
     /// Cover choices an earlier build saved here. The identity store beside

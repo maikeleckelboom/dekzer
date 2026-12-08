@@ -6,7 +6,7 @@
 //! tracks, and it is presentation only. Selection, targets and
 //! playback always use the music table's row indices and stable keys.
 use super::*;
-use crate::browser::Browser;
+use crate::browse::browser::Browser;
 use gpui_kit::base::actions::{
     Cancel, SelectDown, SelectFirst, SelectLast, SelectPageDown, SelectPageUp, SelectUp,
 };
@@ -14,7 +14,7 @@ use gpui_kit::component::{scroll::Scrollbar, table::TableEvent, v_virtual_list};
 use std::rc::Rc;
 
 const EMPTY_HEIGHT: f32 = 80.;
-use crate::collection::ReleaseLayout as Preference;
+use crate::browse::collection::ReleaseLayout as Preference;
 
 /// The identity column's bounds at the standard type size: the narrowest
 /// a listener can make it, the narrowest the default keeps before the page
@@ -142,7 +142,7 @@ struct Introduction {
     /// takes what remains; the CDs follow it, and the column scrolls.
     side_rest: Pixels,
     discs: Arc<[Arc<Disc>]>,
-    membership: Option<Arc<crate::collection::Membership>>,
+    membership: Option<Arc<crate::browse::collection::Membership>>,
     /// The disc navigator's choices, which is current and which have
     /// authored titles.
     scope: Vec<(Option<u32>, bool, bool)>,
@@ -731,12 +731,12 @@ impl Browser {
         crate::editing::record(cx, "Resize Release Identity", move |dir, _, cx| {
             browser.update(cx, |b, cx| {
                 b.prefs.identity_width = *dir.values(&before, &after).1;
-                cx.emit(crate::browser::ViewChanged);
+                cx.emit(crate::browse::browser::ViewChanged);
                 cx.notify();
             })?;
             Ok(())
         });
-        cx.emit(crate::browser::ViewChanged);
+        cx.emit(crate::browse::browser::ViewChanged);
         cx.notify();
     }
 }

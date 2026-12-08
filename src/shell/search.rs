@@ -1,7 +1,7 @@
 //! A transient library search session. Its only effects on the workspace
 //! come from an explicit open or play action.
 use super::*;
-use crate::browser::Location;
+use crate::browse::browser::Location;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use library_core::store::{
     Ticket,
@@ -506,7 +506,7 @@ impl LibrarySearch {
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         if let Some(workspace) = s.workspace.upgrade() {
                                             let player = workspace.read(cx).services.player.clone();
-                                            crate::table::play_library(
+                                            crate::browse::table::play_library(
                                                 &s.catalog,
                                                 &player,
                                                 crate::catalog::ListeningList::Search(

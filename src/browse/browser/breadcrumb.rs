@@ -135,7 +135,7 @@ fn folder_choices(selected: PathBuf) -> Option<Vec<BreadcrumbChoice>> {
         );
     }
     let mut current_listed = false;
-    let mut volumes: Vec<_> = crate::places::drives()
+    let mut volumes: Vec<_> = crate::browse::places::drives()
         .into_iter()
         .map(|(path, label)| {
             let current = library_core::store::same_path(&path, &selected)

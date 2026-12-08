@@ -1,9 +1,9 @@
 use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
+    browse::collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
+    browse::table::{Field, RowKey, Viewport, play_library, reselect},
     catalog::{Catalog, ListeningList},
-    collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
     panels::Destination,
-    table::{Field, RowKey, Viewport, play_library, reselect},
 };
 use audio_core::Command;
 use gpui_kit::{
@@ -216,7 +216,9 @@ impl Node {
         marks: &dyn Fn(&Track) -> library_core::store::Mark,
     ) -> bool {
         match &self.item {
-            Item::Track { track, .. } => crate::collection::matches(track, terms, || marks(track)),
+            Item::Track { track, .. } => {
+                crate::browse::collection::matches(track, terms, || marks(track))
+            }
             _ => {
                 let title = self.value(Field::Title).to_lowercase();
                 terms.iter().all(
@@ -1537,7 +1539,7 @@ impl Browser {
         self.tree.update(cx, |table, cx| {
             table.delegate_mut().reset(expansion);
             table.clear_selection(cx);
-            crate::table::scroll_to_top(table);
+            crate::browse::table::scroll_to_top(table);
             cx.notify();
         });
     }

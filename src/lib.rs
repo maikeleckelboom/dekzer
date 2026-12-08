@@ -10,18 +10,14 @@ extern crate release_structure as release;
 mod analysis;
 mod app;
 mod artwork;
-mod browser;
+mod browse;
 mod catalog;
 pub mod cli;
-mod collection;
 mod editing;
-mod folders;
 mod instruments;
-mod location;
 #[cfg(test)]
 mod media_bench;
 mod panels;
-mod places;
 mod platform;
 mod playback;
 mod profile;
@@ -29,7 +25,6 @@ mod profile;
 pub mod qualification;
 mod settings;
 mod shell;
-mod table;
 mod ui;
 mod waveform;
 

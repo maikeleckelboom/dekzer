@@ -1,7 +1,7 @@
 //! Per-browser navigation routes, history, and view restoration.
 use super::*;
+use crate::browse::table::{Selection, Viewport};
 use crate::panels::{Router, RouterEvent};
-use crate::table::{Selection, Viewport};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -627,7 +627,7 @@ impl Browser {
             return Bookmark {
                 selected: tree.delegate().selected_key(),
                 marked: None,
-                viewport: Viewport::capture(tree, crate::table::row_height(), |index| {
+                viewport: Viewport::capture(tree, crate::browse::table::row_height(), |index| {
                     tree.delegate().row_key(index)
                 }),
             };
@@ -649,7 +649,7 @@ impl Browser {
                     .and_then(key)
                     .or_else(|| self.selected.clone()),
                 marked: table.delegate().marked_selection().map(Arc::new),
-                viewport: crate::table::top_anchor(table),
+                viewport: crate::browse::table::top_anchor(table),
             }
         }
     }
@@ -1424,7 +1424,7 @@ impl Browser {
                     t.delegate_mut().clear_marks();
                 }
                 if pending.target.is_none() {
-                    crate::table::restore_anchor(t, &mark.viewport);
+                    crate::browse::table::restore_anchor(t, &mark.viewport);
                 }
                 if let Some(row) = target {
                     reveal(&t.vertical_scroll_handle, row);
@@ -2003,7 +2003,7 @@ mod tests {
         Arrival, DiscId, Field, HISTORY, History, Location, Membership, Page, PathBuf, PlaylistId,
         Route, RowKey, SavedVisit, ShelfLink,
     };
-    use crate::collection::ViewMode;
+    use crate::browse::collection::ViewMode;
     use library_core::library::DiscTrack;
 
     #[test]

@@ -12,9 +12,9 @@ use super::{
 use crate::ui::disclosure::{Disclosure, VirtualFocus};
 
 use crate::{
+    browse::folders::{ExpansionChanged, Folders},
+    browse::places::{Known, Origin, Places, PlacesState},
     catalog::Catalog,
-    folders::{ExpansionChanged, Folders},
-    places::{Known, Origin, Places, PlacesState},
     ui::assets::FileIcon,
     ui::theme::materials,
 };
@@ -532,7 +532,7 @@ impl FilesPanel {
                     .key_context("LocationBar")
                     // Clicks inside the name field neither open nor fold the row.
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .on_action(move |_: &crate::location::CancelEdit, w, cx| {
+                    .on_action(move |_: &crate::browse::location::CancelEdit, w, cx| {
                         let _ = s.update(cx, |s, cx| s.cancel_rename(w, cx));
                     })
                     .child(

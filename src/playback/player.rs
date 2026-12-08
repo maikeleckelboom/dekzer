@@ -173,7 +173,7 @@ pub enum PlayerEvent {
     Locate(
         Arc<library_core::library::Track>,
         DiscContext,
-        crate::browser::Destination,
+        crate::browse::browser::Destination,
     ),
     ContinueCd(audio_core::queue::Entry),
     /// Show the playing release's artwork in an Artwork panel following
@@ -217,7 +217,7 @@ pub(crate) fn reveal_items(
     context: DiscContext,
     occurrence: Option<PlaylistOccurrence>,
 ) -> PopupMenu {
-    use crate::browser::Destination;
+    use crate::browse::browser::Destination;
     let destinations = occurrence
         .map(|occurrence| (Destination::Playlist(occurrence), "Show in Playlist"))
         .into_iter()

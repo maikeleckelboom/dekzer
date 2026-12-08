@@ -93,7 +93,10 @@ pub(crate) trait TableColumns: TableDelegate {
     fn sort_location(
         &self,
         cx: &App,
-    ) -> Option<(crate::browser::Location, Option<crate::collection::Page>)> {
+    ) -> Option<(
+        crate::browse::browser::Location,
+        Option<crate::browse::collection::Page>,
+    )> {
         let browser = self.browser()?.upgrade()?;
         let b = browser.read(cx);
         Some((b.location.clone(), b.page.clone()))
@@ -141,7 +144,7 @@ pub(crate) trait TableColumns: TableDelegate {
     fn interaction(&self) -> &ColumnInteraction;
     fn interaction_mut(&mut self) -> &mut ColumnInteraction;
     fn default_layout(&self) -> Layout;
-    fn browser(&self) -> Option<WeakEntity<crate::browser::Browser>>;
+    fn browser(&self) -> Option<WeakEntity<crate::browse::browser::Browser>>;
     fn sort(&self) -> Option<(Field, ColumnSort)>;
     fn set_sort(
         table: &mut TableState<Self>,
@@ -168,7 +171,7 @@ pub(crate) trait TableColumns: TableDelegate {
 
     fn save_layout(&self, cx: &mut App) {
         if let Some(browser) = self.browser() {
-            let _ = browser.update(cx, |_, cx| cx.emit(crate::browser::ViewChanged));
+            let _ = browser.update(cx, |_, cx| cx.emit(crate::browse::browser::ViewChanged));
         }
     }
     fn table_column(&self, ix: usize) -> Column {
@@ -291,8 +294,8 @@ pub(crate) trait TableColumns: TableDelegate {
                     cx.notify();
                     if let Some(browser) = t.delegate().browser() {
                         cx.defer_in(w, move |_, _, cx| {
-                            let _ =
-                                browser.update(cx, |_, cx| cx.emit(crate::browser::ViewChanged));
+                            let _ = browser
+                                .update(cx, |_, cx| cx.emit(crate::browse::browser::ViewChanged));
                         });
                     }
                 }))

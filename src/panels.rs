@@ -33,11 +33,11 @@ pub mod spectrum;
 pub mod waveform;
 
 use crate::{
-    browser::{Browser, Location},
+    browse::browser::{Browser, Location},
+    browse::collection::ViewPrefs,
+    browse::table::Layouts,
     catalog::Catalog,
-    collection::ViewPrefs,
     playback::player::Player,
-    table::Layouts,
 };
 use gpui_kit::{
     component::{
@@ -528,7 +528,7 @@ pub enum Destination {
     },
     FolderPage {
         path: PathBuf,
-        page: crate::collection::Page,
+        page: crate::browse::collection::Page,
     },
     View(Location),
 }

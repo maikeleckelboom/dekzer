@@ -4,14 +4,14 @@ mod navigation;
 mod sequential;
 mod tree;
 use crate::{
-    catalog::{Catalog, CatalogEvent},
-    collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
-    folders::{Folders, TreeReveal},
-    playback::player::{Player, PlayerEvent},
-    table::{
+    browse::collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
+    browse::folders::{Folders, TreeReveal},
+    browse::table::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,
     },
+    catalog::{Catalog, CatalogEvent},
+    playback::player::{Player, PlayerEvent},
 };
 pub(crate) use breadcrumb::{BreadcrumbChoice, BreadcrumbChoices};
 use gpui_kit::{
@@ -215,7 +215,7 @@ pub struct Browser {
     albums: Ticket,
     shelf_loading: bool,
     /// The path editor Ctrl+L opens in this browser's header.
-    pub address: Option<WeakEntity<crate::location::LocationBar>>,
+    pub address: Option<WeakEntity<crate::browse::location::LocationBar>>,
     /// The dock panel showing this browser, whose commands its header offers.
     pub pane: Option<WeakEntity<crate::panels::Panel>>,
     /// Where the browser asks for other panels, such as an Artwork panel.
@@ -228,7 +228,7 @@ pub struct Browser {
     pub(crate) reader: crate::panels::artwork::Preferences,
     pub(crate) presented: bool,
     /// The release identity's edge while the pointer moves it.
-    pub(crate) identity_edge: Option<crate::table::release_list::EdgePress>,
+    pub(crate) identity_edge: Option<crate::browse::table::release_list::EdgePress>,
 }
 
 /// A release page's artwork reader, and the image to show once the page's
@@ -239,8 +239,8 @@ pub(crate) struct Artwork {
     _events: Subscription,
 }
 pub fn music_home() -> PathBuf {
-    crate::places::known_path(crate::places::Known::Music)
-        .or_else(|| crate::places::known_path(crate::places::Known::Home))
+    crate::browse::places::known_path(crate::browse::places::Known::Music)
+        .or_else(|| crate::browse::places::known_path(crate::browse::places::Known::Home))
         .unwrap_or_else(|| PathBuf::from("."))
 }
 impl Browser {
@@ -282,7 +282,7 @@ impl Browser {
         let shelf_layout = columns.shelf.clone();
         let artist_layout = columns.artists.clone();
         let table = cx.new(|cx| {
-            let mut table = crate::table::managed_table(
+            let mut table = crate::browse::table::managed_table(
                 MusicTable::new(player.clone(), catalog.clone(), columns, this.clone()),
                 window,
                 cx,
@@ -299,7 +299,7 @@ impl Browser {
         .detach();
         let discs = cx.new(|cx| {
             let discs = Discs::new(this.clone(), table.downgrade(), shelf_layout, artist_layout);
-            crate::table::managed_table(discs, window, cx)
+            crate::browse::table::managed_table(discs, window, cx)
         });
         cx.subscribe_in(
             &discs,
@@ -314,7 +314,7 @@ impl Browser {
         )
         .detach();
         let tree = cx.new(|cx| {
-            crate::table::managed_table(
+            crate::browse::table::managed_table(
                 TreeTable::new(this.clone(), catalog.clone(), player.clone()),
                 window,
                 cx,
@@ -755,7 +755,7 @@ impl Browser {
         }
     }
     /// A CD or release page of a collection, folder or indexed.
-    pub(super) fn enter_artwork(
+    pub(crate) fn enter_artwork(
         &mut self,
         path: Option<PathBuf>,
         window: &mut Window,
@@ -864,7 +864,7 @@ impl Browser {
             _ if self.busy => None,
             _ => {
                 let tracks: Vec<_> =
-                    crate::collection::folder_discs(&self.programs, Some(page), true)
+                    crate::browse::collection::folder_discs(&self.programs, Some(page), true)
                         .iter()
                         .flat_map(|disc| disc.tracks.iter().cloned())
                         .collect();
@@ -1142,7 +1142,7 @@ impl Browser {
     fn filter_folder(&mut self, discovered: bool, cx: &mut App) {
         let terms = Term::parse(&self.query);
         let catalog = self.catalog.read(cx);
-        let single_disc = crate::collection::is_single_disc(&self.programs);
+        let single_disc = crate::browse::collection::is_single_disc(&self.programs);
         let grouped = match &self.page {
             None => self.can_list_discs() && self.prefs.grouped,
             // A disc page is one group, headed once by its artwork.
@@ -1152,9 +1152,12 @@ impl Browser {
         let mut groups = Vec::new();
         let mut rows = Vec::new();
         let matches =
-            |t: &&Arc<Track>| crate::collection::matches(t, &terms, || catalog.mark_of(t));
-        let discs =
-            crate::collection::folder_discs(&self.programs, self.page.as_ref(), grouped || shelf);
+            |t: &&Arc<Track>| crate::browse::collection::matches(t, &terms, || catalog.mark_of(t));
+        let discs = crate::browse::collection::folder_discs(
+            &self.programs,
+            self.page.as_ref(),
+            grouped || shelf,
+        );
         if !grouped && !shelf && !single_disc && self.page.is_none() {
             rows.extend(self.raw.iter().flatten().filter(matches).cloned());
         } else {
@@ -1203,7 +1206,7 @@ impl Browser {
                 SharedString::default()
             }
         } else if !self.query.is_empty() {
-            crate::table::NO_MATCHES.into()
+            crate::browse::table::NO_MATCHES.into()
         } else if self.notice.is_some() && self.raw.is_empty() && self.folder_count == 0 {
             SharedString::default()
         } else if only_folders {
@@ -1253,13 +1256,14 @@ impl Browser {
             t.delegate_mut().release_discs = Arc::default();
             t.delegate_mut().page_source_bytes = None;
             t.delegate_mut().folder_page = self.page.clone();
-            t.delegate_mut().scanning_folder = self.busy.then(|| crate::table::ScanningFolder {
-                path: self.path.clone(),
-                recursive: self.subfolders,
-                explicit: self.explicit_file.clone(),
-                grouped,
-                search: self.query.clone(),
-            });
+            t.delegate_mut().scanning_folder =
+                self.busy.then(|| crate::browse::table::ScanningFolder {
+                    path: self.path.clone(),
+                    recursive: self.subfolders,
+                    explicit: self.explicit_file.clone(),
+                    grouped,
+                    search: self.query.clone(),
+                });
             t.delegate_mut().empty = empty;
             t.delegate_mut().offer_subfolders = only_folders;
             t.delegate_mut().offer_library = false;
@@ -1284,8 +1288,8 @@ impl Browser {
             match (label, self.query.is_empty()) {
                 (Some("Collection"), true) => "No collections",
                 (Some("Collection"), false) => "No matching collections",
-                (Some(crate::collection::ARTIST), true) => "No artists",
-                (Some(crate::collection::ARTIST), false) => "No matching artists",
+                (Some(crate::browse::collection::ARTIST), true) => "No artists",
+                (Some(crate::browse::collection::ARTIST), false) => "No matching artists",
                 (Some(_), true) => "No playlists",
                 (Some(_), false) => "No matching playlists",
                 (None, true) => "No releases",
@@ -1297,8 +1301,9 @@ impl Browser {
             let selected = table
                 .selected_row()
                 .and_then(|i| table.delegate().key_at(i));
-            let viewport =
-                crate::table::Viewport::capture(table, height, |i| table.delegate().key_at(i));
+            let viewport = crate::browse::table::Viewport::capture(table, height, |i| {
+                table.delegate().key_at(i)
+            });
             table.delegate_mut().empty = empty.into();
             if table.delegate().directory_label != label {
                 table.delegate_mut().directory_label = label;
@@ -1336,7 +1341,7 @@ impl Browser {
             }
         });
         let selected = table.selected_row().and_then(|r| d.key_at(r));
-        let view = crate::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i));
+        let view = crate::browse::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i));
         let mut keys = self
             .pending
             .as_ref()
@@ -1357,11 +1362,14 @@ impl Browser {
             let result = match reader.await {
                 Ok(store) => {
                     cx.background_spawn(async move {
-                        let index = crate::collection::ShelfIndex::build(
+                        let index = crate::browse::collection::ShelfIndex::build(
                             &store, artists, &search, sort, ticket, generation,
                         )?;
-                        let (page, rows) =
-                            crate::collection::ShelfPage::initial(index.snapshot, &keys, &store)?;
+                        let (page, rows) = crate::browse::collection::ShelfPage::initial(
+                            index.snapshot,
+                            &keys,
+                            &store,
+                        )?;
                         anyhow::Ok((page, rows, index.count, index.duration))
                     })
                     .await
@@ -1374,7 +1382,7 @@ impl Browser {
                 }
                 b.shelf_loading = false;
                 b.busy = false;
-                let label = artists.then_some(crate::collection::ARTIST);
+                let label = artists.then_some(crate::browse::collection::ARTIST);
                 match result {
                     Ok((page, rows, count, duration)) => {
                         b.count = count;
@@ -1461,7 +1469,7 @@ impl Browser {
     fn filter_library(&mut self, scope: Scope, cx: &mut Context<Self>) {
         self.busy = false;
         let empty: SharedString = if !self.query.is_empty() {
-            crate::table::NO_MATCHES.into()
+            crate::browse::table::NO_MATCHES.into()
         } else {
             match &self.location {
                 Location::Liked => {

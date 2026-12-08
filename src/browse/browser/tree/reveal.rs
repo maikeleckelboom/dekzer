@@ -191,7 +191,7 @@ fn physical_path(
     Ok(Vec::new())
 }
 
-pub(in crate::browser) fn recording_identity(key: &RowKey) -> Option<TreeId> {
+pub(in crate::browse::browser) fn recording_identity(key: &RowKey) -> Option<TreeId> {
     match key {
         RowKey::Key(id) => Some(TreeId::IndexedTrack(*id)),
         RowKey::Track(source, disc) => Some(TreeId::File {
@@ -390,7 +390,7 @@ impl Tree {
 }
 
 impl Browser {
-    pub(in crate::browser) fn finish_tree_reveal(
+    pub(in crate::browse::browser) fn finish_tree_reveal(
         &mut self,
         target: TreeId,
         key: RowKey,

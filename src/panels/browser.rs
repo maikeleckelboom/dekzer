@@ -6,11 +6,11 @@
 //! catalog, the player and the Files tree are shared.
 use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
 use crate::{
-    browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
-    collection::{ReleaseLayout, ViewMode, ViewPrefs},
-    location::LocationBar,
+    browse::browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
+    browse::collection::{ReleaseLayout, ViewMode, ViewPrefs},
+    browse::location::LocationBar,
+    browse::table::{Layouts, queue_targets},
     playback::player::Player,
-    table::{Layouts, queue_targets},
     ui::theme::{materials, size},
 };
 use audio_core::Command;
@@ -46,7 +46,7 @@ pub static TYPE: PanelType = PanelType {
     instances: super::Instances::Multiple,
     // Tracks read on one line from here, so sidebars yield to their own
     // operating widths before the browser narrows further.
-    comfortable_width: Some(|_| crate::table::LISTING_ARTIST_COLUMN),
+    comfortable_width: Some(|_| crate::browse::table::LISTING_ARTIST_COLUMN),
     build: |services, record, window, cx| {
         let state: BrowserState = record.state();
         Rc::new(BrowserPane::new(services, state, window, cx))
@@ -290,7 +290,7 @@ fn browser_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    use crate::collection::Page;
+    use crate::browse::collection::Page;
     let b = browser.read(cx);
     let table = b.table.read(cx).delegate();
     let empty = table.is_empty();
@@ -597,7 +597,9 @@ impl PanelContent for BrowserPane {
             cx.observe(&self.browser, |pane, _, cx| pane.refresh(cx)),
             cx.subscribe(
                 &self.browser,
-                |_, _, _: &crate::browser::ViewChanged, cx| cx.emit(super::PanelRequest::Changed),
+                |_, _, _: &crate::browse::browser::ViewChanged, cx| {
+                    cx.emit(super::PanelRequest::Changed)
+                },
             ),
         ]
     }
@@ -872,12 +874,12 @@ impl Browser {
                 crate::editing::record(cx, "Change Release Columns", move |dir, _, cx| {
                     browser.update(cx, |b, cx| {
                         b.prefs.release_layout = *dir.values(&before, &after).1;
-                        cx.emit(crate::browser::ViewChanged);
+                        cx.emit(crate::browse::browser::ViewChanged);
                         cx.notify();
                     })?;
                     Ok(())
                 });
-                cx.emit(crate::browser::ViewChanged);
+                cx.emit(crate::browse::browser::ViewChanged);
                 cx.notify();
             }))
             .map(|bar| browser_history(bar, cx))
@@ -1194,7 +1196,7 @@ impl Browser {
         let holds = if playlist.entries == 0 {
             crate::ui::facts::Facts::new(["Empty".to_owned()])
         } else {
-            crate::collection::Disc::extent(
+            crate::browse::collection::Disc::extent(
                 1,
                 playlist.entries,
                 playlist.duration.unwrap_or(0.),
@@ -1316,7 +1318,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::collection::Disc;
+        use crate::browse::collection::Disc;
         use crate::playback::playback_indicator::AncestorPlayback;
         let table = self.table.read(cx);
         let delegate = table.delegate();
@@ -1341,8 +1343,10 @@ impl Browser {
         };
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
-            && (matches!(delegate.folder_page, Some(crate::collection::Page::Disc(_)))
-                || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
+            && (matches!(
+                delegate.folder_page,
+                Some(crate::browse::collection::Page::Disc(_))
+            ) || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
         {
             crate::artwork::cover::View::Disc
         } else {
@@ -1386,7 +1390,7 @@ impl Browser {
             holds.push(library_core::library::byte_size(bytes));
         }
         let page = self.program_page()?;
-        let is_release = matches!(page, crate::collection::Page::Release(_));
+        let is_release = matches!(page, crate::browse::collection::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
         let year = if is_release {
             first.heading_year
@@ -1496,7 +1500,7 @@ impl Browser {
             .focus_visible(|d| d.border_color(m.focus_line()))
             .cursor_pointer()
             .on_click(open_artwork)
-            .child(crate::table::cover_tile(edge, art, cx));
+            .child(crate::browse::table::cover_tile(edge, art, cx));
         let credit = crate::ui::facts::Facts::new(
             [
                 first.album_artist().map(str::to_owned),
@@ -1590,7 +1594,8 @@ impl Browser {
         let bottom = if side {
             crate::ui::theme::metrics().section
         } else if discs.len() > 1 {
-            size::GAP / 2. + crate::table::LISTING_DIVIDER - crate::table::LISTING_FIRST_DIVIDER
+            size::GAP / 2. + crate::browse::table::LISTING_DIVIDER
+                - crate::browse::table::LISTING_FIRST_DIVIDER
         } else {
             size::INSET
         };
@@ -1680,7 +1685,7 @@ impl Render for Browser {
             && !self.listing_tree();
         let row_height = table.update(cx, |t, cx| {
             t.delegate_mut().show_track_thumbnails(tracks, cx);
-            crate::table::MusicTable::sync_rows(t)
+            crate::browse::table::MusicTable::sync_rows(t)
         });
         let mut view = v_flex()
             .size_full()
@@ -1745,9 +1750,9 @@ impl Render for Browser {
                         }
                     })
                     // A hierarchy of names: no column headings to label.
-                    .child(crate::table::browser_table(
+                    .child(crate::browse::table::browser_table(
                         &self.tree,
-                        crate::table::row_height(),
+                        crate::browse::table::row_height(),
                         px(0.),
                         "Music tree",
                     ))
@@ -1778,7 +1783,7 @@ impl Render for Browser {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(crate::table::browser_table(
+                    .child(crate::browse::table::browser_table(
                         &self.discs,
                         height,
                         px(if identities {
@@ -1799,7 +1804,7 @@ impl Render for Browser {
         }
         let focused = keyboard_focus(self.table.read(cx).focus_handle(cx), window);
         if self.table.read(cx).delegate().is_listing() {
-            return view.child(crate::table::release_list::surface(cx));
+            return view.child(crate::browse::table::release_list::surface(cx));
         }
         let header_height = if let Location::Playlist(id) = self.location {
             view = view.children(self.playlist_header(id, window, cx));
@@ -1822,7 +1827,7 @@ impl Render for Browser {
                         _ => None,
                     },
                     |d, (id, name)| {
-                        crate::table::playlist_target(
+                        crate::browse::table::playlist_target(
                             d.border_1().border_color(m.canvas),
                             id,
                             name.into(),
@@ -1857,7 +1862,7 @@ impl Render for Browser {
                 .flex_1()
                 .min_h_0()
                 .text_size(px(crate::ui::theme::size::text()))
-                .child(crate::table::browser_table(
+                .child(crate::browse::table::browser_table(
                     &self.table,
                     row_height,
                     px(crate::ui::theme::metrics().heading),
@@ -1889,8 +1894,8 @@ fn focus_outline(focused: bool, m: &crate::ui::theme::Materials) -> Option<Div> 
 #[cfg(test)]
 mod tests {
     use super::{ADDRESS_MIN, BrowserState, PICKER_MIN, ToolbarLayout, ViewMode, px};
-    use crate::browser::Location;
-    use crate::browser::{Route, SavedVisit};
+    use crate::browse::browser::Location;
+    use crate::browse::browser::{Route, SavedVisit};
     use crate::ui::theme::Density;
     use std::path::PathBuf;
 
@@ -1954,7 +1959,7 @@ mod tests {
                 ViewMode::Tree,
             )),
             folder: Some(PathBuf::from("C:\\Music")),
-            prefs: Some(crate::collection::ViewPrefs {
+            prefs: Some(crate::browse::collection::ViewPrefs {
                 mode: ViewMode::Tree,
                 ..Default::default()
             }),

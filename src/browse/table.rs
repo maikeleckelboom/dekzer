@@ -12,8 +12,8 @@ use crate::playback::playback_indicator::{
     AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP,
 };
 use crate::{
+    browse::collection::{Disc, Page},
     catalog::{Catalog, Targets},
-    collection::{Disc, Page},
     playback::player::Player,
     shell::{
         ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
@@ -340,10 +340,10 @@ pub(crate) enum RowKey {
     Disc(DiscId),
     /// A release heading or shelf entry, identified by its first disc.
     Release(DiscId),
-    Link(crate::collection::ShelfLink),
+    Link(crate::browse::collection::ShelfLink),
     Artist(library_core::store::ArtistId),
     Track(PathBuf, Option<DiscTrack>),
-    Tree(crate::browser::TreeId),
+    Tree(crate::browse::browser::TreeId),
     Key(i64),
 }
 impl RowKey {
@@ -486,7 +486,7 @@ impl Section {
         }
     }
 
-    pub(crate) fn release(&self) -> Option<&crate::collection::Membership> {
+    pub(crate) fn release(&self) -> Option<&crate::browse::collection::Membership> {
         match self.kind {
             Heading::Album(_) => self.disc.release.as_deref(),
             Heading::Divider { .. } => None,
@@ -851,7 +851,7 @@ pub struct MusicTable {
     scroll: VirtualListScrollHandle,
     pub player: Entity<Player>,
     pub catalog: Entity<Catalog>,
-    browser: WeakEntity<crate::browser::Browser>,
+    browser: WeakEntity<crate::browse::browser::Browser>,
     /// What an empty table says: loading, no match, or only subfolders.
     pub empty: SharedString,
     /// An empty folder with subfolders offers to include them.
@@ -1002,7 +1002,7 @@ fn program_actions(
     menu: PopupMenu,
     page: Page,
     name: String,
-    browser: WeakEntity<crate::browser::Browser>,
+    browser: WeakEntity<crate::browse::browser::Browser>,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
@@ -1040,7 +1040,7 @@ fn program_actions(
 pub fn disc_menu(
     menu: PopupMenu,
     disc: &Arc<Disc>,
-    browser: WeakEntity<crate::browser::Browser>,
+    browser: WeakEntity<crate::browse::browser::Browser>,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
@@ -1075,7 +1075,7 @@ pub fn release_items(
     key: DiscId,
     title: String,
     root: Option<library_core::store::RootId>,
-    browser: WeakEntity<crate::browser::Browser>,
+    browser: WeakEntity<crate::browse::browser::Browser>,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
@@ -1158,7 +1158,7 @@ impl MusicTable {
         player: Entity<Player>,
         catalog: Entity<Catalog>,
         layouts: Layouts,
-        browser: WeakEntity<crate::browser::Browser>,
+        browser: WeakEntity<crate::browse::browser::Browser>,
     ) -> Self {
         Self {
             player,
@@ -1870,7 +1870,7 @@ impl MusicTable {
         artists: impl IntoIterator<Item = &'a str>,
         cx: &mut Context<TableState<Self>>,
     ) {
-        table.delegate_mut().compilation = crate::collection::credits_vary(credit, artists);
+        table.delegate_mut().compilation = crate::browse::collection::credits_vary(credit, artists);
         Self::set_context(table, ContextKind::Release, cx);
         cx.notify();
     }
@@ -2244,7 +2244,7 @@ impl MusicTable {
                     return label.into_any_element();
                 };
                 let browser = self.browser.clone();
-                let target = crate::browser::Location::Artist {
+                let target = crate::browse::browser::Location::Artist {
                     id,
                     name: name.to_owned(),
                 };
@@ -2427,7 +2427,7 @@ impl MusicTable {
             let (file, image) = cover?;
             if disc
                 .section_cover(
-                    crate::collection::heading_art(self.row_height),
+                    crate::browse::collection::heading_art(self.row_height),
                     listing,
                     window,
                     cx,
@@ -2617,7 +2617,7 @@ impl TableColumns for MusicTable {
     fn default_layout(&self) -> Layout {
         Layout::new(self.context)
     }
-    fn browser(&self) -> Option<WeakEntity<crate::browser::Browser>> {
+    fn browser(&self) -> Option<WeakEntity<crate::browse::browser::Browser>> {
         Some(self.browser.clone())
     }
     fn column_available(&self, field: Field) -> bool {
@@ -2682,7 +2682,7 @@ impl TableDelegate for MusicTable {
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
                 let _ = browser.update(cx, |_, cx| {
-                    cx.emit(crate::browser::ViewChanged);
+                    cx.emit(crate::browse::browser::ViewChanged);
                 });
             });
         }
@@ -2947,7 +2947,7 @@ impl TableDelegate for MusicTable {
             let disc = section.disc.clone();
             let album_heading = matches!(section.kind, Heading::Album(_));
             let art = album_heading.then(|| {
-                let edge = crate::collection::heading_art(height);
+                let edge = crate::browse::collection::heading_art(height);
                 disc.section_cover(edge, self.cover_revision(cx), window, cx)
                     .map(|(_, image)| image)
             });
@@ -3329,7 +3329,7 @@ impl TableDelegate for MusicTable {
                     b.locate(
                         track.clone(),
                         library_core::library::DiscContext::Inferred,
-                        crate::browser::Destination::Files,
+                        crate::browse::browser::Destination::Files,
                         window,
                         cx,
                     );
@@ -3366,7 +3366,7 @@ mod tests {
 
     #[test]
     fn section_indices_map_only_tracks_into_actions() {
-        use crate::collection::Discs;
+        use crate::browse::collection::Discs;
         let mut files = Vec::new();
         for (folder, number) in [("CD1", 2), ("CD2", 1), ("CD1", 1)] {
             let mut t = Track::file(std::path::Path::new(folder).join(format!("{number}.wav")));
@@ -3420,7 +3420,7 @@ mod tests {
     }
     #[test]
     fn a_grouped_release_spans_its_identity_and_divides_its_discs() {
-        use crate::collection::Discs;
+        use crate::browse::collection::Discs;
         let mut files = Vec::new();
         let discs = [
             (r"Live\CD1", "Live (CD1)", 2),
@@ -3557,7 +3557,7 @@ mod tests {
     }
     #[test]
     fn filtering_preserves_chapter_keys_and_indents_only_visible_children() {
-        use crate::collection::{Discs, matches};
+        use crate::browse::collection::{Discs, matches};
         use library_core::store::Term;
         use std::{fs, path::Path};
         let dir = tempfile::tempdir().unwrap();

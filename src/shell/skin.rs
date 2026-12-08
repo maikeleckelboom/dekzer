@@ -8,8 +8,8 @@ use super::{
     chrome::{Corner, TopRow},
 };
 use crate::{
+    browse::table::DraggedTracks,
     panels::{Panel, PanelRequest, header::HeaderContext, nav::DraggedFolder},
-    table::DraggedTracks,
     ui::theme::materials,
 };
 use gpui_kit::{
@@ -1419,7 +1419,7 @@ fn tab(
                 .flex_1()
                 .min_w_0()
                 .key_context("LocationBar")
-                .on_action(move |_: &crate::location::CancelEdit, w, cx| {
+                .on_action(move |_: &crate::browse::location::CancelEdit, w, cx| {
                     if let Some(pane) = &pane {
                         pane.update(cx, |p, cx| p.cancel_rename(w, cx));
                     }

@@ -10,10 +10,10 @@ use super::{
 };
 use crate::{
     artwork::identity::{self, Editor},
-    browser::{Location, ViewChanged},
+    browse::browser::{Location, ViewChanged},
+    browse::table::{playlist_target, queue_targets},
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     playback::player::Player,
-    table::{playlist_target, queue_targets},
     ui::theme::materials,
 };
 use audio_core::Command;
@@ -534,12 +534,14 @@ impl LibraryPanel {
                 .flex_shrink_0()
                 .items_center()
                 .key_context("LocationBar")
-                .on_action(cx.listener(|s, _: &crate::location::CancelEdit, w, cx| {
-                    if s.renaming.take().is_some() {
-                        s.focus.focus(w, cx);
-                        cx.notify();
-                    }
-                }))
+                .on_action(
+                    cx.listener(|s, _: &crate::browse::location::CancelEdit, w, cx| {
+                        if s.renaming.take().is_some() {
+                            s.focus.focus(w, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
                 .child(art.mr(px(4.)))
                 .child(
                     div()
@@ -1016,7 +1018,7 @@ pub(crate) fn play_playlist(
     id: PlaylistId,
     cx: &mut App,
 ) {
-    crate::table::play_library(
+    crate::browse::table::play_library(
         catalog,
         player,
         crate::catalog::ListeningList::Playlist(id),

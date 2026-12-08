@@ -15,8 +15,8 @@
 //! stronger name, never by a fill; the playing CD keeps the playback tint
 //! and marker, so the two read apart.
 use crate::{
-    browser::{Browser, DiscChoice},
-    collection::Disc,
+    browse::browser::{Browser, DiscChoice},
+    browse::collection::Disc,
     playback::playback_indicator::{AncestorPlayback, Playback},
     ui::theme::{Materials, materials, size},
 };
@@ -116,7 +116,7 @@ impl Browser {
             Presentation::List => (LIST_DISC, RING[1]),
         };
         let browser = cx.weak_entity();
-        let open = move |route: crate::browser::Route| {
+        let open = move |route: crate::browse::browser::Route| {
             let browser = browser.clone();
             move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
                 let route = route.clone();

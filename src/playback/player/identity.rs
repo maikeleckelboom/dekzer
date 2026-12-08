@@ -22,7 +22,7 @@ impl Player {
             None => crate::artwork::absent_cover(art_size, crate::ui::theme::size::radius(), cx),
         };
 
-        use crate::browser::Destination;
+        use crate::browse::browser::Destination;
         let disc_context = self
             .playing_entry()
             .map_or_default(|entry| entry.disc_context);

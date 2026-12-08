@@ -165,10 +165,10 @@ pub(crate) struct Preparation {
 impl Preparation {
     pub fn program(
         catalog: Option<[u8; 16]>,
-        page: &crate::collection::Page,
+        page: &crate::browse::collection::Page,
         name: String,
     ) -> Option<Self> {
-        use crate::collection::Page;
+        use crate::browse::collection::Page;
         use library_core::library::DiscId;
         let (album, release, noun) = match page {
             Page::Disc(DiscId::Library(id)) => (*id, false, "CD"),

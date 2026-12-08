@@ -19,7 +19,8 @@ pub(crate) mod skin;
 
 use crate::{
     artwork::identity::{Identities, IdentityEvent},
-    browser::{Browser, Reveal},
+    browse::browser::{Browser, Reveal},
+    browse::table::Layouts,
     catalog::{Catalog, CatalogEvent, Targets},
     panels::{
         self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
@@ -30,7 +31,6 @@ use crate::{
     platform::system::{System, SystemEvent},
     playback::player::{Player, PlayerEvent},
     profile::{self, ClosedPanel, Profile, WindowPrefs, WorkspaceState},
-    table::Layouts,
     ui::theme::materials,
 };
 use audio_core::{Command, OutputPolicy, Transport};
@@ -504,7 +504,7 @@ impl Shell {
                 }
                 PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
                     Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
-                    None => crate::browser::continue_cd(
+                    None => crate::browse::browser::continue_cd(
                         &s.services.catalog,
                         &s.services.player,
                         entry.clone(),
@@ -1983,7 +1983,7 @@ fn tab_menu(
 ) -> PopupMenu {
     let address = browser_of(pane, cx).and_then(|b| {
         let b = b.read(cx);
-        crate::location::physical_address(&b.location, b.page.as_ref())
+        crate::browse::location::physical_address(&b.location, b.page.as_ref())
             .map(|p| p.display().to_string())
     });
     Panel::menu(pane, menu, cx)
@@ -2096,14 +2096,24 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &PreviousRelease, w, cx| {
                 if let Some(b) = s.browser(cx) {
                     b.update(cx, |b, cx| {
-                        b.step_sequence(Some(crate::browser::SequenceKind::Release), false, w, cx)
+                        b.step_sequence(
+                            Some(crate::browse::browser::SequenceKind::Release),
+                            false,
+                            w,
+                            cx,
+                        )
                     });
                 }
             }))
             .on_action(cx.listener(|s, _: &NextRelease, w, cx| {
                 if let Some(b) = s.browser(cx) {
                     b.update(cx, |b, cx| {
-                        b.step_sequence(Some(crate::browser::SequenceKind::Release), true, w, cx)
+                        b.step_sequence(
+                            Some(crate::browse::browser::SequenceKind::Release),
+                            true,
+                            w,
+                            cx,
+                        )
                     });
                 }
             }))

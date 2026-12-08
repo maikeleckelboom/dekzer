@@ -3,8 +3,8 @@ use crate::playback::playback_indicator::{
     AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot,
 };
 use crate::{
+    browse::table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
     panels::Router,
-    table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
     ui::theme::materials,
 };
 use crate::{panels::nav::INDENT, ui::disclosure::Disclosure};
@@ -91,7 +91,7 @@ impl TreeTable {
         }
     }
 
-    pub(in crate::browser) fn ready_for_arrival(&self) -> bool {
+    pub(in crate::browse::browser) fn ready_for_arrival(&self) -> bool {
         self.tree.ready_for_arrival()
     }
 
@@ -204,7 +204,7 @@ impl TreeTable {
         let viewport = viewport.clone();
         table.delegate_mut().restore = None;
         reselect(table, row, cx);
-        viewport.restore(table, crate::table::row_height(), |key| {
+        viewport.restore(table, crate::browse::table::row_height(), |key| {
             table.delegate().row_position(key)
         });
     }
@@ -253,7 +253,7 @@ impl TreeTable {
                 .vertical_scroll_handle
                 .scroll_to_item(row, ScrollStrategy::Center);
         } else {
-            viewport.restore(table, crate::table::row_height(), |key| {
+            viewport.restore(table, crate::browse::table::row_height(), |key| {
                 table.delegate().row_position(key)
             });
         }
@@ -261,7 +261,7 @@ impl TreeTable {
     }
 
     pub(super) fn project(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
-        let height = crate::table::row_height();
+        let height = crate::browse::table::row_height();
         let d = table.delegate();
         // GPUI consumes a scroll-to-item request during layout. An arriving
         // page may project the table before that layout has happened.
@@ -698,8 +698,11 @@ impl TableDelegate for TreeTable {
                 }),
             );
         for (label, destination) in [
-            ("Show in Library", crate::browser::Destination::Library),
-            ("Show in Files", crate::browser::Destination::Files),
+            (
+                "Show in Library",
+                crate::browse::browser::Destination::Library,
+            ),
+            ("Show in Files", crate::browse::browser::Destination::Files),
         ] {
             let (browser, track) = (browser.clone(), track.clone());
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {

@@ -425,7 +425,7 @@ pub(super) fn reader_menu(
                     }),
             );
     }
-    use crate::{artwork::subject::Subject, browser::Location};
+    use crate::{artwork::subject::Subject, browse::browser::Location};
     let visit = |label: &'static str, location: Location| {
         let view = viewer.downgrade();
         PopupMenuItem::new(label).on_click(move |_, _, cx| {

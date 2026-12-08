@@ -1,7 +1,7 @@
 //! Run twice on the same disposable profile to exercise a platform file drop
 //! and subsequent workspace and paused-queue restoration.
 use super::*;
-use crate::browser::Location;
+use crate::browse::browser::Location;
 use std::{cell::Cell, path::Path, time::Instant};
 
 async fn wait_for_track(browser: &Entity<Browser>, path: &Path, cx: &AsyncApp) {
@@ -120,7 +120,7 @@ fn explicit_drop_navigation_and_restart() {
                             b.locate(
                                 track,
                                 library_core::library::DiscContext::Inferred,
-                                crate::browser::Destination::Files,
+                                crate::browse::browser::Destination::Files,
                                 w,
                                 cx,
                             )

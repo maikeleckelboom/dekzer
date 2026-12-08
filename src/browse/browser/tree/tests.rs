@@ -3,7 +3,7 @@ use super::{
     Node, PAGE, RESIDENT_PAGES, Request, Source, Tree, TreeId, TreeRow, Want, indexed_branch,
     physical_branch,
 };
-use crate::table::Field;
+use crate::browse::table::Field;
 use library_core::library::Track;
 use library_core::store::{Mark, Scope, Store, Ticket, index_root};
 use library_core::testing::rusqlite;
@@ -622,7 +622,7 @@ fn indexed_contents_continue_inside_a_large_loose_album() {
 
 /// Drives the real table selection and deferred scroll before, between, and
 /// after the two publications on the private Windows desktop.
-pub(in crate::browser) fn finish_filtered_arrival(
+pub(in crate::browse::browser) fn finish_filtered_arrival(
     browser: &mut super::Browser,
     cx: &mut gpui_kit::Context<super::Browser>,
 ) {
@@ -1135,7 +1135,7 @@ fn expanded_pages_release_empty_and_nested_branches_and_reload_backward() {
 #[test]
 #[ignore = "measures residency of 36,864 authored releases"]
 fn expanded_indexed_releases_reload_their_authored_discs_after_eviction() {
-    use crate::collection::{Disc, Discs, Shelf};
+    use crate::browse::collection::{Disc, Discs, Shelf};
     use library_core::store::{AlbumRow, query::AlbumRelease};
     use std::sync::Arc;
     fn release(i: usize) -> Node {

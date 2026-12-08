@@ -1,7 +1,7 @@
 //! Explicit release inspection for direct and indexed browsing. Automatic UI
 //! browsing never starts an inventory or hashes a collection.
 use crate::{
-    collection::{Discs, Shelf},
+    browse::collection::{Discs, Shelf},
     release::artwork::Scope,
 };
 use anyhow::{Context, Result, ensure};
@@ -69,7 +69,10 @@ fn observe_release(
     root: &Path,
     recursive: bool,
     active: &dyn Fn() -> bool,
-) -> Result<(DirectRelease, Vec<std::sync::Arc<crate::collection::Disc>>)> {
+) -> Result<(
+    DirectRelease,
+    Vec<std::sync::Arc<crate::browse::collection::Disc>>,
+)> {
     let (discs, notices) = Discs::inspect_folder(root, recursive, active)?;
     let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
         Shelf::Release(r) => Some(r.discs.clone()),

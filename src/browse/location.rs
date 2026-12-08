@@ -2,7 +2,7 @@
 mod breadcrumb;
 
 use crate::{
-    browser::{Browser, Location, Reveal},
+    browse::browser::{Browser, Location, Reveal},
     ui::theme::materials,
 };
 use breadcrumb::Breadcrumbs;
@@ -32,7 +32,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct LocationBar {
     browser: Entity<Browser>,
     input: Entity<InputState>,
-    editing: Option<(Location, Option<crate::collection::Page>)>,
+    editing: Option<(Location, Option<crate::browse::collection::Page>)>,
     pending: bool,
     request: library_core::store::Ticket,
     error: Option<SharedString>,
@@ -44,7 +44,7 @@ pub struct LocationBar {
 /// projected from a folder while its navigation identity is the CD itself.
 pub(crate) fn physical_address<'a>(
     location: &'a Location,
-    page: Option<&crate::collection::Page>,
+    page: Option<&crate::browse::collection::Page>,
 ) -> Option<&'a Path> {
     match (location, page) {
         (Location::Folder(path), None) => Some(path),
@@ -156,7 +156,7 @@ impl LocationBar {
         cx.subscribe_in(
             browser,
             window,
-            |bar, browser, _: &crate::browser::ViewChanged, _, cx| {
+            |bar, browser, _: &crate::browse::browser::ViewChanged, _, cx| {
                 let browser = browser.read(cx);
                 // Metadata and table updates also emit ViewChanged. Keep a draft
                 // while its browser still shows the destination it was opened from.
@@ -377,7 +377,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     #[test]
     fn only_physical_folder_views_offer_an_address() {
-        use crate::{browser::Location, collection::Page};
+        use crate::{browse::browser::Location, browse::collection::Page};
         use library_core::library::DiscId;
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
         let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));

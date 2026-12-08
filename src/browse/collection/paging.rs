@@ -1,7 +1,7 @@
 //! Indexed destination summaries. Build ranks once per filter or sort, then
 //! hydrate only the displayed window. Each release occupies one rank.
 use super::*;
-use crate::table::RowKey;
+use crate::browse::table::RowKey;
 use library_core::{
     ordered_result::{Snapshot, Writer},
     store::{Store, Ticket},

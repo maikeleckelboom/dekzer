@@ -45,14 +45,14 @@ fn six_figure_collection_projection() {
     assert!(notices.is_empty());
     assert_eq!(rows.len(), 100089);
     let start = Instant::now();
-    let groups = crate::collection::Discs::group(&rows, &media);
+    let groups = crate::browse::collection::Discs::group(&rows, &media);
     let grouping = start.elapsed();
     assert_eq!(groups.len(), 1011);
     let start = Instant::now();
     let terms = library_core::store::Term::parse("format:wav album:777");
     let found = rows
         .iter()
-        .filter(|t| crate::collection::matches(t, &terms, Default::default))
+        .filter(|t| crate::browse::collection::matches(t, &terms, Default::default))
         .count();
     assert_eq!(found, 99);
     eprintln!(
@@ -104,7 +104,7 @@ fn flat_cue_reference_release() {
 
 fn check_flat_release(path: &Path, disc_count: usize, chapter_count: usize, profile: &Path) {
     let (rows, notices) = collect(path, false, None);
-    let discs = crate::collection::Discs::group(&rows, path);
+    let discs = crate::browse::collection::Discs::group(&rows, path);
     let mut store = library_core::store::Store::open(&profile.join("library.sqlite3")).unwrap();
     let root = store.add_root(path).unwrap();
     let summary =

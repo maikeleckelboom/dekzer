@@ -7,7 +7,7 @@ use crate::{
         ThumbnailSource,
         cover::{CoverQuery, FolderCover, Subject, View},
     },
-    table::{
+    browse::table::{
         ARTIST_FIELDS, ColumnInteraction, ContextKind, Field, Layout, SHELF_FIELDS, TableColumns,
         Viewport, reselect,
     },
@@ -198,8 +198,8 @@ pub enum ShelfLink {
     Playlist(PlaylistId),
 }
 impl ShelfLink {
-    pub fn location(self) -> crate::browser::Location {
-        use crate::browser::Location;
+    pub fn location(self) -> crate::browse::browser::Location {
+        use crate::browse::browser::Location;
         match self {
             Self::Collection(id) => Location::Library(Some(id)),
             Self::Playlist(id) => Location::Playlist(id),
@@ -214,20 +214,20 @@ impl ShelfLink {
     }
 }
 impl Shelf {
-    pub fn key(&self) -> crate::table::RowKey {
+    pub fn key(&self) -> crate::browse::table::RowKey {
         match self {
-            Self::Disc(d) => crate::table::RowKey::Disc(d.id.clone()),
-            Self::Release(r) => crate::table::RowKey::Release(r.key.clone()),
-            Self::Link(link, _) => crate::table::RowKey::Link(*link),
-            Self::Artist(artist) => crate::table::RowKey::Artist(artist.id),
+            Self::Disc(d) => crate::browse::table::RowKey::Disc(d.id.clone()),
+            Self::Release(r) => crate::browse::table::RowKey::Release(r.key.clone()),
+            Self::Link(link, _) => crate::browse::table::RowKey::Link(*link),
+            Self::Artist(artist) => crate::browse::table::RowKey::Artist(artist.id),
         }
     }
 
     /// Where activating the row goes, for rows that name another destination.
-    pub fn destination(&self) -> Option<crate::browser::Location> {
+    pub fn destination(&self) -> Option<crate::browse::browser::Location> {
         match self {
             Self::Link(link, _) => Some(link.location()),
-            Self::Artist(artist) => Some(crate::browser::Location::Artist {
+            Self::Artist(artist) => Some(crate::browse::browser::Location::Artist {
                 id: artist.id,
                 name: artist.name.clone(),
             }),
@@ -267,15 +267,15 @@ pub struct Discs {
     pub directory_label: Option<&'static str>,
     pub empty: SharedString,
     /// Where the commands of the rows' menus go.
-    pub browser: Option<WeakEntity<crate::browser::Browser>>,
+    pub browser: Option<WeakEntity<crate::browse::browser::Browser>>,
     /// Opens a row's destination in another browser.
     pub router: Option<Entity<crate::panels::Router>>,
-    pub tracks: Option<WeakEntity<TableState<crate::table::MusicTable>>>,
+    pub tracks: Option<WeakEntity<TableState<crate::browse::table::MusicTable>>>,
 }
 impl Discs {
     pub fn new(
-        browser: WeakEntity<crate::browser::Browser>,
-        tracks: WeakEntity<TableState<crate::table::MusicTable>>,
+        browser: WeakEntity<crate::browse::browser::Browser>,
+        tracks: WeakEntity<TableState<crate::browse::table::MusicTable>>,
         shelf_layout: Layout,
         artist_layout: Layout,
     ) -> Self {
@@ -298,9 +298,9 @@ impl Discs {
 
     pub(crate) fn row_height(&self) -> f32 {
         if self.directory_label == Some(ARTIST) {
-            crate::table::row_height()
+            crate::browse::table::row_height()
         } else {
-            crate::table::artwork_row_height(SHELF_COVER)
+            crate::browse::table::artwork_row_height(SHELF_COVER)
         }
     }
     /// Whether the rows are playlists or collections, each presented by its
@@ -847,7 +847,7 @@ impl Disc {
     /// disc label lines up with.
     pub(crate) fn heading(
         &self,
-        section: &crate::table::Section,
+        section: &crate::browse::table::Section,
         row: f32,
         title_x: f32,
         art: Option<Arc<RenderImage>>,
@@ -859,7 +859,7 @@ impl Disc {
         let edge = heading_art(row);
         let block = gpui_kit::component::v_flex().w_full().flex_shrink_0();
         match section.kind {
-            crate::table::Heading::Album(totals) => {
+            crate::browse::table::Heading::Album(totals) => {
                 let (label, fit) = crate::ui::tooltips::fitted(self.release_title().to_owned());
                 let region = fit.region();
                 let mut credit = Facts::default();
@@ -872,13 +872,16 @@ impl Disc {
                 block.child(
                     h_flex()
                         .relative()
-                        .h(px(row * crate::table::RELEASE_ROWS as f32))
+                        .h(px(row * crate::browse::table::RELEASE_ROWS as f32))
                         .w_full()
                         .min_w_0()
                         .items_center()
                         .px(px(size::INSET))
                         .gap(px(size::INSET))
-                        .child(playback.on_artwork(crate::table::cover_tile(edge, art, cx), cx))
+                        .child(
+                            playback
+                                .on_artwork(crate::browse::table::cover_tile(edge, art, cx), cx),
+                        )
                         .child(
                             gpui_kit::component::v_flex()
                                 .relative()
@@ -928,7 +931,7 @@ impl Disc {
                         ),
                 )
             }
-            crate::table::Heading::Divider {
+            crate::browse::table::Heading::Divider {
                 grouped,
                 count,
                 duration,
@@ -1177,7 +1180,7 @@ impl TableColumns for Discs {
     fn interaction_mut(&mut self) -> &mut ColumnInteraction {
         &mut self.columns
     }
-    fn browser(&self) -> Option<WeakEntity<crate::browser::Browser>> {
+    fn browser(&self) -> Option<WeakEntity<crate::browse::browser::Browser>> {
         self.browser.clone()
     }
     fn sort(&self) -> Option<(Field, ColumnSort)> {
@@ -1313,7 +1316,7 @@ impl TableDelegate for Discs {
         self.request_shelf_page(visible, cx);
         if let Some(browser) = self.browser.clone() {
             cx.defer_in(window, move |_, _, cx| {
-                let _ = browser.update(cx, |_, cx| cx.emit(crate::browser::ViewChanged));
+                let _ = browser.update(cx, |_, cx| cx.emit(crate::browse::browser::ViewChanged));
             });
         }
     }
@@ -1450,7 +1453,9 @@ impl TableDelegate for Discs {
         }
         let label = row.label(Field::Title);
         cell.gap(px(crate::ui::theme::size::INSET))
-            .child(playback.on_artwork(crate::table::cover_tile(SHELF_COVER, cover, cx), cx))
+            .child(
+                playback.on_artwork(crate::browse::table::cover_tile(SHELF_COVER, cover, cx), cx),
+            )
             .child(
                 gpui_kit::component::v_flex()
                     .flex_1()
@@ -1458,7 +1463,10 @@ impl TableDelegate for Discs {
                     .gap(px(1.))
                     .child(
                         div()
-                            .id(("disc-title", crate::table::stable_element_key(row.key())))
+                            .id((
+                                "disc-title",
+                                crate::browse::table::stable_element_key(row.key()),
+                            ))
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
@@ -1491,8 +1499,8 @@ impl TableDelegate for Discs {
             return menu;
         };
         match row {
-            Shelf::Disc(d) => crate::table::disc_menu(menu, d, browser, window, cx),
-            Shelf::Release(r) => crate::table::release_items(
+            Shelf::Disc(d) => crate::browse::table::disc_menu(menu, d, browser, window, cx),
+            Shelf::Release(r) => crate::browse::table::release_items(
                 menu,
                 r.key.clone(),
                 r.title.clone(),
@@ -1560,7 +1568,7 @@ impl TableDelegate for Discs {
 
 /// The artwork edge of a release heading in a table of `row` high rows.
 pub(crate) fn heading_art(row: f32) -> f32 {
-    (row * crate::table::RELEASE_ROWS as f32 - 16.).clamp(40., 72.)
+    (row * crate::browse::table::RELEASE_ROWS as f32 - 16.).clamp(40., 72.)
 }
 
 /// Whether tracks credit more than one artist: a compilation, which needs
@@ -1720,7 +1728,7 @@ mod release_tests {
         let mut sorted = Vec::new();
         super::ordered_shelf(
             &shelf,
-            crate::table::Field::Title,
+            crate::browse::table::Field::Title,
             gpui_kit::component::table::ColumnSort::Descending,
             &mut sorted,
         );
