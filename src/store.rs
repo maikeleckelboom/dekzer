@@ -32,6 +32,7 @@ pub(crate) use artwork::{PictureSource, PictureSources};
 pub(crate) mod artwork_edits;
 mod artwork_owners;
 pub(crate) mod edits;
+pub use edits::{Direction, MAX_EDIT_BYTES};
 mod identity;
 mod index;
 pub mod listening;

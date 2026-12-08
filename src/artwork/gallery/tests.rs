@@ -351,14 +351,14 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     assert!(cover.render(128, &|| true, Some(&mut cache)).is_some());
     let disc = open(OwnerKind::Disc)?;
     assert!(disc.assets.iter().all(|asset| asset.edit.is_none()));
-    cover_edit.apply(crate::editing::Direction::Undo)?;
+    cover_edit.apply(crate::store::Direction::Undo)?;
     assert!(
         !open(OwnerKind::Release)?
             .assets
             .iter()
             .any(|a| a.edit.as_ref().is_some_and(|e| e.is_cover))
     );
-    cover_edit.apply(crate::editing::Direction::Redo)?;
+    cover_edit.apply(crate::store::Direction::Redo)?;
     assert!(
         cover.render(128, &|| true, Some(&mut cache)).is_none(),
         "replay invalidated the old publication"
@@ -376,7 +376,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     };
     fs::write(album.join(b), png(220))?;
     assert!(
-        cover_edit.apply(crate::editing::Direction::Undo).is_err(),
+        cover_edit.apply(crate::store::Direction::Undo).is_err(),
         "reversing a cover still needs its restored role and order to match the verified image"
     );
     let replaced = open(OwnerKind::Release)?;

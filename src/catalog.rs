@@ -1444,7 +1444,7 @@ impl Catalog {
             },
             512,
             move |dir, w, cx, replay| {
-                let register = (dir == crate::editing::Direction::Redo) == added;
+                let register = (dir == crate::store::Direction::Redo) == added;
                 let registration = registration.clone();
                 let id = registration.id;
                 let result = catalog.update(cx, |c, cx| {

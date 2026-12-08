@@ -123,7 +123,7 @@ fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner()
     )?;
     let removed = removed.unwrap();
     assert_eq!(store.program_markers(&p, &|| true)?.markers.len(), 2);
-    removed.replay(&mut store, crate::editing::Direction::Undo)?;
+    removed.replay(&mut store, crate::store::Direction::Undo)?;
     let saved = store
         .markers_for_track(edited.track_id)?
         .into_iter()
@@ -134,12 +134,12 @@ fn cue_points_round_trip_in_mixed_rate_programs_and_keep_their_recording_owner()
         (edited.frame, "Return", edited.color)
     );
     assert!(saved.revision > edited.revision);
-    removed.replay(&mut store, crate::editing::Direction::Redo)?;
+    removed.replay(&mut store, crate::store::Direction::Redo)?;
     assert_eq!(store.program_markers(&p, &|| true)?.markers.len(), 2);
     fs::write(&sheet, cue.replace("00:00:01", "00:00:02"))?;
     assert!(
         removed
-            .replay(&mut store, crate::editing::Direction::Undo)
+            .replay(&mut store, crate::store::Direction::Undo)
             .is_err()
     );
     Ok(())

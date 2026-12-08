@@ -4,10 +4,28 @@ use super::{
     PlaylistId, Store,
     playlist_edits::{PlaylistDelta, Snapshot},
 };
-use crate::editing::Direction;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 use std::sync::Arc;
+
+/// The largest edit the library records for undo, in estimated bytes.
+pub const MAX_EDIT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Which way a recorded edit is replayed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Direction {
+    Undo,
+    Redo,
+}
+impl Direction {
+    /// The state replay leaves and the state it restores, in that order.
+    pub fn values<'a, T>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
+        match self {
+            Self::Undo => (after, before),
+            Self::Redo => (before, after),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Domain {
@@ -184,7 +202,7 @@ impl Store {
             )?
             .try_into()?;
         ensure!(
-            bytes <= crate::editing::MAX_BYTES,
+            bytes <= MAX_EDIT_BYTES,
             "This edit is too large to undo. Try a smaller selection."
         );
         let mut statement = db.prepare_cached(
@@ -233,7 +251,7 @@ impl Store {
             .map(|playlist| -> Result<_> {
                 let bytes = playlist.bytes();
                 ensure!(
-                    bytes <= crate::editing::MAX_BYTES,
+                    bytes <= MAX_EDIT_BYTES,
                     "This edit is too large to undo. Try a smaller selection."
                 );
                 Ok(Arc::new(Delta {

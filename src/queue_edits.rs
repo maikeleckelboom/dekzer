@@ -1,7 +1,7 @@
 //! Queue edits operate on occurrence IDs. Playback position stays with the transport.
 use crate::{
-    editing::Direction,
     queue::{Entry, Queue, Repeat},
+    store::Direction,
 };
 use anyhow::{Result, ensure};
 use std::sync::Arc;
@@ -67,7 +67,7 @@ impl QueueChange {
                 .as_ref()
                 .map_or(0, |(a, b)| (a.len() + b.len()) * 8);
         ensure!(
-            bytes <= crate::editing::MAX_BYTES,
+            bytes <= crate::store::MAX_EDIT_BYTES,
             "This queue edit is too large to undo. Try a smaller selection."
         );
         Ok(Some(Self {

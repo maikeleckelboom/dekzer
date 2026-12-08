@@ -1872,7 +1872,7 @@ fn startup_reclamation_rechecks_restored_subjects_after_peer_exit() -> anyhow::R
         Choices, Subject,
         store::{self as identity, Ledger, prepare},
     };
-    use crate::editing::Direction::Undo;
+    use crate::store::Direction::Undo;
     let dir = tempfile::tempdir()?;
     let path = dir.path();
     let database = path.join("library.sqlite3");
@@ -1975,7 +1975,7 @@ fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_leng
 
 #[test]
 fn playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes() -> anyhow::Result<()> {
-    use crate::editing::Direction::{Redo, Undo};
+    use crate::store::Direction::{Redo, Undo};
     let dir = tempfile::tempdir()?;
     let music = dir.path().join("music");
     collection(&music);
@@ -2071,7 +2071,7 @@ fn retirement_preserves_tracks_for_a_peer_registration_awaiting_scan() -> anyhow
 #[test]
 fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow::Result<()> {
     use super::edits::Domain;
-    use crate::editing::Direction::{Redo, Undo};
+    use crate::store::Direction::{Redo, Undo};
     let dir = tempfile::tempdir()?;
     let music = dir.path().join("music");
     collection(&music);

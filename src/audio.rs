@@ -254,7 +254,7 @@ pub enum Command {
     ),
     ReplayQueue(
         Arc<crate::queue_edits::QueueChange>,
-        crate::editing::Direction,
+        crate::store::Direction,
         async_channel::Sender<Result<()>>,
     ),
     /// Bring back a saved queue, paused at the saved position.

@@ -1831,7 +1831,7 @@ impl Shell {
     fn application_menu(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.weak_entity();
         let tray = self.tray_available();
-        use crate::editing::{self, Direction};
+        use crate::{editing, store::Direction};
         let can_reopen = !self.closed.is_empty();
         Button::new("application-menu")
             .ghost()
@@ -2045,10 +2045,10 @@ impl Render for Shell {
             .text_color(m.text)
             .text_size(px(crate::theme::size::text()))
             .on_action(|_: &UndoEdit, w, cx| {
-                crate::editing::travel(crate::editing::Direction::Undo, w, cx)
+                crate::editing::travel(crate::store::Direction::Undo, w, cx)
             })
             .on_action(|_: &RedoEdit, w, cx| {
-                crate::editing::travel(crate::editing::Direction::Redo, w, cx)
+                crate::editing::travel(crate::store::Direction::Redo, w, cx)
             })
             .on_action(cx.listener(|s, _: &OpenFolder, w, cx| {
                 let browser = s.ensure_browser(w, cx);

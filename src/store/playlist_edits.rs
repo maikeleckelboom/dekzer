@@ -1,7 +1,6 @@
 //! A playlist membership edit replaces one ordered range of occurrences.
 //! Neighboring occurrence IDs identify the gap when replay inserts entries.
-use super::{EntryId, PlaylistId, Store, playlists::Occurrence};
-use crate::editing::Direction;
+use super::{Direction, EntryId, PlaylistId, Store, playlists::Occurrence};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 

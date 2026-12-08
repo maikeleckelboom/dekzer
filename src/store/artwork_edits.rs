@@ -267,7 +267,7 @@ impl Store {
             .map(|row| row.path.as_os_str().len() * 2 + row.digest.len() + 192)
             .sum();
         ensure!(
-            delta.bytes <= crate::editing::MAX_BYTES,
+            delta.bytes <= super::MAX_EDIT_BYTES,
             "The artwork edit is too large to undo."
         );
         Self::publish_artwork_edit(tx)?;
@@ -279,7 +279,7 @@ impl Store {
         member: AlbumId,
         binding: &Binding,
         delta: &ArtworkDelta,
-        dir: crate::editing::Direction,
+        dir: super::Direction,
         images: &[VerifiedImage],
     ) -> Result<()> {
         let (expected, target) = dir.values(&delta.before, &delta.after);

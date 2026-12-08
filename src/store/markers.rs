@@ -182,7 +182,7 @@ impl MarkerChange {
         }
     }
 
-    pub(crate) fn replay(&self, store: &mut Store, dir: crate::editing::Direction) -> Result<()> {
+    pub(crate) fn replay(&self, store: &mut Store, dir: super::Direction) -> Result<()> {
         let (expected, target) = dir.values(&self.before, &self.after);
         let (command, restore) = match expected {
             Some(expected) => {

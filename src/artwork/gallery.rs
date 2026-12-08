@@ -150,7 +150,7 @@ impl ArtworkHistory {
             delta,
         }
     }
-    pub fn apply(&self, dir: crate::editing::Direction) -> Result<()> {
+    pub fn apply(&self, dir: crate::store::Direction) -> Result<()> {
         let mut gallery = Gallery::open(&self.database, self.member, self.binding.kind, &|| true)?;
         let binding = gallery
             .binding

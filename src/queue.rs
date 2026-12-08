@@ -713,8 +713,8 @@ mod tests {
     #[test]
     fn queue_edit_preserves_progression_and_refuses_a_consumed_occurrence() {
         use crate::{
-            editing::Direction::{Redo, Undo},
             queue_edits::QueueChange,
+            store::Direction::{Redo, Undo},
         };
         let mut q = Queue::default();
         q.replace(
