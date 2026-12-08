@@ -27,7 +27,7 @@ class ProfileCopy(unittest.TestCase):
                 catalog = db.execute("SELECT instance FROM catalog_identity").fetchone()[0]
             journal = source / "analysis.sqlite3"
             with closing(sqlite3.connect(journal)) as db:
-                schema = SCHEMA_DIR.parents[1] / "crates/analysis/src/schema.sql"
+                schema = Path(__file__).resolve().parents[1] / "crates/analysis/src/schema.sql"
                 db.executescript(schema.read_text(encoding="utf-8"))
                 db.executescript("""
                     PRAGMA user_version=3;
