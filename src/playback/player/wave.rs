@@ -853,7 +853,7 @@ impl Player {
                 Some(tip) => b.tooltip(tip),
                 None => b.tooltip_with_action(
                     show,
-                    &crate::workspace::shell::TogglePlaybackScope,
+                    &crate::playback::player::TogglePlaybackScope,
                     Some("Dekzer"),
                 ),
             })

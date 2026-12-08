@@ -19,6 +19,8 @@ use gpui_kit::{
 };
 use std::path::{Path, PathBuf};
 
+gpui_kit::actions!(dekzer, [FocusLocation,]);
+
 gpui_kit::actions!(location, [CancelEdit, ActivateLocationControl]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -365,7 +367,7 @@ impl Render for LocationBar {
                     } else {
                         "Go to Folder or File…"
                     })
-                    .action(Box::new(crate::workspace::shell::FocusLocation)),
+                    .action(Box::new(FocusLocation)),
                 )
             })
             .into_any_element()

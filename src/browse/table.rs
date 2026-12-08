@@ -16,10 +16,6 @@ use crate::{
     catalog::{Catalog, Targets},
     playback::player::Player,
     ui::theme::materials,
-    workspace::shell::{
-        ActivateTrackLike, ClearRating, OpenTrackArtist, RateFive, RateFour, RateOne, RateThree,
-        RateTwo, ToggleLike,
-    },
 };
 use audio_core::Command;
 #[cfg(test)]
@@ -51,6 +47,23 @@ use std::{
     sync::Arc,
 };
 pub use transfer::{DraggedTracks, playlist_target};
+
+gpui_kit::actions!(
+    dekzer,
+    [
+        ToggleLike,
+        ActivateTrackLike,
+        OpenTrackArtist,
+        RateOne,
+        RateTwo,
+        RateThree,
+        RateFour,
+        RateFive,
+        ClearRating,
+        RemoveFromPlaylist,
+        AddMusicFolder,
+    ]
+);
 
 /// The standard row of the current density, which holds a default 24-pixel
 /// cover.
@@ -3144,9 +3157,7 @@ impl TableDelegate for MusicTable {
                         .outline()
                         .small()
                         .label("Add Music Folder…")
-                        .on_click(|_, w, cx| {
-                            w.dispatch_action(Box::new(crate::workspace::shell::AddMusicFolder), cx)
-                        }),
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(AddMusicFolder), cx)),
                 )
             })
     }
@@ -3315,7 +3326,7 @@ impl TableDelegate for MusicTable {
                     "Remove from Playlist",
                     format!("Remove {count} from Playlist"),
                 ))
-                .action(Box::new(crate::workspace::shell::RemoveFromPlaylist))
+                .action(Box::new(RemoveFromPlaylist))
                 .on_click(move |_, _, cx| {
                     catalog.update(cx, |c, cx| {
                         c.remove_entries(playlist, EntryId::from_keys(&entries), cx)

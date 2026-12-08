@@ -41,6 +41,8 @@ mod wave;
 use crate::instruments::level_meter::LevelMeter;
 pub(crate) use wave::WaveTrack;
 
+gpui_kit::actions!(dekzer, [PlayPause, TogglePlaybackScope,]);
+
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
@@ -990,7 +992,7 @@ impl Render for Player {
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
             .tooltip_with_action(
                 if play_will_pause { "Pause" } else { "Play" },
-                &crate::workspace::shell::PlayPause,
+                &PlayPause,
                 Some("Dekzer"),
             )
             .tooltip_placement(gpui_kit::base::Placement::Top)

@@ -580,7 +580,7 @@ impl LibraryPanel {
     fn library_menu(menu: PopupMenu) -> PopupMenu {
         menu.item(
             PopupMenuItem::new("Add Music Folder…")
-                .action(Box::new(crate::workspace::shell::AddMusicFolder)),
+                .action(Box::new(crate::browse::table::AddMusicFolder)),
         )
         .item(
             PopupMenuItem::new("New Playlist")
@@ -724,7 +724,7 @@ impl LibraryPanel {
         rows.push(self.section_header(
             (Section::Collections, "Collections", Location::Collections),
             location.as_ref(),
-            ("Add Music Folder…", crate::workspace::shell::AddMusicFolder),
+            ("Add Music Folder…", crate::browse::table::AddMusicFolder),
             cx,
         ));
         let mut collections = if self.state.collections_closed {
