@@ -93,10 +93,7 @@ pub(crate) trait TableColumns: TableDelegate {
     fn sort_location(
         &self,
         cx: &App,
-    ) -> Option<(
-        crate::catalog::Location,
-        Option<crate::browse::collection::Page>,
-    )> {
+    ) -> Option<(crate::catalog::Location, Option<crate::catalog::Page>)> {
         let browser = self.browser()?.upgrade()?;
         let b = browser.read(cx);
         Some((b.location.clone(), b.page.clone()))

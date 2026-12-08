@@ -12,7 +12,8 @@ use crate::playback::playback_indicator::{
     AncestorPlayback, Playback, PlaybackOwner, TITLE_CUE_GAP,
 };
 use crate::{
-    browse::collection::{Disc, Page},
+    browse::collection::Disc,
+    catalog::Page,
     catalog::{Catalog, Targets},
     playback::player::Player,
     ui::theme::materials,

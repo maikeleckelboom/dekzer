@@ -35,7 +35,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct LocationBar {
     browser: Entity<Browser>,
     input: Entity<InputState>,
-    editing: Option<(Location, Option<crate::browse::collection::Page>)>,
+    editing: Option<(Location, Option<crate::catalog::Page>)>,
     pending: bool,
     request: library_core::store::Ticket,
     error: Option<SharedString>,
@@ -47,7 +47,7 @@ pub struct LocationBar {
 /// projected from a folder while its navigation identity is the CD itself.
 pub(crate) fn physical_address<'a>(
     location: &'a Location,
-    page: Option<&crate::browse::collection::Page>,
+    page: Option<&crate::catalog::Page>,
 ) -> Option<&'a Path> {
     match (location, page) {
         (Location::Folder(path), None) => Some(path),
@@ -380,7 +380,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     #[test]
     fn only_physical_folder_views_offer_an_address() {
-        use crate::{browse::collection::Page, catalog::Location};
+        use crate::catalog::{Location, Page};
         use library_core::library::DiscId;
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
         let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));

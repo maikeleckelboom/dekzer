@@ -18,7 +18,7 @@ pub enum Destination {
     },
     FolderPage {
         path: PathBuf,
-        page: crate::browse::collection::Page,
+        page: crate::catalog::Page,
     },
     View(Location),
 }

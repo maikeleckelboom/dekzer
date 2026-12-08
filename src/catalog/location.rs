@@ -1,5 +1,7 @@
-//! Where the library is browsed: a folder on disk or a view of the library.
+//! Where the library is browsed: a folder on disk or a view of the library,
+//! and a page within a collection.
 use super::Catalog;
+use library_core::library::DiscId;
 use library_core::store::{PlaylistId, RootId};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -72,4 +74,12 @@ impl Location {
             _ => None,
         }
     }
+}
+
+/// A page within a collection: one CD, or every CD of a release.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Page {
+    Disc(DiscId),
+    /// Identified by its first disc.
+    Release(DiscId),
 }

@@ -1036,11 +1036,11 @@ mod tests {
         assert!(choices[2].current);
         let release = Route::new(
             Location::Folder(folder.into()),
-            Some(crate::browse::collection::Page::Release(cue(1))),
+            Some(crate::catalog::Page::Release(cue(1))),
         );
         let cd1 = Route::new(
             Location::Folder(folder.into()),
-            Some(crate::browse::collection::Page::Disc(cue(1))),
+            Some(crate::catalog::Page::Disc(cue(1))),
         );
         assert!(choices[0].route.same(&release));
         assert!(choices[1].route.same(&cd1));

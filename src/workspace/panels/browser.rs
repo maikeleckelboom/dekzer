@@ -292,7 +292,7 @@ fn browser_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    use crate::browse::collection::Page;
+    use crate::catalog::Page;
     let b = browser.read(cx);
     let table = b.table.read(cx).delegate();
     let empty = table.is_empty();
@@ -1345,10 +1345,8 @@ impl Browser {
         };
         let is_member = first.release.is_some() || self.membership.is_some();
         let view = if is_member
-            && (matches!(
-                delegate.folder_page,
-                Some(crate::browse::collection::Page::Disc(_))
-            ) || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
+            && (matches!(delegate.folder_page, Some(crate::catalog::Page::Disc(_)))
+                || matches!(self.scope(), Some(library_core::store::Scope::Album(_))))
         {
             crate::artwork::cover::View::Disc
         } else {
@@ -1392,7 +1390,7 @@ impl Browser {
             holds.push(library_core::library::byte_size(bytes));
         }
         let page = self.program_page()?;
-        let is_release = matches!(page, crate::browse::collection::Page::Release(_));
+        let is_release = matches!(page, crate::catalog::Page::Release(_));
         let action = if is_release { "Play" } else { "Play CD" };
         let year = if is_release {
             first.heading_year

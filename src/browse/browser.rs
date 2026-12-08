@@ -4,12 +4,13 @@ mod navigation;
 mod sequential;
 mod tree;
 use crate::{
-    browse::collection::{Disc, Discs, Membership, Page, Shelf, ShelfLink, ViewMode, ViewPrefs},
+    browse::collection::{Disc, Discs, Membership, Shelf, ShelfLink, ViewMode, ViewPrefs},
     browse::folders::{Folders, TreeReveal},
     browse::table::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,
     },
+    catalog::Page,
     catalog::{Catalog, CatalogEvent, Location},
     playback::player::{Destination, Player, PlayerEvent},
 };

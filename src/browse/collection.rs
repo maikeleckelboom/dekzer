@@ -1,5 +1,6 @@
 //! A disc has an authored CUE program, or a tagged album in one folder.
 //! Two identically titled rips in different folders remain distinct.
+use crate::catalog::Page;
 use crate::playback::playback_indicator::{AncestorPlayback, Playback, SLOT, icon_slot};
 use crate::ui::facts::Facts;
 use crate::{
@@ -108,13 +109,6 @@ pub struct Membership {
     pub subtitle: String,
 }
 
-/// A page within a collection: one CD, or every CD of a release.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Page {
-    Disc(DiscId),
-    /// Identified by its first disc.
-    Release(DiscId),
-}
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Disc {
     pub tracks: Vec<Arc<Track>>,

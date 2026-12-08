@@ -1,6 +1,6 @@
 # Allowed dependencies between application features (tools/check_architecture.py).
 [features]
-analysis = ["browse", "editing", "platform", "ui", "waveform"]
+analysis = ["catalog", "editing", "platform", "ui", "waveform"]
 app = ["analysis", "artwork", "browse", "platform", "ui", "waveform", "workspace"]
 artwork = ["browse", "catalog", "editing", "platform", "ui"]
 browse = ["analysis", "artwork", "catalog", "editing", "platform", "playback", "ui"]

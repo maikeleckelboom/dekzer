@@ -1,8 +1,9 @@
 use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
-    browse::collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
+    browse::collection::{Disc, Discs, Release, Shelf, ViewMode, tree_releases},
     browse::router::Destination,
     browse::table::{Field, RowKey, Viewport, play_library, reselect},
+    catalog::Page,
     catalog::{Catalog, ListeningList},
 };
 use audio_core::Command;
