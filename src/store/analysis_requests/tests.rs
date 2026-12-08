@@ -585,7 +585,7 @@ fn detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe() -> Result<
     let stopped = make("cancel this", track, target.clone())?;
     old.control(stopped, Control::Cancel)?;
     drop(old);
-    let c = executor(&f.profile, true)?;
+    let c = executor(&f.profile, || Ok(Default::default()), true)?;
     assert_eq!(c.status(retired)?.unavailable, 1);
     let registered_key = TrackKey { catalog, track };
     assert!(
@@ -696,7 +696,7 @@ fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recip
     let old_track = f.tracks[0];
     f.store
         .create_playlist("Keep historical chapter", &[old_track])?;
-    let c = executor(&f.profile, true)?;
+    let c = executor(&f.profile, || Ok(Default::default()), true)?;
     let old = submit(
         &f.profile,
         &c,
@@ -724,7 +724,7 @@ fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recip
         |r| r.get(0),
     )?;
     assert!(retired);
-    let recovered = executor(&f.profile, true)?;
+    let recovered = executor(&f.profile, || Ok(Default::default()), true)?;
     assert_eq!(recovered.status(old)?.unavailable, 1);
     recovered.set_pressure(false);
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
@@ -763,7 +763,7 @@ fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result
         catalog: f.store.catalog_instance()?,
         track,
     };
-    let c = executor(&f.profile, true)?;
+    let c = executor(&f.profile, || Ok(Default::default()), true)?;
     let request = submit(
         &f.profile,
         &c,

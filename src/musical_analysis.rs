@@ -292,7 +292,9 @@ impl AnalysisHost {
         if let Some(runtime) = self.0.runtime.get() {
             return Ok(runtime);
         }
-        let coordinator = crate::store::analysis_requests::executor(&self.0.profile, true)?;
+        let profile = &self.0.profile;
+        let coordinator =
+            crate::store::analysis_requests::executor(profile, || limits(profile), true)?;
         let foreground = self.0.foreground.lock().unwrap();
         coordinator.set_pressure(*foreground != 0);
         Ok(self.0.runtime.get_or_init(|| coordinator))

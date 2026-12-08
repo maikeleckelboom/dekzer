@@ -7,7 +7,7 @@ use super::{
     musical_owners::{self, OwnerKind},
     schema,
 };
-use analysis_core::{Control, Coordinator, RequestId, Scope, Submission};
+use analysis_core::{Control, Coordinator, Limits, RequestId, Scope, Submission};
 use anyhow::{Context, Result, ensure};
 use bindings::resolve;
 use rusqlite::{Connection, OpenFlags, params};
@@ -92,17 +92,17 @@ impl analysis_core::LibraryMembership for MembershipReader {
     }
 }
 
-pub(crate) fn executor(profile: &Path, busy: bool) -> Result<Coordinator> {
+/// Open the analysis coordinator with library membership checks.
+pub(crate) fn executor(
+    profile: &Path,
+    limits: impl FnOnce() -> Result<Limits>,
+    busy: bool,
+) -> Result<Coordinator> {
     let membership = MembershipReader {
         profile: profile.to_owned(),
         reader: Mutex::default(),
     };
-    Coordinator::open_with_membership(
-        profile,
-        || crate::musical_analysis::limits(profile),
-        busy,
-        Arc::new(membership),
-    )
+    Coordinator::open_with_membership(profile, limits, busy, Arc::new(membership))
 }
 
 pub(crate) fn playback_rows(
