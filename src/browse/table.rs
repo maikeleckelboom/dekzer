@@ -1041,9 +1041,7 @@ fn program_actions(
     let menu = match source {
         Some(source) => {
             let destinations = PopupMenu::build(window, cx, |m, _, cx| {
-                crate::workspace::panels::library::playlist_destinations(
-                    m, &catalog, source, name, cx,
-                )
+                crate::browse::playlists::playlist_destinations(m, &catalog, source, name, cx)
             });
             menu.item(PopupMenuItem::submenu(add, destinations))
         }
@@ -3247,7 +3245,7 @@ impl TableDelegate for MusicTable {
             })
         };
         let playlist_menu = PopupMenu::build(window, cx, |menu, _, cx| {
-            crate::workspace::panels::library::playlist_destinations(
+            crate::browse::playlists::playlist_destinations(
                 menu,
                 &catalog,
                 targets.clone().into(),

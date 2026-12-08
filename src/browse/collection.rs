@@ -1541,7 +1541,7 @@ impl TableDelegate for Discs {
                         .open_in_new_tab(menu, router.clone()),
                     None => menu,
                 };
-                use crate::workspace::panels::library::{playlist_editing, playlist_playback};
+                use crate::browse::playlists::{playlist_editing, playlist_playback};
                 match (playlist, collection, parts) {
                     (Some((id, name)), _, Some((catalog, player))) => {
                         let menu = playlist_playback(menu.separator(), id, catalog.clone(), player);

@@ -509,7 +509,7 @@ fn browser_menu(
                 .playlist(id)
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
-            super::library::playlist_editing(menu, &name, id, catalog, window, cx)
+            crate::browse::playlists::playlist_editing(menu, &name, id, catalog, window, cx)
         }
         Location::Liked
         | Location::RecentlyPlayed
@@ -1213,7 +1213,9 @@ impl Browser {
             compact,
             &m,
             (playlist.entries > 0).then(|| -> Play {
-                Box::new(move |cx| super::library::play_playlist(&catalog, &player, id, cx))
+                Box::new(move |cx| {
+                    crate::browse::playlists::play_playlist(&catalog, &player, id, cx)
+                })
             }),
         );
         let name: SharedString = playlist.name.clone().into();
@@ -1417,7 +1419,7 @@ impl Browser {
                 let Some(source) = browser.playlist_source(&source_page) else {
                     return menu;
                 };
-                super::library::playlist_destinations(
+                crate::browse::playlists::playlist_destinations(
                     menu,
                     &browser.catalog,
                     source,

@@ -6,5 +6,6 @@ pub(crate) mod collection;
 pub(crate) mod folders;
 pub(crate) mod location;
 pub(crate) mod places;
+pub(crate) mod playlists;
 pub(crate) mod router;
 pub(crate) mod table;
