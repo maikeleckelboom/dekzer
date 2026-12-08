@@ -2,9 +2,15 @@
 
 The feature graph is a lexical scan of the application crate. A feature is a
 top-level module of `src/`. An edge `a -> b` exists when non-test code in
-feature `a` names `crate::b`, or reaches `b` through `super`. The scan does
-not see dependencies reached through values, macros generating `$crate`
-paths, or procedural macros. Crate boundaries remain the stronger guarantee.
+feature `a` names `crate::b`, or reaches `b` through `super`. Comments,
+string, byte, raw and character literals are blanked by one pass over Rust's
+lexical grammar before paths are read, so neither hides nor invents a path.
+The scan does not see dependencies reached through values, macros generating
+`$crate` paths, or procedural macros. Crate boundaries remain the stronger
+guarantee.
+
+The application crate must not name SQLite: the library and analysis crates
+own every connection.
 
 `tools/architecture.toml` declares every allowed edge. The check fails on an
 undeclared edge, on a declared edge that no longer exists, and on a cycle
@@ -29,9 +35,72 @@ DECLARATION = Path(__file__).with_name("architecture.toml")
 ROOT_FILES = {"main.rs", "lib.rs"}
 
 PATH = re.compile(r"\b(crate|super(?:::super)*)::(\{|[a-z_][a-z0-9_]*)")
-COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-STRING = re.compile(r'r#*"(?:.|\n)*?"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'')
+SQLITE = re.compile(r"\b(?:rusqlite|libsqlite3_sys)\b")
 TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{")
+
+
+RAW_STRING = re.compile(r'(?:br|cr|r)(#*)"')
+CHAR = re.compile(r"(?:\\(?:u\{[0-9a-fA-F_]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'", re.S)
+
+
+def code_only(text: str) -> str:
+    """`text` with every comment and literal replaced by spaces.
+
+    Line breaks are kept, so positions keep their line. Handles nested block
+    comments, escapes, byte and C strings, raw strings with any number of
+    `#`, and tells character literals from lifetimes.
+    """
+    out, i, n = [], 0, len(text)
+
+    def blank(start: int, end: int) -> None:
+        out.append("".join(c if c == "\n" else " " for c in text[start:end]))
+
+    def prefix(start: int) -> bool:
+        """A literal prefix such as `b` or `r` starts here, not inside a name."""
+        return start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
+
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif c in "bcr" and prefix(i) and (raw := RAW_STRING.match(text, i)):
+            close = '"' + raw.group(1)
+            end = text.find(close, raw.end())
+            end = n if end < 0 else end + len(close)
+            blank(i, end)
+            i = end
+        elif c == '"' or (c in "bc" and text.startswith('"', i + 1) and prefix(i)):
+            j = i + (1 if c == '"' else 2)
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            blank(i, j + 1)
+            i = j + 1
+        elif c == "'" or (c == "b" and text.startswith("'", i + 1) and prefix(i)):
+            j = i + (1 if c == "'" else 2)
+            if literal := CHAR.match(text, j):
+                blank(i, literal.end())
+                i = literal.end()
+            else:  # a lifetime or label
+                out.append(text[i:j])
+                i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def module_path(file: Path) -> list[str]:
@@ -86,8 +155,18 @@ def first_names(group: str) -> set[str]:
 
 def test_only_features() -> set[str]:
     """Top-level modules the crate root declares under `#[cfg(test)]`."""
-    root = (SOURCE / "lib.rs").read_text(encoding="utf-8")
+    root = code_only((SOURCE / "lib.rs").read_text(encoding="utf-8"))
     return set(re.findall(r"#\[cfg\(test\)\]\s*mod\s+(\w+)\s*;", root))
+
+
+def production_sources() -> list[tuple[Path, str]]:
+    """Every non-test source file of the crate, as code without comments,
+    literals or inline test modules."""
+    files = []
+    for file in sorted(SOURCE.rglob("*.rs")):
+        if not is_test_file(file):
+            files.append((file, strip_inline_tests(code_only(file.read_text(encoding="utf-8")))))
+    return files
 
 
 def scan() -> dict[str, set[str]]:
@@ -95,14 +174,13 @@ def scan() -> dict[str, set[str]]:
     features = {module_path(file)[0] for file in SOURCE.rglob("*.rs") if file.parent != SOURCE or file.name not in ROOT_FILES}
     features = {feature for feature in features if feature != "bin"} - excluded
     graph: dict[str, set[str]] = {feature: set() for feature in features}
-    for file in sorted(SOURCE.rglob("*.rs")):
-        if file.name in ROOT_FILES and file.parent == SOURCE or is_test_file(file):
+    for file, text in production_sources():
+        if file.name in ROOT_FILES and file.parent == SOURCE:
             continue
         here = module_path(file)
         if here[0] not in features:
             continue
         # A file's own module is `here`; `super` names its parent.
-        text = strip_inline_tests(STRING.sub('""', COMMENT.sub("", file.read_text(encoding="utf-8"))))
         for match in PATH.finditer(text):
             anchor, target = match.groups()
             if target == "{":
@@ -178,6 +256,15 @@ def check_graph() -> list[str]:
     return problems
 
 
+def check_storage() -> list[str]:
+    """The application never names SQLite; its stores own the connections."""
+    return [
+        f"{file.relative_to(ROOT).as_posix()}:{text.count(chr(10), 0, match.start()) + 1}: the application names SQLite; use the store's API"
+        for file, text in production_sources()
+        for match in SQLITE.finditer(text)
+    ]
+
+
 def check_pins() -> list[str]:
     problems = []
     lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
@@ -219,7 +306,7 @@ def main() -> None:
         for component in cycles(scan()):
             print(" ".join(component))
         return
-    problems = check_graph() + check_pins()
+    problems = check_graph() + check_storage() + check_pins()
     if problems:
         raise SystemExit("Architecture check failed\n" + "\n".join(problems))
 

@@ -7,7 +7,10 @@ dependencies and incremental state are warm), then changes one string
 literal in the named file, runs the command again under the clock and
 restores the file. Cargo's own `Finished` time and the units it compiled
 are recorded beside wall time. Test scenarios time compilation and
-execution separately. Runs are serial; close other builds first.
+execution separately. A run that executes tests must execute some: a focused
+test runs with `--exact` and must run exactly one, so a renamed or filtered
+test fails the measurement instead of timing nothing. Runs are serial;
+close other builds first.
 
 Update a scenario's file and needle when code moves, and record that in
 the comparison: the edit stays the same string in the same function.
@@ -36,13 +39,13 @@ SCENARIOS = {
         "crates/library/src/store/worker.rs", '"The library is busy. Try the action again."',
         [["cargo", "test", "--locked", "-p", "library-core", "--lib", "--no-run"],
          ["cargo", "test", "--locked", "-p", "library-core", "--lib",
-          "store::tests::identities_survive_rescans_sheet_edits_and_verified_moves"]],
+          "store::tests::identities_survive_rescans_sheet_edits_and_verified_moves", "--", "--exact"]],
     ),
     "audio_edit_focused_test": (
         "crates/audio/src/lib.rs", 'let busy = || anyhow::anyhow!("Playback controls are busy. Try the action again.")',
         [["cargo", "test", "--locked", "-p", "audio-core", "--lib", "--no-run"],
          ["cargo", "test", "--locked", "-p", "audio-core", "--lib",
-          "tests::seek_bursts_coalesce_without_crossing_transport_actions"]],
+          "tests::seek_bursts_coalesce_without_crossing_transport_actions", "--", "--exact"]],
     ),
     "ui_edit_release": (
         "src/workspace/panels/preparation.rs", '"Reading…"',
@@ -68,13 +71,25 @@ def run(command: list[str]) -> dict:
         raise SystemExit(f"{' '.join(command)} exited with {result.returncode}")
     finished = FINISHED.search(output)
     cargo = (int(finished.group(1) or 0) * 60 + float(finished.group(2))) if finished else None
+    passed = sum(int(n) for n in re.findall(r"test result: ok\. (\d+) passed", output))
+    if problem := unexpected_tests(command, passed):
+        raise SystemExit(f"{' '.join(command)}: {problem}")
     return {
         "command": " ".join(command),
         "wall_s": round(wall, 2),
         "cargo_finished_s": cargo,
         "compiled": re.findall(r"^\s+Compiling (\S+)", output, re.M),
-        "tests_passed": sum(int(n) for n in re.findall(r"test result: ok\. (\d+) passed", output)),
+        "tests_passed": passed,
     }
+
+
+def unexpected_tests(command: list[str], passed: int) -> str | None:
+    """Why `passed` is not what `command` intends, if it is not."""
+    if command[:2] != ["cargo", "test"] or "--no-run" in command:
+        return None
+    if "--exact" in command:
+        return None if passed == 1 else f"expected exactly one test, ran {passed}"
+    return None if passed else "ran no tests"
 
 
 def edit(path: Path, needle: str) -> bytes:
