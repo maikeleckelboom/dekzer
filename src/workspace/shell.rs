@@ -326,7 +326,7 @@ impl Shell {
         .detach();
         let volume = saved.volume.clamp(0., 1.);
         let catalog = cx.new(Catalog::new);
-        let listening = crate::app::profile::library_database().map(|path| {
+        let listening = crate::platform::profile::library_database().map(|path| {
             let (writer, updates) = library_core::listening::Writer::spawn(path);
             catalog.update(cx, |c, cx| c.watch_listening(updates, cx));
             writer

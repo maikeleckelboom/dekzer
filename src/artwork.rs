@@ -467,7 +467,7 @@ impl Thumbnail {
         let mut cache = match file {
             ThumbnailSource::External { .. }
             | ThumbnailSource::Pinned { .. }
-            | ThumbnailSource::GalleryPicture { .. } => crate::app::profile::directory()
+            | ThumbnailSource::GalleryPicture { .. } => crate::platform::profile::directory()
                 .and_then(|p| library_core::cache::Cache::open(&p.join("Cache")).ok()),
             _ => None,
         };
@@ -504,7 +504,7 @@ pub async fn for_track(
     if !active() {
         return info;
     }
-    let database = crate::app::profile::library_database();
+    let database = crate::platform::profile::library_database();
     let Some((plan, source)) = cover::playing_plan(track, database.as_deref(), &active) else {
         return info;
     };

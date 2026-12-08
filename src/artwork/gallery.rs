@@ -231,7 +231,8 @@ impl Gallery {
     /// from the same bounded observer and the profile's conventions. Without
     /// a catalog owner there are no saved edits and nothing can be saved.
     pub fn open_folder(scope: &Scope, active: &dyn Fn() -> bool) -> Result<Self> {
-        let rules = crate::app::profile::directory().map(|p| p.join("artwork-conventions.json"));
+        let rules =
+            crate::platform::profile::directory().map(|p| p.join("artwork-conventions.json"));
         let rules = policy(rules.as_deref())?;
         let manifest = artwork::inventory(scope, &rules, Budget::default(), active);
         ensure!(active(), "Gallery request canceled");

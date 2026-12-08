@@ -1,3 +1,4 @@
+use crate::platform::system::NowPlaying;
 use crate::{
     analysis::{Analysis, Shape, Update},
     artwork,
@@ -248,15 +249,6 @@ fn artwork_items(menu: PopupMenu, player: &Entity<Player>) -> PopupMenu {
     };
     menu.item(PopupMenuItem::new("Show in Artwork Panel").on_click(show(false)))
         .item(PopupMenuItem::new("Show Artwork in Full Window").on_click(show(true)))
-}
-
-/// What the system media overlay and the tray describe.
-#[derive(Clone, Default, PartialEq)]
-pub struct NowPlaying {
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub cover: Option<Arc<Vec<u8>>>,
 }
 
 pub struct Player {

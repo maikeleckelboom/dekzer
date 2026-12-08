@@ -395,7 +395,7 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::open(crate::app::profile::library_database(), cx)
+        Self::open(crate::platform::profile::library_database(), cx)
     }
 
     /// The rebuildable cache beside the library, if the library has a location.

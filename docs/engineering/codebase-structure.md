@@ -192,8 +192,9 @@ as cycles are removed. Crate boundaries remain the stronger guarantee.
 `app` is the only module that knows every feature: the initialization list,
 the typed workspace file composed of each feature's saved state, the undo
 history, the default keymap, window lifecycle and the
-[shutdown order](mechanisms.md#shutdown-order). Deep modules receive the
-profile directory as a value instead of looking it up.
+[shutdown order](mechanisms.md#shutdown-order). Where the profile lives is a
+platform fact (`platform::profile`); the engine crates receive the profile
+directory as a value instead of looking it up.
 
 ## Extraction policy
 

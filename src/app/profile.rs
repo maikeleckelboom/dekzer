@@ -144,28 +144,9 @@ impl Profile {
 }
 
 pub fn location() -> Option<PathBuf> {
-    directory().map(|p| p.join("workspace-v1.json"))
+    crate::platform::profile::directory().map(|p| p.join("workspace-v1.json"))
 }
 
-/// The library database of this profile.
-pub fn library_database() -> Option<PathBuf> {
-    directory().map(|p| library_core::store::Store::in_profile(&p))
-}
-
-/// The profile directory: `DEKZER_PROFILE_DIR`, or Dekzer's folder in local
-/// application data.
-pub fn directory() -> Option<PathBuf> {
-    std::env::var_os("DEKZER_PROFILE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            // Tests can opt into a fixture profile. They must never use the
-            // installed application's state or rebuildable cache by default.
-            if cfg!(test) {
-                return None;
-            }
-            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Dekzer"))
-        })
-}
 /// Preserve an unreadable snapshot before starting a fresh workspace.
 pub fn restore(p: &Path) -> anyhow::Result<(Profile, Option<String>)> {
     match fs::read(p) {

@@ -4,8 +4,8 @@
 //! Both drive the same transport as the window, through the application, so
 //! there is one playback state. The tray lives on a hidden window owned by the
 //! interface thread; GPUI's message loop dispatches its messages.
-use crate::playback::player::NowPlaying;
 use audio_core::Status;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemEvent {
@@ -18,6 +18,15 @@ pub enum SystemEvent {
     Next,
     ShowQueue,
     Quit,
+}
+
+/// What the system media overlay and the tray describe.
+#[derive(Clone, Default, PartialEq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover: Option<Arc<Vec<u8>>>,
 }
 
 pub use imp::*;
