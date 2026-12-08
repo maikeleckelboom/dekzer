@@ -150,7 +150,8 @@ permanent runtime and the production CLI.
 - It stages each store with SQLite's backup API and checks integrity and
   foreign keys, normalizes the staging copies by the recorded rules (the
   digest of an image that had none, workspace cover choices not yet
-  adopted, the `dekzer.locations` panel key), creates the new stores
+  adopted, the `dekzer.locations` panel key, analysis jobs failed for
+  storage without a recorded denial), creates the new stores
   through their chains, copies rows by shared columns, lets the new
   triggers rebuild derived projections and requires them to equal the
   historical ones, and compares the canonical views before and after.
