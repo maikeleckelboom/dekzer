@@ -173,6 +173,78 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
 }
 
 #[test]
+fn disc_labels_follow_verified_role_corrections() -> Result<()> {
+    use crate::artwork::cover::{View, album_plan};
+
+    let temp = tempfile::tempdir()?;
+    let edition = temp.path().join("Edition");
+    fs::create_dir_all(edition.join("Covers"))?;
+    for number in 1..=2 {
+        let disc = edition.join(format!("CD{number}"));
+        fs::create_dir(&disc)?;
+        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100);
+        fs::write(
+            disc.join("disc.cue"),
+            format!(
+                "TITLE \"Volume (CD{number})\"
+FILE \"disc.wav\" WAVE
+TRACK 01 AUDIO
+ INDEX 01 00:00:00
+"
+            ),
+        )?;
+    }
+    let printed = Path::new("Covers").join("cd1.png");
+    let picture = Path::new("CD1").join("Picture.png");
+    fs::write(edition.join(&printed), png(70))?;
+    fs::write(edition.join(&picture), png(150))?;
+    let db = temp.path().join("library.sqlite3");
+    let mut store = Store::open(&db)?;
+    let root = store.add_root(&edition)?;
+    index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    let first = store.albums(Some(root), "")?[0].id;
+    let label = || -> Result<Option<u8>> {
+        let plan = album_plan(&store, &db, first, View::Disc, 0, &|| true)?;
+        Ok(plan.label.and_then(|source| {
+            Some(
+                source
+                    .render(128, &|| true, None)?
+                    .to_rgb8()
+                    .get_pixel(0, 0)[0],
+            )
+        }))
+    };
+    let commit = |path: &Path, role| -> Result<()> {
+        let gallery = Gallery::open(&db, first, OwnerKind::Disc, &|| true)?;
+        let digest = gallery.edit_digest(path, &|| true)?;
+        gallery
+            .commit(
+                &EditRequest {
+                    binding: gallery.binding.clone().unwrap(),
+                    change: Change::SetRole {
+                        path: path.into(),
+                        digest,
+                        role,
+                    },
+                },
+                &|| true,
+            )
+            .map(|_| ())
+    };
+    assert_eq!(label()?, Some(70));
+    // A verified correction takes the role from the conventional label…
+    commit(&printed, Role::Proof)?;
+    assert_eq!(label()?, None);
+    // …and gives it to the picture the owner names, shown from its pin.
+    commit(&picture, Role::DiscLabel)?;
+    assert_eq!(label()?, Some(150));
+    // A changed image no longer carries its verified role.
+    fs::write(edition.join(&picture), png(200))?;
+    assert_eq!(label()?, None);
+    Ok(())
+}
+
+#[test]
 fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let album = temp.path().join("Album");

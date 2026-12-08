@@ -131,7 +131,7 @@ pub struct Manifest {
 impl Manifest {
     /// Auto selection requires complete coverage and an unambiguous owner front.
     pub fn front(&self, owner: &Owner) -> Option<&Candidate> {
-        self.front_with(owner, |a| Some(&a.role))
+        self.role_with(owner, &Role::FrontCover, |a| Some(&a.role))
     }
 
     /// A disc's own label picture, under the same rules as its front.
@@ -139,13 +139,15 @@ impl Manifest {
         self.unique(owner, &Role::DiscLabel, |a| Some(&a.role))
     }
 
-    /// Resolve a front after applying this owner's verified role corrections.
-    pub fn front_with<'a>(
+    /// The one image of `owner` in the `wanted` role after applying this
+    /// owner's verified role corrections, if exactly one.
+    pub fn role_with<'a>(
         &'a self,
         owner: &Owner,
+        wanted: &Role,
         role: impl Fn(&'a Candidate) -> Option<&'a Role>,
     ) -> Option<&'a Candidate> {
-        self.unique(owner, &Role::FrontCover, role)
+        self.unique(owner, wanted, role)
     }
 
     /// The one image of `owner` in the `wanted` role, if exactly one.
