@@ -6,6 +6,7 @@ use super::{
 use crate::table::Field;
 use library_core::library::Track;
 use library_core::store::{Mark, Scope, Store, Ticket, index_root};
+use library_core::testing::rusqlite;
 use std::{
     collections::HashMap,
     fs,

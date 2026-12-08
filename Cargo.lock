@@ -1322,7 +1322,6 @@ dependencies = [
  "realfft",
  "release-structure",
  "rtrb",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",

@@ -1,4 +1,5 @@
 use super::*;
+use library_core::testing::rusqlite;
 use std::{cell::RefCell, env, path::PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]

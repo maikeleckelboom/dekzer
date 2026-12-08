@@ -139,6 +139,7 @@ impl Publications {
 mod tests {
     use super::*;
     use crate::artwork::identity::{Symbol, default_identity};
+    use library_core::testing::rusqlite;
 
     #[test]
     fn reset_reconciles_an_image_committed_before_its_acknowledgement() -> anyhow::Result<()> {

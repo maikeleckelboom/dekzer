@@ -143,7 +143,6 @@ raw-window-handle.workspace = true
 realfft.workspace = true
 release-structure.workspace = true
 rtrb.workspace = true
-rusqlite = { workspace = true, features = ["bundled", "hooks"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 sha2.workspace = true

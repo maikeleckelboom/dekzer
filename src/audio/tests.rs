@@ -3,6 +3,7 @@ use kira::Frame;
 use kira::backend::{Backend, Renderer};
 use library_core::library::DiscTrack;
 use library_core::playback_reader::disc_frame;
+use library_core::testing::rusqlite;
 use std::time::Instant;
 
 struct Capture(Option<Renderer>);

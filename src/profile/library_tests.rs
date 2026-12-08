@@ -1,6 +1,6 @@
 //! A workspace restored beside the library, cache and analysis databases.
 
-use library_core::library::Track;
+use library_core::{library::Track, testing::rusqlite};
 use media_core::fixtures::stereo_wav as fixture;
 use std::{fs, sync::Arc};
 
