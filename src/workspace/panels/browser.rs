@@ -6,10 +6,11 @@
 //! catalog, the player and the Files tree are shared.
 use super::{Panel, PanelContent, PanelType, Router, Services, header::HeaderContext};
 use crate::{
-    browse::browser::{Browser, Location, Route, SavedVisit, SequenceKind, music_home},
+    browse::browser::{Browser, Route, SavedVisit, SequenceKind, music_home},
     browse::collection::{ReleaseLayout, ViewMode, ViewPrefs},
     browse::location::LocationBar,
     browse::table::{Layouts, queue_targets},
+    catalog::Location,
     playback::player::Player,
     ui::theme::{materials, size},
 };
@@ -1894,8 +1895,8 @@ fn focus_outline(focused: bool, m: &crate::ui::theme::Materials) -> Option<Div> 
 #[cfg(test)]
 mod tests {
     use super::{ADDRESS_MIN, BrowserState, PICKER_MIN, ToolbarLayout, ViewMode, px};
-    use crate::browse::browser::Location;
     use crate::browse::browser::{Route, SavedVisit};
+    use crate::catalog::Location;
     use crate::ui::theme::Density;
     use std::path::PathBuf;
 

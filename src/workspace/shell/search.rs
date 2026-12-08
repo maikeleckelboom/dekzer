@@ -1,7 +1,7 @@
 //! A transient library search session. Its only effects on the workspace
 //! come from an explicit open or play action.
 use super::*;
-use crate::browse::browser::Location;
+use crate::catalog::Location;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use library_core::store::{
     Ticket,

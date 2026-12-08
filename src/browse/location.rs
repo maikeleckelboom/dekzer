@@ -2,7 +2,8 @@
 mod breadcrumb;
 
 use crate::{
-    browse::browser::{Browser, Location, Reveal},
+    browse::browser::{Browser, Reveal},
+    catalog::Location,
     ui::theme::materials,
 };
 use breadcrumb::Breadcrumbs;
@@ -377,7 +378,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     #[test]
     fn only_physical_folder_views_offer_an_address() {
-        use crate::{browse::browser::Location, browse::collection::Page};
+        use crate::{browse::collection::Page, catalog::Location};
         use library_core::library::DiscId;
         let folder = Location::Folder(PathBuf::from(r"C:\Albums"));
         let page = Page::Disc(DiscId::Cue(PathBuf::from(r"C:\Albums\Disc.cue")));

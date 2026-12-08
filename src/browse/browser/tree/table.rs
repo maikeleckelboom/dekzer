@@ -3,9 +3,9 @@ use crate::playback::playback_indicator::{
     AncestorPlayback, ICON_SLOT, Playback, PlaybackOwner, icon_slot,
 };
 use crate::{
+    browse::router::Router,
     browse::table::{ColumnInteraction, Layout, TableColumns, stable_element_key},
     ui::theme::materials,
-    workspace::panels::Router,
 };
 use crate::{ui::disclosure::Disclosure, workspace::panels::nav::INDENT};
 use gpui_kit::{

@@ -1,9 +1,9 @@
 use super::{Arrival, Browser, Location, Route, ViewChanged};
 use crate::{
     browse::collection::{Disc, Discs, Page, Release, Shelf, ViewMode, tree_releases},
+    browse::router::Destination,
     browse::table::{Field, RowKey, Viewport, play_library, reselect},
     catalog::{Catalog, ListeningList},
-    workspace::panels::Destination,
 };
 use audio_core::Command;
 use gpui_kit::{

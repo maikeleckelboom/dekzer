@@ -94,7 +94,7 @@ pub(crate) trait TableColumns: TableDelegate {
         &self,
         cx: &App,
     ) -> Option<(
-        crate::browse::browser::Location,
+        crate::catalog::Location,
         Option<crate::browse::collection::Page>,
     )> {
         let browser = self.browser()?.upgrade()?;

@@ -5,13 +5,15 @@
 //! collection: it is indexed where it is, never moved or copied. Tracks
 //! dropped on a playlist are added to it as new entries.
 use super::{
-    Destination, PanelContent, PanelType, Router, Services,
+    PanelContent, PanelType, Services,
     nav::{ART, DraggedFolder, EDGE, GROUP_GAP, identity_row, nav_row, section_row},
 };
+use crate::browse::router::{Destination, Router};
 use crate::{
     artwork::identity::{self, Editor},
-    browse::browser::{Location, ViewChanged},
+    browse::browser::ViewChanged,
     browse::table::{playlist_target, queue_targets},
+    catalog::Location,
     catalog::{Catalog, CatalogEvent, PlaylistSource, Targets},
     playback::player::Player,
     ui::theme::materials,

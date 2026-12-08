@@ -198,8 +198,8 @@ pub enum ShelfLink {
     Playlist(PlaylistId),
 }
 impl ShelfLink {
-    pub fn location(self) -> crate::browse::browser::Location {
-        use crate::browse::browser::Location;
+    pub fn location(self) -> crate::catalog::Location {
+        use crate::catalog::Location;
         match self {
             Self::Collection(id) => Location::Library(Some(id)),
             Self::Playlist(id) => Location::Playlist(id),
@@ -224,10 +224,10 @@ impl Shelf {
     }
 
     /// Where activating the row goes, for rows that name another destination.
-    pub fn destination(&self) -> Option<crate::browse::browser::Location> {
+    pub fn destination(&self) -> Option<crate::catalog::Location> {
         match self {
             Self::Link(link, _) => Some(link.location()),
-            Self::Artist(artist) => Some(crate::browse::browser::Location::Artist {
+            Self::Artist(artist) => Some(crate::catalog::Location::Artist {
                 id: artist.id,
                 name: artist.name.clone(),
             }),
@@ -269,7 +269,7 @@ pub struct Discs {
     /// Where the commands of the rows' menus go.
     pub browser: Option<WeakEntity<crate::browse::browser::Browser>>,
     /// Opens a row's destination in another browser.
-    pub router: Option<Entity<crate::workspace::panels::Router>>,
+    pub router: Option<Entity<crate::browse::router::Router>>,
     pub tracks: Option<WeakEntity<TableState<crate::browse::table::MusicTable>>>,
 }
 impl Discs {
@@ -1537,7 +1537,7 @@ impl TableDelegate for Discs {
                     ),
                 );
                 let menu = match &self.router {
-                    Some(router) => crate::workspace::panels::Destination::View(location)
+                    Some(router) => crate::browse::router::Destination::View(location)
                         .open_in_new_tab(menu, router.clone()),
                     None => menu,
                 };

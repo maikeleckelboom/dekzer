@@ -20,14 +20,14 @@ pub(crate) mod skin;
 use crate::{
     artwork::identity::{Identities, IdentityEvent},
     browse::browser::{Browser, Reveal},
+    browse::router::{Destination, Router, RouterEvent, Template},
     browse::table::Layouts,
     catalog::{Catalog, CatalogEvent, Targets},
     platform::system::{System, SystemEvent},
     playback::player::{Player, PlayerEvent},
     ui::theme::materials,
     workspace::panels::{
-        self, Destination, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType,
-        Router, RouterEvent, Services, Template,
+        self, InstanceId, Instances, Panel, PanelRecord, PanelRequest, PanelType, Services,
         browser::{BrowserPane, BrowserState},
         files::{Files, FilesChanged},
     },
@@ -789,9 +789,9 @@ impl Shell {
             match e {
                 ViewerEvent::Close => {}
                 ViewerEvent::ShowInPanel(pin) => s.show_artwork(pin.clone(), w, cx),
-                ViewerEvent::Browse(location) => panels::Router::open(
+                ViewerEvent::Browse(location) => Router::open(
                     &s.services.router,
-                    panels::Destination::View(location.clone()),
+                    Destination::View(location.clone()),
                     false,
                     w,
                     cx,

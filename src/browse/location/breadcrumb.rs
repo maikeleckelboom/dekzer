@@ -1,8 +1,9 @@
 //! The Music Browser's compact location trail and keyboard-operated menus.
 use super::ActivateLocationControl;
 use crate::{
-    browse::browser::{BreadcrumbChoice, BreadcrumbChoices, Browser, Location, Route, ViewChanged},
+    browse::browser::{BreadcrumbChoice, BreadcrumbChoices, Browser, Route, ViewChanged},
     catalog::CatalogEvent,
+    catalog::Location,
     ui::theme::{Materials, materials},
 };
 use gpui_kit::{

@@ -2246,7 +2246,7 @@ impl MusicTable {
                     return label.into_any_element();
                 };
                 let browser = self.browser.clone();
-                let target = crate::browse::browser::Location::Artist {
+                let target = crate::catalog::Location::Artist {
                     id,
                     name: name.to_owned(),
                 };

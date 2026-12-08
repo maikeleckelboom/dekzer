@@ -10,7 +10,7 @@ use crate::{
         ContextKind, Field, Grouping, Layouts, MusicTable, RowKey, Sections, reselect,
         scroll_to_top, set_rows_in_place,
     },
-    catalog::{Catalog, CatalogEvent},
+    catalog::{Catalog, CatalogEvent, Location},
     playback::player::{Player, PlayerEvent},
 };
 pub(crate) use breadcrumb::{BreadcrumbChoice, BreadcrumbChoices};
@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 use library_core::discovery::Scanner;
 use library_core::library::{self, DiscId, Track, TrackList};
-use library_core::store::{PlaylistId, RootId, Scope, Term, Ticket};
+use library_core::store::{RootId, Scope, Term, Ticket};
 pub use navigation::continue_cd;
 use navigation::{Arrival, History, Pending};
 pub(crate) use navigation::{Route, SavedVisit};
@@ -45,96 +45,27 @@ const OPENING_NOTICE: Duration = Duration::from_millis(250);
 
 const HISTORY: usize = 100;
 
-/// What the Recordings panel shows: a folder on disk, read as it is, or a
-/// view of the persistent library.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Location {
-    Folder(PathBuf),
-    /// One registered collection, or all of them.
-    Library(Option<RootId>),
-    Album {
-        root: Option<RootId>,
-        id: library_core::store::AlbumId,
-        title: String,
-    },
-    /// Every disc of an indexed release, identified by its first disc.
-    Release {
-        root: Option<RootId>,
-        id: library_core::store::AlbumId,
-        title: String,
-    },
-    Liked,
-    RecentlyPlayed,
-    Playlist(PlaylistId),
-    Collections,
-    Playlists,
-    /// Every artist of the library.
-    Artists,
-    /// One artist: the tracks it performs and the releases it appears on.
-    Artist {
-        id: library_core::store::ArtistId,
-        name: String,
-    },
-    Artwork {
-        root: Option<RootId>,
-        release: Option<(library_core::store::AlbumId, String)>,
-    },
-    /// Every release of the library.
-    Releases,
+/// How `location` can be shown, its default first. What a destination holds
+/// and how it is shown are separate: Releases always lists releases, while a
+/// collection or an artist can be shown as tracks or as releases, and only
+/// folders and collections as a tree.
+pub fn presentations(location: &Location) -> &'static [ViewMode] {
+    match location {
+        Location::Folder(_) | Location::Library(_) => {
+            &[ViewMode::Tracks, ViewMode::Albums, ViewMode::Tree]
+        }
+        Location::Artist { .. } => &[ViewMode::Tracks, ViewMode::Albums],
+        Location::Releases => &[ViewMode::Albums],
+        _ => &[],
+    }
 }
-impl Location {
-    pub fn artwork() -> Self {
-        Self::Artwork {
-            root: None,
-            release: None,
-        }
-    }
-    pub fn is_folder(&self) -> bool {
-        matches!(self, Self::Folder(_))
-    }
-    /// A list of other destinations rather than of music.
-    pub fn is_directory(&self) -> bool {
-        matches!(self, Self::Collections | Self::Playlists | Self::Artists)
-    }
-    /// How this destination can be shown, its default first. What a
-    /// destination holds and how it is shown are separate: Releases always
-    /// lists releases, while a collection or an artist can be shown as
-    /// tracks or as releases, and only folders and collections as a tree.
-    pub fn presentations(&self) -> &'static [ViewMode] {
-        match self {
-            Self::Folder(_) | Self::Library(_) => {
-                &[ViewMode::Tracks, ViewMode::Albums, ViewMode::Tree]
-            }
-            Self::Artist { .. } => &[ViewMode::Tracks, ViewMode::Albums],
-            Self::Releases => &[ViewMode::Albums],
-            _ => &[],
-        }
-    }
-    fn presentation(&self, mode: ViewMode) -> Option<ViewMode> {
-        let choices = self.presentations();
-        choices
-            .contains(&mode)
-            .then_some(mode)
-            .or_else(|| choices.first().copied())
-    }
-    fn unavailable(&self, catalog: &Catalog) -> Option<&'static str> {
-        if !catalog.loaded {
-            return None;
-        }
-        match *self {
-            Self::Library(Some(r))
-            | Self::Album { root: Some(r), .. }
-            | Self::Release { root: Some(r), .. }
-                if catalog.collection(r).is_none() =>
-            {
-                Some("This collection is no longer in the Library.")
-            }
-            Self::Playlist(p) if catalog.playlist(p).is_none() => {
-                Some("This playlist was removed.")
-            }
-            _ => None,
-        }
-    }
+
+fn presentation(location: &Location, mode: ViewMode) -> Option<ViewMode> {
+    let choices = presentations(location);
+    choices
+        .contains(&mode)
+        .then_some(mode)
+        .or_else(|| choices.first().copied())
 }
 
 /// What to do with a file once its folder is open.
@@ -219,7 +150,7 @@ pub struct Browser {
     /// The dock panel showing this browser, whose commands its header offers.
     pub pane: Option<WeakEntity<crate::workspace::panels::Panel>>,
     /// Where the browser asks for other panels, such as an Artwork panel.
-    pub(crate) router: Option<Entity<crate::workspace::panels::Router>>,
+    pub(crate) router: Option<Entity<crate::browse::router::Router>>,
     /// The page's artwork, shown in place of its tracks.
     pub(crate) artwork: Option<Artwork>,
     pub(crate) visual_library: Option<Entity<artwork_library::ArtworkLibrary>>,
@@ -700,7 +631,7 @@ impl Browser {
         if self.page.is_some() {
             return &[];
         }
-        self.location.presentations()
+        presentations(&self.location)
     }
     /// Whether the destination offers a choice of presentation.
     pub fn has_presentations(&self) -> bool {
@@ -711,7 +642,7 @@ impl Browser {
     pub fn presentation(&self) -> Option<ViewMode> {
         self.page
             .is_none()
-            .then(|| self.location.presentation(self.prefs.mode))
+            .then(|| presentation(&self.location, self.prefs.mode))
             .flatten()
     }
 
@@ -761,10 +692,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::workspace::panels::{
-            RouterEvent,
-            artwork::{ArtworkViewer, Chrome, ViewerEvent},
-        };
+        use crate::browse::router::RouterEvent;
+        use crate::workspace::panels::artwork::{ArtworkViewer, Chrome, ViewerEvent};
         let catalog = self.catalog.clone();
         let viewer = cx.new(|cx| ArtworkViewer::new(Chrome::Browser, &catalog, cx));
         let events = cx.subscribe_in(&viewer, window, |b: &mut Self, _, e, window, cx| match e {

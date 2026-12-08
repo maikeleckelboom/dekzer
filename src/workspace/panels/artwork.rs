@@ -71,9 +71,9 @@ impl ArtworkPanel {
                 &viewer,
                 window,
                 move |panel: &mut Self, _, e: &ViewerEvent, w, cx| match e {
-                    ViewerEvent::Browse(location) => super::Router::open(
+                    ViewerEvent::Browse(location) => crate::browse::router::Router::open(
                         &router,
-                        super::Destination::View(location.clone()),
+                        crate::browse::router::Destination::View(location.clone()),
                         false,
                         w,
                         cx,

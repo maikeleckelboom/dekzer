@@ -1,7 +1,7 @@
 //! Per-browser navigation routes, history, and view restoration.
 use super::*;
+use crate::browse::router::{Router, RouterEvent};
 use crate::browse::table::{Selection, Viewport};
-use crate::workspace::panels::{Router, RouterEvent};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -954,7 +954,7 @@ impl Browser {
             )
         });
         let location = &visit.route.location;
-        let presentation = location.presentation(self.prefs.mode);
+        let presentation = presentation(location, self.prefs.mode);
         if self.page.is_none() {
             if location.is_directory() || presentation == Some(ViewMode::Albums) {
                 self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
@@ -2000,11 +2000,12 @@ pub fn continue_cd(
 #[cfg(test)]
 mod tests {
     use super::{
-        Arrival, DiscId, Field, HISTORY, History, Location, Membership, Page, PathBuf, PlaylistId,
-        Route, RowKey, SavedVisit, ShelfLink,
+        Arrival, DiscId, Field, HISTORY, History, Location, Membership, Page, PathBuf, Route,
+        RowKey, SavedVisit, ShelfLink,
     };
     use crate::browse::collection::ViewMode;
     use library_core::library::DiscTrack;
+    use library_core::store::PlaylistId;
 
     #[test]
     fn playing_release_uses_only_verified_disc_groups() {

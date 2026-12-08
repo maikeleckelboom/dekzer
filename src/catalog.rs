@@ -5,6 +5,9 @@
 //! shortcuts, the rating and like cells, the sidebar) calls these commands,
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
+mod location;
+pub use location::Location;
+
 use audio_core::queue::Selection;
 use gpui_kit::{prelude::*, *};
 use library_core::cache::Cache;

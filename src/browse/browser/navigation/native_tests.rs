@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::panels::Template;
+use crate::browse::router::Template;
 use std::{cell::Cell, rc::Rc};
 
 type RevealResult = anyhow::Result<Option<Arc<Track>>>;

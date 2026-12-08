@@ -6,9 +6,10 @@
 //! [`Files`]: closing the panel forgets nothing, and the tree follows
 //! the active Music Browser whether or not the panel is shown.
 use super::{
-    Destination, PanelContent, PanelType, Router, Services,
+    PanelContent, PanelType, Services,
     nav::{DraggedFolder, INDENT},
 };
+use crate::browse::router::{Destination, Router, RouterEvent};
 use crate::ui::disclosure::{Disclosure, VirtualFocus};
 
 use crate::{
@@ -311,9 +312,7 @@ impl FilesPanel {
             && b.read(cx).location.is_folder()
             && !b.read(cx).is_page()
         {
-            router.update(cx, |_, cx| {
-                cx.emit(super::RouterEvent::Reveal(b.entity_id()))
-            });
+            router.update(cx, |_, cx| cx.emit(RouterEvent::Reveal(b.entity_id())));
         } else {
             let destination = Destination::Folder {
                 path,
