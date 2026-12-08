@@ -30,7 +30,6 @@ mod location;
 #[cfg(test)]
 mod media_bench;
 mod musical_analysis;
-mod ordered_result;
 mod overview;
 mod panels;
 mod places;

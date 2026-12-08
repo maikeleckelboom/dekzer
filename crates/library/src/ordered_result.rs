@@ -1,23 +1,23 @@
 //! Disk-backed ranks for large browser result sets. A writer belongs to one
 //! request. Readers use immutable, indexed ranges after publication.
-use library_core::store::Ticket;
+use crate::store::Ticket;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 use std::sync::Arc;
 use tempfile::TempPath;
 
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     file: TempPath,
-    pub(crate) len: usize,
+    pub len: usize,
 }
 
-pub(crate) struct Writer {
+pub struct Writer {
     db: Connection,
     file: TempPath,
 }
 
 impl Writer {
-    pub(crate) fn new() -> anyhow::Result<Self> {
+    pub fn new() -> anyhow::Result<Self> {
         let file = tempfile::NamedTempFile::new()?.into_temp_path();
         let db = Connection::open(&file)?;
         db.execute_batch(
@@ -32,7 +32,7 @@ impl Writer {
         Ok(Self { db, file })
     }
 
-    pub(crate) fn append<T: Serialize, K: Serialize>(
+    pub fn append<T: Serialize, K: Serialize>(
         &self,
         key: &K,
         value: &T,
@@ -52,7 +52,7 @@ impl Writer {
         Ok(())
     }
 
-    pub(crate) fn finish(
+    pub fn finish(
         mut self,
         descending: bool,
         ticket: Ticket,
@@ -85,7 +85,7 @@ impl Snapshot {
         )?)
     }
 
-    pub(crate) fn position(&self, id: &impl Serialize) -> anyhow::Result<Option<usize>> {
+    pub fn position(&self, id: &impl Serialize) -> anyhow::Result<Option<usize>> {
         Ok(self
             .open()?
             .query_row(
@@ -98,7 +98,7 @@ impl Snapshot {
             .transpose()?)
     }
 
-    pub(crate) fn rows<T: serde::de::DeserializeOwned>(
+    pub fn rows<T: serde::de::DeserializeOwned>(
         &self,
         offset: usize,
         limit: usize,

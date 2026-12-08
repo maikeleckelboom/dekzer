@@ -6,6 +6,7 @@ pub mod cue;
 pub mod discovery;
 pub mod library;
 pub mod listening;
+pub mod ordered_result;
 pub mod playback_reader;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]

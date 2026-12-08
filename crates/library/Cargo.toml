@@ -8,7 +8,7 @@ description = "Dekzer's library: Tracks, folder reading, the library store, its 
 [features]
 qualification = ["diagnostics/qualification"]
 # Fixtures and constructors for tests in the application.
-test-support = ["dep:tempfile", "media-core/test-fixtures"]
+test-support = ["media-core/test-fixtures"]
 
 [lints]
 workspace = true
@@ -27,7 +27,7 @@ release-structure.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "hooks"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
