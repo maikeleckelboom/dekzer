@@ -264,12 +264,12 @@ fn the_schema_keeps_identities_on_live_images() {
     store
         .db
         .execute_batch(
-            "INSERT INTO images(id, file, digest) VALUES(2, 'abd-2.png', 'abd');
+            "INSERT INTO images(id, file, digest) VALUES(2, 'def-2.png', 'def');
              UPDATE images SET reclaimed = 1 WHERE id = 2;",
         )
         .unwrap();
-    refused("INSERT INTO identities VALUES(0, 2, '{}', 'abd-2.png')");
-    refused("UPDATE identities SET image = 'abd-2.png' WHERE kind = 0 AND subject = 1");
+    refused("INSERT INTO identities VALUES(0, 2, '{}', 'def-2.png')");
+    refused("UPDATE identities SET image = 'def-2.png' WHERE kind = 0 AND subject = 1");
     refused("UPDATE images SET reclaimed = 0 WHERE id = 2");
     // Nor does an identity name an unregistered image, an unknown kind, or
     // hold anything but JSON.
