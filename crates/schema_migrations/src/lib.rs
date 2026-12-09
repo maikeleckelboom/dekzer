@@ -15,7 +15,11 @@
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, path::Path};
+use std::{
+    fmt::Write as _,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub mod view;
 
@@ -147,7 +151,7 @@ impl Schema {
             state => bail!(self.refusal(state)),
         }
         let mut db = Connection::open(path)?;
-        let journal: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        let journal = write_ahead_logging(&db)?;
         ensure!(
             journal == "wal",
             "The {} store needs write-ahead logging",
@@ -296,6 +300,29 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(text, "{byte:02x}");
     }
     text
+}
+
+/// How long opening a store waits for concurrent connections, like the
+/// busy timeout that `rusqlite` gives every connection.
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Switches a connection to write-ahead logging and returns the resulting
+/// mode. While several connections create one store, a switch can find
+/// another connection mid-switch. SQLite then answers `SQLITE_BUSY` at once,
+/// without its busy handler, because the waiting connection already holds a
+/// shared lock. The switch is retried until [`SWITCH_TIMEOUT`].
+fn write_ahead_logging(db: &Connection) -> Result<String> {
+    let deadline = Instant::now() + SWITCH_TIMEOUT;
+    loop {
+        match db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)) {
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            result => return Ok(result?),
+        }
+    }
 }
 
 #[cfg(test)]

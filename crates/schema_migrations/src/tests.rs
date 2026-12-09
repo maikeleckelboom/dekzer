@@ -221,6 +221,27 @@ fn concurrent_creation_applies_each_migration_once() {
     assert_eq!(history(&open(&path)).len(), 2);
 }
 
+/// Connections that open a new file at once all switch it to write-ahead
+/// logging. Before the switch was retried, most rounds lost a connection
+/// to an immediate `SQLITE_BUSY`.
+#[test]
+fn concurrent_file_opens_create_one_store() {
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite3");
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    schema(&[FIRST, SECOND]).open_file(&path, "test").unwrap()
+                });
+            }
+        });
+        assert_eq!(history(&open(&path)).len(), 2);
+    }
+}
+
 #[test]
 fn migrations_must_be_numbered_from_one() {
     const GAP: Migration = Migration {

@@ -364,12 +364,15 @@ A store this build cannot open, whether older, newer, foreign or from
 before the clean baseline, is refused without writing to it. An empty store
 runs its migration chain, each migration inside one `BEGIN IMMEDIATE`
 transaction that rechecks the version, so concurrent first opens create it
-once. The catalog, listening and identity connections all open the library
-store through the same chain.
+once. The switch to write-ahead logging comes first and is retried while
+another connection holds the file mid-switch, because SQLite refuses that
+case without waiting. The catalog, listening and identity connections all
+open the library store through the same chain.
 
 **Evidence:** `refusals_leave_the_file_unchanged`,
 `other_stores_are_refused_without_changing_them`,
-`other_schemas_are_refused_unchanged` and
+`other_schemas_are_refused_unchanged`,
+`concurrent_file_opens_create_one_store` and
 `concurrent_catalog_and_history_startup_creates_the_current_schema_once`.
 
 ## Session locks
