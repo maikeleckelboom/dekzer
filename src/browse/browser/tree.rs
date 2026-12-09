@@ -256,7 +256,7 @@ impl Node {
             }
             Item::Disc { disc, folder } => {
                 if let Some(id) = disc.id.indexed() {
-                    Destination::View(Location::Album {
+                    Destination::View(Location::Disc {
                         root: disc.root,
                         id,
                         title: disc.title.clone(),

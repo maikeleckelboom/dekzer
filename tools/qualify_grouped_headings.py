@@ -95,7 +95,7 @@ def journey(exe, test_exe, output):
     finally:
         close(app)
     current = browser_states(workspace)[1]["current"]
-    assert current["location"]["Album"]["id"] == cd1, current
+    assert current["location"]["Disc"]["id"] == cd1, current
     results["release_down_enter_cd1"] = True
     app = launch(exe, profile)
     try:

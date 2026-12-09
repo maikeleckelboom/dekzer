@@ -669,7 +669,7 @@ impl LibraryPanel {
                     location,
                     Some(
                         Location::Library(None)
-                            | Location::Album { root: None, .. }
+                            | Location::Disc { root: None, .. }
                             | Location::Release { root: None, .. }
                     )
                 ),
@@ -745,7 +745,7 @@ impl LibraryPanel {
             let selected = match location {
                 Some(
                     Location::Library(Some(r))
-                    | Location::Album { root: Some(r), .. }
+                    | Location::Disc { root: Some(r), .. }
                     | Location::Release { root: Some(r), .. },
                 ) => r == id,
                 _ => false,

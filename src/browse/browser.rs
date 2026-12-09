@@ -659,7 +659,7 @@ impl Browser {
             Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
             Location::Artist { id, .. } => Scope::Artist(*id),
             Location::Library(root) => Scope::Library(*root),
-            Location::Album { id, .. } => Scope::Disc(*id),
+            Location::Disc { id, .. } => Scope::Disc(*id),
             Location::Release { id, .. } => Scope::Release(*id),
             Location::Liked => Scope::Liked,
             Location::RecentlyPlayed => Scope::RecentlyPlayed,
@@ -670,7 +670,7 @@ impl Browser {
     fn library_root(&self) -> Option<RootId> {
         match self.location {
             Location::Library(root)
-            | Location::Album { root, .. }
+            | Location::Disc { root, .. }
             | Location::Release { root, .. } => root,
             _ => None,
         }
@@ -764,12 +764,12 @@ impl Browser {
         self.page.is_some()
             || matches!(
                 self.location,
-                Location::Album { .. } | Location::Release { .. }
+                Location::Disc { .. } | Location::Release { .. }
             )
     }
     pub(crate) fn program_page(&self) -> Option<Page> {
         match &self.location {
-            Location::Album { id, .. } => Some(Page::Disc(DiscRef::Library(*id))),
+            Location::Disc { id, .. } => Some(Page::Disc(DiscRef::Library(*id))),
             Location::Release { id, .. } => Some(Page::Release(DiscRef::Library(*id))),
             _ => self.page.clone(),
         }
@@ -863,7 +863,7 @@ impl Browser {
         if let Some(id) = d.id.indexed() {
             let root = d.root.or_else(|| self.library_root());
             self.open_indexed_program(
-                Location::Album {
+                Location::Disc {
                     root,
                     id,
                     title: d.title.clone(),
@@ -1000,7 +1000,7 @@ impl Browser {
         self.navigation_trace.begin();
         let had_list_focus = self.list_focus(cx).is_focused(window);
         let was_tree = self.listing_tree();
-        if let Location::Album { root, .. } | Location::Release { root, .. } = self.location {
+        if let Location::Disc { root, .. } | Location::Release { root, .. } = self.location {
             let location = self
                 .shelf_origin
                 .as_ref()
@@ -1549,7 +1549,7 @@ impl Browser {
                 && self.notice.is_none()
                 && matches!(
                     self.location,
-                    Location::Album { .. } | Location::Release { .. }
+                    Location::Disc { .. } | Location::Release { .. }
                 )
             {
                 self.notice = Some("This disc or release is unavailable.".into());
@@ -1669,7 +1669,7 @@ impl Browser {
                 self.restore_visit(self.saved_visit(cx), window, cx);
             }
             Location::Library(root)
-            | Location::Album { root, .. }
+            | Location::Disc { root, .. }
             | Location::Release { root, .. } => {
                 let ids: Vec<RootId> = match root {
                     Some(r) => vec![r],
@@ -1937,7 +1937,7 @@ impl Browser {
             Location::Library(Some(r)) => catalog
                 .collection(*r)
                 .map_or_else(|| "Collection".into(), |c| c.root.name.clone()),
-            Location::Album { title, .. } | Location::Release { title, .. } => title.clone(),
+            Location::Disc { title, .. } | Location::Release { title, .. } => title.clone(),
             Location::Liked => "Favorites".into(),
             Location::RecentlyPlayed => "Recently Played".into(),
             Location::Collections => "Collections".into(),

@@ -12,7 +12,8 @@ pub enum Location {
     Folder(PathBuf),
     /// One registered collection, or all of them.
     Library(Option<RootId>),
-    Album {
+    /// One indexed disc of a collection.
+    Disc {
         root: Option<RootId>,
         id: library_core::store::DiscId,
         title: String,
@@ -62,7 +63,7 @@ impl Location {
         }
         match *self {
             Self::Library(Some(r))
-            | Self::Album { root: Some(r), .. }
+            | Self::Disc { root: Some(r), .. }
             | Self::Release { root: Some(r), .. }
                 if catalog.collection(r).is_none() =>
             {

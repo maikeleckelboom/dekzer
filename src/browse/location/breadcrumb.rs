@@ -160,7 +160,7 @@ impl Breadcrumbs {
                 && trail.menu.as_ref().is_some_and(|menu| {
                     matches!(&menu.source, Source::Related(route)
                         if matches!(route.location,
-                            Location::Album { root: scope, .. } | Location::Release { root: scope, .. }
+                            Location::Disc { root: scope, .. } | Location::Release { root: scope, .. }
                             if scope.is_none_or(|id| id == *root)))
                 })
             {

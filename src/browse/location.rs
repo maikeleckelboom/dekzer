@@ -394,7 +394,7 @@ mod tests {
             Location::Playlist(1),
             Location::Library(None),
             Location::Library(Some(2)),
-            Location::Album {
+            Location::Disc {
                 root: Some(2),
                 id: 3,
                 title: "Disc".into(),

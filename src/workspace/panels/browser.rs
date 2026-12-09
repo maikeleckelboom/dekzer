@@ -492,7 +492,7 @@ fn browser_menu(
                     .action(Box::new(crate::workspace::shell::Refresh))
                     .on_click(move |_, w, cx| refresh.update(cx, |b, cx| b.reload(w, cx))),
             ),
-        Location::Library(root) | Location::Album { root, .. } | Location::Release { root, .. } => {
+        Location::Library(root) | Location::Disc { root, .. } | Location::Release { root, .. } => {
             menu.item(
                 PopupMenuItem::new(if root.is_some() {
                     "Rescan Collection"
@@ -1667,7 +1667,7 @@ fn view_picker(
         .into_any_element()
 }
 
-/// The table of recordings, or of albums and discs.
+/// The table of Tracks, or of releases and discs.
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = diagnostics::Timer::measure(|d| &d.browser_render_us);

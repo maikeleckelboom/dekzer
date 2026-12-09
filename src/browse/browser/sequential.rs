@@ -91,7 +91,7 @@ impl DestinationNode {
                 id,
                 title: self.label(kind, false),
             },
-            DiscRef::Library(id) => Location::Album {
+            DiscRef::Library(id) => Location::Disc {
                 root,
                 id,
                 title: self.title.clone(),
@@ -438,7 +438,7 @@ impl IndexedSequence {
 impl Browser {
     fn indexed_projection(&self, route: &Route) -> Option<(RootId, &Arc<Sequence>)> {
         let root = match route.location {
-            Location::Album { root, .. } | Location::Release { root, .. } => root,
+            Location::Disc { root, .. } | Location::Release { root, .. } => root,
             _ => return None,
         };
         let (actual, sequence) = self.indexed_sequence.data.as_ref()?;
@@ -462,7 +462,7 @@ impl Browser {
                     compact,
                 ))
             }
-            Location::Album { title, .. } | Location::Release { title, .. } => {
+            Location::Disc { title, .. } | Location::Release { title, .. } => {
                 if let Some(node) = self
                     .indexed_projection(route)
                     .and_then(|(_, s)| s.node(&id))
@@ -577,7 +577,7 @@ impl Browser {
                     .unwrap_or((&self.folder_sequence, path.as_path()));
                 (sequence.clone(), None, Some(folder.to_owned()))
             }
-            Location::Album { .. } | Location::Release { .. } => {
+            Location::Disc { .. } | Location::Release { .. } => {
                 let Some((root, sequence)) = self.indexed_projection(route) else {
                     return Err(if self.indexed_sequence.pending.is_some() {
                         BreadcrumbChoices::Waiting
@@ -685,7 +685,7 @@ impl Browser {
 
     pub(crate) fn sequence_kind(&self) -> Option<SequenceKind> {
         match (&self.location, &self.page) {
-            (Location::Album { .. }, _) => Some(SequenceKind::Disc),
+            (Location::Disc { .. }, _) => Some(SequenceKind::Disc),
             (Location::Release { .. }, _) | (Location::Folder(_), Some(Page::Release(_))) => {
                 Some(SequenceKind::Release)
             }
@@ -696,7 +696,7 @@ impl Browser {
 
     fn indexed_destination(&self) -> Option<(Option<RootId>, library_core::store::DiscId)> {
         match self.location {
-            Location::Album { root, id, .. } | Location::Release { root, id, .. } => {
+            Location::Disc { root, id, .. } | Location::Release { root, id, .. } => {
                 Some((root, id))
             }
             _ => None,
@@ -741,7 +741,7 @@ impl Browser {
             && (root == Some(*actual_root)
                 || (root.is_none() && sequence.node(&DiscRef::Library(id)).is_some()))
         {
-            self.membership = if matches!(self.location, Location::Album { .. }) {
+            self.membership = if matches!(self.location, Location::Disc { .. }) {
                 sequence
                     .node(&DiscRef::Library(id))
                     .and_then(|n| n.membership.clone())
@@ -755,7 +755,7 @@ impl Browser {
         let Some(store) = catalog.handle() else {
             return;
         };
-        self.membership_pending = matches!(self.location, Location::Album { .. });
+        self.membership_pending = matches!(self.location, Location::Disc { .. });
         if self
             .indexed_sequence
             .pending
@@ -780,7 +780,7 @@ impl Browser {
                 browser.membership_pending = false;
                 if let Ok(Some((root, sequence))) = result {
                     match &mut browser.location {
-                        Location::Album { root: current, .. }
+                        Location::Disc { root: current, .. }
                         | Location::Release { root: current, .. } => {
                             current.get_or_insert(root);
                         }
@@ -815,7 +815,7 @@ impl Browser {
                 })?;
                 (sequence, id.clone(), None, Some(folder))
             }
-            (Location::Album { id, root, .. } | Location::Release { id, root, .. }, _) => {
+            (Location::Disc { id, root, .. } | Location::Release { id, root, .. }, _) => {
                 let (actual_root, sequence) = self.indexed_sequence.data.as_ref()?;
                 if root.is_some_and(|root| root != *actual_root) {
                     return None;
@@ -991,7 +991,7 @@ mod tests {
         let cds: Vec<_> = release[1..]
             .iter()
             .map(|c| match c.route.location {
-                Location::Album { id, .. } => id,
+                Location::Disc { id, .. } => id,
                 _ => panic!("a disc opens as a disc page"),
             })
             .collect();
@@ -1061,7 +1061,7 @@ mod tests {
         ]);
         let root = Some(5);
         let cd = Route::new(
-            Location::Album {
+            Location::Disc {
                 root,
                 id: 2,
                 title: "An old title".into(),
@@ -1088,7 +1088,7 @@ mod tests {
         assert!(siblings[1].current && siblings[1].route.same(&cd));
         assert!(matches!(
             siblings[0].route.location,
-            Location::Album {
+            Location::Disc {
                 root: Some(5),
                 id: 1,
                 ..
@@ -1121,7 +1121,7 @@ mod tests {
         );
         assert!(matches!(
             alternatives[1].route.location,
-            Location::Album { id: 8, .. }
+            Location::Disc { id: 8, .. }
         ));
         assert!(matches!(
             alternatives[2].route.location,

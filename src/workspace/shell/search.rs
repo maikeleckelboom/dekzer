@@ -368,7 +368,7 @@ impl LibrarySearch {
             Target::Track(id) => b.show_search_track(id, w, cx),
             Target::Artist(id) => b.show(Location::Artist { id, name: title }, w, cx),
             Target::Disc(root, id) => b.show(
-                Location::Album {
+                Location::Disc {
                     root: Some(root),
                     id,
                     title,

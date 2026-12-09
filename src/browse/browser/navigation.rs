@@ -129,10 +129,10 @@ impl Route {
             && match (&self.location, &other.location) {
                 (Location::Folder(a), Location::Folder(b)) => library_core::store::same_path(a, b),
                 (
-                    Location::Album {
+                    Location::Disc {
                         root: ar, id: a, ..
                     },
-                    Location::Album {
+                    Location::Disc {
                         root: br, id: b, ..
                     },
                 )
@@ -171,7 +171,7 @@ impl Route {
                 release.as_ref().map(|r| r.0).hash(&mut hash);
             }
             Location::Artist { id, .. } => id.hash(&mut hash),
-            Location::Playlist(id) | Location::Album { id, .. } | Location::Release { id, .. } => {
+            Location::Playlist(id) | Location::Disc { id, .. } | Location::Release { id, .. } => {
                 id.hash(&mut hash);
             }
             _ => {}
@@ -197,7 +197,7 @@ impl Route {
 
     pub(super) fn program(&self) -> Option<(DiscRef, SequenceKind)> {
         match (&self.location, &self.page) {
-            (Location::Album { id, .. }, _) => Some((DiscRef::Library(*id), SequenceKind::Disc)),
+            (Location::Disc { id, .. }, _) => Some((DiscRef::Library(*id), SequenceKind::Disc)),
             (Location::Release { id, .. }, _) => {
                 Some((DiscRef::Library(*id), SequenceKind::Release))
             }
@@ -244,7 +244,7 @@ impl Route {
                 _,
             ) => true,
             (Location::Folder(_), Some(_))
-            | (Location::Album { .. } | Location::Release { .. } | Location::Artist { .. }, _) => {
+            | (Location::Disc { .. } | Location::Release { .. } | Location::Artist { .. }, _) => {
                 true
             }
             _ => false,
@@ -270,7 +270,7 @@ impl Route {
                 None,
                 None,
             ),
-            (Location::Album { root, id, .. }, _) => (
+            (Location::Disc { root, id, .. }, _) => (
                 membership
                     .and_then(|m| {
                         Some(Location::Release {
@@ -959,7 +959,7 @@ impl Browser {
             if location.is_directory() || presentation == Some(ViewMode::Releases) {
                 self.discs.update(cx, |t, _| t.delegate_mut().sort = sort);
             } else if presentation != Some(ViewMode::Tree)
-                && !matches!(location, Location::Album { .. } | Location::Release { .. })
+                && !matches!(location, Location::Disc { .. } | Location::Release { .. })
             {
                 self.table.update(cx, |t, _| t.delegate_mut().sort = sort);
             }
@@ -1659,7 +1659,7 @@ impl Browser {
                             title: r.title.clone(),
                             root,
                         },
-                        None => Location::Album {
+                        None => Location::Disc {
                             id: reg.disc,
                             title: reg.title.clone(),
                             root,
@@ -1751,7 +1751,7 @@ impl Browser {
         let library_view = matches!(
             self.location,
             Location::Library(_)
-                | Location::Album { .. }
+                | Location::Disc { .. }
                 | Location::Release { .. }
                 | Location::Artist { .. }
                 | Location::Releases
@@ -1828,7 +1828,7 @@ impl Browser {
                     ),
                     ViewMode::Releases => (Location::Library(Some(reg.root)), RowKey::shelf(&reg)),
                     ViewMode::Tracks => (
-                        Location::Album {
+                        Location::Disc {
                             root: Some(reg.root),
                             id: reg.disc,
                             title: reg.title,
@@ -2105,7 +2105,7 @@ mod tests {
     #[test]
     fn up_uses_the_release_and_directory_hierarchy() {
         let child = Route::new(
-            Location::Album {
+            Location::Disc {
                 root: Some(3),
                 id: 22,
                 title: "Album CD 2".into(),

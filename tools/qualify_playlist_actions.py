@@ -44,7 +44,7 @@ def journey(exe, test_exe, output):
         full = programs[0] + programs[1]
         assert len(programs[0]) > 1 and len(programs[1]) > 1
         release = {"Release": dict(root=root, id=members[0][0], title="Live Set")}
-        disc = {"Album": dict(root=root, id=members[1][0], title="Live Set (CD2)")}
+        disc = {"Disc": dict(root=root, id=members[1][0], title="Live Set (CD2)")}
         process = launch(exe, output, view(root, release, "title:Chapter 01"))
         try:
             hwnd, _ = wait_for(process, "Add to Playlist")
@@ -73,7 +73,7 @@ def journey(exe, test_exe, output):
             click(process, "New Playlist…")
             wait_for(process, "Playlist name")
             press(hwnd, 0x1B)
-            disc_name, = db.execute("SELECT name FROM playlists WHERE name LIKE 'Live Set%CD 2%'").fetchone()
+            disc_name, = db.execute("SELECT name FROM playlists WHERE name LIKE 'Live Set%Disc 2%'").fetchone()
             until(lambda: contents(db, disc_name) == programs[1], message="the whole disc in authored order")
             click(process, "Add to Playlist")
             click(process, "Live Set", role="MenuItem")
