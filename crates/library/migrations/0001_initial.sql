@@ -86,17 +86,18 @@ CREATE TABLE release_discs(
 ) STRICT;
 CREATE INDEX release_discs_order ON release_discs(first_id, number);
 
--- Logical tracks. Identity is (anchor, part): the audio file and part 0 for
--- a whole file; the CUE sheet and the chapter number, or its negation for
--- the recorded lead-in before that chapter. Metadata columns are refreshed
--- by every scan; the row itself outlives its file.
+-- Tracks. Identity is (anchor, part): the audio file and part 0 for a whole
+-- file; the CUE sheet and the chapter number, or its negation for the
+-- pre-track audio before that chapter. A CUE slice spans [start_tick,
+-- end_tick) in 1/75-second CUE ticks; a NULL end runs to the source's end.
+-- Metadata columns are refreshed by every scan; the row outlives its file.
 CREATE TABLE tracks(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     anchor INTEGER NOT NULL REFERENCES files(id),
     part INTEGER NOT NULL,
     source INTEGER NOT NULL REFERENCES files(id),
-    first_tick INTEGER,
-    last_tick INTEGER,
+    start_tick INTEGER,
+    end_tick INTEGER,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
     disc_id INTEGER REFERENCES discs(id) ON DELETE SET NULL,
     ordinal INTEGER NOT NULL DEFAULT 0,
@@ -117,7 +118,7 @@ CREATE TABLE tracks(
     seen INTEGER NOT NULL DEFAULT 0,
     added_at INTEGER NOT NULL
 ) STRICT;
-CREATE UNIQUE INDEX tracks_slice ON tracks(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1));
+CREATE UNIQUE INDEX tracks_slice ON tracks(anchor, part, source, ifnull(start_tick,-1), ifnull(end_tick,-1));
 CREATE INDEX tracks_root ON tracks(root_id, present);
 CREATE INDEX tracks_disc ON tracks(disc_id, ordinal);
 CREATE INDEX tracks_source ON tracks(source);

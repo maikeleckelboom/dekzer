@@ -886,7 +886,7 @@ fn upsert_track(
     if t.cue.is_some() {
         tx.prepare_cached(
             "UPDATE tracks SET present = 0 WHERE anchor = ?1 AND part = ?2 AND present = 1
-             AND (source != ?3 OR first_tick IS NOT ?4 OR last_tick IS NOT ?5)",
+             AND (source != ?3 OR start_tick IS NOT ?4 OR end_tick IS NOT ?5)",
         )?
         .execute(params![anchor, part, source, first, last])?;
     }
@@ -894,19 +894,19 @@ fn upsert_track(
     // enriched as a whole recording. Reuse its observed end for the new
     // final slice. A zero-length chapter starting beyond EOF cannot supply it.
     tx.prepare_cached(
-        "INSERT INTO tracks(anchor, part, source, first_tick, last_tick, root_id, disc_id, ordinal,
+        "INSERT INTO tracks(anchor, part, source, start_tick, end_tick, root_id, disc_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
             title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
-            (SELECT max(0.0, prior.duration + (coalesce(prior.first_tick, 0) - coalesce(?4, 0)) / 75.0)
+            (SELECT max(0.0, prior.duration + (coalesce(prior.start_tick, 0) - coalesce(?4, 0)) / 75.0)
              FROM tracks prior JOIN files f ON f.id = prior.source
              WHERE prior.source = ?3 AND f.tagged = (-f.modified - 2) AND ?5 IS NULL
-               AND prior.last_tick IS NULL AND (prior.duration > 0 OR prior.first_tick IS NULL)
+               AND prior.end_tick IS NULL AND (prior.duration > 0 OR prior.start_tick IS NULL)
                AND prior.duration IS NOT NULL LIMIT 1)), coalesce(
             (SELECT prior.format FROM tracks prior JOIN files f ON f.id=prior.source
              WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
             ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
-         ON CONFLICT(anchor, part, source, ifnull(first_tick,-1), ifnull(last_tick,-1)) DO UPDATE SET
+         ON CONFLICT(anchor, part, source, ifnull(start_tick,-1), ifnull(end_tick,-1)) DO UPDATE SET
             root_id = coalesce(excluded.root_id, root_id), disc_id = excluded.disc_id,
             ordinal = excluded.ordinal, title = excluded.title, artist = excluded.artist,
             album = excluded.album, number = excluded.number, disc_number = excluded.disc_number,
@@ -1033,8 +1033,8 @@ fn enrich(
                 .execute(params![f.id, t.format()])?;
             if let Some(seconds) = t.duration {
                 tx.prepare_cached(
-                    "UPDATE tracks SET duration = max(0.0, ?2 - first_tick / 75.0)
-                     WHERE source = ?1 AND first_tick IS NOT NULL AND last_tick IS NULL",
+                    "UPDATE tracks SET duration = max(0.0, ?2 - start_tick / 75.0)
+                     WHERE source = ?1 AND start_tick IS NOT NULL AND end_tick IS NULL",
                 )?
                 .execute(params![f.id, seconds])?;
             }
@@ -1276,7 +1276,7 @@ mod tests {
             },
         )?;
         let stored = |db: &Connection| -> Result<(String, i64, [u8; 32])> {
-            Ok(db.query_row("SELECT t.title,t.first_tick,a.verified_container FROM tracks t JOIN files a ON a.id=t.anchor WHERE t.present AND t.part=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
+            Ok(db.query_row("SELECT t.title,t.start_tick,a.verified_container FROM tracks t JOIN files a ON a.id=t.anchor WHERE t.present AND t.part=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
         };
         assert_eq!(stored(&store.db)?, ("one".into(), 0, *original.as_bytes()));
         let current = media_core::VerifiedSource::open(&sheet)?.revision();

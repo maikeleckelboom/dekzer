@@ -54,7 +54,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ),
     (
         "referenced tracks",
-        "SELECT t.id, t.anchor, t.part, t.source, t.first_tick, t.last_tick,
+        "SELECT t.id, t.anchor, t.part, t.source, t.start_tick, t.end_tick,
             a.path_key, a.kind, s.path_key, s.audio_scheme, s.verified_audio, s.verified_container
          FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
          WHERE t.id IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings

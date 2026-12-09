@@ -645,7 +645,7 @@ impl Store {
             .prepare_cached(
                 "SELECT t.id FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
                  WHERE a.path_key = ?1 AND s.path_key = ?2
-                   AND t.present AND a.present AND s.present AND t.first_tick IS ?4 AND t.last_tick IS ?5
+                   AND t.present AND a.present AND s.present AND t.start_tick IS ?4 AND t.end_tick IS ?5
                    AND max(t.part, 0) = ?3
                  ORDER BY t.part DESC LIMIT 1",
             )?
@@ -657,7 +657,7 @@ impl Store {
 pub type TrackMark = (TrackId, Option<Locator>, Mark);
 const MARK_SQL: &str =
     "SELECT t.id, a.path, s.path, t.part, l.track_id IS NOT NULL, coalesce(r.stars, 0),
-        t.present AND a.present AND s.present, t.first_tick, t.last_tick
+        t.present AND a.present AND s.present, t.start_tick, t.end_tick
     FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
     LEFT JOIN likes l ON l.track_id = t.id LEFT JOIN ratings r ON r.track_id = t.id";
 

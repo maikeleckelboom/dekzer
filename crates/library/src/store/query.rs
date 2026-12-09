@@ -797,7 +797,7 @@ impl Store {
         for chunk in keys.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(",");
             let sql = format!(
-                "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.first_tick, t.last_tick,
+                "SELECT {key}, t.id, s.path, a.path, a.kind, t.part, t.start_tick, t.end_tick,
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
                     s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
@@ -1383,7 +1383,7 @@ impl Store {
                 total(t.duration), count(t.duration) = count(t.id),
                 CASE WHEN min(t.format) = max(t.format) THEN min(t.format) ELSE 'Mixed' END,
                 ro.path, min(t.disc_number), ro.id,
-                CASE WHEN min(t.first_tick) IS NOT NULL THEN (
+                CASE WHEN min(t.start_tick) IS NOT NULL THEN (
                     SELECT CASE WHEN min(ch.source) = max(ch.source) THEN min(audio.path) END
                     FROM tracks ch JOIN files audio ON audio.id = ch.source
                     WHERE ch.disc_id = al.id AND ch.present = 1

@@ -329,7 +329,7 @@ pub(super) fn resolve(
 ) -> Result<()> {
     let mut stmt = db.prepare(
         "SELECT track,source,source_path,verified_audio,audio_scheme,
-        anchor,sheet_path,sheet_revision,part,first_tick,last_tick,available,source_revision,registered FROM temp.locators
+        anchor,sheet_path,sheet_revision,part,start_tick,end_tick,available,source_revision,registered FROM temp.locators
         ORDER BY source,anchor,track",
     )?;
     let mut bindings = Bindings::default();

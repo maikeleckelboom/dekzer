@@ -241,7 +241,7 @@ impl Store {
              JOIN tracks t ON t.source=s.id JOIN files a ON a.id=t.anchor
              WHERE s.present=1 AND s.volume=?1 AND s.file_index=?2 AND s.size=?3 AND s.modified=?4
                AND a.present=1 AND a.volume=?5 AND a.file_index=?6 AND a.size=?7 AND a.modified=?8
-               AND t.present=1 AND max(t.part,0)=?9 AND t.first_tick IS ?10 AND t.last_tick IS ?11
+               AND t.present=1 AND max(t.part,0)=?9 AND t.start_tick IS ?10 AND t.end_tick IS ?11
              LIMIT 2",
         )?;
         let mut ids = stmt.query(params![
@@ -313,7 +313,7 @@ impl Store {
         ids: Option<Vec<TrackId>>,
     ) -> Result<Vec<(TrackId, Option<super::Locator>, Totals)>> {
         const SELECT: &str = "SELECT t.id, a.path, s.path, t.part,
-            t.present AND a.present AND s.present, t.first_tick, t.last_tick,
+            t.present AND a.present AND s.present, t.start_tick, t.end_tick,
             coalesce(lt.plays,0), lt.last_played, coalesce(lt.credited_us,0)
             FROM listening_totals lt JOIN tracks t ON t.id=lt.track_id
             JOIN files a ON a.id=t.anchor JOIN files s ON s.id=t.source";

@@ -55,7 +55,7 @@ impl analysis_core::LibraryMembership for MembershipReader {
         region: Option<std::ops::Range<u64>>,
     ) -> Result<bool> {
         self.check(|db| {
-            let mut query = db.prepare_cached("SELECT s.verified_container,s.audio_scheme,s.verified_audio,t.first_tick,t.last_tick
+            let mut query = db.prepare_cached("SELECT s.verified_container,s.audio_scheme,s.verified_audio,t.start_tick,t.end_tick
                 FROM registered_tracks g JOIN files s ON s.id=g.source JOIN tracks t ON t.id=g.id, catalog_identity
                 WHERE g.id=? AND instance=? AND s.path_key=? AND g.available")?;
             let mut rows = query.query(params![key.track, key.catalog, super::path_key(target.path())])?;
@@ -299,7 +299,7 @@ fn snapshot(
         "CREATE TEMP TABLE locators AS SELECT q.id AS track,
           t.source,s.path AS source_path,s.verified_audio,s.audio_scheme,
           t.anchor,a.path AS sheet_path,a.verified_container AS sheet_revision,
-          t.part,t.first_tick,t.last_tick,s.verified_container AS source_revision,
+          t.part,t.start_tick,t.end_tick,s.verified_container AS source_revision,
           coalesce(t.present AND a.present AND s.present,0) AS available,
           EXISTS(SELECT 1 FROM registered_tracks g WHERE g.id=t.id) AS registered
         FROM temp.selected q LEFT JOIN tracks t ON t.id=q.id
