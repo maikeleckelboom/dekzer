@@ -27,6 +27,7 @@ from capture_interface import control_rects, press
 from private_desktop import run
 from qualify_music_browser import close, launch, panel, right_click, tabs, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from workspace_layout import LAYOUT_VERSION
 
 
 def layout(playlist):
@@ -35,7 +36,7 @@ def layout(playlist):
     center = dict(panel_name="StackPanel",
                   children=[tabs(panel("library", 2), panel("files", 3)), overview, page],
                   info=dict(stack=dict(axis=0, sizes=[260, 520, 700])))
-    return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=4),
+    return dict(volume=0.0, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=4),
                 window=dict(close_to_tray=False))
 
 

@@ -23,6 +23,7 @@ import traceback
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from capture_reference_workspaces import capture, resize
+from workspace_layout import LAYOUT_VERSION
 
 WIDTH, HEIGHT = 1440, 900
 
@@ -75,7 +76,7 @@ def settings(current, prefs):
     browser = panel("browser", 1, current=current, prefs=dict(mode=current.get("mode", "tracks"), **prefs))
     center = dict(panel_name="StackPanel", children=[tabs(panel("library", 2), panel("files", 3)), tabs(browser)],
                   info=dict(stack=dict(axis=0, sizes=[250, 1190])))
-    return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.0, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False))
 
 

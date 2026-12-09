@@ -144,11 +144,11 @@ def review_navigation(app, hwnd, art, output):
 
 
 def disc_navigator(app, hwnd, output):
-    """Open CD 2 and return to the release through the navigator beside the tracks.
+    """Open Disc 2 and return to the release through the navigator beside the tracks.
 
-    The CD keeps the release's place: the identity stays where it was, the
-    CD's own rows replace the release's, and Back or All CDs return to the
-    release with CD 2 selected. The scrolled viewport is restored by Back."""
+    The disc keeps the release's place: the identity stays where it was, the
+    disc's own rows replace the release's, and Back or All Discs return to the
+    release with Disc 2 selected. The scrolled viewport is restored by Back."""
     art = control_rects(hwnd, ["Artwork of Live Set"])[0]
     choices = [c for c in named_controls(hwnd)
                if c["kind"] == "Button" and c["name"] in ("All 2 discs", "Disc 1", "Disc 2")]
@@ -236,7 +236,7 @@ def journey(exe, test_exe, output):
     root, albums = seed(test_exe, profile)
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     workspace = profile / "workspace-v1.json"
-    app = launch(exe, profile, settings(current, dict(prefs, release_layout="two")))
+    app = launch(exe, profile, settings(current, dict(prefs, release_layout="automatic")))
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
@@ -254,9 +254,14 @@ def journey(exe, test_exe, output):
             rows = [r for r in named_controls(hwnd) if r["kind"] == "DataItem" and r["name"]]
             return bool(rows and rows[0]["x"] >= art[0] + art[2])
 
-        controls = {c["name"] for c in named_controls(hwnd)}
+        named = named_controls(hwnd)
+        controls = {c["name"] for c in named}
         assert {"Library", "Files", "Add Music Folder…", "New Playlist"} <= controls
-        assert "Add Panel" not in controls and "View · Release layout" not in controls
+        assert "View: Release layout" not in controls, sorted(controls)
+        # Only the multi-tab Library group reserves an Add Panel slot. The
+        # single-panel browser header uses its space for its own controls.
+        art = control_rects(hwnd, ["Artwork of Live Set"])[0]
+        assert all(c["x"] < art[0] for c in named if c["name"] == "Add Panel"), named
         until(beside, message="migrated two-column preference uses automatic layout")
         check_full_width_row(hwnd)
         layout_menu("Off")

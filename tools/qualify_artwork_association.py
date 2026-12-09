@@ -24,6 +24,7 @@ from qualify_artwork_carousel import expect_position, find_states, write_scans
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
 from qualify_spectrum import click_control, print_window
+from workspace_layout import LAYOUT_VERSION
 
 # Page Down steps forward whichever way the panel's sequence runs.
 VK_NEXT, VK_ESCAPE = 0x22, 0x1B
@@ -40,7 +41,7 @@ def constrained_layout(exe, profile, saved, output):
     # minimum. Use the same examined release and paused CUE queue as the journey.
     browser, artwork = [next(n for n in find_states(saved) if n.get("panel_name") == name)
                         for name in ("dekzer.browser", "dekzer.artwork")]
-    config = dict(saved, layout=dict(version=4, center=split(0, [810, 240], tabs(browser), tabs(artwork))))
+    config = dict(saved, layout=dict(version=LAYOUT_VERSION, center=split(0, [810, 240], tabs(browser), tabs(artwork))))
     app = launch(exe, profile, config)
     samples = []
     try:

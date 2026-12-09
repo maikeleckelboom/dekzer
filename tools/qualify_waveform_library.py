@@ -65,7 +65,7 @@ def camera(player, since, accepts):
 def thumbnail_layout():
     cols = dict(columns=[dict(field=name, width=width) for name, width in
                          (("Title", 240), ("Waveform", 170), ("Artist", 140), ("Length", 80))])
-    return dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    return dict(mixed=cols, disc=cols, playlist=cols)
 
 
 def prepare(exe, profile, *scope, product="all"):

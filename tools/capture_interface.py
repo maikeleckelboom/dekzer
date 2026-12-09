@@ -22,6 +22,7 @@ from ctypes import wintypes as W
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, find_window, screenshot
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 
@@ -171,7 +172,7 @@ def keyboard_disclosures(process, hwnd):
         user32.PostMessageW(hwnd, 0x0100, key, 0)
         user32.PostMessageW(hwnd, 0x0101, key, 0xC0000000)
         wait_for(process, after)
-        wait_for(process, "View · Tree")
+        wait_for(process, "View: Tree")
 
 
 def resize(hwnd, width, height):
@@ -190,7 +191,7 @@ def layout(root, sidebar, browser_width, mode="tree", expanded=None, location=No
     browser = tabs(panel("browser", 1, current=current))
     center = dict(panel_name="StackPanel", children=[sidebar_column, browser],
                   info=dict(stack=dict(axis=0, sizes=[sidebar, browser_width])))
-    return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.0, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False))
 
 
@@ -289,7 +290,7 @@ def capture_destinations(exe, output, scale, root):
         hwnd, point = wait_for(process, "Various Artists")
         click_control(hwnd, W.POINT(point.x, point.y))
         click_control(hwnd, point)
-        hwnd, picker = wait_for(process, "View · Tracks")
+        hwnd, picker = wait_for(process, "View: Tracks")
         screenshot(hwnd, output / "album-artist-tracks.png")
         click_control(hwnd, picker)
         # The menu opens beside the picker, to the right of the sidebar's Releases.

@@ -136,7 +136,7 @@ def journey(exe, test_exe, out):
         press_control(hwnd, "Clear and close filter", "Button")
         press_control(hwnd, "View", "Button")
         press_control(hwnd, "Tree")
-        wait_for(process, "View · Tree")
+        wait_for(process, "View: Tree")
         press_control(hwnd, "Panel menu", "Button")
         wait_for(process, "Go")
         native.press(hwnd, 0x1b)
@@ -201,7 +201,7 @@ def journey(exe, test_exe, out):
     assert states[1]["current"]["mode"] == "tree" and states[4]["current"]["query"] == "Opening"
     process = launch(exe, profile)
     try:
-        hwnd, _ = wait_for(process, "View · Tree")
+        hwnd, _ = wait_for(process, "View: Tree")
         native.resize(hwnd, 720, 460)
         time.sleep(0.4)
         restored = normalized()

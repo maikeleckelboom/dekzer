@@ -13,6 +13,7 @@ import time
 import sys
 
 from PIL import Image, ImageFilter, ImageStat
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 kernel = C.windll.kernel32
@@ -224,7 +225,7 @@ def profile(scenario, source):
         center = split(0, [605, 620], browser, split(1, [300, 300], spectrum, second))
     else:
         center = split(0, [610, 615], browser, spectrum)
-    return dict(volume=1.0, show_full_program=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=3, center=center))
+    return dict(volume=1.0, show_full_program=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=LAYOUT_VERSION, center=center))
 
 
 def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):

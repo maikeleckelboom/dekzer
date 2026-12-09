@@ -18,6 +18,7 @@ from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, panel, tabs, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ctypes import wintypes as W
+from workspace_layout import LAYOUT_VERSION
 
 FOLDERS = 4200
 RECORDINGS = 4300
@@ -34,7 +35,7 @@ def profile(folder, query="", location=None):
     browser = panel("browser", 1, current=dict(location=location, mode="tree", query=query))
     children = [tabs(panel("library", 2), panel("files", 3)), tabs(browser)]
     center = dict(panel_name="StackPanel", children=children, info=dict(stack=dict(axis=0, sizes=[240, 1000])))
-    return dict(layout=dict(version=3, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
+    return dict(layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
 
 
 def present(hwnd, label):
@@ -91,7 +92,7 @@ def journey(exe, test_exe, output):
     process = launch(exe, output, profile(folder, query="Folder 0001"))
     try:
         # The scope is told by the filter control, not by table rows.
-        hwnd, _ = wait_for(process, "Filter open folders · Unopened folders are not searched")
+        hwnd, _ = wait_for(process, "Filter open folders")
         wait_for(process, "Folder 0001")
         assert not present(hwnd, "Filtering open folders only")
         assert not present(hwnd, "Folder 0002")

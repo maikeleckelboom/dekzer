@@ -48,7 +48,7 @@ def journey(args):
     browser = center["children"][1]["children"][0]["info"]["panel"]["state"]
     browser["current"].update(location=dict(Playlist=playlist), query=title)
     cols = dict(columns=[dict(field=f, width=w) for f, w in [("Title", 230), ("Analysis", 172), ("Length", 70)]])
-    browser["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    browser["layouts"] = dict(mixed=cols, disc=cols, playlist=cols)
     center["children"] = [center["children"][1], tabs(panel("analysis", 5))]
     center["info"]["stack"]["sizes"] = [650, 330]
     settings = {}

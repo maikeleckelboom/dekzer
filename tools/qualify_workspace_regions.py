@@ -21,6 +21,7 @@ from private_desktop import run
 from capture_interface import modified_key
 from qualify_music_browser import click, close, launch, panel, tabs, wait_for
 from qualify_workspace_dock import center, drag, tab, visible_tabs
+from workspace_layout import LAYOUT_VERSION
 
 
 def names(hwnd):
@@ -42,7 +43,7 @@ def check_default_placement(exe, profile, root, checks):
     # Ctrl+T copies its view. Duplicate Tab copies the selected instance.
     side = tabs(reference.browser(1, root, "tracks"), panel("history", 2))
     config = reference.settings(tabs())
-    config["layout"] = dict(version=4, center=tabs(),
+    config["layout"] = dict(version=LAYOUT_VERSION, center=tabs(),
                             right_dock=dict(panel=side, placement="right", size=440, open=True))
     process = launch(exe, profile, config)
     try:

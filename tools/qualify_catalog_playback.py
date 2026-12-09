@@ -77,8 +77,8 @@ def journey(exe, test_exe, output):
         click_control(hwnd, chapter)
         wait_for(process, "Pause")
         for actions, content in [(["Artists"], "AA Artist 000001"), (["Releases"], "AA Release 000001"),
-                                 (["Open Tree fixture"], "View · Tracks"),
-                                 (["View · Tracks", "Tree"], "Folder 00001")]:
+                                 (["Open Tree fixture"], "View: Tracks"),
+                                 (["View: Tracks", "Tree"], "Folder 00001")]:
             action = " then ".join(actions)
             # Find every control first, so the timed span starts at the click.
             points = [control_centers(hwnd, [step])[0] for step in actions[:1]]

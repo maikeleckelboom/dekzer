@@ -27,6 +27,7 @@ from qualify_spectrum import (GpuTime, W, click_control, kernel, print_window, s
 from qualify_waveform import counter_frequency, gpu_memory, performance_counter
 from qualify_waveform_loading import hash_file, write_json
 from qualify_waveform_motion import intervals_ms, quantiles, records
+from workspace_layout import LAYOUT_VERSION
 
 
 def trace_rows(trace):
@@ -106,8 +107,8 @@ def benchmark(process, trace, hwnd, output, result, sustained):
 
 
 # Track glyph and leading ancestor slots at 144 DPI in the grouped fixture.
-BOXES = ((335, 485, 375, 521), (338, 389, 375, 425), (418, 300, 434, 336))
-DISC_ICONS = (BOXES[1], (338, 629, 375, 673))
+BOXES = ((335, 363, 375, 399), (338, 267, 375, 303), (418, 178, 434, 214))
+DISC_ICONS = (BOXES[1], (338, 507, 375, 551))
 
 
 def heights(image, box, dpi):
@@ -139,10 +140,10 @@ def poses(hwnd, dpi, output, name, disc_icons, *, pillars=False, reduced=False):
         # PrintWindow occasionally misses entire text/sprite batches. Check
         # the adjacent titles and the release's green fixture artwork before
         # accepting this capture as a complete rendering of the table.
-        titles = ((394, 489, 494, 516), (395, 396, 444, 431), (424, 300, 537, 335))
+        titles = ((394, 367, 494, 394), (395, 274, 444, 309), (424, 178, 537, 213))
         extrema = [image.crop(tuple(round(v * dpi / 144) for v in box)).convert("L").getextrema()
                    for box in titles]
-        art_box = tuple(round(v * dpi / 144) for v in (346, 299, 416, 371))
+        art_box = tuple(round(v * dpi / 144) for v in (346, 177, 416, 249))
         art = image.crop(art_box).convert("RGB")
         if max(g - b for _, g, b in art.getdata()) < 50 or any(high - low < 50 for low, high in extrema):
             image.save(output / f"{name}-incomplete.png")
@@ -411,7 +412,7 @@ def independent_browsers(exe, profile, root, output):
                     current=dict(location=dict(Library=root), mode="tracks", query="long form"),
                     prefs=dict(mode="tracks", grouped=True))
     settings = dict(
-        layout=dict(version=3, center=split(0, [620, 620],
+        layout=dict(version=LAYOUT_VERSION, center=split(0, [620, 620],
                     tabs(grouped),
                     tabs(browser(2, root, "tracks", filtered="long form")))),
         workspace=dict(active=1), window=dict(close_to_tray=False), volume=0.0,

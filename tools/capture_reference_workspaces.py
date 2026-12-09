@@ -36,6 +36,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, screenshot
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 RATE = 44100
@@ -84,7 +85,7 @@ TIMELINE = "slider"
 def settings(center):
     # --qualify-silent mutes the output device itself. The player keeps a
     # normal volume so the level meter and analyzers receive the signal.
-    return dict(volume=0.8, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.8, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False), timeline=TIMELINE)
 
 
@@ -449,7 +450,7 @@ def keyboard_journey(exe, output, profile, center, results):
         time.sleep(0.4)
         checks["Escape closes the filter row"] = not shows(hwnd, "Clear and close filter")
 
-        focus(hwnd, "View · Tracks")
+        focus(hwnd, "View: Tracks")
         press(hwnd, space)
         time.sleep(0.4)
         checks["Space on View opens the view menu"] = shows(hwnd, "Tree")
