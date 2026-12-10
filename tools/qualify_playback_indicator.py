@@ -3,6 +3,9 @@
 Run with a qualification player, fixture test executable and a fresh output directory.
 Use --benchmark for a matched baseline or candidate sample. Add --sustained to
 measure later playback. --stages enables the presentation trace for separate runs.
+--phases repeats a subset of the qualification phases; only a run of every
+phase reports `complete: true`. The report records each phase's seconds and
+player launches, and the seeding time.
 """
 import argparse
 from collections import Counter
@@ -19,6 +22,7 @@ import traceback
 from capture_music_presentation import seed, settings
 from capture_interface import control_rects, modified_key, press
 from capture_reference_workspaces import browser, client_point, named_controls, resize, split
+from journey_phases import Phases, selection
 from private_desktop import run, verify_worker
 from qualify_browser_marks import samples
 from qualify_identities import until
@@ -727,11 +731,20 @@ def independent_browsers(exe, profile, root, output):
         close(process)
 
 
+# Each launches its own player on the seeded profile; only below_viewport
+# reads the grouped phase's geometry. Reduced motion runs the first two.
+PHASES = ("grouped", "below_viewport", "offscreen_and_clipped", "other_views", "repeated_occurrences",
+          "independent_browsers")
+REDUCED_PHASES = PHASES[:2]
+
+
 def exercise(args):
     desktop = verify_worker()
     args.output.mkdir(parents=True, exist_ok=False)
     profile = args.output / "profile"
+    seeding = time.perf_counter()
     root, albums = seed(args.test_exe, profile)
+    seed_seconds = round(time.perf_counter() - seeding, 2)
     trace = args.output / "playback.csv"
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     os.environ.pop("DEKZER_PRESENTATION_STAGES", None)
@@ -741,50 +754,71 @@ def exercise(args):
     if args.stages:
         os.environ["DEKZER_PRESENTATION_STAGES"] = str(args.output / "stages.csv")
     grouped = settings(dict(location=dict(Library=root), mode="tracks", query="long form"), dict(grouped=True))
-    process = launch(args.exe, profile, grouped)
     result = dict(executable=str(args.exe), sha256=hash_file(args.exe), desktop=desktop,
-                  fixture_sha256=hash_file(args.test_exe),
+                  fixture_sha256=hash_file(args.test_exe), seed_seconds=seed_seconds,
                   stages=args.stages, reduced_motion=args.reduced_motion)
-    try:
-        hwnd = wait_for(process)
-        result["dpi"] = resize(hwnd, 1240, 780)
-        if args.benchmark:
-            benchmark(process, trace, hwnd, args.output, result, args.sustained)
-        else:
-            journey(process, trace, hwnd, result["dpi"], args.output, result)
-    finally:
-        close(process)
-        if args.benchmark and args.stages and "qpc" in result:
-            first, last = result["qpc"]
-            rows = [row for row in records(args.output / "stages.csv") if first <= row.qpc <= last]
-            frequency = result["qpc_frequency"]
-            presented = [row.qpc for row in rows if row.stage == "present" and row.detail == 0]
-            result["stages_summary"] = dict(
-                counts=dict(Counter(row.stage for row in rows)),
-                present_return_ms=quantiles(intervals_ms(presented, frequency)),
-                window_frame_ms_per_second=round(1000 * sum(
-                    row.ticks for row in rows if row.stage == "window_frame") / frequency /
-                    result["seconds"], 3),
-            )
-        write_json(args.output / "result.json", result)
     if args.benchmark:
+        process = launch(args.exe, profile, grouped)
+        try:
+            hwnd = wait_for(process)
+            result["dpi"] = resize(hwnd, 1240, 780)
+            benchmark(process, trace, hwnd, args.output, result, args.sustained)
+        finally:
+            close(process)
+            if args.stages and "qpc" in result:
+                first, last = result["qpc"]
+                rows = [row for row in records(args.output / "stages.csv") if first <= row.qpc <= last]
+                frequency = result["qpc_frequency"]
+                presented = [row.qpc for row in rows if row.stage == "present" and row.detail == 0]
+                result["stages_summary"] = dict(
+                    counts=dict(Counter(row.stage for row in rows)),
+                    present_return_ms=quantiles(intervals_ms(presented, frequency)),
+                    window_frame_ms_per_second=round(1000 * sum(
+                        row.ticks for row in rows if row.stage == "window_frame") / frequency /
+                        result["seconds"], 3),
+                )
+            write_json(args.output / "result.json", result)
         saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))["queue"]["queue"]
         track = saved["entries"][saved["current"]]["track"]
         assert (track["album"], track["title"]) == ("Long Form (CD1)", "Slow Build"), track
-    else:
+        return
+
+    names = REDUCED_PHASES if args.reduced_motion else PHASES
+    phases = Phases(names, selection(args.phases, names), result, args.output / "result.json")
+
+    def grouped_phase():
+        process = launch(args.exe, profile, grouped)
+        try:
+            hwnd = wait_for(process)
+            result["dpi"] = resize(hwnd, 1240, 780)
+            journey(process, trace, hwnd, result["dpi"], args.output, result)
+        finally:
+            close(process)
+
+    def below_viewport():
         result["track_below_viewport"] = grouped_below_viewport(
             args.exe, profile, root, args.output, result["grouped_geometry"], args.reduced_motion)
         result["grouped_disc_fallback"].append("track below viewport")
-        write_json(args.output / "result.json", result)
-        if not args.reduced_motion:
-            result.update(offscreen_and_clipped(args.exe, profile, args.output))
-            other_views(args.exe, profile, root, albums, args.output)
-            result["release_page_shelf_and_tree"] = True
-            result["repeated_playlist_occurrences"] = repeated_occurrences(args.exe, profile, args.output)
-            independent_browsers(args.exe, profile, root, args.output)
-            result["independent_browsers"] = True
-        result["complete"] = True
-        write_json(args.output / "result.json", result)
+
+    def views():
+        other_views(args.exe, profile, root, albums, args.output)
+        result["release_page_shelf_and_tree"] = True
+
+    def occurrences():
+        result["repeated_playlist_occurrences"] = repeated_occurrences(args.exe, profile, args.output)
+
+    def browsers():
+        independent_browsers(args.exe, profile, root, args.output)
+        result["independent_browsers"] = True
+
+    phases.run("grouped", grouped_phase)
+    phases.run("below_viewport", below_viewport)
+    if not args.reduced_motion:
+        phases.run("offscreen_and_clipped", lambda: result.update(offscreen_and_clipped(args.exe, profile, args.output)))
+        phases.run("other_views", views)
+        phases.run("repeated_occurrences", occurrences)
+        phases.run("independent_browsers", browsers)
+    phases.finish()
 
 
 if __name__ == "__main__":
@@ -796,10 +830,16 @@ if __name__ == "__main__":
     parser.add_argument("--sustained", action="store_true", help="warm up and measure for 30 seconds each")
     parser.add_argument("--stages", action="store_true")
     parser.add_argument("--reduced-motion", action="store_true")
+    parser.add_argument("--phases", help=f"comma-separated subset of {', '.join(PHASES)}; the report is then partial")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.sustained and not args.benchmark:
         parser.error("--sustained requires --benchmark")
+    if args.phases and args.benchmark:
+        parser.error("--phases selects qualification phases, not a benchmark")
+    chosen = selection(args.phases, REDUCED_PHASES if args.reduced_motion else PHASES)
+    if "below_viewport" in chosen and "grouped" not in chosen:
+        parser.error("below_viewport measures against the grouped phase's geometry: select grouped too")
     if args.worker:
         try:
             exercise(args)

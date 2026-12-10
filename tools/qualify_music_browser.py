@@ -101,11 +101,19 @@ def register_fixture(exe, profile, folder):
     personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
     if profile == personal or personal in profile.parents:
         raise RuntimeError("Qualification requires an isolated profile")
+    global launches
+    launches += 1
     subprocess.run([exe, "--qualify-silent", "--index-fixture", folder.resolve(strict=True)],
-                   env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile.resolve(strict=True))), check=True)
+                   env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile.resolve(strict=True))), check=True,
+                   timeout=180)
+
+
+# Player processes started by this run, which journeys report per phase.
+launches = 0
 
 
 def launch(exe, output, settings=None, *, source=None):
+    global launches
     desktop = verify_worker()
     output = output.resolve(strict=True)
     personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
@@ -119,6 +127,7 @@ def launch(exe, output, settings=None, *, source=None):
         args = [exe, "--qualify-silent"]
         if source is not None:
             args.append(source)
+        launches += 1
         return subprocess.Popen(args, env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 
