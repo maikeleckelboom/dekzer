@@ -158,9 +158,10 @@ interleaving.
    recovers interrupted work and installs temporary objects.
 3. **The store identity changes** from `DKAN` to `DZAN` with the new file
    name, so historical builds never open it.
-4. **Producers name the decoder.** `media_core::DECODE_REVISION` is part of
-   every producer after revision 1, so a decoder change outdates products.
-   Revision 1 keeps the earlier producers, so retained products stay valid.
+4. **Producers name every decoder revision.** `media_core::DECODE_REVISION`
+   appears as `+decodeN`, including `+decode1`. Adding that suffix to the
+   former unsuffixed producer changes the recipe keys of existing products;
+   they become outdated and recompute.
 
 Scale test, release build (`analysis-scale.txt`; reopening is the fastest
 of three in `analysis-reopen-ab.txt`):

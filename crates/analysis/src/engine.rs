@@ -81,15 +81,10 @@ impl Engine {
     }
 }
 
-/// Decode revision 1, the first, is the unsuffixed engine revision, so the
-/// products computed before decode revisions were named keep their keys.
-/// Every later revision is part of the producer and so of every recipe key.
+/// Every producer carries the decoder revision, including the first one.
+/// Changing it therefore changes every affected recipe key.
 fn producer(revision: String, decode: u32) -> String {
-    if decode == 1 {
-        revision
-    } else {
-        format!("{revision}+decode{decode}")
-    }
+    format!("{revision}+decode{decode}")
 }
 
 pub const ENGINES: &[Engine] = &[
@@ -135,10 +130,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn a_decoder_revision_changes_every_producer() {
+    fn every_producer_names_its_decoder_revision() {
         for engine in ENGINES {
             let revision = (engine.version)();
-            assert_eq!(producer(revision.clone(), 1), revision);
+            assert_eq!(producer(revision.clone(), 1), format!("{revision}+decode1"));
             assert_ne!(producer(revision.clone(), 2), producer(revision.clone(), 1));
             assert_ne!(producer(revision.clone(), 2), producer(revision, 3));
         }

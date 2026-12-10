@@ -289,7 +289,8 @@ and `revoked_playback_lease_cannot_run_a_globally_paused_durable_owner`
 `shared_requests_leases_and_catalog_generations_survive_restart` and
 `interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product`
 ([`crates/analysis/tests/lifecycle.rs`](../../crates/analysis/tests/lifecycle.rs));
-`tools/qualify_analysis.py`. **Gap:** producers omit the decoder (see
+`tools/qualify_analysis.py`. Producers now include `media_core::DECODE_REVISION`
+in every key, including revision 1 (see
 [persistence](persistence.md#analysis-products-and-caches)).
 
 ## Stable Track identity

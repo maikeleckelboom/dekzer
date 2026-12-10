@@ -43,7 +43,8 @@ the connection configuration.
    the SQL files of whatever checkout ran it.
 4. The library and identity stores set no `application_id`.
 5. Compatibility code on open paths had no expiry.
-6. Analysis producers omitted the decoder.
+6. Earlier analysis producers omitted decoder revision 1; the clean generation
+   now includes a decoder revision in every producer.
 7. Superseded cache files stayed forever.
 
 ## Data classes
@@ -265,8 +266,8 @@ future in-app upgrades use it.
 ## Analysis products and caches
 
 - **Products are never migrated**, only re-keyed and recomputed.
-- **Exists:** `media_core::DECODE_REVISION` in every producer after
-  revision 1, changed deliberately when decoded samples could change, and a
+- **Exists:** `media_core::DECODE_REVISION` in every producer as `+decodeN`,
+  including `+decode1`, changed deliberately when decoded samples could change, and a
   golden product test (`crates/analysis/tests/lifecycle/golden_products.rs`)
   that fails when an output digest changes while its producer does not.
   `decoded_samples_change_only_with_the_decode_revision` in
@@ -274,7 +275,10 @@ future in-app upgrades use it.
   every compressed fixture (AAC, MP3, FLAC, Opus, WavPack) to
   `DECODE_REVISION`, and `revision_schemes_keep_their_recorded_digests` pins
   each content revision scheme, `pcm-wave-sha256-v1` included. A dependency
-  version bump alone does not outdate analysis.
+  version bump alone does not outdate analysis. Adding `+decode1` changes the
+  recipe keys of products written by the former unsuffixed convention; those
+  derived products become outdated and are recomputed without compatibility
+  aliases.
 - **Caches** are never migrated. A schema change gets a new file name, and
   opening the cache reclaims only recognized previous files.
 
