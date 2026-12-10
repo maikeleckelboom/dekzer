@@ -68,13 +68,25 @@ def check_full_width_row(hwnd):
 
 def stacked_artist(app, hwnd, output):
     rows = named_controls(hwnd)
+    grid = next(r for r in rows if r["kind"] == "DataGrid" and r["name"] == "Track list")
     row = next(r for r in rows if r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall"))
+    dpi = C.windll.user32.GetDpiForWindow(hwnd)
+    grid_width_logical = grid["width"] * 96 / dpi
+    assert grid_width_logical < 520, (
+        "The stacked journey needs the allocated narrow table", grid, grid_width_logical, dpi
+    )
     artist = next(r for r in rows if r["name"] == "Open artist Mona Vale"
                   and row["y"] <= r["y"] < row["y"] + row["height"])
+    assert grid["x"] <= row["x"] and row["x"] + row["width"] <= grid["x"] + grid["width"], (grid, row)
+    assert artist["x"] >= row["x"] and artist["x"] + artist["width"] <= row["x"] + row["width"], (artist, row)
     y = artist["y"] + artist["height"] // 2
     blank = W.POINT(row["x"] + row["width"] * 2 // 3, y)
     assert y > row["y"] + row["height"] // 2, (artist, row)
     assert artist["x"] + artist["width"] < blank.x, (artist, blank.x)
+    (output / "stacked-artist-geometry.json").write_text(
+        json.dumps(dict(dpi=dpi, grid_device=grid, grid_logical=grid_width_logical,
+                        stacked_threshold=520, row_device=row, artist_device=artist,
+                        blank=dict(x=blank.x, y=blank.y)), indent=2), encoding="utf-8")
     click_control(hwnd, blank)
     expect_selection(hwnd, "1, Mirror Hall")
     capture(hwnd, output / "stacked-artist.png")
@@ -82,6 +94,12 @@ def stacked_artist(app, hwnd, output):
     wait_for(app, "Locations for Mona Vale")
     history(hwnd, blank)
     wait_for(app, "Artwork of Live Set")
+
+
+def set_center_split(workspace, sizes):
+    state = json.loads(workspace.read_text(encoding="utf-8"))
+    state["layout"]["center"]["info"]["stack"]["sizes"] = sizes
+    workspace.write_text(json.dumps(state), encoding="utf-8")
 
 
 def review_navigation(app, hwnd, art, output):
@@ -148,15 +166,44 @@ def disc_navigator(app, hwnd, output):
 
     The disc keeps the release's place: the identity stays where it was, the
     disc's own rows replace the release's, and Back or All Discs return to the
-    release with Disc 2 selected. The scrolled viewport is restored by Back."""
-    art = control_rects(hwnd, ["Artwork of Live Set"])[0]
-    choices = [c for c in named_controls(hwnd)
-               if c["kind"] == "Button" and c["name"] in ("All 2 discs", "Disc 1", "Disc 2")]
-    assert [c["name"] for c in choices] == ["All 2 discs", "Disc 1", "Disc 2"], choices
+    release with Disc 2 selected. The scrolled viewport is restored by Back.
+
+    In a short window the navigator lies below the identity column's visible
+    end, so the column scrolls, without moving the tracks, until Disc 2 is
+    fully above the player bar."""
+    def choices():
+        found = [c for c in named_controls(hwnd)
+                 if c["kind"] == "Button" and c["name"] in ("All 2 discs", "Disc 1", "Disc 2")]
+        assert [c["name"] for c in found] == ["All 2 discs", "Disc 1", "Disc 2"], found
+        return found
+
     scrolled = next(c["name"] for c in named_controls(hwnd) if c["kind"] == "DataItem" and c["name"])
-    cd2 = next(c for c in choices if c["name"] == "Disc 2")
-    click_control(hwnd, W.POINT(cd2["x"] + cd2["width"] // 2, cd2["y"] + cd2["height"] // 2))
-    wait_for(app, "Play Disc")
+    player_bar, = control_rects(hwnd, ["Player bar"])
+    art = control_rects(hwnd, ["Artwork of Live Set"])[0]
+    client = W.RECT()
+    assert C.windll.user32.GetClientRect(hwnd, C.byref(client))
+    origin = W.POINT(0, 0)
+    assert C.windll.user32.ClientToScreen(hwnd, C.byref(origin))
+    column = ((art[0] + art[2] / 2 - origin.x) / client.right, (art[1] + art[3] / 2 - origin.y) / client.bottom)
+    column_scrolls = 0
+    while (cd2 := choices()[2])["y"] + cd2["height"] > player_bar[1]:
+        assert column_scrolls < 12, ("Disc 2 stays below the player bar", cd2, player_bar)
+        wheel(hwnd, *column, -120)
+        column_scrolls += 1
+        until(lambda: control_rects(hwnd, ["Artwork of Live Set"])[0] != art, message="the identity column scrolls")
+        art = control_rects(hwnd, ["Artwork of Live Set"])[0]
+    assert next(c["name"] for c in named_controls(hwnd)
+                if c["kind"] == "DataItem" and c["name"]) == scrolled, "the tracks kept their place"
+    names = [c["name"] for c in choices()]
+    point = W.POINT(cd2["x"] + cd2["width"] // 2, cd2["y"] + cd2["height"] // 2)
+    click_control(hwnd, point)
+    try:
+        wait_for(app, "Play Disc")
+    except RuntimeError:
+        controls = named_controls(hwnd)
+        (output / "disc-click-controls.json").write_text(json.dumps(controls, indent=2), encoding="utf-8")
+        capture(hwnd, output / "disc-click.png")
+        raise
     until(lambda: not any(c["name"].startswith("Disc 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
           message="Disc 2 lists only its own rows")
     assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
@@ -175,7 +222,7 @@ def disc_navigator(app, hwnd, output):
     expect_selection(hwnd, "Disc 2")
     # Space chose the scope; it did not pause or resume playback.
     assert ("Pause" in {c["name"] for c in named_controls(hwnd)}) == playing, "Space toggled playback"
-    return [c["name"] for c in choices]
+    return dict(choices=names, column_scrolls=column_scrolls)
 
 
 def long_credits(exe, profile, root, albums, output):
@@ -192,7 +239,7 @@ def long_credits(exe, profile, root, albums, output):
         disc_title = f"{title} (CD{number})" + (f" - {subtitle}" if number == 1 else "")
         cue = sheet.read_text().replace(f'TITLE "{old_title}"', f'TITLE "{disc_title}"', 1)
         sheet.write_text(cue.replace('PERFORMER "Various Artists"', f'PERFORMER "{credit}"', 1))
-    current = dict(location=dict(Album=dict(root=root, id=album, title=title)))
+    current = dict(location=dict(Disc=dict(root=root, id=album, title=title)))
     cfg = settings(current, {})
     cfg["layout"]["center"]["info"]["stack"]["sizes"] = [680, 294]
     app = launch(exe, profile, cfg)
@@ -236,7 +283,10 @@ def journey(exe, test_exe, output):
     root, albums = seed(test_exe, profile)
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     workspace = profile / "workspace-v1.json"
-    app = launch(exe, profile, settings(current, dict(prefs, release_layout="automatic")))
+    workspace_settings = settings(current, dict(prefs, release_layout="automatic"))
+    # Keep a wide, current workspace split for the adaptive release tests.
+    workspace_settings["layout"]["center"]["info"]["stack"]["sizes"] = [430, 1190]
+    app = launch(exe, profile, workspace_settings)
     try:
         hwnd = wait_for(app)
         dpi = resize(hwnd, 1240, 670)
@@ -281,9 +331,23 @@ def journey(exe, test_exe, output):
         resize(hwnd, 720, 840)
         until(lambda: not beside(), message="columns yield to the neighboring pane")
         check_full_width_row(hwnd)
-        stacked_artist(app, hwnd, output)
         resize(hwnd, 1240, 670)
         until(beside, message="adaptive columns return after growing")
+        close(app)
+        # At the minimum window the Library folds and the Browser keeps more
+        # than the compilation threshold. A saved split that gives the Library
+        # most of the width allocates the Browser less.
+        set_center_split(workspace, [900, 400])
+        app = launch(exe, profile)
+        hwnd, _ = wait_for(app, "Remove from Favorites")
+        resize(hwnd, 1240, 670)
+        stacked_artist(app, hwnd, output)
+        close(app)
+        set_center_split(workspace, [430, 1190])
+        app = launch(exe, profile)
+        hwnd, _ = wait_for(app, "Remove from Favorites")
+        resize(hwnd, 1240, 670)
+        until(beside, message="the wide split restores adaptive columns")
         artist = next(r for r in named_controls(hwnd) if r["kind"] == "Hyperlink" and r["name"].startswith("Open artist "))
         control_rects(hwnd, [artist["name"]], focus=True)
         press(hwnd, 0x0D)
