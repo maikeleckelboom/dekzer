@@ -41,58 +41,61 @@ fn delayed_ranked_reveal_respects_browser_navigation_and_lifetime() {
         .run(move |cx| {
             gpui_kit::init(cx);
             crate::ui::theme::install(crate::ui::theme::Appearance::Dark, cx);
-            let (window, _) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| EmptyView))
-                    .unwrap();
-            let (router, a, b) = window
-                .update(cx, |_, w, cx| {
-                    let catalog = cx.new(|cx| Catalog::open(None, cx));
-                    let folders = cx.new(Folders::new);
-                    let transport = Rc::new(audio_core::Transport::new(0., None, None));
-                    let player = cx.new(|cx| {
-                        Player::new(
-                            0.,
-                            false,
-                            Default::default(),
-                            transport,
-                            Default::default(),
-                            &catalog,
-                            cx,
-                        )
-                    });
-                    let mut new_browser = || {
-                        cx.new(|cx| {
-                            Browser::new(
-                                player.clone(),
-                                catalog.clone(),
-                                folders.clone(),
-                                Layouts::default(),
-                                ViewPrefs::default(),
-                                w,
-                                cx,
-                            )
-                        })
-                    };
-                    let (a, b) = (new_browser(), new_browser());
-                    let router = cx.new(|cx| {
-                        let mut router = Router::new(Template {
-                            layouts: Layouts::default(),
-                            prefs: ViewPrefs::default(),
-                        });
-                        router.set_active(Some(&a), cx);
-                        router
-                    });
-                    (router, a, b)
-                })
-                .unwrap();
-            let reveals = Rc::new(Cell::new(0));
-            let observed = reveals.clone();
-            let events = cx.subscribe(&router, move |_, event, _| {
-                assert!(matches!(event, RouterEvent::Reveal(_)));
-                observed.set(observed.get() + 1);
-            });
-
+            let opening =
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| EmptyView));
             cx.spawn(async move |cx| {
+                let (window, _) = opening.await.unwrap();
+                let (router, a, b, reveals, events) = cx.update(|cx| {
+                    let (router, a, b) = window
+                        .update(cx, |_, w, cx| {
+                            let catalog = cx.new(|cx| Catalog::open(None, cx));
+                            let folders = cx.new(Folders::new);
+                            let transport = Rc::new(audio_core::Transport::new(0., None, None));
+                            let player = cx.new(|cx| {
+                                Player::new(
+                                    0.,
+                                    false,
+                                    Default::default(),
+                                    transport,
+                                    Default::default(),
+                                    &catalog,
+                                    cx,
+                                )
+                            });
+                            let mut new_browser = || {
+                                cx.new(|cx| {
+                                    Browser::new(
+                                        player.clone(),
+                                        catalog.clone(),
+                                        folders.clone(),
+                                        Layouts::default(),
+                                        ViewPrefs::default(),
+                                        w,
+                                        cx,
+                                    )
+                                })
+                            };
+                            let (a, b) = (new_browser(), new_browser());
+                            let router = cx.new(|cx| {
+                                let mut router = Router::new(Template {
+                                    layouts: Layouts::default(),
+                                    prefs: ViewPrefs::default(),
+                                });
+                                router.set_active(Some(&a), cx);
+                                router
+                            });
+                            (router, a, b)
+                        })
+                        .unwrap();
+                    let reveals = Rc::new(Cell::new(0));
+                    let observed = reveals.clone();
+                    let events = cx.subscribe(&router, move |_, event, _| {
+                        assert!(matches!(event, RouterEvent::Reveal(_)));
+                        observed.set(observed.get() + 1);
+                    });
+
+                    (router, a, b, reveals, events)
+                });
                 let _events = events;
                 let (old, task) = window
                     .update(cx, |_, w, cx| {

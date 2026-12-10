@@ -57,20 +57,23 @@ pub fn launch(source: Option<OsString>) {
                 app_id: Some(APP_ID.into()),
                 ..TitleBar::window_options()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title(APP_NAME);
                 #[cfg(all(windows, feature = "qualification"))]
                 crate::waveform::qualification::exercise_device_recreation(window, cx);
                 cx.new(|cx| shell::Shell::new(source, window, cx))
+            });
+            cx.spawn(async move |cx| {
+                opening.await.expect("Could not open Dekzer");
+                cx.update(|cx| cx.activate(true));
             })
-            .expect("Could not open Dekzer");
+            .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()
                 }
             })
             .detach();
-            cx.activate(true);
         });
 }
 

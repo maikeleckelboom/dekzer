@@ -268,7 +268,14 @@ def check_storage() -> list[str]:
 def check_pins() -> list[str]:
     problems = []
     lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
-    revisions = set(re.findall(r'source = "git\+https://github\.com/maikeleckelboom/waveform-native\?[^#"]*#([0-9a-f]{40})"', lock))
+    engine_url = "git+https://github.com/maikeleckelboom/waveform-native?"
+    packages = tomllib.loads(lock)["package"]
+    revisions = {pkg["source"].rsplit("#", 1)[-1] for pkg in packages
+                 if pkg.get("source", "").startswith(engine_url)}
+    for crate in ("gpui-fast-windows", "gpui-fast-d3d11"):
+        sources = [pkg.get("source", "") for pkg in packages if pkg["name"] == crate]
+        if len(sources) != 1 or not sources[0].startswith(engine_url):
+            problems.append(f"{crate} must resolve once from the Waveform Native Git revision")
     if len(revisions) != 1:
         problems.append(f"Cargo.lock has {len(revisions)} Waveform Native revisions: {sorted(revisions)}")
     manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))

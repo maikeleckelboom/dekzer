@@ -26,8 +26,7 @@ composite it on GPUI's device.
 
 ## Building
 
-The engine and the GPUI platform patch come from the same pinned Git
-revision. Cargo applies `[patch.crates-io]` only from this workspace, so the
+The engine, GPUI Fast Windows 0.1.22 and its D3D11 renderer come from the same pinned Git revision. GPUI Kit 0.13 selects the Fast backend explicitly. Cargo applies `[patch.crates-io]` only from this workspace, so the
 patch entry must keep the engine's revision.
 
 While the engine repository is private, fetching it requires Git
