@@ -33,8 +33,8 @@ schema-migrations = { path = "crates/schema_migrations" }
 # and GPUI surfaces. The same revision supplies the Windows presentation
 # patch below (docs/waveform-native.md). tools/check_architecture.py checks
 # that Cargo.lock holds exactly one revision.
-waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "018b5f0253e9cae2c628e7b4b2df0da0f5bf99d7" }
-waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "018b5f0253e9cae2c628e7b4b2df0da0f5bf99d7" }
+waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
+waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
 
 anyhow = "1"
 async-channel = "2"
@@ -192,7 +192,7 @@ embed-resource.workspace = true
 [patch.crates-io]
 # Slot ranges and center minimum for the native workspace. See vendor/README.md.
 gpui-base = { path = "vendor/gpui-base-0.13.0" }
-gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "018b5f0253e9cae2c628e7b4b2df0da0f5bf99d7" }
+gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
 
 [profile.dev]
 debug = 0
