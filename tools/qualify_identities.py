@@ -1,29 +1,41 @@
 """Qualify playlist identities and the native image picker in a silent, private desktop.
 
-Copies a prepared library into a fresh profile, opens the Playlists list beside a
-playlist page, and drives the cover editor with the real Windows file dialog:
-cancellation, an unreadable file, replacement, a superseded import, a reset
-during an import, keyboard choices while music plays, duplication, deletion
-and a restart. Every input goes only to the windows this run creates. The
-prepared library is copied, never opened in place, and original images are
-only read.
+Builds its own library beside the output: the Music Browser fixture, with its
+loose recording lengthened to 400 s so playback outlasts the journey, indexed
+by the qualification player, and a "Long Session" playlist of that recording
+and Chapter 01. The journey copies that library into a fresh profile, opens
+the Playlists list beside the playlist page, and drives the cover editor with
+the real Windows file dialog: cancellation, an unreadable file, replacement,
+a superseded import, a reset during an import, keyboard choices while music
+plays, duplication, deletion and a restart. Every input goes only to the
+windows this run creates, and original images are only read. result.json
+records the seeding time, each phase's seconds and launches, and
+`complete: true` only after every phase passed.
 
-    python tools/qualify_identities.py <dekzer.exe> <dekzer-library.sqlite3> <playlist name> <output>
+    python tools/qualify_identities.py <dekzer-qualification.exe> <fixture test.exe> <output>
 """
 import argparse
 import ctypes as C
 import json
+import math
+import os
 from pathlib import Path
 import sqlite3
+import struct
 import sys
 import time
 import traceback
+import wave
 from ctypes import wintypes as W
 
 from PIL import Image
+from contextlib import closing
+
 from capture_interface import control_rects, press
+from journey_phases import Phases
+from libtest import run_one
 from private_desktop import run
-from qualify_music_browser import close, launch, panel, right_click, tabs, wait_for
+from qualify_music_browser import close, launch, panel, register_fixture, right_click, tabs, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ui_automation import MissingControl, window_query
 from workspace_layout import LAYOUT_VERSION
@@ -155,8 +167,61 @@ def images(output):
     return {p.stem: p for p in pictures.iterdir()}
 
 
-def journey(exe, library, name, output):
+PLAYLIST = "Long Session"
+SEED_TEST = "browse::browser::tree::tests::seed_music_browser_qualification"
+LONG_SECONDS = 400
+
+
+def write_long_recording(path):
+    """A quiet 400 s, 8 kHz mono tone: playback outlasts the whole journey."""
+    period = b"".join(struct.pack("<h", round(600 * math.sin(2 * math.pi * i / 40))) for i in range(40))
+    with wave.open(str(path), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(period * (LONG_SECONDS * 8000 // 40))
+
+
+def seed(exe, test_exe, folder):
+    """Build the journey's library in `folder`: the Music Browser fixture with
+    a long loose recording, indexed by the player, and the Long Session
+    playlist. Returns the library database."""
+    folder.mkdir(parents=True, exist_ok=False)
+    run_one(test_exe, SEED_TEST, env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(folder)))
+    collection = folder / "Reference Library"
+    write_long_recording(collection / "Archive" / "Loose Recording.wav")
+    register_fixture(exe, folder, collection)
+    library = folder / "dekzer-library.sqlite3"
+    with closing(sqlite3.connect(library)) as db, db:
+        long, = db.execute("SELECT id FROM tracks WHERE title='Loose Recording' AND present=1 AND duration>=?",
+                           (LONG_SECONDS - 1,)).fetchone()
+        chapter, = db.execute("SELECT min(id) FROM tracks WHERE title='Chapter 01' AND present=1").fetchone()
+        assert chapter is not None, "the fixture has no Chapter 01"
+        now = int(time.time())
+        playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES(?,?,?)",
+                              (PLAYLIST, now, now)).lastrowid
+        db.executemany("INSERT INTO playlist_entries(playlist_id,track_id,position,added_at) VALUES(?,?,?,?)",
+                       [(playlist, track, position, now) for position, track in enumerate((long, chapter))])
+    return library
+
+
+def journey(exe, test_exe, output):
+    """Seed beside `output`, then qualify; result.json records every phase."""
     output.mkdir(parents=True, exist_ok=False)
+    result = {}
+    phases = Phases(PHASES, PHASES, result, output / "result.json")
+    library = phases.run("seed", seed, exe, test_exe, output.parent / (output.name + "-seed"))
+    state = {}
+    phases.run("picker", picker, exe, library, PLAYLIST, output, result, state)
+    phases.run("restart", restart, exe, PLAYLIST, output, result, state)
+    phases.run("reclamation", reclamation, exe, output, result, state)
+    phases.finish()
+
+
+PHASES = ("seed", "picker", "restart", "reclamation")
+
+
+def picker(exe, library, name, output, results, state):
     source = sqlite3.connect(f"{library.as_uri()}?mode=ro", uri=True)
     db = sqlite3.connect(output / "dekzer-library.sqlite3")
     try:
@@ -167,8 +232,7 @@ def journey(exe, library, name, output):
         db.close()
     key = f"0:{playlist}"
     pictures = images(output)
-    originals = {p: p.read_bytes() for p in pictures.values()}
-    results = {}
+    state.update(playlist=playlist, originals={p: p.read_bytes() for p in pictures.values()})
     process = launch(exe, output, layout(playlist))
     try:
         hwnd, _ = wait_for(process, "Play Playlist", timeout=20)
@@ -246,7 +310,12 @@ def journey(exe, library, name, output):
         close(process)
     saved = json.loads((output / "workspace-v1.json").read_text(encoding="utf-8"))
     assert "identities" not in saved, "the workspace still records identities"
+    state.update(first=first, copy=copy, copy_id=copy_id)
 
+
+def restart(exe, name, output, results, state):
+    """Deleting the copy after a restart, with undo and redo."""
+    playlist, first, copy_id = state["playlist"], state["first"], state["copy_id"]
     process = launch(exe, output)
     try:
         hwnd, _ = wait_for(process, "Play Playlist", timeout=20)
@@ -270,6 +339,11 @@ def journey(exe, library, name, output):
         results["restored_copy_identity_and_entries"] = True
     finally:
         close(process)
+
+
+def reclamation(exe, output, results, state):
+    """The next start reclaims the deleted copy's identity and keeps the image."""
+    playlist, first, copy, originals = state["playlist"], state["first"], state["copy"], state["originals"]
     process = launch(exe, output)
     try:
         wait_for(process, "Play Playlist", timeout=20)
@@ -280,24 +354,22 @@ def journey(exe, library, name, output):
         close(process)
     assert all(p.read_bytes() == data for p, data in originals.items()), "an original image changed"
     results["originals_unchanged"] = True
-    (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
-    parser.add_argument("library", type=lambda p: Path(p).resolve(strict=True))
-    parser.add_argument("playlist")
+    parser.add_argument("test_exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            journey(args.exe, args.library, args.playlist, args.output)
+            journey(args.exe, args.test_exe, args.output)
         except BaseException:
             output = args.output if args.output.is_dir() else args.output.parent
             (output / "qualification-error.log").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
-        run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.library),
-             args.playlist, str(args.output), "--worker"], 300)
+        run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.test_exe),
+             str(args.output), "--worker"], 360)
