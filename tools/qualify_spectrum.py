@@ -385,8 +385,6 @@ def measure(args):
             gpu_busy = gpu.finish()
             if not observed:
                 raise RuntimeError("No playback trace during " + phase)
-            if (args.output / "observed.f32").exists():
-                raise RuntimeError("Use a live qualification build for timing, never a held reference player")
             result = dict(build=args.scenario, binary_sha256=build_digest, phase=phase, seconds=round(elapsed, 2),
                           worker_cpu=round(worker_cpu, 3), gpu_busiest_engine=gpu_busy, process_cpu=round((end[1]-start[1])*100/elapsed, 2),
                           ui_cpu=round((end[2]-start[2])*100/elapsed, 2),

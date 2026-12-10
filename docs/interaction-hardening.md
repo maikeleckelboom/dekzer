@@ -152,8 +152,8 @@ The following inventory covers moved or removed first-party code and qualificati
 | `src/waveformPortQualification.rs` | `src/waveform_qualification.rs` |
 | `src/waveformRender.rs` | Removed |
 | `tools/analyzeWaveformForeground.py` | `tools/analyze_waveform_foreground.py` |
-| `tools/buildFieldReference.py` | `tools/build_field_reference.py` |
-| `tools/captureFieldReference.py` | `tools/capture_field_reference.py` |
+| `tools/buildFieldReference.py` | Removed |
+| `tools/captureFieldReference.py` | Removed |
 | `tools/captureInterface.py` | `tools/capture_interface.py` |
 | `tools/captureTimelineBoundary.py` | `tools/capture_timeline_boundary.py` |
 | `tools/captureWaveformForeground.py` | `tools/capture_waveform_foreground.py` |
