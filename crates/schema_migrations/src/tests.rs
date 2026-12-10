@@ -41,8 +41,52 @@ const ORPHANING: Migration = Migration {
     sql: "DELETE FROM parents;",
     rebuilds: true,
 };
+const CASCADE_BASELINE: Migration = Migration {
+    version: 1,
+    name: "cascade_baseline",
+    sql: "CREATE TABLE parents(id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+          CREATE TABLE children(id INTEGER PRIMARY KEY,
+              parent INTEGER NOT NULL REFERENCES parents ON DELETE CASCADE) STRICT;
+          INSERT INTO parents VALUES(1, 'kept');
+          INSERT INTO children VALUES(1, 1);",
+    rebuilds: false,
+};
+// Replaces the parent under the same id. With foreign keys enforced, the
+// delete cascades to the child; the parent that returns has none.
+const CASCADE_REPLACE: Migration = Migration {
+    version: 2,
+    name: "cascade_replace",
+    sql: "DELETE FROM parents WHERE id = 1; INSERT INTO parents VALUES(1, 'kept');",
+    rebuilds: false,
+};
+const CASCADE_REBUILD: Migration = Migration {
+    version: 3,
+    name: "cascade_rebuild",
+    sql: "CREATE TABLE new_parents(id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+          INSERT INTO new_parents SELECT id, name FROM parents;
+          DROP TABLE parents;
+          ALTER TABLE new_parents RENAME TO parents;",
+    rebuilds: true,
+};
+
+const REFINED_FIRST: Migration = Migration {
+    sql: "CREATE TABLE parents(id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT;
+          CREATE TABLE children(id INTEGER PRIMARY KEY,
+              parent INTEGER NOT NULL REFERENCES parents ON DELETE RESTRICT) STRICT;",
+    ..FIRST
+};
 
 type Prepare = dyn Fn(&mut Connection);
+
+/// Switches a file connection to write-ahead logging, which creating a store
+/// in a file requires.
+fn wal(db: &mut Connection) -> &mut Connection {
+    let mode: String = db
+        .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    db
+}
 
 fn schema(migrations: &'static [Migration]) -> Schema {
     Schema {
@@ -93,10 +137,18 @@ fn a_fresh_store_runs_every_migration_and_records_it() {
 #[test]
 fn refusals_leave_the_file_unchanged() {
     let dir = tempfile::tempdir().unwrap();
-    let cases: [(&str, &Prepare); 5] = [
-        ("older", &|db| schema(&[FIRST]).open(db, "old").unwrap()),
+    let cases: [(&str, &Prepare); 6] = [
+        ("older", &|db| schema(&[FIRST]).open(wal(db), "old").unwrap()),
         ("newer", &|db| {
-            schema(&[FIRST, SECOND, REBUILD]).open(db, "new").unwrap()
+            schema(&[FIRST, SECOND, REBUILD])
+                .open(wal(db), "new")
+                .unwrap()
+        }),
+        // Written by a build whose 0001 differed from this build's.
+        ("diverged", &|db| {
+            schema(&[REFINED_FIRST, SECOND])
+                .open(wal(db), "refined")
+                .unwrap()
         }),
         ("foreign", &|db| {
             db.execute_batch("CREATE TABLE t(x); PRAGMA application_id=1; PRAGMA user_version=2;")
@@ -201,26 +253,6 @@ fn a_rebuild_keeps_foreign_keys_and_refuses_violations() {
     assert_eq!(parents, 1);
 }
 
-#[test]
-fn concurrent_creation_applies_each_migration_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("store.sqlite3");
-    let threads: Vec<_> = (0..4)
-        .map(|_| {
-            let path = path.clone();
-            std::thread::spawn(move || {
-                let mut db = open(&path);
-                db.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
-                schema(&[FIRST, SECOND]).open(&mut db, "test")
-            })
-        })
-        .collect();
-    for thread in threads {
-        thread.join().unwrap().unwrap();
-    }
-    assert_eq!(history(&open(&path)).len(), 2);
-}
-
 /// Connections that open a new file at once all switch it to write-ahead
 /// logging. Before the switch was retried, most rounds lost a connection
 /// to an immediate `SQLITE_BUSY`.
@@ -231,14 +263,35 @@ fn concurrent_file_opens_create_one_store() {
         let path = dir.path().join("store.sqlite3");
         let start = std::sync::Barrier::new(4);
         std::thread::scope(|scope| {
-            for _ in 0..4 {
-                scope.spawn(|| {
+            for opener in 0..4 {
+                let start = &start;
+                let path = &path;
+                scope.spawn(move || {
                     start.wait();
-                    schema(&[FIRST, SECOND]).open_file(&path, "test").unwrap()
+                    schema(&[FIRST, SECOND])
+                        .open_file(path, &format!("opener-{opener}"))
+                        .unwrap()
                 });
             }
         });
-        assert_eq!(history(&open(&path)).len(), 2);
+        let db = open(&path);
+        assert_eq!(
+            schema(&[FIRST, SECOND]).inspect(&db).unwrap(),
+            State::Current
+        );
+        assert_eq!(history(&db).len(), 2);
+        let versions: std::collections::HashSet<_> = history(&db)
+            .into_iter()
+            .map(|(version, _, _)| {
+                db.query_row(
+                    "SELECT application_version FROM schema_history WHERE version=?1",
+                    [version],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(versions.len(), 1, "one complete initialization must win");
     }
 }
 
@@ -252,99 +305,15 @@ fn migrations_must_be_numbered_from_one() {
     assert!(schema(&[FIRST, GAP]).open(&mut db, "test").is_err());
 }
 
-/// Blocks a creating connection inside its transaction, between two
-/// migrations, until the test releases it.
-fn pausing(db: &Connection) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-    use rusqlite::functions::FunctionFlags;
-    let (reached, paused) = std::sync::mpsc::channel();
-    let (release, released) = std::sync::mpsc::channel::<()>();
-    let gate = std::sync::Mutex::new((reached, released));
-    db.create_scalar_function("pause", 0, FunctionFlags::SQLITE_UTF8, move |_| {
-        let gate = gate.lock().unwrap();
-        gate.0.send(()).unwrap();
-        gate.1.recv().unwrap();
-        Ok(0)
-    })
-    .unwrap();
-    (paused, release)
-}
-
-static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn note_wait(_: i32) -> bool {
-    WAITED.store(true, std::sync::atomic::Ordering::SeqCst);
-    std::thread::sleep(std::time::Duration::from_millis(1));
-    true
-}
-
-/// A second opener arrives while the first is between two migrations of a
-/// new store. It sees an empty store, waits for the write lock, finds the
-/// store current and leaves it alone.
 #[test]
-fn a_store_is_never_seen_partly_created() {
-    const PAUSE: Migration = Migration {
-        version: 2,
-        name: "pause",
-        sql: "CREATE TABLE paused AS SELECT pause() AS x;",
-        rebuilds: false,
-    };
-    const THIRD: Migration = Migration {
-        version: 3,
-        name: "parent_notes",
-        ..SECOND
-    };
-    const CHAIN: &[Migration] = &[FIRST, PAUSE, THIRD];
+fn a_failed_staged_chain_leaves_the_store_empty() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.sqlite3");
-    let mut first = open(&path);
-    let (paused, release) = pausing(&first);
-    let creating = std::thread::spawn(move || schema(CHAIN).open(&mut first, "first"));
-    paused.recv().unwrap();
-
-    let mut second = open(&path);
-    assert_eq!(schema(CHAIN).inspect(&second).unwrap(), State::Empty);
-    second.busy_handler(Some(note_wait)).unwrap();
-    let waiting = std::thread::spawn(move || {
-        schema(CHAIN).open(&mut second, "second")?;
-        Ok::<_, anyhow::Error>(second)
-    });
-    while !WAITED.load(std::sync::atomic::Ordering::SeqCst) {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    release.send(()).unwrap();
-    creating.join().unwrap().unwrap();
-    let second = waiting.join().unwrap().unwrap();
-    assert_eq!(schema(CHAIN).inspect(&second).unwrap(), State::Current);
-    let applied: Vec<(u32, String)> = history(&second)
-        .into_iter()
-        .map(|(version, _, _)| {
-            let by: String = second
-                .query_row(
-                    "SELECT application_version FROM schema_history WHERE version=?1",
-                    [version],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            (version, by)
-        })
-        .collect();
-    assert_eq!(
-        applied,
-        [
-            (1, "first".into()),
-            (2, "first".into()),
-            (3, "first".into())
-        ]
-    );
-}
-
-#[test]
-fn an_interrupted_creation_leaves_the_store_empty() {
-    let mut db = Connection::open_in_memory().unwrap();
     let broken = schema(&[FIRST, BROKEN]);
-    assert!(broken.open(&mut db, "test").is_err());
-    assert_eq!(broken.inspect(&db).unwrap(), State::Empty);
+    assert!(broken.open_file(&path, "test").is_err());
+    assert_eq!(broken.admit(&path).unwrap(), State::Empty);
     // The intact chain then creates it normally.
-    schema(&[FIRST, SECOND]).open(&mut db, "test").unwrap();
+    let db = schema(&[FIRST, SECOND]).open_file(&path, "test").unwrap();
     assert_eq!(history(&db).len(), 2);
 }
 
@@ -368,6 +337,128 @@ fn a_chain_that_rebuilds_is_created_with_foreign_keys_checked() {
     let error = schema(&[FIRST, SEEDED]).open(&mut db, "test").unwrap_err();
     assert!(format!("{error:#}").contains("foreign key"), "{error:#}");
     assert_eq!(schema(&[FIRST, SEEDED]).inspect(&db).unwrap(), State::Empty);
+}
+
+/// Every table's definition and rows, in a canonical order, with the
+/// migration history reduced to what both paths must agree on.
+fn canonical(db: &Connection) -> Vec<String> {
+    let tables: Vec<(String, String)> = db
+        .prepare(
+            "SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'index', 'trigger', 'view')
+             AND sql IS NOT NULL AND name <> 'schema_history' ORDER BY type, name",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut dump: Vec<String> = tables.iter().map(|(_, sql)| sql.clone()).collect();
+    for (name, _) in &tables {
+        let Ok(mut rows) = db.prepare(&format!("SELECT * FROM \"{name}\" ORDER BY rowid")) else {
+            continue;
+        };
+        let columns = rows.column_count();
+        let mut rows = rows.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let values: Vec<String> = (0..columns)
+                .map(|i| format!("{:?}", row.get::<_, rusqlite::types::Value>(i).unwrap()))
+                .collect();
+            dump.push(format!("{name}: {}", values.join(", ")));
+        }
+    }
+    dump.extend(history(db).into_iter().map(|h| format!("{h:?}")));
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    dump.push(format!("user_version {version}"));
+    dump
+}
+
+/// 0001 creates a parent and a child that cascades from it; 0002 deletes
+/// the parent and inserts it again under the same id; 0003 rebuilds the
+/// parent table. Successive upgrades run 0002 with foreign keys enforced, so
+/// its delete removes the child. A fresh store must reach the same data:
+/// creating the chain in one transaction with foreign keys disabled kept the
+/// child, and every foreign key check still passed.
+#[test]
+fn fresh_creation_matches_successive_upgrades_before_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = schema(&[CASCADE_BASELINE, CASCADE_REPLACE, CASCADE_REBUILD]);
+    let fresh = chain
+        .open_file(&dir.path().join("fresh.sqlite3"), "test")
+        .unwrap();
+
+    let path = dir.path().join("upgraded.sqlite3");
+    drop(schema(&[CASCADE_BASELINE]).open_file(&path, "test").unwrap());
+    let mut upgraded = open(&path);
+    schema(&[CASCADE_BASELINE, CASCADE_REPLACE])
+        .upgrade(&mut upgraded, "test")
+        .unwrap();
+    chain.upgrade(&mut upgraded, "test").unwrap();
+
+    let expected = canonical(&fresh);
+    assert!(
+        expected.iter().any(|line| line == "parents: Integer(1), Text(\"kept\")")
+            && !expected.iter().any(|line| line.starts_with("children:")),
+        "{expected:#?}"
+    );
+    assert_eq!(canonical(&upgraded), expected);
+
+    // The rebuilt parent table keeps its referential actions in both.
+    for db in [&fresh, &upgraded] {
+        db.execute_batch("INSERT INTO children VALUES(2, 1); DELETE FROM parents WHERE id = 1;")
+            .unwrap();
+        let children: i64 = db
+            .query_row("SELECT count(*) FROM children", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(children, 0, "deleting the parent cascades");
+        assert!(db.execute("INSERT INTO children VALUES(3, 99)", []).is_err());
+    }
+}
+
+/// A second opener that staged the chain while another connection created
+/// the store, and then wrote to it, must leave that store alone. Calling
+/// `create` on a current store reproduces the race's last step: the
+/// classification under the backup's lock is the only check.
+#[test]
+fn publication_never_overwrites_a_store_created_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite3");
+    let chain = schema(&[FIRST, SECOND]);
+    let first = chain.open_file(&path, "first").unwrap();
+    first
+        .execute("INSERT INTO parents(name) VALUES('written')", [])
+        .unwrap();
+
+    let mut late = open(&path);
+    chain.create(&mut late, "late").unwrap();
+
+    let names: Vec<String> = first
+        .prepare("SELECT name FROM parents")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(names, ["written"]);
+    let by: Vec<String> = first
+        .prepare("SELECT application_version FROM schema_history ORDER BY version")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(by, ["first", "first"]);
+}
+
+#[test]
+fn a_file_store_is_created_only_with_write_ahead_logging() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite3");
+    let mut db = open(&path);
+    let error = schema(&[FIRST]).open(&mut db, "test").unwrap_err();
+    assert!(error.to_string().contains("write-ahead logging"), "{error:#}");
+    assert_eq!(schema(&[FIRST]).inspect(&db).unwrap(), State::Empty);
 }
 
 fn digest(path: &Path) -> Option<String> {

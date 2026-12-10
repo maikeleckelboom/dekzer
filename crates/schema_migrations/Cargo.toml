@@ -10,9 +10,9 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 sha2.workspace = true
 
 [dev-dependencies]
-rusqlite = { workspace = true, features = ["bundled", "functions"] }
+rusqlite = { workspace = true, features = ["bundled"] }
 tempfile.workspace = true

@@ -7,13 +7,21 @@
 //! current, or refuses it unchanged. Each store owns its migrations,
 //! invariants and preservation checks; this crate owns only the mechanism.
 //!
-//! A new store is created in one `BEGIN IMMEDIATE` transaction, so every
-//! other connection sees it empty or current. An [upgrade](Schema::upgrade)
-//! runs each migration in its own transaction, so an interrupted upgrade
-//! leaves the store at a valid earlier version. Every transaction checks
-//! foreign keys, sets `user_version` and appends to `schema_history`.
+//! A new store is built by applying every migration to a private in-memory
+//! database, each with its own foreign-key policy, exactly as successive
+//! upgrades apply them. The result is published in one write transaction, so
+//! every other connection sees the store empty or current. An
+//! [upgrade](Schema::upgrade) runs each migration in its own transaction, so
+//! an interrupted upgrade leaves the store at a valid earlier version. Every
+//! migration checks foreign keys, sets `user_version` and appends its digest
+//! to `schema_history`. Inspection compares that history with this build's
+//! chain and refuses a store whose applied migrations differ from it.
 use anyhow::{Context, Result, bail, ensure};
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, Transaction, TransactionBehavior,
+    backup::{Backup, StepResult},
+    params,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write as _,
@@ -31,15 +39,15 @@ pub struct Migration {
     /// The snake_case description from the file name.
     pub name: &'static str,
     pub sql: &'static str,
-    /// The migration rebuilds a table. Foreign keys are then disabled outside
-    /// its transaction and an empty `foreign_key_check` is required before
-    /// commit, following SQLite's rebuild procedure.
+    /// The migration rebuilds a table. Foreign keys are disabled only for
+    /// this migration, outside its transaction, and an empty
+    /// `foreign_key_check` is required before commit.
     pub rebuilds: bool,
 }
 
 impl Migration {
     /// The digest of the migration's SQL, recorded in `schema_history` and
-    /// compared with a checked-in list once the migration is immutable.
+    /// compared with the recorded one whenever a store is inspected.
     pub fn digest(&self) -> String {
         hex(&Sha256::digest(self.sql.as_bytes()))
     }
@@ -59,6 +67,10 @@ pub enum State {
     /// Another kind of database, or a historical store that predates the
     /// clean baseline.
     Foreign { application_id: u32, version: u32 },
+    /// This store's `schema_history` lacks this migration or records a
+    /// different digest for it: it was created or upgraded by a build whose
+    /// migration of that number differs from this build's.
+    Diverged(u32),
 }
 
 /// A store's identity and migration chain.
@@ -109,13 +121,41 @@ impl Schema {
                 application_id,
                 version,
             }
+        } else if version > self.version() {
+            State::Newer(version)
+        } else if let Some(diverged) = self.diverged(db, version)? {
+            State::Diverged(diverged)
         } else if version == self.version() {
             State::Current
-        } else if version < self.version() {
-            State::Older(version)
         } else {
-            State::Newer(version)
+            State::Older(version)
         })
+    }
+
+    /// The first of migrations `1..=version` that `schema_history` does not
+    /// record with this build's digest.
+    fn diverged(&self, db: &Connection, version: u32) -> Result<Option<u32>> {
+        let has_history: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_history')",
+            [],
+            |r| r.get(0),
+        )?;
+        let recorded: Vec<(u32, String)> = if has_history {
+            db.prepare(
+                "SELECT version, digest FROM schema_history WHERE version <= ?1 ORDER BY version",
+            )?
+            .query_map([version], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+        } else {
+            vec![]
+        };
+        Ok(self.migrations[..version as usize]
+            .iter()
+            .zip(recorded.iter().map(Some).chain(std::iter::repeat(None)))
+            .find(|(m, recorded)| {
+                recorded.is_none_or(|(at, digest)| *at != m.version || *digest != m.digest())
+            })
+            .map(|(m, _)| m.version))
     }
 
     /// Classifies the database file at `path` through a read-only
@@ -174,32 +214,89 @@ impl Schema {
         }
     }
 
-    /// Runs every migration in one transaction. Several connections may
-    /// create a new profile at once: each classifies the store again under
-    /// the write lock, and one that finds it current leaves it alone. A
-    /// chain that declares a rebuild is created with foreign keys disabled
-    /// outside the transaction, like the rebuild itself.
+    /// Applies the whole chain to a private in-memory database, migration by
+    /// migration with the foreign-key policy each declares, exactly as
+    /// successive upgrades would apply it. The result is then
+    /// [published](Schema::publish) to `db` at once.
     fn create(&self, db: &mut Connection, application_version: &str) -> Result<()> {
         self.check_chain()?;
-        let rebuilds = self.migrations.iter().any(|m| m.rebuilds);
-        db.pragma_update(None, "foreign_keys", !rebuilds)?;
-        let result = (|| {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match self.inspect(&tx)? {
+        let mut staged = Connection::open_in_memory()?;
+        for migration in self.migrations {
+            self.apply(&mut staged, migration, application_version)?;
+        }
+        ensure!(
+            self.inspect(&staged)? == State::Current,
+            "The staged {} store is not current",
+            self.store
+        );
+        self.publish(&staged, db)
+    }
+
+    /// Copies the staged store into `db` with SQLite's online backup, which
+    /// holds the destination's write lock from its first step and commits
+    /// with its last, so other connections see the store empty or current.
+    /// Several connections may create a store at once. Each classifies the
+    /// destination again only while its backup holds that lock, through a
+    /// separate read-only connection, so a store another connection has
+    /// meanwhile created, and perhaps written to, is never overwritten.
+    /// Abandoning the backup rolls the destination back.
+    fn publish(&self, staged: &Connection, db: &mut Connection) -> Result<()> {
+        // A private in-memory database has no other connection to race.
+        let observer = match db.path().filter(|path| !path.is_empty()) {
+            Some(path) => {
+                let journal: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+                // In rollback-journal mode the backup's lock excludes readers.
+                ensure!(
+                    journal == "wal",
+                    "The {} store needs write-ahead logging",
+                    self.store
+                );
+                Some(Connection::open_with_flags(
+                    path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )?)
+            }
+            None => None,
+        };
+        let deadline = Instant::now() + SWITCH_TIMEOUT;
+        loop {
+            let backup = Backup::new(staged, db)?;
+            match backup.step(1)? {
+                StepResult::More => {}
+                StepResult::Busy | StepResult::Locked => {
+                    drop(backup);
+                    ensure!(
+                        Instant::now() < deadline,
+                        "Timed out publishing the {} store",
+                        self.store
+                    );
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                state => bail!(
+                    "Unexpected SQLite backup state while publishing the {} store: {state:?}",
+                    self.store
+                ),
+            }
+            // The backup holds the destination's write lock: nothing else can
+            // commit to it until the backup finishes or is abandoned.
+            let state = match &observer {
+                Some(observer) => self.inspect(observer)?,
+                None => State::Empty,
+            };
+            match state {
                 State::Empty => {}
                 State::Current => return Ok(()),
                 state => bail!(self.refusal(state)),
             }
-            for migration in self.migrations {
-                self.step(&tx, migration, application_version)?;
-            }
-            tx.commit()?;
-            Ok(())
-        })();
-        if rebuilds {
-            db.pragma_update(None, "foreign_keys", true)?;
+            return match backup.step(-1)? {
+                StepResult::Done => Ok(()),
+                state => bail!(
+                    "Unexpected SQLite backup state while publishing the {} store: {state:?}",
+                    self.store
+                ),
+            };
         }
-        result
     }
 
     /// Runs the migrations after the store's current version, each in its
@@ -224,8 +321,13 @@ impl Schema {
         let result = (|| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let state = self.inspect(&tx)?;
+            let expected = if m.version == 1 {
+                State::Empty
+            } else {
+                State::Older(m.version - 1)
+            };
             ensure!(
-                state == State::Older(m.version - 1),
+                state == expected,
                 "The {} store is {state:?}, not at version {}",
                 self.store,
                 m.version - 1
@@ -288,6 +390,10 @@ impl Schema {
             ),
             State::Foreign { .. } => format!(
                 "This file is not a {store} store this build can open. It was left unchanged."
+            ),
+            State::Diverged(version) => format!(
+                "The {store} store was written with a different migration {version:04} than this \
+                 build's. It was left unchanged."
             ),
             State::Empty | State::Current => format!("The {store} store can be opened."),
         }

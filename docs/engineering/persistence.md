@@ -184,14 +184,29 @@ runs in its own `BEGIN IMMEDIATE` transaction, which also runs
 resumes at a valid version.
 
 1. **A fresh store runs every migration from `0001`.** There is no second
-   "create the current schema" path.
+   "create the current schema" path. The runner applies the chain to a
+   private in-memory database exactly as successive upgrades would, then
+   publishes it with SQLite's online backup in one write transaction.
+   Holding that lock, it classifies the file again through a read-only
+   connection and abandons the copy when another connection created the
+   store first. Other connections see the store empty or current, and an
+   interrupted creation leaves it empty. A file store must use write-ahead
+   logging before it is created.
 2. **Foreign keys stay on.** A migration that rebuilds a table declares it.
    The runner then follows SQLite's rebuild procedure, with foreign keys
-   disabled outside the transaction and an empty `foreign_key_check`
-   required before commit.
+   disabled outside that migration's transaction and an empty
+   `foreign_key_check` required before commit. Every other migration runs
+   with foreign keys enforced, on a fresh chain as on an upgrade, so
+   referential actions such as cascades act identically on both.
 3. **A migration becomes immutable once applied to a retained personal
    profile.** Until then, `0001_initial.sql` may be refined deliberately.
-   After that, a test compares each file's digest with a checked-in list.
+   Inspection compares the digests in `schema_history` with this build's
+   migrations and refuses, unchanged, a store whose applied migrations
+   differ. A profile created from an earlier refinement of the baseline is
+   therefore refused, not misread. When the first profile is retained, a
+   test must also pin each applied file's digest to a checked-in list, so a
+   change to a retained migration fails before it ships. The baseline is
+   still being refined, so that list does not exist yet.
 4. **One-time repairs are numbered migrations,** never detection code on
    open paths.
 5. **Long work never runs inside a migration.** The migration records it;
@@ -291,7 +306,8 @@ future in-app upgrades use it.
 | Refusing an older, newer, foreign or historical store leaves its bytes unchanged, per store | With the baseline |
 | A fresh store equals the declared schema | With the baseline |
 | Mutation fixtures prove `verify_personal` catches lost values and occurrences | With the baseline |
-| Applied migrations match the digest list; fixtures upgrade to a store equal to a fresh one | From `0002` |
+| A fresh chain equals successive upgrades, data and referential actions included | Exists (`schema_migrations` tests) |
+| Applied migrations match the checked-in digest list; fixtures upgrade to a store equal to a fresh one | From the first retained profile, and with `0002` |
 
 ## Mistakes to avoid
 
