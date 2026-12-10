@@ -143,7 +143,7 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 | --- | --- | --- |
 | **Identity / ID** | What distinguishes an entity within a stated namespace and lifetime. | Track, playlist entry, queue occurrence, catalog owner and panel instance identities differ. |
 | **Key** | A value for lookup, ordering, a recipe or applicability. | Always qualified: path key, sort key, recipe key. Need not be cryptographic. |
-| **Path key** | A lexically normalized path, case folded on Windows. | Does not prove the same file. |
+| **Path key** | A lexically normalized path, lowercased on Windows. | Unicode lowercase mapping, not case folding. Does not prove the same file. |
 | **File stamp** | Byte length and modification time. | A cheap change hint, not content evidence. |
 | **Native file identity** | The operating system's identity of an opened file. | Can be reused after deletion. Says nothing about contents. |
 | **Relocation evidence** | Native identity, a file stamp and 64-bit FNV-1a prefix and payload-sample hashes for a moved file. | Bounded and not collision resistant. |
