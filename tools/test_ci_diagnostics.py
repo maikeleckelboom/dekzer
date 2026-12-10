@@ -38,11 +38,12 @@ class Diagnostics(unittest.TestCase):
     def test_every_workspace_member_is_repository_owned(self):
         for member in PREFIXES:
             if member.startswith("crates/"):
-                lines = summarize("clippy", f"  --> {member}/src/lib.rs:1:2\n", PREFIXES)
+                lines, _ = summarize("clippy", f"  --> {member}/src/lib.rs:1:2\n", PREFIXES)
                 self.assertIn(f"Location: {member}/src/lib.rs:1:2", lines)
 
     def test_failed_tests_report_identity_location_and_totals_only(self):
-        lines = summarize("tests", FAILED_TESTS, PREFIXES)
+        lines, executed = summarize("tests", FAILED_TESTS, PREFIXES)
+        self.assertTrue(executed)
         self.assertEqual(lines, [
             "Failed test: store::tests::two",
             "Location: crates/library/src/store/tests.rs:41:9",
@@ -51,16 +52,22 @@ class Diagnostics(unittest.TestCase):
         ])
 
     def test_clippy_reports_lints_codes_and_owned_locations(self):
-        lines = summarize("clippy", CLIPPY, PREFIXES)
+        lines, _ = summarize("clippy", CLIPPY, PREFIXES)
         self.assertIn("Location: crates/audio/src/engine.rs:12:5", lines)
         self.assertIn("Location: src/browse/router.rs:3:1", lines)
         self.assertIn("clippy::needless-borrow", lines)
         self.assertIn("error[E0599]", lines)
 
     def test_private_paths_and_messages_never_leave_the_runner(self):
-        text = "\n".join(summarize("tests", FAILED_TESTS, PREFIXES) + summarize("clippy", CLIPPY, PREFIXES))
+        tests, _ = summarize("tests", FAILED_TESTS, PREFIXES)
+        clippy, _ = summarize("clippy", CLIPPY, PREFIXES)
+        text = "\n".join(tests + clippy)
         for private in ("checkouts", "waveform-native", "private", "runneradmin", "C:", ".."):
             self.assertNotIn(private, text)
+
+    def test_workspace_gate_requires_an_executed_test(self):
+        for log in ("", "test result: ok. 0 passed; 0 failed; 3 ignored;"):
+            self.assertFalse(summarize("tests", log, PREFIXES)[1])
 
 
 if __name__ == "__main__":

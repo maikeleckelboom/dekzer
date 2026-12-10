@@ -17,6 +17,8 @@ def selection(text, names):
     if not text:
         return list(names)
     chosen = [name.strip() for name in text.split(",") if name.strip()]
+    if not chosen:
+        raise SystemExit("Select at least one journey phase")
     unknown = [name for name in chosen if name not in names]
     if unknown:
         raise SystemExit(f"Unknown phases {unknown}; choose from {list(names)}")
@@ -51,9 +53,13 @@ class Phases:
 
     def finish(self):
         """Mark the run complete when every phase ran; write the report."""
-        self.result["complete"] = self.selected == self.names
+        recorded = self.result["phases"]
+        missing = [name for name in self.selected if name not in recorded or recorded[name].get("failed")]
+        self.result["complete"] = not missing and self.selected == self.names
         self.result["seconds"] = round(time.perf_counter() - self.started, 2)
         self.write()
+        if missing:
+            raise RuntimeError(f"Journey phases did not finish: {', '.join(missing)}")
 
     def write(self):
         self.path.write_text(json.dumps(self.result, indent=2), encoding="utf-8")

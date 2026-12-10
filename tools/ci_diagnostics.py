@@ -9,7 +9,8 @@ listed in Cargo.toml, so a new crate is covered when it joins the workspace.
     python tools/ci_diagnostics.py tests <log>
     python tools/ci_diagnostics.py clippy <log>
 
-Exits 0 after printing the summary. The calling step keeps Cargo's status.
+Test summaries require at least one executed test. The calling step also
+checks Cargo's status.
 """
 import argparse
 from pathlib import Path
@@ -66,7 +67,7 @@ def summarize(kind, log, prefixes):
     compiled = sum(1 for line in lines if line.lstrip().startswith("Compiling "))
     checked = sum(1 for line in lines if line.lstrip().startswith("Checking "))
     out.append(f"Cargo compiled {compiled} crates" + (f" and checked {checked}" if kind == "clippy" else ""))
-    return out
+    return out, kind != "tests" or totals[0] + totals[1] > 0
 
 
 def main(argv=None):
@@ -75,8 +76,12 @@ def main(argv=None):
     parser.add_argument("log", type=Path)
     args = parser.parse_args(argv)
     log = args.log.read_text(encoding="utf-8", errors="replace")
-    for line in summarize(args.kind, log, owned_prefixes()):
+    lines, executed = summarize(args.kind, log, owned_prefixes())
+    for line in lines:
         print(line)
+    if not executed:
+        print("Cargo reported no executed tests")
+        return 1
     return 0
 
 
