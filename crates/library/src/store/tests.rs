@@ -817,6 +817,7 @@ fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
     assert_eq!(before.audio_scheme.as_deref(), Some("mp3-audio-sha256-v1"));
     assert_eq!(before.audio, after.audio);
     assert_eq!(before.catalog_preview(), after.catalog_preview());
+    assert_eq!(before.cover_revision(0), before.cover_revision(1));
     assert_ne!(before.cover_revision(0), after.cover_revision(0));
 
     store.unregister_folder(root, None).unwrap();

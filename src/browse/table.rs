@@ -526,6 +526,17 @@ impl Section {
     }
 }
 impl Sections {
+    /// Translate a displayed viewport, including its headings, to the
+    /// prefetched Track keys used by both scrolling and metadata refresh.
+    fn page_range(&self, visible: &Range<usize>, count: usize) -> Range<usize> {
+        let start = (visible.start - self.preceding(visible.start))
+            .saturating_sub(PREFETCH)
+            .min(count);
+        let end =
+            ((visible.end - self.preceding(visible.end)).max(start + 48) + PREFETCH).min(count);
+        start..end
+    }
+
     pub fn new(
         groups: impl IntoIterator<Item = (Arc<Disc>, usize, Option<f64>)>,
         grouping: Grouping,
@@ -1437,12 +1448,7 @@ impl MusicTable {
     }
 
     /// Keep the current playlist painted while fetching rows its new order will expose.
-    fn prepare_playlist_rows(
-        t: &TableState<Self>,
-        keys: &[i64],
-        generation: u64,
-        cx: &App,
-    ) -> Option<impl Future<Output = anyhow::Result<Vec<Row>>> + use<>> {
+    fn playlist_rows_to_fetch(t: &TableState<Self>, keys: &[i64]) -> Option<Vec<i64>> {
         let d = t.delegate();
         let Contents::Library(p) = &d.rows.data else {
             return None;
@@ -1467,7 +1473,7 @@ impl MusicTable {
                 })
             }));
         }
-        (!wanted.is_empty()).then(|| d.load_rows(p.scope, wanted, &d.keys_ticket, generation, cx))
+        Some(wanted)
     }
 
     fn playlist_window(
@@ -1496,6 +1502,16 @@ impl MusicTable {
         p.refresh_metadata |= refresh_metadata;
         p.loaded = false;
         let refresh_metadata = p.refresh_metadata;
+        let resident: HashSet<_> = if refresh_metadata {
+            let range = self.rows.sections.page_range(&self.visible, p.keys.len());
+            p.keys[range]
+                .iter()
+                .filter(|key| p.cache.contains_key(key))
+                .copied()
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let q = store::Query {
             scope: p.scope,
             search: p.search.clone(),
@@ -1544,24 +1560,46 @@ impl MusicTable {
             } else {
                 Arc::default()
             };
+            // Refresh only resident rows which still belong to this listing.
+            // Keep them on screen until their new metadata is ready.
+            let refresh = if resident.is_empty() {
+                Vec::new()
+            } else {
+                listing
+                    .keys
+                    .iter()
+                    .copied()
+                    .filter(|k| resident.contains(k))
+                    .collect()
+            };
             Ok((
                 listing,
                 Sections::new(groups, grouping),
                 (discs, release),
                 Some(s.catalog_instance()?),
+                refresh,
             ))
         });
         let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
             let mut result = listing.await;
             let mut prepared = Vec::new();
-            if !refresh_metadata && let Ok((listing, _, _, _)) = &result {
+            if let Ok((listing, _, _, _, refresh)) = &mut result {
                 let rows = this.update(cx, |t, cx| {
                     let d = t.delegate();
                     if d.view != view || !d.keys_ticket.is_current(generation) {
                         return None;
                     }
-                    Self::prepare_playlist_rows(t, &listing.keys, generation, cx)
+                    let Contents::Library(p) = &d.rows.data else {
+                        return None;
+                    };
+                    let keys = if refresh_metadata {
+                        std::mem::take(refresh)
+                    } else {
+                        Self::playlist_rows_to_fetch(t, &listing.keys)?
+                    };
+                    (!keys.is_empty())
+                        .then(|| d.load_rows(p.scope, keys, &d.keys_ticket, generation, cx))
                 });
                 if let Ok(Some(rows)) = rows {
                     match rows.await {
@@ -1575,7 +1613,7 @@ impl MusicTable {
                 if t.delegate().view != view || !t.delegate().keys_ticket.is_current(generation) {
                     return None;
                 }
-                let (listing, sections, discs, catalog) = match result {
+                let (listing, sections, discs, catalog, _) = match result {
                     Ok(listing) => listing,
                     Err(e) if store::is_canceled(&e) => return None,
                     Err(e) => {
@@ -1629,10 +1667,10 @@ impl MusicTable {
                             .copied()
                             .collect();
                         p.cache.retain(|key, _| keep.contains(key));
-                        for row in prepared {
-                            if p.cache.get(&row.key) != Some(&row) {
-                                p.cache.insert(row.key, row);
-                            }
+                    }
+                    for row in prepared {
+                        if p.cache.get(&row.key) != Some(&row) {
+                            p.cache.insert(row.key, row);
                         }
                     }
                     p.keys = listing.keys.into();
@@ -1657,7 +1695,7 @@ impl MusicTable {
                 restore_anchor(t, &anchor);
                 let d = t.delegate_mut();
                 let visible = playlist_window.unwrap_or_else(|| d.visible.clone());
-                d.request_rows(visible, refresh_metadata, cx);
+                d.request_rows(visible, cx);
                 cx.notify();
                 Some((count, listing.duration))
             });
@@ -1668,25 +1706,14 @@ impl MusicTable {
         .detach();
     }
     /// Fetches the rows around the visible range that are not in memory.
-    /// `stale` refetches rows already shown, after the library changed.
-    fn request_rows(
-        &mut self,
-        visible: Range<usize>,
-        stale: bool,
-        cx: &mut Context<TableState<Self>>,
-    ) {
+    fn request_rows(&mut self, visible: Range<usize>, cx: &mut Context<TableState<Self>>) {
         let Contents::Library(p) = &self.rows.data else {
             return;
         };
-        let start = (visible.start - self.rows.sections.preceding(visible.start))
-            .saturating_sub(PREFETCH)
-            .min(p.keys.len());
-        let end = ((visible.end - self.rows.sections.preceding(visible.end)).max(start + 48)
-            + PREFETCH)
-            .min(p.keys.len());
-        let wanted: Vec<i64> = p.keys[start..end]
+        let range = self.rows.sections.page_range(&visible, p.keys.len());
+        let wanted: Vec<i64> = p.keys[range]
             .iter()
-            .filter(|k| stale || !p.cache.contains_key(k))
+            .filter(|k| !p.cache.contains_key(k))
             .copied()
             .collect();
         if wanted.is_empty() {
@@ -2400,11 +2427,10 @@ impl MusicTable {
     fn cell_id(&self, ix: usize) -> u64 {
         stable_element_key(self.rows.key(ix))
     }
-    pub(crate) fn cover_revision(&self, cx: &App) -> u64 {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut hash = DefaultHasher::new();
-        (self.media_revision, self.catalog.read(cx).artwork_revision).hash(&mut hash);
-        hash.finish()
+    pub(crate) fn cover_revision(&self, root: Option<store::RootId>, cx: &App) -> u64 {
+        self.catalog
+            .read(cx)
+            .cover_revision(root, self.media_revision)
     }
 
     /// Flat rows use the regular placeholder. In a section, only a track
@@ -2420,8 +2446,8 @@ impl MusicTable {
             CoverThumbnail, ThumbnailSource,
             cover::{CoverQuery, Subject, View},
         };
-        let listing = self.cover_revision(cx);
         let row_data = self.rows.row(row);
+        let listing = self.cover_revision(row_data.and_then(|r| r.root), cx);
         let embedded_revision = row_data.map_or(listing, |row| row.cover_revision(listing));
         let query = match &self.rows.data {
             Contents::Library(_) => row_data.and_then(|row| row.disc).map(|member| CoverQuery {
@@ -2702,7 +2728,7 @@ impl TableDelegate for MusicTable {
     ) {
         if self.visible != range {
             self.visible = range;
-            self.request_rows(self.visible.clone(), false, cx);
+            self.request_rows(self.visible.clone(), cx);
             self.sync_thumbnails(cx);
             let browser = self.browser.clone();
             cx.defer_in(window, move |_, _, cx| {
@@ -2988,7 +3014,7 @@ impl TableDelegate for MusicTable {
             let album_heading = matches!(section.kind, Heading::Album(_));
             let art = album_heading.then(|| {
                 let edge = crate::browse::collection::heading_art(height);
-                disc.section_cover(edge, self.cover_revision(cx), window, cx)
+                disc.section_cover(edge, self.cover_revision(disc.root, cx), window, cx)
                     .map(|(_, image)| image)
             });
             let playback = self.heading_playback(section, cx);
@@ -3133,11 +3159,20 @@ impl TableDelegate for MusicTable {
             Contents::Library(_) => Icon::new(IconName::Music2),
             _ => Icon::new(IconName::FolderOpen),
         };
-        // Rows still on their way show the work, not an empty place.
-        let indexing = self
-            .browser
-            .upgrade()
-            .is_some_and(|b| b.read(cx).indexing(cx));
+        // The release virtual list renders this delegate inside a Browser update.
+        // Read scan activity for the table's own listing directly from the catalog.
+        let catalog = self.catalog.read(cx);
+        let indexing = match &self.rows.data {
+            Contents::Library(page) => match page.scope {
+                Scope::Library(Some(root)) => catalog.is_scanning(root),
+                Scope::Library(None) => catalog
+                    .collections
+                    .iter()
+                    .any(|c| catalog.is_scanning(c.root.id)),
+                _ => false,
+            },
+            Contents::Folder { .. } => false,
+        };
         let filtering = self.empty.as_ref() == NO_MATCHES;
         let pending = self.is_loading() || indexing && !filtering;
         let message = if indexing && filtering {

@@ -2,6 +2,7 @@
 import argparse
 import ctypes as C
 from ctypes import wintypes as W
+from itertools import cycle
 import json
 from pathlib import Path
 import sys
@@ -108,7 +109,8 @@ def review_navigation(app, hwnd, art, output):
 
     def select(prefix, additive=False):
         row = next(r for r in named_controls(hwnd) if r["kind"] == "DataItem" and r["name"].startswith(prefix))
-        point = W.POINT(row["x"] + row["width"] // 2, row["y"] + row["height"] // 2)
+        # Select through the title, clear of the separate artist and Favorite actions.
+        point = W.POINT(row["x"] + row["width"] // 4, row["y"] + row["height"] // 2)
         if additive:
             with held_modifier(hwnd, 0x11):
                 click_control(hwnd, point)
@@ -116,6 +118,7 @@ def review_navigation(app, hwnd, art, output):
             click_control(hwnd, point)
 
     select(mirror)
+    expect_selection(hwnd, mirror)
     modified_key(hwnd, 0x10, 0x28)
     expect_selection(hwnd, mirror, carrier)
     press(hwnd, 0x28)
@@ -281,11 +284,29 @@ def long_credits(exe, profile, root, albums, output):
 
 
 
-def journey(exe, test_exe, output):
+def restored_empty_release(exe, profile, current):
+    # Keep the release empty after the asynchronous listing settles. This
+    # exercises the virtual list's empty row even on a very fast catalog.
+    workspace = settings(dict(current, query="absent-release-recording-xyz"), {})
+    app = launch(exe, profile, workspace)
+    try:
+        hwnd, _ = wait_for(app, "No matching tracks")
+        wait_for(app, "Track list")
+        click(app, "Clear and close filter")
+        until(lambda: any(r["kind"] == "DataItem" and r["name"].startswith("1, Mirror Hall")
+                          for r in named_controls(hwnd)), message="clearing the filter restores the CUE tracks")
+    finally:
+        close(app)
+
+
+def journey(exe, test_exe, output, empty_only=False):
     verify_worker()
     profile = output / "profile"
     root, albums = seed(test_exe, profile)
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
+    restored_empty_release(exe, profile, current)
+    if empty_only:
+        return
     workspace = profile / "workspace-v1.json"
     workspace_settings = settings(current, dict(prefs, release_layout="automatic"))
     # Keep a wide, current workspace split for the adaptive release tests.
@@ -365,8 +386,13 @@ def journey(exe, test_exe, output):
         hover(hwnd, toolbar[0] + 8, toolbar[1] + 8)
         until(lambda: heart_contrast(hwnd, heart) == 0, message="hidden saved Favorite")
         y = heart[1] + heart[3] // 2
-        hover(hwnd, art[0] + art[2] + 30, y)
-        until(lambda: heart_contrast(hwnd, heart) > 30, message="row-wide Favorite disclosure")
+        # A non-input desktop can deliver a leave between synthetic moves.
+        # Exercise movement within the row and sample the resulting native frame.
+        row_offsets = cycle((30, 31))
+        def revealed_by_row():
+            hover(hwnd, art[0] + art[2] + next(row_offsets), y)
+            return heart_contrast(hwnd, heart) > 30
+        until(revealed_by_row, message="row-wide Favorite disclosure")
         assert control_rects(hwnd, ["Remove from Favorites"])[0] == heart
         capture(hwnd, output / "favorite-hover.png")
         hover(hwnd, toolbar[0] + 8, toolbar[1] + 8)
@@ -425,6 +451,11 @@ def journey(exe, test_exe, output):
         cds = disc_navigator(app, hwnd, output)
         visible_row = next(c["name"] for c in named_controls(hwnd)
                            if c["kind"] == "DataItem" and c["name"])
+    except Exception:
+        if app.poll() is None:
+            print_window(hwnd).save(output / "release-failure.png")
+            (output / "release-controls.json").write_text(json.dumps(named_controls(hwnd)), encoding="utf-8")
+        raise
     finally:
         close(app)
     saved = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
@@ -455,15 +486,17 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("test_exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
+    parser.add_argument("--empty-release-only", action="store_true",
+                        help="Exercise the restored empty CUE release and clear its filter")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         try:
-            journey(args.exe, args.test_exe, args.output)
+            journey(args.exe, args.test_exe, args.output, args.empty_release_only)
         except BaseException:
             (args.output / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
         args.output.mkdir(parents=True, exist_ok=False)
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.test_exe),
-             str(args.output), "--worker"], 180)
+             str(args.output), "--worker", *(["--empty-release-only"] if args.empty_release_only else [])], 180)

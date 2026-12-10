@@ -1942,20 +1942,6 @@ impl Browser {
         true
     }
     /// A short name for the current view.
-    /// Whether the collection this browser lists is still being indexed,
-    /// so an empty list is not yet known to be empty.
-    pub(crate) fn indexing(&self, cx: &App) -> bool {
-        let catalog = self.catalog.read(cx);
-        match &self.location {
-            Location::Library(Some(r)) => catalog.is_scanning(*r),
-            Location::Library(None) => catalog
-                .collections
-                .iter()
-                .any(|c| catalog.is_scanning(c.root.id)),
-            _ => false,
-        }
-    }
-
     pub fn title(&self, cx: &App) -> String {
         self.route_label(&self.route(), cx)
     }

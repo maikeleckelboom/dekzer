@@ -519,6 +519,8 @@ fn surface_at(
                         },
                     );
                     t.set_selected_row(at, cx);
+                    t.vertical_scroll_handle
+                        .scroll_to_item(at, gpui_kit::ScrollStrategy::Nearest);
                 }
             });
         }

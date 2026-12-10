@@ -260,8 +260,10 @@ impl Row {
     pub fn cover_revision(&self, listing: u64) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
-        listing.hash(&mut hash);
         self.container.hash(&mut hash);
+        if self.container.is_none() {
+            listing.hash(&mut hash);
+        }
         hash.finish()
     }
 }
