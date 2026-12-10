@@ -19,6 +19,7 @@ import time
 import traceback
 from ctypes import wintypes as W
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, screenshot
@@ -293,9 +294,8 @@ def capture_destinations(exe, output, scale, root):
 
 def journey(exe, test_exe, output, scale):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
-                   stdout=subprocess.DEVNULL)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     release = str(output / "Reference Library" / "Live Set").lower()
     expanded = [dict(Collection=root), dict(Folder=[root, release])]

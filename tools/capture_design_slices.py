@@ -23,7 +23,7 @@ from ctypes import wintypes as W
 from PIL import Image
 
 from capture_reference_workspaces import (capture, launch, named_controls, play, resize, seed,
-                                          settings, workspaces)
+                                          workspaces)
 from private_desktop import run
 from qualify_music_browser import close, right_click, wait_for
 from qualify_spectrum import click_control

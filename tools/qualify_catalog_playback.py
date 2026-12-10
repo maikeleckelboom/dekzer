@@ -12,12 +12,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import time
 import traceback
 
 from capture_interface import layout
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, launch, wait_for
 from qualify_spectrum import click_control, control_centers
@@ -56,8 +56,8 @@ def detached_catalog(profile, cardinality=CARDINALITY):
 
 
 def journey(exe, test_exe, output):
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     detached_catalog(output)
     folders = output / "Tree fixture"
     folders.mkdir()

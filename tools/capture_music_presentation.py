@@ -20,6 +20,7 @@ import sys
 import time
 import traceback
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from capture_reference_workspaces import capture, resize
@@ -36,9 +37,8 @@ def seed(test_exe, profile, opening_recording=None, *, prepare_library=None):
         shutil.copyfile(opening_recording, library / "Opening Notes.wav")
     if prepare_library is not None:
         prepare_library(profile / "Presentation Library")
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
-                   stdout=subprocess.DEVNULL)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_presentation",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)))
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))
     with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         albums = {title: id for id, title in db.execute("SELECT id, title FROM discs")}

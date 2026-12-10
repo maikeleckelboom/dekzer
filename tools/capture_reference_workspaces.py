@@ -33,11 +33,12 @@ from ctypes import wintypes as W
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, screenshot
-from workspace_layout import LAYOUT_VERSION
 from ui_automation import window_query
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 RATE = 44100
@@ -151,9 +152,8 @@ def seed(test_exe, output, recording_seconds=45):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         image = Path(temp) / "reference.wav"
         write_mix(image, recording_seconds)
-        subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                       env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)),
-                       check=True, stdout=subprocess.DEVNULL)
+        run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+                env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)))
     library = output / "Reference Library"
     for i, folder in enumerate([library / "Live Set", library / "Live Set" / "CD 1", library / "Live Set" / "CD 2",
                                 library / "Archive", output / "Imported"]):

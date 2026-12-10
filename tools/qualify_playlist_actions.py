@@ -5,11 +5,11 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import traceback
 
 from capture_interface import control_rects, modified_key, press
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, profile, wait_for
@@ -32,8 +32,8 @@ def view(root, location, query="", width=1000):
 def journey(exe, test_exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--exact", "--ignored", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text())
     database = output / "dekzer-library.sqlite3"
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:

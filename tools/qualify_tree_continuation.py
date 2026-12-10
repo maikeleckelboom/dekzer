@@ -8,15 +8,15 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
-import subprocess
 import struct
 import sys
 import time
 import traceback
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, panel, tabs, wait_for
-from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from qualify_spectrum import control_centers, find_window, screenshot
 from ctypes import wintypes as W
 from workspace_layout import LAYOUT_VERSION
 
@@ -103,8 +103,8 @@ def journey(exe, test_exe, output):
 
     # An indexed collection keeps collapsed folders whose recordings match.
     indexed = output / "indexed"
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(indexed)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(indexed)))
     root = int((indexed / "reference-root.txt").read_text(encoding="ascii"))
     process = launch(exe, indexed, profile(None, query="Chapter 02", location=dict(Library=root)))
     try:

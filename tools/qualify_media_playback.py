@@ -12,6 +12,7 @@ import sys
 import time
 import traceback
 
+from libtest import check_one
 from private_desktop import run
 from qualify_music_browser import close, wait_for
 from qualify_spectrum import screenshot
@@ -88,8 +89,8 @@ def navigation(test_exe, asset, profile):
             subprocess.run([test_exe, "--ignored", "--exact",
                             "workspace::shell::media_tests::explicit_drop_navigation_and_restart",
                             "--nocapture"], check=True, timeout=40, env=env, stdout=log, stderr=log)
-        if "1 passed;" not in (profile / f"{phase}.log").read_text(encoding="utf-8", errors="replace"):
-            raise RuntimeError(f"Missing native navigation test in {test_exe}")
+        check_one((profile / f"{phase}.log").read_text(encoding="utf-8", errors="replace"),
+                  "workspace::shell::media_tests::explicit_drop_navigation_and_restart", test_exe)
 
 
 def main():

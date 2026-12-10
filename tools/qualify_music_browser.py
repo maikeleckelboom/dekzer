@@ -14,10 +14,11 @@ import sys
 import time
 import traceback
 
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
-from ctypes import wintypes as W
 from ui_automation import QueryError, window_query
+from ctypes import wintypes as W
 from workspace_layout import LAYOUT_VERSION
 
 
@@ -400,8 +401,8 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
 
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     settings = profile(root, 1000)
     browser = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]

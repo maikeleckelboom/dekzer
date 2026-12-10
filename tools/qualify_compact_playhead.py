@@ -9,12 +9,10 @@ detailed waveform, so both playheads run on one clock.
     python tools/qualify_compact_playhead.py <dekzer.exe> <output> [--deck] [--seconds 6]
 """
 import argparse
-import ctypes as C
 import json
 import math
 import os
 from pathlib import Path
-import statistics
 import struct
 import subprocess
 import sys

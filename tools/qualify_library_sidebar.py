@@ -14,6 +14,7 @@ import traceback
 
 from capture_interface import control_rects, modified_key, press
 from capture_reference_workspaces import drag, named_controls
+from libtest import run_one
 from qualify_settings import type_text, wait
 from qualify_music_browser import right_click
 from private_desktop import run
@@ -63,8 +64,8 @@ def location(output):
 
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browse::browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     results = {}
     process = launch(exe, output, profile(root, 1000))

@@ -15,6 +15,8 @@ from statistics import median
 import subprocess
 import time
 
+from libtest import check_one
+
 PAIRS = 8
 LIMIT = 1.05
 FIXTURES = {
@@ -78,6 +80,7 @@ def measure(exe, fixture, detail, log, stop):
         return {**timing, "interruption": interrupted}
     if process.returncode:
         raise RuntimeError(f"test exited {process.returncode}: {log}")
+    check_one(log.read_text(encoding="utf-8"), TEST[0], exe)
     lines = log.read_text(encoding="utf-8").splitlines()
     header = next(line[line.index("cache,segments,"):] for line in lines if "cache,segments," in line)
     rows = {row["cache"]: row for row in csv.DictReader(
