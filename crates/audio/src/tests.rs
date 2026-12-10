@@ -1476,6 +1476,7 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     let take = || {
         rx.try_recv()
             .unwrap()
+            .unwrap()
             .pending
             .lock()
             .unwrap()
@@ -1491,11 +1492,11 @@ fn seek_bursts_coalesce_without_crossing_transport_actions() {
     assert!(rx.try_recv().is_err());
 
     tx.send(Command::SeekTo(Seconds(1.))).unwrap();
-    let running = rx.recv().unwrap();
+    let running = rx.recv().unwrap().unwrap();
     running.pending.lock().unwrap().take().unwrap();
     tx.send(Command::Seek(Fraction(0.2))).unwrap();
     assert!(running.superseded.load(Ordering::Acquire));
-    let sealed = rx.recv().unwrap();
+    let sealed = rx.recv().unwrap().unwrap();
     sealed.pending.lock().unwrap().take().unwrap();
     tx.send(Command::Volume(0.4)).unwrap();
     tx.send(Command::SeekTo(Seconds(2.))).unwrap();
@@ -1507,9 +1508,29 @@ fn shutdown_receipt_includes_pending_queue_edits() {
     let transport = Transport::new(0., None, None);
     let tracks = [Track::file("first.wav".into())].into_iter().collect();
     transport.send(Command::Enqueue(tracks), None).unwrap();
-    let saved = transport.sender().snapshot().unwrap().unwrap();
+    let commands = transport.sender();
+    let saved = commands.snapshot_for_exit().unwrap().unwrap();
     assert_eq!(saved.queue.entries.len(), 1);
     assert_eq!(saved.queue.entries[0].track.title, "first");
+    assert!(commands.send(Command::Step(1)).is_err());
+    commands.resume_after_save_failure();
+    commands.send(Command::Step(1)).unwrap();
+}
+
+#[test]
+fn shutdown_wakes_an_idle_receiver_and_cannot_block_on_a_full_queue() {
+    let shared = Arc::new(Mutex::new(Shared {
+        status: Default::default(),
+        queue: Default::default(),
+    }));
+    let (idle, receiver) = Commands::channel(shared.clone(), 1);
+    idle.request_shutdown();
+    assert!(receiver.try_recv().unwrap().is_none());
+    let (busy, receiver) = Commands::channel(shared, 1);
+    busy.send(Command::Stop).unwrap();
+    busy.request_shutdown();
+    assert!(receiver.try_recv().unwrap().is_some());
+    assert!(busy.shutdown.requested.load(Ordering::Acquire));
 }
 
 #[test]
@@ -1875,6 +1896,7 @@ fn verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence() -> an
     commands.send(Command::SeekProgram(Box::new(verified.clone())))?;
     assert!(matches!(
         rx.try_recv()?
+            .unwrap()
             .pending
             .lock()
             .unwrap()

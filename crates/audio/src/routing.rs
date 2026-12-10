@@ -193,7 +193,7 @@ impl Engine {
         if routes.busy {
             return PENDING_INTERVAL;
         }
-        // Check stream health during pause and wake promptly for owner shutdown.
+        // Check stream health during pause.
         routes
             .next_survey
             .saturating_duration_since(Instant::now())

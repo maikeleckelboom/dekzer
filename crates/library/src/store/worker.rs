@@ -162,6 +162,21 @@ impl Handle {
         })
     }
 
+    /// The retirement set belongs to this connection's undo session. Acquire
+    /// the cross-process maintenance lock only if that session removed a root.
+    pub fn release_retired(&self) -> impl Future<Output = Result<()>> + use<> {
+        let session = self.0.session.clone();
+        self.call(move |store| {
+            if store.has_retired()? {
+                session
+                    .get()
+                    .expect("open writer session")
+                    .when_alone(|| store.release_retired())?;
+            }
+            Ok(())
+        })
+    }
+
     /// FIFO barrier; a failed database open does not prevent workspace saving.
     pub fn drain(&self) -> impl Future<Output = Result<()>> + use<> {
         self.submit(None, |_| Ok(()))

@@ -402,12 +402,14 @@ pub struct Commands {
     pub play_request: library_core::store::Ticket,
     shutdown: Arc<Shutdown>,
     pub scrub_control: Arc<scrub::Control>,
-    tx: mpsc::SyncSender<Slot>,
+    // None wakes the receiver for shutdown, including while idle.
+    tx: mpsc::SyncSender<Option<Slot>>,
     tail: Arc<Mutex<std::sync::Weak<CommandSlot>>>,
     shared: Arc<Mutex<Shared>>,
 }
 #[derive(Default)]
 struct Shutdown {
+    saving: AtomicBool,
     requested: AtomicBool,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -434,6 +436,8 @@ impl Commands {
     fn request_shutdown(&self) {
         self.shutdown.requested.store(true, Ordering::Release);
         self.preparation.next();
+        // A full channel already wakes the consumer. Never block Drop behind it.
+        let _ = self.tx.try_send(None);
     }
 
     pub fn finish_listening(&self) -> Result<()> {
@@ -445,7 +449,10 @@ impl Commands {
         Ok(())
     }
 
-    fn channel(shared: Arc<Mutex<Shared>>, capacity: usize) -> (Self, mpsc::Receiver<Slot>) {
+    fn channel(
+        shared: Arc<Mutex<Shared>>,
+        capacity: usize,
+    ) -> (Self, mpsc::Receiver<Option<Slot>>) {
         let (tx, rx) = mpsc::sync_channel(capacity);
         (
             Self {
@@ -463,9 +470,24 @@ impl Commands {
     // Called on the shutdown worker. FIFO puts the receipt after all commands
     // accepted before Quit, even if the UI has not received their notifications.
     pub fn snapshot(&self) -> Result<Option<crate::queue::SavedQueue>> {
+        self.capture_queue(false)
+    }
+
+    pub fn snapshot_for_exit(&self) -> Result<Option<crate::queue::SavedQueue>> {
+        self.capture_queue(true)
+    }
+
+    pub fn resume_after_save_failure(&self) {
+        self.shutdown.saving.store(false, Ordering::Release);
+    }
+
+    fn capture_queue(&self, closing: bool) -> Result<Option<crate::queue::SavedQueue>> {
         let (tx, rx) = mpsc::sync_channel(1);
         {
             let mut tail = self.tail.lock().unwrap();
+            if closing {
+                self.shutdown.saving.store(true, Ordering::Release);
+            }
             let slot = CommandSlot::new(
                 Pending {
                     preparation: self.preparation.next(),
@@ -475,7 +497,7 @@ impl Commands {
                 None,
             );
             self.tx
-                .send(slot)
+                .send(Some(slot))
                 .map_err(|_| anyhow::anyhow!("The playback queue could not be saved."))?;
             *tail = Default::default();
         }
@@ -512,6 +534,12 @@ impl Commands {
         if generation.is_some_and(|g| !self.play_request.is_current(g)) {
             return Ok(None);
         }
+        anyhow::ensure!(
+            !self.shutdown.requested.load(Ordering::Acquire)
+                && (!self.shutdown.saving.load(Ordering::Acquire)
+                    || matches!(command, Command::FinishListening(_))),
+            "Playback is closing"
+        );
         if let Some(marker) = marker {
             let shared = if prepared {
                 self.shared.try_lock().map_err(|_| busy())?
@@ -552,7 +580,7 @@ impl Commands {
         }
         let slot = CommandSlot::new(pending, coalescing);
         let mut accepted = slot.pending.lock().unwrap();
-        self.tx.try_send(slot.clone()).map_err(|e| match e {
+        self.tx.try_send(Some(slot.clone())).map_err(|e| match e {
             mpsc::TrySendError::Full(_) => {
                 anyhow::anyhow!("Playback controls are busy. Try the action again.")
             }
@@ -665,7 +693,9 @@ impl Transport {
                         None
                     } else {
                         match rx.recv_timeout(wait) {
-                            Ok(slot) => Some(slot),
+                            Ok(None) => break,
+                            Ok(Some(_)) if shutdown.requested.load(Ordering::Acquire) => break,
+                            Ok(Some(slot)) => Some(slot),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         }

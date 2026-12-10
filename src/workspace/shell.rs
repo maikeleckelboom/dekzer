@@ -261,6 +261,7 @@ pub struct Shell {
     workspace_file: Option<Arc<snapshot::WorkspaceFile>>,
     save_revision: u64,
     quitting: bool,
+    show_save_status: bool,
     listening: Option<library_core::listening::Writer>,
     save_dirty: bool,
     window: AnyWindowHandle,
@@ -586,6 +587,7 @@ impl Shell {
             workspace_file: file,
             save_revision: 0,
             quitting: false,
+            show_save_status: false,
             listening,
             save_dirty: false,
             window: window.window_handle(),
@@ -649,7 +651,9 @@ impl Shell {
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |s, cx| {
-                if s.prefs.close_to_tray && s.tray_available() {
+                if s.quitting {
+                    false
+                } else if s.prefs.close_to_tray && s.tray_available() {
                     s.hide_to_tray(window, cx);
                     false
                 } else {
@@ -1475,7 +1479,6 @@ impl Shell {
     }
     fn snapshot(&self, cx: &App) -> WorkspaceSnapshot {
         let p = self.services.player.read(cx);
-        let queue = p.queue();
         let router = self.services.router.read(cx);
         let files = self.services.files.read(cx);
         let active = router.active().and_then(|browser| {
@@ -1497,10 +1500,7 @@ impl Shell {
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(files.places.state()),
-            queue: (!queue.entries.is_empty()).then(|| audio_core::queue::SavedQueue {
-                queue: (**queue).clone(),
-                position: p.status.position,
-            }),
+            queue: None,
             window: self.prefs,
             appearance: crate::ui::theme::requested(cx),
             collection: router.template.prefs.clone(),
@@ -1600,9 +1600,16 @@ impl Shell {
                     }
                     s.save_dirty = false;
                     s.save_revision += 1;
-                    s.workspace_file
-                        .clone()
-                        .map(|file| (file, s.save_revision, s.snapshot(cx)))
+                    let file = s.workspace_file.clone()?;
+                    let mut snapshot = s.snapshot(cx);
+                    let player = s.services.player.read(cx);
+                    let queue = player.queue();
+                    snapshot.queue =
+                        (!queue.entries.is_empty()).then(|| audio_core::queue::SavedQueue {
+                            queue: (**queue).clone(),
+                            position: player.status.position,
+                        });
+                    Some((file, s.save_revision, snapshot))
                 }) else {
                     return;
                 };
@@ -1693,7 +1700,20 @@ impl Shell {
         cx.notify();
         self.save_revision += 1;
         let revision = self.save_revision;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(450))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.quitting && s.save_revision == revision {
+                    s.show_save_status = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let edits = crate::editing::drain(cx);
+        let reader = self.search.update(cx, |search, _| search.stop());
         let commands = self.transport.sender();
         let shutdown = commands.clone();
         let listening = self.listening.clone();
@@ -1723,7 +1743,7 @@ impl Shell {
                     if let Some(identities) = identities {
                         identities.await?;
                     }
-                    snapshot.queue = commands.snapshot()?;
+                    snapshot.queue = commands.snapshot_for_exit()?;
                     if let Some(file) = file {
                         file.commit(revision, &snapshot)?;
                     }
@@ -1755,8 +1775,13 @@ impl Shell {
                 if answer.await != Ok(1) {
                     let _ = this.update(cx, |s, cx| {
                         s.quitting = false;
+                        s.show_save_status = false;
                         cx.notify();
                         crate::editing::resume(cx);
+                        s.transport.sender().resume_after_save_failure();
+                        if s.search_visible {
+                            s.search.update(cx, |search, cx| search.query(true, cx));
+                        }
                         s.services.player.update(cx, |p, _| p.resume_marker_edits());
                         if s.save_dirty {
                             s.schedule_save(cx);
@@ -1765,16 +1790,41 @@ impl Shell {
                     return;
                 }
             }
+            // Once exit is final, disposable work may stop. Keep the profile
+            // owned and the foreground executor available until workers settle.
+            let Ok((indexer, analysis)) = this.update(cx, |s, cx| {
+                let indexer = s
+                    .services
+                    .catalog
+                    .update(cx, |catalog, _| catalog.stop_scans());
+                let analysis = crate::analysis::host::AnalysisHost::shutdown(cx);
+                (indexer, analysis)
+            }) else {
+                return;
+            };
+            let transport = cx.background_spawn(async move { shutdown.shutdown() });
+            let workers = cx.background_spawn(async move {
+                analysis.await;
+                if let Some(reader) = reader
+                    && let Err(error) = reader.await
+                {
+                    eprintln!("Search reader closed: {error:#}");
+                }
+                if let Some(indexer) = indexer
+                    && indexer.join().is_err()
+                {
+                    eprintln!("Library indexer panicked during shutdown");
+                }
+            });
             if let Some(store) = store
-                && let Err(error) = store
-                    .when_alone(library_core::store::Store::release_retired)
-                    .await
+                && let Err(error) = store.release_retired().await
             {
                 eprintln!("Deferred library cleanup: {error:#}");
             }
-            cx.background_spawn(async move { shutdown.shutdown() })
-                .await;
+            transport.await;
+            workers.await;
             let _ = this.update(cx, |s, cx| {
+                s.workspace_file.take();
                 s.system = None;
                 cx.quit();
             });
@@ -1982,20 +2032,6 @@ fn tab_menu(
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.quitting {
-            let palette = materials(cx);
-            return v_flex()
-                .id("saving-workspace")
-                .role(Role::Status)
-                .aria_label("Saving changes…")
-                .size_full()
-                .items_center()
-                .justify_center()
-                .bg(palette.canvas)
-                .text_color(palette.text)
-                .child("Saving changes…")
-                .into_any_element();
-        }
         crate::ui::theme::sync_window(window, cx);
         let full_results = self.search_visible && self.search.read(cx).full_results();
         let covered = full_results || self.settings.is_some();
@@ -2020,7 +2056,7 @@ impl Render for Shell {
             dock.cached(StyleRefinement::default().size_full())
                 .into_any_element()
         };
-        v_flex()
+        let workspace = v_flex()
             .key_context("Dekzer")
             .on_drop(cx.listener(
                 |s, paths: &gpui::ExternalPaths, window, cx| match paths.paths() {
@@ -2028,7 +2064,9 @@ impl Render for Shell {
                     _ => window.push_notification("Drop one file or folder to open it.", cx),
                 },
             ))
-            .track_focus(&self.focus)
+            .when(!self.quitting, |workspace| {
+                workspace.track_focus(&self.focus)
+            })
             .size_full()
             .bg(if m.canvas.a < 1. {
                 transparent_black()
@@ -2339,6 +2377,44 @@ impl Render for Shell {
             .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
                 shell.child(div().absolute().inset_0().child(viewer.clone()))
             })
+            .into_any_element();
+        if !self.quitting {
+            return workspace;
+        }
+        // Keep the workspace visible. The focused sibling fences mouse and
+        // keyboard input away from the captured layout and transport queue.
+        div()
+            .size_full()
+            .relative()
+            .child(workspace)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .track_focus(&self.focus)
+                    .capture_key_down(|_, w, cx| {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .when(self.show_save_status, |shield| {
+                        shield.child(
+                            div()
+                                .absolute()
+                                .bottom_2()
+                                .right_2()
+                                .px_3()
+                                .py_1()
+                                .rounded_md()
+                                .bg(m.chrome)
+                                .text_color(m.text_muted)
+                                .id("saving-workspace")
+                                .role(Role::Status)
+                                .aria_label("Saving changes…")
+                                .child("Saving changes…"),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 }
