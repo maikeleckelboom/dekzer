@@ -12,7 +12,7 @@
 ## Source and interface contracts
 
 - Use snake_case Rust module directories, filenames, functions, bindings, and fields. Use UpperCamelCase for types and variants, SCREAMING_SNAKE_CASE for constants, and kebab-case Cargo package names. Python tools follow snake_case. Keep historical references to external source and serialized identifiers exact.
-- Follow the [GPUI Kit design guide](https://gpui-kit.com/versions/v0.13.0/docs/design-guides/) and [coding guide](https://gpui-kit.com/versions/v0.13.0/docs/coding-guides/). Check signatures and event routing against the locked crate source. Prefer Kit controls and the shared Materials palette, size tokens and disclosures. Keep physical-pixel geometry at native rendering boundaries.
+- Follow the [GPUI Kit design guide](https://github.com/longbridge/gpui-kit/blob/24bbe05a8345e463355792e6d070f2269aec2e7a/website/docs/design-guides.md) and [coding guide](https://github.com/longbridge/gpui-kit/blob/24bbe05a8345e463355792e6d070f2269aec2e7a/website/docs/coding-guides.md). Check signatures and event routing against the locked crate source. Prefer Kit controls and the shared Materials palette, size tokens and disclosures. Keep physical-pixel geometry at native rendering boundaries.
 - Design non-modal by default. Prefer inline editing, contextual popovers, menus, notifications, panels, and dedicated views. Require a concrete interaction-design justification for a modal dialog.
 - Keep motion responsive, economical, and interruptible. Honor reduced-motion preferences.
 - Give stateful controls stable domain and instance identities. Check name, role, selected, expanded and disabled states, keyboard focus and activation. Exercise nested controls with Enter and Space while global shortcuts are bound.
