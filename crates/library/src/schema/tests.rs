@@ -117,7 +117,9 @@ pub(crate) fn personal_fixture(db: &Connection) {
          INSERT INTO tracks(id, anchor, part, source, root_id, disc_id, title, artist, album, format, title_key, artist_key, album_key, search, added_at)
              VALUES(1, 1, 0, 1, 1, 1, 'One', 'Artist', 'Album', 'FLAC', 'one', 'artist', 'album', 'one', 0),
                    (2, 2, 0, 2, 1, 1, 'Two', 'Artist', 'Album', 'FLAC', 'two', 'artist', 'album', 'two', 0);
-         INSERT INTO artists(id,name) VALUES(5,'Canonical');
+         INSERT INTO artists(id,name) VALUES(5,'Canonical'),(7,'Second artist');
+         INSERT INTO artists(id,name,provisional_key) VALUES(6,'Stage name','stage name');
+         INSERT INTO artist_links(source,target) VALUES(6,7);
          INSERT INTO artist_credits(id,name,name_key,origin) VALUES(4,'Artist','artist','literal'),(5,'Artist','artist','authored');
          INSERT INTO artist_credit_members VALUES(5,0,5,'Artist','');
          INSERT INTO track_artist_edits VALUES(1,4,5);
@@ -202,6 +204,7 @@ fn verification_detects_every_lost_or_changed_datum() {
             "UPDATE artwork_booklet_order SET position = 7",
         ),
         ("authored identities", "UPDATE images SET digest = 'abe'"),
+        ("linked artists", "DELETE FROM artist_links"),
         (
             "confirmed artists",
             "UPDATE artists SET name='Corrected' WHERE id=5",

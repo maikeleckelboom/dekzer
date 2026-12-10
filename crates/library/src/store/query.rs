@@ -808,12 +808,13 @@ impl Store {
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
                     s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
-                    s.id, a.id, a.verified_container, performer.artist, source_credit.tag_values, credit.tag_values
+                    s.id, a.id, a.verified_container, coalesce(link.target,performer.artist), source_credit.tag_values, credit.tag_values
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
                  LEFT JOIN artist_credits source_credit ON source_credit.id=t.performer_credit_id
                  LEFT JOIN artist_credit_members performer ON performer.credit=t.performer_credit_id AND performer.position=0 AND t.root_id IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM artist_credit_members next WHERE next.credit=performer.credit AND next.position>0)
+                 LEFT JOIN artist_links link ON link.source=performer.artist
                  WHERE {key} IN ({marks}) {scope_filter}"
             );
             let mut stmt = self.db.prepare_cached(&sql)?;

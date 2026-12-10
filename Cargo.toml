@@ -50,6 +50,7 @@ futures-lite = "2.7"
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["component", "assets"] }
 gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.22" }
 hashlink = "0.12"
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25", default-features = false }
 kira = { version = "=0.12.6", default-features = false }
 lofty = "=0.26.0"
@@ -58,6 +59,7 @@ raw-window-handle = "0.6"
 realfft = "3.5"
 rtrb = "=0.4.1"
 rusqlite = "=0.43.0"
+rapidfuzz = "=0.5.0"
 rustix = "1"
 same-file = "1"
 scoped-tls-hkt = "=0.1.5"

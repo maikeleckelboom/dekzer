@@ -346,6 +346,8 @@ impl Route {
 /// previously visited routes. No listings or hydrated tracks are retained.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SavedVisit {
+    #[serde(skip)]
+    search_results: Option<crate::browse::router::SearchVisit>,
     #[serde(flatten)]
     pub route: Route,
     #[serde(default)]
@@ -422,6 +424,7 @@ pub(crate) struct ArtworkVisit {
 impl SavedVisit {
     pub fn new(route: Route, mode: ViewMode) -> Self {
         Self {
+            search_results: None,
             route,
             mode,
             query: String::new(),
@@ -503,7 +506,8 @@ impl History {
             self.back.last()
         }
     }
-    fn remember(&mut self, visit: SavedVisit) {
+    fn remember(&mut self, mut visit: SavedVisit) {
+        visit.search_results = None;
         self.recent.retain(|entry| !entry.route.same(&visit.route));
         push_bounded(&mut self.recent, visit);
     }
@@ -517,6 +521,14 @@ impl History {
     }
 
     pub(super) fn record(&mut self, current: SavedVisit) {
+        if current.search_results.is_none()
+            && self
+                .back
+                .last()
+                .is_some_and(|v| v.search_results.is_some() && v.route.same(&current.route))
+        {
+            return;
+        }
         self.remember(current.clone());
         push_bounded(&mut self.back, current);
         self.forward.clear();
@@ -680,6 +692,7 @@ impl Browser {
         let table = self.table.read(cx);
         let expansion = self.tree_expansion(cx);
         SavedVisit {
+            search_results: None,
             route: self.route(),
             mode: self.prefs.mode,
             query: self.search.read(cx).value().to_string(),
@@ -1188,9 +1201,21 @@ impl Browser {
         Some(self.route_label(&route, cx))
     }
 
+    pub(crate) fn remember_search(&mut self, search: crate::browse::router::SearchVisit, cx: &App) {
+        let mut visit = self.saved_visit(cx);
+        visit.search_results = Some(search);
+        self.history.record(visit);
+    }
+
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.saved_visit(cx);
-        if let Some(next) = self.history.step(current, false) {
+        if let Some(mut next) = self.history.step(current, false) {
+            let search = next.search_results.take();
+            if let (Some(search), Some(router)) = (search, &self.router) {
+                router.update(cx, |_, cx| {
+                    cx.emit(crate::browse::router::RouterEvent::Search(search))
+                });
+            }
             self.restore_visit(next, window, cx);
         } else {
             self.begin_navigation(cx);
@@ -1485,22 +1510,30 @@ impl Browser {
             return;
         };
         let lookup = store.query(&self.intent, request, move |s| {
-            s.rows(Scope::Library(None), &[id.get()])
+            s.registered_disc_for(&library_core::store::TrackLookup::Id(id))
         });
         cx.spawn_in(w, async move |browser, cx| {
             let result = lookup.await;
             let _ = browser.update_in(cx, |b, w, cx| {
-                if b.navigation_is_current(request)
-                    && let Ok(rows) = result
-                    && let Some(row) = rows.into_iter().find(|row| row.available)
-                {
-                    b.locate(
-                        row.track,
-                        library::DiscContext::Inferred,
-                        Destination::Library,
+                if !b.navigation_is_current(request) {
+                    return;
+                }
+                match result {
+                    Ok(Some(disc)) => b.move_to(
+                        Route::new(
+                            Location::Disc {
+                                root: Some(disc.root),
+                                id: disc.disc,
+                                title: disc.title,
+                            },
+                            None,
+                        ),
+                        Arrival::Track(RowKey::Key(id.get()), ViewMode::Tracks),
                         w,
                         cx,
-                    );
+                    ),
+                    Ok(None) => w.push_notification("This Track is unavailable.", cx),
+                    Err(error) => w.push_notification(error.to_string(), cx),
                 }
             });
         })

@@ -66,7 +66,16 @@ pub struct Template {
     pub prefs: ViewPrefs,
 }
 
+#[derive(Clone)]
+pub struct SearchVisit {
+    pub query: String,
+    pub page: Option<usize>,
+    pub filter: Option<library_core::store::search::Kind>,
+    pub selection: library_core::store::search::Target,
+}
+
 pub enum RouterEvent {
+    Search(SearchVisit),
     /// Open a destination in a new Music Browser.
     Open(Destination),
     Beside(Destination),

@@ -3252,6 +3252,20 @@ impl TableDelegate for MusicTable {
             return menu;
         };
         let targets = self.targets(Some(ix), None);
+        let menu = if let Targets::Keys(scope, keys) = &targets {
+            let (catalog, scope, keys) = (self.catalog.clone(), *scope, keys.clone());
+            let origin = cx.weak_entity();
+            menu.item(
+                PopupMenuItem::new("Correct Artist Credit…").on_click(move |_, w, cx| {
+                    if let Some(table) = origin.upgrade() {
+                        table.read(cx).focus_handle(cx).focus(w, cx);
+                    }
+                    crate::browse::artists::correct(catalog.clone(), scope, keys.clone(), w, cx)
+                }),
+            )
+        } else {
+            menu
+        };
         let prepare = self.analysis_selection(ix, &track.title);
         let count = targets.len();
         let (player, catalog) = (self.player.clone(), self.catalog.clone());

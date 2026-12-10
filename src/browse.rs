@@ -1,6 +1,7 @@
 //! Browsing the library: the Music Browser, its tree and track table,
 //! locations, collections, places and folders.
 
+pub(crate) mod artists;
 pub(crate) mod browser;
 pub(crate) mod collection;
 pub(crate) mod folders;
