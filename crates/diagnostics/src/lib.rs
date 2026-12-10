@@ -99,6 +99,9 @@ pub struct Counters {
     pub publish_to_paint_us: AtomicU64,
     pub navigations: AtomicU64,
     pub navigation_to_rows_us: AtomicU64,
+    pub search_first_us: AtomicU64,
+    pub search_complete_us: AtomicU64,
+    pub search_selection_us: AtomicU64,
     pub browser_render_us: AtomicU64,
     pub foreground_lag_us: AtomicU64,
 }
@@ -364,6 +367,9 @@ pub fn start() {
                 ("publish_to_paint_max_us", &d.publish_to_paint_us),
                 ("navigations", &d.navigations),
                 ("navigation_to_rows_max_us", &d.navigation_to_rows_us),
+                ("search_first_max_us", &d.search_first_us),
+                ("search_complete_max_us", &d.search_complete_us),
+                ("search_selection_max_us", &d.search_selection_us),
                 ("browser_render_max_us", &d.browser_render_us),
                 ("foreground_lag_max_us", &d.foreground_lag_us),
             ];
@@ -436,6 +442,38 @@ impl ViewTrace {
             if let Some(at) = self.first_paint.take() {
                 d.first_paint
                     .fetch_max(at.elapsed().as_micros() as u64, Relaxed);
+            }
+        }
+    }
+}
+
+/// Input to native prepaint, sampled only when a trace is active.
+#[derive(Default)]
+pub struct SearchTrace {
+    first: std::cell::Cell<Option<Instant>>,
+    complete: std::cell::Cell<Option<Instant>>,
+    selection: std::cell::Cell<Option<Instant>>,
+}
+impl SearchTrace {
+    pub fn query(&self) {
+        let start = get().map(|_| Instant::now());
+        self.first.set(start);
+        self.complete.set(start);
+        self.selection.set(None);
+    }
+    pub fn key(&self) {
+        self.selection.set(get().map(|_| Instant::now()));
+    }
+    pub fn painted(&self, has_rows: bool, complete: bool) {
+        if let Some(d) = get() {
+            for (ready, clock, counter) in [
+                (has_rows, &self.first, &d.search_first_us),
+                (complete, &self.complete, &d.search_complete_us),
+                (has_rows, &self.selection, &d.search_selection_us),
+            ] {
+                if ready && let Some(start) = clock.take() {
+                    counter.fetch_max(start.elapsed().as_micros() as u64, Relaxed);
+                }
             }
         }
     }

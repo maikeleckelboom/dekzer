@@ -21,6 +21,8 @@ Listening occurrences retain the credit actually heard. Resolving a current arti
 
 The distinction between artist, credited name and joining phrase follows the [MusicBrainz artist credit model](https://musicbrainz.org/doc/Artist_Credits).
 
+Artist organization links a credited spelling to a chosen browse identity in a reversible catalog edit. A Track-level correction can apply one interpretation to several Tracks sharing the same observed credit. Search uses the effective membership for artist, Track and release results. [Search and correction](search.md)
+
 ## Storage and admission
 
 The library uses application ID `DZL2` and one `0001_initial.sql`. Opening a previous library generation refuses it unchanged. Integration requires a fresh library and a new catalog instance. Analysis has its own generation. Each product must meet its existing identity, verified audio, interval and producer requirements before reuse. [Persistence](persistence.md)

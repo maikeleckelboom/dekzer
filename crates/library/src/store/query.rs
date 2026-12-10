@@ -808,7 +808,7 @@ impl Store {
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
                     s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
-                    s.id, a.id, a.verified_container, performer.artist, source_credit.tag_values, credit.tag_values
+                    s.id, a.id, a.verified_container, coalesce(link.target,performer.artist), source_credit.tag_values, credit.tag_values
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
                  LEFT JOIN artist_credits source_credit ON source_credit.id=t.performer_credit_id

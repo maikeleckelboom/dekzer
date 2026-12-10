@@ -559,12 +559,20 @@ fn browser_menu(
                 .unwrap_or_default();
             crate::browse::playlists::playlist_editing(menu, &name, id, catalog, window, cx)
         }
+        Location::Artist { id, .. } => {
+            let origin = browser.read(cx).list_focus(cx);
+            menu.item(
+                PopupMenuItem::new("Organize Artist…").on_click(move |_, w, cx| {
+                    origin.focus(w, cx);
+                    crate::browse::artists::organize(catalog.clone(), id, w, cx);
+                }),
+            )
+        }
         Location::Liked
         | Location::RecentlyPlayed
         | Location::Collections
         | Location::Playlists
         | Location::Artists
-        | Location::Artist { .. }
         | Location::Artwork { .. }
         | Location::Releases => menu,
     }

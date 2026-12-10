@@ -5,23 +5,29 @@ use crate::catalog::Location;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use library_core::store::{
     Ticket,
-    search::{Hit, Matches, Target},
+    search::{Hit, Kind, Matches, Target},
 };
 
-const PREVIEW: usize = 5;
-/// The status while a search runs, shown as an indicator.
-const SEARCHING: &str = "Searching…";
+const PREVIEW: usize = 6;
 const PAGE: usize = 20;
 
 /// A playlist's or collection's identity in a result, and the column every
 /// result's glyph is centered in.
-const HIT_ART: f32 = 28.;
+const HIT_ART: f32 = 32.;
 
 pub(super) struct LibrarySearch {
     workspace: WeakEntity<Shell>,
     catalog: Entity<Catalog>,
+    player: Entity<crate::playback::player::Player>,
     input: Entity<InputState>,
     ticket: Ticket,
+    reader: Option<library_core::store::Handle>,
+    filter: Option<Kind>,
+    restore: Option<FocusHandle>,
+    displayed: String,
+    trace: Rc<diagnostics::SearchTrace>,
+    complete: bool,
+    returning: Option<Target>,
     rows: Matches,
     selected: usize,
     page: Option<usize>,
@@ -42,11 +48,41 @@ impl Shell {
         self.search_open = true;
         self.search_visible = true;
         self.search.update(cx, |s, cx| {
+            s.page = None;
+            s.filter = None;
+            if let Some(handle) = w
+                .focused(cx)
+                .filter(|h| *h != s.input.read(cx).focus_handle(cx))
+            {
+                s.restore = Some(handle);
+            }
             s.input.update(cx, |i, cx| {
                 i.focus(w, cx);
                 i.select_all(w, cx);
             });
             s.query(true, cx);
+        });
+        cx.notify();
+    }
+    pub(super) fn restore_search(
+        &mut self,
+        visit: &crate::browse::router::SearchVisit,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_open = true;
+        self.search_visible = true;
+        let origin = self.browser(cx).map(|b| b.read(cx).list_focus(cx));
+        self.search.update(cx, |s, cx| {
+            s.restore = origin;
+            s.input.update(cx, |i, cx| {
+                i.set_value(visit.query.clone(), w, cx);
+                i.focus(w, cx);
+            });
+            s.page = visit.page;
+            s.filter = visit.filter;
+            s.returning = Some(visit.selection.clone());
+            s.query(false, cx);
         });
         cx.notify();
     }
@@ -62,11 +98,34 @@ impl Shell {
     }
     /// Closes the field and its suggestions, and returns to the browser.
     pub(super) fn close_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.search_open = false;
+        let origin = self.search.read(cx).restore.clone();
         self.hide_suggestions(cx);
-        if let Some(b) = self.browser(cx) {
-            b.read(cx).list_focus(cx).focus(w, cx);
-        }
+        self.finish_search(origin, w, cx);
+    }
+
+    fn finish_search(
+        &mut self,
+        origin: Option<FocusHandle>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_open = false;
+        self.search_visible = false;
+        self.focus.focus(w, cx);
+        let shell = cx.weak_entity();
+        // Full results replace the dock. Its controls rejoin the dispatch tree on render.
+        w.on_next_frame(move |w, cx| {
+            let _ = shell.update(cx, |s, cx| {
+                if s.search_open || !s.focus.is_focused(w) {
+                    return;
+                }
+                let browser = s.browser(cx).map(|b| b.read(cx).list_focus(cx));
+                if let Some(handle) = origin.into_iter().chain(browser).find(|h| h.is_rendered(w)) {
+                    handle.focus(w, cx);
+                }
+            });
+        });
+        cx.notify();
     }
     pub(super) fn hide_suggestions(&mut self, cx: &mut Context<Self>) {
         self.search_visible = false;
@@ -86,7 +145,12 @@ impl Shell {
             - px(chrome::leading_width()
                 + chrome::trailing_width()
                 + 2. * crate::ui::theme::size::GAP);
-        let width = room.clamp(px(180.), px(440.));
+        let full = self.search.read(cx).full_results();
+        let width = if full {
+            room.clamp(px(160.), px(520.))
+        } else {
+            (w.viewport_size().width - px(32.)).clamp(px(160.), px(560.))
+        };
         let input = self.search.read(cx).input.clone();
         let focused = input.read(cx).focus_handle(cx).is_focused(w);
         let empty = input.read(cx).value().is_empty();
@@ -97,7 +161,11 @@ impl Shell {
             .relative()
             .flex_shrink_0()
             .w(width)
-            .h(px(crate::ui::theme::metrics().control))
+            .h(px(if full {
+                crate::ui::theme::metrics().control
+            } else {
+                42.
+            }))
             .pl(px(10.))
             .pr(px(6.))
             .gap(px(8.))
@@ -144,6 +212,7 @@ impl Shell {
                     "escape" => s.close_search(w, cx),
                     key @ ("up" | "down") if s.search_visible => {
                         s.search.update(cx, |search, cx| {
+                            search.trace.key();
                             if key == "up" {
                                 search.selected = search.selected.saturating_sub(1);
                             } else {
@@ -164,9 +233,9 @@ impl Shell {
                     deferred(
                         div()
                             .absolute()
-                            .top(px(crate::ui::theme::metrics().control + 4.))
+                            .top(px(42.))
                             .right(px(-1.))
-                            .w(px(380.))
+                            .w(width)
                             .child(self.search.clone()),
                     )
                     .with_priority(2),
@@ -185,7 +254,11 @@ impl Shell {
             }));
         div()
             .absolute()
-            .top_0()
+            .top(if full {
+                px(0.)
+            } else {
+                px(crate::ui::theme::metrics().header + 12.)
+            })
             .left_0()
             .right_0()
             .h(px(crate::ui::theme::metrics().header))
@@ -200,6 +273,7 @@ impl LibrarySearch {
     pub(super) fn new(
         workspace: WeakEntity<Shell>,
         catalog: Entity<Catalog>,
+        player: Entity<crate::playback::player::Player>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -210,9 +284,21 @@ impl LibrarySearch {
                     ws.search_visible = true;
                     cx.notify();
                 });
-                s.page = None;
+                if matches!(event, InputEvent::Change)
+                    && s.displayed != s.input.read(cx).value().trim()
+                {
+                    s.returning = None;
+                    s.page = s.page.map(|_| 0);
+                }
+                s.query(true, cx);
+            }
+            InputEvent::PressEnter {
+                secondary: true, ..
+            } => {
+                s.page = Some(0);
                 s.query(false, cx);
             }
+            InputEvent::PressEnter { shift: true, .. } => s.play(s.selected, cx),
             InputEvent::PressEnter { .. } => s.open(s.selected, w, cx),
             _ => {}
         })
@@ -221,6 +307,7 @@ impl LibrarySearch {
             if matches!(
                 event,
                 CatalogEvent::Changed
+                    | CatalogEvent::Published(_)
                     | CatalogEvent::Content
                     | CatalogEvent::PlaylistChanged { .. }
             ) && s
@@ -235,8 +322,16 @@ impl LibrarySearch {
         Self {
             workspace,
             catalog,
+            player,
             input,
             ticket: Ticket::default(),
+            reader: None,
+            filter: None,
+            restore: None,
+            displayed: String::new(),
+            trace: Default::default(),
+            complete: false,
+            returning: None,
             rows: Matches::default(),
             selected: 0,
             page: None,
@@ -252,82 +347,119 @@ impl LibrarySearch {
             .rows
             .hits
             .get(self.selected)
-            .filter(|_| preserve)
+            .filter(|_| preserve && self.displayed == text)
             .map(|h| h.target.clone());
-        self.rows = Matches::default();
-        self.selected = 0;
-        self.scroll.set_offset(point(px(0.), px(0.)));
+        if self.displayed != text {
+            self.trace.query();
+        }
+        self.complete = false;
+        if self.displayed != text || !preserve {
+            self.rows = Matches::default();
+            self.selected = 0;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.displayed = text.clone();
         self.status.clear();
         cx.notify();
         if text.is_empty() {
             return;
         }
-        let Some(store) = self.catalog.read(cx).handle() else {
+        let Some(handle) = self.catalog.read(cx).handle() else {
             self.status = "Library unavailable".into();
             return;
         };
-        self.status = SEARCHING.into();
+        let store = self
+            .reader
+            .get_or_insert_with(|| handle.independent())
+            .clone();
         let limit = self.page.map_or(PREVIEW, |_| PAGE);
         let offset = self.page.unwrap_or(0) * limit;
+        let filter = self.page.and(self.filter);
         let ticket = self.ticket.clone();
+        let preview = self.page.is_none() && (!preserve || self.rows.hits.is_empty());
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(65))
-                .await;
-            if !ticket.is_current(generation) {
-                return;
-            }
-            let result = store
-                .query(&ticket, generation, move |s| {
-                    s.search_library(&text, limit, offset)
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
+            for complete in [false, true] {
+                if !complete && !preview {
+                    continue;
+                }
                 if !ticket.is_current(generation) {
                     return;
                 }
-                match result {
-                    Ok(mut rows) => {
-                        if s.page.is_none() && rows.hits.len() > PREVIEW {
-                            let mut groups = std::collections::HashSet::new();
-                            let mut keep = vec![false; rows.hits.len()];
-                            let mut available = PREVIEW;
-                            for (hit, slot) in rows.hits.iter().zip(&mut keep) {
-                                if available > 0 && groups.insert(hit.target.group()) {
-                                    *slot = true;
-                                    available -= 1;
-                                }
-                            }
-                            for slot in keep.iter_mut().filter(|v| !**v).take(available) {
-                                *slot = true;
-                            }
-                            rows.hits = rows
-                                .hits
-                                .into_iter()
-                                .zip(keep)
-                                .filter_map(|(h, keep)| keep.then_some(h))
-                                .collect();
-                            rows.more = true;
-                        }
-                        s.status = if rows.hits.is_empty() {
-                            "No results".into()
+                let query = text.clone();
+                let result = store
+                    .query(&ticket, generation, move |s| {
+                        if complete {
+                            s.search_page(&query, limit, offset, filter, true)
                         } else {
-                            String::new()
-                        };
-                        s.selected = rows
-                            .hits
-                            .iter()
-                            .position(|h| Some(&h.target) == selection.as_ref())
-                            .unwrap_or(0);
-                        s.rows = rows;
-                        s.scroll.scroll_to_item(s.selected);
+                            s.search_starts(&query, limit)
+                        }
+                    })
+                    .await;
+                let failed = result.is_err();
+                let _ = this.update(cx, |s, cx| {
+                    if !ticket.is_current(generation) {
+                        return;
                     }
-                    Err(e) => s.status = format!("Library search failed · {e}"),
+                    match result {
+                        Ok(rows) => {
+                            if !rows.hits.is_empty() || complete {
+                                let active = s.returning.as_ref().or_else(|| {
+                                    s.rows
+                                        .hits
+                                        .get(s.selected)
+                                        .filter(|_| s.selected > 0)
+                                        .map(|h| &h.target)
+                                        .or(selection.as_ref())
+                                });
+                                s.selected = rows
+                                    .hits
+                                    .iter()
+                                    .position(|h| Some(&h.target) == active)
+                                    .unwrap_or(0);
+                                s.status = if rows.hits.is_empty() {
+                                    "No results".into()
+                                } else {
+                                    String::new()
+                                };
+                                if complete
+                                    || rows
+                                        .hits
+                                        .iter()
+                                        .any(|h| Some(&h.target) == s.returning.as_ref())
+                                {
+                                    s.returning = None;
+                                }
+                                s.complete = complete;
+                                s.rows = rows;
+                                s.scroll.scroll_to_item(s.selected);
+                            }
+                        }
+                        Err(e) => s.status = format!("Library search failed · {e}"),
+                    }
+                    cx.notify();
+                });
+                if failed {
+                    break;
                 }
-                cx.notify();
-            });
+            }
         })
         .detach();
+    }
+    fn play(&self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Hit {
+            target: Target::Track(id),
+            ..
+        }) = self.rows.hits.get(index)
+        {
+            crate::browse::table::play_library(
+                &self.catalog,
+                &self.player,
+                crate::catalog::ListeningList::Search(self.displayed.clone()),
+                Some(id.get()),
+                Command::Play,
+                cx,
+            );
+        }
     }
     pub(super) fn full_results(&self) -> bool {
         self.page.is_some()
@@ -336,12 +468,7 @@ impl LibrarySearch {
         self.page = None;
         self.ticket.next();
         let _ = self.workspace.update(cx, |ws, cx| {
-            ws.search_visible = false;
-            ws.search_open = false;
-            if let Some(b) = ws.browser(cx) {
-                b.read(cx).list_focus(cx).focus(w, cx);
-            }
-            cx.notify();
+            ws.finish_search(self.restore.clone(), w, cx);
         });
     }
     fn open(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -351,19 +478,21 @@ impl LibrarySearch {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
-        let Some(browser) = workspace.read(cx).browser(cx) else {
-            self.status = "Open a Music Browser to show this result".into();
-            cx.notify();
-            return;
-        };
+        let browser = workspace.update(cx, |ws, cx| ws.ensure_browser(w, cx));
         self.ticket.next();
-        self.page = None;
         workspace.update(cx, |ws, cx| {
             ws.search_visible = false;
             ws.search_open = false;
             ws.reveal_active_browser(w, cx);
             cx.notify();
         });
+        let visit = crate::browse::router::SearchVisit {
+            query: self.displayed.clone(),
+            page: self.page,
+            filter: self.filter,
+            selection: target.clone(),
+        };
+        browser.update(cx, |b, cx| b.remember_search(visit, cx));
         browser.update(cx, |b, cx| match target {
             Target::Track(id) => b.show_search_track(id, w, cx),
             Target::Artist(id) => b.show(Location::Artist { id, name: title }, w, cx),
@@ -401,10 +530,6 @@ impl LibrarySearch {
         use library_core::store::Subject;
         let m = *materials(cx);
         let group = hit.target.group();
-        let header = self.full_results()
-            && (index == 0 || self.rows.hits[index - 1].target.group() != group);
-        // Playlists and collections show their identity; everything else a
-        // glyph centered in the same column, so every title starts on one edge.
         let glyph = |icon: IconName| {
             div()
                 .w(px(HIT_ART))
@@ -431,22 +556,27 @@ impl LibrarySearch {
                 }
             }
         };
+        let leading = hit
+            .artwork
+            .and_then(|(root, disc)| {
+                use crate::artwork::cover::{CoverQuery, Subject, View};
+                CoverQuery {
+                    subject: Subject::CatalogAlbum(disc),
+                    view: View::Release,
+                    revision: self.catalog.read(cx).cover_revision(Some(root), 0),
+                }
+                .image(None, HIT_ART, window, cx)
+            })
+            .map_or(leading, |(_, image)| {
+                div()
+                    .size(px(HIT_ART))
+                    .flex_shrink_0()
+                    .rounded(px(3.))
+                    .overflow_hidden()
+                    .child(img(image).size_full().object_fit(ObjectFit::Cover))
+            });
         v_flex()
             .flex_shrink_0()
-            .when(header, |d| {
-                d.child(
-                    div()
-                        .id(("result-heading", index))
-                        .role(Role::Heading)
-                        .aria_label(group)
-                        .px(px(8.))
-                        .pt(px(8.))
-                        .pb(px(3.))
-                        .text_size(px(crate::ui::theme::size::label()))
-                        .text_color(m.text_faint)
-                        .child(group),
-                )
-            })
             .child(
                 h_flex()
                     .rounded(px(4.))
@@ -479,6 +609,14 @@ impl LibrarySearch {
                                             .text_size(px(crate::ui::theme::size::text()))
                                             .child(hit.title.clone()),
                                     )
+                                    .when(hit.context.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .text_size(px(crate::ui::theme::size::label()))
+                                                .text_color(m.text_muted)
+                                                .child(group),
+                                        )
+                                    })
                                     .when(!hit.context.is_empty(), |d| {
                                         d.child(
                                             crate::ui::facts::Facts::new(hit.context.clone())
@@ -495,29 +633,15 @@ impl LibrarySearch {
                             Target::Track(id) => Some(id),
                             _ => None,
                         },
-                        |d, id| {
+                        |d, _| {
                             d.child(
                                 Button::new(("play-search-hit", index))
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Play)
                                     .accessibility_label(format!("Play {}", hit.title))
-                                    .tooltip("Play from search results")
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        if let Some(workspace) = s.workspace.upgrade() {
-                                            let player = workspace.read(cx).services.player.clone();
-                                            crate::browse::table::play_library(
-                                                &s.catalog,
-                                                &player,
-                                                crate::catalog::ListeningList::Search(
-                                                    s.input.read(cx).value().to_string(),
-                                                ),
-                                                Some(id.get()),
-                                                Command::Play,
-                                                cx,
-                                            );
-                                        }
-                                    })),
+                                    .tooltip("Play Track (Shift+Enter)")
+                                    .on_click(cx.listener(move |s, _, _, cx| s.play(index, cx))),
                             )
                         },
                     ),
@@ -530,16 +654,16 @@ impl Render for LibrarySearch {
         let m = *materials(cx);
         let size = w.viewport_size();
         let rows = &self.rows.hits;
-        let no_browser = self
-            .workspace
-            .upgrade()
-            .is_some_and(|s| s.read(cx).browser(cx).is_none());
         let full = self.full_results();
-        let query = self.input.read(cx).value().trim().to_string();
+
         let bounds = self.bounds.clone();
+        let (trace, has_rows, complete) = (self.trace.clone(), !rows.is_empty(), self.complete);
         v_flex()
             .id("library-results")
-            .on_prepaint(move |b, _, _| bounds.set(Some(b)))
+            .on_prepaint(move |b, _, _| {
+                bounds.set(Some(b));
+                trace.painted(has_rows, complete);
+            })
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
                     s.close(w, cx);
@@ -549,30 +673,35 @@ impl Render for LibrarySearch {
             }))
             .occlude()
             .when(full, |d| {
-                d.size_full().px(px(18.)).pt(px(10.)).child(
-                    h_flex()
-                        .h(px(crate::ui::theme::metrics().header + 8.))
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(format!("Library results for “{query}”")),
-                        )
-                        .child(
-                            Button::new("close-results")
-                                .ghost()
-                                .small()
-                                .label("Done")
-                                .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
-                        ),
-                )
+                d.size_full()
+                    .max_w(px(900.))
+                    .mx_auto()
+                    .px(px(18.))
+                    .pt(px(10.))
+                    .child(
+                        h_flex()
+                            .h(px(crate::ui::theme::metrics().header + 8.))
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Search results"),
+                            )
+                            .child(
+                                Button::new("close-results")
+                                    .ghost()
+                                    .small()
+                                    .label("Done")
+                                    .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
+                            ),
+                    )
             })
             .when(!full, |d| {
                 d.w_full()
-                    .max_h((size.height - px(70.)).min(px(315.)))
+                    .max_h((size.height - px(118.)).max(px(80.)).min(px(385.)))
                     .rounded(px(5.))
                     .border_1()
                     .border_color(m.control_line)
@@ -586,31 +715,35 @@ impl Render for LibrarySearch {
                         .py(px(10.))
                         .text_size(px(crate::ui::theme::size::label()))
                         .text_color(m.text_muted)
-                        .map(|d| {
-                            if self.status == SEARCHING {
-                                d.child(crate::ui::activity::Activity::running(
-                                    "search-activity",
-                                    "Searching",
-                                ))
-                            } else {
-                                d.child(self.status.clone())
-                            }
-                        }),
+                        .child(self.status.clone()),
                 )
             })
-            .when(no_browser, |d| {
+            .when(full, |d| {
                 d.child(
-                    Button::new("search-open-browser")
-                        .ghost()
-                        .small()
-                        .label("Open Music Browser")
-                        .on_click(cx.listener(|s, _, w, cx| {
-                            let _ = s.workspace.update(cx, |ws, cx| {
-                                ws.ensure_browser(w, cx);
-                            });
-                            s.input.read(cx).focus_handle(cx).focus(w, cx);
-                            cx.notify();
-                        })),
+                    h_flex().flex_wrap().gap(px(4.)).pb(px(10.)).children(
+                        [
+                            ("All", None),
+                            ("Tracks", Some(Kind::Track)),
+                            ("Artists", Some(Kind::Artist)),
+                            ("Releases", Some(Kind::Release)),
+                            ("Playlists", Some(Kind::Playlist)),
+                            ("Collections", Some(Kind::Collection)),
+                        ]
+                        .into_iter()
+                        .map(|(label, filter)| {
+                            Button::new(label)
+                                .small()
+                                .ghost()
+                                .toggled(self.filter == filter)
+                                .label(label)
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.filter = filter;
+                                    s.page = Some(0);
+                                    s.query(false, cx);
+                                    s.input.read(cx).focus_handle(cx).focus(w, cx);
+                                }))
+                        }),
+                    ),
                 )
             })
             .child(
@@ -649,7 +782,7 @@ impl Render for LibrarySearch {
                                 })),
                         )
                     })
-                    .when(self.rows.more, |d| {
+                    .when(self.rows.more || (!full && rows.len() > 1), |d| {
                         d.child(
                             Button::new("search-more")
                                 .small()

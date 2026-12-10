@@ -31,7 +31,7 @@ impl Direction {
 pub enum Domain {
     Marks,
     CollectionName,
-    ArtistLinks,
+    ArtistOrganization,
 }
 
 struct Table {
@@ -39,8 +39,43 @@ struct Table {
     name: &'static str,
     columns: &'static [&'static str],
 }
-const TABLES: [Table; 4] = [
-    Table { name: "artist_links", domain: Domain::ArtistLinks, columns: &["source","target"] },
+const TABLES: [Table; 9] = [
+    Table {
+        name: "artists",
+        domain: Domain::ArtistOrganization,
+        columns: &["id", "provisional_key", "name"],
+    },
+    Table {
+        name: "artist_credits",
+        domain: Domain::ArtistOrganization,
+        columns: &["id", "name", "origin", "name_key", "tag_values"],
+    },
+    Table {
+        name: "artist_credit_members",
+        domain: Domain::ArtistOrganization,
+        columns: &[
+            "credit",
+            "position",
+            "artist",
+            "credited_name",
+            "join_phrase",
+        ],
+    },
+    Table {
+        name: "track_artist_edits",
+        domain: Domain::ArtistOrganization,
+        columns: &["track", "observed", "credit"],
+    },
+    Table {
+        name: "tracks",
+        domain: Domain::ArtistOrganization,
+        columns: &["id", "performer_credit_id"],
+    },
+    Table {
+        name: "artist_links",
+        domain: Domain::ArtistOrganization,
+        columns: &["source", "target"],
+    },
     Table {
         name: "likes",
         domain: Domain::Marks,
@@ -96,6 +131,15 @@ impl Table {
         let key = self.columns[0];
         let field = |i| format!("json_extract(?2,'$[{i}]')");
         let matches = format!("{key}=json_extract(?1,'$[0]') AND {}=?1", self.image(""));
+        // A later alias is an independent edit. Preserve it and report a
+        // conflict if undo would cascade through it.
+        let matches = if name == "artists" {
+            format!(
+                "{matches} AND NOT EXISTS(SELECT 1 FROM artist_aliases n WHERE n.artist=artists.id AND n.name<>artists.name)"
+            )
+        } else {
+            matches
+        };
         let changed = match (expected, target) {
             (None, Some(_)) => {
                 let values = (0..self.columns.len())
@@ -126,6 +170,18 @@ impl Table {
             _ => unreachable!(),
         };
         ensure!(changed == 1, "This item has changed since the edit.");
+        if name == "artists"
+            && expected.is_none()
+            && let Some(image) = target
+        {
+            let fields: serde_json::Value = serde_json::from_str(image)?;
+            if let (Some(id), Some(name)) = (fields[0].as_i64(), fields[2].as_str()) {
+                db.execute(
+                    "UPDATE artist_aliases SET key=?3 WHERE artist=?1 AND name=?2",
+                    params![id, name, name.trim().to_lowercase()],
+                )?;
+            }
+        }
         Ok(())
     }
 }

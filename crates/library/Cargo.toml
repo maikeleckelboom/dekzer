@@ -25,9 +25,11 @@ diagnostics.workspace = true
 encoding_rs.workspace = true
 fastrand.workspace = true
 futures-lite.workspace = true
+icu_normalizer.workspace = true
 lofty.workspace = true
 media-core.workspace = true
 release-structure.workspace = true
+rapidfuzz.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "hooks"] }
 schema-migrations.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }

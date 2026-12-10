@@ -3,7 +3,7 @@
 | Working on | Authority |
 | --- | --- |
 | Crate boundaries, application features, dependencies | [Architecture and generated graphs](architecture.md) |
-| Musical identity, credit resolution, ingestion | [Catalog](catalog.md) and [glossary](../glossary.md) |
+| Musical identity, credit resolution, ingestion and retrieval | [Catalog](catalog.md), [search](search.md) and [glossary](../glossary.md) |
 | Schema changes, admission, recovery | [Persistence](persistence.md) |
 | Native layout, keyboard interaction, presentation | [Design foundations](../design-foundations.md) and [dock patch](../../vendor/README.md) |
 | Waveform surfaces and Windows frame delivery | [Waveform Native](../waveform-native.md) |

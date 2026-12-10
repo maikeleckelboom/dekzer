@@ -440,6 +440,7 @@ impl Shell {
                         s.reveal_active_browser(w, cx);
                     }
                 }
+                RouterEvent::Search(visit) => s.restore_search(visit, w, cx),
                 RouterEvent::ShowArtwork(pin) => s.show_artwork(pin.clone(), w, cx),
                 RouterEvent::Analysis(request) => {
                     let panel = s.open_panel(PanelKind::Preparation, None, w, cx);
@@ -554,7 +555,9 @@ impl Shell {
         ];
         let workspace = std::mem::take(&mut saved.workspace);
         let owner = cx.weak_entity();
-        let search = cx.new(|cx| search::LibrarySearch::new(owner, catalog.clone(), window, cx));
+        let search = cx.new(|cx| {
+            search::LibrarySearch::new(owner, catalog.clone(), player.clone(), window, cx)
+        });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let mut app = Self {
             transport,

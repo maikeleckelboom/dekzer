@@ -42,16 +42,23 @@ fn featured(name: &str) -> Option<(&str, &str, &str)> {
     Some((left, &name[left.len()..name.len() - right.len()], right))
 }
 
-fn add_member(db: &Connection, credit: i64, pos: i64, spelling: &str, join: &str) -> Result<()> {
+fn observed_artist(db: &Connection, spelling: &str) -> Result<ArtistId> {
     let display = spelling.trim();
     let key = display.to_lowercase();
-    db.prepare_cached("INSERT INTO artists(provisional_key,name) VALUES(?1,?2) ON CONFLICT(provisional_key) DO NOTHING")?
-        .execute((&key, display))?;
+    db.prepare_cached("INSERT INTO artists(provisional_key,name) VALUES(?1,?2) ON CONFLICT(provisional_key) DO NOTHING")?.execute((&key,display))?;
+    Ok(ArtistId(
+        db.prepare_cached("SELECT id FROM artists WHERE provisional_key=?1")?
+            .query_row([key], |r| r.get(0))?,
+    ))
+}
+
+fn add_member(db: &Connection, credit: i64, pos: i64, spelling: &str, join: &str) -> Result<()> {
+    let artist = observed_artist(db, spelling)?;
     db.prepare_cached(
         "INSERT INTO artist_credit_members(credit,position,artist,credited_name,join_phrase)
-        SELECT ?1,?2,id,?3,?4 FROM artists WHERE provisional_key=?5",
+        VALUES(?1,?2,?5,?3,?4)",
     )?
-    .execute(params![credit, pos, spelling, join, key])?;
+    .execute(params![credit, pos, spelling, join, artist.0])?;
     Ok(())
 }
 
@@ -130,7 +137,9 @@ const LIVE_ALBUM: &str = "a.is_release=1 AND a.root_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM tracks t WHERE t.disc_id=a.id AND t.root_id=a.root_id AND t.present=1)";
 
 fn members(artist: &str) -> String {
-    format!("SELECT credit FROM artist_credit_members WHERE artist IN (SELECT source FROM artist_sources WHERE artist={artist})")
+    format!(
+        "SELECT credit FROM artist_credit_members WHERE artist IN (SELECT source FROM artist_sources WHERE artist=coalesce((SELECT target FROM artist_links WHERE source={artist}),{artist}))"
+    )
 }
 
 pub(super) fn active() -> String {
@@ -247,6 +256,16 @@ impl Store {
             .map(ArtistCreditId))
     }
 
+    pub fn credit_members(&self, credit: ArtistCreditId) -> Result<Vec<CreditedArtist>> {
+        Ok(self.db.prepare_cached("SELECT artist,credited_name,join_phrase FROM artist_credit_members WHERE credit=?1 ORDER BY position")?
+            .query_map([credit.0],|r|Ok(CreditedArtist{artist:ArtistId(r.get(0)?),name:r.get(1)?,join_phrase:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn tracks_with_credit(&self, credit: ArtistCreditId) -> Result<Vec<TrackId>> {
+        Ok(self.db.prepare_cached("SELECT id FROM tracks WHERE performer_credit_id=?1 AND present=1 AND root_id IS NOT NULL ORDER BY id")?
+            .query_map([credit.0],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Binds the exact source spelling to ordered identities on this Track.
     /// A concurrent edit or rescan invalidates the caller's observed credit.
     pub fn assign_performer_credit(
@@ -255,6 +274,49 @@ impl Store {
         expected: ArtistCreditId,
         members: &[CreditedArtist],
     ) -> Result<ArtistCreditId> {
+        self.assign_performer_credits(&[track], expected, members)
+    }
+
+    pub fn split_credit_member(
+        &self,
+        member: &CreditedArtist,
+        separator: &str,
+    ) -> Result<Vec<CreditedArtist>> {
+        ensure!(!separator.is_empty(), "Choose a joining phrase.");
+        let names = member.name.split(separator).collect::<Vec<_>>();
+        ensure!(
+            names.len() >= 2 && names.iter().all(|n| !n.trim().is_empty()),
+            "Each part needs a credited name."
+        );
+        let tx = WriteTransaction::begin(&self.db)?;
+        let parts = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                Ok(CreditedArtist {
+                    artist: observed_artist(&tx, name)?,
+                    name: (*name).into(),
+                    join_phrase: if i + 1 == names.len() {
+                        member.join_phrase.clone()
+                    } else {
+                        separator.to_owned()
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(parts)
+    }
+
+    pub fn assign_performer_credits(
+        &self,
+        tracks: &[TrackId],
+        expected: ArtistCreditId,
+        members: &[CreditedArtist],
+    ) -> Result<ArtistCreditId> {
+        let track = tracks
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("Select at least one Track."))?;
         ensure!(!members.is_empty(), "A credit needs at least one member");
         let tx = WriteTransaction::begin(&self.db)?;
         let (source,observed,values): (String,i64,String) = tx.query_row("SELECT t.artist,o.id,o.tag_values FROM tracks t JOIN artist_credits current ON current.id=t.performer_credit_id JOIN artist_credits o ON o.name=current.name AND o.tag_values=current.tag_values AND o.origin<>'authored' WHERE t.id=?1 AND current.id=?2",
@@ -284,25 +346,14 @@ impl Store {
                     m.join_phrase
                 ])?;
         }
-        let prior = tx
-            .query_row(
-                "SELECT credit FROM track_artist_edits WHERE track=?1 AND observed=?2",
-                (track, observed),
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?;
-        tx.execute("INSERT INTO track_artist_edits VALUES(?1,?2,?3) ON CONFLICT(track,observed) DO UPDATE SET credit=excluded.credit",
-            params![track,observed,credit])?;
-        tx.execute(
-            "UPDATE tracks SET performer_credit_id=?2 WHERE id=?1",
-            (track, credit),
-        )?;
-        if let Some(prior) = prior {
-            tx.execute(
-                "DELETE FROM artist_credits WHERE id=?1 AND origin='authored'",
-                [prior],
-            )?;
+        for track in tracks {
+            let changed=tx.prepare_cached("UPDATE tracks SET performer_credit_id=?2 WHERE id=?1 AND performer_credit_id=?3")?
+                .execute(params![track,credit,expected.0])?;
+            ensure!(changed == 1, "A selected Track’s credit has changed.");
+            tx.prepare_cached("INSERT INTO track_artist_edits VALUES(?1,?2,?3) ON CONFLICT(track,observed) DO UPDATE SET credit=excluded.credit")?
+                .execute(params![track,observed,credit])?;
         }
+        tx.execute("DELETE FROM artist_credits WHERE id=?1 AND origin='authored' AND NOT EXISTS(SELECT 1 FROM track_artist_edits WHERE credit=?1)",[expected.0])?;
         tx.commit()?;
         Ok(ArtistCreditId(credit))
     }
@@ -310,18 +361,39 @@ impl Store {
 
 impl Store {
     /// Compare the observed link inside the write transaction, including undo.
-    pub fn set_artist_link(&self, source: ArtistId, previous: Option<ArtistId>, target: Option<ArtistId>) -> Result<()> {
+    pub fn set_artist_link(
+        &self,
+        source: ArtistId,
+        previous: Option<ArtistId>,
+        target: Option<ArtistId>,
+    ) -> Result<()> {
         let tx = WriteTransaction::begin(&self.db)?;
-        let current: Option<i64> = tx.query_row("SELECT target FROM artist_links WHERE source=?1", [source.0], |r| r.get(0)).optional()?;
-        ensure!(current == previous.map(|id| id.0), "This credited name has changed.");
+        let current: Option<i64> = tx
+            .query_row(
+                "SELECT target FROM artist_links WHERE source=?1",
+                [source.0],
+                |r| r.get(0),
+            )
+            .optional()?;
+        ensure!(
+            current == previous.map(|id| id.0),
+            "This credited name has changed."
+        );
         tx.execute("DELETE FROM artist_links WHERE source=?1", [source.0])?;
         if let Some(target) = target {
-            tx.execute("INSERT INTO artist_links(source,target) VALUES(?1,?2)", (source.0,target.0))?;
+            tx.execute(
+                "INSERT INTO artist_links(source,target) VALUES(?1,?2)",
+                (source.0, target.0),
+            )?;
         }
         tx.commit()
     }
 
-    pub fn linked_names(&self, artist: ArtistId) -> Result<Vec<(ArtistId,String)>> {
+    pub fn resolved_artist(&self, source: ArtistId) -> Result<(ArtistId, String)> {
+        Ok(self.db.query_row("SELECT id,name FROM artists WHERE id=coalesce((SELECT target FROM artist_links WHERE source=?1),?1)",[source.0],|r|Ok((ArtistId(r.get(0)?),r.get(1)?)))?)
+    }
+
+    pub fn linked_names(&self, artist: ArtistId) -> Result<Vec<(ArtistId, String)>> {
         Ok(self.db.prepare_cached("SELECT a.id,a.name FROM artist_links l JOIN artists a ON a.id=l.source WHERE l.target=?1 ORDER BY a.name,a.id")?
             .query_map([artist.0], |r| Ok((ArtistId(r.get(0)?),r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }

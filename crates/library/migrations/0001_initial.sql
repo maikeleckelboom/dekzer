@@ -55,7 +55,7 @@ CREATE TABLE artists (
 
 CREATE TABLE artist_aliases (
     id INTEGER PRIMARY KEY,
-    artist INTEGER NOT NULL REFERENCES artists(id),
+    artist INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
     name TEXT NOT NULL CHECK(trim(name) <> ''),
     key TEXT NOT NULL CHECK(key <> ''),
     UNIQUE(artist, name)
@@ -186,10 +186,11 @@ CREATE INDEX tracks_title ON tracks(title_key);
 CREATE TABLE track_artist_edits (
     track INTEGER NOT NULL REFERENCES tracks(id),
     observed INTEGER NOT NULL REFERENCES artist_credits(id),
-    credit INTEGER NOT NULL UNIQUE REFERENCES artist_credits(id),
+    credit INTEGER NOT NULL REFERENCES artist_credits(id),
     PRIMARY KEY(track,observed)
 ) STRICT, WITHOUT ROWID;
 
+CREATE INDEX track_edits_authored ON track_artist_edits(credit);
 CREATE INDEX tracks_album_performer ON tracks(album_artist_credit_id) WHERE present=1 AND root_id IS NOT NULL;
 CREATE INDEX tracks_performer ON tracks(performer_credit_id,disc_id) WHERE present=1 AND root_id IS NOT NULL;
 

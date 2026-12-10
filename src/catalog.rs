@@ -370,6 +370,7 @@ enum CatalogEdit {
     Marks,
     Playlist(PlaylistId),
     CollectionName,
+    ArtistCredits,
 }
 #[derive(Clone, Copy)]
 enum RequestKind {
@@ -381,6 +382,7 @@ enum EditPublication {
     Marks(Vec<store::TrackMark>),
     Playlist(PlaylistId, Vec<store::Playlist>, Vec<store::EntryId>),
     Roots(Vec<store::Root>),
+    ArtistCredits,
 }
 
 pub enum CatalogEvent {
@@ -1020,6 +1022,7 @@ impl Catalog {
                                 s.playlists()?,
                                 delta.removed_entries(dir),
                             )),
+                            CatalogEdit::ArtistCredits => Ok(EditPublication::ArtistCredits),
                             CatalogEdit::CollectionName => Ok(EditPublication::Roots(s.roots()?)),
                         })
                     },
@@ -1041,6 +1044,7 @@ impl Catalog {
                                     }),
                                 });
                             }
+                            EditPublication::ArtistCredits => cx.emit(CatalogEvent::Content),
                             EditPublication::Roots(roots) => {
                                 c.set_roots(roots);
                                 cx.emit(CatalogEvent::Changed);
@@ -1588,6 +1592,27 @@ impl Catalog {
         cx.emit(CatalogEvent::Structure(id));
         cx.notify();
     }
+    pub(crate) fn edit_artist(
+        &mut self,
+        domain: store::edits::Domain,
+        label: &'static str,
+        edit: impl FnOnce(&mut store::Store) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let intent = crate::editing::begin(cx);
+        self.request(
+            RequestKind::Edit,
+            cx,
+            move |s| s.capture(domain, edit),
+            move |c, (_, delta), cx| {
+                if let Some(delta) = delta {
+                    c.record_edit(intent, label, delta, CatalogEdit::ArtistCredits, cx);
+                }
+                cx.emit(CatalogEvent::Content);
+            },
+        );
+    }
+
     pub fn rename_root(&mut self, id: RootId, name: String, cx: &mut Context<Self>) {
         if name.trim().is_empty()
             || self
