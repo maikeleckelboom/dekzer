@@ -104,7 +104,9 @@ fn missing_files_keep_their_place_until_they_return() {
     let y_path = root.join("Singles/y.flac");
     let bytes = fs::read(&y_path).unwrap();
     fs::remove_file(&y_path).unwrap();
-    fs::remove_file(root.join("Album B/b2.wav")).unwrap();
+    let second = root.join("Album B/b2.wav");
+    let original = fs::read(&second).unwrap();
+    fs::remove_file(&second).unwrap();
 
     // A scan that stops early marks nothing missing.
     let stopped = index_root(&mut s, r, None, &|| false, &mut |_| {});
@@ -120,7 +122,7 @@ fn missing_files_keep_their_place_until_they_return() {
     assert!(!all(&s, Scope::Liked)[0].available);
 
     fs::write(&y_path, bytes).unwrap();
-    fs::write(root.join("Album B/b2.wav"), b"second file of album b").unwrap();
+    fs::write(&second, original).unwrap();
     let back = index(&mut s, r);
     assert_eq!((back.added, back.missing), (0, 0));
     let entries = all(&s, Scope::Playlist(list));
@@ -150,7 +152,17 @@ fn ambiguous_moves_and_unreadable_sheets_change_nothing() {
         fs::write(root.join(copy).join("x.mp3"), &bytes).unwrap();
     }
     // A sheet that cannot be read leaves its tracks as they were.
-    fs::write(root.join("Album B/b.cue"), "TRACK 99 AUDIO").unwrap();
+    let sheet = root.join("Album B/b.cue");
+    let original = fs::read(&sheet).unwrap();
+    fs::write(&sheet, "TRACK 99 AUDIO").unwrap();
+    let partial = index(&mut s, r);
+    assert!(!partial.complete);
+    assert_eq!(
+        (partial.missing, partial.relocated, partial.ambiguous),
+        (0, 0, 0)
+    );
+    assert_eq!(all(&s, Scope::Liked).len(), 2);
+    fs::write(&sheet, original).unwrap();
 
     let summary = index(&mut s, r);
     assert_eq!((summary.relocated, summary.ambiguous), (0, 2));
@@ -292,7 +304,7 @@ fn playlists_order_duplicates_and_queries() {
     assert_eq!(s.keys(&query("rating:4", None)).unwrap(), [x.get()]);
     assert_eq!(s.keys(&query("rating:3", None)).unwrap().len(), 2);
     assert_eq!(s.keys(&query("rating:0", None)).unwrap().len(), 6);
-    assert_eq!(s.keys(&query("format:wav", None)).unwrap().len(), 2);
+    assert_eq!(s.keys(&query("format:wav", None)).unwrap().len(), 6);
     assert_eq!(
         s.keys(&query("singles", None)).unwrap().len(),
         2,
@@ -415,8 +427,8 @@ fn same_prefix_and_filename_are_insufficient_relocation_evidence() {
     let second = root.join("disc 2/song.wav");
     fs::create_dir_all(first.parent().unwrap()).unwrap();
     fs::create_dir_all(second.parent().unwrap()).unwrap();
-    let mut bytes = vec![0; 96 * 1024];
-    fs::write(&first, &bytes).unwrap();
+    media_core::fixtures::stereo_wav(&first, 8000, 24 * 1024);
+    let mut bytes = fs::read(&first).unwrap();
     let mut store = Store::memory();
     let id = store.add_root(&root).unwrap();
     index(&mut store, id);
@@ -684,7 +696,7 @@ fn reauthored_program_keeps_only_matching_source_and_frame_ranges() {
     assert!(!all(&s, Scope::Playlist(mix))[0].available);
     assert!(s.resolve(std::slice::from_ref(&two.track)).is_err());
 
-    fs::write(sheet.with_file_name("other.flac"), b"different music").unwrap();
+    media_core::fixtures::stereo_wav(&sheet.with_file_name("other.flac"), 8000, 122 * 8000);
     fs::write(&sheet, ALBUM_A.replace("a.flac", "other.flac")).unwrap();
     index(&mut s, root);
     let switched = all(&s, Scope::Library(Some(root)));
@@ -1147,7 +1159,7 @@ fn artist_credits_separate_track_and_album_artists_and_keep_compilations_open() 
         let dir = root.join(folder);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(file), text).unwrap();
-        fs::write(dir.join("image.wav"), b"compilation image").unwrap();
+        media_core::fixtures::stereo_wav(&dir.join("image.wav"), 8000, 21 * 8000);
     };
     // A compilation: credited to Various Artists, performed by others,
     // including a duo whose name is never split.

@@ -52,6 +52,8 @@ impl Exchange {
 }
 
 pub(super) struct Callback {
+    #[cfg(all(windows, feature = "qualification"))]
+    first_signal: Option<fn() -> i64>,
     inbox: Option<Inbox>,
     return_inbox: Producer<Inbox>,
     counters: Arc<Counters>,
@@ -65,6 +67,8 @@ impl Callback {
         let (return_inbox, returned) = RingBuffer::new(1);
         let (cpu, ratios) = RingBuffer::new(100);
         let callback = Self {
+            #[cfg(all(windows, feature = "qualification"))]
+            first_signal: diagnostics::sample_clock(),
             inbox: Some(Inbox {
                 incoming,
                 program: None,
@@ -110,6 +114,14 @@ impl Callback {
         if let Some(program) = &mut inbox.program {
             program.renderer.on_start_processing();
             program.renderer.process(output, self.mix.channels);
+            #[cfg(all(windows, feature = "qualification"))]
+            if program.silent
+                && let Some(clock) = self.first_signal
+                && output.iter().any(|sample| sample.abs() > 0.)
+            {
+                self.counters.first_pcm.store(clock(), Ordering::Relaxed);
+                self.first_signal = None;
+            }
             program
                 .tap
                 .as_mut()

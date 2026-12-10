@@ -1,4 +1,5 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
+pub(crate) mod activity;
 mod carousel;
 pub(crate) mod cover;
 pub(crate) mod delivery;
@@ -450,7 +451,11 @@ impl Asset for CoverThumbnail {
     type Output = Option<Cover>;
     fn load(cover: Thumbnail, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         let active = Residency::worker(&cover, cx);
-        cover.render(active)
+        let request = activity::begin(cx);
+        async move {
+            let _request = request;
+            cover.render(active).await
+        }
     }
 }
 impl Thumbnail {

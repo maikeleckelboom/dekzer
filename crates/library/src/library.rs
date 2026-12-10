@@ -296,6 +296,8 @@ pub fn folder_name(path: &Path) -> String {
         .into_owned()
 }
 pub struct Folder {
+    /// Audio files and sheets enumerated directly in this folder.
+    pub media_files: usize,
     pub dirs: Vec<PathBuf>,
     pub tracks: Vec<Track>,
     pub notices: Vec<String>,
@@ -308,6 +310,7 @@ impl Default for Folder {
     fn default() -> Self {
         Self {
             dirs: vec![],
+            media_files: 0,
             tracks: vec![],
             notices: vec![],
             complete: true,
@@ -366,6 +369,7 @@ pub(crate) fn browse_with(
             discs.push(p);
         }
     }
+    folder.media_files = files.len() + discs.len();
     sort_by_name(&mut folder.dirs, folder_name);
     discs.sort();
     browse_files(

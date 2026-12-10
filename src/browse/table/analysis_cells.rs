@@ -627,8 +627,8 @@ impl Render for Inspector {
             let this = weak.clone();
             actions = actions.child(action(
                 "show-analysis-workload",
-                "Show in Analysis",
-                "Show this work in the Analysis panel",
+                "Show in Activity",
+                "Show this work in the Activity panel",
                 self.router.is_none(),
                 move |_, cx| {
                     let _ = this.update(cx, |i, cx| i.show_workload(id, cx));

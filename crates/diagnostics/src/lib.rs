@@ -129,6 +129,22 @@ pub fn record_stages(recorder: StageRecorder) {
     let _ = RECORDER.set(recorder);
 }
 
+/// Capture the clock outside the endpoint callback. Only the private silent
+/// player uses it to time the first nonzero buffer before silencing output.
+#[cfg(all(windows, feature = "qualification"))]
+pub fn sample_clock() -> Option<fn() -> i64> {
+    let recorder = RECORDER.get()?;
+    (recorder.start)()?;
+    Some(recorder.now)
+}
+
+#[cfg(all(windows, feature = "qualification"))]
+pub fn first_output_sample(qpc: i64) {
+    if let Some(recorder) = RECORDER.get() {
+        (recorder.sample)(qpc, 0, "first_output_pcm", 0, 0);
+    }
+}
+
 pub fn begin_stage() -> Option<i64> {
     #[cfg(feature = "qualification")]
     return (RECORDER.get()?.start)();

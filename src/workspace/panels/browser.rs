@@ -586,10 +586,14 @@ fn activity(b: &Browser, cx: &App) -> Option<crate::ui::activity::Activity> {
     }
     match &b.location {
         Location::Library(Some(r)) => catalog.collection(*r).and_then(|c| c.status),
-        Location::Library(None) => catalog.collections.iter().find_map(|c| c.status),
+        Location::Library(None) => catalog
+            .collections
+            .iter()
+            .filter(|c| catalog.is_scanning(c.root.id))
+            .find_map(|c| c.status),
         _ => None,
     }
-    .map(|status| status.activity("browser-activity"))
+    .and_then(|status| status.activity("browser-activity"))
 }
 
 impl PanelContent for BrowserPane {

@@ -21,6 +21,7 @@ pub struct Root {
 }
 #[derive(Default)]
 pub struct Batch {
+    pub media_files: usize,
     pub root: Option<Root>,
     pub rows: Vec<(usize, Option<Arc<Track>>)>,
     pub equivalent_sheets: Vec<(PathBuf, PathBuf)>,
@@ -215,6 +216,7 @@ pub(crate) fn walk_bounded(
         visited += 1;
         match browse(&path) {
             Ok(folder) => {
+                batch.media_files += folder.media_files;
                 if path == root {
                     batch.root = Some(Root {
                         dirs: folder.dirs.clone(),

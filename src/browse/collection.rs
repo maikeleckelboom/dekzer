@@ -207,7 +207,7 @@ impl Discs {
                     let extent = if c.root.tracks == 0 && status.is_some() {
                         Facts::default()
                     } else {
-                        Disc::extent(1, c.root.tracks, c.root.duration, true)
+                        Disc::extent(1, c.root.tracks, c.root.duration, status.is_none())
                     };
                     (extent, true, status)
                 }

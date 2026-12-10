@@ -65,9 +65,8 @@ pub fn browsing_tile(
 ) -> Div {
     if let Subject::Collection(id) = subject
         && let Some(status) = status.filter(|s| *s != crate::catalog::ScanStatus::Waiting)
-        && let Some(indicator) = status
-            .activity(("collection-scan", id as u64))
-            .when_revealed(window, cx)
+        && let Some(activity) = status.activity(("collection-scan", id as u64))
+        && let Some(indicator) = activity.when_revealed(window, cx)
     {
         return placeholder(size, cx)
             .flex()

@@ -599,7 +599,7 @@ fn indexed_contents_continue_inside_a_large_loose_album() {
     let root = temp.path().join("Music");
     fs::create_dir_all(&root).unwrap();
     for i in 0..7 {
-        write_wav(&root.join(format!("Loose {i}.wav")), 0);
+        write_wav(&root.join(format!("Loose {i}.wav")), 1);
     }
     let mut store = Store::open(&temp.path().join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&root).unwrap();
@@ -693,8 +693,8 @@ fn indexed_filters_keep_unloaded_folders_whose_contents_match() {
     let root = temp.path().join("Music");
     fs::create_dir_all(root.join("Artists").join("Deep")).unwrap();
     fs::create_dir_all(root.join("Other")).unwrap();
-    write_wav(&root.join("Artists").join("Deep").join("Needle.wav"), 0);
-    write_wav(&root.join("Other").join("Haystack.wav"), 0);
+    write_wav(&root.join("Artists").join("Deep").join("Needle.wav"), 1);
+    write_wav(&root.join("Other").join("Haystack.wav"), 1);
     let mut store = Store::open(&temp.path().join(library_core::schema::FILE_NAME)).unwrap();
     let id = store.add_root(&root).unwrap();
     index_root(&mut store, id, None, &|| true, &mut |_| {}).unwrap();
@@ -828,7 +828,7 @@ fn every_sheet_of_a_paged_folder_owns_its_tracks() {
     let sheets = 3;
     for i in 0..sheets {
         let source = format!("Z Source {i:03}.wav");
-        write_wav(&root.join(&source), 0);
+        write_wav(&root.join(&source), 1);
         fs::write(
             root.join(format!("A Program {i:03}.cue")),
             format!(

@@ -1,5 +1,5 @@
 //! Use an NTFS journal stamp only to reuse a verified catalog observation.
-//! Media publication and explicit rescans still acquire fresh verified sources.
+//! Unwitnessed or changed sources and explicit byte verification take the full read path.
 use super::{
     AUDIO, Cache, Connection, Evidence, FileInfo, RootId, ScanMode, Stamp, inside, library, params,
     path_key,
@@ -151,6 +151,7 @@ pub(super) fn cached(
     }
     Some((
         FileInfo {
+            header: None,
             path: path.into(),
             owner: owner.and_then(|(prefix, id)| inside(prefix, &key).then_some(id)),
             key,
@@ -179,8 +180,9 @@ pub(super) fn audio(
         return FileInfo::audio(path, owner, alive);
     };
     if mode == ScanMode::Discover
-        && let Some((info, _)) = cached(db, cache, path, owner)
+        && let Some((mut info, pin)) = cached(db, cache, path, owner)
     {
+        info.header = super::ObservedHeader::read(path, pin, alive).ok()?;
         return Some(info);
     }
     let verified = media_core::VerifiedSource::open_while(path, alive).ok()?;

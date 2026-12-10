@@ -51,7 +51,7 @@ fn local_daylight_saving_boundaries() {
 }
 
 fn evidence(path: &Path, artist: &str) -> Evidence {
-    std::fs::write(path, b"fixture recording bytes").unwrap();
+    media_core::fixtures::stereo_wav(path, 8000, 8000);
     let mut track = Track::file(path.into());
     track.artist = artist.into();
     Evidence {
@@ -373,7 +373,7 @@ fn authored_release_survives_detachment_retagging_and_reattachment() {
         let folder = root_path.join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let source = folder.join("image.wav");
-        std::fs::write(&source, [number; 128]).unwrap();
+        media_core::fixtures::stereo_wav(&source, 8000, 12 * 8000 + usize::from(number));
         let sheet = folder.join("album.cue");
         std::fs::write(&sheet, format!(
             "PERFORMER \"Quartet\"\nTITLE \"{title}\"\nFILE image.wav WAVE\nTRACK 01 AUDIO\nTITLE \"Side {number}\"\nINDEX 01 00:00:00"

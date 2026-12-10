@@ -59,7 +59,7 @@ pub use folder_matches::{FolderMatchReader, FolderMatches};
 pub use identity::NativeFile;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::index_root;
-pub use index::{Progress, ScanMode, Summary, scan_root};
+pub use index::{Progress, ScanCounts, ScanMode, Summary, scan_root};
 pub use picture::{PictureLocator, VerifiedImage};
 pub use query::{DiscRow, DiscStructure, Order, Query, Scope, Term};
 pub use worker::{Canceled, Handle, Ticket, is_canceled};

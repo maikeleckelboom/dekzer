@@ -454,6 +454,8 @@ impl Engine {
         let Some(device) = &mut self.device else {
             return;
         };
+        #[cfg(all(windows, feature = "qualification"))]
+        device.backend_mut().report_first_pcm();
         let diagnostics = device.backend_mut().diagnostics();
         let Some(active) = &self.status.output.active else {
             self.status.output_advancing = false;
