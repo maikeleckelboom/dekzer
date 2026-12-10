@@ -103,7 +103,7 @@ impl Shelf {
             Self::Disc(d) => crate::browse::table::RowKey::Disc(d.id.clone()),
             Self::Release(r) => crate::browse::table::RowKey::Release(r.key.clone()),
             Self::Link(link, _) => crate::browse::table::RowKey::Link(*link),
-            Self::ArtistCredit(artist) => crate::browse::table::RowKey::ArtistCredit(artist.id),
+            Self::Artist(artist) => crate::browse::table::RowKey::Artist(artist.id),
         }
     }
 
@@ -111,7 +111,7 @@ impl Shelf {
     pub fn destination(&self) -> Option<crate::catalog::Location> {
         match self {
             Self::Link(link, _) => Some(link.location()),
-            Self::ArtistCredit(artist) => Some(crate::catalog::Location::ArtistCredit {
+            Self::Artist(artist) => Some(crate::catalog::Location::Artist {
                 id: artist.id,
                 name: artist.name.clone(),
             }),
@@ -275,7 +275,7 @@ impl Discs {
                 .discs
                 .iter()
                 .find_map(|disc| tracks.disc_playback(disc, cx)),
-            Shelf::Link(..) | Shelf::ArtistCredit(_) => None,
+            Shelf::Link(..) | Shelf::Artist(_) => None,
         }
     }
 }
@@ -592,7 +592,7 @@ impl Shelf {
             Self::Disc(d) => d.label(field),
             Self::Release(r) => r.label(field),
             Self::Link(_, title) => title.clone(),
-            Self::ArtistCredit(artist) => match field {
+            Self::Artist(artist) => match field {
                 Field::Count => artist.tracks.to_string(),
                 _ => artist.name.clone(),
             },
@@ -611,7 +611,7 @@ pub(crate) fn shelf_order(parent: &Shelf, field: Field) -> (u64, String) {
                 Shelf::Disc(d) => (d.year, d.count, d.duration),
                 Shelf::Release(r) => (r.year, r.count, r.duration),
                 Shelf::Link(..) => (None, 0, 0.),
-                Shelf::ArtistCredit(artist) => (None, artist.tracks, 0.),
+                Shelf::Artist(artist) => (None, artist.tracks, 0.),
             };
             let number = match field {
                 Field::Year => u64::from(year.unwrap_or(0)),
@@ -649,14 +649,14 @@ impl TableColumns for Discs {
     }
     fn layout_context(&self) -> Option<ContextKind> {
         match self.directory_label {
-            Some(ARTIST) => Some(ContextKind::ArtistCredits),
+            Some(ARTIST) => Some(ContextKind::Artists),
             Some(_) => None,
             None => Some(ContextKind::Shelf),
         }
     }
     fn saved_layout_mut(&mut self, context: Option<ContextKind>) -> &mut Layout {
         match context {
-            Some(ContextKind::ArtistCredits) => &mut self.artist_credit_layout,
+            Some(ContextKind::Artists) => &mut self.artist_credit_layout,
             Some(ContextKind::Shelf) => &mut self.shelf_layout,
             _ => &mut self.directory_layout,
         }
@@ -694,7 +694,7 @@ impl TableColumns for Discs {
     }
     fn default_layout(&self) -> Layout {
         match self.directory_label {
-            Some(ARTIST) => Layout::new(ContextKind::ArtistCredits),
+            Some(ARTIST) => Layout::new(ContextKind::Artists),
             Some(_) => Layout::for_fields(&[Field::Title]),
             None => Layout::new(ContextKind::Shelf),
         }
@@ -883,7 +883,7 @@ impl TableDelegate for Discs {
                             ),
                     );
             }
-            Shelf::ArtistCredit(artist) => {
+            Shelf::Artist(artist) => {
                 if field != Field::Title {
                     return cell.child(div().truncate().child(row.label(field)));
                 }
@@ -996,7 +996,7 @@ impl TableDelegate for Discs {
                 window,
                 cx,
             ),
-            Shelf::Link(..) | Shelf::ArtistCredit(_) => {
+            Shelf::Link(..) | Shelf::Artist(_) => {
                 let Some(location) = row.destination() else {
                     return menu;
                 };
@@ -1204,7 +1204,7 @@ mod release_tests {
             .map(|r| match r {
                 Shelf::Release(r) => format!("release {} {}", r.title, r.discs.len()),
                 Shelf::Link(_, title) => title.clone(),
-                Shelf::ArtistCredit(artist) => artist.name.clone(),
+                Shelf::Artist(artist) => artist.name.clone(),
                 Shelf::Disc(d) => match d.member_label() {
                     Some((n, _)) => n,
                     None => d.title.clone(),

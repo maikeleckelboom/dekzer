@@ -435,11 +435,8 @@ fn browser_menu(
         .cloned();
     let cd_table = b.table.clone();
     let release_table = b.table.clone();
-    let collection = b.can_list_discs()
-        && !matches!(
-            b.location,
-            Location::ArtistCredit { .. } | Location::Releases
-        );
+    let collection =
+        b.can_list_discs() && !matches!(b.location, Location::Artist { .. } | Location::Releases);
     let play_label = match &page {
         Some(Page::Disc(_)) => "Play Disc",
         Some(Page::Release(_)) => "Play Release",
@@ -566,8 +563,8 @@ fn browser_menu(
         | Location::RecentlyPlayed
         | Location::Collections
         | Location::Playlists
-        | Location::ArtistCredits
-        | Location::ArtistCredit { .. }
+        | Location::Artists
+        | Location::Artist { .. }
         | Location::Artwork { .. }
         | Location::Releases => menu,
     }

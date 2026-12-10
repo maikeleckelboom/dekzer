@@ -5,7 +5,8 @@
 - Give each concern one authoritative domain definition, state owner, and policy. Remove superseded implementations and trace every affected consumer and test.
 - Register a track and its backing audio in the library before admitting persistent musical analysis. Files browsing only reads retained evidence. Verify new work and reuse compatible committed products.
 - Preserve stable track identities, independent browser state, and explicit ownership of asynchronous work. Share interface primitives across surfaces with the same interaction.
-- Preserve Favorites, ratings, playlists, listening history, registered collections, and workspace settings. Create disposable profiles directly with the current schema. Refuse incompatible library databases without altering them. Handle actual personal data through an isolated, one-time conversion or export and import with the owner's explicit approval.
+- Until public distribution and an explicit compatibility commitment, consolidate each durable store's schema changes into its own `0001_initial.sql`. Keep the numbered runner, explicit generation and digest checks, and unchanged refusal of incompatible databases. Use fresh development profiles. At distribution, freeze the accepted baselines and add immutable numbered migrations thereafter. [Persistence](docs/engineering/persistence.md)
+- Preserve personal associations during ordinary use. Use isolated profiles for development and qualification. Reset a permanent profile only at authorized integration.
 - Qualify Windows changes with isolated profiles, silent audio, and the private native desktop tools. Keep the Waveform Native dependency and Windows presentation patch pinned together.
 
 ## Source and interface contracts

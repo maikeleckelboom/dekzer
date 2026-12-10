@@ -26,9 +26,9 @@ pub enum Scope {
     RecentlyPlayed,
     Playlist(PlaylistId),
     /// Recordings with this performer credit.
-    ArtistCredit(super::ArtistCreditId),
+    Artist(super::ArtistId),
     /// Recordings on releases associated with the artist.
-    ArtistCreditReleases(super::ArtistCreditId),
+    ArtistReleases(super::ArtistId),
     /// Recordings on releases in the global catalog.
     Releases,
 }
@@ -275,8 +275,8 @@ enum Discs<'a> {
     Root(Option<RootId>),
     TreeFolders(RootId, &'a [PathBuf]),
     Release(&'a ReleaseContents),
-    ArtistCredit(super::ArtistCreditId),
-    PerformedBy(super::ArtistCreditId),
+    Artist(super::ArtistId),
+    PerformedBy(super::ArtistId),
     Catalog,
 }
 
@@ -441,8 +441,8 @@ impl Store {
                 )
             }
             scope @ (Scope::Library(_)
-            | Scope::ArtistCredit(_)
-            | Scope::ArtistCreditReleases(_)
+            | Scope::Artist(_)
+            | Scope::ArtistReleases(_)
             | Scope::Releases) => (
                 "t.id",
                 "tracks t LEFT JOIN discs al ON al.id = t.disc_id",
@@ -455,11 +455,11 @@ impl Store {
                     Scope::Releases => {
                         "t.root_id IS NOT NULL AND t.present = 1 AND al.is_release = 1".into()
                     }
-                    Scope::ArtistCredit(id) => {
+                    Scope::Artist(id) => {
                         args.push(Box::new(id.0));
                         super::artist_credits::tracks_of(args.len())
                     }
-                    Scope::ArtistCreditReleases(id) => {
+                    Scope::ArtistReleases(id) => {
                         args.push(Box::new(id.0));
                         let related = super::artist_credits::discs_of(args.len());
                         format!(
@@ -584,7 +584,7 @@ impl Store {
                 self.listing_in_order(query, ListingContext::Collection)?,
                 self.disc_rows(Discs::Root(root), &query.search)?,
             ),
-            Scope::ArtistCredit(id) if grouped => (
+            Scope::Artist(id) if grouped => (
                 self.listing_in_order(query, ListingContext::Collection)?,
                 self.disc_rows(Discs::PerformedBy(id), &query.search)?,
             ),
@@ -723,8 +723,8 @@ impl Store {
             Scope::Library(Some(root)) => (root, "t.root_id = ?1".into()),
             Scope::Disc(disc) => (disc, "t.disc_id = ?1".into()),
             Scope::Release(first) => (first, "coalesce(d.first_id, t.disc_id) = ?1".into()),
-            Scope::ArtistCreditReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.disc_id IN ({})", super::artist_credits::discs_of(1))),
-            Scope::ArtistCredit(artist) => (artist.0, super::artist_credits::tracks_of(1)),
+            Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.disc_id IN ({})", super::artist_credits::discs_of(1))),
+            Scope::Artist(artist) => (artist.0, super::artist_credits::tracks_of(1)),
             Scope::Releases => (0, "t.root_id IS NOT NULL AND al.is_release = 1".into()),
             Scope::Liked => (0, "EXISTS (SELECT 1 FROM likes WHERE track_id = t.id)".into()),
             Scope::RecentlyPlayed => (0, "EXISTS (SELECT 1 FROM listening_totals WHERE track_id = t.id AND last_played IS NOT NULL)".into()),
@@ -808,10 +808,12 @@ impl Store {
                     t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration,
                     t.present AND s.present AND (a.present OR a.id = s.id), t.root_id, s.root_id,
                     s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
-                    s.id, a.id, a.verified_container, performer.id
+                    s.id, a.id, a.verified_container, performer.artist, source_credit.tag_values, credit.tag_values
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
                  LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
-                 LEFT JOIN artist_credits performer ON performer.key=t.artist_key AND t.root_id IS NOT NULL
+                 LEFT JOIN artist_credits source_credit ON source_credit.id=t.performer_credit_id
+                 LEFT JOIN artist_credit_members performer ON performer.credit=t.performer_credit_id AND performer.position=0 AND t.root_id IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM artist_credit_members next WHERE next.credit=performer.credit AND next.position>0)
                  WHERE {key} IN ({marks}) {scope_filter}"
             );
             let mut stmt = self.db.prepare_cached(&sql)?;
@@ -837,6 +839,8 @@ impl Store {
                 track.year = r.get(13)?;
                 track.duration = r.get(14)?;
                 track.album_artist = r.get(22)?;
+                track.artist_values = super::artist_credits::tag_values(r, 28)?;
+                track.album_artist_values = super::artist_credits::tag_values(r, 29)?;
                 track.detected_format = r.get(23)?;
                 Ok(Row {
                     key: r.get(0)?,
@@ -846,7 +850,7 @@ impl Store {
                     disc: r.get(21)?,
                     root: r.get(16)?,
                     source_root: r.get(17)?,
-                    performer_credit: r.get::<_, Option<i64>>(27)?.map(super::ArtistCreditId),
+                    performer_artist: r.get::<_, Option<i64>>(27)?.map(super::ArtistId),
                     source_id: r.get(24)?,
                     anchor_id: r.get(25)?,
                     part,
@@ -885,7 +889,7 @@ impl Store {
     pub fn collection_discs(&self, scope: Scope, search: &str) -> Result<Vec<DiscRow>> {
         match scope {
             Scope::Library(root) => self.discs(root, search),
-            Scope::ArtistCreditReleases(id) => self.disc_rows(Discs::ArtistCredit(id), search),
+            Scope::ArtistReleases(id) => self.disc_rows(Discs::Artist(id), search),
             Scope::Releases => self.disc_rows(Discs::Catalog, search),
             _ => anyhow::bail!("Expected a collection scope"),
         }
@@ -1089,9 +1093,9 @@ impl Store {
     ) -> Result<()> {
         tx.execute(
             "UPDATE discs AS a SET is_release = 0, album_artist_credit_id = (
-                SELECT min(t.album_artist_credit_id) FROM tracks t
+                SELECT min(t.album_artist_credit_id) FROM tracks t JOIN artist_credits c ON c.id=t.album_artist_credit_id
                 WHERE t.disc_id = a.id AND t.root_id = a.root_id AND t.present = 1
-                HAVING min(t.album_artist_credit_id) = max(t.album_artist_credit_id)
+                HAVING min(c.name_key) = max(c.name_key) AND min(c.tag_values) = max(c.tag_values)
              ) WHERE a.root_id = ?1",
             [root],
         )?;
@@ -1379,7 +1383,7 @@ impl Store {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            Discs::ArtistCredit(artist) => {
+            Discs::Artist(artist) => {
                 args.push(Box::new(artist.0));
                 let discs = super::artist_credits::discs_of(args.len());
                 format!("t.present = 1 AND t.root_id IS NOT NULL AND t.disc_id IN ({discs})")
@@ -1393,7 +1397,7 @@ impl Store {
         // Section artwork belongs to the complete CUE, independent of
         // which chapters pass the outer query's filter.
         let (family_join, order) = match discs {
-            Discs::Root(_) | Discs::Catalog | Discs::ArtistCredit(_) | Discs::PerformedBy(_) => {
+            Discs::Root(_) | Discs::Catalog | Discs::Artist(_) | Discs::PerformedBy(_) => {
                 (FAMILY_JOIN, FAMILY_ORDER)
             }
             _ => ("", "coalesce(al.year, 4294967295), al.sort_key, al.id"),
@@ -1443,7 +1447,7 @@ impl Store {
                 id: r.get(0)?,
                 root: r.get(10)?,
                 title: r.get(1)?,
-                album_artist: r.get(13)?,
+                album_artist: r.get::<_, Option<String>>(13)?.map(|s| s.trim().to_owned()),
                 year: r.get(2)?,
                 heading_year: r.get(18)?,
                 folder,

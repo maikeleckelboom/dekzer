@@ -202,9 +202,8 @@ impl Schema {
     }
 
     /// Accepts a current store, creates one in an empty database, and refuses
-    /// everything else without writing. Older stores are refused too: until
-    /// public distribution they are upgraded only on a copy, with
-    /// [`Schema::upgrade`]. Connections to a file come from
+    /// everything else without writing. Development stores with different baselines require a
+    /// fresh profile. Connections to a file come from
     /// [`Schema::open_file`].
     pub fn open(&self, db: &mut Connection, application_version: &str) -> Result<()> {
         match self.inspect(db)? {
@@ -382,7 +381,7 @@ impl Schema {
         match state {
             State::Older(version) => format!(
                 "The {store} store has schema {version}, older than this build's schema {current}. \
-                 It was left unchanged; upgrade a copy."
+                 It was left unchanged. Choose a fresh development profile."
             ),
             State::Newer(version) => format!(
                 "The {store} store has schema {version}, written by a later build than this one \

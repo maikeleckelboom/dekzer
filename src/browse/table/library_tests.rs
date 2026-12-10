@@ -1,7 +1,7 @@
 //! Artist and release shelves paged from a large library.
 
 use library_core::{
-    store::{ArtistCreditId, Store, Ticket},
+    store::{ArtistId, Store, Ticket},
     testing::store::distinct_artist_catalog,
 };
 
@@ -40,7 +40,7 @@ fn independent_large_artist_and_release_shelves_page_in_both_directions() {
             assert_eq!(page.len(), 256);
             let id = (N - offset) as i64;
             let key = if artists {
-                RowKey::ArtistCredit(ArtistCreditId(id))
+                RowKey::Artist(ArtistId(id))
             } else {
                 RowKey::Disc(library_core::library::DiscRef::Library(id))
             };

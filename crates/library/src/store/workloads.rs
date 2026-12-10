@@ -62,12 +62,13 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
     let artist_credits = (n / 40).max(20);
     tx.execute(
         "WITH RECURSIVE a(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM a WHERE i<?1)
-         INSERT INTO artist_credits(id,key,name) SELECT i,
+         INSERT INTO artists(id,provisional_key,name) SELECT i,
             lower((SELECT w FROM words WHERE i=1+(a.i*7)%64)||' '||(SELECT w FROM words WHERE i=1+(a.i*13/3)%64)||' '||a.i),
             (SELECT w FROM words WHERE i=1+(a.i*7)%64)||' '||(SELECT w FROM words WHERE i=1+(a.i*13/3)%64)||' '||a.i
          FROM a",
         [artist_credits],
     )?;
+    tx.execute_batch("INSERT INTO artist_credits(id,name,name_key,origin) SELECT id,name,provisional_key,'literal' FROM artists; INSERT INTO artist_credit_members SELECT id,0,id,name,'' FROM artists;")?;
     // Discs take 8 to 14 Tracks; album-artist credits follow a squared uniform draw.
     tx.execute_batch(&format!(
         "CREATE TEMP TABLE plan(album INTEGER PRIMARY KEY, first INTEGER, size INTEGER, artist INTEGER);
@@ -85,7 +86,7 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             (SELECT w FROM words WHERE i=1+(p.album*31)%64)||' '||(SELECT w FROM words WHERE i=1+(p.album*17/5)%64),
             p.artist, 1, 1960 + p.album%64,
             'D:\\Music\\'||a.name||'\\Album '||p.album, lower(a.name)||char(1)||'album '||p.album
-         FROM plan p JOIN artist_credits a ON a.id=p.artist;
+         FROM plan p JOIN artists a ON a.id=p.artist;
          WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<{n})
          INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified,tagged,seen,audio_scheme,verified_audio)
          SELECT t.i, al.folder||'\\'||printf('%02d',t.i-p.first+1)||'.flac',
@@ -93,17 +94,17 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             printf('%02d',t.i-p.first+1)||'.flac', 0, 1, 30000000 + t.i, 1700000000 + t.i, -(1700000000 + t.i) - 2, 0,
             'flac-audio-sha256-v2', randomblob(32)
          FROM t JOIN slots sl ON sl.i=t.i JOIN plan p ON p.album=sl.album JOIN discs al ON al.id=p.album;
-         INSERT INTO tracks(id,anchor,part,source,root_id,disc_id,ordinal,title,artist,album_artist_credit_id,album,
+         INSERT INTO tracks(id,anchor,part,source,root_id,disc_id,ordinal,title,artist,performer_credit_id,album_artist_credit_id,album,
             number,disc_number,year,duration,format,title_key,artist_key,album_key,search,present,seen,added_at)
          SELECT f.id, f.id, 0, f.id, 1, al.id, f.id-p.first,
             (SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64),
-            a.name, a.id, al.title, f.id-p.first+1, 1, al.year, 120 + f.id%360, 'FLAC',
+            a.name, a.id, a.id, al.title, f.id-p.first+1, 1, al.year, 120 + f.id%360, 'FLAC',
             lower((SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64)),
-            a.key, lower(al.title),
+            a.provisional_key, lower(al.title),
             lower((SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64)||char(1)||a.name||char(1)||al.title),
             1, 0, 1700000000
          FROM files f JOIN slots sl ON sl.i=f.id JOIN plan p ON p.album=sl.album
-         JOIN discs al ON al.id=p.album JOIN artist_credits a ON a.id=p.artist;
+         JOIN discs al ON al.id=p.album JOIN artists a ON a.id=p.artist;
          INSERT INTO likes SELECT id, 1700000000 FROM tracks WHERE id % 20 = 0;
          INSERT INTO ratings SELECT id, 1 + id % 5, 1700000000 FROM tracks WHERE id % 10 = 3;
          WITH RECURSIVE l(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM l WHERE i<max(1,{n}/200))
@@ -255,9 +256,7 @@ fn reads(s: &mut Store, long: PlaylistId) -> Vec<Operation> {
         measure(s, "library search, first 50", 5, |s| {
             Ok(s.search_library("harbor", 50, 0)?.hits.len())
         }),
-        measure(s, "artist summaries", 3, |s| {
-            Ok(s.artist_credits("")?.len())
-        }),
+        measure(s, "artist summaries", 3, |s| Ok(s.artists("")?.len())),
         measure(s, "release shelf", 3, |s| {
             Ok(s.collection_discs(Scope::Releases, "")?.len())
         }),
@@ -528,7 +527,7 @@ fn reader_path(s: &Store, cache_mib: i64) -> anyhow::Result<ReaderPath> {
     let operations = vec![
         fresh("artist shelf (reader)", 3, |r| {
             let mut n = 0;
-            r.visit_artist_credits("", |_| {
+            r.visit_artists("", |_| {
                 n += 1;
                 Ok(())
             })?;

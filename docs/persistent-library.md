@@ -25,11 +25,11 @@ The samples cannot detect every edit between sampled regions. Re-encoding, a tag
 
 Each index pass uses a separate connection and a root generation. Each batch checks ownership under the SQLite write lock. A retired scan cannot publish new availability after root removal or a competing scan. A completed walk marks absent paths missing and protects unreadable areas. Header reads take place outside library write transactions. New libraries are created by the store's migration chain. A library this build cannot open, including every store from before the clean baseline, is refused unchanged. [Persistence](engineering/persistence.md)
 
-The Artists destination indexes explicit performer and album-artist credits. An artist's Tracks view contains the Tracks they perform. Releases includes both those Tracks' releases and releases explicitly credited to the artist, with multi-disc releases counted once. Album-artist credits come from audio tags and the sheet-level CUE performer. Missing or conflicting release credits stay blank. An artist is an artist credit: the whole name string, trimmed and compared case-insensitively, without splitting it into people.
+Artists aggregates available Tracks and local releases through ordered performer and album-artist credits. Source spellings, inferred membership and confirmed identities have independent representations. [Catalog relationships](engineering/catalog.md)
 
 ## Historical profiles
 
-Dekzer starts from a fresh profile. Stores from before the clean baseline are refused unchanged, and the one-time converter for them is archived outside the repository. [Historical profiles](engineering/persistence.md#historical-profiles)
+Dekzer starts from a fresh profile. Incompatible development stores are refused unchanged. [Development baselines](engineering/persistence.md#schema-evolution)
 
 ## Progressive registration
 

@@ -356,7 +356,7 @@ pub(crate) enum RowKey {
     Release(DiscRef),
     Link(crate::catalog::discs::ShelfLink),
     #[serde(rename = "Artist")]
-    ArtistCredit(library_core::store::ArtistCreditId),
+    Artist(library_core::store::ArtistId),
     Track(PathBuf, Option<CueSlice>),
     Tree(crate::browse::browser::TreeId),
     Key(i64),
@@ -2265,11 +2265,11 @@ impl MusicTable {
                     .line_height(px(17.))
                     .text_color(m.text_muted)
                     .child(name.to_owned());
-                let Some(id) = self.rows.row(row).and_then(|r| r.performer_credit) else {
+                let Some(id) = self.rows.row(row).and_then(|r| r.performer_artist) else {
                     return label.into_any_element();
                 };
                 let browser = self.browser.clone();
-                let target = crate::catalog::Location::ArtistCredit {
+                let target = crate::catalog::Location::Artist {
                     id,
                     name: name.to_owned(),
                 };

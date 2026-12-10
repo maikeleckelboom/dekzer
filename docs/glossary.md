@@ -34,7 +34,8 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 | **Local release** | The package shown in Releases: one disc or a recognized group of discs. | Local and conservative. Not a global edition record. |
 | **Release membership** | A disc's number and title within a recognized multi-disc release. | Navigation uses the first disc; the durable owner is separate. |
 | **Catalog owner** | The durable subject of a disc or complete release, kept across rescans by unambiguous Track membership. | Artwork choices and analysis scopes attach to it. Not a navigation row. |
-| **Artist credit** | The whole performer or album-artist string from metadata. | `ArtistCreditId` and `artist_credits` identify one trimmed, lowercased credit string (Unicode lowercase mapping, not full case folding), not an independent artist entity. |
+| **Artist** | A catalog-local identity independent of its credited names. | Confirmed artists can share a name or have several aliases. A provisional artist groups an observed spelling for browsing. |
+| **Artist credit** | Ordered artist references, their credited spellings and joining phrases. | A Track has independent performer and album-artist credits. The source text and repeated tag values survive resolution. |
 | **Album artist** | The album-level artist credit. | May differ from a Track's performer credit, as in Various Artists. |
 | **Library** | The persistent catalog plus personal associations: collections, favorites, ratings, playlists, history and authored data. | Keeps references while media is absent. |
 | **Catalog** | The indexed description and identity of library content. `Catalog` also names the application model over it. | Say catalog instance, catalog model or catalog index where roles meet. |
@@ -157,7 +158,7 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 | **Lease** | Scoped ownership of, or demand for, a resource. | Read, presentation and session leases guarantee different things. |
 | **Cache** | Rebuildable data whose loss is acceptable. | The analysis database also holds personal intent and is not a cache. |
 | **Schema version / application ID** | The applied migration number in one database's chain; the SQLite header that identifies the database kind. | Neither is a user or profile ID. |
-| **Initial baseline / forward migration** | The first numbered migration of the chain; a numbered change from an earlier schema. | The baseline is editable only until retained data depends on it. Normal open refuses an older schema. |
+| **Initial baseline / forward migration** | The first numbered migration of the chain; a numbered change from an earlier schema. | Consolidate the baseline during pre-distribution development. Freeze it and start immutable incremental migrations at public distribution and a compatibility commitment. |
 | **Personal data / derived result** | Listener-authored choices and records; data computed from identified inputs by a producer revision. | Personal data is preserved deliberately. Derived results are recomputed or re-keyed when their meaning changes. |
 | **Verification** | A check of a stated property at a stated boundary. | Integrity, foreign-key, preservation and payload checks do not imply one another. |
 
@@ -178,4 +179,4 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 3. Keep entity identity, occurrence identity, location, content and freshness distinct.
 4. Let the module carry context. Keep useful qualification at public boundaries.
 5. Preserve authored metadata, filenames and external protocol identifiers exactly.
-6. A Rust name, an interface label, a SQL or serde identifier and a hashed producer field are different change surfaces. Classify each rename. Use the clean baseline while it is unapplied to retained data, forward migrations afterwards, and re-key derived results whose meaning changes. Keep no old-name aliases.
+6. A Rust name, an interface label, a SQL or serde identifier and a hashed producer field are different change surfaces. Classify each rename. Consolidate development baselines until public distribution and a compatibility commitment, then use immutable forward migrations, and re-key derived results whose meaning changes. Keep no old-name aliases.

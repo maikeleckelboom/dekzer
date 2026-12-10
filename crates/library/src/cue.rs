@@ -140,11 +140,9 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
                 in_track = true;
             }
             "TITLE" if in_track => tracks.last_mut().unwrap().title = title(args)?,
-            "PERFORMER" if in_track => {
-                tracks.last_mut().unwrap().artist = title(args)?.trim().to_owned()
-            }
+            "PERFORMER" if in_track => tracks.last_mut().unwrap().artist = title(args)?,
             "TITLE" => album = title(args)?,
-            "PERFORMER" => artist = title(args)?.trim().to_owned(),
+            "PERFORMER" => artist = title(args)?,
             "INDEX" => {
                 let (ix, val) = value(args)?;
                 let stamp = time(val.trim())?;

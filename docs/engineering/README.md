@@ -16,6 +16,7 @@ second specification nor a backlog.
 | [Glossary](../glossary.md) | The domain vocabulary: what each term means and where its boundary lies. |
 | [Codebase structure](codebase-structure.md) | Crates, modules, dependency direction and naming. |
 | [Coding conventions](coding-conventions.md) | How a feature is built inside: state, requests, events, rendering, resources, errors and real-time audio. |
+| [Catalog relationships](catalog.md) | Artist identities and source credits, playable Tracks, release ownership and library upgrades. |
 | [Persistence](persistence.md) | Data classes, stores, the clean baseline, migrations and backups. |
 | [Roadmap](roadmap.md) | The five missions and their order, extension points, on-demand improvements and rejected proposals. |
 
@@ -54,10 +55,7 @@ second specification nor a backlog.
    coalesce. Continuous gestures and positions travel out of band.
 8. **Everything is bounded, and a refusal is visible to the listener.**
 9. **Residency follows demand and belongs to whoever presents it.**
-10. **Persisted data evolves by class.** Personal data and durable intent
-    move forward through numbered migrations with a backup and a semantic
-    check. Products and caches are re-keyed or rebuilt. Revision schemes
-    and serialized identifiers are never redefined.
+10. **Persisted data evolves by class.** Before public distribution, consolidate durable schemas into their owning baseline, refuse incompatible stores and reset development profiles. Freeze baselines and use immutable forward migrations when distribution establishes the compatibility commitment. Re-key incompatible products and caches.
 11. **Standardize invariants, not mechanisms.** A pattern that fits one
     subsystem is not a convention for all.
 12. **Claim only what you enforce.** Each guarantee names the compiler rule,

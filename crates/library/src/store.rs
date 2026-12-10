@@ -53,7 +53,7 @@ mod worker;
 #[cfg(test)]
 mod workloads;
 
-pub use artist_credits::{ArtistCreditId, ArtistCreditRow};
+pub use artist_credits::{ArtistId, ArtistRow};
 pub use artwork::ReleaseCoverCandidate;
 pub use folder_matches::{FolderMatchReader, FolderMatches};
 pub use identity::NativeFile;
@@ -227,7 +227,7 @@ pub struct Row {
     /// The track id, or the playlist entry id in a playlist.
     pub key: i64,
     pub id: TrackId,
-    pub performer_credit: Option<ArtistCreditId>,
+    pub performer_artist: Option<ArtistId>,
     pub track: Arc<Track>,
     pub disc: Option<DiscId>,
     /// False when the last scan could not find the track or its source.

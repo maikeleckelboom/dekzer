@@ -16,8 +16,8 @@ pub mod verify;
 
 /// The store's permanent file name in a profile directory.
 pub const FILE_NAME: &str = "dekzer-library.sqlite3";
-/// `DZLB`.
-pub const APPLICATION_ID: u32 = 0x445A_4C42;
+/// Library generation 2 (DZL2).
+pub const APPLICATION_ID: u32 = 0x445A_4C32;
 
 pub const SCHEMA: Schema = Schema {
     store: "library",

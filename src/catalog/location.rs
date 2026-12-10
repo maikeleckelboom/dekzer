@@ -29,14 +29,11 @@ pub enum Location {
     Playlist(PlaylistId),
     Collections,
     Playlists,
-    /// Every artist credit in the library.
-    #[serde(rename = "Artists")]
-    ArtistCredits,
-    /// One artist credit: the Tracks with that performer credit and the
-    /// releases it appears on.
-    #[serde(rename = "Artist")]
-    ArtistCredit {
-        id: library_core::store::ArtistCreditId,
+    /// Artists with available Tracks or releases.
+    Artists,
+    /// Tracks and releases whose ordered credits include this artist.
+    Artist {
+        id: library_core::store::ArtistId,
         name: String,
     },
     Artwork {
@@ -58,10 +55,7 @@ impl Location {
     }
     /// A list of other destinations rather than of music.
     pub fn is_directory(&self) -> bool {
-        matches!(
-            self,
-            Self::Collections | Self::Playlists | Self::ArtistCredits
-        )
+        matches!(self, Self::Collections | Self::Playlists | Self::Artists)
     }
     pub(crate) fn unavailable(&self, catalog: &Catalog) -> Option<&'static str> {
         if !catalog.loaded {

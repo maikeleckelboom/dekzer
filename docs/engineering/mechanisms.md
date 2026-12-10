@@ -291,7 +291,7 @@ and `revoked_playback_lease_cannot_run_a_globally_paused_durable_owner`
 ([`crates/analysis/tests/lifecycle.rs`](../../crates/analysis/tests/lifecycle.rs));
 `tools/qualify_analysis.py`. Producers now include `media_core::DECODE_REVISION`
 in every key, including revision 1 (see
-[persistence](persistence.md#analysis-products-and-caches)).
+[persistence](persistence.md#ownership)).
 
 ## Stable Track identity
 
@@ -389,7 +389,7 @@ holding two leases of one name could never be alone.
 
 The library store opens before its session lock is taken, so `when_alone`
 cannot by itself exclude peers from a schema upgrade (see
-[persistence](persistence.md#the-runner)). Until in-app upgrades exist an
+[persistence](persistence.md#admission-and-recovery)). Until in-app upgrades exist an
 older store is refused, so no participant upgrades in place.
 
 **Evidence:** `maintenance_waits_until_no_peer_can_replay`.

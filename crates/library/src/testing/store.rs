@@ -98,14 +98,15 @@ pub fn six_figure_catalog(s: &mut Store, root: &Path) -> anyhow::Result<RootId> 
     tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100001)
       INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified)
       SELECT i,printf('music/%06d.wav',i),printf('music/%06d.wav',i),'fixture.wav',0,?1,400,1 FROM n",[root])?;
-    tx.execute("INSERT INTO artist_credits(id,key,name)
+    tx.execute("INSERT INTO artists(id,provisional_key,name)
       SELECT id,printf('performer %04d',id),printf('Performer %04d',id) FROM files WHERE id <= 1000",[])?;
+    tx.execute_batch("INSERT INTO artist_credits(id,name,name_key,origin) SELECT id,name,provisional_key,'literal' FROM artists; INSERT INTO artist_credit_members SELECT id,0,id,name,'' FROM artists;")?;
     tx.execute("INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
       SELECT id,printf('release:%04d',id),?1,printf('Release %04d',id),'music',printf('release%04d',id),1
-      FROM artist_credits",[root])?;
-    tx.execute("INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
-      SELECT f.id,0,f.id,f.root_id,a.id,f.path,p.name,a.title,'WAV',f.path,p.key,lower(a.title),f.path,1
-      FROM files f JOIN artist_credits p ON p.id = f.id % 1000 + 1 JOIN discs a ON a.id=p.id",[])?;
+      FROM artists",[root])?;
+    tx.execute("INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,performer_credit_id,album,format,title_key,artist_key,album_key,search,added_at)
+      SELECT f.id,0,f.id,f.root_id,a.id,f.path,p.name,p.id,a.title,'WAV',f.path,p.provisional_key,lower(a.title),f.path,1
+      FROM files f JOIN artists p ON p.id = f.id % 1000 + 1 JOIN discs a ON a.id=p.id",[])?;
     tx.commit()?;
     Ok(root)
 }
@@ -123,12 +124,13 @@ pub fn distinct_artist_catalog(
         INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified)
         SELECT i,printf('music/%06d.wav',i),printf('music/%06d.wav',i),'fixture.wav',0,?1,400,1 FROM n",
         rusqlite::params![root, recordings as i64])?;
-    tx.execute_batch("INSERT INTO artist_credits(id,key,name) SELECT id,printf('artist %06d',id),printf('Artist %06d',id) FROM files;
+    tx.execute_batch("INSERT INTO artists(id,provisional_key,name) SELECT id,printf('artist %06d',id),printf('Artist %06d',id) FROM files;
+        INSERT INTO artist_credits(id,name,name_key,origin) SELECT id,name,provisional_key,'literal' FROM artists; INSERT INTO artist_credit_members SELECT id,0,id,name,'' FROM artists;
         INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
             SELECT id,path,root_id,printf('Release %06d',id),'music',path,1 FROM files;
-        INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,title_key,artist_key,album_key,search,added_at)
-            SELECT f.id,0,f.id,f.root_id,a.id,f.path,p.name,a.title,'WAV',f.path,p.key,lower(a.title),f.path,1
-            FROM files f JOIN artist_credits p ON p.id=f.id JOIN discs a ON a.id=f.id;")?;
+        INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,performer_credit_id,album,format,title_key,artist_key,album_key,search,added_at)
+            SELECT f.id,0,f.id,f.root_id,a.id,f.path,p.name,p.id,a.title,'WAV',f.path,p.provisional_key,lower(a.title),f.path,1
+            FROM files f JOIN artists p ON p.id=f.id JOIN discs a ON a.id=f.id;")?;
     tx.commit()?;
     Ok(root)
 }

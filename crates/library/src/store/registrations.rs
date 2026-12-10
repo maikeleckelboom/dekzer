@@ -184,6 +184,7 @@ impl Store {
                 UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM musical_markers
                 UNION SELECT track_id FROM listening_occurrences WHERE track_id IS NOT NULL
                 UNION SELECT track_id FROM listening_release_evidence
+                UNION SELECT track FROM track_artist_edits
                 UNION SELECT track FROM catalog_owner_witnesses WHERE owner IN
                    (SELECT owner FROM artwork_edits UNION SELECT owner FROM artwork_booklet_order));
              DELETE FROM files WHERE root_id IS NULL AND id IN (SELECT id FROM retired_files)
