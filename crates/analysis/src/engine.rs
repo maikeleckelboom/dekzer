@@ -1,5 +1,5 @@
 use crate::{
-    Target, spectral, spectral_summary, stems,
+    Target, center_residual, spectral, spectral_summary,
     target::Spec,
     worker::{Execution, Job},
 };
@@ -92,7 +92,11 @@ fn producer(revision: String, decode: u32) -> String {
     }
 }
 
-pub const ENGINES: &[Engine] = &[spectral::ENGINE, stems::ENGINE, spectral_summary::ENGINE];
+pub const ENGINES: &[Engine] = &[
+    spectral::ENGINE,
+    center_residual::ENGINE,
+    spectral_summary::ENGINE,
+];
 
 /// Products offered for a whole logical track. Freeze this set at admission.
 pub const TRACK_PRODUCTS: [Output; 3] = [

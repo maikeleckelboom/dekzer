@@ -103,7 +103,8 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 | **Presentation lease / retention** | Live demand for a product; a durable decision to keep it. | Separate from a file read lease and from cache residency. |
 | **Analysis pressure** | A signal that suppresses discretionary analysis during sensitive foreground work. | |
 | **Spectral preview / waveform overview / spectral summary** | Compact time-binned spectral evidence; evidence for a broad timeline view; duration-weighted mean band powers. | Not a playable preview, not key or tempo, not loudness. |
-| **Center/residual** | A windowed decomposition into a mono center and a stereo residual that sum to the input. | No learned model. It does not separate vocals, drums or bass. Progress counts analysis windows. |
+| **Center/residual** | A deterministic windowed decomposition into one center channel and two residual channels; adding the center to each residual reconstructs the stereo input. | No learned model or instrument separation. Progress counts analysis windows. |
+| **Center/residual chunk** | A bounded frame range of center and residual audio. | `CenterResidualChunk`, `center_residual_chunk()` and `center_residual_chunks`; not an instrument stem. |
 | **Stem** | A separated or grouped component of a mix. | Name the actual component and method. |
 
 ## Signals and displays

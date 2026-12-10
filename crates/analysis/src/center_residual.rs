@@ -72,7 +72,7 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
             let digest: [u8; 32] = Sha256::digest(&data).into();
             ctx.checkpoint(job, &source, data.len(), |tx| {
                 tx.execute(
-                    "INSERT INTO stem_chunks VALUES(?,?,?,?,?)",
+                    "INSERT INTO center_residual_chunks VALUES(?,?,?,?,?)",
                     params![job.id, range.start as i64, range.end as i64, digest, data],
                 )?;
                 Ok(())
@@ -92,7 +92,7 @@ pub(crate) const HOP: u64 = 4096;
 const WINDOW: u64 = HOP * 2;
 pub const MAX_REGION_FRAMES: u64 = 1_048_576;
 
-pub struct StemChunk {
+pub struct CenterResidualChunk {
     pub frames: Range<u64>,
     /// Center signal and residual stereo. Add center to each residual channel.
     pub samples: Vec<[f32; 3]>,
@@ -178,7 +178,7 @@ pub(crate) fn separate(
                     std::array::from_fn(|i| before[i] * (1. - weight) + current[offset][i] * weight)
                 };
                 for v in sample {
-                    ensure!(v.is_finite(), "Invalid separated sample");
+                    ensure!(v.is_finite(), "Invalid center/residual sample");
                     data.extend(v.to_le_bytes());
                 }
             }
@@ -189,10 +189,10 @@ pub(crate) fn separate(
     Ok(())
 }
 
-pub(crate) fn decode(first: u64, end: u64, data: Vec<u8>) -> Result<StemChunk> {
+pub(crate) fn decode(first: u64, end: u64, data: Vec<u8>) -> Result<CenterResidualChunk> {
     ensure!(
         first < end && end - first <= HOP && data.len() == (end - first) as usize * 12,
-        "Invalid role chunk"
+        "Invalid center/residual chunk"
     );
     let samples = data
         .as_chunks::<12>()
@@ -202,7 +202,7 @@ pub(crate) fn decode(first: u64, end: u64, data: Vec<u8>) -> Result<StemChunk> {
             std::array::from_fn(|i| f32::from_le_bytes(frame[i * 4..i * 4 + 4].try_into().unwrap()))
         })
         .collect();
-    Ok(StemChunk {
+    Ok(CenterResidualChunk {
         frames: first..end,
         samples,
     })
@@ -216,8 +216,9 @@ pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
     let mut cursor = spec.first;
     let mut damaged = false;
     {
-        let mut stmt =
-            tx.prepare("SELECT first,end,data,digest FROM stem_chunks WHERE job=? ORDER BY first")?;
+        let mut stmt = tx.prepare(
+            "SELECT first,end,data,digest FROM center_residual_chunks WHERE job=? ORDER BY first",
+        )?;
         let mut rows = stmt.query([job])?;
         while let Some(row) = rows.next()? {
             let from = u64::try_from(row.get::<_, i64>(0)?)?;
@@ -248,7 +249,7 @@ pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
     if damaged || (full && cursor != spec.end) {
         tx.execute("DELETE FROM artifacts WHERE job=? AND product=3", [job])?;
         tx.execute(
-            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
+            "DELETE FROM center_residual_chunks WHERE job=? AND first>=?",
             params![job, cursor as i64],
         )?;
         tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Center/residual coverage failed validation' WHERE id=?",[job])?;
@@ -258,10 +259,14 @@ pub(crate) fn prefix(inner: &Inner, job: i64, spec: &Spec) -> Result<u64> {
     Ok(cursor)
 }
 
-pub(crate) fn stem_chunk(inner: &Inner, target: &Target, at: u64) -> Result<Option<StemChunk>> {
+pub(crate) fn center_residual_chunk(
+    inner: &Inner,
+    target: &Target,
+    at: u64,
+) -> Result<Option<CenterResidualChunk>> {
     let key = store::recipe_key(&target.spec, Output::CenterResidual)?;
     let mut db = inner.db();
-    let row=db.query_row("SELECT c.job,c.first,c.end,c.data,c.digest FROM stem_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?1 AND c.first<=?2 AND c.end>?2 ORDER BY c.first DESC LIMIT 1",params![key,i64::try_from(at)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,[u8;32]>(4)?))).optional()?;
+    let row=db.query_row("SELECT c.job,c.first,c.end,c.data,c.digest FROM center_residual_chunks c JOIN jobs j ON j.id=c.job WHERE j.key=?1 AND c.first<=?2 AND c.end>?2 ORDER BY c.first DESC LIMIT 1",params![key,i64::try_from(at)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,[u8;32]>(4)?))).optional()?;
     let Some((job, first, end, data, digest)) = row else {
         return Ok(None);
     };
@@ -272,13 +277,13 @@ pub(crate) fn stem_chunk(inner: &Inner, target: &Target, at: u64) -> Result<Opti
             params![job, Output::CenterResidual as i64],
         )?;
         tx.execute(
-            "DELETE FROM stem_chunks WHERE job=? AND first>=?",
+            "DELETE FROM center_residual_chunks WHERE job=? AND first>=?",
             params![job, first],
         )?;
-        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Corrupt role chunk' WHERE id=?",[job])?;
+        tx.execute("UPDATE jobs SET state='queued',attempt=attempt+1,detail='Corrupt center/residual chunk' WHERE id=?",[job])?;
         tx.commit()?;
         inner.notify();
-        anyhow::bail!("Role chunk checksum failed");
+        anyhow::bail!("center/residual chunk checksum failed");
     }
     Ok(Some(decode(first.try_into()?, end.try_into()?, data)?))
 }

@@ -73,7 +73,7 @@ CREATE TABLE artifacts (
     data BLOB NOT NULL,
     UNIQUE (job, product)
 ) STRICT;
-CREATE TABLE stem_chunks (
+CREATE TABLE center_residual_chunks (
     job INTEGER NOT NULL REFERENCES jobs ON DELETE CASCADE,
     first INTEGER NOT NULL,
     end INTEGER NOT NULL CHECK(end>first),

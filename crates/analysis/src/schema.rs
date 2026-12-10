@@ -74,8 +74,8 @@ const PRODUCTS: &[(&str, &str)] = &[
          FROM artifacts a JOIN jobs j ON j.id = a.job ORDER BY j.key, a.product",
     ),
     (
-        "analysis stem chunks",
-        "SELECT j.key, c.first, c.end, c.digest FROM stem_chunks c JOIN jobs j ON j.id = c.job
+        "analysis center/residual chunks",
+        "SELECT j.key, c.first, c.end, c.digest FROM center_residual_chunks c JOIN jobs j ON j.id = c.job
          ORDER BY j.key, c.first",
     ),
 ];
@@ -86,9 +86,12 @@ pub fn verify_intent(db: &Connection) -> Result<View> {
 }
 
 /// The canonical view of the store's retained products, after checking that
-/// every product's and stem chunk's bytes have the digest recorded for them.
+/// every product's and center/residual chunk's bytes have the digest recorded for them.
 pub fn verify_products(db: &Connection) -> Result<View> {
-    for (table, name) in [("artifacts", "product"), ("stem_chunks", "stem chunk")] {
+    for (table, name) in [
+        ("artifacts", "product"),
+        ("center_residual_chunks", "center/residual chunk"),
+    ] {
         let mut rows = db.prepare(&format!("SELECT rowid, data, digest FROM {table}"))?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {

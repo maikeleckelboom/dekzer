@@ -562,7 +562,7 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
 fn center_residual_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
 {
     let d = tempfile::tempdir()?;
-    let path = d.path().join("stems.au");
+    let path = d.path().join("center_residual.au");
     audio(&path, 65000, 1)?;
     let target = BoundSource::open(&path, None)?.frames(16000, 38221)?;
     let profile = d.path().join("profile");
@@ -580,18 +580,24 @@ fn center_residual_exposes_committed_chunks_and_resumes_after_partial_storage_fa
     assert_eq!(observed.data.members[0].artifact, ArtifactState::Partial);
     assert_eq!(observed.data.members[0].activity.state, "failed");
     assert!(!observed.data.members[0].activity.available);
-    assert_eq!(c.stem_coverage(&target)?, Some(16000..16384));
-    let before = c.stem_chunk(&target, 16000)?.unwrap().samples;
-    assert!(c.stem_chunk(&target, 16384)?.is_none());
+    assert_eq!(c.center_residual_coverage(&target)?, Some(16000..16384));
+    let before = c.center_residual_chunk(&target, 16000)?.unwrap().samples;
+    assert!(c.center_residual_chunk(&target, 16384)?.is_none());
     assert!(c.activity(id, None, 1)?[0].completed > 1);
     drop(c);
     let c = Coordinator::open(&profile, Default::default())?;
     c.control(id, Control::Retry)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
-    assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
-    assert_eq!(before, c.stem_chunk(&target, 16000)?.unwrap().samples);
+    assert_eq!(
+        c.center_residual_coverage(&target)?,
+        Some(target.interval())
+    );
+    assert_eq!(
+        before,
+        c.center_residual_chunk(&target, 16000)?.unwrap().samples
+    );
     let mut at = 16000;
-    while let Some(chunk) = c.stem_chunk(&target, at)? {
+    while let Some(chunk) = c.center_residual_chunk(&target, at)? {
         assert_eq!(chunk.frames.start, at);
         for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
             for (stride, residual) in [(23, l), (317, r)] {
@@ -840,7 +846,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_center_residual_res
         assert_eq!(one.overview(target)?.unwrap(), c.overview(target)?.unwrap());
     }
     let region = source.frames(16000, 35000)?;
-    let profile = dir.path().join("stem region");
+    let profile = dir.path().join("center residual region");
     let limited = Coordinator::open(
         &profile,
         Limits {
@@ -849,14 +855,20 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_center_residual_res
             ..Default::default()
         },
     )?;
-    let id = submit(&limited, "stem", 1, &region, Output::CenterResidual)?;
+    let id = submit(
+        &limited,
+        "center-residual",
+        1,
+        &region,
+        Output::CenterResidual,
+    )?;
     wait(&limited, id, |s| s.failed == 1)?;
     drop(limited);
     let resumed = Coordinator::open(&profile, Limits::default())?;
     resumed.control(id, Control::Retry)?;
     wait(&resumed, id, |s| s.fulfilled == 1)?;
     let mut pos = region.interval().start;
-    while let Some(chunk) = resumed.stem_chunk(&region, pos)? {
+    while let Some(chunk) = resumed.center_residual_chunk(&region, pos)? {
         for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
             let expected = pcm[frame as usize];
             assert!(
@@ -870,31 +882,34 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_center_residual_res
 }
 
 #[test]
-fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Result<()> {
+fn missing_or_damaged_middle_center_residual_chunk_withdraws_coverage_and_repairs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("disc.au");
     audio(&path, 40000, 5)?;
     let target = BoundSource::open(&path, None)?.frames(16000, 34000)?;
     let profile = dir.path().join("profile");
     let c = Coordinator::open(&profile, Default::default())?;
-    let id = submit(&c, "stems", 1, &target, Output::CenterResidual)?;
+    let id = submit(&c, "center_residual", 1, &target, Output::CenterResidual)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     drop(c);
     for fault in [
-        "DELETE FROM stem_chunks WHERE first=20480",
-        "UPDATE stem_chunks SET data=zeroblob(length(data)) WHERE first=20480",
+        "DELETE FROM center_residual_chunks WHERE first=20480",
+        "UPDATE center_residual_chunks SET data=zeroblob(length(data)) WHERE first=20480",
     ] {
         let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
         db.execute(fault, [])?;
         drop(db);
         let c = Coordinator::open(&profile, Default::default())?;
         c.set_pressure(true);
-        assert_eq!(c.stem_coverage(&target)?, Some(16000..20480));
-        assert!(c.stem_chunk(&target, 24576)?.is_none());
+        assert_eq!(c.center_residual_coverage(&target)?, Some(16000..20480));
+        assert!(c.center_residual_chunk(&target, 24576)?.is_none());
         assert_eq!(c.status(id)?.fulfilled, 0);
         c.set_pressure(false);
         wait(&c, id, |s| s.fulfilled == 1)?;
-        assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
+        assert_eq!(
+            c.center_residual_coverage(&target)?,
+            Some(target.interval())
+        );
     }
     Ok(())
 }

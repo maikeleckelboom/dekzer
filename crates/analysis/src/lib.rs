@@ -24,9 +24,9 @@ mod requests;
 pub mod schema;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Scope, Submission};
+mod center_residual;
 mod spectral;
 mod spectral_summary;
-mod stems;
 mod storage;
 mod store;
 mod target;
@@ -36,6 +36,7 @@ mod worker;
 pub use timing::worker_microseconds;
 
 use anyhow::{Context, Result, ensure};
+pub use center_residual::{CenterResidualChunk, MAX_REGION_FRAMES};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use spectral::PreviewPowers;
 pub use spectral_summary::SpectralSummary;
@@ -50,14 +51,13 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-pub use stems::{MAX_REGION_FRAMES, StemChunk};
 pub use target::{BoundSource, CueSpan, Target};
 use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Logical payload budget. Also enforced for partial role audio.
+    /// Logical payload budget. Also enforced for partial center/residual audio.
     pub storage_bytes: u64,
     /// Headroom left on the volume for SQLite, the OS and other applications.
     pub free_space_reserve_bytes: u64,
@@ -697,7 +697,7 @@ impl Coordinator {
         })
     }
     /// This source-rate adapter publishes a contiguous prefix of the requested region.
-    pub fn stem_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
+    pub fn center_residual_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
         let key = store::recipe_key(&target.spec, Output::CenterResidual)?;
         let job: Option<i64> = self
             .inner()
@@ -705,11 +705,15 @@ impl Coordinator {
             .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
             .optional()?;
         let Some(job) = job else { return Ok(None) };
-        let end = stems::prefix(self.inner(), job, &target.spec)?;
+        let end = center_residual::prefix(self.inner(), job, &target.spec)?;
         Ok((end > target.spec.first).then_some(target.spec.first..end))
     }
-    pub fn stem_chunk(&self, target: &Target, at: u64) -> Result<Option<StemChunk>> {
-        stems::stem_chunk(self.inner(), target, at)
+    pub fn center_residual_chunk(
+        &self,
+        target: &Target,
+        at: u64,
+    ) -> Result<Option<CenterResidualChunk>> {
+        center_residual::center_residual_chunk(self.inner(), target, at)
     }
 }
 

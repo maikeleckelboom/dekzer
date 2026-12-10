@@ -28,7 +28,7 @@ pub(crate) fn availability(
     let producer = output.engine().producer();
     let key = store::recipe_key(&target.spec, output)?;
     let row=db.query_row("SELECT j.state,j.detail,EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=?2),
-        ?2=3 AND EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
+        ?2=3 AND EXISTS(SELECT 1 FROM center_residual_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
         params![key,output as i64],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
     let (work_state, detail, full, partial) = row.unwrap_or((None, None, false, false));
     let artifact = if full {

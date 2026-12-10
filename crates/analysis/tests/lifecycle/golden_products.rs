@@ -35,7 +35,7 @@ fn product_bytes_change_only_with_their_producer() -> Result<()> {
     let mut rows = db.prepare(
         "SELECT a.product, j.producer, lower(hex(a.digest)) FROM artifacts a JOIN jobs j ON j.id = a.job
          UNION ALL
-         SELECT 3, j.producer, lower(hex(c.digest)) || '@' || c.first FROM stem_chunks c JOIN jobs j ON j.id = c.job
+         SELECT 3, j.producer, lower(hex(c.digest)) || '@' || c.first FROM center_residual_chunks c JOIN jobs j ON j.id = c.job
          ORDER BY 1, 2, 3",
     )?;
     let mut query = rows.query([])?;

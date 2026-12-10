@@ -234,7 +234,7 @@ pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
     db.execute_batch(
         "DELETE FROM reclaimable WHERE job IN (SELECT job FROM dirty);
         INSERT INTO reclaimable SELECT a.id,a.job,length(a.data) + CASE WHEN a.product=3 THEN
-            coalesce((SELECT sum(length(s.data)) FROM stem_chunks s WHERE s.job=a.job),0) ELSE 0 END
+            coalesce((SELECT sum(length(s.data)) FROM center_residual_chunks s WHERE s.job=a.job),0) ELSE 0 END
             FROM artifacts a WHERE a.job IN (SELECT job FROM dirty)
             AND NOT EXISTS(SELECT 1 FROM pinned p WHERE p.job=a.job AND p.product=a.product)",
     )?;
@@ -245,9 +245,9 @@ pub(crate) fn reclaim(db: &Transaction<'_>, cache_bytes: u64) -> Result<()> {
     // Partial checkpoints live only while a consumer can resume them. Finish an
     // in-flight writer before discarding its prefix: a fast retry may rejoin it.
     db.execute(
-        "DELETE FROM stem_chunks WHERE job IN (
+        "DELETE FROM center_residual_chunks WHERE job IN (
             SELECT d.job FROM dirty d
-            WHERE EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=d.job)
+            WHERE EXISTS(SELECT 1 FROM center_residual_chunks s WHERE s.job=d.job)
               AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.id=d.job AND j.state='running')
               AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=d.job AND a.product=?1)
               AND NOT EXISTS(SELECT 1 FROM pinned p WHERE p.job=d.job AND p.product=?1))",

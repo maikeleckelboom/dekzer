@@ -436,7 +436,7 @@ pub(crate) fn declare_tracks(
 
 // Neither these columns nor the status view loads the artifact or chunk data.
 const WORK_COLUMNS: &str = "s.job,j.engine,j.producer,
-    s.product=3 AND EXISTS(SELECT 1 FROM stem_chunks chunk WHERE chunk.job=s.job)";
+    s.product=3 AND EXISTS(SELECT 1 FROM center_residual_chunks chunk WHERE chunk.job=s.job)";
 
 fn output(row: &Row<'_>, column: usize) -> rusqlite::Result<Output> {
     let stored = row.get(column)?;
@@ -796,10 +796,10 @@ impl Coordinator {
             })? as u64;
             let (paused, parallel, priority) = db.query_row("SELECT paused,parallel,next_request FROM execution_policy", [], |r| Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<i64>>(2)?.map(RequestId))))?;
             let payload_bytes: i64 = db.query_row("SELECT coalesce((SELECT sum(length(data)) FROM artifacts),0)
-                + coalesce((SELECT sum(length(data)) FROM stem_chunks),0)", [], |r| r.get(0))?;
+                + coalesce((SELECT sum(length(data)) FROM center_residual_chunks),0)", [], |r| r.get(0))?;
             let request_details = requests.iter().map(|r| Ok((request_label(db, r.id)?,store::status(db,r.id)?))).collect::<Result<_>>()?;
             let reclaimable_bytes: i64 = db.query_row("SELECT coalesce(sum(length(a.data) +
-                CASE WHEN a.product=3 THEN coalesce((SELECT sum(length(data)) FROM stem_chunks s WHERE s.job=a.job),0)
+                CASE WHEN a.product=3 THEN coalesce((SELECT sum(length(data)) FROM center_residual_chunks s WHERE s.job=a.job),0)
                 ELSE 0 END),0) FROM artifacts a WHERE NOT EXISTS(SELECT 1 FROM interests i WHERE i.job=a.job AND i.product=a.product)",[],|r|r.get(0))?;
             Ok(GlobalObservation {
                 foreground_busy:self.foreground_busy(), request_details, reclaimable_bytes: reclaimable_bytes as u64,

@@ -14,7 +14,7 @@ const USAGE: &str = "dekzer --analysis <command>
 
   engines
   owner <disc|release> <navigation-album-id>
-  submit <token> <all|preview|overview|stems|summary> <scope> [ids...]
+  submit <token> <all|preview|overview|center-residual|summary> <scope> [ids...]
   workload <pause|resume|single|parallel>
   prioritize <request-id>
   list [after-request-id]

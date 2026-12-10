@@ -60,7 +60,7 @@ cargo test --locked --release -p analysis-core --test lifecycle workload_observa
 | `catalog_identity` | Personal | Created once | One row, 16 bytes |
 | `*_fts` | Derived | Triggers | External content: the index stores tokens, the catalog owns every label |
 | analysis `requests`, `members`, labels, batches, retries, `execution_policy` | Durable intent | Analysis executor | Foreign keys with cascades from requests; `UNIQUE(catalog, token)`; `STRICT` tables |
-| analysis `jobs`, `artifacts`, `stem_chunks`, `job_dependencies`, `locations` | Durable derived | Analysis executor | Recipe keys; producer comparison on open; trigger validating rebuilt inputs; digest checks |
+| analysis `jobs`, `artifacts`, `center_residual_chunks`, `job_dependencies`, `locations` | Durable derived | Analysis executor | Recipe keys; producer comparison on open; trigger validating rebuilt inputs; digest checks |
 
 Edit capture and compare-and-set undo use temporary triggers the worker
 installs per connection, so they are not part of the stored schema. Both
