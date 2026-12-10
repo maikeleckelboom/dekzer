@@ -123,8 +123,8 @@ evolves only through numbered migrations inside them.
 
 **Accepted.** Dekzer starts from a fresh profile. The owner decided not to
 convert the historical development profile (issue #124), so the clean
-generation holds no data from historical stores, and `0001_initial.sql`
-stays refinable until a retained profile applies it.
+generation starts with a separate library. The first permanent profile now
+retains the library and analysis `0001_initial.sql` migrations.
 
 - **Historical stores are refused unchanged.** Their file names and
   `application_id`s differ from the clean generation's, so no new build
@@ -204,10 +204,11 @@ resumes at a valid version.
    Inspection compares the digests in `schema_history` with this build's
    migrations and refuses, unchanged, a store whose applied migrations
    differ. A profile created from an earlier refinement of the baseline is
-   therefore refused, not misread. When the first profile is retained, a
-   test must also pin each applied file's digest to a checked-in list, so a
-   change to a retained migration fails before it ships. The baseline is
-   still being refined, so that list does not exist yet.
+   therefore refused. The
+   [retained migration digest test](../../crates/library/src/schema/tests.rs)
+   pins the version, name and SHA-256 digest of each retained migration.
+   Both stores now require a new numbered migration for schema changes.
+   Add each newly retained migration to the list when a permanent profile applies it.
 4. **One-time repairs are numbered migrations,** never detection code on
    open paths.
 5. **Long work never runs inside a migration.** The migration records it;
