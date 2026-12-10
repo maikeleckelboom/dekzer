@@ -46,19 +46,40 @@ struct Declared {
     // True only for exactly one FILE naming a bare sibling.
     local_image: bool,
 }
-fn read_declared(sheet: &Path, input: impl Read) -> Result<Declared> {
+fn read_text(input: impl Read) -> Result<String> {
     let mut bytes = Vec::new();
     input.take(MAX_SHEET_BYTES + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_SHEET_BYTES, "Sheet exceeds 1 MiB");
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(s) => std::borrow::Cow::Borrowed(s),
-        Err(_) => {
-            encoding_rs::WINDOWS_1252
-                .decode_without_bom_handling(&bytes)
-                .0
-        }
-    };
-    parse(sheet, &text)
+    Ok(String::from_utf8(bytes).unwrap_or_else(|e| {
+        encoding_rs::WINDOWS_1252
+            .decode_without_bom_handling(e.as_bytes())
+            .0
+            .into_owned()
+    }))
+}
+fn commands(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.trim_start_matches('\u{feff}').lines().map(|line| {
+        let line = line.trim();
+        let (key, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        (key, args.trim())
+    })
+}
+fn read_declared(sheet: &Path, input: impl Read) -> Result<Declared> {
+    parse(sheet, &read_text(input)?)
+}
+
+/// A failed program supplies no intervals. Its individually readable FILE
+/// declarations can still reserve recordings outside the sheet's own folder.
+pub(crate) fn file_references(sheet: &Path, input: impl Read) -> Result<Vec<Option<PathBuf>>> {
+    let text = read_text(input)?;
+    let dir = sheet.parent().unwrap_or(Path::new(""));
+    Ok(commands(&text)
+        .filter(|(key, _)| key.eq_ignore_ascii_case("FILE"))
+        .map(|(_, args)| {
+            let (name, _) = value(args).ok()?;
+            (!name.is_empty()).then(|| dir.join(name))
+        })
+        .collect())
 }
 fn parse(sheet: &Path, text: &str) -> Result<Declared> {
     let mut local_image = false;
@@ -68,12 +89,7 @@ fn parse(sheet: &Path, text: &str) -> Result<Declared> {
     let folder_disc = crate::library::folder_disc_number(sheet);
     let mut year = None;
     let mut in_track = false;
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let (key, args) = line
-            .trim()
-            .split_once(char::is_whitespace)
-            .unwrap_or((line.trim(), ""));
-        let args = args.trim();
+    for (key, args) in commands(text) {
         match key.to_ascii_uppercase().as_str() {
             "REM" if !in_track => {
                 if let Some((k, v)) = args.split_once(char::is_whitespace)

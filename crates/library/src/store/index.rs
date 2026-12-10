@@ -1,5 +1,5 @@
 //! A collection scan admits independently verified programs as it walks. Whole-file
-//! Tracks wait until every CUE sheet has had the opportunity to claim their audio.
+//! Tracks wait for the walk's CUE claims and stay out of unresolved program scopes.
 //! A completed inventory owns missing-file and one-to-one relocation decisions.
 #[cfg(windows)]
 mod journal;
@@ -184,19 +184,23 @@ enum SheetAudio {
     Journal(Box<FileInfo>, std::fs::File),
 }
 
+fn open_sheet(path: &Path, alive: &dyn Fn() -> bool) -> Result<media_core::VerifiedSource> {
+    ensure!(
+        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
+        "Sheet exceeds 1 MiB"
+    );
+    Ok(media_core::VerifiedSource::open_while(path, alive)?)
+}
+
 fn read_sheet(
     reader: &mut crate::cue::SheetReader<'_>,
     path: &Path,
+    source: &media_core::VerifiedSource,
     owner: Option<(&str, RootId)>,
     files: &mut HashMap<PathBuf, FileInfo>,
     scan: ScanCache<'_>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(crate::cue::SheetProgram, FileInfo)> {
-    ensure!(
-        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
-        "Sheet exceeds 1 MiB"
-    );
-    let source = media_core::VerifiedSource::open_while(path, alive)?;
     // Keep an exceptional filename recovery tied to the exact audio whose
     // recording tags and selected timeline corroborated the association.
     let mut candidate = None;
@@ -253,7 +257,7 @@ fn read_sheet(
         );
         files.insert(path, info);
     }
-    let info = FileInfo::from_verified(path, &source, SHEET, owner, alive)
+    let info = FileInfo::from_verified(path, source, SHEET, owner, alive)
         .with_context(|| format!("CUE observation changed at {}", path.display()))?;
     Ok((program, info))
 }
@@ -430,16 +434,17 @@ fn index_from_walk(
         cache.map(|c| (db, c, mode)),
         &mut publication,
     )?;
-    let mut uncertain = found.failed_sheets;
     let groups = groups(found.tracks);
-    // Standalone audio cannot be claimed by a later sheet after enumeration ends.
-    let inventory_complete = found.incomplete.is_empty() && uncertain.is_empty();
-    if inventory_complete {
+    if found.gaps.is_empty() && !found.verification_failed {
         publication.inventory(&groups);
     }
     for group in &groups {
-        if inventory_complete || group.sheet {
-            publication.observe(group, &mut found.observations, &mut uncertain)?;
+        if group.sheet || !found.gaps.may_claim(&group.anchor) {
+            publication.observe(
+                group,
+                &mut found.observations,
+                &mut found.verification_failed,
+            )?;
         }
     }
     let published = publication.finish(&found.observations)?;
@@ -459,7 +464,7 @@ fn index_from_walk(
         .map(|f| (f.key.clone(), f))
         .collect::<HashMap<_, _>>();
 
-    let complete = found.incomplete.is_empty() && uncertain.is_empty();
+    let complete = found.gaps.is_empty() && !found.verification_failed;
     // Known paths, and the collection's files this walk did not find.
     let mut known = HashSet::new();
     {
@@ -703,8 +708,65 @@ fn index_from_walk(
 struct Found {
     tracks: Vec<Arc<Track>>,
     observations: HashMap<PathBuf, FileInfo>,
-    incomplete: Vec<String>,
-    failed_sheets: HashSet<String>,
+    gaps: InventoryGaps,
+    verification_failed: bool,
+}
+
+#[derive(Default)]
+struct InventoryGaps {
+    // These folders could not be fully listed or contain an unresolved sheet
+    // which might need local filename recovery.
+    folders: HashSet<PathBuf>,
+    // A readable FILE line in an otherwise invalid sheet can name a sibling
+    // folder's recording, including through an alias.
+    references: HashSet<String>,
+}
+
+impl InventoryGaps {
+    fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.references.is_empty()
+    }
+
+    /// True when every FILE resolves and only those recordings need to wait.
+    /// A missing or unreadable declaration leaves local recovery ambiguous.
+    fn reserve_sheet(
+        &mut self,
+        sheet: &Path,
+        source: &media_core::VerifiedSource,
+        alive: &dyn Fn() -> bool,
+    ) -> bool {
+        let Some(refs) = source
+            .reader()
+            .ok()
+            .and_then(|input| crate::cue::file_references(sheet, input).ok())
+        else {
+            return false;
+        };
+        let mut resolved = !refs.is_empty();
+        for reference in refs {
+            if !alive() {
+                return false;
+            }
+            if let Some(path) = reference {
+                self.references.insert(path_key(&path));
+                if let Ok(canonical) = path.canonicalize() {
+                    self.references.insert(path_key(&canonical));
+                    continue;
+                }
+            }
+            resolved = false;
+        }
+        resolved
+    }
+
+    fn may_claim(&self, source: &Path) -> bool {
+        source.parent().is_some_and(|p| self.folders.contains(p))
+            || (!self.references.is_empty()
+                && (self.references.contains(&path_key(source))
+                    || source
+                        .canonicalize()
+                        .map_or(true, |p| self.references.contains(&path_key(&p)))))
+    }
 }
 fn walk(
     root: &Path,
@@ -715,12 +777,13 @@ fn walk(
 ) -> Result<Found> {
     let observations = std::cell::RefCell::new(HashMap::new());
     let mut error = None;
+    let mut unreadable_dirs = Vec::new();
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
         observations: HashMap::new(),
-        incomplete: vec![],
-        failed_sheets: HashSet::new(),
+        gaps: InventoryGaps::default(),
+        verification_failed: false,
     };
     crate::discovery::walk_bounded(
         root,
@@ -743,7 +806,7 @@ fn walk(
                 if let Err(e) = publication.observe(
                     group,
                     &mut observations.borrow_mut(),
-                    &mut found.failed_sheets,
+                    &mut found.verification_failed,
                 ) {
                     error = Some(e);
                     return false;
@@ -756,32 +819,44 @@ fn walk(
                     slots[i] = t;
                 }
             }
-            found
-                .incomplete
-                .extend(batch.incomplete.iter().map(|p| path_key(p)));
-            found
-                .failed_sheets
-                .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
+            unreadable_dirs.extend(batch.incomplete);
             true
         },
         &mut |dir| {
             let mut reader = crate::cue::SheetReader::new(dir);
-            library::browse_with(dir, alive, |sheet| {
+            let mut reserved = HashSet::new();
+            let folder = library::browse_with(dir, alive, |sheet| {
+                let source = open_sheet(sheet, alive)?;
                 let (program, info) = read_sheet(
                     &mut reader,
                     sheet,
+                    &source,
                     owner,
                     &mut observations.borrow_mut(),
                     scan,
                     alive,
-                )?;
+                )
+                .inspect_err(|_| {
+                    if alive() && found.gaps.reserve_sheet(sheet, &source, alive) {
+                        reserved.insert(sheet.to_owned());
+                    }
+                })?;
                 observations.borrow_mut().insert(sheet.to_owned(), info);
                 Ok(program)
-            })
+            })?;
+            if folder
+                .failed_sheets
+                .iter()
+                .any(|sheet| !reserved.contains(sheet))
+            {
+                found.gaps.folders.insert(dir.to_owned());
+            }
+            Ok(folder)
         },
     )
     .ok_or_else(|| error.unwrap_or_else(|| super::Canceled.into()))?;
     found.observations = observations.into_inner();
+    found.gaps.folders.extend(unreadable_dirs);
     found.tracks = slots.into_iter().flatten().collect();
     Ok(found)
 }
@@ -1233,8 +1308,16 @@ pub(super) fn adopt(
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) =
-                read_sheet(&mut reader, &d.sheet, None, &mut sources, None, alive)?;
+            let source = open_sheet(&d.sheet, alive)?;
+            let (program, anchor) = read_sheet(
+                &mut reader,
+                &d.sheet,
+                &source,
+                None,
+                &mut sources,
+                None,
+                alive,
+            )?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1292,6 +1375,110 @@ pub(super) fn adopt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_lost_during_discovery_does_not_hide_unrelated_recordings() -> Result<()> {
+        use crate::store::Scope;
+        use crate::testing::store::{all, titled};
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        let sheets = music.join("Sheets");
+        let singles = music.join("Singles");
+        fs::create_dir_all(&sheets)?;
+        fs::create_dir(&singles)?;
+        media_core::fixtures::stereo_wav(&music.join("intro.wav"), 8000, 8000);
+        fs::write(
+            music.join("intro.cue"),
+            "FILE intro.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00",
+        )?;
+        media_core::fixtures::stereo_wav(&singles.join("whole.wav"), 8000, 16000);
+        fs::write(
+            sheets.join("program.cue"),
+            "FILE ../Singles/whole.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
+        )?;
+        let mut store = Store::memory();
+        let root = store.add_root(&music)?;
+        let offline = temp.path().join("offline");
+        let mut taken_offline = false;
+        let partial = index_root(&mut store, root, None, &|| true, &mut |event| {
+            if matches!(event, Progress::Publishing(c) if c.available_tracks > 0) && !taken_offline
+            {
+                // The root listing already scheduled this child. Its actual
+                // read_dir will now fail, independently of platform permissions.
+                fs::rename(&sheets, &offline).unwrap();
+                taken_offline = true;
+            }
+        })?;
+        assert!(taken_offline && !partial.complete);
+        assert_eq!(
+            (partial.tracks, partial.relocated, partial.missing),
+            (2, 0, 0)
+        );
+        let scope = Scope::Library(Some(root));
+        let rows = all(&store, scope);
+        let whole = titled(&rows, "whole");
+        assert!(whole.available && whole.track.cue.is_none());
+        store.set_liked(&[whole.id], true)?;
+        assert!(!store.roots()?[0].scanned);
+        assert!(
+            !store
+                .db
+                .prepare("SELECT 1 FROM catalog_owners")?
+                .exists([])?
+        );
+
+        fs::rename(offline, sheets)?;
+        let complete = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        assert!(complete.complete);
+        assert_eq!(complete.tracks, 3);
+        assert!(all(&store, scope).iter().all(|r| r.track.cue.is_some()));
+        let liked = all(&store, Scope::Liked);
+        assert_eq!(liked.len(), 1);
+        assert_eq!(liked[0].id, whole.id);
+        assert!(!liked[0].available && liked[0].track.cue.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn loose_files_publish_after_enumeration_before_the_other_source_is_verified() -> Result<()> {
+        use crate::{store::Scope, testing::store::all};
+
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        std::fs::create_dir(&music)?;
+        std::fs::write(
+            music.join("01.mp3"),
+            include_bytes!("../../../media_core/tests/fixtures/headerless.mp3"),
+        )?;
+        std::fs::write(
+            music.join("02.flac"),
+            include_bytes!("../../../media_core/tests/fixtures/impulses.flac"),
+        )?;
+        let db = temp.path().join(crate::schema::FILE_NAME);
+        let mut store = Store::open(&db)?;
+        let foreground = Store::open(&db)?;
+        let root = store.add_root(&music)?;
+        let mut first = None;
+        let summary = index_root(&mut store, root, None, &|| true, &mut |event| {
+            if let Progress::Publishing(counts) = event
+                && counts.available_tracks > 0
+                && first.is_none()
+            {
+                let rows = all(&foreground, Scope::Library(Some(root)));
+                assert_eq!(rows.len(), 1);
+                let mut playback =
+                    crate::playback_reader::PlaybackReader::open(&rows[0].track, None).unwrap();
+                assert!(!playback.decode().unwrap().is_empty());
+                first = Some((counts.discovered_files, counts.verified_sources));
+            }
+        })?;
+        assert_eq!(first, Some((2, 1)));
+        assert!(summary.complete);
+        assert_eq!(summary.tracks, 2);
+        Ok(())
+    }
 
     #[test]
     fn published_program_can_play_and_keep_personal_edits_through_cancel_and_restart() -> Result<()>

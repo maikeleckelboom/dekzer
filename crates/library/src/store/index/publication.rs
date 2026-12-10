@@ -109,7 +109,7 @@ impl<'a> Publication<'a> {
         &mut self,
         group: &Group,
         observations: &mut HashMap<PathBuf, FileInfo>,
-        uncertain: &mut HashSet<String>,
+        verification_failed: &mut bool,
     ) -> Result<()> {
         ensure!((self.alive)(), super::super::Canceled);
         if !self.attempted.insert(group.anchor.clone()) {
@@ -132,7 +132,7 @@ impl<'a> Publication<'a> {
                 if let Some(info) = info {
                     observations.insert(path.clone(), info);
                 } else {
-                    uncertain.insert(path_key(path));
+                    *verification_failed = true;
                     continue;
                 }
             }
