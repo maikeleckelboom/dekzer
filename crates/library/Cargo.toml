@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 description = "Dekzer's library: Tracks, folder reading, the library store, its index and the rebuildable cache"
 
+[lib]
+doctest = false
+
 [features]
 qualification = ["diagnostics/qualification"]
 # Fixtures and constructors for tests in the application.

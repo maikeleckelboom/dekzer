@@ -231,6 +231,8 @@ native journey.
 - Small tests stay inline in `#[cfg(test)] mod tests`. A larger set lives in
   `foo/tests.rs` beside `foo.rs`. A test that splits a mixed invariant goes
   to each owner. Engine crates keep public-API tests in `tests/`.
+- Doc tests are off in every library (`doctest = false`): code blocks in
+  documentation are `text`, and an example that must compile is a test.
 - Name a test for the behavior it proves
   (`stale_playlist_keys_cannot_target_another_occurrence`), not the
   function it calls.

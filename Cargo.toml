@@ -197,5 +197,67 @@ gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native"
 [profile.dev]
 debug = 0
 
+# Tests and the development player decode, hash and analyze real audio and
+# query SQLite through these dependencies, so development and test builds
+# optimize them. Workspace crates stay unoptimized for fast incremental
+# edits, and the GPUI stack is left alone to keep cold builds short
+# (docs/development-builds.md#development-loop-baseline).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.opusic-sys]
+opt-level = 2
+
+[profile.dev.package.realfft]
+opt-level = 2
+
+[profile.dev.package.rustfft]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-adpcm]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 2
+
+[profile.dev.package.symphonia-common]
+opt-level = 2
+
+[profile.dev.package.symphonia-core]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-caf]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-mkv]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-riff]
+opt-level = 2
+
+[profile.dev.package.symphonia-metadata]
+opt-level = 2
+
+[profile.dev.package.waveform-core]
+opt-level = 2
+
 [profile.release]
 strip = "debuginfo"

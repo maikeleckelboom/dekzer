@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 description = "File-backed audio probing, presentation timelines and bounded PCM decoding"
 
+[lib]
+doctest = false
+
 [features]
 # Deterministic media files for tests in other crates.
 test-fixtures = []
