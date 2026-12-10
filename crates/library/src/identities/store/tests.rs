@@ -347,7 +347,8 @@ fn an_image_being_reclaimed_is_never_adopted_again_by_any_session() {
     let mut primary = open(dir.path());
     let old = primary.adopt(Subject::Playlist(1), &a).unwrap();
     primary.faults.at = Some(Fault::AfterMark);
-    let _ = primary.set(Subject::Playlist(1), None);
+    primary.set(Subject::Playlist(1), None).unwrap();
+    assert_eq!(files(dir.path()), std::slice::from_ref(&old));
     // While the primary session has marked the image and not yet deleted
     // it, a recovery session chooses the same picture: it gets a file of
     // its own.
