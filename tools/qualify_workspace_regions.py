@@ -1,12 +1,12 @@
 """Exercise the workspace regions on a private desktop.
 
-A version 3 Listening layout with its trailing column hidden opens with that
-dock still hidden. Shown, the narrow dock under the trailing corner shows all
+A saved Listening workspace opens with its trailing dock hidden. When shown,
+the narrow dock under the trailing corner exposes all
 of its tabs. Artwork dragged from the trailing dock into the main area stays
 visible while either dock is hidden or shown, a new Music Browser tab opens
 without revealing a dock, and a restart restores every region as it was left.
 
-    python tools/qualify_workspace_regions.py <dekzer.exe> <test.exe> <output>
+    python tools/qualify_workspace_regions.py <dekzer-qualification.exe> <test.exe> <output>
 """
 import argparse
 import json
