@@ -3,20 +3,23 @@
 use super::{
     Identities,
     compose::{Composition, compose},
-    model::{Identity, Subject, Symbol, Tint},
 };
 use crate::{
     artwork::{
         CoverThumbnail, ThumbnailSource,
         cover::{CoverQuery, Subject as CoverSubject, View},
     },
-    theme::{Materials, materials},
+    ui::theme::{Materials, materials},
 };
 use gpui_kit::{
     assets::IconName,
     component::{Icon, h_flex, v_flex},
     prelude::*,
     *,
+};
+use library_core::{
+    identities::{Symbol, Tint, VisualIdentity, fallback_symbol},
+    store::Subject,
 };
 use std::sync::Arc;
 
@@ -87,20 +90,22 @@ pub fn tile(subject: Subject, size: f32, window: &mut Window, cx: &mut App) -> D
         return frame.bg(m.control);
     }
     match this.identity(subject) {
-        Identity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
-        Identity::Image { file } => match this.image(&file) {
+        VisualIdentity::Symbol { symbol, tint } => symbol_tile(frame, symbol, tint, size, &m),
+        VisualIdentity::Image { file } => match this.image(&file) {
             None if this.state == super::StoreState::Unavailable => {
-                symbol_tile(frame, subject.fallback(), None, size, &m)
+                symbol_tile(frame, fallback_symbol(subject), None, size, &m)
             }
             None => frame.bg(m.control),
-            Some(None) => symbol_tile(frame, subject.fallback(), None, size, &m),
+            Some(None) => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
             Some(Some(file)) => match CoverThumbnail::get(&file, size, window, cx) {
                 None => frame.bg(m.control),
-                Some(None) => symbol_tile(frame, subject.fallback(), None, size, &m),
+                Some(None) => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
                 Some(Some(image)) => frame.child(cover(image)),
             },
         },
-        Identity::ReleaseCovers => release_covers(&identities, subject, frame, size, window, cx),
+        VisualIdentity::ReleaseCovers => {
+            release_covers(&identities, subject, frame, size, window, cx)
+        }
     }
 }
 
@@ -121,7 +126,7 @@ fn release_covers(
     // sizes both share one decoded edge. Covers are told apart by what
     // they show, so the same picture in two places appears once.
     let lookups = sources.iter().map(|source| {
-        let cover = if let Some(member) = source.album {
+        let cover = if let Some(member) = source.disc {
             CoverQuery {
                 subject: CoverSubject::CatalogAlbum(member),
                 view: View::Release,
@@ -137,7 +142,7 @@ fn release_covers(
     });
     match compose(lookups, crate::artwork::Fingerprint::matches) {
         Composition::Pending => frame.bg(m.control),
-        Composition::Missing => symbol_tile(frame, subject.fallback(), None, size, &m),
+        Composition::Missing => symbol_tile(frame, fallback_symbol(subject), None, size, &m),
         Composition::Covers(covers) => {
             mosaic(frame, covers.into_iter().map(|(_, image)| image).collect())
         }
@@ -183,10 +188,10 @@ pub(super) fn symbol_tile(
     m: &Materials,
 ) -> Div {
     let (fill, ink) = match tint {
-        Some(tint) => (tint.color().opacity(0.2), tint.color()),
+        Some(tint) => (tint_color(tint).opacity(0.2), tint_color(tint)),
         None => (m.control, m.text_muted),
     };
-    symbol_glyph(frame.bg(fill), symbol.icon(), size, ink)
+    symbol_glyph(frame.bg(fill), symbol_icon(symbol), size, ink)
 }
 
 fn symbol_glyph(frame: Div, icon: IconName, size: f32, ink: Hsla) -> Div {
@@ -197,4 +202,53 @@ fn symbol_glyph(frame: Div, icon: IconName, size: f32, ink: Hsla) -> Div {
         .items_center()
         .justify_center()
         .child(Icon::new(icon).size(px(glyph)).text_color(ink))
+}
+
+/// The glyph that draws `symbol`.
+pub fn symbol_icon(symbol: Symbol) -> IconName {
+    match symbol {
+        Symbol::ListMusic => IconName::ListMusic,
+        Symbol::Music => IconName::Music,
+        Symbol::AudioLines => IconName::AudioLines,
+        Symbol::Disc => IconName::Disc3,
+        Symbol::Headphones => IconName::Headphones,
+        Symbol::Radio => IconName::Radio,
+        Symbol::Mic => IconName::Mic,
+        Symbol::Guitar => IconName::Guitar,
+        Symbol::Piano => IconName::Piano,
+        Symbol::Drum => IconName::Drum,
+        Symbol::Heart => IconName::Heart,
+        Symbol::Star => IconName::Star,
+        Symbol::Flame => IconName::Flame,
+        Symbol::Zap => IconName::Zap,
+        Symbol::Sparkles => IconName::Sparkles,
+        Symbol::Moon => IconName::Moon,
+        Symbol::Sun => IconName::Sun,
+        Symbol::Coffee => IconName::Coffee,
+        Symbol::Car => IconName::Car,
+        Symbol::Dumbbell => IconName::Dumbbell,
+        Symbol::Party => IconName::PartyPopper,
+        Symbol::Leaf => IconName::Leaf,
+        Symbol::Snowflake => IconName::Snowflake,
+        Symbol::Mountain => IconName::Mountain,
+        Symbol::Rocket => IconName::Rocket,
+        Symbol::Gem => IconName::Gem,
+        Symbol::Skull => IconName::Skull,
+        Symbol::Folder => IconName::Folder,
+    }
+}
+
+/// A tint's color. Muted to sit on graphite next to real artwork.
+pub fn tint_color(tint: Tint) -> Hsla {
+    rgb(match tint {
+        Tint::Red => 0xe07a70,
+        Tint::Orange => 0xe0955e,
+        Tint::Amber => 0xd8b25a,
+        Tint::Green => 0x83bd8c,
+        Tint::Teal => 0x65b8b0,
+        Tint::Blue => 0x7fa8db,
+        Tint::Violet => 0xa894dc,
+        Tint::Pink => 0xd888b4,
+    })
+    .into()
 }

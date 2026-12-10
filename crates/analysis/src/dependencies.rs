@@ -93,7 +93,7 @@ mod tests {
             INSERT INTO job_dependencies(job,prerequisite,product) VALUES(2,1,1);
             INSERT INTO leases(job,product) VALUES(2,4);
             INSERT INTO requests(id,token,catalog,product) VALUES(1,'summary',zeroblob(16),4);
-            INSERT INTO members(request,recording,job) VALUES(1,7,2)")?;
+            INSERT INTO members(request,track,job) VALUES(1,7,2)")?;
         for (state, active) in [
             ("failed", false),
             ("outdated", false),

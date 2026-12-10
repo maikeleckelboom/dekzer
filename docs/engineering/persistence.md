@@ -5,17 +5,19 @@ The organizing idea: **classify persisted data by what its loss would cost,
 and give each class one evolution policy.**
 
 Status labels follow the [README](README.md#status-labels). Paths are
-relative to the repository root at revision `e92e128`.
+relative to the repository root.
 
-## Current state at `e92e128`
+## Current state
+
+**Exists.** The clean generation described below.
 
 | File in the profile directory | Owner | Data | Version check |
 | --- | --- | --- | --- |
-| `library.sqlite3` | [`src/store/schema.rs`](../../src/store/schema.rs) | Personal data and the index | `user_version` must be 9; no `application_id` |
-| `identities.sqlite3`, `Artwork/` | [`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs) | Authored playlist and collection identities and their images | `user_version` must be 2; no `application_id` |
-| `analysis.sqlite3` | [`crates/analysis/src/store.rs`](../../crates/analysis/src/store.rs) | Analysis requests, scheduling, retention and products | `application_id` `DKAN`; `user_version` 3 or 4, upgraded in place to 4 |
-| `Cache/music-cache-v2.sqlite3` | [`src/cache.rs`](../../src/cache.rs) | Thumbnails, tags, verification witnesses, disc sources | Version in the file name; `CREATE TABLE IF NOT EXISTS` and one in-place `ALTER TABLE` |
-| `workspace-v1.json` | [`src/profile.rs`](../../src/profile.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
+| `dekzer-library.sqlite3` | [`crates/library/src/schema.rs`](../../crates/library/src/schema.rs) | Personal data, the index and authored identities | `application_id` `DZLB`; `user_version` through the migration chain |
+| `Library/Artwork/` | [`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs) | Authored playlist and collection images | Rows in `images` name and digest each file |
+| `dekzer-analysis.sqlite3` | [`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs) | Analysis requests, scheduling, retention and products | `application_id` `DZAN`; `user_version` through the migration chain |
+| `Cache/music-cache-v4.sqlite3` | [`crates/library/src/cache.rs`](../../crates/library/src/cache.rs) | Thumbnails, tags, verification witnesses, CUE sheet sources | Version in the file name; earlier recognized files are reclaimed |
+| `workspace-v1.json` | [`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs) | Workspace layout and preferences | Version in the file name; missing fields default |
 | `*.lock` | Several | Process coordination | Not versioned |
 
 The profile directory is `%LOCALAPPDATA%\Dekzer` unless
@@ -23,27 +25,27 @@ The profile directory is `%LOCALAPPDATA%\Dekzer` unless
 [schema refusal](mechanisms.md#schema-refusal), the
 [image publication protocol](mechanisms.md#image-publication-protocol),
 [session locks](mechanisms.md#session-locks), the
-[workspace profile](mechanisms.md#workspace-profile), analysis recovery
+[workspace snapshot](mechanisms.md#workspace-snapshot), analysis recovery
 and invalidation, and `catalog_identity`, the library's random instance
-identity that namespaces analysis rows and fences undo.
+identity that namespaces analysis rows and fences undo. The
+[database review](database-review.md) records the measured workloads and
+the connection configuration.
 
-### Weaknesses
+### Weaknesses the clean generation removed
 
-1. **Three evolution policies coexist without a rule.** The library and
-   identity stores refuse, the analysis store and cache upgrade in place on
-   their open paths, and the workspace rewrites a panel key
-   (`dekzer.locations`) and adopts identity choices from older files while
-   loading.
-2. **Personal data is split across two files.** The identity store exists
-   because the library had no migration path. Two WAL databases cannot
-   commit atomically together.
-3. **Schema knowledge has two implementations.** The Python conversion tool
-   reads the SQL files of whatever checkout runs it.
-4. **The library and identity stores set no `application_id`.**
-5. **Compatibility code on open paths has no expiry.**
-6. **Analysis producers omit the decoder.** A decoder change that alters
-   decoded samples would not outdate stored products.
-7. **Superseded cache files stay forever** (`music-cache-v1.sqlite3`).
+1. Three evolution policies coexisted without a rule. The library and
+   identity stores refused, the analysis store and cache upgraded in place
+   on their open paths, and the workspace renamed a panel key
+   (`dekzer.locations`) and adopted identity choices while loading.
+2. Personal data was split across two files that could not commit
+   together.
+3. Schema knowledge had two implementations: a Python conversion tool read
+   the SQL files of whatever checkout ran it.
+4. The library and identity stores set no `application_id`.
+5. Compatibility code on open paths had no expiry.
+6. Earlier analysis producers omitted decoder revision 1; the clean generation
+   now includes a decoder revision in every producer.
+7. Superseded cache files stayed forever.
 
 ## Data classes
 
@@ -53,7 +55,7 @@ identity that namespaces analysis rows and fences undo.
 | **Index** | File and Track identities, verified revisions, metadata, search keys | Attributes may be recomputed by a verified rescan. Identities referenced by personal data are preserved like personal data. |
 | **Durable intent** | Analysis requests, execution policy, labels, retention decisions | Migrates like personal data |
 | **Durable derived** | Analysis products | Never transformed. Re-keyed, outdated and recomputed. Compatible products are retained by default. |
-| **Cache** | Thumbnails, tags, verification witnesses, disc sources | Version in the file name. Never migrated. |
+| **Cache** | Thumbnails, tags, verification witnesses, CUE sheet sources | Version in the file name. Never migrated. |
 | **Preferences** | `workspace-v1.json` | Lenient reading, written in the current format |
 | **Ephemeral** | Locks, temporary files | Never versioned |
 
@@ -110,57 +112,35 @@ evolves only through numbered migrations inside them.
   Track keys and is validated lazily by
   [admission](mechanisms.md#analysis-admission-and-publication). The
   library never refers to analysis.
-- **`catalog_identity` is the library's identity, not its schema's.** The
-  conversion preserves it, so retained products and requests stay valid.
+- **`catalog_identity` is the library's identity, not its schema's.** A
+  copy, backup or upgrade preserves it, so retained products and requests
+  stay valid.
 - **Compatibility paths leave the runtime**: the workspace key rename, the
   identity adoption, the analysis v3 path and the cache's in-place
   `ALTER TABLE`. Each is removed in the change that makes it unnecessary.
 
-### Isolation from historical builds
+### Historical profiles
 
-Historical builds check only `user_version`, and they still share
-`workspace-v1.json` and could reach assets. New file names protect database
-discovery, not the whole profile. Therefore:
+**Accepted.** Dekzer starts from a fresh profile. The owner decided not to
+convert the historical development profile (issue #124), so the clean
+generation holds no data from historical stores, and `0001_initial.sql`
+stays refinable until a retained profile applies it.
 
-- **Historical and converted profiles stay in separate directories.** The
-  converter writes a new profile and never modifies the original.
-- **Each executable runs only against its matching profile.** Rollback uses
-  the preserved historical executable with the original profile.
-
-### The historical conversion
-
-**Planned.** A one-time tool, outside the permanent runtime and the
-production CLI.
-
-- It reads a closed, stable copy of a historical profile. A copy is stable
-  only if no process had the stores open and every `-wal` file was copied
-  with its database, or if it was produced by SQLite's backup API and
-  verified.
-- It writes the new profile through the new stores' own migration runner,
-  preserving all personal data, durable intent, `catalog_identity`, artwork
-  bytes (verified by digest) and compatible analysis products.
-- It proves preservation with `verify_personal`, independently of table
-  layout.
-- It is written in Rust, in a workspace member the application does not
-  depend on, and accepts only the schemas actually found in retained
-  profiles.
-
-Two separate gates:
-
-1. **Engineering qualification** on synthetic and fixture profiles,
-   including mutation tests that `verify_personal` must catch. This needs no
-   personal data and unblocks the rest of the refactor.
-2. **Owner authorization** to convert the actual profile, and separately to
-   activate the result.
-
-Afterward the converter, its revision, locked dependencies, fixtures,
-instructions and qualification evidence are archived in a reproducible
-bundle outside the checkout. The Python tool and the historical procedure
-in [`persistent-library.md`](../persistent-library.md) are then removed.
+- **Historical stores are refused unchanged.** Their file names and
+  `application_id`s differ from the clean generation's, so no new build
+  opens them.
+- **Historical and new profiles stay in separate directories.** Historical
+  builds check only `user_version` and still read `workspace-v1.json`, so
+  each executable runs only against a profile it created.
+- **The converter is archived, not maintained.** The one-time
+  `profile-conversion` crate left the workspace with its fixtures. It was
+  never run on personal data and is not qualified. Its source, a Git
+  bundle of the revision it builds at, and its limitations are in
+  `dekzer-mission-evidence/architecture-refactor/profile-conversion-archive/`.
 
 ## Schema evolution
 
-**Planned** for both new stores.
+**Exists** for both new stores.
 
 ```
 crates/schema_migrations/ the runner and inspect, shared by both stores
@@ -178,8 +158,7 @@ depends on `analysis`, and neither should own the other's schema mechanics.
 It holds only the shared SQLite mechanism: inspecting identity and version,
 applying a list of steps, `schema_history`, and the rebuild procedure. Each
 store owns its schema, migrations, invariants and preservation
-requirements, including its part of the verification; the converter
-combines both.
+requirements, including its part of the verification.
 
 Migration files use a four-digit number and a snake_case description. The
 number is the schema version. SQL is the default; a Rust step is used only
@@ -206,21 +185,38 @@ runs in its own `BEGIN IMMEDIATE` transaction, which also runs
 resumes at a valid version.
 
 1. **A fresh store runs every migration from `0001`.** There is no second
-   "create the current schema" path.
+   "create the current schema" path. The runner applies the chain to a
+   private in-memory database exactly as successive upgrades would, then
+   publishes it with SQLite's online backup in one write transaction.
+   Holding that lock, it classifies the file again through a read-only
+   connection and abandons the copy when another connection created the
+   store first. Other connections see the store empty or current, and an
+   interrupted creation leaves it empty. A file store must use write-ahead
+   logging before it is created.
 2. **Foreign keys stay on.** A migration that rebuilds a table declares it.
    The runner then follows SQLite's rebuild procedure, with foreign keys
-   disabled outside the transaction and an empty `foreign_key_check`
-   required before commit.
+   disabled outside that migration's transaction and an empty
+   `foreign_key_check` required before commit. Every other migration runs
+   with foreign keys enforced, on a fresh chain as on an upgrade, so
+   referential actions such as cascades act identically on both.
 3. **A migration becomes immutable once applied to a retained personal
    profile.** Until then, `0001_initial.sql` may be refined deliberately.
-   After that, a test compares each file's digest with a checked-in list.
+   Inspection compares the digests in `schema_history` with this build's
+   migrations and refuses, unchanged, a store whose applied migrations
+   differ. A profile created from an earlier refinement of the baseline is
+   therefore refused, not misread. When the first profile is retained, a
+   test must also pin each applied file's digest to a checked-in list, so a
+   change to a retained migration fails before it ships. The baseline is
+   still being refined, so that list does not exist yet.
 4. **One-time repairs are numbered migrations,** never detection code on
    open paths.
 5. **Long work never runs inside a migration.** The migration records it;
    background jobs do it with visible progress.
 6. **Upgrades are exclusive.** No other process may open the store while it
-   migrates. Today the library store opens before its session lock, so the
-   runner must take exclusive admission before any mutating open or
+   migrates. **On demand:** until public distribution an older store is
+   refused, and [`Schema::upgrade`](../../crates/schema_migrations/src/lib.rs)
+   runs only on a copy, so no participant upgrades in place. The first
+   in-app upgrade takes exclusive admission before any mutating open or
    recovery, for every participant.
 7. **No down migrations.** A build never writes to a newer store; the
    backup is the downgrade.
@@ -229,19 +225,22 @@ resumes at a valid version.
 
 ### `verify_personal`
 
-**Planned.** A canonical, ordered, hashed view of every personal and
+**Exists**:
+[`crates/library/src/schema/verify.rs`](../../crates/library/src/schema/verify.rs)
+for the library and `verify_intent` and `verify_products` in
+[`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs). A canonical, ordered, hashed view of every personal and
 durable-intent datum: Favorites, ratings, playlists with entries in
 `playlist_id, position, id` order, listening occurrences, registered roots,
 referenced Track and file identities, authored identities and artwork
 digests, cue points, booklet order, `catalog_identity`, and analysis
-requests and policies. It compares meaning, not rows. The conversion,
-upgrade tests and future in-app upgrades all use it.
+requests and policies. It compares meaning, not rows. Upgrade tests and
+future in-app upgrades use it.
 
 ## Upgrades by phase
 
 | | Before public distribution | After it |
 | --- | --- | --- |
-| Historical store | Refused unchanged; only the archived converter reads it | Same |
+| Historical store | Refused unchanged | Same |
 | Older new-generation store | Refused unchanged; upgraded on a copy with the owner's approval | Back up, upgrade, verify, then open |
 | Newer store | Refused unchanged | Refused, naming the version that wrote it |
 
@@ -267,10 +266,19 @@ upgrade tests and future in-app upgrades all use it.
 ## Analysis products and caches
 
 - **Products are never migrated**, only re-keyed and recomputed.
-- **Planned:** a `DECODE_REVISION` in every producer, changed deliberately
-  when decoded samples could change, and golden product tests that fail
-  when an output digest changes while its producer does not. A dependency
-  version bump alone does not outdate analysis.
+- **Exists:** `media_core::DECODE_REVISION` in every producer as `+decodeN`,
+  including `+decode1`, changed deliberately when decoded samples could change, and a
+  golden product test (`crates/analysis/tests/lifecycle/golden_products.rs`)
+  that fails when an output digest changes while its producer does not.
+  `decoded_samples_change_only_with_the_decode_revision` in
+  `crates/media_core/tests/revision.rs` pins the fully decoded samples of
+  every compressed fixture (AAC, MP3, FLAC, Opus, WavPack) to
+  `DECODE_REVISION`, and `revision_schemes_keep_their_recorded_digests` pins
+  each content revision scheme, `pcm-wave-sha256-v1` included. A dependency
+  version bump alone does not outdate analysis. Adding `+decode1` changes the
+  recipe keys of products written by the former unsuffixed convention; those
+  derived products become outdated and are recomputed without compatibility
+  aliases.
 - **Caches** are never migrated. A schema change gets a new file name, and
   opening the cache reclaims only recognized previous files.
 
@@ -289,8 +297,9 @@ upgrade tests and future in-app upgrades all use it.
   (`rusqlite` with its bundled SQLite, Symphonia and codecs, `sha2`,
   `lofty`, image decoders, Waveform Native) and the GPUI stack that the
   Windows presentation patch depends on.
-- **Planned:** declare each pin once in `[workspace.dependencies]`, with a
-  test that `Cargo.lock` has one Waveform Native revision.
+- Each dependency is declared once in `[workspace.dependencies]`;
+  `tools/check_architecture.py` requires one Waveform Native revision in
+  `Cargo.lock`.
 - Upgrade dependencies in dedicated changes that state which data classes
   they can affect.
 
@@ -300,15 +309,9 @@ upgrade tests and future in-app upgrades all use it.
 | --- | --- |
 | Refusing an older, newer, foreign or historical store leaves its bytes unchanged, per store | With the baseline |
 | A fresh store equals the declared schema | With the baseline |
-| Mutation fixtures prove `verify_personal` catches lost values and occurrences | Before the conversion |
-| The converter preserves everything on synthetic and fixture profiles | Engineering gate |
-| The owner's conversion passes `verify_personal`, integrity and foreign key checks | Owner gate |
-| Applied migrations match the digest list; fixtures upgrade to a store equal to a fresh one | From `0002` |
-
-## Open question
-
-Which historical schemas the retained profiles contain. Decide by a
-read-only inspection, with the owner's approval to read the profile.
+| Mutation fixtures prove `verify_personal` catches lost values and occurrences | With the baseline |
+| A fresh chain equals successive upgrades, data and referential actions included | Exists (`schema_migrations` tests) |
+| Applied migrations match the checked-in digest list; fixtures upgrade to a store equal to a fresh one | From the first retained profile, and with `0002` |
 
 ## Mistakes to avoid
 
@@ -322,4 +325,4 @@ read-only inspection, with the owner's approval to read the profile.
   products.
 - Truncating index rows that personal data references.
 - Letting a dependency upgrade change output without changing a key.
-- Pointing a historical executable at a converted profile.
+- Pointing a historical executable at a new-generation profile.

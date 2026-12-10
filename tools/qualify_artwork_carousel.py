@@ -30,6 +30,7 @@ from qualify_music_browser import click, close, launch, wait_for
 from qualify_spectrum import click_control, kernel, print_window, sample as process_sample
 from qualify_waveform import counter_frequency, performance_counter
 from qualify_waveform_motion import intervals_ms, quantiles, records
+from ui_automation import MissingControl
 
 user32 = C.windll.user32
 ORANGE = (236, 112, 18)
@@ -214,7 +215,7 @@ def journey(exe, test_exe, output):
         member = str(albums["Live Set (CD1)"])
 
         def scanned():
-            report = subprocess.run([exe, "--artwork-gallery", profile / "library.sqlite3",
+            report = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", profile / "dekzer-library.sqlite3",
                                      member, "release"], text=True, capture_output=True)
             return report.returncode == 0
 
@@ -517,7 +518,7 @@ def journey(exe, test_exe, output):
 def control_rects_or_none(hwnd, label):
     try:
         return control_rects(hwnd, [label])
-    except Exception:
+    except MissingControl:
         return None
 
 

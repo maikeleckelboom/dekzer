@@ -83,7 +83,7 @@ Build production and qualification separately. Populate a disposable overview fi
 ~~~powershell
 cargo build --release --locked --target-dir target/production-review
 cargo build --release --locked --features qualification --target-dir target/qualification
-$player = "target/qualification/release/dekzer.exe"
+$player = "target/qualification/release/dekzer-qualification.exe"
 python -B tools/qualify_cue_latency.py $player $music "$results/cues" --count 12 --burst
 python -B tools/qualify_cue_latency.py $player $multiFileCue "$results/multi" --disc --cross-source --count 12 --burst
 python -B tools/qualify_cue_latency.py $player $music "$results/dense" --dense --count 12 --burst

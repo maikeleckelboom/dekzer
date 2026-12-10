@@ -6,12 +6,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import time
 import traceback
 
 from capture_interface import modified_key
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_music_browser import browser_states, close, launch, profile, wait_for
 from qualify_spectrum import click_control, screenshot
@@ -126,10 +126,10 @@ def rapid_physical_marks(exe, output, database, root, track):
 def exercise(exe, test_exe, output, baseline):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_presentation",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "presentation-root.txt").read_text())
-    database = output / "library.sqlite3"
+    database = output / "dekzer-library.sqlite3"
     trace = output / "playback.csv"
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(trace)
     settings = profile(root, 540, query="title:Opening")

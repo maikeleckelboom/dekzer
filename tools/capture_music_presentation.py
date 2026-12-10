@@ -20,9 +20,11 @@ import sys
 import time
 import traceback
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from capture_reference_workspaces import capture, resize
+from workspace_layout import LAYOUT_VERSION
 
 WIDTH, HEIGHT = 1440, 900
 
@@ -35,12 +37,11 @@ def seed(test_exe, profile, opening_recording=None, *, prepare_library=None):
         shutil.copyfile(opening_recording, library / "Opening Notes.wav")
     if prepare_library is not None:
         prepare_library(profile / "Presentation Library")
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)), check=True,
-                   stdout=subprocess.DEVNULL)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_presentation",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(profile)))
     root = int((profile / "presentation-root.txt").read_text(encoding="ascii"))
-    with sqlite3.connect(profile / "library.sqlite3") as db:
-        albums = {title: id for id, title in db.execute("SELECT id, title FROM albums")}
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
+        albums = {title: id for id, title in db.execute("SELECT id, title FROM discs")}
     return root, albums
 
 
@@ -51,7 +52,7 @@ def key(path):
 def scenarios(root, albums, library):
     long_form, live_set = albums["Long Form (CD1)"], albums["Live Set (CD1)"]
     release = lambda id, title: dict(Release=dict(root=root, id=id, title=title))
-    album = lambda title: dict(Album=dict(root=root, id=albums[title], title=title))
+    disc = lambda title: dict(Disc=dict(root=root, id=albums[title], title=title))
     tree = [dict(Collection=root), dict(Release=dict(Library=long_form)),
             dict(Disc=dict(Library=albums["Northern Lines"])),
             dict(Folder=[root, key(library / "Sketches")])]
@@ -59,12 +60,12 @@ def scenarios(root, albums, library):
     return {
         "tracks": (dict(location=dict(Library=root), mode="tracks"), {}, "Presentation Library"),
         "tracks-grouped": (dict(location=dict(Library=root), mode="tracks"), dict(grouped=True), "Presentation Library"),
-        "releases": (dict(location=dict(Library=root), mode="albums"), {}, "Presentation Library"),
+        "releases": (dict(location=dict(Library=root), mode="releases"), {}, "Presentation Library"),
         "release-cue": (dict(location=release(live_set, "Live Set")), {}, "Live Set"),
         "release-folders": (dict(location=release(long_form, "Long Form")), {}, "Long Form"),
-        "album": (dict(location=album("Northern Lines")), {}, "Northern Lines"),
-        "album-compilation": (dict(location=album("Night Transmissions")), {}, "Night Transmissions"),
-        "album-no-artwork": (dict(location=album("Tidal")), {}, "Tidal"),
+        "album": (dict(location=disc("Northern Lines")), {}, "Northern Lines"),
+        "album-compilation": (dict(location=disc("Night Transmissions")), {}, "Night Transmissions"),
+        "album-no-artwork": (dict(location=disc("Tidal")), {}, "Tidal"),
         "tree-library": (dict(location=dict(Library=root), mode="tree", tree_expanded=tree), {}, "Presentation Library"),
         "tree-files": (dict(location=dict(Folder=str(library)), mode="tree", root=str(library.parent),
                                 tree_expanded=places), {}, "Presentation Library"),
@@ -75,7 +76,7 @@ def settings(current, prefs):
     browser = panel("browser", 1, current=current, prefs=dict(mode=current.get("mode", "tracks"), **prefs))
     center = dict(panel_name="StackPanel", children=[tabs(panel("library", 2), panel("files", 3)), tabs(browser)],
                   info=dict(stack=dict(axis=0, sizes=[250, 1190])))
-    return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.0, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False))
 
 

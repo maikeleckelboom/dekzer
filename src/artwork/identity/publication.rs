@@ -1,7 +1,8 @@
 //! A subject keeps its visible choice while its latest edit is outstanding.
 //! The worker acknowledges writes in submission order. A superseded commit
 //! is the fallback if the edit following it fails.
-use super::{Choices, Identity, Subject, store};
+use super::{Choices, VisualIdentity, store};
+use library_core::store::Subject;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -12,7 +13,7 @@ use std::{
 };
 
 pub(super) enum Edit {
-    Choose(Identity),
+    Choose(VisualIdentity),
     Import(PathBuf),
 }
 
@@ -24,9 +25,9 @@ pub(super) struct Publications {
 
 struct Pending {
     latest: u64,
-    requested: Option<Identity>,
+    requested: Option<VisualIdentity>,
     cancel_image: Option<Arc<AtomicBool>>,
-    committed: Option<Identity>,
+    committed: Option<VisualIdentity>,
 }
 
 impl Pending {
@@ -74,20 +75,18 @@ impl Publications {
                 let prepared = {
                     let _permit = crate::artwork::DECODERS.acquire_blocking();
                     anyhow::ensure!(!canceled(), "Image choice superseded");
-                    store::prepare(&path).ok_or_else(|| {
+                    super::prepare(&path).ok_or_else(|| {
                         anyhow::anyhow!("That file could not be read as a PNG or JPEG image.")
                     })?
                 };
                 anyhow::ensure!(!canceled(), "Image choice superseded");
-                ledger
-                    .import(subject, &prepared, true)
-                    .map(|(change, _)| change)
+                ledger.import(subject, &prepared, true)
             }
         };
         (self.serial, write)
     }
 
-    pub fn requested(&self, subject: Subject) -> Option<&Identity> {
+    pub fn requested(&self, subject: Subject) -> Option<&VisualIdentity> {
         self.pending.get(&subject)?.requested.as_ref()
     }
 
@@ -99,7 +98,7 @@ impl Publications {
 
     /// A library copy can acquire an ID and receive another edit before its
     /// acknowledgement reaches the foreground.
-    pub fn committed(&mut self, subject: Subject, choice: Identity, visible: &mut Choices) {
+    pub fn committed(&mut self, subject: Subject, choice: VisualIdentity, visible: &mut Choices) {
         if let Some(pending) = self.pending.get_mut(&subject) {
             pending.committed = Some(choice);
         } else {
@@ -120,7 +119,7 @@ impl Publications {
         &mut self,
         subject: Subject,
         serial: u64,
-        result: anyhow::Result<Identity>,
+        result: anyhow::Result<VisualIdentity>,
         visible: &mut Choices,
     ) -> Option<anyhow::Result<()>> {
         let pending = self.pending.get_mut(&subject)?;
@@ -139,13 +138,14 @@ impl Publications {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::identity::Symbol;
+    use library_core::identities::{Symbol, default_identity};
+    use library_core::testing::rusqlite;
 
     #[test]
     fn reset_reconciles_an_image_committed_before_its_acknowledgement() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("identities.sqlite3");
-        let mut ledger = store::Ledger::open(&path, dir.path().join("Artwork"))?;
+        let path = library_core::schema::database(dir.path());
+        let mut ledger = store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
         let picture = dir.path().join("original.png");
         image::RgbImage::new(8, 8).save(&picture)?;
         let subject = Subject::Playlist(1);
@@ -155,7 +155,7 @@ mod tests {
             let (import, publish) = writes.begin(subject, Edit::Import(picture.clone()));
             let committed = publish(&mut ledger)?.after;
             assert_eq!(visible.get(subject), None);
-            let (reset, write) = writes.begin(subject, Edit::Choose(subject.default_identity()));
+            let (reset, write) = writes.begin(subject, Edit::Choose(default_identity(subject)));
             assert!(
                 writes
                     .acknowledge(subject, import, Ok(committed.clone()), &mut visible)
@@ -178,8 +178,9 @@ mod tests {
                 .unwrap();
             assert_eq!(ack.is_err(), fail_reset);
             assert_eq!(visible.get(subject), fail_reset.then_some(&committed));
-            let mut reopened = store::Ledger::open(&path, dir.path().join("Artwork"))?;
-            assert_eq!(reopened.load("restart", &Choices::default())?, visible);
+            let mut reopened =
+                store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
+            assert_eq!(reopened.load()?, visible);
         }
         Ok(())
     }
@@ -187,12 +188,12 @@ mod tests {
     #[test]
     fn failed_edits_and_removed_subjects_preserve_only_confirmed_choices() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("identities.sqlite3");
-        let mut ledger = store::Ledger::open(&path, dir.path().join("Artwork"))?;
+        let path = library_core::schema::database(dir.path());
+        let mut ledger = store::Ledger::open(&path, library_core::schema::artwork(dir.path()))?;
         let mut writes = Publications::default();
         let mut visible = Choices::default();
         let subject = Subject::Collection(2);
-        let star = Identity::Symbol {
+        let star = VisualIdentity::Symbol {
             symbol: Symbol::Star,
             tint: None,
         };
@@ -237,7 +238,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(visible.get(subject), Some(&star));
-        let (bad, change) = writes.begin(subject, Edit::Choose(Identity::ReleaseCovers));
+        let (bad, change) = writes.begin(subject, Edit::Choose(VisualIdentity::ReleaseCovers));
         assert!(
             writes
                 .acknowledge(
@@ -249,15 +250,16 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
-        assert_eq!(visible, ledger.load("restart", &Choices::default())?);
+        assert_eq!(visible, ledger.load()?);
         assert_eq!(visible.get(subject), Some(&star));
         let to = Subject::Playlist(8);
-        let committed = ledger.copy(subject, to)?.unwrap();
+        let committed = star.clone();
+        ledger.set(to, Some(&committed))?;
         let (pending, prepare) = writes.begin(to, Edit::Import(dir.path().join("missing.png")));
         writes.committed(to, committed, &mut visible);
         assert_eq!(visible.get(to), None);
         writes.forget(to);
-        ledger.prune(&[to], &Default::default(), &[])?;
+        ledger.prune(&[to])?;
         assert!(
             writes
                 .acknowledge(
@@ -268,7 +270,7 @@ mod tests {
                 )
                 .is_none()
         );
-        assert_eq!(visible, ledger.load("restart", &Choices::default())?);
+        assert_eq!(visible, ledger.load()?);
         Ok(())
     }
 }

@@ -19,9 +19,12 @@ import time
 import traceback
 from ctypes import wintypes as W
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
-from qualify_spectrum import click_control, find_window, screenshot
+from qualify_spectrum import click_control, screenshot
+from ui_automation import MissingControl, window_query
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 
@@ -29,10 +32,6 @@ user32 = C.windll.user32
 def control_rects(hwnd, labels, min_y=None, *, focus=False):
     """Find the first control named each label and optionally focus it."""
     script = r"""
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     $found = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
@@ -56,23 +55,16 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     Write-Output ([int]$r.Height)
 }
 """
-    output = subprocess.check_output(
-        ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
-                 DEKZER_CONTROL_MIN_Y="" if min_y is None else str(min_y),
-                 DEKZER_CONTROL_FOCUS="1" if focus else "0"),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
-    values = list(map(int, output.split()))
+    output = window_query(hwnd, script, timeout=20, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                          DEKZER_CONTROL_MIN_Y="" if min_y is None else str(min_y),
+                          DEKZER_CONTROL_FOCUS="1" if focus else "0")
+    values = [int(value) for line in output for value in line.split()]
     return [tuple(values[i:i + 4]) for i in range(0, len(values), 4)]
 
 
 def accessibility(hwnd, labels):
     """Read the patterns Windows exposes for the controls of this window."""
     script = r"""
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 $states = @{}
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
@@ -95,11 +87,8 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
 }
 $states | ConvertTo-Json -Depth 5
 """
-    raw = subprocess.check_output(
-        ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels)),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
-    return json.loads(raw)
+    raw = window_query(hwnd, script, timeout=20, DEKZER_CONTROL_LABELS=json.dumps(labels))
+    return json.loads("\n".join(raw))
 
 
 def press(hwnd, key):
@@ -149,7 +138,7 @@ def reverse_tab(hwnd):
 def try_rect(hwnd, label, min_y=None):
     try:
         return control_rects(hwnd, [label], min_y)[0]
-    except subprocess.CalledProcessError:
+    except MissingControl:
         return None
 
 
@@ -171,7 +160,7 @@ def keyboard_disclosures(process, hwnd):
         user32.PostMessageW(hwnd, 0x0100, key, 0)
         user32.PostMessageW(hwnd, 0x0101, key, 0xC0000000)
         wait_for(process, after)
-        wait_for(process, "View · Tree")
+        wait_for(process, "View: Tree")
 
 
 def resize(hwnd, width, height):
@@ -190,7 +179,7 @@ def layout(root, sidebar, browser_width, mode="tree", expanded=None, location=No
     browser = tabs(panel("browser", 1, current=current))
     center = dict(panel_name="StackPanel", children=[sidebar_column, browser],
                   info=dict(stack=dict(axis=0, sizes=[sidebar, browser_width])))
-    return dict(volume=0.0, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.0, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False))
 
 
@@ -289,7 +278,7 @@ def capture_destinations(exe, output, scale, root):
         hwnd, point = wait_for(process, "Various Artists")
         click_control(hwnd, W.POINT(point.x, point.y))
         click_control(hwnd, point)
-        hwnd, picker = wait_for(process, "View · Tracks")
+        hwnd, picker = wait_for(process, "View: Tracks")
         screenshot(hwnd, output / "album-artist-tracks.png")
         click_control(hwnd, picker)
         # The menu opens beside the picker, to the right of the sidebar's Releases.
@@ -305,9 +294,8 @@ def capture_destinations(exe, output, scale, root):
 
 def journey(exe, test_exe, output, scale):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True,
-                   stdout=subprocess.DEVNULL)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     release = str(output / "Reference Library" / "Live Set").lower()
     expanded = [dict(Collection=root), dict(Folder=[root, release])]

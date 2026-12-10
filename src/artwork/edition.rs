@@ -1,13 +1,13 @@
 //! A release's artwork in the order a reader meets the physical edition:
-//! its cover, its booklet from front to back, each CD, then anything else the
+//! its cover, its booklet from front to back, each disc, then anything else the
 //! folders hold. The order and captions come from the gallery's effective
 //! roles, so corrections and booklet order apply wherever artwork is shown.
 use super::{
     ThumbnailSource,
-    delivery::Size,
     gallery::{Asset, DeliveryKind, Gallery},
 };
 use crate::release::artwork::{Owner, Role};
+use artwork_image::Size;
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -23,7 +23,7 @@ impl Section {
         match self {
             Self::Cover => "Cover".into(),
             Self::Booklet => "Booklet".into(),
-            Self::Disc(n) => format!("CD {n}"),
+            Self::Disc(n) => format!("Disc {n}"),
             Self::Other => "Other".into(),
         }
     }
@@ -44,6 +44,8 @@ pub(crate) struct Item {
     pub dims: Option<(u32, u32)>,
 }
 
+/// The reader and gallery order of one release's artwork. It is a
+/// presentation of the physical edition, not a catalog identity.
 pub(crate) struct Edition {
     pub gallery: Arc<Gallery>,
     pub items: Vec<Item>,
@@ -116,8 +118,8 @@ impl Edition {
         self.gallery.assets.iter().find(|a| &a.path == path)
     }
 
-    /// Where the reader starts: the release front, or a CD's first image
-    /// when one CD is being shown.
+    /// Where the reader starts: the release front, or a disc's first image
+    /// when one disc is being shown.
     pub fn start(&self, disc: Option<u32>) -> usize {
         disc.and_then(|n| self.first_of(Section::Disc(n)))
             .unwrap_or(0)
@@ -188,7 +190,7 @@ pub(crate) fn caption(asset: &Asset) -> String {
         _ => None,
     };
     let of_disc = |what: &str, otherwise: &str| match disc {
-        Some(n) => format!("CD {n} {what}"),
+        Some(n) => format!("Disc {n} {what}"),
         None => otherwise.to_owned(),
     };
     match asset.role() {
@@ -497,8 +499,8 @@ mod tests {
         .map(|(p, s)| (p.to_owned(), s));
         assert_eq!(paths, expected);
         assert_eq!(caption(&assets[2]), "Booklet pages 3\u{2013}4");
-        assert_eq!(caption(&assets[6]), "CD 1 reverse");
-        assert_eq!(caption(&assets[5]), "CD 1 cover");
+        assert_eq!(caption(&assets[6]), "Disc 1 reverse");
+        assert_eq!(caption(&assets[5]), "Disc 1 cover");
         assert_eq!(caption(&assets[8]), "Front cover");
         assert_eq!(caption(&assets[10]), "inside");
     }

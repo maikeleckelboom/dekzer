@@ -15,15 +15,18 @@ pub use observation::{
     WorkloadsObservation,
 };
 mod pcm;
+mod pressure;
+pub use pressure::{Pressure, PressureHold};
 mod previews;
 pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
 mod requests;
+pub mod schema;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Scope, Submission};
+mod center_residual;
 mod spectral;
 mod spectral_summary;
-mod stems;
 mod storage;
 mod store;
 mod target;
@@ -33,6 +36,7 @@ mod worker;
 pub use timing::worker_microseconds;
 
 use anyhow::{Context, Result, ensure};
+pub use center_residual::{CenterResidualChunk, MAX_REGION_FRAMES};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use spectral::PreviewPowers;
 pub use spectral_summary::SpectralSummary;
@@ -47,14 +51,13 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-pub use stems::{MAX_REGIONAL_FRAMES, StemChunk};
 pub use target::{BoundSource, CueSpan, Target};
 use waveform_core::{EvidencePage, evidence_codec, thumbnail::Thumbnail};
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Logical payload budget. Also enforced for partial role audio.
+    /// Logical payload budget. Also enforced for partial center/residual audio.
     pub storage_bytes: u64,
     /// Headroom left on the volume for SQLite, the OS and other applications.
     pub free_space_reserve_bytes: u64,
@@ -87,7 +90,7 @@ pub const STORAGE_EXHAUSTED: &str = "Analysis storage budget exhausted";
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestId(pub i64);
 pub struct Member {
-    pub recording: i64,
+    pub track: i64,
     pub target: Target,
 }
 #[derive(Default, Debug, serde::Serialize)]
@@ -110,7 +113,7 @@ pub struct Activity {
     pub needs_reconciliation: bool,
     pub bound: bool,
     pub work_state: Option<String>,
-    pub recording: i64,
+    pub track: i64,
     pub state: String,
     pub attempt: u64,
     pub completed: u64,
@@ -241,9 +244,6 @@ impl Coordinator {
         let mut db = store::open(profile)?;
         admission::install(&mut db, membership.clone())?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
-        if limits.storage_bytes == UNLIMITED_STORAGE {
-            store::recover_legacy_storage(&db)?;
-        }
         let (paused, parallel): (bool, bool) =
             db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -343,10 +343,10 @@ impl Coordinator {
     pub fn activity(
         &self,
         id: RequestId,
-        after_recording: Option<i64>,
+        after_track: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Activity>> {
-        reader::activity(&self.inner().db(), id, after_recording, limit)
+        reader::activity(&self.inner().db(), id, after_track, limit)
     }
     pub fn control(&self, id: RequestId, control: Control) -> Result<()> {
         self.change_control(id, control, None)
@@ -511,17 +511,13 @@ impl Coordinator {
             bytes >= inner.limits.cache_bytes && bytes <= i64::MAX as u64,
             "Invalid analysis storage budget"
         );
-        let db = inner.db();
+        // The store lock orders concurrent compare-and-set changes.
+        let _serialized = inner.db();
         let before = self.storage_budget();
         ensure!(
             expected.is_none_or(|value| before == value),
             "The analysis storage limit changed."
         );
-        if bytes > before {
-            // Repair legacy denial accounting before publishing the profile preference.
-            // Retried reservations still enforce the active limit if saving fails.
-            store::recover_legacy_storage(&db)?;
-        }
         persist(before)?;
         inner.storage_bytes.store(bytes, Ordering::Release);
         inner.notify();
@@ -628,7 +624,7 @@ impl Coordinator {
             );
             let job = store::job(&tx, target, output)?;
             tx.execute(
-                "INSERT INTO leases(job,product,interactive,catalog,recording) VALUES(?,?,?,?,?)",
+                "INSERT INTO leases(job,product,interactive,catalog,track) VALUES(?,?,?,?,?)",
                 params![job, output as i64, interactive, track.catalog, track.track],
             )?;
             inserted.push((job, tx.last_insert_rowid(), target.clone()));
@@ -674,7 +670,7 @@ impl Coordinator {
             spectral::powers(&target.spec, data)
         })
     }
-    /// Duration-weighted mean powers derived from this recording interval's compact preview.
+    /// Duration-weighted mean powers derived from this Track interval's compact preview.
     pub fn spectral_summary(&self, target: &Target) -> Result<Option<SpectralSummary>> {
         self.read(target, Output::SpectralSummary, spectral_summary::decode)
     }
@@ -701,19 +697,23 @@ impl Coordinator {
         })
     }
     /// This source-rate adapter publishes a contiguous prefix of the requested region.
-    pub fn stem_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
-        let key = store::recipe_key(&target.spec, Output::RegionalStems)?;
+    pub fn center_residual_coverage(&self, target: &Target) -> Result<Option<Range<u64>>> {
+        let key = store::recipe_key(&target.spec, Output::CenterResidual)?;
         let job: Option<i64> = self
             .inner()
             .db()
             .query_row("SELECT id FROM jobs WHERE key=?", [key], |r| r.get(0))
             .optional()?;
         let Some(job) = job else { return Ok(None) };
-        let end = stems::prefix(self.inner(), job, &target.spec)?;
+        let end = center_residual::prefix(self.inner(), job, &target.spec)?;
         Ok((end > target.spec.first).then_some(target.spec.first..end))
     }
-    pub fn stem_chunk(&self, target: &Target, at: u64) -> Result<Option<StemChunk>> {
-        stems::stem_chunk(self.inner(), target, at)
+    pub fn center_residual_chunk(
+        &self,
+        target: &Target,
+        at: u64,
+    ) -> Result<Option<CenterResidualChunk>> {
+        center_residual::center_residual_chunk(self.inner(), target, at)
     }
 }
 

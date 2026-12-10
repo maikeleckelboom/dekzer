@@ -14,9 +14,12 @@ import sys
 import time
 import traceback
 
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from ui_automation import QueryError, window_query
 from ctypes import wintypes as W
+from workspace_layout import LAYOUT_VERSION
 
 
 def panel(name, identity, **state):
@@ -35,7 +38,7 @@ def profile(root, width, mode="tracks", query=""):
         children.append(tabs(panel("browser", 4, current=dict(location="Liked", mode="tracks", query=""))))
         sizes.append(1000 - width)
     center = dict(panel_name="StackPanel", children=children, info=dict(stack=dict(axis=0, sizes=sizes)))
-    return dict(layout=dict(version=3, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
+    return dict(layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1), window=dict(close_to_tray=False))
 
 
 def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None, role=None):
@@ -48,10 +51,23 @@ def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None, role=No
         if hwnd:
             try:
                 return hwnd, control_centers(hwnd, [label], min_y=min_y, min_x=min_x, role=role)[0]
-            except subprocess.CalledProcessError as exc:
+            except QueryError as exc:
                 last_error = exc
         time.sleep(0.1)
     raise RuntimeError(f"Native window did not show {label!r}") from last_error
+
+
+def wait_for_current(process, title, timeout=12):
+    """Wait for the current Track's row, or its release's. A paused current row
+    names its state after its title, unless a number column carries it."""
+    deadline = time.monotonic() + timeout
+    while True:
+        for label in (title, f"{title} · Paused"):
+            try:
+                return wait_for(process, label, timeout=0.5)
+            except RuntimeError:
+                if time.monotonic() >= deadline:
+                    raise
 
 
 def click(process, label, **bounds):
@@ -62,7 +78,7 @@ def click(process, label, **bounds):
 
 def choose_view(process, current, view, **bounds):
     """Open the toolbar's view picker, which names the current view, and choose `view`."""
-    click(process, f"View · {current}", **bounds)
+    click(process, f"View: {current}", **bounds)
     time.sleep(0.2)
     return click(process, view, **bounds)
 
@@ -85,11 +101,19 @@ def register_fixture(exe, profile, folder):
     personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
     if profile == personal or personal in profile.parents:
         raise RuntimeError("Qualification requires an isolated profile")
+    global launches
+    launches += 1
     subprocess.run([exe, "--qualify-silent", "--index-fixture", folder.resolve(strict=True)],
-                   env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile.resolve(strict=True))), check=True)
+                   env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile.resolve(strict=True))), check=True,
+                   timeout=180)
+
+
+# Player processes started by this run, which journeys report per phase.
+launches = 0
 
 
 def launch(exe, output, settings=None, *, source=None):
+    global launches
     desktop = verify_worker()
     output = output.resolve(strict=True)
     personal = (Path(os.environ["LOCALAPPDATA"]) / "Dekzer").resolve()
@@ -103,6 +127,7 @@ def launch(exe, output, settings=None, *, source=None):
         args = [exe, "--qualify-silent"]
         if source is not None:
             args.append(source)
+        launches += 1
         return subprocess.Popen(args, env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
                                 stdout=log, stderr=log)
 
@@ -148,7 +173,7 @@ def favorites_journey(exe, output):
     title = dict(field="Title", width=405, pin="None")
     favorite = dict(field="Favorite", width=96, pin="Right")
     mixed = dict(columns=[title, dict(field="Artist", width=140, pin="None"), favorite], adaptive=False)
-    pane["layouts"] = dict(version=3, disc=dict(columns=[title]), mixed=mixed, playlist=dict(columns=[title]))
+    pane["layouts"] = dict(disc=dict(columns=[title]), mixed=mixed, playlist=dict(columns=[title]))
     process = launch(exe, output, settings)
     try:
         hwnd, _ = wait_for(process, "Favorite")
@@ -164,7 +189,7 @@ def favorites_journey(exe, output):
     assert saved["layouts"]["favorites"]["columns"] == mixed["columns"][:-1]
     assert not saved["layouts"]["favorites"].get("hidden")
 
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         selected = list(db.execute("SELECT t.id, t.title FROM likes l JOIN tracks t ON t.id = l.track_id ORDER BY t.id"))
         assert len(selected) == 2, selected
         ratings = list(db.execute("SELECT track_id, stars FROM ratings"))
@@ -191,7 +216,7 @@ def favorites_journey(exe, output):
     finally:
         close(process)
 
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         assert not list(db.execute("SELECT track_id FROM likes"))
         assert list(db.execute("SELECT track_id, stars FROM ratings")) == ratings
     assert browser_states(workspace_file)[1]["layouts"]["mixed"] == mixed
@@ -199,10 +224,6 @@ def favorites_journey(exe, output):
 
 def toolbar_geometry(hwnd):
     script = r"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$ErrorActionPreference = 'Stop'
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_RESIZE_WINDOW)
 foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     foreach ($entry in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)) {
@@ -215,14 +236,7 @@ foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
     }
 }
 """
-    probe = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script],
-        env=dict(os.environ, DEKZER_RESIZE_WINDOW=str(hwnd)),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=15, text=True, capture_output=True,
-    )
-    if probe.returncode:
-        raise RuntimeError(probe.stderr.strip())
-    entries = [line.split("|") for line in probe.stdout.splitlines()]
+    entries = [line.split("|") for line in window_query(hwnd, script, timeout=15)]
     # Both browser toolbars share this row. Assign disclosures and filters
     # to the location on their left, before the next browser's location.
     locations = sorted((int(x), int(width)) for name, x, width in entries if name == "Location")
@@ -292,20 +306,20 @@ def offline_reveal(exe, output, root, saved_queue):
         close(process)
     current = browser_states(workspace)[1]["current"]
     assert current["location"] == {"Folder": str(Path(track["source"]).parent)}, current
-    assert current["bookmark"]["selected"]["Track"][1]["number"] == track["disc"]["number"], current
+    assert current["bookmark"]["selected"]["Track"][1]["number"] == track["cue"]["number"], current
 
     # Only the real directory produced by this invocation's fixture may be moved.
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         source = Path(db.execute("SELECT path FROM roots WHERE id=?", (root,)).fetchone()[0]).resolve(strict=True)
     assert source.parent == output.resolve() and source.name == "Reference Library", source
     unmounted = output / "temporarily-unmounted"
     source.rename(unmounted)
-    sheet = Path(track["disc"]["sheet"])
+    sheet = Path(track["cue"]["sheet"])
     hidden_sheet = sheet.with_suffix(".cue.offline")
     audio = Path(track["source"])
     hidden_audio = audio.with_suffix(".audio.offline")
     assert source in sheet.parents and source in audio.parents
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         generation, = db.execute("SELECT generation FROM roots WHERE id=?", (root,)).fetchone()
         try:
             process = launch(exe, output, settings)
@@ -323,7 +337,7 @@ def offline_reveal(exe, output, root, saved_queue):
                 unavailable("offline-source-notice.png")
                 click(process, "Now Playing actions")
                 click(process, "Show in Library", role="MenuItem")
-                wait_for(process, track["title"])
+                wait_for_current(process, track["title"])
 
                 # Keep the same process and its cached offline status throughout.
                 unmounted.rename(source)
@@ -346,7 +360,7 @@ def offline_reveal(exe, output, root, saved_queue):
                 close(process)
             current = browser_states(workspace)[1]["current"]
             assert current["location"] == {"Folder": str(audio.parent)}, current
-            assert current["bookmark"]["selected"]["Track"][1]["number"] == track["disc"]["number"], current
+            assert current["bookmark"]["selected"]["Track"][1]["number"] == track["cue"]["number"], current
             after = json.loads(workspace.read_text(encoding="utf-8"))["queue"]["queue"]
             assert after["entries"] == queue["entries"] and after["current"] == queue["current"]
             assert db.execute("SELECT generation FROM roots WHERE id=?", (root,)).fetchone() == (generation,)
@@ -358,7 +372,7 @@ def offline_reveal(exe, output, root, saved_queue):
 def paged_release_reveal(exe, output, root, saved_queue, expected_key):
     # A disconnected collection keeps its indexed rows without scheduling a scan.
     folder = str(output / "unmounted-fixture")
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         collection = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES(?,?,?,1)",
                                 (folder, folder.lower(), "Offline shelf fixture")).lastrowid
         for n in range(900):
@@ -366,9 +380,9 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
             path = str(Path(folder) / (name + ".wav"))
             source = db.execute("INSERT INTO files(path,path_key,name,kind,root_id,size,modified) VALUES(?,?,?,0,?,100,1)",
                                 (path, path.lower(), name, collection)).lastrowid
-            album = db.execute("INSERT INTO albums(key,root_id,title,folder,sort_key,is_release) VALUES(?,?,?,?,?,1)",
+            album = db.execute("INSERT INTO discs(key,root_id,title,folder,sort_key,is_release) VALUES(?,?,?,?,?,1)",
                                (path, collection, name, folder, name.lower())).lastrowid
-            db.execute("""INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,
+            db.execute("""INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,
                        title_key,artist_key,album_key,search,added_at)
                        VALUES(?,0,?,?,?,?,'',?,'WAV',?,'',?,?,1)""",
                        (source, source, collection, album, name, name, name.lower(), name.lower(), name.lower()))
@@ -380,7 +394,7 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
     try:
         hwnd, _ = wait_for(process, "000 Live Set 0000")
         click(process, "Go to Playing Track")
-        wait_for(process, "Live Set")
+        wait_for_current(process, "Live Set")
         screenshot(hwnd, output / "paged-release-reveal.png")
     finally:
         close(process)
@@ -396,8 +410,8 @@ def paged_release_reveal(exe, output, root, saved_queue, expected_key):
 
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     settings = profile(root, 1000)
     browser = settings["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]
@@ -407,7 +421,7 @@ def journey(exe, test_exe, output):
     try:
         hwnd, _ = wait_for(process, "Browse Collections")
         wait_for(process, "Browse Playlists")
-        wait_for(process, "View · Tracks")
+        wait_for(process, "View: Tracks")
         screenshot(hwnd, output / "library-sidebar.png")
 
         _, sidebar = wait_for(process, "Browse Collections")
@@ -419,14 +433,14 @@ def journey(exe, test_exe, output):
         choose_view(process, "Releases", "Tree")
         click(process, "Expand Live Set")
         click(process, "Expand Live Set")
-        click(process, "Expand CD 1")
-        wait_for(process, "Collapse CD 1")
+        click(process, "Expand Disc 1")
+        wait_for(process, "Collapse Disc 1")
         time.sleep(0.25)
         screenshot(hwnd, output / "expanded-tree.png")
-        click(process, "Collapse CD 1")
-        wait_for(process, "Expand CD 1")
-        click(process, "Expand CD 1")
-        wait_for(process, "Collapse CD 1")
+        click(process, "Collapse Disc 1")
+        wait_for(process, "Expand Disc 1")
+        click(process, "Expand Disc 1")
+        wait_for(process, "Collapse Disc 1")
     finally:
         close(process)
 
@@ -440,19 +454,19 @@ def journey(exe, test_exe, output):
 
     process = launch(exe, output)
     try:
-        hwnd, _ = wait_for(process, "Collapse CD 1")
+        hwnd, _ = wait_for(process, "Collapse Disc 1")
         screenshot(hwnd, output / "restored-tree.png")
-        hwnd, disc = wait_for(process, "CD 1")
+        hwnd, disc = wait_for(process, "Disc 1")
         click_control(hwnd, disc)
         click_control(hwnd, disc)
         wait_for(process, "Track list")
         hwnd, location = wait_for(process, "Location")
         history(hwnd, location)
-        wait_for(process, "Collapse CD 1")
+        wait_for(process, "Collapse Disc 1")
         history(hwnd, location, forward=True)
         wait_for(process, "Track list")
         history(hwnd, location)
-        wait_for(process, "Collapse CD 1")
+        wait_for(process, "Collapse Disc 1")
         hwnd, chapter = wait_for(process, "Chapter 01")
         click_control(hwnd, chapter)
         click_control(hwnd, chapter)
@@ -472,21 +486,21 @@ def journey(exe, test_exe, output):
     saved_queue = json.loads((output / "workspace-v1.json").read_text(encoding="utf-8"))["queue"]
     queue = saved_queue["queue"]
     playing = queue["entries"][queue["current"]]["track"]
-    chapter = playing["disc"]
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    chapter = playing["cue"]
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         target_id, = db.execute(
             """SELECT t.id FROM tracks t JOIN files a ON a.id = t.anchor
                JOIN files s ON s.id = t.source WHERE a.path_key = ? AND s.path_key = ?
-               AND t.part = ? AND t.first_tick = ? AND t.last_tick IS ? AND t.present""",
+               AND t.part = ? AND t.start_tick = ? AND t.end_tick IS ? AND t.present""",
             (os.path.normpath(chapter["sheet"]).lower(), os.path.normpath(playing["source"]).lower(),
-             chapter["number"], chapter["start"], chapter.get("end")),
+             chapter["number"], chapter["start_tick"], chapter.get("end_tick")),
         ).fetchone()
     tree = profile(root, 1000, "tree", "hide all recordings")
     tree["queue"] = saved_queue
     process = launch(exe, output, tree)
     try:
         hwnd = click(process, "Go to Playing Track")
-        wait_for(process, playing["title"])
+        wait_for_current(process, playing["title"])
         screenshot(hwnd, output / "reveal-tree.png")
     finally:
         close(process)
@@ -499,20 +513,20 @@ def journey(exe, test_exe, output):
     assert after["entries"] == queue["entries"] and after["current"] == queue["current"]
 
     for name, width, label, query in [
-        ("wide", 760, "View · Releases", ""),
-        ("medium", 505, "View · Releases", ""),
-        ("narrow", 375, "View · Releases", ""),
-        ("filtered-narrow", 418, "View · Releases", "Chapter 02"),
+        ("wide", 760, "View: Releases", ""),
+        ("medium", 505, "View: Releases", ""),
+        ("narrow", 375, "View: Releases", ""),
+        ("filtered-narrow", 418, "View: Releases", "Chapter 02"),
         ("extreme", 240, "Panel menu", "Chapter 02"),
     ]:
-        process = launch(exe, output, profile(root, width, "albums", query))
+        process = launch(exe, output, profile(root, width, "releases", query))
         try:
             hwnd, _ = wait_for(process, label)
             screenshot(hwnd, output / f"toolbar-{name}.png")
         finally:
             close(process)
         saved = browser_states(output / "workspace-v1.json")
-        assert saved[1]["current"]["mode"] == "albums"
+        assert saved[1]["current"]["mode"] == "releases"
         assert saved[1]["current"]["query"] == query
         assert saved[4]["current"]["location"] == "Liked"
         assert saved[4]["current"]["mode"] == "tracks"

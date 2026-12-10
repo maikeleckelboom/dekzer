@@ -180,7 +180,7 @@ pub(crate) struct Spec {
 impl Stream {
     pub(crate) fn span(&self, span: CueSpan) -> Result<Spec> {
         let frame = |tick| {
-            media_core::frame_at_cd_tick(tick, self.rate)
+            media_core::frame_at_cue_tick(tick, self.rate)
                 .context("CD timecode exceeds the stream timeline")
         };
         let first = frame(span.start)?;

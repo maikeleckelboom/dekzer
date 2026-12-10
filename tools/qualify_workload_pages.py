@@ -36,9 +36,9 @@ def journey(exe, output):
     finally:
         close(app)
 
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         catalog, = db.execute("SELECT instance FROM catalog_identity WHERE id=1").fetchone()
-    analysis = output / "analysis.sqlite3"
+    analysis = output / "dekzer-analysis.sqlite3"
     # Seed only the stopped disposable profile. The player rebuilds the observation
     # indexes from these requests on open. All subsequent changes go through its UI.
     with sqlite3.connect(analysis) as db:

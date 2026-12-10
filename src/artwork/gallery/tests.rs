@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::index_root;
+use library_core::store::index_root;
 use std::{fs, io::Cursor};
 
 fn png(color: u8) -> Vec<u8> {
@@ -21,7 +21,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     for number in 1..=2 {
         let disc = edition.join(format!("CD{number}"));
         fs::create_dir(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100);
         fs::write(
             disc.join("disc.cue"),
             format!(
@@ -40,7 +40,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         temp.path().join("artwork-conventions.json"),
         serde_json::to_vec(&serde_json::json!([{"folder":edition,"front_stems":["Sleeve"]}]))?,
     )?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let color = |plan: Plan| {
         plan.candidates(None).find_map(|source| {
@@ -52,22 +52,26 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
             )
         })
     };
-    let direct = std::sync::Arc::new(crate::cue::read(&edition.join("CD1/disc.cue"))?.remove(0));
+    let direct =
+        std::sync::Arc::new(library_core::cue::read(&edition.join("CD1/disc.cue"))?.remove(0));
     let (plan, _) =
         playing_plan(&direct, Some(&db), &|| true).context("Direct track cover plan")?;
     assert_eq!(color(plan), Some(60));
 
-    // Adding a file through a playlist gives it a track and album ID without
-    // registering it. The album, playlist and player still use its CUE folder.
+    // Adding a file through a playlist gives it a track and disc ID without
+    // registering it. The disc, playlist and player still use its CUE folder.
     let ids = store.resolve(std::slice::from_ref(&direct))?;
     let playlist = store.create_playlist("Set", &ids)?;
     let entry = store.entries(playlist)?[0].0;
     let row = store
-        .rows(crate::store::Scope::Playlist(playlist), &[entry])?
+        .rows(
+            library_core::store::Scope::Playlist(playlist),
+            &[entry.get()],
+        )?
         .remove(0);
     assert_eq!(row.track.library_id, Some(ids[0]));
     assert!(row.root.is_none());
-    let member = row.album.context("Detached album ID")?;
+    let member = row.disc.context("Detached disc ID")?;
     assert_eq!(
         color(album_plan(&store, &db, member, View::Disc, 0, &|| true)?),
         Some(60)
@@ -77,12 +81,12 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
         .remove(0)
         .1
         .remove(0);
-    assert_eq!(candidate.album, Some(member));
+    assert_eq!(candidate.disc, Some(member));
     assert_eq!(
         color(album_plan(
             &store,
             &db,
-            candidate.album.unwrap(),
+            candidate.disc.unwrap(),
             View::Release,
             0,
             &|| true
@@ -95,7 +99,7 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
 
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let second = store.release_discs(first)?[1];
     let cover = |member, view| color(album_plan(&store, &db, member, view, 0, &|| true).unwrap());
     assert_eq!(cover(second, View::Release), Some(30));
@@ -143,26 +147,26 @@ fn cover_resolution_shares_conventions_and_keeps_owner_precedence() -> Result<()
     assert_eq!(cover(first, View::Disc), Some(90));
     assert_eq!(cover(second, View::Disc), Some(120));
 
-    let first_track = store.disc_keys(crate::store::Scope::Album(first))?[0];
-    let second_track = store.disc_keys(crate::store::Scope::Album(second))?[0];
+    let first_track = store.disc_keys(library_core::store::Scope::Disc(first))?[0];
+    let second_track = store.disc_keys(library_core::store::Scope::Disc(second))?[0];
     let mut stale = store
-        .rows(crate::store::Scope::Album(second), &[second_track])?
+        .rows(library_core::store::Scope::Disc(second), &[second_track])?
         .remove(0)
         .track
         .as_ref()
         .clone();
     assert_eq!(
-        store.find(&crate::store::Locator::of(&stale))?,
-        Some(second_track)
+        store.find(&library_core::store::Locator::of(&stale))?,
+        Some(library_core::store::TrackId::from_key(second_track))
     );
     // The physical locator has another valid track. It cannot redirect an
     // already assigned ID or supply embedded art for a missing ID.
-    stale.library_id = Some(first_track);
+    stale.library_id = Some(library_core::store::TrackId::from_key(first_track));
     let (plan, source) =
         playing_plan(&stale, Some(&db), &|| true).context("Current track by ID")?;
     assert_eq!(source, edition.join("CD1/disc.wav"));
     assert_eq!(color(plan), Some(90));
-    stale.library_id = Some(i64::MAX);
+    stale.library_id = Some(library_core::store::TrackId::from_key(i64::MAX));
     assert!(playing_plan(&stale, Some(&db), &|| true).is_none());
     fs::write(edition.join(&disc_label), png(180))?;
     assert_eq!(cover(first, View::Disc), Some(120));
@@ -182,7 +186,7 @@ fn disc_labels_follow_verified_role_corrections() -> Result<()> {
     for number in 1..=2 {
         let disc = edition.join(format!("CD{number}"));
         fs::create_dir(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100);
         fs::write(
             disc.join("disc.cue"),
             format!(
@@ -198,11 +202,11 @@ TRACK 01 AUDIO
     let picture = Path::new("CD1").join("Picture.png");
     fs::write(edition.join(&printed), png(70))?;
     fs::write(edition.join(&picture), png(150))?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let label = || -> Result<Option<u8>> {
         let plan = album_plan(&store, &db, first, View::Disc, 0, &|| true)?;
         Ok(plan.label.and_then(|source| {
@@ -249,7 +253,7 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     let temp = tempfile::tempdir()?;
     let album = temp.path().join("Album");
     fs::create_dir(&album)?;
-    crate::audio::tests::fixture(&album.join("disc.wav"), 44100, 44100);
+    media_core::fixtures::stereo_wav(&album.join("disc.wav"), 44100, 44100);
     fs::write(
         album.join("disc.cue"),
         "TITLE \"Volume\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n",
@@ -259,11 +263,11 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     let b = Path::new("booklet page 2 3.png");
     fs::write(album.join(a), &scan)?;
     fs::write(album.join(b), &scan)?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&album)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let member = store.albums(Some(root), "")?[0].id;
+    let member = store.discs(Some(root), "")?[0].id;
     let open = |kind| Gallery::open(&db, member, kind, &|| true);
     let mut gallery = open(OwnerKind::Release)?;
     let paths = |g: &Gallery| {
@@ -347,18 +351,18 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
         panic!("Expected a cover pin")
     };
     assert_eq!(pin.location, Path::new(b));
-    let mut cache = crate::cache::Cache::open(&db.with_file_name("Cache"))?;
+    let mut cache = library_core::cache::Cache::open(&db.with_file_name("Cache"))?;
     assert!(cover.render(128, &|| true, Some(&mut cache)).is_some());
     let disc = open(OwnerKind::Disc)?;
     assert!(disc.assets.iter().all(|asset| asset.edit.is_none()));
-    cover_edit.apply(crate::editing::Direction::Undo)?;
+    cover_edit.apply(library_core::store::Direction::Undo)?;
     assert!(
         !open(OwnerKind::Release)?
             .assets
             .iter()
             .any(|a| a.edit.as_ref().is_some_and(|e| e.is_cover))
     );
-    cover_edit.apply(crate::editing::Direction::Redo)?;
+    cover_edit.apply(library_core::store::Direction::Redo)?;
     assert!(
         cover.render(128, &|| true, Some(&mut cache)).is_none(),
         "replay invalidated the old publication"
@@ -376,7 +380,9 @@ fn verified_booklet_sequence_is_per_owner_and_recoverable_after_a_replacement() 
     };
     fs::write(album.join(b), png(220))?;
     assert!(
-        cover_edit.apply(crate::editing::Direction::Undo).is_err(),
+        cover_edit
+            .apply(library_core::store::Direction::Undo)
+            .is_err(),
         "reversing a cover still needs its restored role and order to match the verified image"
     );
     let replaced = open(OwnerKind::Release)?;
@@ -403,12 +409,12 @@ fn read_only_booklet_release() -> Result<()> {
     let edition =
         PathBuf::from(std::env::var_os("DEKZER_BOOKLET_RELEASE").context("Missing release path")?);
     let temp = tempfile::tempdir()?;
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&edition)?;
     let scan = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let albums = store.albums(Some(root), "")?;
-    let member = albums.first().context("No indexed disc")?.id;
+    let rows = store.discs(Some(root), "")?;
+    let member = rows.first().context("No indexed disc")?.id;
     let gallery = Gallery::open(&db, member, OwnerKind::Release, &|| true)?;
     let disc = Gallery::open(&db, member, OwnerKind::Disc, &|| true)?;
     assert!(gallery.booklet.iter().any(
@@ -440,7 +446,7 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
     for n in 1..=2 {
         let disc = release.join(format!("CD{n}"));
         fs::create_dir_all(&disc)?;
-        crate::audio::tests::fixture(&disc.join("disc.wav"), 44100, 44100 + n);
+        media_core::fixtures::stereo_wav(&disc.join("disc.wav"), 44100, 44100 + n);
         fs::write(
             disc.join("disc.cue"),
             format!(
@@ -449,11 +455,11 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
         )?;
         fs::write(disc.join("back.png"), png(n as u8))?;
     }
-    let db = temp.path().join("library.sqlite3");
+    let db = temp.path().join(library_core::schema::FILE_NAME);
     let mut store = Store::open(&db)?;
     let root = store.add_root(&release)?;
     index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-    let first = store.albums(Some(root), "")?[0].id;
+    let first = store.discs(Some(root), "")?[0].id;
     let full = Gallery::open(&db, first, OwnerKind::Release, &|| true)?;
     let disc = Gallery::open(&db, first, OwnerKind::Disc, &|| true)?;
     let outside = full
@@ -489,8 +495,9 @@ fn owner_edits_reproject_hidden_disc_occurrences_without_rescanning_directories(
 
 #[test]
 fn a_folder_release_shows_its_artwork_without_a_catalog_owner() -> Result<()> {
-    use crate::artwork::delivery::{ImageDelivery, ImageView, Size};
-    use crate::store::artwork_edits::Change;
+    use crate::artwork::delivery::{ImageDelivery, ImageView};
+    use artwork_image::Size;
+    use library_core::store::artwork_edits::Change;
     let temp = tempfile::tempdir()?;
     let edition = temp.path().join("Edition");
     let covers = edition.join("Covers");
@@ -517,7 +524,7 @@ fn a_folder_release_shows_its_artwork_without_a_catalog_owner() -> Result<()> {
     let page = Path::new("Covers").join("Booklet page 1-2.png");
     let digest = gallery.edit_digest(&page, &|| true)?;
     // Nothing a folder release shows can be saved without adding it.
-    let binding = crate::store::artwork_edits::Binding {
+    let binding = library_core::store::artwork_edits::Binding {
         catalog: String::new(),
         owner: 0,
         kind: OwnerKind::Release,

@@ -1,7 +1,11 @@
+#[path = "lifecycle/center_residual_retention.rs"]
+mod center_residual_retention;
 #[path = "lifecycle/dependencies.rs"]
 mod dependencies;
-#[path = "lifecycle/regional_retention.rs"]
-mod regional_retention;
+#[path = "lifecycle/golden_products.rs"]
+mod golden_products;
+#[path = "lifecycle/preservation.rs"]
+mod preservation;
 
 use analysis_core::{
     ArtifactState, BoundSource, CatalogPreview, Control, Coordinator, CueSpan, Limits, Member,
@@ -12,7 +16,7 @@ use rusqlite::Connection;
 use std::{
     fs::{self, File},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -38,7 +42,7 @@ fn submit(c: &Coordinator, token: &str, r: i64, t: &Target, o: Output) -> Result
         token,
         CATALOG,
         [Member {
-            recording: r,
+            track: r,
             target: t.clone(),
         }],
         o,
@@ -164,7 +168,7 @@ fn promoted_request_admits_its_missing_input_before_ordinary_backlog() -> Result
     for id in ids {
         wait(&c, id, |s| s.fulfilled == 1)?;
     }
-    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     let first: i64 = db.query_row("SELECT job FROM artifacts ORDER BY id LIMIT 1", [], |r| {
         r.get(0)
     })?;
@@ -190,8 +194,8 @@ fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()
     c.set_pressure(true);
     let id = submit(&c, "playlist-1", 7, &target, Output::SpectralPreview)?;
     let members = || {
-        [7, 7, 9].map(|recording| Member {
-            recording,
+        [7, 7, 9].map(|track| Member {
+            track,
             target: target.clone(),
         })
     };
@@ -389,7 +393,7 @@ fn chapter_shared_decode_matches_independent_stereo_measurement() -> Result<()> 
     let c = Coordinator::open(&d.path().join("profile"), Limits::default())?;
     c.set_pressure(true);
     let members = targets.iter().enumerate().map(|(i, target)| Member {
-        recording: i as i64,
+        track: i as i64,
         target: target.clone(),
     });
     let id = c.submit("release", CATALOG, members, Output::WaveformOverview)?;
@@ -531,7 +535,7 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
     c.control(id, Control::Retry)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     drop(c);
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     db.execute("UPDATE artifacts SET data=zeroblob(length(data))", [])?;
     drop(db);
     let c = Coordinator::open(&profile, Default::default())?;
@@ -555,10 +559,10 @@ fn rejected_publication_preserves_requests_and_corrupt_payload_is_withdrawn() ->
 }
 
 #[test]
-fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
+fn center_residual_exposes_committed_chunks_and_resumes_after_partial_storage_failure() -> Result<()>
 {
     let d = tempfile::tempdir()?;
-    let path = d.path().join("stems.au");
+    let path = d.path().join("center_residual.au");
     audio(&path, 65000, 1)?;
     let target = BoundSource::open(&path, None)?.frames(16000, 38221)?;
     let profile = d.path().join("profile");
@@ -570,24 +574,30 @@ fn regional_model_exposes_committed_chunks_and_resumes_after_partial_storage_fai
             ..Limits::default()
         },
     )?;
-    let id = submit(&c, "region", 3, &target, Output::RegionalStems)?;
+    let id = submit(&c, "region", 3, &target, Output::CenterResidual)?;
     wait(&c, id, |s| s.failed == 1)?;
     let observed = c.observe_request(CATALOG, id, None)?;
     assert_eq!(observed.data.members[0].artifact, ArtifactState::Partial);
     assert_eq!(observed.data.members[0].activity.state, "failed");
     assert!(!observed.data.members[0].activity.available);
-    assert_eq!(c.stem_coverage(&target)?, Some(16000..16384));
-    let before = c.stem_chunk(&target, 16000)?.unwrap().samples;
-    assert!(c.stem_chunk(&target, 16384)?.is_none());
+    assert_eq!(c.center_residual_coverage(&target)?, Some(16000..16384));
+    let before = c.center_residual_chunk(&target, 16000)?.unwrap().samples;
+    assert!(c.center_residual_chunk(&target, 16384)?.is_none());
     assert!(c.activity(id, None, 1)?[0].completed > 1);
     drop(c);
     let c = Coordinator::open(&profile, Default::default())?;
     c.control(id, Control::Retry)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
-    assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
-    assert_eq!(before, c.stem_chunk(&target, 16000)?.unwrap().samples);
+    assert_eq!(
+        c.center_residual_coverage(&target)?,
+        Some(target.interval())
+    );
+    assert_eq!(
+        before,
+        c.center_residual_chunk(&target, 16000)?.unwrap().samples
+    );
     let mut at = 16000;
-    while let Some(chunk) = c.stem_chunk(&target, at)? {
+    while let Some(chunk) = c.center_residual_chunk(&target, at)? {
         assert_eq!(chunk.frames.start, at);
         for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
             for (stride, residual) in [(23, l), (317, r)] {
@@ -650,7 +660,7 @@ fn active_shared_pass_releases_revoked_interval_and_finishes_its_sibling() -> Re
         &source.frames(u64::from(end) - 8000, u64::from(end))?,
         Output::WaveformOverview,
     )?;
-    let db = Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     let first_job: i64 =
         db.query_row("SELECT job FROM members WHERE request=?", [long.0], |r| {
             r.get(0)
@@ -701,7 +711,7 @@ fn short_visible_work_finishes_while_a_longer_decode_keeps_its_attempt() -> Resu
     // Publication order is durable even if the long job finishes before the
     // observer wakes. Only the short lease and the requested long job exist.
     fn short_first(profile: &Path, long: RequestId) -> Result<bool> {
-        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
         Ok(db.query_row(
             "SELECT job <> (SELECT job FROM members WHERE request=?) FROM artifacts ORDER BY id LIMIT 1",
             [long.0], |row| row.get(0),
@@ -754,7 +764,7 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
     let full = submit(&c, "full", 1, &target, Output::WaveformOverview)?;
     drop(c);
     // Simulate process death after claiming and a fault in the second insert.
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     db.execute(
         "UPDATE jobs SET state='running',attempt=4,completed=177",
         [],
@@ -770,7 +780,7 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
     assert_eq!(c.status(compact)?.failed, 1);
     assert!(c.preview(&target)?.is_none() && c.overview(&target)?.is_none());
     drop(c);
-    Connection::open(profile.join("analysis.sqlite3"))?
+    Connection::open(profile.join(analysis_core::schema::FILE_NAME))?
         .execute_batch("DROP TRIGGER fail_second")?;
     let c = Coordinator::open(&profile, Default::default())?;
     c.control(full, Control::Retry)?;
@@ -780,7 +790,8 @@ fn interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product
 }
 
 #[test]
-fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -> Result<()> {
+fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_center_residual_resume() -> Result<()>
+{
     use media_core::{MediaSource, StereoMix};
     use waveform_core::{
         Analyzer, FrameRange, SampleRate, Segment, SourceInfo, SourceKey,
@@ -788,7 +799,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         thumbnail::{Appearance, ThumbnailKey},
     };
     let dir = tempfile::tempdir()?;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"))
         .join("../media_core/tests/fixtures/edit.m4a")
         .canonicalize()?;
     let source = BoundSource::open(&path, None)?;
@@ -808,7 +819,7 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         "cue",
         CATALOG,
         targets.iter().enumerate().map(|(i, target)| Member {
-            recording: i as i64,
+            track: i as i64,
             target: target.clone(),
         }),
         Output::WaveformOverview,
@@ -834,8 +845,8 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         wait(&one, r, |s| s.fulfilled == 1)?;
         assert_eq!(one.overview(target)?.unwrap(), c.overview(target)?.unwrap());
     }
-    let regional = source.frames(16000, 35000)?;
-    let profile = dir.path().join("stem region");
+    let region = source.frames(16000, 35000)?;
+    let profile = dir.path().join("center residual region");
     let limited = Coordinator::open(
         &profile,
         Limits {
@@ -844,14 +855,20 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
             ..Default::default()
         },
     )?;
-    let id = submit(&limited, "stem", 1, &regional, Output::RegionalStems)?;
+    let id = submit(
+        &limited,
+        "center-residual",
+        1,
+        &region,
+        Output::CenterResidual,
+    )?;
     wait(&limited, id, |s| s.failed == 1)?;
     drop(limited);
     let resumed = Coordinator::open(&profile, Limits::default())?;
     resumed.control(id, Control::Retry)?;
     wait(&resumed, id, |s| s.fulfilled == 1)?;
-    let mut pos = regional.interval().start;
-    while let Some(chunk) = resumed.stem_chunk(&regional, pos)? {
+    let mut pos = region.interval().start;
+    while let Some(chunk) = resumed.center_residual_chunk(&region, pos)? {
         for (frame, [center, l, r]) in chunk.frames.clone().zip(chunk.samples) {
             let expected = pcm[frame as usize];
             assert!(
@@ -860,36 +877,39 @@ fn lossy_chapters_use_sequential_pcm_across_batches_gaps_and_regional_resume() -
         }
         pos = chunk.frames.end;
     }
-    assert_eq!(pos, regional.interval().end);
+    assert_eq!(pos, region.interval().end);
     Ok(())
 }
 
 #[test]
-fn missing_or_damaged_middle_stem_chunk_withdraws_coverage_and_repairs() -> Result<()> {
+fn missing_or_damaged_middle_center_residual_chunk_withdraws_coverage_and_repairs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("disc.au");
     audio(&path, 40000, 5)?;
     let target = BoundSource::open(&path, None)?.frames(16000, 34000)?;
     let profile = dir.path().join("profile");
     let c = Coordinator::open(&profile, Default::default())?;
-    let id = submit(&c, "stems", 1, &target, Output::RegionalStems)?;
+    let id = submit(&c, "center_residual", 1, &target, Output::CenterResidual)?;
     wait(&c, id, |s| s.fulfilled == 1)?;
     drop(c);
     for fault in [
-        "DELETE FROM stem_chunks WHERE first=20480",
-        "UPDATE stem_chunks SET data=zeroblob(length(data)) WHERE first=20480",
+        "DELETE FROM center_residual_chunks WHERE first=20480",
+        "UPDATE center_residual_chunks SET data=zeroblob(length(data)) WHERE first=20480",
     ] {
-        let db = Connection::open(profile.join("analysis.sqlite3"))?;
+        let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
         db.execute(fault, [])?;
         drop(db);
         let c = Coordinator::open(&profile, Default::default())?;
         c.set_pressure(true);
-        assert_eq!(c.stem_coverage(&target)?, Some(16000..20480));
-        assert!(c.stem_chunk(&target, 24576)?.is_none());
+        assert_eq!(c.center_residual_coverage(&target)?, Some(16000..20480));
+        assert!(c.center_residual_chunk(&target, 24576)?.is_none());
         assert_eq!(c.status(id)?.fulfilled, 0);
         c.set_pressure(false);
         wait(&c, id, |s| s.fulfilled == 1)?;
-        assert_eq!(c.stem_coverage(&target)?, Some(target.interval()));
+        assert_eq!(
+            c.center_residual_coverage(&target)?,
+            Some(target.interval())
+        );
     }
     Ok(())
 }
@@ -910,9 +930,9 @@ fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable(
         scope.clone(),
         Output::SpectralPreview,
     )?;
-    let member = |recording| {
+    let member = |track| {
         M::Bound(Member {
-            recording,
+            track,
             target: t.clone(),
         })
     };
@@ -943,11 +963,11 @@ fn incomplete_scope_is_fenced_across_restart_and_sealed_membership_is_immutable(
         &[
             member(1),
             M::Unavailable {
-                recording: 2,
+                track: 2,
                 detail: "Disconnected volume".into(),
             },
             M::Outdated {
-                recording: 3,
+                track: 3,
                 detail: "Sheet changed".into(),
             },
         ],
@@ -1006,15 +1026,15 @@ fn large_snapshot_pages_are_inert_until_sealed_and_counts_do_not_double_book_wor
     for page in 0..8 {
         let entries = (0..MEMBER_PAGE)
             .map(|row| {
-                let recording = (page * MEMBER_PAGE + row) as i64;
+                let track = (page * MEMBER_PAGE + row) as i64;
                 if row % 2 == 0 {
                     M::Bound(Member {
-                        recording,
+                        track,
                         target: t.clone(),
                     })
                 } else {
                     M::Unavailable {
-                        recording,
+                        track,
                         detail: "Offline".into(),
                     }
                 }
@@ -1089,13 +1109,13 @@ fn workload_counters_follow_binding_execution_reuse_and_release() -> Result<()> 
             .enumerate()
             .map(|(n, t)| {
                 M::Bound(Member {
-                    recording: n as i64 + 1,
+                    track: n as i64 + 1,
                     target: t.clone(),
                 })
             })
             .collect::<Vec<_>>();
         members.push(M::Unavailable {
-            recording: 9,
+            track: 9,
             detail: "Disconnected volume".into(),
         });
         c.append_page(library, &members)
@@ -1281,7 +1301,7 @@ fn workload_pages_keep_totals_and_follow_the_inspected_request() -> Result<()> {
 fn parallel_preference_replay_checks_the_committed_value() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let c = Coordinator::open(dir.path(), Limits::default())?;
-    let db = rusqlite::Connection::open(dir.path().join("analysis.sqlite3"))?;
+    let db = rusqlite::Connection::open(dir.path().join(analysis_core::schema::FILE_NAME))?;
     db.execute("UPDATE execution_policy SET parallel=1", [])?;
     assert!(c.change_parallel(Some(false), false).is_err());
     assert!(c.change_parallel(Some(true), false)?);
@@ -1391,12 +1411,12 @@ fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Resu
             .map(|n| {
                 Ok(if n % 10 == 0 {
                     M::Unavailable {
-                        recording: n as i64,
+                        track: n as i64,
                         detail: "Offline".into(),
                     }
                 } else {
                     M::Bound(Member {
-                        recording: n as i64,
+                        track: n as i64,
                         target: source.frames(n as u64, n as u64 + 100)?,
                     })
                 })
@@ -1421,8 +1441,26 @@ fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Resu
     let problems = c.observe_problems(library.id, None)?.data.0;
     let problem_page = start.elapsed();
     assert_eq!(problems.len(), analysis_core::REQUEST_OBSERVATION_PAGE);
+    drop(c);
+    // Reopening recovers interrupted work and installs the observation
+    // objects before the first request can be shown. The fastest of three
+    // reopens is the least disturbed by other work on the machine.
+    let mut reopen = Duration::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let reopened = Coordinator::open(&d.path().join("profile"), Default::default())?;
+        reopen = reopen.min(start.elapsed());
+        drop(reopened);
+    }
+    let bytes = std::fs::metadata(
+        d.path()
+            .join("profile")
+            .join(analysis_core::schema::FILE_NAME),
+    )?
+    .len();
     eprintln!(
-        "binding {tracks} tracks: {binding:?}; slowest workload observation: {slowest:?}; problem page: {problem_page:?}"
+        "binding {tracks} tracks: {binding:?}; slowest workload observation: {slowest:?}; problem page: {problem_page:?}; reopen: {reopen:?}; store {:.1} MiB",
+        bytes as f64 / 1048576.
     );
     ensure!(slowest < Duration::from_millis(50), "{slowest:?}");
     Ok(())

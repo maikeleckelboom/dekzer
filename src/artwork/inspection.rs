@@ -1,14 +1,12 @@
 //! Worker-facing inspection and edit entry points. Enumerating an edition reads
 //! names. Verifying one occurrence opens that file and returns its exact digest.
 use super::inventory::{direct_release, indexed_scope};
-use crate::{
-    release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope},
-    store::{
-        AlbumId, Store,
-        artwork_edits::{Binding, Edit, EditRequest, OwnerKind, hex},
-    },
-};
+use crate::release::artwork::{self, Budget, Conventions, FolderRule, Manifest, Scope};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::{
+    DiscId, Store,
+    artwork_edits::{Binding, Edit, EditRequest, OwnerKind, hex},
+};
 use media_core::VerifiedSource;
 use serde::Serialize;
 use std::{
@@ -121,7 +119,7 @@ pub(crate) struct Report {
     pub discovery_notices: Vec<String>,
     pub manifest: Manifest,
     pub owners: Vec<OwnerEdits>,
-    pub picture_sources: crate::store::PictureSources,
+    pub picture_sources: library_core::store::PictureSources,
     pub verified_sha256: Option<String>,
 }
 pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report> {
@@ -140,22 +138,25 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
         picture_sources = direct.picture_sources;
         (
             direct.scope,
-            crate::profile::location().map(|p| p.with_file_name("artwork-conventions.json")),
+            crate::platform::profile::directory().map(|p| p.join("artwork-conventions.json")),
         )
     } else if mode == "catalog" {
         let member = disc_id(args.next())?;
         let store = Store::open_inventory_reader(&path)?;
-        let snapshot = store.artwork_snapshot()?;
-        let scope = indexed_scope(&store, member)?;
-        for kind in [OwnerKind::Release, OwnerKind::Disc] {
-            let binding = store.artwork_binding(member, kind)?;
-            owners.push(OwnerEdits {
-                edits: store.artwork_edits(&binding)?,
-                binding,
-            });
-        }
-        picture_sources = store.picture_sources(member)?;
-        snapshot.commit()?;
+        let (scope, sources) = store.snapshot(|store| {
+            for kind in [OwnerKind::Release, OwnerKind::Disc] {
+                let binding = store.artwork_binding(member, kind)?;
+                owners.push(OwnerEdits {
+                    edits: store.artwork_edits(&binding)?,
+                    binding,
+                });
+            }
+            Ok((
+                indexed_scope(store, member)?,
+                store.picture_sources(member)?,
+            ))
+        })?;
+        picture_sources = sources;
         (scope, Some(path.with_file_name("artwork-conventions.json")))
     } else {
         bail!("Expected folder or catalog")
@@ -182,7 +183,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<Report
     })
 }
 
-pub(super) fn disc_id(value: Option<OsString>) -> Result<AlbumId> {
+pub(super) fn disc_id(value: Option<OsString>) -> Result<DiscId> {
     value
         .context("Expected a catalog disc ID")?
         .into_string()
@@ -212,7 +213,7 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     }
     let mut gallery = super::gallery::Gallery::open(&db, member, request.binding.kind, &|| true)?;
     if let Some((path, _)) = request.change.location()
-        && let Some(locator) = super::picture::PictureLocator::parse(path)?
+        && let Some(locator) = library_core::store::PictureLocator::parse(path)?
         && gallery
             .picture_sources
             .files
@@ -226,8 +227,8 @@ pub(crate) fn edit(args: impl IntoIterator<Item = OsString>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::picture::VerifiedImage;
-    use crate::store::{
+    use library_core::store::VerifiedImage;
+    use library_core::store::{
         artwork_edits::{Change, OwnerKind},
         index_root,
     };
@@ -266,13 +267,13 @@ mod tests {
         fs::write(folder.join("disc.wav"), "fixture").unwrap();
         let file = folder.join("album-proof.png");
         fs::write(&file, image_bytes(20)).unwrap();
-        let db = temp.path().join("library.sqlite3");
+        let db = temp.path().join(library_core::schema::FILE_NAME);
         let mut store = Store::open(&db).unwrap();
         let root = store.add_root(&folder).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let album = store.albums(Some(root), "").unwrap().remove(0).id;
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
-        let scope = indexed_scope(&store, album).unwrap();
+        let disc = store.discs(Some(root), "").unwrap().remove(0).id;
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
+        let scope = indexed_scope(&store, disc).unwrap();
         let manifest =
             artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let path = Path::new("album-proof.png");
@@ -280,7 +281,7 @@ mod tests {
         let digest = hex(source.digest());
         store
             .apply_artwork_change(
-                album,
+                disc,
                 &EditRequest {
                     binding,
                     change: Change::SetCover {
@@ -292,11 +293,11 @@ mod tests {
             )
             .unwrap();
         drop(source);
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
         let source = VerifiedImage::external(verified(&scope, &manifest, path).unwrap());
         store
             .apply_artwork_change(
-                album,
+                disc,
                 &EditRequest {
                     binding,
                     change: Change::SetRole {
@@ -314,7 +315,7 @@ mod tests {
         let plan = super::super::cover::album_plan(
             &store,
             &db,
-            album,
+            disc,
             super::super::cover::View::Release,
             0,
             &|| true,
@@ -338,7 +339,7 @@ mod tests {
         let refreshed = super::super::cover::album_plan(
             &store,
             &db,
-            album,
+            disc,
             super::super::cover::View::Release,
             1,
             &|| true,
@@ -349,7 +350,7 @@ mod tests {
                 .candidates(None)
                 .all(|cover| cover.render(128, &|| true, None).is_none())
         );
-        let binding = store.artwork_binding(album, OwnerKind::Release).unwrap();
+        let binding = store.artwork_binding(disc, OwnerKind::Release).unwrap();
         let edits = store.artwork_edits(&binding).unwrap();
         assert_eq!(edits[0].digest, digest);
         assert_eq!(edits[0].role, Some(artwork::Role::FrontCover));

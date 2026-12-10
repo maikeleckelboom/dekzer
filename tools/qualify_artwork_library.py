@@ -142,7 +142,7 @@ def journey(exe, test_exe, output):
         press(hwnd, 0x08)
         click(app, "Embedded Artwork")
         click(app, "Archive.flac")
-        click(app, "CD 1", role="Button")
+        click(app, "Disc 1", role="Button")
         def embedded_tile():
             return next((c["name"] for c in named_controls(hwnd)
                          if c["name"].startswith("Scan Archive · ") and "back cover" in c["name"].lower()), None)

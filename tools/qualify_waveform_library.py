@@ -25,7 +25,7 @@ from qualify_music_browser import register_fixture, browser_states, click, close
 from qualify_waveform import performance_counter, screen_point, wheel
 from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
 
-THUMBNAILS = Path("analysis.sqlite3")
+THUMBNAILS = Path("dekzer-analysis.sqlite3")
 
 
 def recording(path, variant, seconds=2):
@@ -65,13 +65,13 @@ def camera(player, since, accepts):
 def thumbnail_layout():
     cols = dict(columns=[dict(field=name, width=width) for name, width in
                          (("Title", 240), ("Waveform", 170), ("Artist", 140), ("Length", 80))])
-    return dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    return dict(mixed=cols, disc=cols, playlist=cols)
 
 
 def prepare(exe, profile, *scope, product="all"):
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile), DEKZER_ANALYSIS_TIMINGS="1")
     def command(*args):
-        return subprocess.run([exe, "--analysis", *args], env=env, check=True, capture_output=True, text=True)
+        return subprocess.run([exe.with_name("dekzer-cli.exe"), "analysis", *args], env=env, check=True, capture_output=True, text=True)
     receipt = command("submit", "fixture-" + product + "-" + "-".join(map(str, scope)), product, *map(str, scope))
     request = str(json.loads(receipt.stdout.splitlines()[0])["id"])
     status = json.loads(command("run", request).stdout)
@@ -122,9 +122,9 @@ def catalog(exe, test_exe, output):
     register_fixture(exe, profile, library)
     # This journey paints a grouped catalog. One prepared track per album
     # supplies visible previews without preparing hours of unrelated music.
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         examples = [row[0] for row in db.execute("""SELECT min(id) FROM tracks
-            WHERE root_id IS NOT NULL AND present GROUP BY album_id ORDER BY min(id)""")]
+            WHERE root_id IS NOT NULL AND present GROUP BY disc_id ORDER BY min(id)""")]
     prepare(exe, profile, "selection", *examples, product="preview")
     views = scenarios(root, albums, library)
     for name in ("tracks-grouped", "release-cue"):
@@ -175,7 +175,7 @@ def playlist_return(exe, test_exe, output):
     opening = output / "playlist-recording.wav"
     recording(opening, 3.2, seconds=2.5)
     seed(test_exe, profile, opening)
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         target, = db.execute("SELECT id FROM tracks WHERE title=?", (title,)).fetchone()
         neighbor, = db.execute("SELECT id FROM tracks WHERE title='First Light'").fetchone()
         playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES('Preview Return',0,0)").lastrowid
@@ -366,15 +366,15 @@ def exercise_camera(app, hwnd, player, output, report):
     restored = camera(player, start, lambda _, s: abs(s - deep[1]) < 1e-8)
     report["overview_after_slider"] = restored
     menu("Fit Overview")
-    report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_cd_deep=deep)
+    report["camera"] = dict(zoom=[first, span], pan=panned, follow=followed, full_program_deep=deep)
 
 
 def counts(profile):
-    with sqlite3.connect(profile / "analysis.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-analysis.sqlite3") as db:
         jobs, attempts = db.execute("SELECT count(*),coalesce(sum(attempt),0) FROM jobs").fetchone()
         artifacts, = db.execute("SELECT count(*) FROM artifacts").fetchone()
         requests, = db.execute("SELECT count(*) FROM requests").fetchone()
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
         tracks, registered, eligible = db.execute("""SELECT count(*), count(t.root_id),
             count(CASE WHEN t.root_id IS NOT NULL AND s.root_id IS NOT NULL AND t.present THEN 1 END)
             FROM tracks t JOIN files s ON s.id=t.source""").fetchone()

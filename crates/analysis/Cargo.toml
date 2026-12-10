@@ -1,29 +1,36 @@
 [package]
 name = "analysis-core"
 version = "0.1.0"
-edition = "2024"
-publish = false
+edition.workspace = true
+publish.workspace = true
 description = "Profile-owned musical analysis and versioned artifacts"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
 
 [features]
 qualification = []
 test-fixtures = []
 
 [dependencies]
-anyhow = "1"
-media-core = { path = "../media_core" }
-rusqlite = { version = "=0.40.2", features = ["bundled", "functions"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "=0.10.9"
-waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
+anyhow.workspace = true
+media-core.workspace = true
+rusqlite = { workspace = true, features = ["bundled", "functions"] }
+schema-migrations.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+waveform-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-analysis-core = { path = ".", features = ["test-fixtures"] }
-tempfile = "3"
+analysis-core = { workspace = true, features = ["test-fixtures"] }
+tempfile.workspace = true

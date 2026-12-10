@@ -2,6 +2,10 @@
 
 This review covers the interface refinements across the shell, tabs, sidebar, browser toolbar, menus, player and track table. The objective was a consistent visual language while keeping the flexible workspace intact. [Design specification](design-foundations.md)
 
+## Terminology
+
+Interface wording follows the [glossary](glossary.md) since the architecture refactor's naming pass. Release pages and the disc navigator say **All Discs** and **Disc 1**; CUE audio before the first index is **Pre-track audio**; the timeline names the program by what it is (**Full CD** only for CD-labeled material); spectrum styles offer **Band power**; instruments offer **Refresh rate**; analysis lists **Center / residual**. A CD label the listener authored is preserved. Older sections below record the wording they were reviewed with.
+
 ## Separators and disc navigator
 
 Owner-review branch `claude/frontend-separators-disc-nav-900770` from main `a84a146`. Two focused refinements that keep the visual identity, architecture and qualified interactions. [Design specification](design-foundations.md)
@@ -263,7 +267,7 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 
 **Decisions.**
 
-- A release and its CDs share one identity with a scope row: **All CDs**, **CD 1**, … It uses `panels::header::scope_choice`, reads the projection behind the breadcrumb's CD menu and Next CD (`Browser::disc_choices`), and opens routes through `open_breadcrumb`, so history, reveal and shelf origin are unchanged. A vertical list was tried in the column and rejected: it read as loose text rather than one control, and it pushed the CDs below a short page.
+- A release and its discs share one identity with a scope row: **All Discs**, **Disc 1**, … It uses `panels::header::scope_choice`, reads the projection behind the breadcrumb's disc menu and Next Disc (`Browser::disc_choices`), and opens routes through `open_breadcrumb`, so history, reveal and shelf origin are unchanged. A vertical list was tried in the column and rejected: it read as loose text rather than one control, and it pushed the discs below a short page.
 - The browser measures the release title and track-list width in its allocated pane (`table::release_list::side_width`). The artwork fills the column and yields to the measured text, actions and CDs on a short page (`side_art`). Narrower pages keep the stacked introduction.
 - A CD names itself in the extent line, not on a line of its own, so the identity has the same height in every scope and the artwork never jumps.
 - Compilation rows use an artist column from a 520-pixel list and two lines below it. Rows are 36 pixels; CD dividers are 48 with space above instead of a rule.
@@ -272,7 +276,7 @@ At 150% scaling, the copied Hardcore layout showed 7 pending cells on scroll ret
 
 **Open items.**
 
-- **Sub-second lead-ins.** EAC rips carry a 32-frame `INDEX 00`, listed as `Disc lead-in 0:00` on every CD. Hiding lead-ins shorter than a second from listings, while Play CD still plays them, needs a decision because it changes what rows a CD lists.
+- **Sub-second pre-track audio.** EAC rips carry a 32-frame `INDEX 00`, listed as `Pre-track audio 0:00` on every disc. Hiding pre-track audio shorter than a second from listings, while Play Disc still plays it, needs a decision because it changes what rows a disc lists.
 - **Reveal position.** **All CDs** from a CD selects its divider at the nearest edge of the view; the top would read better.
 - **Playlist pages** lead with their own header. Whether they adopt the identity column needs a decision.
 - Physical 96 and 120 DPI displays remain unverified; the divider and dock journeys were not rerun.
@@ -323,9 +327,9 @@ Checks after the player and sidebar correction, on the qualification build: `car
 
 ## Open items
 
-- A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a schema version and a conversion of existing profiles.
+- A name entered in the automatic form, such as `Cue 7`, is treated as automatic and follows the cue's number. The library schema has no separate authored-name flag; adding one needs a numbered schema migration.
 
-- The unified shell reran the dock, region and divider journeys and corrected them for the integrated headers. Its [handoff](unified-shell.md#handoff) records the results.
+- The unified shell reran the dock, region and divider journeys and corrected them for the integrated headers. Its [integration review](unified-shell.md#integration-review) records the results.
 - A track title's hover tooltip can remain above a context menu opened on the same row. The tooltip predates this work and its layering belongs to Kit.
 - Tree headings and the Releases table were addressed by the [musical hierarchy](musical-hierarchy.md) work.
 - Physical 96 and 120 DPI displays remain unverified.

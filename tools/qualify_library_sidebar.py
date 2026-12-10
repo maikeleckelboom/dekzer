@@ -8,18 +8,19 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 import traceback
 
 from capture_interface import control_rects, modified_key, press
 from capture_reference_workspaces import drag, named_controls
+from libtest import run_one
 from qualify_settings import type_text, wait
 from qualify_music_browser import right_click
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, layout_regions, profile, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from ui_automation import MissingControl
 from ctypes import wintypes as W
 
 
@@ -38,7 +39,7 @@ def present(process, label):
     try:
         control_centers(hwnd, [label])
         return True
-    except subprocess.CalledProcessError:
+    except MissingControl:
         return False
 
 
@@ -63,8 +64,8 @@ def location(output):
 
 def journey(exe, test_exe, output):
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text(encoding="ascii"))
     results = {}
     process = launch(exe, output, profile(root, 1000))

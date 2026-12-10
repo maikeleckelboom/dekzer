@@ -1,14 +1,16 @@
 //! Artwork inspection, cover presentation, and bounded image delivery.
+mod carousel;
 pub(crate) mod cover;
 pub(crate) mod delivery;
 pub(crate) mod edition;
 pub(crate) mod gallery;
-pub mod identity;
+pub(crate) mod identity;
 mod inspection;
 mod inventory;
 pub(crate) mod picture;
 mod residency;
 pub(crate) mod subject;
+pub(crate) mod viewer;
 use artwork_image as rendition;
 pub(crate) use inspection::{edit, inspect};
 
@@ -18,19 +20,18 @@ use image::{ImageFormat, ImageReader, Limits};
 use residency::Residency;
 use std::{
     fs,
-    io::{Cursor, Read},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use cover::{CoverPin, CoverQuery, PictureRole};
 
-const MAX_BYTES: usize = 12 * 1024 * 1024;
 /// Every decode of an original, for thumbnails and for images the listener
 /// chooses, shares this budget. Each decode is bounded by [`decode`]'s limits.
 pub(crate) static DECODERS: async_lock::Semaphore = async_lock::Semaphore::new(2);
 pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
-    if data.len() > MAX_BYTES {
+    if data.len() > artwork_image::MEMORY_LIMIT {
         return None;
     }
     let mut reader = ImageReader::new(Cursor::new(data))
@@ -45,7 +46,7 @@ pub(crate) fn decode(data: &[u8], edge: u32) -> Option<image::DynamicImage> {
     Some(rendition::reduce(image, edge))
 }
 fn count_thumbnail_decode() {
-    if let Some(d) = crate::diagnostics::get() {
+    if let Some(d) = diagnostics::get() {
         d.cover_original_decodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -55,28 +56,18 @@ fn png(image: image::DynamicImage) -> Option<Vec<u8>> {
     image.write_to(&mut out, ImageFormat::Png).ok()?;
     Some(out.into_inner())
 }
-pub(crate) fn file_bytes(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(bytes)
-}
-
 /// Image input for a cached UI thumbnail. Pinned owner choices use a
 /// verified occurrence. Listener-supplied identity images have their own store.
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub enum ThumbnailSource {
     File {
         path: PathBuf,
-        revision: crate::cache::Revision,
+        revision: library_core::cache::Revision,
     },
     External {
         root: PathBuf,
         location: PathBuf,
-        revision: crate::cache::Revision,
+        revision: library_core::cache::Revision,
     },
     Pinned {
         pin: Box<CoverPin>,
@@ -84,8 +75,8 @@ pub enum ThumbnailSource {
     },
     GalleryPicture {
         database: PathBuf,
-        member: crate::store::AlbumId,
-        binding: crate::store::artwork_edits::Binding,
+        member: library_core::store::DiscId,
+        binding: library_core::store::artwork_edits::Binding,
         source: PathBuf,
         location: PathBuf,
     },
@@ -98,7 +89,7 @@ pub enum ThumbnailSource {
 
 impl ThumbnailSource {
     pub fn new(path: PathBuf) -> Option<Self> {
-        let revision = crate::cache::Revision::read(&path)?;
+        let revision = library_core::cache::Revision::read(&path)?;
         Some(Self::File { path, revision })
     }
 
@@ -116,14 +107,6 @@ impl ThumbnailSource {
         }
     }
 
-    #[cfg(test)]
-    fn path(&self) -> &Path {
-        let Self::File { path, .. } = self else {
-            panic!("Expected an identity image file")
-        };
-        path
-    }
-
     pub(crate) fn scoped(root: &Path, location: &Path) -> Option<Self> {
         Self::scoped_file(root, location).map(|(source, _)| source)
     }
@@ -131,7 +114,7 @@ impl ThumbnailSource {
     fn scoped_file(root: &Path, location: &Path) -> Option<(Self, fs::File)> {
         let path = inspection::scoped_path(root, location).ok()?;
         let file = fs::File::open(path).ok()?;
-        let revision = crate::cache::Revision::from_file(&file)?;
+        let revision = library_core::cache::Revision::from_file(&file)?;
         Some((
             Self::External {
                 root: root.into(),
@@ -161,7 +144,7 @@ impl ThumbnailSource {
         &self,
         edge: u32,
         active: &dyn Fn() -> bool,
-        cache: Option<&mut crate::cache::Cache>,
+        cache: Option<&mut library_core::cache::Cache>,
     ) -> Option<image::DynamicImage> {
         if !active() {
             return None;
@@ -169,7 +152,7 @@ impl ThumbnailSource {
         match self {
             Self::File { path, revision } => {
                 let file = fs::File::open(path).ok()?;
-                if crate::cache::Revision::from_file(&file).as_ref() != Some(revision) {
+                if library_core::cache::Revision::from_file(&file).as_ref() != Some(revision) {
                     return None;
                 }
                 count_thumbnail_decode();
@@ -180,7 +163,8 @@ impl ThumbnailSource {
                     edge,
                     active,
                 )?;
-                (crate::cache::Revision::read(path).as_ref() == Some(revision)).then_some(image)
+                (library_core::cache::Revision::read(path).as_ref() == Some(revision))
+                    .then_some(image)
             }
             Self::External {
                 root,
@@ -189,11 +173,17 @@ impl ThumbnailSource {
             } => {
                 let source = inspection::open_scoped_while(root, location, active).ok()?;
                 if source.object() != revision.object
-                    || crate::cache::Revision::read(&root.join(location)).as_ref() != Some(revision)
+                    || library_core::cache::Revision::read(&root.join(location)).as_ref()
+                        != Some(revision)
                 {
                     return None;
                 }
-                picture::VerifiedImage::external(source).thumbnail(edge, active, cache)
+                picture::thumbnail(
+                    &library_core::store::VerifiedImage::external(source),
+                    edge,
+                    active,
+                    cache,
+                )
             }
             Self::Pinned { pin, .. } => pin.thumbnail(edge, active, cache),
             Self::GalleryPicture {
@@ -203,7 +193,7 @@ impl ThumbnailSource {
                 source,
                 location,
             } => {
-                let db = crate::store::Store::open_inventory_reader(database).ok()?;
+                let db = library_core::store::Store::open_inventory_reader(database).ok()?;
                 let current = || {
                     db.observed_artwork_binding(*member, binding.kind)
                         .ok()
@@ -214,12 +204,13 @@ impl ThumbnailSource {
                 if !current() {
                     return None;
                 }
-                let locator = picture::PictureLocator::parse(location).ok()??;
+                let locator = library_core::store::PictureLocator::parse(location).ok()??;
                 let image =
-                    picture::VerifiedImage::observed_picture(source, &locator, active).ok()?;
+                    library_core::store::VerifiedImage::observed_picture(source, &locator, active)
+                        .ok()?;
                 db.check_picture_source(*member, binding.kind, locator.file, image.source())
                     .ok()?;
-                let thumb = image.thumbnail(edge, active, cache)?;
+                let thumb = picture::thumbnail(&image, edge, active, cache)?;
                 (active() && current()).then_some(thumb)
             }
             Self::Embedded { path, roles, .. } => {
@@ -337,12 +328,12 @@ pub struct Thumbnail {
     edge: u32,
 }
 
-/// What a picture looks like, in a few bytes: the direction of brightness
-/// changes on a 9 by 8 grid, and its average color. The same artwork
-/// embedded in two recordings, or saved twice at different sizes or
-/// locations, gives matching prints, so a mosaic can show it once. It is
-/// computed from the thumbnail already being decoded, never by reading an
-/// original again.
+/// A perceptual image fingerprint: the direction of brightness changes on a
+/// 9 by 8 grid, and its average color. The same artwork embedded in two audio
+/// files, or saved twice at different sizes or locations, gives matching
+/// prints, so a mosaic can show it once. A match means visually similar, not
+/// identical bytes; nothing durable is keyed by it. It is computed from the
+/// thumbnail already being decoded, never by reading an original again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
     /// One bit per neighboring pair of cells: whether brightness falls
@@ -417,7 +408,7 @@ impl CoverThumbnail {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Option<Cover>> {
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_requests
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -469,17 +460,17 @@ impl Thumbnail {
         if !active() {
             return None;
         }
-        if let Some(d) = crate::diagnostics::get() {
+        if let Some(d) = diagnostics::get() {
             d.cover_loads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let _timer = crate::diagnostics::Timer::measure(|d| &d.cover_load_us);
+        let _timer = diagnostics::Timer::measure(|d| &d.cover_load_us);
         let Self { file, edge } = self;
         let mut cache = match file {
             ThumbnailSource::External { .. }
             | ThumbnailSource::Pinned { .. }
-            | ThumbnailSource::GalleryPicture { .. } => crate::profile::location()
-                .and_then(|p| crate::cache::Cache::open(&p.with_file_name("Cache")).ok()),
+            | ThumbnailSource::GalleryPicture { .. } => crate::platform::profile::directory()
+                .and_then(|p| library_core::cache::Cache::open(&p.join("Cache")).ok()),
             _ => None,
         };
         let image = file.render(edge, &active, cache.as_mut())?;
@@ -506,13 +497,16 @@ pub struct MediaInfo {
     pub cover: Option<Vec<u8>>,
 }
 
-pub async fn for_track(track: &crate::library::Track, active: impl Fn() -> bool) -> MediaInfo {
+pub async fn for_track(
+    track: &library_core::library::Track,
+    active: impl Fn() -> bool,
+) -> MediaInfo {
     let _permit = DECODERS.acquire().await;
     let mut info = MediaInfo::default();
     if !active() {
         return info;
     }
-    let database = crate::store::Store::location();
+    let database = crate::platform::profile::library_database();
     let Some((plan, source)) = cover::playing_plan(track, database.as_deref(), &active) else {
         return info;
     };
@@ -535,7 +529,7 @@ pub(crate) fn absent_cover(edge: f32, radius: f32, cx: &App) -> gpui_kit::Div {
     use gpui_kit::{
         ParentElement, Styled, assets::IconName, component::Icon, div, prelude::FluentBuilder, px,
     };
-    let m = crate::theme::materials(cx);
+    let m = crate::ui::theme::materials(cx);
     div()
         .size(px(edge))
         .flex_shrink_0()
@@ -556,6 +550,8 @@ pub(crate) fn absent_cover(edge: f32, radius: f32, cx: &App) -> gpui_kit::Div {
         })
 }
 
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,7 +644,7 @@ mod tests {
     #[test]
     fn compact_decode_rejects_corrupt_or_oversized_input() {
         assert!(decode(b"not an image", 56).is_none());
-        assert!(decode(&vec![0; MAX_BYTES + 1], 56).is_none());
+        assert!(decode(&vec![0; artwork_image::MEMORY_LIMIT + 1], 56).is_none());
         let mut bytes = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(400, 200)
             .write_to(&mut bytes, ImageFormat::Png)

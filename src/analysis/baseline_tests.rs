@@ -1,4 +1,5 @@
 use super::*;
+use library_core::testing::rusqlite;
 use std::{cell::RefCell, env, path::PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,7 +38,7 @@ fn geometry(shapes: &[Shape]) -> Geometry {
 }
 
 #[test]
-#[ignore = "headless baseline benchmark; set DEKZER_WAVE_BASELINE_SOURCE to a recording or CUE"]
+#[ignore = "headless baseline benchmark; set DEKZER_WAVE_BASELINE_SOURCE to an audio file or CUE sheet"]
 fn timeline_waveform_baseline() {
     let source = PathBuf::from(
         env::var_os("DEKZER_WAVE_BASELINE_SOURCE").expect("set DEKZER_WAVE_BASELINE_SOURCE"),
@@ -46,7 +47,7 @@ fn timeline_waveform_baseline() {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
     {
-        let mut tracks = crate::cue::read(&source).unwrap();
+        let mut tracks = library_core::cue::read(&source).unwrap();
         let count = tracks.len();
         (tracks.remove(count / 2), count)
     } else {
@@ -55,11 +56,14 @@ fn timeline_waveform_baseline() {
     let track = Arc::new(track);
     let temp = tempfile::tempdir().unwrap();
     let host = AnalysisHost::new(temp.path().to_owned());
-    let mut store = crate::store::Store::open(&temp.path().join("library.sqlite3")).unwrap();
+    let mut store =
+        library_core::store::Store::open(&temp.path().join(library_core::schema::FILE_NAME))
+            .unwrap();
     let root = store.add_root(track.source.parent().unwrap()).unwrap();
-    crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+    library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
     let coordinator = host.coordinator().unwrap();
-    let artifacts = rusqlite::Connection::open(temp.path().join("analysis.sqlite3")).unwrap();
+    let artifacts =
+        rusqlite::Connection::open(temp.path().join(analysis_core::schema::FILE_NAME)).unwrap();
     let mut cold_geometry = None;
     println!(
         "cache,segments,source_seconds,first_geometry_ms,full_overview_ms,exact_visible_ms,complete_ms,retained_bins_bytes,sqlite_pages,sqlite_bytes,geometry_digest"
@@ -77,11 +81,11 @@ fn timeline_waveform_baseline() {
         let detail_time = std::cell::Cell::new(None);
         let measure_detail = env::var_os("DEKZER_WAVE_BASELINE_DETAIL").is_some();
         let segment = &program.segments[active];
-        let surface = crate::overview::Surface {
+        let surface = crate::waveform::overview::Surface {
             role: waveform::Role::Detail,
             rate: segment.source.rate,
             playable: 0..segment.source.frames,
-            viewport: crate::overview::Viewport::centered(
+            viewport: ::waveform::Viewport::centered(
                 (segment.frames.start + segment.frames.len() / 2) as f64,
                 f64::from(segment.source.rate) * 8.,
             ),
@@ -91,7 +95,7 @@ fn timeline_waveform_baseline() {
             translucent: false,
         };
         let detail = if measure_detail {
-            crate::waveform_detail::Key::geometry(
+            crate::waveform::detail::Key::geometry(
                 &segment.source,
                 surface.playable.clone(),
                 surface.view(1920, 1).required_range(),
@@ -170,7 +174,7 @@ fn timeline_waveform_baseline() {
         println!(
             "{kind},{},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{:016x}",
             shapes.len(),
-            program.duration as f64 / crate::timeline::SECOND as f64,
+            program.duration_nanos as f64 / library_core::timeline::SECOND as f64,
             ms(first.unwrap()),
             ms(full_overview.unwrap()),
             detail_time

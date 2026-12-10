@@ -1,5 +1,5 @@
 use crate::{
-    Target, spectral, spectral_summary, stems,
+    Target, center_residual, spectral, spectral_summary,
     target::Spec,
     worker::{Execution, Job},
 };
@@ -11,7 +11,7 @@ use anyhow::{Result, ensure};
 pub enum Output {
     SpectralPreview = 1,
     WaveformOverview = 2,
-    RegionalStems = 3,
+    CenterResidual = 3,
     SpectralSummary = 4,
 }
 
@@ -19,7 +19,7 @@ pub enum Output {
 #[serde(rename_all = "snake_case")]
 pub enum EngineId {
     WaveformNative,
-    RegionalSeparator,
+    CenterResidual,
     SpectralSummary,
 }
 
@@ -58,8 +58,9 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// The engine's revision and the decoder revision it computed from.
     pub fn producer(&self) -> String {
-        (self.version)()
+        producer((self.version)(), media_core::DECODE_REVISION)
     }
 
     fn admit(&self) -> Result<()> {
@@ -80,7 +81,17 @@ impl Engine {
     }
 }
 
-pub const ENGINES: &[Engine] = &[spectral::ENGINE, stems::ENGINE, spectral_summary::ENGINE];
+/// Every producer carries the decoder revision, including the first one.
+/// Changing it therefore changes every affected recipe key.
+fn producer(revision: String, decode: u32) -> String {
+    format!("{revision}+decode{decode}")
+}
+
+pub const ENGINES: &[Engine] = &[
+    spectral::ENGINE,
+    center_residual::ENGINE,
+    spectral_summary::ENGINE,
+];
 
 /// Products offered for a whole logical track. Freeze this set at admission.
 pub const TRACK_PRODUCTS: [Output; 3] = [
@@ -117,6 +128,16 @@ impl Output {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn every_producer_names_its_decoder_revision() {
+        for engine in ENGINES {
+            let revision = (engine.version)();
+            assert_eq!(producer(revision.clone(), 1), format!("{revision}+decode1"));
+            assert_ne!(producer(revision.clone(), 2), producer(revision.clone(), 1));
+            assert_ne!(producer(revision.clone(), 2), producer(revision, 3));
+        }
+    }
 
     #[test]
     fn registered_engines_and_outputs_are_unique_and_dependencies_are_acyclic() {

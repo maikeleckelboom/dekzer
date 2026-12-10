@@ -6,17 +6,18 @@ that lists rows (the playback trace's navigation_to_rows_max_us). Only the
 second excludes the automation's own process and tree queries.
 """
 import argparse
+from contextlib import closing
 import csv
 import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import time
 import traceback
 
 from capture_interface import layout
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, launch, wait_for
 from qualify_spectrum import click_control, control_centers
@@ -24,11 +25,11 @@ from qualify_spectrum import click_control, control_centers
 CARDINALITY = 40960
 
 
-def detached_catalog(profile):
+def detached_catalog(profile, cardinality=CARDINALITY):
     # Model an indexed drive that is absent during startup. The real audio
     # played in this journey comes from the separate, online CUE fixture.
     music = profile / "Detached collection"
-    with sqlite3.connect(profile / "library.sqlite3") as db:
+    with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as db, db:
         root = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES (?,?,?,1)",
                           (str(music), str(music).lower(), music.name)).lastrowid
         db.execute("""
@@ -36,27 +37,27 @@ def detached_catalog(profile):
             INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified)
             SELECT i+100000, ?||printf('/scale-%06d.wav',i), ?||printf('/scale-%06d.wav',i),
                    printf('scale-%06d.wav',i),0,?,400,1 FROM n
-            """, (CARDINALITY, str(music), str(music).lower(), root))
+            """, (cardinality, str(music), str(music).lower(), root))
         db.execute("""
-            INSERT INTO artists(id,key,name)
+            INSERT INTO artist_credits(id,key,name)
             SELECT id,printf('aa artist %06d',id-100000),printf('AA Artist %06d',id-100000)
             FROM files WHERE root_id=?""", (root,))
         db.execute("""
-            INSERT INTO albums(id,key,root_id,title,folder,sort_key,is_release)
+            INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
             SELECT id,path,root_id,printf('AA Release %06d',id-100000),?,path,1
             FROM files WHERE root_id=?""", (str(music), root))
         db.execute("""
-            INSERT INTO tracks(anchor,part,source,root_id,album_id,title,artist,album,format,
+            INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,
                                title_key,artist_key,album_key,search,added_at)
             SELECT f.id,0,f.id,f.root_id,a.id,f.name,p.name,a.title,'WAV',f.name,p.key,
                    lower(a.title),f.path,1
-            FROM files f JOIN artists p ON p.id=f.id JOIN albums a ON a.id=f.id
+            FROM files f JOIN artist_credits p ON p.id=f.id JOIN discs a ON a.id=f.id
             WHERE f.root_id=?""", (root,))
 
 
 def journey(exe, test_exe, output):
-    subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     detached_catalog(output)
     folders = output / "Tree fixture"
     folders.mkdir()
@@ -77,8 +78,8 @@ def journey(exe, test_exe, output):
         click_control(hwnd, chapter)
         wait_for(process, "Pause")
         for actions, content in [(["Artists"], "AA Artist 000001"), (["Releases"], "AA Release 000001"),
-                                 (["Open Tree fixture"], "View · Tracks"),
-                                 (["View · Tracks", "Tree"], "Folder 00001")]:
+                                 (["Open Tree fixture"], "View: Tracks"),
+                                 (["View: Tracks", "Tree"], "Folder 00001")]:
             action = " then ".join(actions)
             # Find every control first, so the timed span starts at the click.
             points = [control_centers(hwnd, [step])[0] for step in actions[:1]]

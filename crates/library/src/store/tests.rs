@@ -1,0 +1,1744 @@
+use super::*;
+use crate::testing::store::{
+    ALBUM_A, all, chapter, collection, index, releases, six_figure_catalog, titled,
+};
+use std::fs;
+
+#[test]
+fn identities_survive_rescans_sheet_edits_and_verified_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    let first = index(&mut s, r);
+    assert_eq!((first.tracks, first.added, first.missing), (8, 8, 0));
+    let rows = all(&s, Scope::Library(Some(r)));
+    assert_eq!(rows.len(), 8);
+    let pre_track = chapter(&rows, "a.cue", 0);
+    assert_eq!(pre_track.track.cue.as_ref().unwrap().end_tick, Some(150));
+    let two = chapter(&rows, "a.cue", 2).id;
+    let x = titled(&rows, "x").id;
+    assert_ne!(pre_track.id, chapter(&rows, "a.cue", 1).id);
+
+    // Each CUE track carries its own marks and playlist entries.
+    s.set_liked(&[two], true).unwrap();
+    s.set_rating(&[two], 4).unwrap();
+    let mix = s.create_playlist("Mix", &[two, x, two]).unwrap();
+
+    let again = index(&mut s, r);
+    assert_eq!((again.added, again.missing), (0, 0));
+    let ids = |s: &Store| -> Vec<TrackId> {
+        all(s, Scope::Library(Some(r)))
+            .iter()
+            .map(|r| r.id)
+            .collect()
+    };
+    let before = ids(&s);
+
+    // Correcting a title keeps the identity.
+    fs::write(
+        root.join("Album A/a.cue"),
+        ALBUM_A.replace("\"Two\"", "\"Deux\""),
+    )
+    .unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    assert_eq!(chapter(&rows, "a.cue", 2).id, two);
+    assert_eq!(chapter(&rows, "a.cue", 2).track.title, "Deux");
+
+    // A renamed album folder keeps its sheet, image and every track.
+    fs::rename(root.join("Album A"), root.join("Album A (Remaster)")).unwrap();
+    let moved = index(&mut s, r);
+    assert_eq!((moved.relocated, moved.added, moved.missing), (2, 0, 0));
+    assert_eq!(ids(&s), before);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let two_row = chapter(&rows, "a.cue", 2);
+    assert!(two_row.available);
+    assert!(
+        two_row
+            .track
+            .source
+            .starts_with(root.join("Album A (Remaster)"))
+    );
+    let liked = all(&s, Scope::Liked);
+    assert_eq!(liked.iter().map(|r| r.id).collect::<Vec<_>>(), [two]);
+    let entries = all(&s, Scope::Playlist(mix));
+    assert_eq!(
+        entries.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [two, x, two]
+    );
+    let marks = s.marks().unwrap();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(
+        marks[0].2,
+        Mark {
+            liked: true,
+            rating: 4
+        }
+    );
+    assert_eq!(marks[0].1, Some(Locator::of(&two_row.track)));
+
+    // Untagged titles follow the filename even when the playlist identity survives.
+    fs::rename(root.join("Singles/x.mp3"), root.join("Singles/Renamed.mp3")).unwrap();
+    assert_eq!(index(&mut s, r).relocated, 1);
+    let entries = all(&s, Scope::Playlist(mix));
+    assert_eq!(entries[1].id, x);
+    assert_eq!(entries[1].track.title, "Renamed");
+}
+
+#[test]
+fn missing_files_keep_their_place_until_they_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let y = titled(&rows, "y").id;
+    let b2 = chapter(&rows, "b.cue", 2).id;
+    let list = s.create_playlist("Keep", &[y, b2]).unwrap();
+    s.set_liked(&[y], true).unwrap();
+
+    let y_path = root.join("Singles/y.flac");
+    let bytes = fs::read(&y_path).unwrap();
+    fs::remove_file(&y_path).unwrap();
+    fs::remove_file(root.join("Album B/b2.wav")).unwrap();
+
+    // A scan that stops early marks nothing missing.
+    let stopped = index_root(&mut s, r, None, &|| false, &mut |_| {});
+    assert!(is_canceled(&stopped.unwrap_err()));
+    assert!(all(&s, Scope::Playlist(list)).iter().all(|r| r.available));
+
+    let gone = index(&mut s, r);
+    assert_eq!(gone.missing, 2);
+    assert_eq!(all(&s, Scope::Library(Some(r))).len(), 6);
+    let entries = all(&s, Scope::Playlist(list));
+    assert_eq!(entries.len(), 2, "entries of missing tracks stay");
+    assert!(entries.iter().all(|r| !r.available));
+    assert!(!all(&s, Scope::Liked)[0].available);
+
+    fs::write(&y_path, bytes).unwrap();
+    fs::write(root.join("Album B/b2.wav"), b"second file of album b").unwrap();
+    let back = index(&mut s, r);
+    assert_eq!((back.added, back.missing), (0, 0));
+    let entries = all(&s, Scope::Playlist(list));
+    assert_eq!(entries.iter().map(|r| r.id).collect::<Vec<_>>(), [y, b2]);
+    assert!(entries.iter().all(|r| r.available));
+}
+
+#[test]
+fn ambiguous_moves_and_unreadable_sheets_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let x = titled(&rows, "x").id;
+    let b1 = chapter(&rows, "b.cue", 1).id;
+    s.set_liked(&[x, b1], true).unwrap();
+
+    // The single disappears and two identical copies appear: no guess.
+    let x_path = root.join("Singles/x.mp3");
+    let bytes = fs::read(&x_path).unwrap();
+    fs::remove_file(&x_path).unwrap();
+    for copy in ["Copy 1", "Copy 2"] {
+        fs::create_dir_all(root.join(copy)).unwrap();
+        fs::write(root.join(copy).join("x.mp3"), &bytes).unwrap();
+    }
+    // A sheet that cannot be read leaves its tracks as they were.
+    fs::write(root.join("Album B/b.cue"), "TRACK 99 AUDIO").unwrap();
+
+    let summary = index(&mut s, r);
+    assert_eq!((summary.relocated, summary.ambiguous), (0, 2));
+    let liked = all(&s, Scope::Liked);
+    let x_row = liked.iter().find(|r| r.id == x).unwrap();
+    assert!(!x_row.available);
+    assert!(x_row.track.source.ends_with("Singles/x.mp3"));
+    assert!(liked.iter().find(|r| r.id == b1).unwrap().available);
+}
+
+#[test]
+fn removing_a_collection_keeps_personal_tracks_and_rejoins_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    assert!(s.add_root(&root.join("Singles")).is_ok());
+    assert!(s.add_root(&root).is_err(), "collections may not overlap");
+    let r = s.roots().unwrap()[0].id;
+    s.unregister_folder(r, None).unwrap();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let three = chapter(&rows, "a.cue", 3).id;
+    s.set_rating(&[three], 5).unwrap();
+    s.rename_root(r, "  Archive  ").unwrap();
+    let renamed = &s.roots().unwrap()[0];
+    assert_eq!(
+        (renamed.id, &renamed.path, renamed.name.as_str()),
+        (r, &root, "Archive")
+    );
+    assert_eq!(
+        chapter(&all(&s, Scope::Library(Some(r))), "a.cue", 3).id,
+        three
+    );
+
+    s.unregister_folder(r, None).unwrap();
+    assert!(s.roots().unwrap().is_empty());
+    s.release_retired().unwrap();
+    let count = |s: &Store| -> i64 {
+        s.db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&s), 1, "only the rated track remains");
+    assert_eq!(s.marks().unwrap()[0].2.rating, 5);
+
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    assert_eq!(rows.len(), 8);
+    assert_eq!(chapter(&rows, "a.cue", 3).id, three);
+}
+
+#[test]
+fn browsed_tracks_get_identities_that_a_later_collection_adopts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let folder = crate::library::browse(&root.join("Album A")).unwrap();
+    let browsed: Vec<Arc<Track>> = folder.tracks.into_iter().map(Arc::new).collect();
+    assert_eq!(browsed.len(), 4);
+    let mut s = Store::memory();
+    let ids = s.resolve(&browsed[2..3]).unwrap();
+    s.set_liked(&ids, true).unwrap();
+    assert_eq!(s.resolve(&browsed[2..3]).unwrap(), ids);
+    assert_eq!(s.marks().unwrap()[0].1, Some(Locator::of(&browsed[2])));
+
+    let r = s.add_root(&root).unwrap();
+    let summary = index(&mut s, r);
+    assert_eq!(
+        summary.added, 4,
+        "the disc's 4 tracks already had identities"
+    );
+    let rows = all(&s, Scope::Library(Some(r)));
+    assert_eq!(chapter(&rows, "a.cue", 2).id, ids[0]);
+}
+
+#[test]
+fn playlists_order_duplicates_and_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let (one, two, x) = (
+        chapter(&rows, "a.cue", 1).id,
+        chapter(&rows, "a.cue", 2).id,
+        titled(&rows, "x").id,
+    );
+    let p = s.create_playlist("Set", &[one, two]).unwrap();
+    let added = s.add_entries(p, &[x, one], Some(1)).unwrap();
+    let order =
+        |s: &Store| -> Vec<TrackId> { all(s, Scope::Playlist(p)).iter().map(|r| r.id).collect() };
+    assert_eq!(order(&s), [one, x, one, two]);
+    let (listing, _) = s
+        .table_listing(
+            &Query {
+                scope: Scope::Playlist(p),
+                search: String::new(),
+                order: None,
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    assert_eq!(listing.playlist_tracks, [one, x, one, two]);
+    assert_ne!(listing.keys[0], listing.keys[2]);
+    s.move_entries(p, &[added[0]], None).unwrap();
+    assert_eq!(order(&s), [one, one, two, x]);
+    s.remove_entries(p, &[added[1]]).unwrap();
+    assert_eq!(order(&s), [one, two, x]);
+    assert_eq!(s.unique_playlist_name("Set").unwrap(), "Set 2");
+    let title = "é".repeat(220);
+    let name = s.unique_playlist_name(&title).unwrap();
+    s.create_playlist(&name, &[]).unwrap();
+    assert_eq!(
+        s.unique_playlist_name(&title).unwrap(),
+        format!("{} 2", "é".repeat(198))
+    );
+    let (copy, _) = s.duplicate_playlist(p).unwrap();
+    s.rename_playlist(p, "Renamed").unwrap();
+    assert_eq!(
+        order(&s),
+        all(&s, Scope::Playlist(copy))
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    );
+
+    s.set_rating(&[two, x], 3).unwrap();
+    s.set_rating(&[x], 5).unwrap();
+    let query = |search: &str, order| Query {
+        scope: Scope::Library(Some(r)),
+        search: search.into(),
+        order,
+    };
+    assert_eq!(s.keys(&query("rating:4", None)).unwrap(), [x.get()]);
+    assert_eq!(s.keys(&query("rating:3", None)).unwrap().len(), 2);
+    assert_eq!(s.keys(&query("rating:0", None)).unwrap().len(), 6);
+    assert_eq!(s.keys(&query("format:wav", None)).unwrap().len(), 2);
+    assert_eq!(
+        s.keys(&query("singles", None)).unwrap().len(),
+        2,
+        "paths match"
+    );
+    let by_title = s.keys(&query("", Some((Order::Title, true)))).unwrap();
+    let titles: Vec<String> = s
+        .rows(Scope::Library(Some(r)), &by_title)
+        .unwrap()
+        .iter()
+        .map(|r| r.track.title.to_lowercase())
+        .collect();
+    assert!(titles.windows(2).all(|w| w[0] >= w[1]));
+    let discs = s.discs(Some(r), "").unwrap();
+    assert_eq!(discs.len(), 3);
+    assert_eq!(discs.iter().map(|a| a.count).sum::<usize>(), 8);
+    assert_eq!(s.discs(Some(r), "title:b1").unwrap()[0].count, 1);
+}
+
+#[test]
+fn copying_playlist_occurrences_keeps_chapters_order_and_missing_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut store = Store::memory();
+    let collection = store.add_root(&root).unwrap();
+    index(&mut store, collection);
+    let tracks = all(&store, Scope::Library(Some(collection)));
+    let first = chapter(&tracks, "a.cue", 1).id;
+    let second = chapter(&tracks, "a.cue", 2).id;
+    let source = store
+        .create_playlist("Source", &[first, second, first])
+        .unwrap();
+    let destination = store.create_playlist("Destination", &[]).unwrap();
+    let occurrences = store.entries(source).unwrap();
+
+    fs::remove_file(root.join("Album A/a.flac")).unwrap();
+    index(&mut store, collection);
+    let selection = [occurrences[1].0, occurrences[0].0, occurrences[2].0];
+    let ids = store
+        .track_ids(Scope::Playlist(source), &selection.map(EntryId::get))
+        .unwrap();
+    let added = store.add_entries(destination, &ids, None).unwrap();
+    assert_eq!(store.entries(source).unwrap(), occurrences);
+    assert_eq!(ids, [second, first, first]);
+    assert_eq!(
+        store.entries(destination).unwrap(),
+        added.iter().copied().zip(ids).collect::<Vec<_>>()
+    );
+    assert!(added.iter().all(|entry| !selection.contains(entry)));
+}
+
+#[test]
+fn search_and_disc_playback_share_exact_chapter_identity_across_relocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let query = Query {
+        scope: Scope::Library(Some(r)),
+        search: "title:b2".into(),
+        order: None,
+    };
+    let (listing, sections) = s.table_listing(&query, true, None).unwrap();
+    assert_eq!(
+        (sections.len(), sections[0].count, listing.keys.len()),
+        (1, 1, 1)
+    );
+    // Filtering down to one file of a multi-file CUE does not turn its
+    // embedded art into the section's cover.
+    assert!(sections[0].cue_image.is_none());
+    let (_, image_section) = s
+        .table_listing(
+            &Query {
+                search: "title:two".into(),
+                ..query.clone()
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(image_section.len(), 1);
+    assert_eq!(image_section[0].count, 1);
+
+    assert_eq!(
+        image_section[0].cue_image,
+        Some(root.join("Album A/a.flac"))
+    );
+    let selected = s.rows(query.scope, &listing.keys).unwrap().pop().unwrap();
+    let disc = s.registered_disc(&selected.track).unwrap().unwrap();
+    assert_eq!(
+        (disc.root, disc.disc, disc.track),
+        (r, sections[0].id, selected.id)
+    );
+    let cd = s.disc_keys(Scope::Disc(disc.disc)).unwrap();
+    assert_eq!(cd.len(), 2);
+    assert_eq!(cd[1], selected.id.get());
+    fs::rename(root.join("Album B"), root.join("Moved B")).unwrap();
+    index(&mut s, r);
+    let moved = s
+        .rows(query.scope, &[selected.id.get()])
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_ne!(moved.track.source, selected.track.source);
+    assert!(selected.track.same_item(&moved.track));
+    assert_eq!(
+        s.registered_disc(&selected.track).unwrap().unwrap().track,
+        moved.id
+    );
+}
+
+#[test]
+fn same_prefix_and_filename_are_insufficient_relocation_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Música 日本");
+    let first = root.join("disc 1/song.wav");
+    let second = root.join("disc 2/song.wav");
+    fs::create_dir_all(first.parent().unwrap()).unwrap();
+    fs::create_dir_all(second.parent().unwrap()).unwrap();
+    let mut bytes = vec![0; 96 * 1024];
+    fs::write(&first, &bytes).unwrap();
+    let mut store = Store::memory();
+    let id = store.add_root(&root).unwrap();
+    index(&mut store, id);
+    let original = all(&store, Scope::Library(Some(id)))[0].id;
+    store.set_liked(&[original], true).unwrap();
+    // Allocate the second file while the first file object still exists.
+    *bytes.last_mut().unwrap() = 1;
+    fs::write(&second, &bytes).unwrap();
+    fs::rename(&first, dir.path().join("offline.wav")).unwrap();
+    assert_eq!(index(&mut store, id).relocated, 0);
+    let liked = all(&store, Scope::Liked);
+    assert_eq!(liked[0].id, original);
+    assert!(!liked[0].available);
+    assert_ne!(all(&store, Scope::Library(Some(id)))[0].id, original);
+}
+
+#[test]
+fn a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    collection(&root);
+    let path = dir.path().join(crate::schema::FILE_NAME);
+    let mut older = Store::open(&path).unwrap();
+    let mut newer = Store::open(&path).unwrap();
+    let id = older.add_root(&root).unwrap();
+    index(&mut older, id);
+    let track = all(&older, Scope::Library(Some(id)))[0].id;
+    newer.set_rating(&[track], 4).unwrap();
+    let mut replace = |p| {
+        if matches!(p, Progress::Walking) {
+            index(&mut newer, id);
+        }
+    };
+    let error = index_root(&mut older, id, None, &|| true, &mut replace).unwrap_err();
+    assert!(is_canceled(&error));
+    let mut remove = |p| {
+        if matches!(p, Progress::Walking) {
+            newer.unregister_folder(id, None).unwrap();
+        }
+    };
+    let error = index_root(&mut older, id, None, &|| true, &mut remove).unwrap_err();
+    assert!(is_canceled(&error));
+    drop(older);
+    let reopened = Store::open(&path).unwrap();
+    assert!(reopened.roots().unwrap().is_empty());
+    assert_eq!(reopened.marks_for(&[track]).unwrap()[0].2.rating, 4);
+}
+
+#[test]
+fn stale_playlist_keys_cannot_target_another_occurrence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::memory();
+    let file = dir.path().join("single.wav");
+    fs::write(&file, b"sample").unwrap();
+    let track = Arc::new(Track::file(file));
+    let ids = s.resolve(std::slice::from_ref(&track)).unwrap();
+    let p = s.create_playlist("First", &ids).unwrap();
+    let old = s.entries(p).unwrap()[0].0;
+    let q = s.create_playlist("Second", &ids).unwrap();
+    assert!(s.rows(Scope::Playlist(q), &[old.get()]).unwrap().is_empty());
+    assert!(s.track_ids(Scope::Playlist(q), &[old.get()]).is_err());
+    s.remove_entries(p, &[old]).unwrap();
+    assert!(s.rows(Scope::Playlist(p), &[old.get()]).unwrap().is_empty());
+    assert_eq!(s.find(&Locator::of(&track)).unwrap(), Some(ids[0]));
+    let current = s.add_entries(p, &ids, None).unwrap()[0];
+    assert_ne!(current, old);
+    assert!(s.move_entries(p, &[current], Some(old)).is_err());
+    assert_eq!(s.entries(p).unwrap(), [(current, ids[0])]);
+    s.delete_playlist(p).unwrap();
+    assert!(
+        s.rows(Scope::Playlist(p), &[current.get()])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(s.find(&Locator::of(&track)).unwrap(), Some(ids[0]));
+}
+
+#[test]
+fn replacing_pending_queries_keeps_the_new_read_after_an_intervening_edit() {
+    use std::{sync::mpsc, time::Duration};
+    let dir = tempfile::tempdir().unwrap();
+    let worker = Handle::spawn(dir.path().join(crate::schema::FILE_NAME));
+    let (entered, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let timeout = Duration::from_secs(5);
+    let _busy = worker.call(move |_| {
+        entered.send(())?;
+        wait.recv_timeout(timeout)?;
+        Ok(())
+    });
+    ready.recv_timeout(timeout).unwrap();
+    let ticket = Ticket::default();
+    for _ in 0..300 {
+        let _superseded =
+            worker.query::<(), _>(&ticket, ticket.next(), |_| panic!("stale query ran"));
+    }
+    let _edit = worker.call(|s| s.create_playlist("Saved", &[]));
+    let (result, observed) = mpsc::channel();
+    let _latest = worker.query(&ticket, ticket.next(), move |s| {
+        result.send(s.playlists()?)?;
+        Ok(())
+    });
+    // A delayed hydration batch from an older view must not evict the winner.
+    let stale = worker.query(&ticket, 0, |_| Ok(()));
+    assert!(is_canceled(
+        &futures_lite::future::block_on(stale).unwrap_err()
+    ));
+    release.send(()).unwrap();
+    assert_eq!(observed.recv_timeout(timeout).unwrap()[0].name, "Saved");
+}
+
+fn tagged_wave(title: &[u8; 8], value: i16) -> Vec<u8> {
+    let mut wave = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wave.extend(44100u32.to_le_bytes());
+    wave.extend(88200u32.to_le_bytes());
+    wave.extend(b"\x02\0\x10\0LIST\x18\0\0\0INFOINAM\x0c\0\0\0");
+    wave.extend(title);
+    wave.extend([0; 4]);
+    wave.extend(b"data");
+    wave.extend(96000u32.to_le_bytes());
+    for _ in 0..48000 {
+        wave.extend(value.to_le_bytes());
+    }
+    let size = wave.len() as u32 - 8;
+    wave[4..8].copy_from_slice(&size.to_le_bytes());
+    wave
+}
+
+#[test]
+fn tagged_compilation_rescans_preserve_track_and_disc_identity() {
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, ItemKey, Tag, TagExt, TagType},
+    };
+    let media = tempfile::tempdir().unwrap();
+    let mut s = Store::memory();
+    let root = s.add_root(media.path()).unwrap();
+    let put = |file, title, value, performer: &str, credit: Option<&str>| {
+        let path = media.path().join(file);
+        fs::write(&path, tagged_wave(title, value)).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_artist(performer.to_owned());
+        tag.set_album("One Title".into());
+        if let Some(name) = credit {
+            tag.insert_text(ItemKey::AlbumArtist, name.into());
+        }
+        tag.save_to_path(path, WriteOptions::default()).unwrap();
+    };
+    put("a.wav", b"Song One", 31, "Alpha", Some(" Various Artists "));
+    put("b.wav", b"Song Two", 53, "Beta", Some("Various Artists"));
+    index(&mut s, root);
+    let tracks = all(&s, Scope::Library(None));
+    let original = tracks.iter().map(|r| r.id).collect::<Vec<_>>();
+    let disc = &s.discs(Some(root), "").unwrap()[0];
+    assert_eq!(disc.album_artist.as_deref(), Some("Various Artists"));
+    let various = &s.artist_credits("Various").unwrap()[0];
+    assert_eq!((various.tracks, various.releases), (0, 1));
+    s.set_liked(&original, true).unwrap();
+    index(&mut s, root);
+    assert_eq!(s.artist_credits("Various").unwrap()[0].id, various.id);
+
+    put("b.wav", b"Song Two", 53, "Beta", Some("Conflicting Credit"));
+    index(&mut s, root);
+    assert!(s.artist_credits("Various").unwrap().is_empty());
+    let updated = &s.discs(Some(root), "").unwrap()[0];
+    assert!(updated.album_artist.is_none());
+    assert_eq!(updated.id, disc.id);
+    let keys = s.disc_keys(Scope::Disc(disc.id)).unwrap();
+    assert_eq!(keys, original.iter().map(|id| id.get()).collect::<Vec<_>>());
+    assert_eq!(all(&s, Scope::Liked).len(), 2);
+}
+
+#[test]
+fn tag_corrections_moves_and_same_path_replacement_keep_personal_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::memory();
+    let root = s.add_root(dir.path()).unwrap();
+    let path = dir.path().join("first.wav");
+    fs::write(&path, tagged_wave(b"Misspelt", 500)).unwrap();
+    index(&mut s, root);
+    let original = all(&s, Scope::Library(Some(root))).remove(0);
+    let old = original.id;
+    let preview = original.catalog_preview().unwrap();
+    s.set_liked(&[old], true).unwrap();
+    s.set_rating(&[old], 4).unwrap();
+    let mix = s.create_playlist("Mix", &[old, old]).unwrap();
+    let positions = s.entries(mix).unwrap();
+
+    // A previous audio interpretation still names the same container.
+    assert_eq!(
+        s.db.execute(
+            "UPDATE files SET audio_scheme = 'previous-scheme', verified_audio = zeroblob(32)",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    index(&mut s, root);
+    assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
+
+    fs::write(&path, tagged_wave(b"Repaired", 500)).unwrap();
+    index(&mut s, root);
+    assert_eq!(all(&s, Scope::Library(Some(root)))[0].id, old);
+    let moved = dir.path().join("renamed.wav");
+    fs::rename(path, &moved).unwrap();
+    assert_eq!(index(&mut s, root).relocated, 1);
+    let relocated = all(&s, Scope::Library(Some(root))).remove(0);
+    assert_eq!(relocated.id, old);
+    assert_eq!(relocated.catalog_preview().unwrap(), preview);
+
+    // Keep the same object, size, tag, prefix and modification timestamp.
+    // Change one byte outside every sampled region and the 64 KiB prefix.
+    let time = fs::metadata(&moved).unwrap().modified().unwrap();
+    let mut other = tagged_wave(b"Repaired", 500);
+    other[75_001] ^= 0x55;
+    fs::write(&moved, other).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&moved)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    index(&mut s, root);
+    let current = all(&s, Scope::Library(Some(root)));
+    assert_eq!(current.len(), 1);
+    assert_ne!(current[0].id, old);
+    assert_ne!(current[0].catalog_preview().unwrap(), preview);
+    assert_eq!(s.entries(mix).unwrap(), positions);
+    assert!(all(&s, Scope::Playlist(mix)).iter().all(|r| !r.available));
+    assert_eq!(
+        s.marks().unwrap(),
+        [(
+            old,
+            None,
+            Mark {
+                liked: true,
+                rating: 4
+            }
+        )]
+    );
+    assert_eq!(
+        s.resolve(&[Arc::new(Track::file(moved))]).unwrap(),
+        [current[0].id]
+    );
+}
+
+#[test]
+fn reauthored_program_keeps_only_matching_source_and_frame_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    collection(dir.path());
+    let mut s = Store::memory();
+    let root = s.add_root(dir.path()).unwrap();
+    index(&mut s, root);
+    let rows = all(&s, Scope::Library(Some(root)));
+    let two = chapter(&rows, "a.cue", 2);
+    let three = chapter(&rows, "a.cue", 3);
+    s.set_liked(&[two.id, three.id], true).unwrap();
+    let mix = s.create_playlist("Archive", &[two.id, three.id]).unwrap();
+    let sheet = dir.path().join("Album A/a.cue");
+    fs::write(&sheet, ALBUM_A.replace("01:00:00", "01:20:00")).unwrap();
+    index(&mut s, root);
+    let shifted = all(&s, Scope::Library(Some(root)));
+    assert_ne!(chapter(&shifted, "a.cue", 2).id, two.id);
+    assert_eq!(chapter(&shifted, "a.cue", 3).id, three.id);
+    assert!(!all(&s, Scope::Playlist(mix))[0].available);
+    assert!(s.resolve(std::slice::from_ref(&two.track)).is_err());
+
+    fs::write(sheet.with_file_name("other.flac"), b"different music").unwrap();
+    fs::write(&sheet, ALBUM_A.replace("a.flac", "other.flac")).unwrap();
+    index(&mut s, root);
+    let switched = all(&s, Scope::Library(Some(root)));
+    assert_ne!(chapter(&switched, "a.cue", 3).id, three.id);
+    assert!(all(&s, Scope::Playlist(mix)).iter().all(|r| !r.available));
+
+    // Putting the exact original program back rejoins its original entries.
+    fs::write(sheet, ALBUM_A).unwrap();
+    index(&mut s, root);
+    assert!(all(&s, Scope::Playlist(mix)).iter().all(|r| r.available));
+    assert_eq!(all(&s, Scope::Playlist(mix))[0].id, two.id);
+}
+
+#[test]
+fn detached_tracks_are_checked_before_playback_and_personal_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("single.wav");
+    fs::write(&path, b"first").unwrap();
+    let mut s = Store::memory();
+    let track = [Arc::new(Track::file(path.clone()))];
+    let old = s.resolve(&track).unwrap();
+    let mix = s.create_playlist("Keep", &old).unwrap();
+    let row = all(&s, Scope::Playlist(mix)).remove(0);
+    assert!(DetachedFiles::default().available(&row));
+    fs::write(path, b"other").unwrap();
+    assert!(!DetachedFiles::default().available(&row));
+    assert_ne!(s.resolve(&track).unwrap(), old);
+    assert!(!all(&s, Scope::Playlist(mix))[0].available);
+}
+
+#[test]
+fn detached_track_rejects_an_unsampled_edit_with_the_original_stamp() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("detached.wav");
+    media_core::fixtures::stereo_wav(&path, 48000, 256000);
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut store = Store::memory();
+    let track = [Arc::new(Track::file(path.clone()))];
+    let ids = store.resolve(&track).unwrap();
+    let playlist = store.create_playlist("Keep", &ids).unwrap();
+    let original = all(&store, Scope::Playlist(playlist)).remove(0);
+    assert!(DetachedFiles::default().available(&original));
+    {
+        let mut file = fs::File::options().write(true).open(&path).unwrap();
+        // Outside the old prefix, middle and tail sampling windows.
+        file.seek(SeekFrom::Start(100_000)).unwrap();
+        file.write_all(&[0x01, 0x02, 0x03, 0x04]).unwrap();
+        file.set_modified(modified).unwrap();
+    }
+    assert!(!DetachedFiles::default().available(&original));
+    assert_ne!(store.resolve(&track).unwrap(), ids);
+    assert!(!all(&store, Scope::Playlist(playlist))[0].available);
+}
+
+#[test]
+fn indexed_mp3_title_edit_preserves_favorite_and_refreshes_cover_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.mp3");
+    let file = include_bytes!("../../../media_core/tests/fixtures/lowrate.mp3");
+    let tag_len = file[6..10]
+        .iter()
+        .fold(0usize, |n, &b| (n << 7) + b as usize);
+    let frames = &file[10 + tag_len..];
+    let mut bytes = b"ID3\x03\0\0\0\0\0\x0eTIT2\0\0\0\x04\0\0\0One".to_vec();
+    bytes.extend(frames);
+    fs::write(&path, &bytes).unwrap();
+    let mut store = Store::memory();
+    let root = store.add_root(dir.path()).unwrap();
+    index(&mut store, root);
+    let before = all(&store, Scope::Library(Some(root))).remove(0);
+    store.set_liked(&[before.id], true).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    bytes[21..24].copy_from_slice(b"Two");
+    fs::write(&path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    index(&mut store, root);
+    let after = all(&store, Scope::Liked).remove(0);
+    assert!(after.available);
+    assert_eq!(before.id, after.id);
+    assert_eq!(before.audio_scheme.as_deref(), Some("mp3-audio-sha256-v1"));
+    assert_eq!(before.audio, after.audio);
+    assert_eq!(before.catalog_preview(), after.catalog_preview());
+    assert_ne!(before.cover_revision(0), after.cover_revision(0));
+
+    store.unregister_folder(root, None).unwrap();
+    let detached = all(&store, Scope::Liked).remove(0);
+    assert!(detached.source_root.is_none());
+    fs::write(&path, frames).unwrap();
+    assert!(DetachedFiles::default().available(&detached));
+}
+
+#[test]
+fn grouped_tracks_keep_release_members_together_across_conflicting_or_missing_dates() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    releases(&music);
+    for (folder, year) in [
+        ("Vol I/CD1", 2005),
+        ("Vol I/CD2", 1995),
+        ("Single/CD", 2000),
+        ("Vol II/CD2", 2001),
+    ] {
+        let path = music.join(folder).join("disc.cue");
+        let body = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("REM DATE {year}\n{body}")).unwrap();
+    }
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index(&mut store, root);
+    let query = Query {
+        scope: Scope::Library(Some(root)),
+        search: String::new(),
+        order: None,
+    };
+    let (flat, _) = store.table_listing(&query, false, None).unwrap();
+    let (grouped, sections) = store.table_listing(&query, true, None).unwrap();
+    assert_eq!(
+        sections
+            .iter()
+            .map(|a| a.title.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Single",
+            "Vol I (CD1)",
+            "Vol I (CD2)",
+            "Vol II (CD1)",
+            "Vol II (CD2)"
+        ]
+    );
+    assert_eq!(
+        sections.iter().map(|a| a.heading_year).collect::<Vec<_>>(),
+        [Some(2000), None, None, None, None]
+    );
+    let expected: Vec<_> = sections
+        .iter()
+        .flat_map(|a| store.disc_keys(Scope::Disc(a.id)).unwrap())
+        .collect();
+    assert_eq!(grouped.keys, expected);
+    let mut flat_keys = flat.keys;
+    flat_keys.sort_unstable();
+    let mut grouped_keys = grouped.keys;
+    grouped_keys.sort_unstable();
+    assert_eq!(flat_keys, grouped_keys);
+    let (filtered, sections) = store
+        .table_listing(
+            &Query {
+                search: "year:1995".into(),
+                ..query
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!((filtered.keys.len(), sections.len()), (2, 1));
+    assert_eq!(
+        (sections[0].year, sections[0].heading_year),
+        (Some(1995), None)
+    );
+}
+
+#[test]
+fn filtered_release_surfaces_and_collection_playback_share_authored_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    releases(&music);
+    for (folder, year) in [
+        ("Vol I/CD1", 2005),
+        ("Vol I/CD2", 1995),
+        ("Single/CD", 1990),
+        ("Vol II/CD1", 1995),
+        ("Vol II/CD2", 1995),
+    ] {
+        let path = music.join(folder).join("disc.cue");
+        let body = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("REM DATE {year}\n{body}")).unwrap();
+    }
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index(&mut store, root);
+    let query = Query {
+        scope: Scope::Library(Some(root)),
+        search: "year:1995".into(),
+        order: None,
+    };
+    let (listing, groups) = store.table_listing(&query, true, None).unwrap();
+    let expected = ["Vol II (CD1)", "Vol II (CD2)", "Vol I (CD2)"];
+    assert_eq!(
+        groups.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    let shelf = store.collection_discs(query.scope, &query.search).unwrap();
+    assert_eq!(
+        shelf.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    let mut catalog = Vec::new();
+    store
+        .visit_releases(&query.search, |album| {
+            catalog.push(album.title);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(catalog, expected);
+    let keys: Vec<_> = groups
+        .iter()
+        .flat_map(|a| store.disc_keys(Scope::Disc(a.id)).unwrap())
+        .collect();
+    assert_eq!(listing.keys, keys);
+    assert_eq!(
+        store.collection_keys(query.scope, query.search).unwrap(),
+        keys
+    );
+    let starts = store
+        .collection_keys(query.scope, "title:two".into())
+        .unwrap();
+    let titles: Vec<_> = store
+        .rows(query.scope, &starts)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.track.title.clone())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Single two",
+            "Vol II (CD1) two",
+            "Vol II (CD2) two",
+            "Vol I (CD1) two",
+            "Vol I (CD2) two",
+        ]
+    );
+}
+
+#[test]
+fn shared_cue_image_counts_once_on_release_and_disc_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    releases(root);
+    let cue = root.join("Vol I/CD2/disc.cue");
+    let sheet = fs::read_to_string(&cue)
+        .unwrap()
+        .replace("disc.flac", "../CD1/disc.flac");
+    fs::write(cue, sheet).unwrap();
+    fs::remove_file(root.join("Vol I/CD2/disc.flac")).unwrap();
+    let mut store = Store::memory();
+    let r = store.add_root(root).unwrap();
+    index(&mut store, r);
+    let discs = store.discs(Some(r), "").unwrap();
+    let cd = discs.iter().find(|row| row.title == "Vol I (CD2)").unwrap();
+    let release = cd.release.as_ref().unwrap().first;
+    let bytes = fs::metadata(root.join("Vol I/CD1/disc.flac"))
+        .unwrap()
+        .len();
+    for scope in [Scope::Release(release), Scope::Disc(cd.id)] {
+        let query = Query {
+            scope,
+            search: "title:cd2".into(),
+            order: None,
+        };
+        let (listing, _) = store.table_listing(&query, true, None).unwrap();
+        assert_eq!(listing.keys.len(), 2);
+        assert_eq!(listing.page_source_bytes, Some(bytes));
+    }
+}
+
+#[test]
+fn indexed_navigation_uses_the_unfiltered_shelf_and_excludes_removed_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Collection");
+    let nested = root.join("Archive/Volumes/Early");
+    let other = dir.path().join("Another collection");
+    releases(&nested);
+    releases(&other);
+    fs::create_dir_all(root.join("Empty")).unwrap();
+    fs::write(root.join("Loose.wav"), b"loose").unwrap();
+    let mut s = Store::memory();
+    let root_id = s.add_root(&root).unwrap();
+    let other_id = s.add_root(&other).unwrap();
+    index(&mut s, root_id);
+    index(&mut s, other_id);
+
+    let discs = s.discs(Some(root_id), "").unwrap();
+    let start = discs
+        .iter()
+        .find(|disc| disc.title == "Vol I (CD1)")
+        .unwrap();
+    let (scope, nodes) = s.navigation_discs(None, start.id).unwrap().unwrap();
+    assert_eq!(scope, root_id);
+    assert_eq!(
+        nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
+        discs.iter().map(|disc| disc.id).collect::<Vec<_>>()
+    );
+    assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 5);
+    assert!(nodes.iter().all(|node| node.title != "Empty"));
+    assert_eq!(
+        nodes
+            .iter()
+            .find(|node| node.id == start.id)
+            .unwrap()
+            .release
+            .as_ref()
+            .unwrap()
+            .number,
+        1
+    );
+
+    fs::remove_file(nested.join("Single/CD/disc.flac")).unwrap();
+    index(&mut s, root_id);
+    let (_, nodes) = s
+        .navigation_discs(Some(root_id), start.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(nodes.iter().filter(|node| node.is_disc).count(), 4);
+    assert!(nodes.iter().all(|node| node.title != "Single"));
+}
+
+#[test]
+fn catalog_search_follows_cue_identity_and_catalog_edits() {
+    use search::Target;
+    let dir = tempfile::tempdir().unwrap();
+    collection(dir.path());
+    let mut s = Store::memory();
+    let root = s.add_root(dir.path()).unwrap();
+    index(&mut s, root);
+    let track = chapter(&all(&s, Scope::Library(Some(root))), "a.cue", 2).id;
+    let playlist = s.create_playlist("Two mixes", &[track, track]).unwrap();
+    let matches = s.search_library("Tw", 5, 0).unwrap().hits;
+    assert!(matches.iter().any(|h| h.target == Target::Track(track)
+        && h.detail.contains("a.cue")
+        && h.detail.contains("Chapter 2")));
+    assert!(
+        matches
+            .iter()
+            .any(|h| h.target == Target::Playlist(playlist))
+    );
+    assert!(
+        s.search_library("art", 5, 0)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::ArtistCredit(_)) && h.title == "Artist")
+    );
+    fs::write(
+        dir.path().join("Album A/a.cue"),
+        ALBUM_A.replace("Two", "Deux"),
+    )
+    .unwrap();
+    index(&mut s, root);
+    assert!(
+        s.search_library("Deux", 5, 0)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|h| h.target == Target::Track(track))
+    );
+    assert!(
+        !s.search_library("Two", 5, 0)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|h| h.target == Target::Track(track))
+    );
+    s.unregister_folder(root, None).unwrap();
+    assert!(s.search_library("Deux", 5, 0).unwrap().hits.is_empty());
+    assert_eq!(
+        s.search_library("Two", 5, 0).unwrap().hits[0].target,
+        Target::Playlist(playlist)
+    );
+}
+
+#[test]
+fn reveal_resolves_the_exact_occurrence_and_unfiltered_scope() {
+    use crate::store::PlaylistOccurrence;
+    let dir = tempfile::tempdir().unwrap();
+    collection(dir.path());
+    let mut s = Store::memory();
+    let root = s.add_root(dir.path()).unwrap();
+    index(&mut s, root);
+    let rows = all(&s, Scope::Library(None));
+    let first = chapter(&rows, "a.cue", 1);
+    let second = chapter(&rows, "a.cue", 2);
+    let playlist = s
+        .create_playlist("Duplicates", &[first.id, second.id, first.id])
+        .unwrap();
+    let occurrences = s.entries(playlist).unwrap();
+    let releases = s.collection_discs(Scope::Releases, "").unwrap();
+    assert_eq!(
+        releases
+            .iter()
+            .map(|disc| disc.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Album A", "Album B"]
+    );
+    let exact = PlaylistOccurrence {
+        playlist,
+        entry: occurrences[2].0,
+    };
+    assert_eq!(
+        s.reveal_key(Scope::Playlist(playlist), first.id, Some(exact))
+            .unwrap(),
+        Some(exact.entry.get())
+    );
+    assert_eq!(
+        s.reveal_key(Scope::Playlist(playlist), second.id, Some(exact))
+            .unwrap(),
+        None
+    );
+    let disc = s.registered_disc(&first.track).unwrap().unwrap();
+    assert_eq!(
+        s.reveal_key(Scope::Disc(disc.disc), second.id, None)
+            .unwrap(),
+        Some(second.id.get())
+    );
+    assert_eq!(
+        s.reveal_key(Scope::Library(Some(root)), first.id, None)
+            .unwrap(),
+        Some(first.id.get())
+    );
+}
+
+#[test]
+fn registered_collection_membership_includes_descendant_discs_without_root_audio() {
+    let temp = tempfile::tempdir().unwrap();
+    let music = temp.path().join("Music");
+    collection(&music);
+    let mut store = Store::open(&temp.path().join(crate::schema::FILE_NAME)).unwrap();
+    let root = store.add_root(&music).unwrap();
+    index(&mut store, root);
+    let scope = Scope::Library(Some(root));
+    let rows = all(&store, scope);
+    assert_eq!(rows.len(), 8);
+    let shelf = store.collection_discs(scope, "").unwrap();
+    assert_eq!(
+        shelf.iter().map(|disc| disc.count).sum::<usize>(),
+        rows.len()
+    );
+    let keys = store.collection_keys(scope, String::new()).unwrap();
+    assert_eq!(keys.len(), rows.len());
+    for row in rows {
+        assert!(keys.contains(&row.key));
+        assert_eq!(
+            store.reveal_key(scope, row.id, None).unwrap(),
+            Some(row.key)
+        );
+    }
+}
+
+#[test]
+fn artist_credits_separate_track_and_album_artists_and_keep_compilations_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    let sheet = |folder: &str, file: &str, text: &str| {
+        let dir = root.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(file), text).unwrap();
+        fs::write(dir.join("image.wav"), b"compilation image").unwrap();
+    };
+    // A compilation: credited to Various Artists, performed by others,
+    // including a duo whose name is never split.
+    sheet(
+        "Compilation",
+        "c.cue",
+        "TITLE \"Hard Hits\"\nPERFORMER \"Various Artists\"\nFILE \"image.wav\" WAVE\n\
+         TRACK 01 AUDIO\nTITLE \"First\"\nPERFORMER \"Alpha\"\nINDEX 01 00:00:00\n\
+         TRACK 02 AUDIO\nTITLE \"Second\"\nPERFORMER \"Beta\"\nINDEX 01 00:10:00\n\
+         TRACK 03 AUDIO\nTITLE \"Third\"\nPERFORMER \"Alpha & Gamma\"\nINDEX 01 00:20:00\n",
+    );
+    // An album of Alpha's own, and its two discs of a live release.
+    sheet(
+        "Alpha Album",
+        "a.cue",
+        "TITLE \"Own Work\"\nPERFORMER \"Alpha\"\nFILE \"image.wav\" WAVE\n\
+         TRACK 01 AUDIO\nTITLE \"Own One\"\nINDEX 01 00:00:00\n\
+         TRACK 02 AUDIO\nTITLE \"Own Two\"\nINDEX 01 00:10:00\n",
+    );
+    for n in [1, 2] {
+        sheet(
+            &format!("Live/CD {n}"),
+            &format!("Live (CD{n}).cue"),
+            &format!(
+                "TITLE \"Live (CD{n})\"\nPERFORMER \"alpha\"\nFILE \"image.wav\" WAVE\n\
+                 TRACK 01 AUDIO\nTITLE \"Live {n}\"\nINDEX 01 00:00:00\n"
+            ),
+        );
+    }
+    // A recording nobody is credited for.
+    sheet(
+        "Anonymous",
+        "u.cue",
+        "TITLE \"Untitled\"\nFILE \"image.wav\" WAVE\n\
+         TRACK 01 AUDIO\nTITLE \"Nobody\"\nINDEX 01 00:00:00\n",
+    );
+    let mut s = Store::open(&temp.path().join(crate::schema::FILE_NAME)).unwrap();
+    let id = s.add_root(&root).unwrap();
+    index(&mut s, id);
+    let artist_credits = s.artist_credits("").unwrap();
+    let names: Vec<_> = artist_credits.iter().map(|a| a.name.as_str()).collect();
+    assert!(
+        names.contains(&"Beta") && names.contains(&"Alpha & Gamma"),
+        "{names:?}"
+    );
+    assert!(names.contains(&"Various Artists"), "{names:?}");
+    assert_eq!(names.len(), 4, "{names:?}");
+    // One artist however its name is cased.
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.eq_ignore_ascii_case("alpha"))
+            .count(),
+        1
+    );
+    let alpha = artist_credits
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("alpha"))
+        .unwrap();
+    assert_eq!(s.artist_credits(" ALPHA ").unwrap()[0].id, alpha.id);
+    // Its compilation track, its album and the live release, counted once.
+    assert_eq!(alpha.tracks, 1 + 2 + 2);
+    assert_eq!(alpha.releases, 3);
+    let various = artist_credits
+        .iter()
+        .find(|a| a.name == "Various Artists")
+        .unwrap();
+    assert_eq!((various.tracks, various.releases), (0, 1));
+    // Filtering by name.
+    assert_eq!(
+        s.artist_credits("gamma")
+            .unwrap()
+            .iter()
+            .map(|a| a.name.clone())
+            .collect::<Vec<_>>(),
+        ["Alpha & Gamma"]
+    );
+    // An artist's tracks and releases, through the same views as a
+    // collection's.
+    let tracks = all(&s, Scope::ArtistCredit(alpha.id));
+    let mut titles: Vec<_> = tracks.iter().map(|r| r.track.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, ["First", "Live 1", "Live 2", "Own One", "Own Two"]);
+    let releases = s
+        .collection_discs(Scope::ArtistCreditReleases(alpha.id), "")
+        .unwrap();
+    assert_eq!(releases.len(), 4);
+    assert_eq!(
+        releases.iter().filter(|r| r.release.is_some()).count(),
+        2,
+        "the live discs keep their release"
+    );
+    assert!(all(&s, Scope::ArtistCredit(various.id)).is_empty());
+    let compilation = s
+        .collection_discs(Scope::ArtistCreditReleases(various.id), "")
+        .unwrap();
+    assert_eq!(compilation.len(), 1);
+    assert_eq!(
+        (compilation[0].title.as_str(), compilation[0].count),
+        ("Hard Hits", 3)
+    );
+    assert_eq!(
+        compilation[0].album_artist.as_deref(),
+        Some("Various Artists")
+    );
+    let hits = s.search_library("Various", 20, 0).unwrap().hits;
+    assert!(
+        hits.iter()
+            .any(|h| h.target == search::Target::ArtistCredit(various.id))
+    );
+    let missing = all(&s, Scope::Library(None));
+    assert!(
+        missing
+            .iter()
+            .any(|row| row.track.title == "Nobody" && row.track.album_artist.is_none())
+    );
+    index(&mut s, id);
+    assert_eq!(s.artist_credits("Various").unwrap()[0].id, various.id);
+}
+
+#[test]
+fn explicit_sources_keep_personal_identities_after_rescan_and_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let music = temp.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let database = temp.path().join(crate::schema::FILE_NAME);
+    let mut store = Store::open(&database).unwrap();
+    let root = store.add_root(&music).unwrap();
+    let mut tracks = Vec::new();
+    for name in ["film.mp4", "untitled", "misleading.txt"] {
+        let file = music.join(name);
+        media_core::fixtures::stereo_wav(&file, 48000, 4800);
+        let rows = crate::discovery::folder_tracks(&music, false, Some(&file), None, &|| true);
+        let track = rows
+            .into_iter()
+            .flatten()
+            .find(|t| t.source == file)
+            .unwrap();
+        assert_eq!(track.format(), "WAV");
+        tracks.push(track);
+    }
+    let ids = store.resolve(&tracks).unwrap();
+    store.set_liked(&ids, true).unwrap();
+    store.set_rating(&ids, 4).unwrap();
+    let playlist = store.create_playlist("Explicit sources", &ids).unwrap();
+    index(&mut store, root);
+    assert!(all(&store, Scope::Library(Some(root))).is_empty());
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    assert_eq!(store.marks().unwrap().len(), 3);
+    for mark in store.marks().unwrap() {
+        assert!(mark.2.liked && mark.2.rating == 4);
+    }
+    let restored = all(&store, Scope::Playlist(playlist));
+    assert_eq!(restored.len(), ids.len());
+    for (row, id) in restored.into_iter().zip(ids) {
+        assert_eq!(row.id, id);
+        assert!(row.available && DetachedFiles::default().available(&row));
+    }
+    let sheet = music.join("Movie.cue");
+    fs::write(
+        &sheet,
+        "FILE \"film.mp4\" WAVE\n TRACK 01 AUDIO\n INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let chapter = crate::cue::read(&sheet).unwrap().remove(0);
+    assert_eq!(chapter.source, tracks[0].source);
+    crate::playback_reader::PlaybackReader::open(&chapter, None).unwrap();
+}
+
+#[test]
+fn transient_tag_read_is_retried_on_an_unchanged_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let path = music.join("source.wav");
+    let hidden = dir.path().join("temporarily unavailable");
+    media_core::fixtures::stereo_wav(&path, 48000, 4800);
+    let mut store = Store::memory();
+    let root = store.add_root(&music).unwrap();
+    index_root(&mut store, root, None, &|| true, &mut |progress| {
+        if matches!(progress, Progress::Indexed(_)) {
+            fs::rename(&path, &hidden).unwrap();
+        }
+    })
+    .unwrap();
+    let marker = |store: &Store| {
+        store
+            .db
+            .query_row("SELECT tagged FROM files WHERE kind=0", [], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(marker(&store), None);
+    fs::rename(hidden, path).unwrap();
+    index(&mut store, root);
+    assert!(marker(&store).is_some());
+    assert_eq!(
+        all(&store, Scope::Library(Some(root)))[0].track.duration,
+        Some(0.1)
+    );
+}
+
+#[test]
+fn artwork_candidates_follow_owned_order_and_count_each_release_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    releases(&root);
+    let mut s = Store::memory();
+    let r = s.add_root(&root).unwrap();
+    index(&mut s, r);
+    let rows = all(&s, Scope::Library(Some(r)));
+    let track = |title: &str| titled(&rows, title).id;
+    let member = |title: &str| titled(&rows, title).disc;
+    // CD 2 puts Vol I first. Its cover still resolves from the canonical
+    // release, and another entry from that release adds no duplicate.
+    let mix = s
+        .create_playlist(
+            "Mix",
+            &[
+                track("Vol I (CD2) two"),
+                track("Single one"),
+                track("Vol I (CD1) one"),
+                track("Single two"),
+                track("Vol II (CD2) one"),
+            ],
+        )
+        .unwrap();
+    let empty = s.create_playlist("Empty", &[]).unwrap();
+    let playlists = s.playlist_artwork(None).unwrap();
+    assert_eq!(playlists.len(), 1, "an empty playlist offers no artwork");
+    let (id, sources) = &playlists[0];
+    assert_eq!(*id, mix);
+    assert_ne!(*id, empty);
+    let members: Vec<_> = sources.iter().map(|c| c.disc).collect();
+    assert_eq!(
+        members,
+        [
+            member("Vol I (CD1) one"),
+            member("Single one"),
+            member("Vol II (CD1) one")
+        ]
+    );
+    assert_eq!(sources[0].source, root.join("Vol I/CD2/disc.flac"));
+
+    // Reordering the playlist is what changes its artwork; a browser's
+    // sorting never reaches this order.
+    let entries: Vec<_> = s
+        .entries(mix)
+        .unwrap()
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    s.move_entries(mix, &[entries[4]], Some(entries[0]))
+        .unwrap();
+    let only = s.playlist_artwork(Some(mix)).unwrap();
+    assert_eq!(only.len(), 1);
+    assert!(s.playlist_artwork(Some(empty)).unwrap().is_empty());
+    let members: Vec<_> = only[0].1.iter().map(|c| c.disc).collect();
+    assert_eq!(
+        members,
+        [
+            member("Vol II (CD1) one"),
+            member("Vol I (CD1) one"),
+            member("Single one")
+        ]
+    );
+
+    // A collection offers its releases in folder order, each by its first disc.
+    let collections = s.collection_artwork().unwrap();
+    assert_eq!(collections.len(), 1);
+    let members: Vec<_> = collections[0].1.iter().map(|c| c.disc).collect();
+    assert_eq!(
+        members,
+        [
+            member("Single one"),
+            member("Vol I (CD1) one"),
+            member("Vol II (CD1) one")
+        ]
+    );
+}
+
+#[test]
+fn indexing_a_new_sheet_preserves_whole_recording_identity_and_last_chapter_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path();
+    media_core::fixtures::stereo_wav(&media.join("image.wav"), 32000, 64000);
+    let mut store = Store::memory();
+    let root = store.add_root(media).unwrap();
+    let scope = Scope::Library(Some(root));
+    index(&mut store, root);
+    let whole = all(&store, scope).remove(0);
+    assert_eq!(whole.track.duration, Some(2.0));
+    store.set_liked(&[whole.id], true).unwrap();
+
+    let sheet = media.join("image.cue");
+    fs::write(&sheet, "TITLE Program\nFILE image.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00").unwrap();
+    index(&mut store, root);
+    let rows = all(&store, scope);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(chapter(&rows, "image.cue", 2).track.duration, Some(1.0));
+    let liked = all(&store, Scope::Liked);
+    assert_eq!(liked.len(), 1);
+    assert_eq!(liked[0].id, whole.id);
+    assert!(!liked[0].available);
+    fs::remove_file(sheet).unwrap();
+    index(&mut store, root);
+    assert_eq!(all(&store, scope)[0].id, whole.id);
+    assert!(all(&store, Scope::Liked)[0].available);
+}
+
+#[test]
+fn playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes() -> anyhow::Result<()> {
+    use crate::store::Direction::{Redo, Undo};
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join(crate::schema::FILE_NAME);
+    let mut store = Store::open(&path)?;
+    let root = store.add_root(&music)?;
+    index(&mut store, root);
+    let track = all(&store, Scope::Library(Some(root)))[0].id;
+    let id = store.create_playlist("Before", &[track; 4])?;
+    let original = store.entries(id)?;
+    let tail = original[3].0;
+    let (_, remove) = store.capture_playlist(Some(id), |s| {
+        s.remove_entries(id, &[tail])?;
+        Ok((id, ()))
+    })?;
+    let remove = remove.unwrap();
+    let mut peer = Store::open(&path)?;
+    let rival = peer.add_entries(id, &[track], None)?;
+    let peer_rows = peer.entries(id)?;
+    // Force the same timestamp as the removal, even across a clock tick.
+    peer.db.execute(
+        "UPDATE playlists SET modified_at=created_at WHERE id=?1",
+        [id],
+    )?;
+    assert!(store.replay(&remove, Undo, |_| Ok(())).is_err());
+    assert_eq!(peer.entries(id)?, peer_rows);
+    peer.remove_entries(id, &rival)?;
+    peer.rename_playlist(id, "Peer name")?;
+    store.replay(&remove, Undo, |_| Ok(()))?;
+    assert_eq!(peer.entries(id)?, original);
+    assert_eq!(peer.playlists()?[0].name, "Peer name");
+
+    let (_, moved) = store.capture_playlist(Some(id), |s| {
+        s.move_entries(id, &[original[2].0], Some(original[1].0))?;
+        Ok((id, ()))
+    })?;
+    let moved = moved.unwrap();
+    let new = peer.add_entries(id, &[track], Some(0))?[0];
+    store.replay(&moved, Undo, |_| Ok(()))?;
+    assert_eq!(
+        peer.entries(id)?,
+        [(new, track)]
+            .into_iter()
+            .chain(original.iter().copied())
+            .collect::<Vec<_>>()
+    );
+    store.replay(&moved, Redo, |_| Ok(()))?;
+    assert_eq!(
+        peer.entries(id)?,
+        vec![
+            (new, track),
+            original[0],
+            original[2],
+            original[1],
+            original[3]
+        ]
+    );
+    peer.db
+        .execute("UPDATE playlist_entries SET position=0 WHERE id=?1", [tail])?;
+    assert!(
+        store.replay(&moved, Undo, |_| Ok(())).is_err(),
+        "preexisting duplicate positions must be rejected"
+    );
+    Ok(())
+}
+
+#[test]
+fn retirement_preserves_tracks_for_a_peer_registration_awaiting_scan() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join(crate::schema::FILE_NAME);
+    let mut a = Store::open(&path)?;
+    let id = a.add_root(&music)?;
+    index(&mut a, id);
+    let track_ids = |s: &Store, id| {
+        all(s, Scope::Library(Some(id)))
+            .into_iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    };
+    let original = track_ids(&a, id);
+    a.unregister_folder(id, None)?;
+    let mut peer = Store::open(&path)?;
+    let replacement = peer.add_root(&music)?;
+    drop(peer);
+    a.release_retired()?;
+    index(&mut a, replacement);
+    assert_eq!(track_ids(&a, replacement), original);
+    Ok(())
+}
+
+#[test]
+fn catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict() -> anyhow::Result<()> {
+    use super::edits::Domain;
+    use crate::store::Direction::{Redo, Undo};
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    collection(&music);
+    let path = dir.path().join(crate::schema::FILE_NAME);
+    let mut store = Store::open(&path)?;
+    let (registration, _) = store.register_folder(&music)?;
+    index(&mut store, registration.id);
+    let rows = all(&store, Scope::Library(Some(registration.id)));
+    let (a, b) = (rows[0].id, rows[1].id);
+    let playlist = store.create_playlist("Working set", &[a, b, a])?;
+    let entries = store.entries(playlist)?;
+    let (_, deleted) = store.capture_playlist(Some(playlist), |s| {
+        s.delete_playlist(playlist)?;
+        Ok((playlist, ()))
+    })?;
+    let deleted = deleted.unwrap();
+    let mut external = Store::open(&path)?;
+    external.set_rating(&[a], 4)?;
+    store.replay(&deleted, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    let added = external.add_entries(playlist, &[b], None)?;
+    assert!(store.replay(&deleted, Redo, |_| Ok(())).is_err());
+    let mut survived = entries.clone();
+    survived.push((added[0], b));
+    assert_eq!(
+        store.entries(playlist)?,
+        survived,
+        "late parent conflict rolls every child deletion back"
+    );
+    external.remove_entries(playlist, &added)?;
+    let (_, removed) = store.capture_playlist(Some(playlist), |s| {
+        s.remove_entries(playlist, &[entries[0].0, entries[2].0])?;
+        Ok((playlist, ()))
+    })?;
+    let removed = removed.unwrap();
+    store.replay(&removed, Undo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, entries);
+    store.replay(&removed, Redo, |_| Ok(()))?;
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    assert_eq!(store.marks_for(&[a])?[0].2.rating, 4);
+    let (_, noop) = store.capture(Domain::Marks, |s| s.set_rating(&[a], 4))?;
+    assert!(noop.is_none());
+    let (_, both) = store.capture(Domain::Marks, |s| s.set_rating(&[a, b], 5))?;
+    external.set_rating(&[a], 2)?;
+    assert!(store.replay(&both.unwrap(), Undo, |_| Ok(())).is_err());
+    assert_eq!(
+        store
+            .marks_for(&[a, b])?
+            .iter()
+            .map(|m| m.2.rating)
+            .collect::<Vec<_>>(),
+        [2, 5]
+    );
+    assert!(
+        store
+            .capture_playlist(Some(playlist), |s| {
+                s.rename_playlist(playlist, "Discard")?;
+                Err::<(i64, ()), _>(anyhow::anyhow!("projection failed"))
+            })
+            .is_err()
+    );
+    assert_eq!(store.playlists()?[0].name, "Working set");
+    store.unregister_folder(registration.id, Some(&registration))?;
+    assert!(all(&store, Scope::Library(None)).is_empty());
+    store.restore_registration(&registration)?;
+    assert!(
+        all(&store, Scope::Library(Some(registration.id))).is_empty(),
+        "restoration awaits a fresh scan"
+    );
+    index(&mut store, registration.id);
+    assert_eq!(
+        all(&store, Scope::Library(Some(registration.id)))
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        rows.iter().map(|r| r.id).collect::<Vec<_>>()
+    );
+    assert_eq!(store.entries(playlist)?, vec![entries[1]]);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn paths_compare_the_way_windows_compares_them() {
+    for (a, b) in [
+        (r"C:\Music\", "c:/music"),
+        (r"C:\Music\Live\..", r"C:\MUSIC"),
+        (r"D:\", "d:/"),
+    ] {
+        assert!(same_path(Path::new(a), Path::new(b)), "{a} and {b}");
+    }
+    assert!(!same_path(Path::new(r"C:\Music"), Path::new(r"C:\Musical")));
+}
+
+#[test]
+#[ignore = "six-figure catalog playback qualification"]
+fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut s = Store::open(&dir.path().join(crate::schema::FILE_NAME))?;
+    six_figure_catalog(&mut s, dir.path())?;
+    let start = std::time::Instant::now();
+    let artist_credits = s.artist_credits("")?;
+    assert_eq!(artist_credits.len(), 1000);
+    eprintln!(
+        "1,000 artist summaries from 100,001 recordings in {:?}",
+        start.elapsed()
+    );
+    let chosen = artist_credits[700].id;
+    let start = std::time::Instant::now();
+    let tracks = s.keys(&Query {
+        scope: Scope::ArtistCredit(chosen),
+        search: String::new(),
+        order: None,
+    })?;
+    assert_eq!(tracks.len(), 100);
+    assert_eq!(
+        s.collection_discs(Scope::ArtistCreditReleases(chosen), "")?
+            .len(),
+        1
+    );
+    assert_eq!(
+        s.reveal_key(
+            Scope::ArtistCredit(chosen),
+            TrackId::from_key(tracks[50]),
+            None
+        )?,
+        Some(tracks[50])
+    );
+    eprintln!(
+        "Scoped tracks, releases and exact reveal in {:?}",
+        start.elapsed()
+    );
+    let mut plan = s.db.prepare(&format!(
+        "EXPLAIN QUERY PLAN SELECT id FROM tracks t WHERE {}",
+        artist_credits::tracks_of(1)
+    ))?;
+    let operations = plan
+        .query_map([chosen.0], |r| r.get::<_, String>(3))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert!(
+        operations
+            .iter()
+            .any(|operation| operation.contains("tracks_performer")),
+        "{operations:?}"
+    );
+    eprintln!("Artist query plan {operations:?}");
+    Ok(())
+}
+
+#[test]
+fn a_write_holds_the_lock_before_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dekzer-library.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let other = Connection::open(&path).unwrap();
+    other.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let busy = |other: &Connection| other.execute_batch("BEGIN IMMEDIATE; COMMIT;").is_err();
+    {
+        let write = WriteTransaction::begin(&store.db).unwrap();
+        // Before any statement of its own, no other writer can commit
+        // between its reads and its writes.
+        assert!(busy(&other));
+        write.commit().unwrap();
+    }
+    assert!(!busy(&other));
+    // Inside a caller's transaction it is a savepoint that rolls back alone.
+    store.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    {
+        let write = WriteTransaction::begin(&store.db).unwrap();
+        write
+            .execute(
+                "INSERT INTO playlists(name, created_at, modified_at) VALUES('Gone', 0, 0)",
+                [],
+            )
+            .unwrap();
+    }
+    store.db.execute_batch("COMMIT").unwrap();
+    let playlists: i64 = store
+        .db
+        .query_row("SELECT count(*) FROM playlists", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(playlists, 0);
+}

@@ -5,7 +5,7 @@ entry here is **Exists**: preserve it, reuse it, and do not replace it with
 a more uniform abstraction. The architecture review proposed several such
 replacements; each would have removed a guarantee listed here.
 
-Paths are relative to the repository root at revision `e92e128`. Each entry
+Paths are relative to the repository root. Each entry
 names its implementation, the existing tests that prove it, and the limits
 of that evidence. Native qualification scripts live in `tools/`; a script's
 existence does not prove that its latest run passed. Before a mission
@@ -33,12 +33,12 @@ the named tests.
 | Files referenced by database rows | [Image publication protocol](#image-publication-protocol) |
 | Opening or creating a database | [Schema refusal](#schema-refusal) and [persistence](persistence.md) |
 | Maintenance that other processes must not observe | [Session locks](#session-locks) |
-| Saving and restoring the workspace | [Workspace profile](#workspace-profile) |
+| Saving and restoring the workspace | [Workspace snapshot](#workspace-snapshot) |
 | A directory walk the requester may abandon | [Discovery cancellation](#discovery-cancellation) |
 
 ## Library worker and `Ticket`
 
-[`src/store/worker.rs`](../../src/store/worker.rs)
+[`crates/library/src/store/worker.rs`](../../crates/library/src/store/worker.rs)
 
 - One connection per worker thread. Jobs run in the order sent, so a query
   issued after a like sees the like.
@@ -64,7 +64,7 @@ says nothing about whether the data is current.
 
 **Evidence:** `replacing_pending_queries_keeps_the_new_read_after_an_intervening_edit`
 and `a_superseded_scan_cannot_publish_after_root_removal_or_a_new_scan`
-([`src/store/tests.rs`](../../src/store/tests.rs)). **Gap:** no test of
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs)). **Gap:** no test of
 `drain` against a saturated mailbox.
 
 ## Catalog publication chaining
@@ -80,8 +80,8 @@ the editing history and shown as a notice.
 
 ## Edit capture and replay
 
-[`src/store/edits.rs`](../../src/store/edits.rs),
-[`src/store/playlist_edits.rs`](../../src/store/playlist_edits.rs)
+[`crates/library/src/store/edits.rs`](../../crates/library/src/store/edits.rs),
+[`crates/library/src/store/playlist_edits.rs`](../../crates/library/src/store/playlist_edits.rs)
 
 - `Store::capture` opens `BEGIN IMMEDIATE` and installs temporary triggers
   that record the before and after image of every changed row of the
@@ -100,7 +100,7 @@ inverse operations would miss.
 
 **Evidence:** `catalog_edit_replays_exact_occurrences_and_rolls_back_on_conflict`
 and `playlist_replay_guards_empty_gaps_and_merges_disjoint_order_changes`
-([`src/store/tests.rs`](../../src/store/tests.rs)). **Limit:** undo lasts
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs)). **Limit:** undo lasts
 for the session; it is not persisted across restarts.
 
 ## History and intents
@@ -134,7 +134,7 @@ foreground thread. Waiting for a predecessor occupies no worker thread.
 
 ## Transport command queue
 
-[`Commands::enqueue`](../../src/audio.rs)
+[`Commands::enqueue`](../../crates/audio/src/lib.rs)
 
 - Every control path (window, tray, media keys) sends commands to one
   FIFO queue, so they never disagree about what is playing.
@@ -155,13 +155,13 @@ their order relative to Play and Restore and lose seek scoping.
 **Evidence:** `seek_bursts_coalesce_without_crossing_transport_actions`,
 `verified_cue_seek_cannot_overtake_a_newer_seek_on_the_same_occurrence` and
 `shutdown_receipt_includes_pending_queue_edits`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_transport.py`. **Limit:** tests and silent timings do not
 establish audible latency on physical devices.
 
 ## `PlaybackIdentity`
 
-[`src/audio.rs`](../../src/audio.rs)
+[`crates/audio/src/lib.rs`](../../crates/audio/src/lib.rs)
 
 A composite identity of queue entry, occurrence, seek revision, voice and
 queue revision. `continues`, `same_occurrence` and `same_queue_occurrence`
@@ -170,7 +170,7 @@ comparing track IDs or paths.
 
 ## Presentation clock
 
-[`Presentation`](../../src/audio.rs), [`src/audio/clock.rs`](../../src/audio/clock.rs)
+[`Presentation`](../../crates/audio/src/lib.rs), [`crates/audio/src/clock.rs`](../../crates/audio/src/clock.rs)
 
 The playhead is computed from a shared clock at paint time
 (`Presentation::position(at)`). It is not published as entity
@@ -180,26 +180,26 @@ prediction are distinct coordinates.
 
 **Evidence:** `interrupted_publication_never_exposes_mixed_time_and_position`
 and `prediction_is_limited_by_decoded_source_and_ends_on_starvation`
-([`src/audio/clock.rs`](../../src/audio/clock.rs));
+([`crates/audio/src/clock.rs`](../../crates/audio/src/clock.rs));
 `mixed_rate_program_round_trips_every_decoded_frame_and_excludes_eof`
-([`src/timeline/tests.rs`](../../src/timeline/tests.rs)).
+([`crates/library/src/timeline/tests.rs`](../../crates/library/src/timeline/tests.rs)).
 
 ## Out-of-band scrub control
 
-[`src/audio/scrub.rs`](../../src/audio/scrub.rs)
+[`crates/audio/src/scrub.rs`](../../crates/audio/src/scrub.rs)
 
 Scrub gestures travel through a shared `scrub::Control`, not the command
 queue. This is the one place where continuous input bypasses the FIFO, and
 it is the model for future high-frequency controls.
 
 **Evidence:** `scrub_keeps_queue_occurrences_and_listening_separate_until_release`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_waveform_scrub.py`.
 
 ## Output callback and renderer handoff
 
-[`src/audio/output.rs`](../../src/audio/output.rs),
-[`src/audio/output/callback.rs`](../../src/audio/output/callback.rs)
+[`crates/audio/src/output.rs`](../../crates/audio/src/output.rs),
+[`crates/audio/src/output/callback.rs`](../../crates/audio/src/output/callback.rs)
 
 Dekzer owns the output device and its real-time callback. Kira supplies the
 mixer.
@@ -226,9 +226,9 @@ limitation; keep the handoff and return protocol either way.
 
 **Evidence:** `candidate_failure_and_retirement_before_first_use_preserve_the_same_voice`
 and the ignored hardware test `silent_wasapi_handoff`
-([`src/audio/output/tests.rs`](../../src/audio/output/tests.rs));
+([`crates/audio/src/output/tests.rs`](../../crates/audio/src/output/tests.rs));
 `qualification_tap_reads_full_level_while_every_output_sample_is_zero`
-([`src/audio/tests.rs`](../../src/audio/tests.rs));
+([`crates/audio/src/tests.rs`](../../crates/audio/src/tests.rs));
 `tools/qualify_audio_output.py`. **Gap:** no allocation or deallocation
 trap covers the callback, and the simulated handoff does not cover every
 native teardown path.
@@ -285,16 +285,17 @@ tests. Keep both layers.
 
 **Evidence:** `detached_owners_cannot_admit_or_recover_work_for_a_shared_recipe`
 and `revoked_playback_lease_cannot_run_a_globally_paused_durable_owner`
-([`src/store/analysis_requests/tests.rs`](../../src/store/analysis_requests/tests.rs));
+([`crates/library/src/store/analysis_requests/tests.rs`](../../crates/library/src/store/analysis_requests/tests.rs));
 `shared_requests_leases_and_catalog_generations_survive_restart` and
 `interrupted_attempt_recovers_and_mid_commit_failure_publishes_neither_product`
 ([`crates/analysis/tests/lifecycle.rs`](../../crates/analysis/tests/lifecycle.rs));
-`tools/qualify_analysis.py`. **Gap:** producers omit the decoder (see
+`tools/qualify_analysis.py`. Producers now include `media_core::DECODE_REVISION`
+in every key, including revision 1 (see
 [persistence](persistence.md#analysis-products-and-caches)).
 
 ## Stable Track identity
 
-[`src/store/index.rs`](../../src/store/index.rs),
+[`crates/library/src/store/index.rs`](../../crates/library/src/store/index.rs),
 [`docs/library-identities.md`](../library-identities.md)
 
 Track and file identities survive rescans, sheet edits, tag corrections and
@@ -305,13 +306,13 @@ distinct. `ON DELETE RESTRICT` keeps referenced rows.
 **Evidence:** `identities_survive_rescans_sheet_edits_and_verified_moves`,
 `tag_corrections_moves_and_same_path_replacement_keep_personal_ownership`
 and `stale_playlist_keys_cannot_target_another_occurrence`
-([`src/store/tests.rs`](../../src/store/tests.rs));
+([`crates/library/src/store/tests.rs`](../../crates/library/src/store/tests.rs));
 `rows_with_user_data_cannot_be_deleted`
-([`src/store/schema.rs`](../../src/store/schema.rs)).
+([`crates/library/src/schema/tests.rs`](../../crates/library/src/schema/tests.rs)).
 
 ## Waveform evidence store
 
-[`src/waveform_detail.rs`](../../src/waveform_detail.rs)
+[`src/waveform/detail.rs`](../../src/waveform/detail.rs)
 
 Waveform Native's `EvidenceStore` owns a byte `Budget`, `Reservation`s and
 visible residency per evidence class. A generation change retires old
@@ -319,7 +320,7 @@ evidence and fences in-flight reads. Verified audio revisions guard detail.
 
 **Evidence:** `normal_replacement_retires_residency_and_rejects_late_work_without_disturbing_another_source`
 and `identities_follow_active_and_idle_evidence_and_are_never_reused`
-([`src/waveform_detail.rs`](../../src/waveform_detail.rs)).
+([`src/waveform/detail.rs`](../../src/waveform/detail.rs)).
 
 ## Artwork residency
 
@@ -336,7 +337,7 @@ not merge them into one shared abstraction.
 
 ## Image publication protocol
 
-[`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs)
+[`crates/library/src/identities/store.rs`](../../crates/library/src/identities/store.rs)
 
 - A file is written, flushed and renamed into place before the transaction
   that refers to it commits. A crash leaves at most an unreferenced file.
@@ -351,45 +352,57 @@ Use this protocol for every file a database row refers to.
 **Evidence:** `sqlite_commit_failure_preserves_the_published_reference_and_file`,
 `delayed_reclaimer_cannot_unlink_a_republished_filename` and
 `past_image_choices_survive_peer_maintenance_and_release_after_eviction`
-([`src/artwork/identity/store/tests.rs`](../../src/artwork/identity/store/tests.rs)).
+([`crates/library/src/identities/store/tests.rs`](../../crates/library/src/identities/store/tests.rs)).
 **Limit:** fault injection, not power-loss testing.
 
 ## Schema refusal
 
-[`src/store/schema.rs`](../../src/store/schema.rs),
-[`src/artwork/identity/store.rs`](../../src/artwork/identity/store.rs)
+[`crates/schema_migrations/src/lib.rs`](../../crates/schema_migrations/src/lib.rs),
+[`crates/library/src/schema.rs`](../../crates/library/src/schema.rs),
+[`crates/analysis/src/schema.rs`](../../crates/analysis/src/schema.rs)
 
-A store at another schema is refused without writing to it. An empty store
-receives its schema inside one `BEGIN IMMEDIATE` transaction, so concurrent
-first opens create it once.
+A store this build cannot open, whether older, newer, foreign or from
+before the clean baseline, is refused without writing to it. An empty store
+runs its migration chain, each migration inside one `BEGIN IMMEDIATE`
+transaction that rechecks the version, so concurrent first opens create it
+once. The switch to write-ahead logging comes first and is retried while
+another connection holds the file mid-switch, because SQLite refuses that
+case without waiting. The catalog, listening and identity connections all
+open the library store through the same chain.
 
-**Evidence:** `refuses_other_schemas_without_changing_the_database`,
-`other_schemas_are_refused_unchanged` and
+**Evidence:** `refusals_leave_the_file_unchanged`,
+`other_stores_are_refused_without_changing_them`,
+`other_schemas_are_refused_unchanged`,
+`concurrent_file_opens_create_one_store` and
 `concurrent_catalog_and_history_startup_creates_the_current_schema_once`.
 
 ## Session locks
 
-[`src/store/session.rs`](../../src/store/session.rs)
+[`crates/library/src/store/session.rs`](../../crates/library/src/store/session.rs)
 
-Every process opening a library holds a shared lock on `sessions.lock`.
-`when_alone` upgrades to an exclusive lock through `sessions-gate.lock` and
-runs its job only if no peer is present. A crash releases both locks.
+Every process opening a library holds a shared lock on
+`dekzer-library.sessions.lock`. `when_alone` upgrades to an exclusive lock
+through `dekzer-library.sessions-gate.lock` and runs its job only if no peer
+is present. A crash releases both locks. The identity ledger holds its own
+lease, `identity-sessions`: file locks belong to handles, so one process
+holding two leases of one name could never be alone.
 
 The library store opens before its session lock is taken, so `when_alone`
 cannot by itself exclude peers from a schema upgrade (see
-[persistence](persistence.md#the-runner)).
+[persistence](persistence.md#the-runner)). Until in-app upgrades exist an
+older store is refused, so no participant upgrades in place.
 
 **Evidence:** `maintenance_waits_until_no_peer_can_replay`.
 
-## Workspace profile
+## Workspace snapshot
 
-[`src/profile.rs`](../../src/profile.rs)
+[`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs)
 
 - Saves write a temporary file, `sync_all`, then rename it over
   `workspace-v1.json`. A late snapshot cannot overwrite the shutdown save.
 - An unreadable file is preserved as `workspace-recovered-*.json` and a
   fresh workspace opens with a notice.
-- A profile lock prevents two instances sharing a workspace file. A second
+- A workspace lock prevents two instances sharing a workspace file. A second
   instance falls back to another file with a notice.
 - Missing fields fall back to defaults. A layout of another version is not
   restored, and the fallback does not preserve it.
@@ -397,12 +410,12 @@ cannot by itself exclude peers from a schema upgrade (see
 **Evidence:** `late_snapshot_cannot_overwrite_shutdown`,
 `corrupt_bytes_survive_recovery_and_subsequent_saves` and
 `concurrent_sessions_cannot_replace_each_others_workspace`
-([`src/profile.rs`](../../src/profile.rs));
-`only_a_layout_of_this_version_is_restored` ([`src/shell.rs`](../../src/shell.rs)).
+([`src/workspace/snapshot.rs`](../../src/workspace/snapshot.rs));
+`only_a_layout_of_this_version_is_restored` ([`src/workspace/shell.rs`](../../src/workspace/shell.rs)).
 
 ## Discovery cancellation
 
-[`src/discovery.rs`](../../src/discovery.rs)
+[`crates/library/src/discovery.rs`](../../crates/library/src/discovery.rs)
 
 A scan owns its directory stack and publishes batches. Replacing its
 receiver cancels the walk, including a producer waiting on a slow
@@ -411,15 +424,15 @@ single large folder can exceed them, and a blocked operating-system call is
 not interrupted.
 
 **Evidence:** `closing_receiver_releases_backpressured_walk`
-([`src/discovery/tests.rs`](../../src/discovery/tests.rs)).
+([`crates/library/src/discovery/tests.rs`](../../crates/library/src/discovery/tests.rs)).
 
 ## Shutdown order
 
-[`Shell::quit`](../../src/shell.rs)
+[`Shell::quit`](../../src/workspace/shell.rs)
 
 1. The editing history settles every accepted intent.
 2. The workspace snapshot is captured.
-3. Cue point edits, the library worker's drain and the identity store's
+3. Cue point edits, the library worker's drain and the identity ledger's
    drain are awaited.
 4. The transport queue snapshot is taken behind every accepted command.
 5. The workspace file is committed with that snapshot.
@@ -432,5 +445,5 @@ Any failure along the way is reported, not discarded.
 
 Long-lived `cx.spawn` loops that update a `WeakEntity` and exit when the
 update fails (for example the player's transport listener in
-[`src/player.rs`](../../src/player.rs)) may be detached. Request tasks are
+[`src/playback/player.rs`](../../src/playback/player.rs)) may be detached. Request tasks are
 always stored by the state that awaits them.

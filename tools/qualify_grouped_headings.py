@@ -66,9 +66,9 @@ def journey(exe, test_exe, output):
         assert sum(c["width"] == row["width"] for c in headings) == 1, headings
         x = row["x"] + row["width"] // 2
         release = [W.POINT(x, row["y"] + row["height"] * quarter // 4) for quarter in (1, 3)]
-        disc1 = centers(controls, "CD 1,")
-        disc2 = centers(controls, "CD 2,")
-        divider = max((c for c in controls if c["name"].startswith("CD 1,")), key=lambda c: c["width"])
+        disc1 = centers(controls, "Disc 1,")
+        disc2 = centers(controls, "Disc 2,")
+        divider = max((c for c in controls if c["name"].startswith("Disc 1,")), key=lambda c: c["width"])
         assert abs(row["height"] - 2 * divider["height"]) <= 1, (row, divider)
         assert abs(row["y"] + row["height"] - divider["y"]) <= 1, (row, divider)
         mouse(hwnd, 0x0200, release[0], 0)
@@ -79,7 +79,7 @@ def journey(exe, test_exe, output):
         right_click(hwnd, W.POINT(release[-1].x, release[-1].y))
         wait_for(app, "Open Release")
         menu = {c["name"] for c in snapshot(hwnd, output, "release-menu")}
-        assert "Play Release" in menu and "Open CD" not in menu and "Play CD" not in menu, menu
+        assert "Play Release" in menu and "Open Disc" not in menu and "Play Disc" not in menu, menu
         press(hwnd, 0x1B)
         mouse(hwnd, 0x0200, release[0], 0)
         mouse(hwnd, 0x0201, release[0], 1)
@@ -95,7 +95,7 @@ def journey(exe, test_exe, output):
     finally:
         close(app)
     current = browser_states(workspace)[1]["current"]
-    assert current["location"]["Album"]["id"] == cd1, current
+    assert current["location"]["Disc"]["id"] == cd1, current
     results["release_down_enter_cd1"] = True
     app = launch(exe, profile)
     try:
@@ -103,19 +103,19 @@ def journey(exe, test_exe, output):
         history(hwnd, location)
         wait_for(app, "Overture")
         controls = snapshot(hwnd, output, "back")
-        disc2 = centers(controls, "CD 2,")
+        disc2 = centers(controls, "Disc 2,")
         assert disc2, controls
         right_click(hwnd, disc2[0])
-        wait_for(app, "Open CD")
-        click(app, "Play CD")
+        wait_for(app, "Open Disc")
+        click(app, "Play Disc")
         wait_for(app, "Pause")
         controls = snapshot(hwnd, output, "playing")
         names = [c["name"] for c in controls]
-        for prefix in ["Long Form,", "CD 2,"]:
+        for prefix in ["Long Form,", "Disc 2,"]:
             assert any(n.startswith(prefix) and n.endswith("Now playing") for n in names), names
-        assert not any(n.startswith("CD 1,") and n.endswith("Now playing") for n in names)
+        assert not any(n.startswith("Disc 1,") and n.endswith("Now playing") for n in names)
         capture(hwnd, output / "playing-cd2.png")
-        click_control(hwnd, centers(controls, "CD 1,")[0])
+        click_control(hwnd, centers(controls, "Disc 1,")[0])
     finally:
         close(app)
     state = browser_states(workspace)[1]["current"]
@@ -135,7 +135,7 @@ def journey(exe, test_exe, output):
         history(hwnd, location)
         wait_for(app, "Overture")
         controls = snapshot(hwnd, output, "restored")
-        click_control(hwnd, centers(controls, "CD 1,")[0])
+        click_control(hwnd, centers(controls, "Disc 1,")[0])
         press(hwnd, 0x26)
         press(hwnd, 0x0D)
         wait_for(app, "Add to Playlist")
@@ -154,16 +154,16 @@ def journey(exe, test_exe, output):
         hwnd, _ = wait_for(app, "Overture")
         resize(hwnd, 1440, 900)
         controls = snapshot(hwnd, output, "folder")
-        disc2 = centers(controls, "CD 2,")
+        disc2 = centers(controls, "Disc 2,")
         assert disc2, controls
         right_click(hwnd, disc2[0])
-        click(app, "Play CD")
+        click(app, "Play Disc")
         wait_for(app, "Pause")
         controls = snapshot(hwnd, output, "folder-playing")
-        for prefix in ["Long Form,", "CD 2,"]:
+        for prefix in ["Long Form,", "Disc 2,"]:
             assert any(c["name"].startswith(prefix) and c["name"].endswith("Now playing")
                        for c in controls), controls
-        assert not any(c["name"].startswith("CD 1,") and c["name"].endswith("Now playing")
+        assert not any(c["name"].startswith("Disc 1,") and c["name"].endswith("Now playing")
                        for c in controls)
         results["folder_playing_release_and_cd2"] = True
     finally:

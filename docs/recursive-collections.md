@@ -51,7 +51,7 @@ To repeat the desktop timings, set `DEKZER_TRACE_DISCOVERY=1`, choose a fresh `D
 
 ```powershell
 cargo test --release --locked six_figure_collection_projection -- --ignored --nocapture
-cargo test --release --locked encoded_formats_open_decode_and_seek -- --ignored --nocapture
+cargo test --release --locked -p audio-core --lib tests::encoded_formats_open_decode_and_seek -- --exact --ignored --nocapture
 ```
 
 ## Folder browsing, 20 November 2026

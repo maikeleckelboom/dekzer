@@ -26,7 +26,7 @@ fn shared_preview_fulfills_offline_summary_after_cancellation_and_restart() -> R
     assert!(c.preview(&target)?.is_some());
     drop(c);
     fs::remove_file(path)?;
-    let db = Connection::open(profile.join("analysis.sqlite3"))?;
+    let db = Connection::open(profile.join(analysis_core::schema::FILE_NAME))?;
     db.execute(
         "UPDATE jobs SET state='running', attempt=1 WHERE engine='spectral-summary'",
         [],
@@ -106,8 +106,8 @@ fn summary_computation_binds_both_prerequisite_identity_and_content() -> Result<
         |name: &str, change_identity: bool, change_content: bool| -> Result<([u8; 32], [u8; 32])> {
             let profile = d.path().join(name);
             fs::create_dir(&profile)?;
-            let file = profile.join("analysis.sqlite3");
-            fs::copy(seed.join("analysis.sqlite3"), &file)?;
+            let file = profile.join(analysis_core::schema::FILE_NAME);
+            fs::copy(seed.join(analysis_core::schema::FILE_NAME), &file)?;
             let db = Connection::open(file)?;
             if change_identity {
                 db.execute("UPDATE jobs SET computation=zeroblob(32)", [])?;

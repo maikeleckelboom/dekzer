@@ -2,33 +2,24 @@
 //! visible group and listing. Embedded pictures use the same plan, with their
 //! own bounded thumbnail request only if the owner choices do not resolve.
 use super::{DECODERS, ThumbnailSource, inspection, inventory, picture};
-use crate::{
-    library::Track,
-    release::artwork::{self, Budget, Owner, Role, Scope},
-    store::{
-        AlbumId, Store, TrackLookup,
-        artwork_edits::{Binding, Edit, OwnerKind, hex},
-    },
-};
+use crate::catalog::discs::FolderCover;
+use crate::release::artwork::{self, Budget, Owner, Role, Scope};
 use anyhow::Result;
 use gpui_kit::Asset;
+use library_core::library::Track;
+use library_core::store::{
+    DiscId, Store, TrackLookup,
+    artwork_edits::{Binding, Edit, OwnerKind, hex},
+};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FolderCover {
-    pub scope: Arc<Scope>,
-    pub number: u32,
-    pub representative: PathBuf,
-    pub release_representative: PathBuf,
-}
-
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) enum Subject {
-    CatalogAlbum(AlbumId),
+    CatalogAlbum(DiscId),
     Folder {
         track: TrackLookup,
         cover: Option<FolderCover>,
@@ -55,7 +46,7 @@ pub(crate) struct Plan {
     pub automatic: Vec<ThumbnailSource>,
     pub representative: Option<PathBuf>,
     pub picture_roles: Vec<PictureRole>,
-    /// A disc's own label picture, the printed face of the CD. Only a disc
+    /// A disc's own label picture, the printed face of the disc. Only a disc
     /// view looks for one.
     pub label: Option<ThumbnailSource>,
 }
@@ -63,7 +54,7 @@ pub(crate) struct Plan {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct CoverPin {
     database: PathBuf,
-    member: AlbumId,
+    member: DiscId,
     binding: Binding,
     pub root: PathBuf,
     pub location: PathBuf,
@@ -82,30 +73,35 @@ impl CoverPin {
         self.binding.kind
     }
 
-    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<picture::VerifiedImage> {
+    pub fn open(&self, active: &dyn Fn() -> bool) -> Result<library_core::store::VerifiedImage> {
         let store = Store::open_inventory_reader(&self.database)?;
         anyhow::ensure!(self.current(&store)?, "Cover owner changed");
-        let source = if let Some(locator) = picture::PictureLocator::parse(&self.location)? {
-            let path = self
-                .picture_source
-                .as_ref()
-                .ok_or(crate::store::artwork_edits::PinState::Unavailable)?;
-            let image =
-                picture::VerifiedImage::embedded_while(path, &locator, &self.digest, active)?;
-            store.check_picture_source(
-                self.member,
-                self.binding.kind,
-                locator.file,
-                image.source(),
-            )?;
-            image
-        } else {
-            picture::VerifiedImage::external(inspection::open_scoped_while(
-                &self.root,
-                &self.location,
-                active,
-            )?)
-        };
+        let source =
+            if let Some(locator) = library_core::store::PictureLocator::parse(&self.location)? {
+                let path = self
+                    .picture_source
+                    .as_ref()
+                    .ok_or(library_core::store::artwork_edits::PinState::Unavailable)?;
+                let image = library_core::store::VerifiedImage::embedded_while(
+                    path,
+                    &locator,
+                    &self.digest,
+                    active,
+                )?;
+                store.check_picture_source(
+                    self.member,
+                    self.binding.kind,
+                    locator.file,
+                    image.source(),
+                )?;
+                image
+            } else {
+                library_core::store::VerifiedImage::external(inspection::open_scoped_while(
+                    &self.root,
+                    &self.location,
+                    active,
+                )?)
+            };
         anyhow::ensure!(
             hex(source.digest()) == self.digest && active(),
             "Cover content changed"
@@ -117,9 +113,9 @@ impl CoverPin {
         &self,
         edge: u32,
         active: &dyn Fn() -> bool,
-        cache: Option<&mut crate::cache::Cache>,
+        cache: Option<&mut library_core::cache::Cache>,
     ) -> Option<image::DynamicImage> {
-        let image = self.open(active).ok()?.thumbnail(edge, active, cache)?;
+        let image = picture::thumbnail(&self.open(active).ok()?, edge, active, cache)?;
         let store = Store::open_inventory_reader(&self.database).ok()?;
         (active() && self.current(&store).ok()?).then_some(image)
     }
@@ -147,7 +143,7 @@ impl Asset for CoverQuery {
 impl CoverQuery {
     async fn load_plan(self) -> Option<Arc<Plan>> {
         let _permit = DECODERS.acquire().await;
-        let database = Store::location();
+        let database = crate::platform::profile::library_database();
         let store = database
             .as_deref()
             .and_then(|path| Store::open_inventory_reader(path).ok());
@@ -163,19 +159,19 @@ impl CoverQuery {
         detached: impl FnOnce() -> Plan,
     ) -> Option<Plan> {
         let indexed = store.zip(database);
-        let album = |store, database, member| {
+        let indexed_disc = |store, database, member| {
             album_plan(store, database, member, self.view, self.revision, active)
                 .unwrap_or_default()
         };
         match &self.subject {
             Subject::CatalogAlbum(member) => {
-                indexed.map(|(store, database)| album(store, database, *member))
+                indexed.map(|(store, database)| indexed_disc(store, database, *member))
             }
             Subject::Folder { track, cover } => {
                 if let Some((store, database)) = indexed
                     && let Some(disc) = store.registered_disc_for(track).ok()?
                 {
-                    return Some(album(store, database, disc.album));
+                    return Some(indexed_disc(store, database, disc.disc));
                 }
                 Some(cover.as_ref().map_or_else(detached, |cover| {
                     folder_plan(cover, database, self.view, active)
@@ -222,16 +218,16 @@ impl Plan {
     }
 
     pub fn embedded(&self, path: &Path, revision: u64) -> ThumbnailSource {
-        let roles =
-            self.picture_roles
-                .iter()
-                .filter(|role| {
-                    role.pin.picture_source.as_deref().is_some_and(|source| {
-                        source == path || crate::places::same_path(source, path)
-                    })
+        let roles = self
+            .picture_roles
+            .iter()
+            .filter(|role| {
+                role.pin.picture_source.as_deref().is_some_and(|source| {
+                    source == path || library_core::store::same_path(source, path)
                 })
-                .cloned()
-                .collect();
+            })
+            .cloned()
+            .collect();
         ThumbnailSource::embedded(path.to_owned(), revision, roles)
     }
 }
@@ -249,7 +245,7 @@ struct OwnerEdits {
 }
 
 impl OwnerEdits {
-    fn load(store: &Store, member: AlbumId, kind: OwnerKind) -> Result<Self> {
+    fn load(store: &Store, member: DiscId, kind: OwnerKind) -> Result<Self> {
         let binding = store.observed_artwork_binding(member, kind)?;
         let mut edits = binding
             .as_ref()
@@ -264,14 +260,14 @@ impl OwnerEdits {
 struct IndexedCovers<'a> {
     store: &'a Store,
     database: &'a Path,
-    member: AlbumId,
+    member: DiscId,
     scope: &'a Scope,
     revision: u64,
 }
 
 impl IndexedCovers<'_> {
     fn pin(&self, binding: &Binding, edit: &Edit) -> Option<CoverPin> {
-        let picture_source = match picture::PictureLocator::parse(&edit.path).ok()? {
+        let picture_source = match library_core::store::PictureLocator::parse(&edit.path).ok()? {
             Some(picture) => Some(
                 self.store
                     .picture_source(self.member, binding.kind, picture.file)
@@ -374,7 +370,7 @@ impl IndexedCovers<'_> {
             .iter()
             .filter_map(|edit| {
                 let role = edit.role.as_ref()?;
-                picture::PictureLocator::parse(&edit.path).ok()??;
+                library_core::store::PictureLocator::parse(&edit.path).ok()??;
                 Some(PictureRole {
                     pin: self.pin(binding, edit)?,
                     front: *role == Role::FrontCover,
@@ -387,45 +383,78 @@ impl IndexedCovers<'_> {
 pub(super) fn album_plan(
     store: &Store,
     database: &Path,
-    member: AlbumId,
+    member: DiscId,
     view: View,
     revision: u64,
     active: &dyn Fn() -> bool,
 ) -> Result<Plan> {
-    let snapshot = store.artwork_snapshot()?;
-    let member = if view == View::Release {
-        store.release_discs(member)?[0]
-    } else {
-        member
-    };
-    let representative = store.representative_track(member)?;
-    if let Some(track) = representative
-        .as_ref()
-        .filter(|track| track.album_root.is_none())
-    {
-        let row = store
-            .rows(crate::store::Scope::Library(None), &[track.id])?
-            .pop();
-        snapshot.commit()?;
-        return Ok(row.map_or_else(Plan::default, |row| {
-            detached_plan(&row.track, Some(database), view, active)
-        }));
+    /// What one read transaction found.
+    enum Found {
+        Detached(Option<library_core::store::Row>),
+        Unindexed(Option<PathBuf>),
+        Indexed {
+            member: DiscId,
+            representative: Option<PathBuf>,
+            scope: crate::release::artwork::Scope,
+            number: u32,
+            disc: OwnerEdits,
+            release: OwnerEdits,
+        },
     }
-    let representative = if view == View::Track {
-        None
-    } else {
-        representative.map(|track| track.source)
-    };
-    let Ok(scope) = inventory::indexed_scope(store, member) else {
-        return Ok(Plan {
+    let found = store.snapshot(|store| {
+        let member = if view == View::Release {
+            store.release_discs(member)?[0]
+        } else {
+            member
+        };
+        let representative = store.representative_track(member)?;
+        if let Some(track) = representative
+            .as_ref()
+            .filter(|track| track.disc_root.is_none())
+        {
+            let row = store
+                .rows(library_core::store::Scope::Library(None), &[track.id.get()])?
+                .pop();
+            return Ok(Found::Detached(row));
+        }
+        let representative = if view == View::Track {
+            None
+        } else {
+            representative.map(|track| track.source)
+        };
+        let Ok(scope) = inventory::indexed_scope(store, member) else {
+            return Ok(Found::Unindexed(representative));
+        };
+        Ok(Found::Indexed {
+            member,
             representative,
-            ..Plan::default()
-        });
+            scope,
+            number: store.artwork_disc_number(member)?,
+            disc: OwnerEdits::load(store, member, OwnerKind::Disc)?,
+            release: OwnerEdits::load(store, member, OwnerKind::Release)?,
+        })
+    })?;
+    let (member, representative, scope, number, disc, release) = match found {
+        Found::Detached(row) => {
+            return Ok(row.map_or_else(Plan::default, |row| {
+                detached_plan(&row.track, Some(database), view, active)
+            }));
+        }
+        Found::Unindexed(representative) => {
+            return Ok(Plan {
+                representative,
+                ..Plan::default()
+            });
+        }
+        Found::Indexed {
+            member,
+            representative,
+            scope,
+            number,
+            disc,
+            release,
+        } => (member, representative, scope, number, disc, release),
     };
-    let number = store.artwork_disc_number(member)?;
-    let disc = OwnerEdits::load(store, member, OwnerKind::Disc)?;
-    let release = OwnerEdits::load(store, member, OwnerKind::Release)?;
-    snapshot.commit()?;
     let contexts = IndexedCovers {
         store,
         database,
@@ -520,7 +549,7 @@ fn detached_plan(
     active: &dyn Fn() -> bool,
 ) -> Plan {
     let anchor = track
-        .disc
+        .cue
         .as_ref()
         .map_or(track.source.as_path(), |disc| disc.sheet.as_path());
     if track.has_disc_context()
@@ -547,7 +576,7 @@ pub(super) fn playing_plan(
         Some(id) => {
             let row = store
                 .as_ref()?
-                .rows(crate::store::Scope::Library(None), &[id])
+                .rows(library_core::store::Scope::Library(None), &[id.get()])
                 .ok()?
                 .pop()?;
             if !row.available {

@@ -19,11 +19,12 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from capture_interface import accessibility, hover, modified_key
-from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing, powershell,
+from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing,
                                           press, resize, seed, workspaces)
 from private_desktop import run
 from qualify_music_browser import click, close, right_click, wait_for
 from qualify_spectrum import click_control
+from ui_automation import window_query
 
 user32 = C.windll.user32
 SLIDER = "Playback position"
@@ -32,7 +33,7 @@ TOGGLE = "Show Overview Waveform"
 
 def value(hwnd, name):
     """The value a control reports through UI Automation."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_NAME)
 $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 $p = $null
@@ -49,9 +50,10 @@ def seconds(text):
 
 
 def position(hwnd):
-    """The slider's position and length in seconds."""
+    """The slider's position and length in seconds. Within a program the
+    value also names the current chapter."""
     text = value(hwnd, SLIDER)
-    match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})", text or "")
+    match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})(?:, .+)?", text or "")
     return (seconds(match[1]), seconds(match[2])) if match else None
 
 
@@ -232,7 +234,7 @@ def journey(exe, test_exe, output):
         close(process)
     saved = json.loads((profile / "workspace-v1.json").read_text(encoding="utf-8"))
     checks["The workspace saves the overview waveform"] = saved.get("timeline") == "waveform"
-    checks["The workspace saves the whole-CD scope"] = saved.get("full_cd") is True
+    checks["The workspace saves the full-program scope"] = saved.get("show_full_program") is True
     result = dict(checks=checks, notes=notes, passed=all(checks.values()))
     (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result

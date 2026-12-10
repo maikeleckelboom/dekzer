@@ -23,7 +23,7 @@ from ctypes import wintypes as W
 from PIL import Image
 
 from capture_reference_workspaces import (capture, launch, named_controls, play, resize, seed,
-                                          settings, workspaces)
+                                          workspaces)
 from private_desktop import run
 from qualify_music_browser import close, right_click, wait_for
 from qualify_spectrum import click_control
@@ -114,7 +114,7 @@ def journey(exe, test_exe, output):
             "panels": open_menu(process, hwnd, output, "panels", "Dekzer menu", submenu="Panels"),
             "panel": open_menu(process, hwnd, output, "panel", "Panel menu"),
             "go": open_menu(process, hwnd, output, "go", "Panel menu", submenu="Go"),
-            "view": open_menu(process, hwnd, output, "view", "View · Tracks"),
+            "view": open_menu(process, hwnd, output, "view", "View: Tracks"),
             "tab": open_menu(process, hwnd, output, "tab", "Reference Library", kind="TabItem", right=True),
             "row": open_menu(process, hwnd, output, "row", "Chapter 05", right=True),
             "sidebar": open_menu(process, hwnd, output, "sidebar", "Evening Session", right=True),

@@ -1,6 +1,6 @@
 # Dekzer engineering
 
-- Use American English. Keep domain names, types, documentation, interface wording, and runtime behavior in agreement. Use Track for the logical playable entity and reserve recording for the music or audio.
+- Use American English. Keep domain names, types, documentation, interface wording, and runtime behavior in agreement. Use Track for the logical playable entity and reserve recording for the music or audio. The [glossary](docs/glossary.md) defines the domain vocabulary; consult the section for the area you change.
 - Dekzer is unreleased. Remove superseded APIs, configuration, behavior, tests and documentation. Migrate valuable settings or retained products deliberately when needed.
 - Give each concern one authoritative domain definition, state owner, and policy. Remove superseded implementations and trace every affected consumer and test.
 - Register a track and its backing audio in the library before admitting persistent musical analysis. Files browsing only reads retained evidence. Verify new work and reuse compatible committed products.
@@ -30,6 +30,8 @@ Choose a mission type and a focused outcome. For interface work, reference the [
 | Integration qualification | At an integration or release milestone, run the locked suite, formatting, warnings-denied Clippy across all targets and features, source naming, American English checks, a production build and relevant private native journeys. Record revision, measured DPI, workload, memory, image comparisons and gaps. |
 
 Use one agent by default. Optimize for confidence per test. Extend meaningful existing coverage, consolidate redundant scenarios, and keep expensive verification tied to a specific question. Expand validation when risk or a failure warrants it. Preserve failed runs and repeat affected checks. Reuse applicable evidence and warm builds. [Windows development builds](docs/development-builds.md)
+
+When a mission produces a usable executable, include its actual path or link, build configuration and source revision in the completion report.
 
 Preserve accepted product and interaction decisions across missions. Maintain their implementation status in the [design specification](docs/design-foundations.md) and [frontend handoff](docs/design-review-handoff.md).
 

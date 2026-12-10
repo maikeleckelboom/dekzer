@@ -56,7 +56,7 @@ The matched output establishes stereo tone continuity at the process-loopback bo
 
 ## Docking, silence and transport
 
-The CPAL transport fixture separately verified that the PCM epoch remains stable across an adjacent CUE chapter and advances on seek. It exercised mute, pause, resume, stop, a burst of seeks and replacement with a 96 kHz source. Synthetic effect and worker fixtures verified reset and recalibration when the output sample rate itself changes. [Transport fixture](../src/audio/tests.rs) · [Capture and rate fixtures](../src/spectrum_worker.rs)
+The CPAL transport fixture separately verified that the PCM epoch remains stable across an adjacent CUE chapter and advances on seek. It exercised mute, pause, resume, stop, a burst of seeks and replacement with a 96 kHz source. Synthetic effect and worker fixtures verified reset and recalibration when the output sample rate itself changes. [Transport fixture](../crates/audio/src/tests.rs) · [Capture and rate fixtures](../src/instruments/spectrum_worker.rs)
 
 Native Windows UI Automation opened Spectrum from the panel picker, switched to Right and the bass range, opened a second instance, chose Bands, and split the tab group down. Selecting the Queue tab released the hidden plot's demand. Two successive two-second intervals showed no capture or FFT while callbacks continued. Reselecting the tab resumed the signal. A restart restored the two distinct IDs, split and settings. Closing both panels left the same decoder producing audio and capture stopped. The browser was filtered during playback, Track and Full CD were switched, and eight waveform seeks produced eight replacement voices with zero device, decoder or capture errors. Three unchanged position samples occurred across those seeks. The interactive trace recorded a single maximum renderer budget fraction of 55.2% with UI Automation attached. The steady trials above used the final release build without an attached automation client. [Interaction](evidence/spectrum/interaction.csv) · [Restart and close trace](evidence/spectrum/restored-trace.csv)
 
@@ -91,15 +91,15 @@ cargo build --locked --release
 cargo fmt --all -- --check
 cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
-cargo test --locked --release signal::tests::time_observation -- --ignored --nocapture
+cargo test --locked --release -p audio-core --lib signal::tests::time_observation -- --exact --ignored --nocapture
 
 $disc = 'D:\Music\disc.cue'
 cargo build --locked --release --features qualification
-python tools/qualify_spectrum.py two target/release/dekzer.exe $disc .local/spectrum-two
-python tools/qualify_spectrum.py soak target/release/dekzer.exe $disc .local/spectrum-soak
+python tools/qualify_spectrum.py two target/release/dekzer-qualification.exe $disc .local/spectrum-two
+python tools/qualify_spectrum.py soak target/release/dekzer-qualification.exe $disc .local/spectrum-soak
 $env:DEKZER_SOAK_SOURCE = $disc
 $env:DEKZER_PLAYBACK_TRACE = "$PWD/.local/engine-soak.csv"
-cargo test --locked --release audio::tests::sustained_output_observation -- --exact --ignored --nocapture
+cargo test --locked --release -p dekzer --lib instruments::spectrum_worker::output_tests::sustained_output_observation -- --exact --ignored --nocapture
 ```
 
 The optimized suite passed 126 tests with five opt-in fixtures. The real-device transport, codec/seek, timed observer and sustained fixtures were exercised separately. Formatting and all-target Clippy passed. Tests cover sine amplitude and step size, FFT frequencies and leakage, DC and Nyquist, rate and window changes, fractional smoothing, display tilt, peak timing, channel separation, anti-phase content, mono retention, capture overflow and source discontinuity.

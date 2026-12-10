@@ -47,7 +47,7 @@ The default layout places Library and Files on the left, Music Browser in the mi
 
 In a folder, click an ancestor to navigate there. Click the empty part of the bar or press Ctrl+L to edit the selected absolute path. The context menu offers **Copy Address**. Library and CD pages show their own hierarchy, such as **Playlists › Techno**. Ctrl+L opens an empty **Go to folder or file** field from these views.
 
-Enter accepts a drive path such as `C:\Music\Albums`, a UNC path such as `\\server\share\Music`, a quoted path or a path containing `%VARIABLES%`. A valid audio file or CUE sheet opens its folder with the recording selected. Validation runs off the interface thread. An invalid entry leaves the current view and history intact. Escape returns to the same browser's breadcrumbs.
+Enter accepts a drive path such as `C:\Music\Albums`, a UNC path such as `\\server\share\Music`, a quoted path or a path containing `%VARIABLES%`. A valid audio file or CUE sheet opens its folder with the Track selected. Validation runs off the interface thread. An invalid entry leaves the current view and history intact. Escape returns to the same browser's breadcrumbs.
 
 ### Library and Files
 
@@ -75,7 +75,7 @@ A registered collection and a Place can point at the same folder. The Library en
 
 ### Queue and History
 
-**Queue** shows what plays after the recording that is playing. The playing recording is Now Playing in the player; it never appears in Queue, and no queue edit can remove, restart or replace it. An empty Queue while a recording plays is normal: when that recording ends, Repeat decides what follows. **History** shows what played before it, most recent first; double-click an entry to play it again, or use its menu to play it next, remove it or show it on its CD. They are separate panels with their own selection and scroll position, and switching, splitting or closing them never changes the queue. **Clear Up Next**, Shuffle and Repeat are in the Queue menu, **Clear History** in the History menu. Shuffle reorders only what is still to come and switching it off restores that order. Repeat cycles Off, All and One. Previous restarts a track after three seconds and otherwise steps back through History. A CUE chapter is an ordinary entry: a chapter from one disc, a single file from another folder and a chapter from a second disc queue and play in that order with their own artwork, titles and boundaries. Consecutive chapters of the same disc image still share one decoder, so an album plays without gaps between its chapters. The queue, the current entry and the position are saved shortly after each change and on exit; the next launch restores them paused.
+**Queue** shows what plays after the Track that is playing. The playing Track is Now Playing in the player; it never appears in Queue, and no queue edit can remove, restart or replace it. An empty Queue while a recording plays is normal: when that recording ends, Repeat decides what follows. **History** shows what played before it, most recent first; double-click an entry to play it again, or use its menu to play it next, remove it or show it on its CD. They are separate panels with their own selection and scroll position, and switching, splitting or closing them never changes the queue. **Clear Up Next**, Shuffle and Repeat are in the Queue menu, **Clear History** in the History menu. Shuffle reorders only what is still to come and switching it off restores that order. Repeat cycles Off, All and One. Previous restarts a track after three seconds and otherwise steps back through History. A CUE chapter is an ordinary entry: a chapter from one disc, a single file from another folder and a chapter from a second disc queue and play in that order with their own artwork, titles and boundaries. Consecutive chapters of the same disc image still share one decoder, so an album plays without gaps between its chapters. The queue, the current entry and the position are saved shortly after each change and on exit; the next launch restores them paused.
 
 ### Tray and background playback
 
@@ -91,7 +91,7 @@ Dekzer registers with the System Media Transport Controls. The Windows media ove
 
 Dekzer Dark is a neutral graphite theme: the window chrome and the navigation panels sit on `#141416`, tables on `#1B1B1E`, the player on `#202024`, with `#2A2A2F` separators and a steel-blue `#91AFCB` accent reserved for selection, focus and what is playing. The waveform has its own colors so it never tints the interface.
 
-The theme lives in `src/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
+The theme lives in `src/ui/theme.rs` as a small set of materials (chrome, canvas, raised, overlay, lines, three text levels, accent, hover and selection states, and the waveform colors) mapped onto GPUI Kit's theme. Kit components and Dekzer's own views read the same values. A Light or Glass appearance adds another set of materials, and for Glass a compositor backdrop behind the chrome surfaces, without a separate frontend.
 
 ## Playback and analysis
 
@@ -105,7 +105,7 @@ On a normal close, and shortly after any change to the queue or Places, Dekzer s
 
 ## Engineering decisions
 
-- Panels are instances of registered types (`src/panels.rs`). A type names itself, its icon, whether it exists once or many times and how to build an instance from saved state. An instance has a stable identity and saves its own state into the dock layout. GPUI Kit's dock owns the layout tree, dragging, splitting and persistence, and rebuilds instances through its panel registry. The workspace creates, places, closes and reopens instances without knowing their types, so a new panel type, such as a visualizer, is a new module rather than a change to the workspace.
+- Panels are instances of registered types (`src/workspace/panels.rs`). A type names itself, its icon, whether it exists once or many times and how to build an instance from saved state. An instance has a stable identity and saves its own state into the dock layout. GPUI Kit's dock owns the layout tree, dragging, splitting and persistence, and rebuilds instances through its panel registry. The workspace creates, places, closes and reopens instances without knowing their types, so a new panel type, such as a visualizer, is a new module rather than a change to the workspace.
 - Shared state is not owned by any panel: the catalog, the player and queue, and the Places and folder tree live outside the dock. Closing Library, Files or Queue loses nothing, and every Music Browser reads the same catalog while keeping its own view.
 - GPUI Kit supplies each group's tabs, active panel, order and drag operations. A browser instance owns its address editor and search input. Moving it between groups moves those controls with it.
 - Each group renders its selected panel. Cached drawing isolates playback updates from the dock. When Windows assistive technology requests an accessibility tree, the dock and visible panels render their controls into that tree.
@@ -120,7 +120,7 @@ On a normal close, and shortly after any change to the queue or Places, Dekzer s
 
 Place a shared navigation row directly below the title bar, with Back, Forward, Up, editable address or semantic breadcrumbs, and **Search Library**. The active Music Browser owns the location and history shown in that row. Switching browsers updates the controls to reflect that browser's context.
 
-**Search Library** (Ctrl+K) opens an immediate results overlay for tracks, albums/CDs, artists and playlists across the indexed library. Query the index asynchronously and preserve recording and CUE chapter identities. Searching keeps the existing tabs and dock arrangement. **Filter This View** (Ctrl+F) stays in each browser's contextual toolbar and retains that browser's query.
+**Search Library** (Ctrl+K) opens an immediate results overlay for tracks, albums/CDs, artists and playlists across the indexed library. Query the index asynchronously and preserve Track and CUE slice identities. Searching keeps the existing tabs and dock arrangement. **Filter This View** (Ctrl+F) stays in each browser's contextual toolbar and retains that browser's query.
 
 Carry forward the app-icon title bar, Scope-inspired content tabs, connected utility tabs, lightweight view controls, persistent player and Dekzer Dark styling. The shared controls and global search are scheduled for the dedicated navigation mission.
 

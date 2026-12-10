@@ -7,13 +7,13 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import time
 import traceback
 
 from PIL import Image
 from capture_interface import resize
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_identities import layout
 from qualify_music_browser import browser_states, click, close, launch, wait_for
@@ -21,11 +21,11 @@ from qualify_spectrum import Memory, screenshot
 
 
 def fixture(test_exe, output):
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
-    with sqlite3.connect(output / "library.sqlite3") as db:
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
+    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
         tracks = [r[0] for r in db.execute("SELECT id FROM tracks ORDER BY id")]
-        for album, folder in db.execute("SELECT id,folder FROM albums").fetchall():
+        for album, folder in db.execute("SELECT id,folder FROM discs").fetchall():
             path = Path(folder).resolve() / "cover.png"
             assert output in path.parents
             Image.new("RGB", (192, 192), (album * 31 % 256, 60, album * 71 % 256)).save(path)

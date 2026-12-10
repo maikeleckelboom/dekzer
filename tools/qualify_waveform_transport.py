@@ -20,6 +20,7 @@ from qualify_music_browser import register_fixture
 from private_desktop import run
 from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import performance_counter, settings, wheel
+from ui_automation import QueryError
 
 
 CASES = ("replay", "single", "multiple", "only")
@@ -113,7 +114,7 @@ class NativePlayer:
                     user32.ClientToScreen(self.hwnd, C.byref(p))
                     minimum = p.y
                 return control_centers(self.hwnd, [label], min_y=minimum)[0]
-            except (IndexError, subprocess.CalledProcessError):
+            except (IndexError, QueryError):
                 return None
 
         return wait_for(lookup, label)
@@ -322,7 +323,7 @@ def measure(exe, output, case):
     source, rates = fixture(output / "fixture", case)
     register_fixture(exe, output, source.parent)
     config = settings(source, 1)
-    config["full_cd"] = False
+    config["show_full_program"] = False
     config["collection"] = dict(mode="tracks", subfolders=[])
     profile = output / "workspace-v1.json"
     profile.write_text(json.dumps(config), encoding="utf-8")

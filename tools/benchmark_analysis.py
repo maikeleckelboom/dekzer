@@ -24,13 +24,13 @@ def invoke(exe, profile, *args, sample=False):
     samples = []
     receipt_ms = None
     receipt = b""
-    with subprocess.Popen([exe, "--analysis", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen([exe, "analysis", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile))) as proc:
         if args[0] == "submit":
             receipt = proc.stdout.readline()
             receipt_ms = round(1000 * (time.perf_counter() - started))
         if sample:
-            with sqlite3.connect((profile / "analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+            with sqlite3.connect((profile / "dekzer-analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
                 while True:
                     finished = proc.poll() is not None
                     count = db.execute("SELECT count(*) FROM artifacts").fetchone()[0]
@@ -73,7 +73,7 @@ def seed_load(args):
         return
     if not (args.analysis_catalog and args.analysis_tracks):
         raise ValueError("Both --analysis-catalog and --analysis-tracks are required")
-    target = args.output / "library.sqlite3"
+    target = args.output / "dekzer-library.sqlite3"
     if target.exists():
         raise ValueError("The analysis load requires a fresh qualification catalog")
     with sqlite3.connect(args.analysis_catalog.as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(target) as dst:
@@ -81,7 +81,7 @@ def seed_load(args):
     invoke(args.exe, args.output, "workload", "parallel")
     result = invoke(args.exe, args.output, "submit", "interaction-load", "overview", "selection", *map(str, args.analysis_tracks))
     (args.output / "analysis-load.json").write_text(json.dumps(result, indent=2))
-    with sqlite3.connect(args.output / "analysis.sqlite3") as db:
+    with sqlite3.connect(args.output / "dekzer-analysis.sqlite3") as db:
         bound = db.execute("SELECT count(*) FROM members WHERE request=? AND job IS NOT NULL", (result["result"][0]["id"],)).fetchone()[0]
         if bound != len(set(args.analysis_tracks)):
             raise ValueError(f"Only {bound} of the requested load tracks have current catalog bindings")
@@ -90,15 +90,15 @@ def seed_load(args):
 def load_sample(args):
     if not args.analysis_tracks:
         return []
-    with sqlite3.connect((args.output / "analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+    with sqlite3.connect((args.output / "dekzer-analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
         return db.execute("""SELECT DISTINCT j.id,j.completed FROM jobs j JOIN members m ON m.job=j.id
             JOIN requests r ON m.request=r.id WHERE r.token='interaction-load' AND j.state='running'""").fetchall()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("exe", type=Path)
-    parser.add_argument("catalog", type=Path, help="Existing isolated library.sqlite3")
+    parser.add_argument("exe", type=Path, help="dekzer-cli.exe, built with the qualification feature")
+    parser.add_argument("catalog", type=Path, help="Existing isolated dekzer-library.sqlite3")
     parser.add_argument("profile", type=Path, help="A new, dedicated output directory")
     parser.add_argument("ids", nargs="+", type=int)
     parser.add_argument("--product", choices=("all", "separate", "preview", "overview", "summary"), default="preview")
@@ -109,7 +109,7 @@ def main():
     if args.lanes:
         (profile / "analysis-settings.json").write_text(json.dumps({"limits": {"cpu_lanes": args.lanes}}))
     with sqlite3.connect(args.catalog.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as source:
-        with sqlite3.connect(profile / "library.sqlite3") as copy:
+        with sqlite3.connect(profile / "dekzer-library.sqlite3") as copy:
             source.backup(copy)
         placeholders = ",".join("?" for _ in args.ids)
         count, duration = source.execute(
@@ -125,7 +125,7 @@ def main():
                     for product in products]
         submit = receipts[-1]
         run = invoke(exe, profile, "run", str(submit["result"][0]["id"]), sample=True)
-        with sqlite3.connect(profile / "analysis.sqlite3") as db:
+        with sqlite3.connect(profile / "dekzer-analysis.sqlite3") as db:
             attempts = db.execute("SELECT sum(attempt) FROM jobs").fetchone()[0]
             digests = sorted(hashlib.sha256(r[0]).hexdigest() for r in db.execute("SELECT data FROM artifacts"))
         stats[cache] = dict(submit=submit, submissions=receipts, run=run, attempts=attempts, artifact_sha256=digests)
@@ -136,7 +136,7 @@ def main():
         (profile / "measurements.json").write_text(json.dumps(stats, indent=2))
         if run["result"][-1]["fulfilled"] != count:
             raise RuntimeError(f"Incomplete workload; inspect {profile / 'measurements.json'}")
-    with sqlite3.connect(profile / "analysis.sqlite3") as db:
+    with sqlite3.connect(profile / "dekzer-analysis.sqlite3") as db:
         stats["artifacts"] = db.execute(
             "SELECT product,count(*),sum(length(data)) FROM artifacts GROUP BY product").fetchall()
         stats["attempts"] = db.execute("SELECT sum(attempt) FROM jobs").fetchone()[0]

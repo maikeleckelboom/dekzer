@@ -6,12 +6,11 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
-import time
 import traceback
 
 from capture_reference_workspaces import drag, named_controls
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_browser_marks import samples
 from qualify_identities import until
@@ -188,10 +187,10 @@ def physical_append(exe, output, db, root):
 def journey(exe, test_exe, output, baseline):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_presentation"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_presentation",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "presentation-root.txt").read_text())
-    with closing(sqlite3.connect(output / "library.sqlite3")) as db:
+    with closing(sqlite3.connect(output / "dekzer-library.sqlite3")) as db:
         with db:
             settings, edited, sibling = prepare(db, root)
         result = measure(exe, output, settings, db, edited, sibling)

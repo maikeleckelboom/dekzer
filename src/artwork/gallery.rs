@@ -4,18 +4,15 @@
 use super::{
     inspection::{disc_id, policy},
     inventory::indexed_scope,
-    picture::{self, Descriptor, PictureLocator, VerifiedImage},
+    picture::{self, Descriptor},
 };
-use crate::{
-    release::artwork::{self, Budget, Issue, Owner, Role, Scope},
-    store::{
-        AlbumId, PictureSources, Store,
-        artwork_edits::{
-            ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex,
-        },
-    },
-};
+use crate::release::artwork::{self, Budget, Issue, Owner, Role, Scope};
 use anyhow::{Context, Result, bail, ensure};
+use library_core::store::{
+    DiscId, PictureSources, Store,
+    artwork_edits::{ArtworkDelta, Binding, Change, Edit, EditRequest, OwnerKind, PinState, hex},
+};
+use library_core::store::{PictureLocator, VerifiedImage};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -94,7 +91,7 @@ pub(crate) struct DetachedEdit {
 #[derive(Clone, Serialize)]
 pub(crate) struct DiscOwner {
     pub number: u32,
-    pub member: AlbumId,
+    pub member: DiscId,
     pub owner: Option<i64>,
 }
 
@@ -111,7 +108,7 @@ pub(crate) struct Gallery {
     #[serde(skip)]
     disc: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub member: Option<AlbumId>,
+    pub member: Option<DiscId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding: Option<Binding>,
     pub folder: PathBuf,
@@ -137,12 +134,12 @@ pub(crate) enum Observation {
 #[derive(Debug)]
 pub(crate) struct ArtworkHistory {
     database: PathBuf,
-    member: AlbumId,
+    member: DiscId,
     binding: Binding,
     pub delta: ArtworkDelta,
 }
 impl ArtworkHistory {
-    fn new(database: &Path, member: AlbumId, binding: &Binding, delta: ArtworkDelta) -> Self {
+    fn new(database: &Path, member: DiscId, binding: &Binding, delta: ArtworkDelta) -> Self {
         Self {
             database: database.into(),
             member,
@@ -150,7 +147,7 @@ impl ArtworkHistory {
             delta,
         }
     }
-    pub fn apply(&self, dir: crate::editing::Direction) -> Result<()> {
+    pub fn apply(&self, dir: library_core::store::Direction) -> Result<()> {
         let mut gallery = Gallery::open(&self.database, self.member, self.binding.kind, &|| true)?;
         let binding = gallery
             .binding
@@ -185,29 +182,33 @@ impl ArtworkHistory {
 impl Gallery {
     pub fn open(
         database: &Path,
-        member: AlbumId,
+        member: DiscId,
         kind: OwnerKind,
         active: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let store = Store::open_inventory_reader(database)?;
-        let tx = store.artwork_snapshot()?;
-        let binding = store.artwork_binding(member, kind)?;
-        let scope = indexed_scope(&store, member)?;
-        let disc = store.artwork_disc_number(member)?;
-        let discs = store
-            .release_discs(member)?
-            .into_iter()
-            .map(|member| {
-                Ok(DiscOwner {
-                    member,
-                    number: store.artwork_disc_number(member)?,
-                    owner: store.artwork_owner_id(member, OwnerKind::Disc)?,
+        let (binding, scope, disc, discs, edits, picture_sources) = store.snapshot(|store| {
+            let binding = store.artwork_binding(member, kind)?;
+            let discs = store
+                .release_discs(member)?
+                .into_iter()
+                .map(|member| {
+                    Ok(DiscOwner {
+                        member,
+                        number: store.artwork_disc_number(member)?,
+                        owner: store.artwork_owner_id(member, OwnerKind::Disc)?,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let edits = store.artwork_edits(&binding)?;
-        let picture_sources = store.owner_picture_sources(member, kind)?;
-        tx.commit()?;
+                .collect::<Result<Vec<_>>>()?;
+            Ok((
+                binding.clone(),
+                indexed_scope(store, member)?,
+                store.artwork_disc_number(member)?,
+                discs,
+                store.artwork_edits(&binding)?,
+                store.owner_picture_sources(member, kind)?,
+            ))
+        })?;
         let rules = policy(Some(&database.with_file_name("artwork-conventions.json")))?;
         let manifest = artwork::inventory(&scope, &rules, Budget::default(), active);
         ensure!(active(), "Gallery request canceled");
@@ -235,7 +236,7 @@ impl Gallery {
     /// a catalog owner there are no saved edits and nothing can be saved.
     pub fn open_folder(scope: &Scope, active: &dyn Fn() -> bool) -> Result<Self> {
         let rules =
-            crate::profile::location().map(|p| p.with_file_name("artwork-conventions.json"));
+            crate::platform::profile::directory().map(|p| p.join("artwork-conventions.json"));
         let rules = policy(rules.as_deref())?;
         let manifest = artwork::inventory(scope, &rules, Budget::default(), active);
         ensure!(active(), "Gallery request canceled");
@@ -267,7 +268,7 @@ impl Gallery {
         self.binding.as_ref().map_or(OwnerKind::Release, |b| b.kind)
     }
 
-    fn catalog(&self) -> Result<(&Path, AlbumId, &Binding)> {
+    fn catalog(&self) -> Result<(&Path, DiscId, &Binding)> {
         match (&self.database, self.member, &self.binding) {
             (Some(database), Some(member), Some(binding)) => Ok((database, member, binding)),
             _ => bail!("Add this folder to the Library to edit its artwork"),
@@ -314,16 +315,17 @@ impl Gallery {
         }
         let (database, member, current) = self.catalog()?;
         let db = Store::open_inventory_reader(database)?;
-        let tx = db.artwork_snapshot()?;
-        let binding = db.artwork_binding(member, current.kind)?;
-        ensure!(
-            binding.catalog == current.catalog
-                && binding.owner == current.owner
-                && binding.generation == current.generation,
-            "Gallery membership changed. Reload the inventory."
-        );
-        let edits = db.artwork_edits(&binding)?;
-        tx.commit()?;
+        let (binding, edits) = db.snapshot(|db| {
+            let binding = db.artwork_binding(member, current.kind)?;
+            ensure!(
+                binding.catalog == current.catalog
+                    && binding.owner == current.owner
+                    && binding.generation == current.generation,
+                "Gallery membership changed. Reload the inventory."
+            );
+            let edits = db.artwork_edits(&binding)?;
+            Ok((binding, edits))
+        })?;
         self.binding = Some(binding);
         self.project(edits, active)?;
         Ok(self)
@@ -372,7 +374,7 @@ impl Gallery {
         self.refresh_edits(active)
     }
 
-    pub fn picture_files(&self) -> impl Iterator<Item = &crate::store::PictureSource> {
+    pub fn picture_files(&self) -> impl Iterator<Item = &library_core::store::PictureSource> {
         self.picture_sources.files.iter().filter(|source| {
             source
                 .path
@@ -517,8 +519,7 @@ impl Gallery {
             );
             if matches!(request.change, Change::SetCover { .. }) {
                 let _permit = super::DECODERS.acquire_blocking();
-                image
-                    .thumbnail(128, active, None)
+                picture::thumbnail(&image, 128, active, None)
                     .context("This image cannot be rendered as a primary cover")?;
             }
             Some(image)

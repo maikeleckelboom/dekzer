@@ -24,6 +24,8 @@ from qualify_artwork_carousel import expect_position, find_states, write_scans
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
 from qualify_spectrum import click_control, print_window
+from ui_automation import MissingControl
+from workspace_layout import LAYOUT_VERSION
 
 # Page Down steps forward whichever way the panel's sequence runs.
 VK_NEXT, VK_ESCAPE = 0x22, 0x1B
@@ -40,7 +42,7 @@ def constrained_layout(exe, profile, saved, output):
     # minimum. Use the same examined release and paused CUE queue as the journey.
     browser, artwork = [next(n for n in find_states(saved) if n.get("panel_name") == name)
                         for name in ("dekzer.browser", "dekzer.artwork")]
-    config = dict(saved, layout=dict(version=4, center=split(0, [810, 240], tabs(browser), tabs(artwork))))
+    config = dict(saved, layout=dict(version=LAYOUT_VERSION, center=split(0, [810, 240], tabs(browser), tabs(artwork))))
     app = launch(exe, profile, config)
     samples = []
     try:
@@ -103,7 +105,7 @@ def journey(exe, test_exe, output):
         result["dpi"] = resize(hwnd, 1320, 760)
 
         def scanned():
-            report = subprocess.run([exe, "--artwork-gallery", profile / "library.sqlite3",
+            report = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", profile / "dekzer-library.sqlite3",
                                      member, "release"], text=True, capture_output=True)
             return report.returncode == 0
 
@@ -225,7 +227,7 @@ def journey(exe, test_exe, output):
 def try_rects(hwnd, label):
     try:
         return control_rects(hwnd, [label])
-    except Exception:
+    except MissingControl:
         return None
 
 

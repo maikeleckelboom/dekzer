@@ -1,58 +1,166 @@
 [workspace]
-members = ["crates/analysis", "crates/artwork_image", "crates/media_core", "crates/release_structure"]
+members = [
+    "crates/analysis",
+    "crates/artwork_image",
+    "crates/audio",
+    "crates/diagnostics",
+    "crates/library",
+    "crates/media_core",
+    "crates/release_structure",
+    "crates/schema_migrations",
+]
 resolver = "3"
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+# Every dependency is declared here once. Members add features, never
+# versions. Exact pins mark crates that can change persisted or analyzed
+# bytes, and the GPUI stack the Windows presentation patch depends on
+# (docs/engineering/persistence.md#dependencies).
+[workspace.dependencies]
+analysis-core = { path = "crates/analysis" }
+artwork-image = { path = "crates/artwork_image" }
+audio-core = { path = "crates/audio" }
+diagnostics = { path = "crates/diagnostics" }
+library-core = { path = "crates/library" }
+media-core = { path = "crates/media_core" }
+release-structure = { path = "crates/release_structure" }
+schema-migrations = { path = "crates/schema_migrations" }
+
+# Waveform Native: analysis, evidence, Stroke projection, the D3D11 renderer
+# and GPUI surfaces. The same revision supplies the Windows presentation
+# patch below (docs/waveform-native.md). tools/check_architecture.py checks
+# that Cargo.lock holds exactly one revision.
+waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
+waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
+
+anyhow = "1"
+async-channel = "2"
+async-lock = "3.5"
+chrono = "=0.4.45"
+embed-resource = "3"
+encoding_rs = "0.8"
+fastrand = "2"
+futures-lite = "2.7"
+# The GPUI stack, the windows crates and the Windows presentation patch move
+# together with GPUI modernization (#116); windows 0.62 is shared with GPUI,
+# Waveform Native and CPAL, so a newer one here would compile twice.
+gpui-kit = "=0.10.0"
+gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.17" }
+hashlink = "0.12"
+image = { version = "0.25", default-features = false }
+kira = { version = "=0.12.6", default-features = false }
+lofty = "=0.26.0"
+oxideav-wavpack = "=0.0.5"
+raw-window-handle = "0.6"
+realfft = "3.5"
+rtrb = "=0.4.1"
+rusqlite = "=0.43.0"
+rustix = "1"
+same-file = "1"
+scoped-tls-hkt = "=0.1.5"
+serde = "1"
+serde_json = "1"
+sha2 = "=0.11.3"
+symphonia = { version = "=0.6.1", default-features = false }
+# Cargo.lock holds its opusic-sys at 0.7.7: libopus updates can change
+# decoded samples, so they arrive with an analysis decode revision.
+symphonia-adapter-libopus = "=0.3.0"
+tempfile = "3"
+windows = "=0.62.2"
+windows-sys = "=0.61.2"
+zune-core = "=0.5.4"
+zune-jpeg = "=0.5.15"
+
+[workspace.lints.clippy]
+# Exceptions are `#[expect(lint, reason = "...")]`, so they expire.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+mod_module_files = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [package]
 name = "dekzer"
 version = "0.1.0"
-edition = "2024"
-publish = false
+edition.workspace = true
+publish.workspace = true
 description = "Native local music player for Windows"
 
 [features]
 qualification = [
     "analysis-core/qualification",
+    "audio-core/qualification",
+    "diagnostics/qualification",
+    "library-core/qualification",
     "gpui-windows-gpu/frame-statistics",
     "gpui-kit/profiler",
     "waveform-native/qualification",
 ]
 
-[dependencies]
-# Waveform Native: analysis, evidence, Stroke projection, the D3D11 renderer
-# and GPUI surfaces. The same pinned revision supplies the GPUI platform
-# patch below (docs/waveform-native.md).
-waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68", features = ["gpui"] }
-async-lock = "3.5"
-hashlink = "0.12"
-gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
-kira = { version = "=0.12.6", default-features = false, features = ["cpal"] }
-rtrb = "=0.4.1"
-realfft = "3.5"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-anyhow = "1"
-async-channel = "2"
-tempfile = "3"
-sha2 = "=0.10.9"
-fastrand = "2"
-raw-window-handle = "0.6"
+[lints]
+workspace = true
 
-analysis-core = { path = "crates/analysis" }
-media-core = { path = "crates/media_core" }
-release-structure = { path = "crates/release_structure" }
-encoding_rs = "0.8"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-artwork-image = { path = "crates/artwork_image" }
-rusqlite = { version = "=0.40.2", features = ["bundled", "hooks"] }
-chrono = "=0.4.45"
+# The library holds the application. Each executable is a thin entry point
+# whose tests live in the library.
+[lib]
+doctest = false
+
+[[bin]]
+name = "dekzer"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "dekzer-qualification"
+path = "src/bin/qualification.rs"
+required-features = ["qualification"]
+test = false
+bench = false
+
+[[bin]]
+name = "dekzer-cli"
+path = "src/bin/cli.rs"
+test = false
+bench = false
+
+[dependencies]
+analysis-core.workspace = true
+anyhow.workspace = true
+artwork-image.workspace = true
+async-channel.workspace = true
+async-lock.workspace = true
+audio-core.workspace = true
+chrono.workspace = true
+diagnostics.workspace = true
+fastrand.workspace = true
+gpui-kit = { workspace = true, features = ["gpui-fast"] }
+hashlink.workspace = true
+image = { workspace = true, features = ["png", "jpeg"] }
+library-core.workspace = true
+media-core.workspace = true
+raw-window-handle.workspace = true
+realfft.workspace = true
+release-structure.workspace = true
+serde = { workspace = true, features = ["derive", "rc"] }
+serde_json.workspace = true
+tempfile.workspace = true
+waveform-native = { workspace = true, features = ["gpui"] }
 
 [dev-dependencies]
-analysis-core = { path = "crates/analysis", features = ["test-fixtures"] }
-lofty = "=0.25.5"
+analysis-core = { workspace = true, features = ["test-fixtures"] }
+audio-core = { workspace = true, features = ["test-support"] }
+library-core = { workspace = true, features = ["test-support"] }
+lofty.workspace = true
+media-core = { workspace = true, features = ["test-fixtures"] }
 
 [target.'cfg(windows)'.dependencies]
-gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.17", features = ["maximized-frame-pacing"] }
-windows = { version = "=0.62.2", features = [
+gpui-windows-gpu = { workspace = true, features = ["maximized-frame-pacing"] }
+windows = { workspace = true, features = [
     "Foundation",
     "UI_ViewManagement",
     "Wdk_System_SystemServices",
@@ -77,7 +185,7 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [target.'cfg(windows)'.build-dependencies]
-embed-resource = "3"
+embed-resource.workspace = true
 
 # Cargo applies patches only from the root workspace. Waveform Native carries
 # the single copy of GPUI's same-device texture bridge.
@@ -88,6 +196,68 @@ gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native"
 
 [profile.dev]
 debug = 0
+
+# Tests and the development player decode, hash and analyze real audio and
+# query SQLite through these dependencies, so development and test builds
+# optimize them. Workspace crates stay unoptimized for fast incremental
+# edits, and the GPUI stack is left alone to keep cold builds short
+# (docs/development-builds.md#development-loop-baseline).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.opusic-sys]
+opt-level = 2
+
+[profile.dev.package.realfft]
+opt-level = 2
+
+[profile.dev.package.rustfft]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-adpcm]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 2
+
+[profile.dev.package.symphonia-common]
+opt-level = 2
+
+[profile.dev.package.symphonia-core]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-caf]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-mkv]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-riff]
+opt-level = 2
+
+[profile.dev.package.symphonia-metadata]
+opt-level = 2
+
+[profile.dev.package.waveform-core]
+opt-level = 2
 
 [profile.release]
 strip = "debuginfo"

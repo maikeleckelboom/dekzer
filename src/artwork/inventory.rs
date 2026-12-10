@@ -1,12 +1,12 @@
 //! Explicit release inspection for direct and indexed browsing. Automatic UI
 //! browsing never starts an inventory or hashes a collection.
 use crate::{
-    collection::{Discs, Shelf},
-    library,
+    catalog::discs::{FolderCover, Shelf},
     release::artwork::Scope,
-    store::{AlbumId, Store},
 };
 use anyhow::{Context, Result, ensure};
+use library_core::library;
+use library_core::store::{DiscId, Store};
 use std::path::Path;
 
 /// Use the same enriched tracks, program deduplication and release grouping as
@@ -14,7 +14,7 @@ use std::path::Path;
 pub(crate) struct DirectRelease {
     pub scope: Scope,
     pub notices: Vec<String>,
-    pub picture_sources: crate::store::PictureSources,
+    pub picture_sources: library_core::store::PictureSources,
 }
 
 pub(crate) fn direct_release(root: &Path, active: &dyn Fn() -> bool) -> Result<DirectRelease> {
@@ -25,7 +25,7 @@ pub(crate) fn direct_disc_cover(
     root: &Path,
     track: &library::Track,
     active: &dyn Fn() -> bool,
-) -> Result<super::cover::FolderCover> {
+) -> Result<FolderCover> {
     let (_, discs) = observe_release(root, false, active)?;
     discs
         .iter()
@@ -69,13 +69,18 @@ fn observe_release(
     root: &Path,
     recursive: bool,
     active: &dyn Fn() -> bool,
-) -> Result<(DirectRelease, Vec<std::sync::Arc<crate::collection::Disc>>)> {
-    let (discs, notices) = Discs::inspect_folder(root, recursive, active)?;
-    let mut releases = Discs::releases(discs).into_iter().filter_map(|s| match s {
-        Shelf::Release(r) => Some(r.discs.clone()),
-        Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
-        _ => None,
-    });
+) -> Result<(
+    DirectRelease,
+    Vec<std::sync::Arc<crate::catalog::discs::Disc>>,
+)> {
+    let (discs, notices) = crate::catalog::discs::inspect_folder(root, recursive, active)?;
+    let mut releases = crate::catalog::discs::releases(discs)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shelf::Release(r) => Some(r.discs.clone()),
+            Shelf::Disc(d) if d.tracks.iter().any(|t| t.has_disc_context()) => Some(vec![d]),
+            _ => None,
+        });
     let members = releases
         .next()
         .context("No authored release in this folder")?;
@@ -98,13 +103,13 @@ fn observe_release(
     let files = source_paths
         .into_iter()
         .take(512)
-        .map(|path| crate::store::PictureSource { id: None, path })
+        .map(|path| library_core::store::PictureSource { id: None, path })
         .collect();
     Ok((
         DirectRelease {
             scope,
             notices,
-            picture_sources: crate::store::PictureSources { files, more },
+            picture_sources: library_core::store::PictureSources { files, more },
         },
         members,
     ))
@@ -113,7 +118,7 @@ fn observe_release(
 fn direct_scope(root: &Path, active: &dyn Fn() -> bool) -> Result<Scope> {
     Ok(direct_release(root, active)?.scope)
 }
-pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
+pub(crate) fn indexed_scope(store: &Store, member: DiscId) -> Result<Scope> {
     let mut scope =
         Scope::from_discs(store.artwork_folders(member)?).map_err(anyhow::Error::msg)?;
     if let Some(parent) = store.artwork_parent(member, scope.root())? {
@@ -124,10 +129,8 @@ pub(crate) fn indexed_scope(store: &Store, member: AlbumId) -> Result<Scope> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        release::artwork::{self, Budget, Conventions, Role},
-        store::index_root,
-    };
+    use crate::release::artwork::{self, Budget, Conventions, Role};
+    use library_core::store::index_root;
     use std::fs;
 
     #[test]
@@ -139,7 +142,7 @@ mod tests {
         };
         let music = tempfile::tempdir()?;
         let audio = music.path().join("harbor_mix.wav");
-        crate::audio::tests::fixture(&audio, 32000, 64000);
+        media_core::fixtures::stereo_wav(&audio, 32000, 64000);
         let mut tags = Tag::new(TagType::Id3v2);
         tags.set_title("Harbor Mix".into());
         tags.save_to_path(&audio, WriteOptions::default())?;
@@ -179,7 +182,7 @@ mod tests {
         let mut store = Store::memory();
         let root = store.add_root(&music).unwrap();
         index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let album = store.albums(Some(root), "").unwrap().remove(0).id;
+        let disc_id = store.discs(Some(root), "").unwrap().remove(0).id;
         let observe =
             |scope| artwork::inventory(&scope, &Conventions::default(), Budget::default(), || true);
         let direct = observe(direct_scope(&music, &|| true).unwrap());
@@ -188,12 +191,12 @@ mod tests {
         let (scope, title) = playing_release(&disc, &track, &|| true).unwrap();
         assert_eq!(scope.root(), music);
         assert_eq!(title, "Volume");
-        assert_eq!(direct, observe(indexed_scope(&store, album).unwrap()));
+        assert_eq!(direct, observe(indexed_scope(&store, disc_id).unwrap()));
         assert!(direct.issues.is_empty());
         assert_eq!(direct.assets.len(), 2);
         assert!(direct.assets.iter().any(|a| a.role == Role::DiscReverse));
         // A second edition in the parent removes its shared authority.
-        crate::audio::tests::fixture(&music.join("unrelated.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&music.join("unrelated.wav"), 32000, 64000);
         fs::write(music.join("unrelated.cue"),
             "TITLE \"Unrelated\"\nFILE \"unrelated.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n").unwrap();
         assert_eq!(
@@ -214,8 +217,8 @@ mod tests {
         let root = store.add_root(&path).unwrap();
         let result = index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
         assert!(result.complete);
-        let albums = store.albums(Some(root), "").unwrap();
-        let indexed = indexed_scope(&store, albums[0].id).unwrap();
+        let discs = store.discs(Some(root), "").unwrap();
+        let indexed = indexed_scope(&store, discs[0].id).unwrap();
         let scan = |scope: &Scope| {
             artwork::inventory(scope, &Conventions::default(), Budget::default(), || true)
         };
@@ -225,7 +228,7 @@ mod tests {
         assert_eq!(a, b);
         println!(
             "{} members, {} candidates, {} proof images",
-            albums.len(),
+            discs.len(),
             a.assets.len(),
             a.assets.iter().filter(|a| a.role == Role::Proof).count()
         );

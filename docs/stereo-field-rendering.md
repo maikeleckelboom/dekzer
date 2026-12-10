@@ -81,13 +81,11 @@ During 240 window resizes in 15.04 seconds, the final field used 38.66% UI CPU, 
 
 Every player used the dedicated qualification feature, an isolated profile and the first argument `--qualify-silent`. The Kira main track installs its signal observer and sets downstream gain to exact silence before device construction. The renderer test verified normal internal peaks and zero output samples, including the CUE join and tail. Windows master volume and other audio sessions were untouched. Each player ran on a private Win32 desktop inside a kill-on-close job. The optimized qualification suite passed 140 tests with five opt-in checks skipped. Formatting and all-target Clippy passed.
 
-Build the live binary in a separate target directory. Use new output directories for the timing trials and snapshot builds. The snapshot tool needs Python, Pillow, NumPy and FFmpeg. The music fixture uses two-second extracts at 12, 24 and 48 seconds of the local 60-second *Kick A Hole* excerpt. Its post-observer hashes are in the capture manifest.
+Build the live binary in a separate target directory and use a new output directory for each timing trial.
 
 ```powershell
 cargo build --release --locked --features qualification --target-dir .local/live-target
-python tools/qualify_spectrum.py field .local/live-target/release/dekzer.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
-python tools/build_field_reference.py . .local/reference-src .local/reference-target
-python tools/capture_field_reference.py .local/reference-src/reference.exe C:/fixtures/excerpt.flac .local/native-captures
+python tools/qualify_spectrum.py field .local/live-target/release/dekzer-qualification.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
 ```
 
-To capture an earlier implementation, give the current reference tool a checkout of that revision as its first argument and use a fresh scratch directory. The source instrumentation holds the observed samples for the photograph and records the GPUI geometry. Production and live CPU builds use the normal streaming path.
+The reference photographs came from a source-instrumented player that held exactly two seconds of observed samples and recorded the GPUI geometry. That builder patched the pre-refactor single-executable layout and was retired with its capture tool; both are archived with the architecture refactor evidence outside the repository, with the recipe for a revision before 2bd93c6. The music fixture used two-second extracts at 12, 24 and 48 seconds of the local 60-second *Kick A Hole* excerpt; its post-observer hashes are in the capture manifest.

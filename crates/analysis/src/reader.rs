@@ -28,7 +28,7 @@ pub(crate) fn availability(
     let producer = output.engine().producer();
     let key = store::recipe_key(&target.spec, output)?;
     let row=db.query_row("SELECT j.state,j.detail,EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=?2),
-        ?2=3 AND EXISTS(SELECT 1 FROM stem_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
+        ?2=3 AND EXISTS(SELECT 1 FROM center_residual_chunks s WHERE s.job=j.id) FROM jobs j WHERE j.key=?1",
         params![key,output as i64],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
     let (work_state, detail, full, partial) = row.unwrap_or((None, None, false, false));
     let artifact = if full {
@@ -71,33 +71,25 @@ impl AnalysisReader {
     pub fn activity(
         &self,
         id: RequestId,
-        after_recording: Option<i64>,
+        after_track: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Activity>> {
-        activity(&self.0, id, after_recording, limit)
+        activity(&self.0, id, after_track, limit)
     }
 }
 
 pub(crate) fn open(profile: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
-        profile.join("analysis.sqlite3"),
+        crate::schema::database(profile),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .context("Could not open this profile's analysis store for reading")?;
-    let app: u32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let state = crate::schema::SCHEMA.inspect(&db)?;
     ensure!(
-        app == store::APP_ID && matches!(version, store::VERSION | store::SINGLE_PRODUCT_VERSION),
-        "Unsupported analysis database"
+        state == schema_migrations::State::Current,
+        "{}",
+        crate::schema::SCHEMA.refusal(state)
     );
-    // A read-only client can inspect a v3 store before the executor has
-    // installed the additive workload metadata.
-    if version == store::SINGLE_PRODUCT_VERSION {
-        db.execute_batch(
-            "CREATE TEMP TABLE request_batches(request INTEGER PRIMARY KEY,batch INTEGER);
-            CREATE TEMP TABLE request_retries(request INTEGER PRIMARY KEY)",
-        )?;
-    }
     db.execute_batch(store::MEMBER_STATUS)?;
     Ok(db)
 }
@@ -105,29 +97,29 @@ pub(crate) fn open(profile: &Path) -> Result<Connection> {
 pub(crate) fn activity(
     db: &Connection,
     id: RequestId,
-    after_recording: Option<i64>,
+    after_track: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Activity>> {
     ensure!((1..=1024).contains(&limit), "Invalid activity page size");
-    let fence = if after_recording.is_some() {
-        "AND recording>?2"
+    let fence = if after_track.is_some() {
+        "AND track>?2"
     } else {
         ""
     };
     let mut stmt = db.prepare(&format!(
         "SELECT {ACTIVITY_COLUMNS}
-            FROM member_status s WHERE request=?1 {fence} ORDER BY recording LIMIT ?3"
+            FROM member_status s WHERE request=?1 {fence} ORDER BY track LIMIT ?3"
     ))?;
     Ok(stmt
-        .query_map(params![id.0, after_recording, limit as i64], activity_row)?
+        .query_map(params![id.0, after_track, limit as i64], activity_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const ACTIVITY_COLUMNS: &str = "s.recording,s.state,s.attempt,s.completed,s.total,s.available,s.detail,s.bound,s.work_state,s.needs_reconciliation";
+pub(crate) const ACTIVITY_COLUMNS: &str = "s.track,s.state,s.attempt,s.completed,s.total,s.available,s.detail,s.bound,s.work_state,s.needs_reconciliation";
 
 pub(crate) fn activity_row(r: &Row<'_>) -> rusqlite::Result<Activity> {
     Ok(Activity {
-        recording: r.get(0)?,
+        track: r.get(0)?,
         state: r.get(1)?,
         attempt: r.get::<_, i64>(2)? as u64,
         completed: r.get::<_, i64>(3)? as u64,

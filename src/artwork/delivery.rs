@@ -1,11 +1,12 @@
 //! Worker-owned gallery rasters. Each visible image slot owns one ImageView.
 //! Pan and zoom crop the returned pixels. Request another size only when the
 //! required resolution class changes.
-use super::{DECODERS, gallery::Gallery, picture::VerifiedImage};
+use super::{DECODERS, gallery::Gallery};
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use artwork_image::{Rendition, Size};
+use artwork_image::{Rendition, Size};
 use async_channel::{Receiver, Sender};
 use hashlink::LinkedHashMap;
+use library_core::store::VerifiedImage;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -269,7 +270,7 @@ impl Cache {
 
 /// Headless reader for the same verified pixels that a gallery view receives.
 pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_json::Value> {
-    use crate::store::artwork_edits::OwnerKind;
+    use library_core::store::artwork_edits::OwnerKind;
     let mut args = args.into_iter();
     let db = PathBuf::from(args.next().context("Expected a catalog database")?);
     let member = super::inspection::disc_id(args.next())?;
@@ -288,7 +289,7 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
     };
     ensure!(args.next().is_none(), "Unexpected rendition argument");
     let mut gallery = Gallery::open(&db, member, kind, &|| true)?;
-    if let Some(locator) = super::picture::PictureLocator::parse(&path)? {
+    if let Some(locator) = library_core::store::PictureLocator::parse(&path)? {
         gallery = gallery.with_pictures(locator.file, &|| true)?;
     }
     let delivery = ImageDelivery::new()?;
@@ -305,17 +306,17 @@ pub(crate) fn inspect(args: impl IntoIterator<Item = OsString>) -> Result<serde_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{Store, index_root, musical_owners::OwnerKind};
+    use library_core::store::{Store, catalog_owners::OwnerKind, index_root};
     use std::{fs, path::Path};
 
     fn catalog(db: &Path, folder: &Path) -> Result<Arc<Gallery>> {
         let mut store = Store::open(db)?;
         let root = store.add_root(folder)?;
         index_root(&mut store, root, None, &|| true, &mut |_| {})?;
-        let album = store.albums(Some(root), "")?.remove(0).id;
+        let disc = store.discs(Some(root), "")?.remove(0).id;
         Ok(Arc::new(Gallery::open(
             db,
-            album,
+            disc,
             OwnerKind::Release,
             &|| true,
         )?))
@@ -326,7 +327,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let folder = temp.path().join("Album");
         fs::create_dir(&folder)?;
-        crate::audio::tests::fixture(&folder.join("disc.wav"), 32000, 64000);
+        media_core::fixtures::stereo_wav(&folder.join("disc.wav"), 32000, 64000);
         fs::write(
             folder.join("disc.cue"),
             "TITLE \"Disc\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\n",
@@ -335,7 +336,7 @@ mod tests {
         let save =
             |value| image::RgbImage::from_pixel(600, 400, image::Rgb([value; 3])).save(&file);
         save(17)?;
-        let gallery = catalog(&temp.path().join("library.sqlite3"), &folder)?;
+        let gallery = catalog(&temp.path().join(library_core::schema::FILE_NAME), &folder)?;
         let service = ImageDelivery::new()?;
         let view = ImageView::default();
         let request =
@@ -364,9 +365,9 @@ mod tests {
         assert!(receipt.publish().is_err());
         let stale_binding = request()?;
         gallery.commit(
-            &crate::store::artwork_edits::EditRequest {
+            &library_core::store::artwork_edits::EditRequest {
                 binding: gallery.binding.clone().unwrap(),
-                change: crate::store::artwork_edits::Change::SetCover {
+                change: library_core::store::artwork_edits::Change::SetCover {
                     path: "front.png".into(),
                     digest: gallery.edit_digest(Path::new("front.png"), &|| true)?,
                 },
@@ -380,20 +381,22 @@ mod tests {
     #[test]
     #[ignore = "requires read-only DEKZER_ARTWORK_RELEASE and DEKZER_ARTWORK_LOCATION"]
     fn measure_gallery_revisit() -> Result<()> {
-        use crate::audio::{Command, Status, Transport};
+        use audio_core::{Command, Status, Transport};
         use std::time::{Duration, Instant};
         let folder = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_RELEASE").unwrap());
         let path = PathBuf::from(std::env::var_os("DEKZER_ARTWORK_LOCATION").unwrap());
         let temp = tempfile::tempdir()?;
-        let gallery = catalog(&temp.path().join("library.sqlite3"), &folder)?;
+        let gallery = catalog(&temp.path().join(library_core::schema::FILE_NAME), &folder)?;
         let service = ImageDelivery::new()?;
         let view = ImageView::default();
         // The real Windows output session runs silently under the test build.
         // Use a generated recording so the seek has a known destination.
         let wav = temp.path().join("playing.wav");
-        crate::audio::tests::fixture(&wav, 32000, 32000 * 30);
+        media_core::fixtures::stereo_wav(&wav, 32000, 32000 * 30);
         let transport = Transport::new(0., None, None);
-        let tracks = [crate::library::Track::file(wav)].into_iter().collect();
+        let tracks = [library_core::library::Track::file(wav)]
+            .into_iter()
+            .collect();
         transport.send(Command::Play(tracks, 0), None)?;
         let wait_for = |ready: &dyn Fn(&Status) -> bool| -> Result<Status> {
             let deadline = Instant::now() + Duration::from_secs(8);
@@ -421,7 +424,7 @@ mod tests {
             std::thread::yield_now();
         }
         let seek = Instant::now();
-        transport.send(Command::SeekTo(15.), playing.entry)?;
+        transport.send(Command::SeekTo(audio_core::Seconds(15.)), playing.entry)?;
         wait_for(&|s| s.playing && s.position >= 15. && s.position < 17.)?;
         let seek_elapsed = seek.elapsed();
         let overlapped = ticket.reply.is_empty();

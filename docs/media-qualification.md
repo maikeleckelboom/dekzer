@@ -64,16 +64,16 @@ typos .
 cargo build --locked --release
 cargo build --locked --release -p media-core --example inspect
 python -B tools/qualify_media.py target/release/examples/inspect.exe NEW_CORPUS
-cargo test --release --locked encoded_formats_open_decode_and_seek -- --ignored --nocapture
+cargo test --release --locked -p audio-core --lib tests::encoded_formats_open_decode_and_seek -- --exact --ignored --nocapture
 cargo test --release --locked six_figure_collection_projection -- --ignored --nocapture
 cargo build --locked --release --features qualification --target-dir .local/native
-python -B tools/qualify_media_playback.py .local/native/release/dekzer.exe NEW_PROFILE_ROOT AUDIO_FILES
-python -B tools/qualify_waveform_scrub.py .local/native/release/dekzer.exe NEW_SCRUB_RUN
-python -B tools/qualify_catalog_playback.py .local/native/release/dekzer.exe TEST_EXECUTABLE NEW_CATALOG_RUN
+python -B tools/qualify_media_playback.py .local/native/release/dekzer-qualification.exe NEW_PROFILE_ROOT AUDIO_FILES
+python -B tools/qualify_waveform_scrub.py .local/native/release/dekzer-qualification.exe NEW_SCRUB_RUN
+python -B tools/qualify_catalog_playback.py .local/native/release/dekzer-qualification.exe TEST_EXECUTABLE NEW_CATALOG_RUN
 ```
 
 Use a new output directory per run. The corpus tool retains inputs and a JSON result for each case. The Windows large-file case uses NTFS sparse-file control. The native tools require the existing Python image and accessibility tooling. Supply files of at least ten seconds for the three-interval native observer. The standalone package also builds outside the Dekzer workspace with CMake and a C/C++ compiler for the pinned libopus dependency.
 
-To repeat the worker and waveform comparison use `python -B tools/benchmark_media.py BASELINE_TEST CANDIDATE_TEST FIXTURE_DIRECTORY NEW_RESULTS`. The tool generates matching FLAC and CUE workloads if the fixture directory does not exist. In a disposable baseline checkout, add the opt-in `src/media_bench.rs` test module and map its `PlaybackReader` import to `recording::Recording`. Both executables come from `cargo test --locked --release --no-run`. The three worker trials alternate execution order. Each waveform run uses its own initially empty cache and then reads it warm.
+To repeat the worker and waveform comparison use `python -B tools/benchmark_media.py BASELINE_TEST CANDIDATE_TEST FIXTURE_DIRECTORY NEW_RESULTS`. The tool generates matching FLAC and CUE workloads if the fixture directory does not exist. In a disposable baseline checkout, add the opt-in `src/playback/media_bench.rs` test module and map its `PlaybackReader` import to `recording::Recording`. Both executables come from `cargo test --locked --release --no-run`. The three worker trials alternate execution order. Each waveform run uses its own initially empty cache and then reads it warm.
 
 Remaining coverage gaps include installation and shell associations, a real shell drag gesture, installed third-party player timing, protected media, unqualified profiles in the matrix, large-file variants other than RF64, and long or heavily interleaved WebM startup economics. Metadata and artwork coverage varies by container. FFmpeg and the two operating systems provide independent evidence about decoding and portability, but the native libopus path shares upstream codec technology with the reference build.

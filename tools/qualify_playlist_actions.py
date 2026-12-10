@@ -5,11 +5,11 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import traceback
 
 from capture_interface import control_rects, modified_key, press
+from libtest import run_one
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, profile, wait_for
@@ -32,19 +32,19 @@ def view(root, location, query="", width=1000):
 def journey(exe, test_exe, output):
     desktop = verify_worker()
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run([test_exe, "--exact", "--ignored", "browser::tree::tests::seed_music_browser_qualification"],
-                   env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)), check=True)
+    run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+            env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output)))
     root = int((output / "reference-root.txt").read_text())
-    database = output / "library.sqlite3"
+    database = output / "dekzer-library.sqlite3"
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        members = db.execute("SELECT album_id,number FROM release_discs WHERE title='Live Set' ORDER BY number").fetchall()
+        members = db.execute("SELECT disc_id,number FROM release_discs WHERE title='Live Set' ORDER BY number").fetchall()
         assert len(members) == 2, members
         programs = [[r[0] for r in db.execute(
-            "SELECT id FROM tracks WHERE album_id=? AND present ORDER BY part", (album,))] for album, _ in members]
+            "SELECT id FROM tracks WHERE disc_id=? AND present ORDER BY part", (album,))] for album, _ in members]
         full = programs[0] + programs[1]
         assert len(programs[0]) > 1 and len(programs[1]) > 1
         release = {"Release": dict(root=root, id=members[0][0], title="Live Set")}
-        disc = {"Album": dict(root=root, id=members[1][0], title="Live Set (CD2)")}
+        disc = {"Disc": dict(root=root, id=members[1][0], title="Live Set (CD2)")}
         process = launch(exe, output, view(root, release, "title:Chapter 01"))
         try:
             hwnd, _ = wait_for(process, "Add to Playlist")
@@ -67,17 +67,17 @@ def journey(exe, test_exe, output):
 
         process = launch(exe, output, view(root, disc, "title:Chapter 01", width=390))
         try:
-            hwnd, _ = wait_for(process, "Play CD")
+            hwnd, _ = wait_for(process, "Play Disc")
             screenshot(hwnd, output / "cd-filtered.png")
             click(process, "Add to Playlist")
             click(process, "New Playlist…")
             wait_for(process, "Playlist name")
             press(hwnd, 0x1B)
-            disc_name, = db.execute("SELECT name FROM playlists WHERE name LIKE 'Live Set%CD 2%'").fetchone()
-            until(lambda: contents(db, disc_name) == programs[1], message="the whole CD in authored order")
+            disc_name, = db.execute("SELECT name FROM playlists WHERE name LIKE 'Live Set%Disc 2%'").fetchone()
+            until(lambda: contents(db, disc_name) == programs[1], message="the whole disc in authored order")
             click(process, "Add to Playlist")
             click(process, "Live Set", role="MenuItem")
-            until(lambda: contents(db, "Live Set") == full + programs[1], message="CD appended with repeats")
+            until(lambda: contents(db, "Live Set") == full + programs[1], message="disc appended with repeats")
         finally:
             close(process)
 

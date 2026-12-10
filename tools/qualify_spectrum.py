@@ -13,6 +13,8 @@ import time
 import sys
 
 from PIL import Image, ImageFilter, ImageStat
+from ui_automation import window_query
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 kernel = C.windll.kernel32
@@ -207,8 +209,8 @@ def profile(scenario, source):
         center = split(0, [560, 665], browser, split(1, [300, 300], history, other))
         if scenario == "fields":
             center = split(0, [560, 665], browser, split(1, [300, 300],
-                tabs(pane("stereo-field", 6, speed="Fast")),
-                tabs(pane("stereo-field", 8, speed="Slow", statistics=False))))
+                tabs(pane("stereo-field", 6, refresh_rate="Fast")),
+                tabs(pane("stereo-field", 8, refresh_rate="Slow", statistics=False))))
         if scenario in ("all", "sustained", "activity"):
             center = split(0, [560, 665], split(1, [360, 240], browser, spectrum),
                            split(1, [365, 235], history, field))
@@ -220,19 +222,16 @@ def profile(scenario, source):
     elif scenario in ("baseline", "off"):
         center = browser
     elif scenario in ("two", "two-only"):
-        second = tabs(pane("spectrum", 4, mode="Side", style="Bands", speed="Slow", resolution="Fine"))
+        second = tabs(pane("spectrum", 4, mode="Side", style="Bands", refresh_rate="Slow", resolution="Fine"))
         center = split(0, [605, 620], browser, split(1, [300, 300], spectrum, second))
     else:
         center = split(0, [610, 615], browser, spectrum)
-    return dict(volume=1.0, full_cd=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=3, center=center))
+    return dict(volume=1.0, show_full_program=True, timeline="waveform" if scenario == "activity" else "slider", window=dict(close_to_tray=False), layout=dict(version=LAYOUT_VERSION, center=center))
 
 
 def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):
     # Query once. Every input message below targets this private HWND.
     script = r"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     if ($env:DEKZER_CONTROL_ROLE) {
@@ -260,13 +259,11 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     Write-Output ([int]($r.Y+$r.Height/2))
 }
 """
-    output = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-                                     env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
-                                              DEKZER_CONTROL_MIN_Y='' if min_y is None else str(min_y),
-                                              DEKZER_CONTROL_MIN_X='' if min_x is None else str(min_x),
-                                              DEKZER_CONTROL_ROLE=role or ''),
-                                     creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
-    coords = list(map(int, output.split()))
+    output = window_query(hwnd, script, timeout=15, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                          DEKZER_CONTROL_MIN_Y='' if min_y is None else str(min_y),
+                          DEKZER_CONTROL_MIN_X='' if min_x is None else str(min_x),
+                          DEKZER_CONTROL_ROLE=role or '')
+    coords = [int(value) for line in output for value in line.split()]
     return [W.POINT(x, y) for x, y in zip(coords[::2], coords[1::2], strict=True)]
 
 
@@ -384,8 +381,6 @@ def measure(args):
             gpu_busy = gpu.finish()
             if not observed:
                 raise RuntimeError("No playback trace during " + phase)
-            if (args.output / "observed.f32").exists():
-                raise RuntimeError("Use a live qualification build for timing, never a held reference player")
             result = dict(build=args.scenario, binary_sha256=build_digest, phase=phase, seconds=round(elapsed, 2),
                           worker_cpu=round(worker_cpu, 3), gpu_busiest_engine=gpu_busy, process_cpu=round((end[1]-start[1])*100/elapsed, 2),
                           ui_cpu=round((end[2]-start[2])*100/elapsed, 2),

@@ -18,6 +18,7 @@ from capture_reference_workspaces import named_controls
 from private_desktop import run, verify_worker
 from qualify_music_browser import click, close, launch, panel, tabs, wait_for
 from qualify_spectrum import find_window, screenshot
+from workspace_layout import LAYOUT_VERSION
 
 
 DEFAULT = "Follow system default"
@@ -74,7 +75,7 @@ def journey(exe, output):
             file.writeframesraw(bytes(8000 * 2))
     workspace = profile / "workspace-v1.json"
     browser = panel("browser", 1, current={"location": {"Folder": str(recordings)}, "mode": "tracks", "query": ""})
-    layout = {"version": 3, "center": tabs(browser)}
+    layout = {"version": LAYOUT_VERSION, "center": tabs(browser)}
     settings = {"volume": 0.0, "layout": layout, "workspace": {"active": 1}}
 
     def saved():
@@ -125,7 +126,7 @@ def journey(exe, output):
     final = saved()
     assert final["output"] == explicit and final["queue"]["queue"] == paused["queue"]
     assert abs(final["queue"]["position"] - paused["position"]) < 0.05, (final["queue"], paused)
-    with sqlite3.connect(f"file:{profile / 'library.sqlite3'}?mode=ro", uri=True) as db:
+    with sqlite3.connect(f"file:{profile / 'dekzer-library.sqlite3'}?mode=ro", uri=True) as db:
         history = db.execute("SELECT id, credited_us FROM listening_occurrences").fetchall()
     assert len(history) == 1 and history[0][1] > 0, history
     report.update(occurrences=history, pausedSeconds=paused["position"],

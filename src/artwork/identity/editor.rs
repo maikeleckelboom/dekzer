@@ -1,7 +1,10 @@
 //! The dialog that changes a playlist's or collection's identity. Each
 //! choice applies as it is made.
-use super::{Identities, Identity, Subject, Symbol, Tint, tile};
-use crate::theme::{Materials, materials};
+use super::{
+    Identities, Symbol, Tint, VisualIdentity, default_identity, fallback_symbol, symbol_icon, tile,
+    tint_color,
+};
+use crate::ui::theme::{Materials, materials};
 use gpui_kit::{
     component::{
         Icon, Selectable, Sizable, WindowExt,
@@ -11,6 +14,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use library_core::store::Subject;
 
 gpui_kit::actions!(identity, [ChooseFocused]);
 
@@ -43,11 +47,11 @@ enum Kind {
     Image,
 }
 impl Kind {
-    fn of(identity: &Identity) -> Self {
+    fn of(identity: &VisualIdentity) -> Self {
         match identity {
-            Identity::ReleaseCovers => Self::ReleaseCovers,
-            Identity::Symbol { .. } => Self::Symbol,
-            Identity::Image { .. } => Self::Image,
+            VisualIdentity::ReleaseCovers => Self::ReleaseCovers,
+            VisualIdentity::Symbol { .. } => Self::Symbol,
+            VisualIdentity::Image { .. } => Self::Image,
         }
     }
 }
@@ -111,7 +115,7 @@ impl Editor {
                 )
         });
     }
-    fn set(&mut self, identity: Identity, cx: &mut Context<Self>) {
+    fn set(&mut self, identity: VisualIdentity, cx: &mut Context<Self>) {
         self.kind = Kind::of(&identity);
         let subject = self.subject;
         self.identities
@@ -119,7 +123,7 @@ impl Editor {
     }
     fn reset(&mut self, cx: &mut Context<Self>) {
         let subject = self.subject;
-        self.kind = Kind::of(&subject.default_identity());
+        self.kind = Kind::of(&default_identity(subject));
         self.identities.update(cx, |i, cx| i.set(subject, None, cx));
     }
     fn choose(&mut self, kind: Kind, cx: &mut Context<Self>) {
@@ -127,10 +131,10 @@ impl Editor {
         let current = self.identities.read(cx).identity(subject);
         self.kind = kind;
         match kind {
-            Kind::ReleaseCovers => self.set(Identity::ReleaseCovers, cx),
+            Kind::ReleaseCovers => self.set(VisualIdentity::ReleaseCovers, cx),
             Kind::Symbol if Kind::of(&current) != Kind::Symbol => self.set(
-                Identity::Symbol {
-                    symbol: subject.fallback(),
+                VisualIdentity::Symbol {
+                    symbol: fallback_symbol(subject),
                     tint: None,
                 },
                 cx,
@@ -138,10 +142,10 @@ impl Editor {
             _ => cx.notify(),
         }
     }
-    fn describe(&self, identity: &Identity, cx: &App) -> String {
+    fn describe(&self, identity: &VisualIdentity, cx: &App) -> String {
         let noun = self.subject.noun();
         match identity {
-            Identity::ReleaseCovers => {
+            VisualIdentity::ReleaseCovers => {
                 let found = self
                     .identities
                     .read(cx)
@@ -162,11 +166,11 @@ impl Editor {
                     }
                 }
             }
-            Identity::Symbol { symbol, tint } => match tint {
+            VisualIdentity::Symbol { symbol, tint } => match tint {
                 Some(tint) => format!("{} symbol in {}.", symbol.label(), tint.label()),
                 None => format!("{} symbol.", symbol.label()),
             },
-            Identity::Image { .. } => format!("An image chosen for this {noun}."),
+            VisualIdentity::Image { .. } => format!("An image chosen for this {noun}."),
         }
     }
 }
@@ -178,7 +182,7 @@ impl Render for Editor {
         let preview = tile(self.subject, 72., window, cx);
         let choice = |id: &'static str, label: &'static str, kind: Kind, cx: &mut Context<Self>| {
             on_enter(
-                crate::panels::header::scope_choice(id, label, self.kind == kind, &m)
+                crate::ui::header::scope_choice(id, label, self.kind == kind, &m)
                     .toggled(self.kind == kind)
                     .on_click(cx.listener(move |e, _, _, cx| e.choose(kind, cx))),
                 cx.listener(move |e, _, _, cx| e.choose(kind, cx)),
@@ -198,7 +202,7 @@ impl Render for Editor {
             Kind::ReleaseCovers => div(),
             Kind::Symbol => {
                 let (current, tint) = match identity {
-                    Identity::Symbol { symbol, tint } => (Some(symbol), tint),
+                    VisualIdentity::Symbol { symbol, tint } => (Some(symbol), tint),
                     _ => (None, None),
                 };
                 v_flex()
@@ -218,7 +222,7 @@ impl Render for Editor {
                     .child(on_enter(
                         Button::new("identity-choose-image")
                             .small()
-                            .label(if matches!(identity, Identity::Image { .. }) {
+                            .label(if matches!(identity, VisualIdentity::Image { .. }) {
                                 "Choose Another Image…"
                             } else {
                                 "Choose Image…"
@@ -227,7 +231,7 @@ impl Render for Editor {
                         cx.listener(move |e, _, _, cx| choose(e, cx)),
                     ))
                     .when(importing, |row| {
-                        row.child(crate::activity::Activity::running(
+                        row.child(crate::ui::activity::Activity::running(
                             "artwork-import",
                             "Preparing image",
                         ))
@@ -236,7 +240,7 @@ impl Render for Editor {
         };
         v_flex()
             .gap(px(16.))
-            .text_size(px(crate::theme::size::text()))
+            .text_size(px(crate::ui::theme::size::text()))
             .child(
                 h_flex().gap(px(16.)).items_center().child(preview).child(
                     v_flex()
@@ -252,7 +256,7 @@ impl Render for Editor {
                         )
                         .child(
                             div()
-                                .text_size(px(crate::theme::size::text_small()))
+                                .text_size(px(crate::ui::theme::size::text_small()))
                                 .text_color(m.text_muted)
                                 .child(self.describe(&identity, cx)),
                         ),
@@ -266,8 +270,8 @@ impl Render for Editor {
 impl Editor {
     fn requested_symbol(&self, cx: &App) -> (Symbol, Option<Tint>) {
         match self.identities.read(cx).requested(self.subject) {
-            Identity::Symbol { symbol, tint } => (symbol, tint),
-            _ => (self.subject.fallback(), None),
+            VisualIdentity::Symbol { symbol, tint } => (symbol, tint),
+            _ => (fallback_symbol(self.subject), None),
         }
     }
 
@@ -278,20 +282,20 @@ impl Editor {
         m: &Materials,
         cx: &mut Context<Self>,
     ) -> Div {
-        let ink = tint.map_or(m.text_muted, Tint::color);
+        let ink = tint.map_or(m.text_muted, tint_color);
         let mut grid = div().flex().flex_wrap().gap(px(4.));
         for (ix, &symbol) in Symbol::ALL.iter().enumerate() {
             let selected = current == Some(symbol);
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
                 let (_, tint) = e.requested_symbol(cx);
-                e.set(Identity::Symbol { symbol, tint }, cx)
+                e.set(VisualIdentity::Symbol { symbol, tint }, cx)
             };
             grid = grid.child(on_enter(
                 Button::new(("identity-symbol", ix))
                     .ghost()
                     .size(px(40.))
                     .icon(
-                        Icon::new(symbol.icon())
+                        Icon::new(symbol_icon(symbol))
                             .size(px(18.))
                             .text_color(if selected { ink } else { m.text_muted }),
                     )
@@ -312,7 +316,7 @@ impl Editor {
             let choose = move |e: &mut Self, cx: &mut Context<Self>| {
                 let (symbol, _) = e.requested_symbol(cx);
                 e.set(
-                    Identity::Symbol {
+                    VisualIdentity::Symbol {
                         symbol,
                         tint: color,
                     },
@@ -332,7 +336,7 @@ impl Editor {
                         .size(px(16.))
                         .flex_shrink_0()
                         .rounded(px(4.))
-                        .bg(color.map_or(m.text_faint, Tint::color)),
+                        .bg(color.map_or(m.text_faint, tint_color)),
                 )
                 .on_click(cx.listener(move |e, _, _, cx| choose(e, cx)));
             on_enter(button, cx.listener(move |e, _, _, cx| choose(e, cx)))

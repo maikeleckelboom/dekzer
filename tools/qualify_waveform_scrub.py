@@ -308,7 +308,7 @@ def measure(args):
                 raise C.WinError()
             # This private profile starts empty. Read the scheduler's own progress
             # for verified inputs in addition to the waveform page counters above.
-            with sqlite3.connect((output / "analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+            with sqlite3.connect((output / "dekzer-analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
                 work = db.execute("SELECT engine, completed, total FROM jobs ORDER BY id").fetchall()
             report.update(dpi=user32.GetDpiForWindow(hwnd), peak_working_set_bytes=memory.peak_working,
                           analysis_jobs=[dict(engine=engine, completed=done, total=total) for engine, done, total in work],

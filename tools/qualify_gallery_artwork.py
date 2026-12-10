@@ -27,7 +27,7 @@ def journey(exe, test_exe, output):
     profile = output / "profile"
     root, albums = seed(test_exe, profile)
     member = str(albums["Live Set (CD1)"])
-    database = profile / "library.sqlite3"
+    database = profile / "dekzer-library.sqlite3"
     current, prefs, _ = scenarios(root, albums, profile / "Presentation Library")["release-cue"]
     app = launch(exe, profile, settings(current, prefs))
     try:
@@ -41,7 +41,7 @@ def journey(exe, test_exe, output):
         rects = control_rects(hwnd, controls)
         baseline = [artwork_pixels(hwnd, rect) for rect in rects]
         def gallery_report():
-            result = subprocess.run([exe, "--artwork-gallery", database, member, "release"],
+            result = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", database, member, "release"],
                                     text=True, capture_output=True)
             if result.returncode and "collection scan is required" in result.stderr:
                 return None
@@ -59,7 +59,7 @@ def journey(exe, test_exe, output):
         def commit(change):
             report = until(gallery_report, message="live gallery owner")
             request = json.dumps(dict(binding=report["binding"], change=change))
-            subprocess.run([exe, "--artwork-edit", database, member, request], check=True)
+            subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-edit", database, member, request], check=True)
 
         def color_fraction(rect):
             pixels = artwork_pixels(hwnd, rect)

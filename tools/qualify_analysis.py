@@ -26,7 +26,7 @@ def journey(args):
     verify_worker()
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
-    library = out / "library.sqlite3"
+    library = out / "dekzer-library.sqlite3"
     with readonly(args.catalog) as source, sqlite3.connect(library) as db:
         source.backup(db)
         playlist = db.execute("INSERT INTO playlists(name,created_at,modified_at) VALUES('Preparation session',0,0)").lastrowid
@@ -48,7 +48,7 @@ def journey(args):
     browser = center["children"][1]["children"][0]["info"]["panel"]["state"]
     browser["current"].update(location=dict(Playlist=playlist), query=title)
     cols = dict(columns=[dict(field=f, width=w) for f, w in [("Title", 230), ("Analysis", 172), ("Length", 70)]])
-    browser["layouts"] = dict(version=3, mixed=cols, disc=cols, playlist=cols)
+    browser["layouts"] = dict(mixed=cols, disc=cols, playlist=cols)
     center["children"] = [center["children"][1], tabs(panel("analysis", 5))]
     center["info"]["stack"]["sizes"] = [650, 330]
     settings = {}
@@ -58,7 +58,7 @@ def journey(args):
         settings["limits"] = {"storage_bytes": 2, "cache_bytes": 0}
     (out / "analysis-settings.json").write_text(json.dumps(settings))
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(out / "trace.csv")
-    analysis = out / "analysis.sqlite3"
+    analysis = out / "dekzer-analysis.sqlite3"
     distinct = len(set(args.ids))
 
     def rows(sql, *values):
@@ -248,7 +248,7 @@ def journey(args):
         click(app, "Panel menu", role="Button")
         click(app, "Analyze 1 Filtered Track", role="MenuItem")
         until(lambda: rows("SELECT count(*) FROM requests WHERE id>9 AND sealed") == [(3,)], message="filtered batch")
-        assert rows("SELECT DISTINCT recording FROM members WHERE request>9") == [(args.ids[0],)]
+        assert rows("SELECT DISTINCT track FROM members WHERE request>9") == [(args.ids[0],)]
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
         assert rows("SELECT tracks FROM request_reuse WHERE request=10") == [(1,)]
         report["filtered_batch_reused_tracks"] = 1

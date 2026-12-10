@@ -1,12 +1,8 @@
 use media_core::{AudioReader, FrameLength, MediaSource, PreparationCache};
-use std::{
-    cell::Cell,
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{cell::Cell, fs, io, path::PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"))
         .join("tests/fixtures")
         .join(name)
 }

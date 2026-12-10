@@ -4,6 +4,8 @@ One instrument, one shell, many compositions. This document records the architec
 
 ## Vocabulary
 
+The [glossary](glossary.md#workspace-and-interface) defines these terms. This table maps them to the shell's implementation.
+
 | Concept | Meaning | Implementation |
 | --- | --- | --- |
 | Shell | The window's composition and its global functions: chrome corners, library search, application menu, Settings, the transport bar | `shell` module (`Shell` entity) |
@@ -11,7 +13,7 @@ One instrument, one shell, many compositions. This document records the architec
 | Dock | An independently hideable region attached to the leading or trailing edge | `DockPlacement::Left` / `Right` |
 | Center | The primary region between the docks. It cannot be hidden | `DockPlacement::Center` |
 | Pane | A region hosting one or more panels: the dock's tab group | Kit `TabGroup`, addressed by `NodeId` |
-| Panel | One instance of a panel type, with a stable `InstanceId` | `panels::Panel` |
+| Panel instance | One instance of a panel kind, with a stable `InstanceId` | `panels::Panel` |
 | Tab | The affordance that activates a panel within a pane | `shell::skin` |
 | Split | A structural division of space | Kit `PaneTree` split nodes |
 | View | A representation of data inside a panel, such as Tracks or Releases | Browser presentations |
@@ -85,10 +87,10 @@ Standard is the default and keeps the previously approved geometry.
 
 | Kind | Owner | Persistence |
 | --- | --- | --- |
-| Application preferences: density, timeline representation, whole-CD scope, audio output, close to tray | Their domains, through `settings::Registry` | Profile sections owned by each domain |
+| Application preferences: density, timeline representation, full-program scope, audio output, close to tray | Their domains, through `settings::Registry` | Profile sections owned by each domain |
 | Workspace configuration: layout, docks, closed panels | `DockArea` and `Shell` | `layout`, `workspace` |
 | Panel and view preferences | Each panel instance | Inside its panel record |
-| Playback session | `Player` | `queue`, `volume`, `full_cd` |
+| Playback session | `Player` | `queue`, `volume`, `show_full_program` |
 | Library data | Catalog and stores | SQLite |
 
 Settings reads descriptors from the registry: category, title, description, keywords and a typed field bound to its domain. Settings owns no persistence and never touches engine state directly.

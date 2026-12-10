@@ -2,14 +2,19 @@
 //! receives immutable, resolution-limited projections, never full PCM pages.
 //! It resolves the playing program for every request, and measures overview
 //! evidence only once something that draws a waveform asks for it.
+
+pub(crate) mod cli;
+pub(crate) mod controls;
+pub(crate) mod host;
+
 use crate::{
-    cache::Cache,
-    library::{DiscContext, Track},
-    musical_analysis::{AnalysisHost, PinnedStream},
-    timeline::Program,
-    waveform_detail::{Store, View},
-    waveform_source::{self, Evidence, Reader},
+    analysis::host::{AnalysisHost, PinnedStream},
+    waveform::detail::{Store, View},
 };
+use audio_core::waveform_source::{self, Evidence, Reader};
+use library_core::cache::Cache;
+use library_core::library::{DiscContext, Track};
+use library_core::timeline::Program;
 use std::{
     cell::Cell,
     sync::{
@@ -50,7 +55,7 @@ struct Watch {
 #[derive(Default)]
 pub(crate) struct PlaybackCatalog {
     instance: [u8; 16],
-    rows: Vec<Option<crate::store::Row>>,
+    rows: Vec<Option<library_core::store::Row>>,
 }
 
 impl PlaybackCatalog {
@@ -64,18 +69,23 @@ impl PlaybackCatalog {
         .unwrap_or_default()
     }
 
-    fn registered(&self, index: usize) -> Option<(analysis_core::TrackKey, &crate::store::Row)> {
+    fn registered(
+        &self,
+        index: usize,
+    ) -> Option<(analysis_core::TrackKey, &library_core::store::Row)> {
         let row = self.rows.get(index)?.as_ref()?;
         Some((
             analysis_core::TrackKey {
                 catalog: self.instance,
-                track: row.registered_id()?,
+                track: row.registered_id()?.get(),
             },
             row,
         ))
     }
 }
-pub struct Analysis {
+/// Resolves the playing program and prepares its waveform evidence on one
+/// cancellable worker for a player.
+pub struct ProgramPreparer {
     next: Arc<Mutex<Option<Request>>>,
     wake: mpsc::SyncSender<()>,
     revision: Arc<AtomicU64>,
@@ -85,7 +95,7 @@ pub struct Analysis {
     detail: Arc<Mutex<Store>>,
     next_view: AtomicU64,
 }
-impl Analysis {
+impl ProgramPreparer {
     pub fn new(host: Option<AnalysisHost>) -> (Self, async_channel::Receiver<(u64, Update)>) {
         let (wake, rx) = mpsc::sync_channel(1);
         let (tx, updates) = async_channel::bounded(4);
@@ -127,8 +137,8 @@ impl Analysis {
                         detail_reader = None;
                         let current = || version.load(Relaxed) == job.id;
                         if cache.is_none() {
-                            cache = crate::profile::location()
-                                .and_then(|p| Cache::open(&p.with_file_name("Cache")).ok());
+                            cache = crate::platform::profile::directory()
+                                .and_then(|p| Cache::open(&p.join("Cache")).ok());
                         }
                         let send = |u| current() && tx.send_blocking((job.id, u)).is_ok();
                         match Program::resolve_while(
@@ -187,8 +197,8 @@ impl Analysis {
                                 .filter(|(index, _)| catalog.registered(*index).is_some())
                                 .map(|(_, segment)| &segment.source),
                         );
-                        crate::diagnostics::stage(
-                            crate::diagnostics::begin_stage(),
+                        diagnostics::stage(
+                            diagnostics::begin_stage(),
                             "wave_catalog_members",
                             catalog
                                 .rows
@@ -292,15 +302,15 @@ fn load_detail(
         return false;
     };
     let work = key.reservation();
-    let start = crate::diagnostics::begin_stage();
+    let start = diagnostics::begin_stage();
     let deadline = work.deadline();
     #[cfg(feature = "qualification")]
     if start.is_some() {
-        crate::diagnostics::stage(
+        diagnostics::stage(
             start,
             "wave_evidence_started",
             work.serial(),
-            crate::waveform_detail::trace_key(&work.key()),
+            crate::waveform::detail::trace_key(&work.key()),
         );
     }
     let canceled = Cell::new(false);
@@ -325,7 +335,7 @@ fn load_detail(
     };
     drop(store);
     if start.is_some() {
-        crate::diagnostics::stage(
+        diagnostics::stage(
             start,
             "wave_evidence_completed",
             work.serial(),
@@ -344,7 +354,7 @@ fn load_detail(
     }
     true
 }
-impl Drop for Analysis {
+impl Drop for ProgramPreparer {
     fn drop(&mut self) {
         self.cancel();
     }
@@ -360,7 +370,7 @@ fn analyze(
 ) {
     let mut held = vec![None::<Arc<Page>>; program.segments.len()];
     let mut pinned = None;
-    let mut bindings = crate::store::AnalysisBindings::default();
+    let mut bindings = library_core::store::AnalysisBindings::default();
     for preview in [true, false] {
         let mut done = vec![false; held.len()];
         let mut active = if preview {
@@ -516,7 +526,7 @@ fn shared_overview(
 ) -> anyhow::Result<Option<Page>> {
     let mut page = coordinator.overview(target)?;
     if page.is_some()
-        && let Some(trace) = crate::diagnostics::get()
+        && let Some(trace) = diagnostics::get()
     {
         trace.page_hits.fetch_add(1, Relaxed);
     }
@@ -538,7 +548,7 @@ fn shared_overview(
 }
 
 fn measure_overview(
-    source: &crate::timeline::Source,
+    source: &library_core::timeline::Source,
     request: &Evidence,
     geometry: Option<Arc<Page>>,
     session: &mut DecoderSession<'_>,
@@ -629,11 +639,15 @@ mod evidence_tests {
         let path = dir.path().join("tone.wav");
         write_wav(&path, 2);
         let host = AnalysisHost::new(dir.path().join("profile"));
-        let mut store =
-            crate::store::Store::open(&dir.path().join("profile/library.sqlite3")).unwrap();
+        let mut store = library_core::store::Store::open(
+            &dir.path()
+                .join("profile")
+                .join(library_core::schema::FILE_NAME),
+        )
+        .unwrap();
         let root = store.add_root(dir.path()).unwrap();
-        crate::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
-        let (analysis, updates) = Analysis::new(Some(host));
+        library_core::store::index_root(&mut store, root, None, &|| true, &mut |_| {}).unwrap();
+        let (analysis, updates) = ProgramPreparer::new(Some(host));
         analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, false);
         // The program resolves for scope, cues and seeking; nothing measures
         // the overview while only a slider shows the timeline.

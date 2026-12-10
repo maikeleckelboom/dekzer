@@ -5,17 +5,20 @@
 //! shortcuts, the rating and like cells, the sidebar) calls these commands,
 //! so there is one execution path per operation. Database work runs on the
 //! library worker; this entity keeps what the interface draws.
-use crate::{
-    artwork::identity::Subject,
-    cache::Cache,
-    library::{DiscContext, Track, TrackList},
-    queue::Selection,
-    store::{
-        self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row,
-        Scope, Store, TrackId,
-    },
-};
+pub(crate) mod discs;
+mod location;
+pub use location::{Location, Page};
+
+use audio_core::queue::Selection;
 use gpui_kit::{prelude::*, *};
+use library_core::cache::Cache;
+use library_core::identities::{VisualIdentity, store::Fence};
+use library_core::library::{DiscContext, Track, TrackList};
+use library_core::store::Subject;
+use library_core::store::{
+    self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row, Scope,
+    Store, TrackId,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -65,8 +68,8 @@ impl Targets {
 #[derive(Clone)]
 pub enum PlaylistSource {
     Selection(Targets),
-    Album(store::AlbumId),
-    Release(store::AlbumId),
+    Disc(store::DiscId),
+    Release(store::DiscId),
     Playlist(PlaylistId),
 }
 
@@ -88,8 +91,8 @@ impl PlaylistSource {
     pub(crate) fn resolve(self, store: &mut Store) -> anyhow::Result<Vec<TrackId>> {
         let ids = match self {
             Self::Selection(targets) => return targets.resolve(store),
-            Self::Album(id) => store.disc_keys(Scope::Album(id))?,
-            Self::Release(id) => store.disc_keys(Scope::Release(id))?,
+            Self::Disc(id) => TrackId::from_keys(&store.disc_keys(Scope::Disc(id))?),
+            Self::Release(id) => TrackId::from_keys(&store.disc_keys(Scope::Release(id))?),
             Self::Playlist(id) => store
                 .entries(id)?
                 .into_iter()
@@ -101,6 +104,7 @@ impl PlaylistSource {
     }
 }
 
+/// Library listing keys of a Track scope name Tracks.
 /// Source of the ordered occurrence keys for a playback request.
 pub enum ListeningList {
     Displayed(Scope, Arc<[i64]>),
@@ -114,7 +118,7 @@ impl ListeningList {
     pub fn for_row(scope: Scope, keys: &Arc<[i64]>, chosen: i64, track_only: bool) -> Self {
         if track_only {
             Self::Displayed(scope, Arc::from([chosen]))
-        } else if matches!(scope, Scope::Album(_) | Scope::Release(_)) {
+        } else if matches!(scope, Scope::Disc(_) | Scope::Release(_)) {
             Self::Disc(scope)
         } else {
             Self::Displayed(scope, keys.clone())
@@ -153,7 +157,7 @@ impl ListeningList {
                         start = Some(tracks.len());
                     }
                     if let Some((_, entries)) = &mut playlist {
-                        entries.push(row.key);
+                        entries.push(store::EntryId::from_key(row.key));
                     }
                     tracks.push(row.track);
                 }
@@ -195,9 +199,10 @@ impl ListeningList {
                 .find(|c| c.root.id == id)
                 .map(|c| c.root.name.clone()),
             Scope::Releases => Some("Releases".into()),
-            Scope::Album(_) | Scope::Release(_) | Scope::Artist(_) | Scope::ArtistReleases(_) => {
-                None
-            }
+            Scope::Disc(_)
+            | Scope::Release(_)
+            | Scope::ArtistCredit(_)
+            | Scope::ArtistCreditReleases(_) => None,
         }
     }
 
@@ -213,10 +218,17 @@ impl ListeningList {
                 store
                     .entries(id)?
                     .into_iter()
-                    .map(|(entry, _)| entry)
+                    .map(|(entry, _)| entry.get())
                     .collect(),
             ),
-            Self::Search(text) => (Scope::Library(None), store.search_track_keys(&text)?.into()),
+            Self::Search(text) => (
+                Scope::Library(None),
+                store
+                    .search_track_keys(&text)?
+                    .into_iter()
+                    .map(TrackId::get)
+                    .collect(),
+            ),
         })
     }
 }
@@ -254,8 +266,8 @@ impl ScanStatus {
     }
 
     /// How far along the scan is: known only while tags are read.
-    pub fn phase(self) -> crate::activity::Phase {
-        use crate::activity::Phase;
+    pub fn phase(self) -> crate::ui::activity::Phase {
+        use crate::ui::activity::Phase;
         match self {
             Self::Waiting => Phase::Queued,
             Self::Walking | Self::Indexed { .. } => Phase::Running,
@@ -264,8 +276,8 @@ impl ScanStatus {
     }
 
     /// The scan's indicator.
-    pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::activity::Activity {
-        crate::activity::Activity::new(id, self.label(), self.phase())
+    pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::ui::activity::Activity {
+        crate::ui::activity::Activity::new(id, self.label(), self.phase())
     }
 }
 
@@ -342,7 +354,7 @@ pub enum CatalogEvent {
     Changed,
     /// Library rows changed; open views should query again.
     Content,
-    Listening(Vec<crate::listening::Change>),
+    Listening(Vec<library_core::listening::Change>),
     ListeningRemoved,
     SourcesMoved(Vec<PathBuf>),
     /// A registered collection's navigation structure or availability changed.
@@ -361,7 +373,7 @@ pub struct Catalog {
     availability: Option<Task<()>>,
     listening_reads: Option<Handle>,
     statistics_reads: Option<Handle>,
-    listening_changes: Option<crate::listening::Changes>,
+    listening_changes: Option<library_core::listening::Changes>,
     cache_dir: Option<PathBuf>,
     pub collections: Vec<Collection>,
     pub playlists: Vec<store::Playlist>,
@@ -375,7 +387,7 @@ pub struct Catalog {
     artwork_reads: store::Ticket,
     marks: Arc<HashMap<TrackId, Mark>>,
     located: Arc<HashMap<Locator, TrackId>>,
-    listening: Arc<HashMap<TrackId, crate::listening::Totals>>,
+    listening: Arc<HashMap<TrackId, library_core::listening::Totals>>,
     listening_locations: Arc<HashMap<Locator, TrackId>>,
     listening_keys: HashMap<TrackId, Locator>,
     scanning: Option<(RootId, store::ScanMode, Arc<AtomicBool>)>,
@@ -389,7 +401,12 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::open(Store::location(), cx)
+        Self::open(crate::platform::profile::library_database(), cx)
+    }
+
+    /// The rebuildable cache beside the library, if the library has a location.
+    pub fn cache_dir(&self) -> Option<&std::path::Path> {
+        self.cache_dir.as_deref()
     }
 
     pub(crate) fn open(path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
@@ -425,7 +442,11 @@ impl Catalog {
         this
     }
 
-    pub fn watch_listening(&mut self, updates: crate::listening::Updates, cx: &mut Context<Self>) {
+    pub fn watch_listening(
+        &mut self,
+        updates: library_core::listening::Updates,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = self.listening_handle() else {
             return;
         };
@@ -530,7 +551,7 @@ impl Catalog {
     }
     fn refresh_listening_locations(&self) {
         if let Some(changes) = &self.listening_changes {
-            changes.publish(crate::listening::Change {
+            changes.publish(library_core::listening::Change {
                 track: None,
                 order: true,
                 removed: false,
@@ -538,14 +559,16 @@ impl Catalog {
         }
     }
 
-    pub fn listening_of(&self, track: &Track) -> crate::listening::Totals {
+    pub fn listening_of(&self, track: &Track) -> library_core::listening::Totals {
         track
             .library_id
             .or_else(|| self.listening_locations.get(&Locator::of(track)).copied())
             .and_then(|id| self.listening.get(&id).copied())
             .unwrap_or_default()
     }
-    pub fn listening_snapshot(&self) -> impl Fn(&Track) -> crate::listening::Totals + Send + use<> {
+    pub fn listening_snapshot(
+        &self,
+    ) -> impl Fn(&Track) -> library_core::listening::Totals + Send + use<> {
         let totals = self.listening.clone();
         let located = self.listening_locations.clone();
         move |track| {
@@ -1039,7 +1062,7 @@ impl Catalog {
         match targets {
             Targets::Tracks(t) => !t.is_empty() && t.iter().all(|t| self.mark_of(t).liked),
             Targets::Keys(scope, k) if !scope.keys_are_entries() => {
-                !k.is_empty() && k.iter().all(|id| self.mark(*id).liked)
+                !k.is_empty() && k.iter().all(|&id| self.mark(TrackId::from_key(id)).liked)
             }
             Targets::Keys(..) => false,
         }
@@ -1122,39 +1145,34 @@ impl Catalog {
             move |s, _| s.delete_playlist(id).map(|()| id),
         );
     }
-    pub fn duplicate_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        let Some(identities) = crate::artwork::identity::authority(cx) else {
-            cx.emit(CatalogEvent::Notice(
-                "The artwork store is unavailable.".into(),
-            ));
-            return;
-        };
-        let copy_identity = match identities.read(cx).reserve_copy(Subject::Playlist(id)) {
-            Ok(copy) => copy,
-            Err(error) => {
-                cx.emit(CatalogEvent::Notice(error.to_string()));
-                return;
-            }
-        };
+    /// Duplicates a playlist with its identity as one undoable edit;
+    /// `published` receives the copy's identity after the catalog shows it.
+    /// The copy takes the identity that every edit made before it leaves,
+    /// and none made after it: `fence` holds its place among identity edits.
+    pub fn duplicate_playlist(
+        &mut self,
+        id: PlaylistId,
+        fence: Fence,
+        published: impl FnOnce(PlaylistId, VisualIdentity, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let intent = crate::editing::begin(cx);
         self.request(
             RequestKind::Edit,
             cx,
             move |s| {
-                let copy = s.reserve_playlist_copy(id)?;
-                let ((playlists, choice), delta) = s.capture_playlist(None, |s| {
-                    s.duplicate_playlist(id, copy)?;
-                    let playlists = s.playlists()?;
-                    let choice = copy_identity(Subject::Playlist(copy))?;
-                    Ok((copy, (playlists, choice)))
+                fence.wait();
+                let ((playlists, copied), delta) = s.capture_playlist(None, |s| {
+                    let copied = s.duplicate_playlist(id)?;
+                    Ok((copied.0, (s.playlists()?, copied)))
                 })?;
-                Ok((copy, playlists, choice, delta))
+                drop(fence);
+                let (copy, copied) = copied;
+                Ok((copy, playlists, copied, delta))
             },
-            move |c, (copy, playlists, choice, delta), cx| {
+            move |c, (copy, playlists, copied, delta), cx| {
                 c.playlists = playlists;
-                identities.update(cx, |i, cx| {
-                    i.publish_copy(Subject::Playlist(copy), choice, cx)
-                });
+                published(copy, copied, cx);
                 if let Some(delta) = delta {
                     c.record_edit(
                         intent,
@@ -1174,7 +1192,12 @@ impl Catalog {
             },
         );
     }
-    pub fn remove_entries(&mut self, id: PlaylistId, entries: Vec<i64>, cx: &mut Context<Self>) {
+    pub fn remove_entries(
+        &mut self,
+        id: PlaylistId,
+        entries: Vec<store::EntryId>,
+        cx: &mut Context<Self>,
+    ) {
         self.edit_playlist(
             "Remove from Playlist",
             None,
@@ -1186,7 +1209,7 @@ impl Catalog {
     pub fn move_entries(
         &mut self,
         id: PlaylistId,
-        entries: Vec<i64>,
+        entries: Vec<store::EntryId>,
         before: Option<store::EntryId>,
         cx: &mut Context<Self>,
     ) {
@@ -1348,7 +1371,7 @@ impl Catalog {
         catalog: Entity<Self>,
         track: Arc<Track>,
         context: DiscContext,
-        ticket: crate::store::Ticket,
+        ticket: library_core::store::Ticket,
         generation: u64,
         cx: &AsyncApp,
     ) -> anyhow::Result<TrackList> {
@@ -1359,7 +1382,7 @@ impl Catalog {
         if let Some(store) = store {
             let target = track.clone();
             if let Some(disc) = store.call(move |s| s.registered_disc(&target)).await? {
-                let tracks = Self::album_tracks(catalog, disc.album, cx).await?;
+                let tracks = Self::disc_tracks(catalog, disc.disc, cx).await?;
                 if tracks
                     .iter()
                     .any(|t| t.same_item(&track) && context.allows(t))
@@ -1369,27 +1392,31 @@ impl Catalog {
                 return Ok(Arc::default());
             }
         }
-        let anchor = track.disc.as_ref().map_or(&track.source, |d| &d.sheet);
+        let anchor = track.cue.as_ref().map_or(&track.source, |d| &d.sheet);
         let folder = anchor
             .parent()
-            .ok_or_else(|| anyhow::anyhow!("The CD folder is unavailable."))?
+            .ok_or_else(|| anyhow::anyhow!("The disc folder is unavailable."))?
             .to_owned();
         let cache_dir = catalog.read_with(cx, |c, _| c.cache_dir.clone());
         cx.background_spawn(async move {
             let cache = cache_dir.and_then(|dir| Cache::open(&dir).ok());
-            crate::discovery::local_program(&folder, &track, context, cache.as_ref(), &|| {
-                ticket.is_current(generation)
-            })
+            library_core::discovery::local_program(
+                &folder,
+                &track,
+                context,
+                cache.as_ref(),
+                &|| ticket.is_current(generation),
+            )
             .map(|program| program.tracks)
         })
         .await
     }
-    pub async fn album_tracks(
+    pub async fn disc_tracks(
         catalog: Entity<Self>,
-        album: store::AlbumId,
+        disc: store::DiscId,
         cx: &AsyncApp,
     ) -> anyhow::Result<TrackList> {
-        Self::authored_tracks(catalog, Scope::Album(album), cx).await
+        Self::authored_tracks(catalog, Scope::Disc(disc), cx).await
     }
     /// The available tracks of an indexed disc, or of every disc of a
     /// release with [`Scope::Release`], in authored order.
@@ -1444,7 +1471,7 @@ impl Catalog {
             },
             512,
             move |dir, w, cx, replay| {
-                let register = (dir == crate::editing::Direction::Redo) == added;
+                let register = (dir == library_core::store::Direction::Redo) == added;
                 let registration = registration.clone();
                 let id = registration.id;
                 let result = catalog.update(cx, |c, cx| {
@@ -1696,9 +1723,11 @@ impl Drop for Catalog {
 }
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 mod tests {
     use super::{Mark, MarkChanges};
-    use crate::store::Term;
+    use library_core::store::Term;
 
     #[test]
     #[ignore = "requires a private Windows desktop"]
@@ -1709,8 +1738,8 @@ mod tests {
 
         let profile = tempfile::tempdir().unwrap();
         let music = profile.path().join("Recording.wav");
-        crate::audio::tests::fixture(&music, 48_000, 4_800);
-        let database = profile.path().join("library.sqlite3");
+        media_core::fixtures::stereo_wav(&music, 48_000, 4_800);
+        let database = profile.path().join(library_core::schema::FILE_NAME);
         let target = Targets::Tracks(vec![Arc::new(Track::file(music))]);
         let observed = Rc::new(RefCell::new(Vec::new()));
         let received = observed.clone();

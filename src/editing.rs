@@ -1,24 +1,11 @@
 //! Session editing history. Owners supply guarded forward and reverse operations.
 //! Reserve at user intent so slow worker replies cannot reorder unrelated edits.
 use gpui_kit::{App, Global, Window, component::WindowExt as _};
+use library_core::store::Direction;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const MAX_ENTRIES: usize = 64;
-pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Direction {
-    Undo,
-    Redo,
-}
-impl Direction {
-    pub fn values<'a, T>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
-        match self {
-            Self::Undo => (after, before),
-            Self::Redo => (before, after),
-        }
-    }
-}
+const MAX_BYTES: usize = library_core::store::MAX_EDIT_BYTES;
 
 type Apply = dyn Fn(Direction, &mut Window, &mut App, Replay);
 struct Entry {

@@ -1,4 +1,4 @@
-use media_core::{AudioRevision, VerifiedSource};
+use media_core::{AudioRevision, DECODE_REVISION, MediaSource, VerifiedSource};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -220,3 +220,112 @@ fn pcm_wave_skips_descriptive_tags_but_keeps_format_and_every_sample() -> io::Re
     assert_eq!(unknown.1, AudioRevision::Container(unknown.0));
     Ok(())
 }
+
+/// Revision schemes are never redefined: persisted digests name them. These
+/// digests were recorded from the fixtures and must not change with a
+/// hashing, decoding or tag-parsing dependency.
+#[test]
+fn revision_schemes_keep_their_recorded_digests() -> io::Result<()> {
+    let fixtures = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"),
+    )
+    .join("tests/fixtures");
+    let hex = |bytes: &[u8; 32]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut recorded = Vec::new();
+    let dir = tempfile::tempdir()?;
+    let wave = dir.path().join("tagged.wav");
+    fs::write(&wave, tagged_wave())?;
+    for path in ["impulses.flac", "lowrate.mp3", "edit.m4a", "linear.w64"]
+        .map(|name| fixtures.join(name))
+        .into_iter()
+        .chain([wave])
+    {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let pin = VerifiedSource::open(&path)?;
+        let audio = pin.audio_revision();
+        recorded.push(format!(
+            "{name} {} {} {}",
+            hex(pin.revision().as_bytes()),
+            audio.scheme(),
+            hex(audio.as_bytes())
+        ));
+    }
+    assert_eq!(recorded, GOLDEN);
+    Ok(())
+}
+
+/// A wave file with a descriptive tag and 32 frames of fixed 16-bit stereo,
+/// written here so its bytes cannot drift with a fixture generator.
+fn tagged_wave() -> Vec<u8> {
+    let mut bytes =
+        b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0".to_vec();
+    bytes.extend(b"LIST\x0e\0\0\0INFOINAM\x02\0\0\0A\0");
+    bytes.extend(b"data\x80\0\0\0");
+    for i in 0..64u16 {
+        bytes.extend((i.wrapping_mul(1021) ^ 0x5a5a).to_le_bytes());
+    }
+    let size = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&size.to_le_bytes());
+    bytes
+}
+
+const GOLDEN: [&str; 5] = [
+    "impulses.flac a3435f65fad3a151b2cdc2e8801322b82e9b9ff1a3b8fb702100a0c1981d121a flac-audio-sha256-v2 d75344ff9282d6bd72f737efd1d3aa8a4b484f3c8b540a2b483d51b5625f1fc3",
+    "lowrate.mp3 001166640602f73447c9515471db48042d9e4dd96e9a34838ce6995a205f1147 mp3-audio-sha256-v1 76db09b5b2f4e6390f9e2365abc9e228a57690d51aefd3c682607a5ba3238fe7",
+    "edit.m4a c71c6c4024335892849996f4e1c6762ad8e286e213a7ff2a8c900eb63545fd03 container-sha256-v1 c71c6c4024335892849996f4e1c6762ad8e286e213a7ff2a8c900eb63545fd03",
+    "linear.w64 fb42866f695ad36b0e4b573a6a6a369b1a189ecdc5e0bbff7cb390bcba915491 container-sha256-v1 fb42866f695ad36b0e4b573a6a6a369b1a189ecdc5e0bbff7cb390bcba915491",
+    "tagged.wav 30ccd0c0092c669ae8e4ea8d11694d2b6523348086785ea57e0b41d47dcb8648 pcm-wave-sha256-v1 da91c7664b0256f5304dc8b943ccf1f814126da68eaa641d980de2c0a05b0231",
+];
+
+/// Every compressed fixture decoded in full, as `name rate channels frames
+/// sha256` of its little-endian `f32` samples. A change that alters decoded
+/// samples changes `DECODE_REVISION`, which outdates every analysis product
+/// made from the earlier samples, and records the new digests here.
+#[test]
+fn decoded_samples_change_only_with_the_decode_revision() -> io::Result<()> {
+    let fixtures = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test"),
+    )
+    .join("tests/fixtures");
+    let mut actual = format!("decode revision {DECODE_REVISION}\n");
+    for name in [
+        "blocks.webm",
+        "coded.aac",
+        "edit.m4a",
+        "granules.opus",
+        "headerless.mp3",
+        "impulses.flac",
+        "lossless.wv",
+        "lowrate.mp3",
+    ] {
+        let mut reader = MediaSource::open(&fixtures.join(name))?.select(None)?;
+        let rate = reader.sample_rate();
+        let mut hash = Sha256::new();
+        let (mut frames, mut channels) = (0, 0);
+        while let Some(block) = reader.next_block()? {
+            channels = block.layout.count();
+            frames += block.frames();
+            for sample in block.samples {
+                hash.update(sample.to_le_bytes());
+            }
+        }
+        let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        actual += &format!("{name} {rate} {channels} {frames} {digest}\n");
+    }
+    assert_eq!(
+        actual, DECODED,
+        "Decoded samples changed. Change media_core::DECODE_REVISION and record the new digests."
+    );
+    Ok(())
+}
+
+const DECODED: &str = "decode revision 1
+blocks.webm 48000 1 38400 efdfdb8b9b34371a6eaa9c78a333930045a69526cd6a8e22253ca269928d614d
+coded.aac 48000 1 39936 d182827347120b79b8b35c12442cd185577b2916cca04d20d4d2a58559d8f475
+edit.m4a 48000 1 38400 d06e73f54ec418223f6704a4a7dad8d6d188ac9aaa6754fad8f9f8b4f233cf5e
+granules.opus 48000 1 38400 efdfdb8b9b34371a6eaa9c78a333930045a69526cd6a8e22253ca269928d614d
+headerless.mp3 48000 1 40320 11454be05d6cc47b5256702634dc52ae07a220dfe23275b30780c91d35f5b758
+impulses.flac 44100 1 9000 db8b86a4a90878c0039f90c5b1a35ca3f60bf49af07e5dfcc319e3e65992df3a
+lossless.wv 48000 1 38400 45b547b17e0bd2e03ba1e0166936cb29de34ba37e5ba2c1115eddfbb0167a9e2
+lowrate.mp3 24000 1 20736 364c760aea76fd5d4a14fda861a3cca6f5ddf98e3243d933c0f933368a91f193
+";

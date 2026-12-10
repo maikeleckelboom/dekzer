@@ -50,7 +50,7 @@ def journey(exe, out):
         click_control(hwnd, screen(bar["x"] + bar["width"] * .85, bar["y"] + bar["height"] / 2))
         assert wait(lambda: position(hwnd)[0] >= 3600)
         click(app, "Analyze Library", role="Button")
-        with sqlite3.connect((profile / "analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+        with sqlite3.connect((profile / "dekzer-analysis.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             assert wait(lambda: db.execute("SELECT COUNT(*) FROM jobs WHERE state='running'").fetchone()[0], timeout=120)
             before = position(hwnd)
             assert wait(lambda: position(hwnd)[0] > before[0])

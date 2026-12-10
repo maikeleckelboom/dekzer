@@ -6,12 +6,10 @@ use super::{
     edition::Edition,
     gallery::{DeliveryKind, Gallery},
 };
-use crate::{
-    library::Track,
-    release::artwork::Scope,
-    store::{AlbumId, Store, artwork_edits::OwnerKind},
-};
+use crate::release::artwork::Scope;
 use anyhow::{Context, Result, bail, ensure};
+use library_core::library::Track;
+use library_core::store::{DiscId, Store, artwork_edits::OwnerKind};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -22,7 +20,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Subject {
     /// A catalog release, by any of its discs.
-    Catalog(AlbumId),
+    Catalog(DiscId),
     /// A release read directly from its folders.
     Folder(Arc<Scope>),
 }
@@ -50,19 +48,20 @@ pub(crate) struct Opened {
 /// The folder a recording's disc lives in: its sheet's, or its own.
 pub(crate) fn anchor(track: &Track) -> Option<&Path> {
     track
-        .disc
+        .cue
         .as_ref()
         .map_or(track.source.as_path(), |disc| disc.sheet.as_path())
         .parent()
 }
 
 pub(crate) fn catalog_edition(
-    member: AlbumId,
+    member: DiscId,
     selected: Option<&Path>,
     picture_file: Option<i64>,
     active: &dyn Fn() -> bool,
 ) -> Result<Edition> {
-    let path = Store::location().context("The Library is unavailable")?;
+    let path =
+        crate::platform::profile::library_database().context("The Library is unavailable")?;
     let gallery = Gallery::open(&path, member, OwnerKind::Release, active)?;
     let gallery = match picture_file {
         Some(file) => gallery.with_pictures(file, active)?,
@@ -76,8 +75,8 @@ pub(crate) fn open(
     selected: Option<&Path>,
     active: &dyn Fn() -> bool,
 ) -> Result<Opened> {
-    let database = Store::location();
-    let catalog = |member: AlbumId, title: Option<String>| -> Result<Opened> {
+    let database = crate::platform::profile::library_database();
+    let catalog = |member: DiscId, title: Option<String>| -> Result<Opened> {
         Ok(Opened {
             subject: Subject::Catalog(member),
             title,
@@ -103,7 +102,7 @@ pub(crate) fn open(
                 .flatten();
             if let Some(disc) = registered {
                 return catalog(
-                    disc.album,
+                    disc.disc,
                     Some(disc.release.map_or(disc.title, |r| r.title)),
                 );
             }
@@ -134,8 +133,11 @@ fn with_embedded(
     selected: Option<&Path>,
     active: &dyn Fn() -> bool,
 ) -> Result<Gallery> {
-    let selected =
-        selected.and_then(|path| super::picture::PictureLocator::parse(path).ok().flatten());
+    let selected = selected.and_then(|path| {
+        library_core::store::PictureLocator::parse(path)
+            .ok()
+            .flatten()
+    });
     let file = selected
         .filter(|p| gallery.picture_files().any(|f| f.id == Some(p.file)))
         .map(|p| p.file)

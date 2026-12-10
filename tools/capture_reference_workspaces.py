@@ -33,9 +33,12 @@ from ctypes import wintypes as W
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from libtest import run_one
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, screenshot
+from ui_automation import window_query
+from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
 RATE = 44100
@@ -64,7 +67,7 @@ def workspaces(root, expanded):
                     tabs(browser(1, root, "tree", tree_expanded=expanded)),
                     split(1, [430, 300],
                           tabs(browser(4, root, "tracks", filtered="Chapter 1")),
-                          tabs(browser(5, root, "albums"))))
+                          tabs(browser(5, root, "releases"))))
     analysis = split(0, [250, 560, 630],
                      tabs(panel("library", 2)),
                      split(1, [470, 260],
@@ -84,7 +87,7 @@ TIMELINE = "slider"
 def settings(center):
     # --qualify-silent mutes the output device itself. The player keeps a
     # normal volume so the level meter and analyzers receive the signal.
-    return dict(volume=0.8, layout=dict(version=3, center=center), workspace=dict(active=1),
+    return dict(volume=0.8, layout=dict(version=LAYOUT_VERSION, center=center), workspace=dict(active=1),
                 window=dict(close_to_tray=False), timeline=TIMELINE)
 
 
@@ -149,9 +152,8 @@ def seed(test_exe, output, recording_seconds=45):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         image = Path(temp) / "reference.wav"
         write_mix(image, recording_seconds)
-        subprocess.run([test_exe, "--ignored", "--exact", "browser::tree::tests::seed_music_browser_qualification"],
-                       env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)),
-                       check=True, stdout=subprocess.DEVNULL)
+        run_one(test_exe, "browse::browser::tree::tests::seed_music_browser_qualification",
+                env=dict(os.environ, DEKZER_BROWSER_FIXTURE=str(output), DEKZER_BROWSER_WAV_IMAGE=str(image)))
     library = output / "Reference Library"
     for i, folder in enumerate([library / "Live Set", library / "Live Set" / "CD 1", library / "Live Set" / "CD 2",
                                 library / "Archive", output / "Imported"]):
@@ -201,30 +203,16 @@ def launch(exe, profile, center, scale, *, workspace=None, source=None):
         return subprocess.Popen(args, env=env, stdout=log, stderr=log)
 
 
-UIA_PRELUDE = r"""
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_WINDOW)
-"""
-
-
-def powershell(hwnd, script, **env):
-    probe = subprocess.run(["powershell", "-NoProfile", "-Command", UIA_PRELUDE + script],
-                           env=dict(os.environ, DEKZER_WINDOW=str(hwnd), **{k: str(v) for k, v in env.items()}),
-                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, text=True, encoding="utf-8",
-                           capture_output=True)
-    return probe.stdout.splitlines()
-
-
 def named_controls(hwnd, top=-10**6, bottom=10**6):
     """Every named UIA element whose top edge lies in [top, bottom) screen pixels."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
 foreach ($e in $all) {
-    $b = $e.Current.BoundingRectangle
-    if ($e.Current.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
-        "{0}|{1}|{2}|{3}|{4}|{5}" -f $e.Current.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $e.Current.ControlType.ProgrammaticName
+    # An element removed after FindAll is absent now; any other error fails the query.
+    try { $c = $e.Current } catch [Windows.Automation.ElementNotAvailableException] { continue }
+    $b = $c.BoundingRectangle
+    if ($c.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
+        "{0}|{1}|{2}|{3}|{4}|{5}" -f $c.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $c.ControlType.ProgrammaticName
     }
 }
 """, DEKZER_TOP=top, DEKZER_BOTTOM=bottom)
@@ -238,7 +226,7 @@ foreach ($e in $all) {
 
 def focused_name(hwnd):
     """The element of this window that holds keyboard focus."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
 $f = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 if ($f) { "{0}|{1}" -f $f.Current.Name, $f.Current.ControlType.ProgrammaticName }
@@ -397,7 +385,7 @@ def split_journey(exe, output, profile, center, results):
 
 def focus(hwnd, name):
     """Give keyboard focus to the first control called `name`."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_NAME)
 $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 if ($e) { $e.SetFocus(); "ok" }
@@ -408,7 +396,7 @@ if ($e) { $e.SetFocus(); "ok" }
 
 def selected_tab(hwnd, names):
     """Which of the tabs `names` is selected."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $tab = [Windows.Automation.PropertyCondition]::new(
     [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
 foreach ($name in (ConvertFrom-Json $env:DEKZER_NAMES)) {
@@ -449,7 +437,7 @@ def keyboard_journey(exe, output, profile, center, results):
         time.sleep(0.4)
         checks["Escape closes the filter row"] = not shows(hwnd, "Clear and close filter")
 
-        focus(hwnd, "View · Tracks")
+        focus(hwnd, "View: Tracks")
         press(hwnd, space)
         time.sleep(0.4)
         checks["Space on View opens the view menu"] = shows(hwnd, "Tree")

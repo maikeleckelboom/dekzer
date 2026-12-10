@@ -43,7 +43,7 @@ CREATE TEMP VIEW preferred_runnable(job,product) AS
 -- jobs. Installing the next track never scans every retained artifact or member.
 CREATE TEMP TABLE usage(bytes INTEGER NOT NULL);
 INSERT INTO usage SELECT coalesce((SELECT sum(length(data)) FROM artifacts),0)
-                       + coalesce((SELECT sum(length(data)) FROM stem_chunks),0);
+                       + coalesce((SELECT sum(length(data)) FROM center_residual_chunks),0);
 CREATE TEMP TABLE dirty(job INTEGER PRIMARY KEY);
 CREATE TEMP TABLE reclaimable(artifact INTEGER PRIMARY KEY, job INTEGER NOT NULL, bytes INTEGER NOT NULL);
 CREATE INDEX temp.reclaimable_jobs ON reclaimable(job);
@@ -56,11 +56,11 @@ CREATE TEMP TRIGGER artifact_removed AFTER DELETE ON artifacts BEGIN
     DELETE FROM reclaimable WHERE artifact=old.id;
     INSERT OR IGNORE INTO dirty VALUES(old.job);
 END;
-CREATE TEMP TRIGGER chunk_installed AFTER INSERT ON stem_chunks BEGIN
+CREATE TEMP TRIGGER chunk_installed AFTER INSERT ON center_residual_chunks BEGIN
     UPDATE usage SET bytes=bytes+length(new.data);
     INSERT OR IGNORE INTO dirty VALUES(new.job);
 END;
-CREATE TEMP TRIGGER chunk_removed AFTER DELETE ON stem_chunks BEGIN
+CREATE TEMP TRIGGER chunk_removed AFTER DELETE ON center_residual_chunks BEGIN
     UPDATE usage SET bytes=bytes-length(old.data);
     INSERT OR IGNORE INTO dirty VALUES(old.job);
 END;
