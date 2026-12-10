@@ -187,12 +187,14 @@ def disc_navigator(app, hwnd, output):
     assert C.windll.user32.ClientToScreen(hwnd, C.byref(origin))
     column = ((art[0] + art[2] / 2 - origin.x) / client.right, (art[1] + art[3] / 2 - origin.y) / client.bottom)
     column_scrolls = 0
+    trail = [art]
     while (cd2 := choices()[2])["y"] + cd2["height"] > player_bar[1]:
         assert column_scrolls < 12, ("Disc 2 stays below the player bar", cd2, player_bar)
         wheel(hwnd, *column, -120)
         column_scrolls += 1
         until(lambda: control_rects(hwnd, ["Artwork of Live Set"])[0] != art, message="the identity column scrolls")
         art = control_rects(hwnd, ["Artwork of Live Set"])[0]
+        trail.append(art)
     assert next(c["name"] for c in named_controls(hwnd)
                 if c["kind"] == "DataItem" and c["name"]) == scrolled, "the tracks kept their place"
     names = [c["name"] for c in choices()]
@@ -207,7 +209,8 @@ def disc_navigator(app, hwnd, output):
         raise
     until(lambda: not any(c["name"].startswith("Disc 1") for c in named_controls(hwnd) if c["kind"] == "DataItem"),
           message="Disc 2 lists only its own rows")
-    assert control_rects(hwnd, ["Artwork of Live Set"])[0] == art
+    moved = control_rects(hwnd, ["Artwork of Live Set"])[0]
+    assert moved == art, ("the identity moved when Disc 2 opened", trail, moved)
     capture(hwnd, output / "navigator-cd2.png")
     history(hwnd, W.POINT(art[0] + art[2] // 2, art[1] + art[3] // 2))
     until(lambda: "Play Disc" not in {c["name"] for c in named_controls(hwnd)}, message="Back to the release")
